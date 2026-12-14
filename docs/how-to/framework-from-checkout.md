@@ -58,7 +58,7 @@ A session builds through a build store. Set it up once per host, and again whene
 
 ```bash
 export FRAMEWORK_REPO_PATH=/src/llama.cpp
-python -m hyperloom_multibranch.toolbox.build_setup /data/hyperloom/builds \
+python -m hyperloom.toolbox.build_setup /data/hyperloom/builds \
   --image-root /opt/venv/lib/python3.12/site-packages --gfx gfx1100 --framework-repo "$FRAMEWORK_REPO_PATH"
 . /data/hyperloom/builds/build.env
 
@@ -87,7 +87,7 @@ A fork whose build needs more CMake options than the runner sets, such as a back
 names them to `build_setup`, one `--cmake-arg=ARG` each. The `=` is required, because `ARG` starts with `-`:
 
 ```bash
-python -m hyperloom_multibranch.toolbox.build_setup /data/hyperloom/builds \
+python -m hyperloom.toolbox.build_setup /data/hyperloom/builds \
   --image-root /opt/venv/lib/python3.12/site-packages --gfx gfx1100 --framework-repo "$FRAMEWORK_REPO_PATH" \
   --cmake-arg=-DGGML_HIP_HIPEP=ON --cmake-arg=-Dhipep_backend_DIR=/opt/hip-ep-1/lib/cmake/hipep_backend
 ```

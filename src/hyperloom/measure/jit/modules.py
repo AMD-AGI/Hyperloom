@@ -78,7 +78,7 @@ ESTIMATED_MODULE_SECONDS = 65
 TABLE_GEMM_MODULE_SECONDS = 180
 #: A CK-tile module, such as module_gemm_a8w8_bpreshuffle_cktile, the slowest kind: about ten times an ordinary module.
 CKTILE_MODULE_SECONDS = 680
-#: The single-lineage flow gives aiter 40 minutes to build in (``targeted_build``); a patch whose touched modules would
+#: ``targeted_build`` gives aiter 40 minutes to build in; a patch whose touched modules would
 #: take longer than that to rebuild before its test starts is refused when the test is accepted.
 MAX_REBUILD_SECONDS = 40 * 60
 #: How long a timer that ends a hang lets one module build (:func:`module_build_limit_sec`): over twice the longest build

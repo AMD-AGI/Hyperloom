@@ -39,7 +39,7 @@ from urllib.parse import unquote, urlsplit
 from hyperloom_common.env import is_truthy
 from hyperloom_common.fs_utils import read_bytes_nofollow
 from hyperloom_common.llm.llm_config import DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL
-from hyperloom_common.proxy_names import PROXY_ENV_NAMES
+from hyperloom.common.proxy_names import PROXY_ENV_NAMES
 
 log = logging.getLogger(__name__)
 

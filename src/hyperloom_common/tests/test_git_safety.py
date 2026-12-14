@@ -29,7 +29,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common import git_safety
-from hyperloom_common.git_safety import NO_PROGRAMS, app_git, app_git_diff
+from hyperloom_common.git_safety import NO_PROGRAMS, app_git
 from hyperloom_common.shared_storage import current_umask
 from hyperloom_common.tests.fs_modes import setgid_dir, umasked
 
@@ -559,38 +559,6 @@ def test_no_pager_starts_even_on_a_terminal(tmp_path):
     assert not tree.canary.exists()
     _on_a_terminal("git", "-C", str(tree.worktree), "log")
     assert tree.canary.exists()
-
-
-def test_the_diff_does_not_run_git_in_a_repository_the_index_tracks(tmp_path):
-    """An ``add`` over a tracked nested repository runs git in it, every pin notwithstanding; ``app_git_diff`` adds none."""
-    tree = _tree(tmp_path / "t")
-    _nested_repository()(tree)
-    (tree.worktree / ".gitmodules").write_text(
-        '[submodule "vendored"]\n\tpath = vendored\n\turl = ./vendored\n\tignore = none\n', encoding="utf-8"
-    )
-    tree.change()
-
-    done = app_git_diff(tree.worktree, "HEAD", ["."])
-
-    assert not tree.canary.exists()
-    assert "+new = 2" in done.stdout
-    assert "+fresh = 3" in done.stdout
-    app_git(tree.worktree, "add", "-A", "-N")
-    assert tree.canary.exists()
-
-
-def test_the_diff_shows_every_untracked_path(tmp_path):
-    """More paths than one ``add`` names, and one whose name is not UTF-8, all render as created."""
-    tree = _tree(tmp_path / "t")
-    for n in range(300):
-        (tree.worktree / f"new{n}.txt").write_text(f"{n}\n", encoding="utf-8")
-    (tree.worktree / os.fsdecode(b"latin-\xe9.txt")).write_text("e\n", encoding="utf-8")
-
-    done = app_git_diff(tree.worktree, "HEAD", ["."])
-
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.count("new file mode") == 301
-    assert '"b/latin-\\351.txt"' in done.stdout
 
 
 def test_a_worktree_of_another_repository_than_the_caller_names_runs_nothing(tmp_path):

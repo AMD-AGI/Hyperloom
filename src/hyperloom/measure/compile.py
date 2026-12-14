@@ -382,12 +382,6 @@ class CompiledEnvironment:
             document["builds"] = [ref.to_document() for ref in self.build_refs]
         return document
 
-    @property
-    def is_base(self) -> bool:
-        """No patches and no kernel artifacts: the test runs the image as it is."""
-
-        return not self.roots and not self.attachments
-
 
 # --- base image ------------------------------------------------------------------------------------------------------
 
@@ -912,8 +906,6 @@ __all__ = [
     "CompileError",
     "CompiledEnvironment",
     "ComponentLayout",
-    "EnvEntry",
-    "EnvRoot",
     "EnvironmentCompiler",
     "KernelLoadError",
     "LocalBlobStore",

@@ -85,17 +85,13 @@ def fsync_tree_directories(root: Path) -> None:
 class WriteOptions:
     """How an atomic replace treats parent directories, durability and permission bits.
 
-    A new file is owner-only (``0o600``). ``mode`` is applied with group/other bits
-    stripped; ``preserve_mode`` instead keeps an existing file's permission bits and
-    is ignored when ``mode`` is given. ``group_read`` lets the directory's group read a
-    new file when the directory is shared with that group (setgid and group-readable);
-    never other-readable, and ignored when ``mode`` or ``preserve_mode`` applies.
+    A new file is owner-only (``0o600``); ``preserve_mode`` keeps an existing file's permission bits instead.
     ``shared`` is the one exception to owner-only, and only where the storage is set up to
     be shared (the nearest existing directory is setgid, group-writable and not writable by
     others): there the new file is ``0o664``
     (:data:`~hyperloom_common.shared_storage.SHARED_FILE_MODE`), for a tree the accounts of
-    one group write in turn, and the rename replaces the file whoever owned it; the three
-    options above are then ignored. The parents ``make_parents`` creates follow
+    one group write in turn, and the rename replaces the file whoever owned it;
+    ``preserve_mode`` is then ignored. The parents ``make_parents`` creates follow
     :func:`~hyperloom_common.shared_storage.make_shared_dirs` (``2775`` there, the umask
     elsewhere). Anywhere else ``shared`` widens nothing and the file has the mode the other
     options ask for. Shared or not, no link is followed on the way below a directory other
@@ -112,9 +108,7 @@ class WriteOptions:
     make_parents: bool = False
     fsync: bool = False
     fsync_dir: bool = False
-    mode: int | None = None
     preserve_mode: bool = False
-    group_read: bool = False
     shared: bool = False
     share_parents: bool = False
 
@@ -138,7 +132,7 @@ class JsonFormat:
 
 @dataclass(frozen=True)
 class JsonLineFormat:
-    """How :func:`append_jsonl` serializes one row onto its line."""
+    """How :func:`append_shared_jsonl` serializes one row onto its line."""
 
     ensure_ascii: bool = True
     sort_keys: bool = False
@@ -152,23 +146,16 @@ def _owner_mode(tmp: Path, path: Path, options: WriteOptions) -> None:
 
 
 def _private_mode(path: Path, options: WriteOptions) -> int:
-    """The mode of a new file at ``path`` (a ``shared`` write's outside shared storage): owner-only, ``options.mode``
-    with group and other bits stripped, an existing file's with ``preserve_mode``, or with ``group_read`` the group's
-    read of a setgid directory."""
-    if options.mode is not None:
-        # Strip group/other bits: written files may hold sensitive payloads, so never expose them beyond the owner
-        # regardless of caller intent.
-        return options.mode & 0o700
+    """The mode of a new file at ``path`` (a ``shared`` write's outside shared storage): owner-only, or an existing
+    file's with ``preserve_mode``."""
     if options.preserve_mode and path.is_file():
         return stat.S_IMODE(path.stat().st_mode)
-    if options.group_read:
-        return group_read_mode(path.parent.stat().st_mode)
     return stat.S_IRUSR | stat.S_IWUSR
 
 
 def group_read_mode(directory_mode: int) -> int:
-    """The mode ``group_read`` gives a new file in a directory of ``directory_mode``: owner read-write, and the
-    group's read where the directory is setgid and its group may read it; never others'."""
+    """The mode of a new file the directory's group reads, in a directory of ``directory_mode``: owner read-write, and
+    the group's read where the directory is setgid and its group may read it; never others'."""
     if directory_mode & stat.S_ISGID:
         return stat.S_IRUSR | stat.S_IWUSR | (directory_mode & stat.S_IRGRP)
     return stat.S_IRUSR | stat.S_IWUSR
@@ -183,7 +170,7 @@ def atomic_write_bytes(path: str | Path, data: bytes, *, options: WriteOptions =
         widened = not options.make_parents or parent_is_shared(path)
         if options.make_parents:
             make_shared_dirs(path.parent)
-        private_mode = _private_mode(path, options)  # once the parents are there: group_read asks the parent
+        private_mode = _private_mode(path, options)
         write_shared_bytes(
             path,
             data,
@@ -232,24 +219,8 @@ def atomic_write_json(
     atomic_write_text(path, text, options=options)
 
 
-def append_jsonl(
-    path: Path,
-    row: Any,
-    *,
-    make_parents: bool = False,
-    fsync: bool = False,
-    fmt: JsonLineFormat = JsonLineFormat(),
-) -> None:
-    """Append one JSON object as a line to a JSONL file."""
-    path = Path(path)
-    if make_parents:
-        path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding=_UTF8) as fh:
-        _write_line(fh, row, fsync, fmt)
-
-
 def append_shared_jsonl(path: Path, row: Any, *, fsync: bool = False, fmt: JsonLineFormat = JsonLineFormat()) -> None:
-    """:func:`append_jsonl` to a file the accounts of one group append to in turn: below shared storage a new file is
+    """Append one JSON object as a line to a file the accounts of one group append to in turn: below shared storage a new file is
     ``664`` and the parents it creates ``2775``, whatever the umask, elsewhere as a plain append leaves them; the file is
     reached as :func:`~hyperloom_common.shared_storage.open_shared_append` reaches it, never through a link a member of
     the group could have put on the way."""
@@ -263,22 +234,6 @@ def _write_line(fh: Any, row: Any, fsync: bool, fmt: JsonLineFormat) -> None:
         _fsync_handle(fh)
 
 
-def safe_mtime(path: Path) -> float:
-    """Return ``path``'s modification time, or ``0.0`` when ``stat()`` fails."""
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return 0.0
-
-
-def safe_size(path: Path) -> int:
-    """Return ``path``'s size in bytes, or ``0`` when ``stat()`` fails."""
-    try:
-        return path.stat().st_size
-    except OSError:
-        return 0
-
-
 __all__ = [
     "DURABLE",
     "SHARED",
@@ -288,12 +243,9 @@ __all__ = [
     "atomic_write_bytes",
     "atomic_write_text",
     "atomic_write_json",
-    "append_jsonl",
     "append_shared_jsonl",
     "fsync_directory",
     "fsync_tree",
     "fsync_tree_directories",
     "group_read_mode",
-    "safe_mtime",
-    "safe_size",
 ]

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 if TYPE_CHECKING:
-    from hyperloom.common.agent_isolation import AgentIsolation
+    from hyperloom.common.isolation.agent_isolation import AgentIsolation
 
 MCP_CONFIG_FLAG = "--mcp-config"
 

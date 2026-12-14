@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""How this package runs git: what git does in the session's repository and its scratch trees depends on nothing the
+operator set up, as ``hyperloom_common.git_safety`` keeps it out of app-owned worktrees, and starts no program that a
+repository's own config names.
+
+An inherited ``GIT_*`` (``GIT_DIR`` inside a hook or ``git rebase --exec``) would aim a command at another repository;
+the system and global config could change the object format, hooks could veto a ref move, and ignore or attributes
+files could drop or hide a file's change.
+
+The session's source base, its worktrees and an agent's checkout lie on storage that the sandboxes of the run's group
+write, so their ``.git/config``, their hooks and their ``.gitattributes`` are not the app's. Every git command of the
+app pins :data:`~hyperloom_common.git_safety.NO_PROGRAMS`, derived from every config key git starts a program from, and
+one that reads or writes a work tree also blanks every driver program the config it reads defines
+(:func:`blank_driver_programs`), since an attributes file in the tree can apply a driver of any name to any path. Git is
+allowed no transport (:data:`~hyperloom_common.git_safety.NO_TRANSPORT`) and fetches no object lazily
+(:data:`~hyperloom_common.git_safety.NO_LAZY_FETCH`): a config can turn a repository into a partial clone whose promisor
+remote's transport is a program. A repository nested in a tree is another config these do not reach; the callers keep
+git out of one. Nothing here trusts a repository by its owner or its mode.
+
+A branch's worktree, a linked worktree the agent writes gitfile and all, is not run from here: its git is
+:func:`~hyperloom_common.git_safety.app_git`'s, against an admin directory proven the source base's. What runs from
+here is git in a tree that is no linked worktree: the source base, the session's repositories, an image's checkout,
+an agent's checkout and an agent's workspace.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from hyperloom_common import git_safety
+from hyperloom_common.git_safety import git_argv
+
+#: The identity of every commit the session makes, whoever runs the session: the operator's git config never decides
+#: it.
+SESSION_IDENTITY = {
+    "GIT_AUTHOR_NAME": "hyperloom-multibranch",
+    "GIT_AUTHOR_EMAIL": "multibranch@hyperloom.invalid",
+    "GIT_COMMITTER_NAME": "hyperloom-multibranch",
+    "GIT_COMMITTER_EMAIL": "multibranch@hyperloom.invalid",
+}
+#: The identity of every commit an agent makes in its sandbox, whose home has no git config: not the session's, so a
+#: history tells an agent's own commits from the session's.
+AGENT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "hyperloom-agent",
+    "GIT_AUTHOR_EMAIL": "agent@hyperloom.invalid",
+    "GIT_COMMITTER_NAME": "hyperloom-agent",
+    "GIT_COMMITTER_EMAIL": "agent@hyperloom.invalid",
+}
+#: ``git init`` with no template directory, so no hook or ``info/exclude`` is copied in.
+INIT = ("init", "--template=")
+_CONFIG_TIMEOUT_S = 60.0
+
+
+def leading_options(args: Sequence[str]) -> list[str]:
+    """The ``-c <setting>`` pairs ``args`` starts with, before its subcommand: a ``safe.directory`` among them decides
+    which repository's config git reads, so :func:`blank_driver_programs` is given them too."""
+    count = 0
+    while count + 1 < len(args) and args[count] == "-c":
+        count += 2
+    return list(args[:count])
+
+
+def trusting(directory: Path) -> tuple[str, str]:
+    """The ``-c`` pair that has git use the repository at ``directory`` whoever owns it (``safe.directory``): a tree on
+    the shared storage may have been made by another account of the group, and no program its config names runs."""
+    return ("-c", f"safe.directory={os.path.realpath(directory)}")
+
+
+def blank_driver_programs(cwd: Path, env: Mapping[str, str], *prefix: str) -> list[str]:
+    """The ``-c <key>=`` pairs that blank every driver program (a filter's, a diff's, a merge's, a trailer's) the config
+    git reads in ``cwd`` under ``env`` defines, includes followed (``prefix`` are the options the command passes before
+    its subcommand, which may name the repository); ``[]`` when it defines none.
+
+    The command these go to reads the config again when it starts, so a driver added in between is not blanked: in an
+    agent's checkout or workspace the agent can add one, and this narrows what it can start to that moment. In the
+    session's repositories no one else writes the config: in a shared one only the account that made it, which
+    :func:`~hyperloom_common.git_safety.check_shared_repository` checks before git runs.
+
+    Raises:
+        OSError: The config could not be read, or names a driver ``-c`` cannot address (its name holds ``=``).
+    """
+    git = git_argv(*prefix)
+    return git_safety.blank_driver_programs(git, cwd, dict(env), _CONFIG_TIMEOUT_S)
+
+
+__all__ = [
+    "AGENT_IDENTITY",
+    "INIT",
+    "SESSION_IDENTITY",
+    "blank_driver_programs",
+    "leading_options",
+    "trusting",
+]

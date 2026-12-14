@@ -13,25 +13,21 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_kb import (
+from hyperloom_kb import RemoteClient, RemoteClientError, RemoteConfig
+from hyperloom_kb.schema import (
     Experience,
     ExperienceDeclaration,
-    ExperienceHTTPService,
     ExperienceStatus,
     FieldDeclaration,
     FieldKind,
     FieldRole,
-    HTTPServiceConfig,
     ObjectiveDeclaration,
     Provenance,
-    ReadQuery,
-    RemoteClient,
-    RemoteClientError,
-    RemoteConfig,
-    ServiceSettings,
-    create_http_server,
-    derive_experience_id,
 )
+from hyperloom_kb.experience_service import ExperienceHTTPService, HTTPServiceConfig
+from hyperloom_kb.remote import ReadQuery
+from hyperloom_kb.http_service import ServiceSettings, create_http_server
+from hyperloom_kb.identity import derive_experience_id
 from hyperloom_kb.database import Database
 from hyperloom_kb.tests.conftest import fresh_database
 

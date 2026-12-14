@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Shared value types and helpers for the ``explore`` executor's grid runs.
+"""Shared value types and helpers for a grid run.
 
 A grid round of a session that froze a base launch (:func:`..suite.rounds.suite_route`) runs through
 :func:`run_grid_suite_round`: as a round of the held test it names (:class:`..suite.held_test.HeldPass`), or else on a
@@ -14,7 +14,7 @@ it under that step's error class (:func:`failed_step_class`).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -55,24 +55,11 @@ from ..suite.rounds import run_suite_round
 log = logging.getLogger(__name__)
 
 
-# Per-variant KEEP threshold (gain-pct + accuracy gate); the grid noise floor.
-DEFAULT_KEEP_THRESHOLD_PCT = 1.0
-
-# Terminal outcomes that ended a grid variant without a graded comparison, so
-# they are neither a KEEP nor a REVERT.
-TS_FAILED = "FAILED"
-TS_SKIPPED_DEDUP = "SKIPPED_DEDUP"
-
 #: The point YAML a grid variant's rounds run from, in the variant's slot beside the rounds' workspaces.
 VARIANT_CONFIG_FILE = "config.yaml"
 #: The directory of a variant's slot that its discarded warmup round runs in.
 WARMUP_ROUND_DIR = "warmup_round"
 _SLOT_PREFIX = "variant_"
-
-
-def variant_config_of(workspace: str) -> Path:
-    """The point YAML the grid round whose workspace is ``workspace`` ran from."""
-    return Path(workspace).parent / VARIANT_CONFIG_FILE
 
 
 def safe(name: str) -> str:
@@ -166,7 +153,6 @@ def run_grid_suite_round(
     round_: GridRound,
     *,
     env_drop: frozenset[str],
-    on_poll: Callable[[], None],
 ) -> SuiteRoundExit:
     """Run ``round_`` on ``route``; ``env_drop`` names host variables its processes do not inherit.
 
@@ -175,9 +161,9 @@ def run_grid_suite_round(
     """
     sync_benchmark_timeout(round_.config_path, round_.timeout_sec)
     if round_.held is None:
-        ran = _run_on_point_server(route, round_, env_drop, on_poll)
+        ran = _run_on_point_server(route, round_, env_drop)
     else:
-        ran = round_.held.run(route, _held_round(round_, env_drop), on_poll=on_poll)
+        ran = round_.held.run(route, _held_round(round_, env_drop))
     report, run_dir = ran.report, ran.layout.root
     if report.failed_step is None:
         return SuiteRoundExit(0, run_dir)
@@ -198,9 +184,7 @@ def _held_round(round_: GridRound, env_drop: frozenset[str]) -> HeldRound:
     )
 
 
-def _run_on_point_server(
-    route: SuiteRoute, round_: GridRound, env_drop: frozenset[str], on_poll: Callable[[], None]
-) -> RoundResult:
+def _run_on_point_server(route: SuiteRoute, round_: GridRound, env_drop: frozenset[str]) -> RoundResult:
     """Run ``round_`` on a server held as its point's ``server_lifecycle`` block says, stopped after when it says so."""
     server = point_server(round_.config_path, finds_server=round_.server_already_ready)
     request = SuiteRound(
@@ -215,7 +199,7 @@ def _run_on_point_server(
         port=round_.port,
     )
     try:
-        return run_suite_round(route, request, on_poll=on_poll)
+        return run_suite_round(route, request)
     finally:
         if server.stop_after is not None and (survivors := stop(server.stop_after).survivors):
             log.error("grid: pids %s outlived SIGKILL; %s keeps their record", survivors, server.stop_after)
@@ -445,113 +429,3 @@ def pin_xdit_tool_path(envs: dict[str, Any], framework: Any) -> None:
         if essential not in parts:
             parts.insert(0, essential)
     envs["PATH"] = ":".join(parts)
-
-
-# Curated MTP-capable model class set (needs multi-token-prediction heads).
-_ATOM_MTP_CAPABLE_MODEL_CLASSES: frozenset[str] = frozenset(
-    {
-        "moe_mla",
-        "moe_mla_nsa",
-    }
-)
-
-
-def _atom_default_grid(
-    *,
-    model_class: str,
-    conc: int,
-) -> list[GridVariant]:
-    """Atom default explore grid, seeded from atom's known perf knobs."""
-    mc_l = (model_class or "").strip().lower()
-    is_moe = "moe" in mc_l
-    is_mla = "mla" in mc_l
-    is_fp8 = "fp8" in mc_l or mc_l.endswith("_fp8")
-    is_mtp_capable = mc_l in _ATOM_MTP_CAPABLE_MODEL_CLASSES
-
-    variants: list[GridVariant] = []
-
-    def _add(name: str, args: str) -> None:
-        """Append a ``default_grid``-provenance variant to the grid."""
-        gv = GridVariant(
-            name=name,
-            extra_server_args=args,
-            extra_envs={},
-            note="default_grid",
-        )
-        gv.provenance = "default_grid"  # type: ignore[attr-defined]
-        variants.append(gv)
-
-    # ``atom_level_3`` is atom's default, so use ``atom_level_2`` as the off-default contrast.
-    _add("atom_level_2", "--level 2")
-    _add("atom_prefix_cache", "--enable_prefix_caching")
-
-    if is_fp8:
-        _add("atom_kv_fp8", "--kv_cache_dtype fp8")
-
-    if is_moe:
-        _add("atom_ep", "--enable-expert-parallel")
-
-    if is_mla:
-        _add("atom_dp_attn", "--enable-dp-attention")
-
-    if is_mtp_capable:
-        _add(
-            "atom_mtp_3",
-            "--method mtp --num-speculative-tokens 3",
-        )
-        _add(
-            "atom_mtp_1",
-            "--method mtp --num-speculative-tokens 1",
-        )
-
-    if conc and conc > 0:
-        # Bracket the live concurrency so cudagraph captures the actual decode batch sizes the workload spends most of
-        # its time at.
-        cg_sizes = sorted({1, 2, 4, 8, 16, int(conc)})
-        cg_str = "[" + ",".join(str(s) for s in cg_sizes) + "]"
-        _add(
-            "atom_cudagraph_bracket",
-            f"--cudagraph-capture-sizes {cg_str}",
-        )
-
-    return variants
-
-
-def _xdit_default_grid() -> list[GridVariant]:
-    """xDiT (diffusion) default explore grid, seeded from the empirical KB."""
-    variants: list[GridVariant] = []
-
-    def _add(name: str, *, envs: dict[str, str]) -> None:
-        """Append a ``default_grid``-provenance env-only variant."""
-        gv = GridVariant(
-            name=name,
-            extra_server_args="",
-            extra_envs=dict(envs),
-            note="default_grid",
-        )
-        gv.provenance = "default_grid"  # type: ignore[attr-defined]
-        variants.append(gv)
-
-    # AMD buffer load/store instructions — directionally correct, BF16-safe.
-    _add("xdit_buffer_ops", envs={"AMDGCN_USE_BUFFER_OPS": "1"})
-    # torch.compile reduce-overhead: expose an explicit on/off contrast.
-    _add("xdit_compile_reduce_overhead", envs={"XDIT_USE_TORCH_COMPILE": "1"})
-    _add("xdit_no_compile", envs={"XDIT_USE_TORCH_COMPILE": "0"})
-    # Confirm the safe attention backend (aiter).
-    _add("xdit_attn_aiter", envs={"XDIT_ATTENTION_BACKEND": "aiter"})
-    return variants
-
-
-def default_grid_for_framework(
-    framework: str,
-    *,
-    model_class: str,
-    conc: int = 0,
-) -> list[GridVariant]:
-    """Framework-keyed default grid dispatch."""
-    fw = (framework or "").strip().lower()
-    if fw == "atom":
-        return _atom_default_grid(model_class=model_class, conc=conc)
-    if fw == "xdit":
-        return _xdit_default_grid()
-    return []

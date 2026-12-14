@@ -24,7 +24,6 @@ from hyperloom.sandbox.socket import (
     SAME_NODE_KEY,
     SIGNING_PUBLIC_KEY,
     CreateOptions,
-    OutputSinks,
     SandboxDenied,
     SandboxGone,
 )
@@ -122,10 +121,8 @@ def test_a_key_only_sees_its_own_sandboxes(harness) -> None:
 
 def test_dev_sandbox_runs_commands_and_files(harness) -> None:
     sb = _create(harness, harness.dev_template, "dev", envs={"GREETING": "hello"})
-    lines: list[str] = []
-    result = sb.run("echo $GREETING; echo oops >&2; exit 3", sinks=OutputSinks(on_stdout=lines.append))
+    result = sb.run("echo $GREETING; echo oops >&2; exit 3")
     assert (result.exit_code, result.stdout, result.stderr) == (3, "hello\n", "oops\n")
-    assert lines == ["hello\n"]
     sb.write_file("/work/a/b.txt", b"data")
     assert sb.read_file("/work/a/b.txt") == b"data"
     assert [e.name for e in sb.list_entries("/work/a")] == ["b.txt"]

@@ -49,11 +49,6 @@ class TestReadJson:
         p.write_text('{"a": 1}')
         assert read_json(p) == {"a": 1}
 
-    def test_empty_value(self, tmp_path):
-        p = tmp_path / "blank.json"
-        p.write_text("  ")
-        assert read_json_strict(p, empty_value=None) is None
-
     def test_tolerant_reports_error(self, tmp_path):
         p = tmp_path / "bad.json"
         p.write_text("{not json}")

@@ -8,7 +8,6 @@ from __future__ import annotations
 from hyperloom_common.unified_diff import (
     parse_unified_diff,
     strip_diff_path,
-    strip_path_components,
     touched_paths,
 )
 
@@ -28,8 +27,7 @@ def test_parse_unified_diff_with_and_without_git_header() -> None:
     changes = parse_unified_diff(patch)
     assert len(changes) == 1
     assert changes[0].path == "src/foo.py"
-    assert changes[0].is_new is True
-    assert "def added():" in changes[0].added
+    assert changes[0].is_deleted is False
 
     bare = "--- a/x.py\n+++ b/x.py\n@@\n+line\n"
     bare_changes = parse_unified_diff(bare)
@@ -45,7 +43,6 @@ def test_parse_unified_diff_deletion_keeps_old_path() -> None:
     [change] = parse_unified_diff(patch)
     assert change.path == "gone.py"
     assert change.is_deleted is True
-    assert change.removed == ["x"]
 
 
 def test_parse_unified_diff_names_sections_without_header_pair() -> None:
@@ -68,7 +65,6 @@ def test_parse_unified_diff_rename_with_hunk_uses_new_path() -> None:
     patch = "diff --git a/old.py b/new.py\n--- a/old.py\n+++ b/new.py\n@@ -1 +1 @@\n-a\n+b\n"
     [change] = parse_unified_diff(patch)
     assert change.path == "new.py"
-    assert (change.added, change.removed) == (["b"], ["a"])
 
 
 def test_touched_paths_dedups_in_diff_order() -> None:
@@ -82,9 +78,3 @@ def test_strip_diff_path_variants() -> None:
     assert strip_diff_path(" b/src/foo.py \t2024-01-01 00:00") == "src/foo.py"
     assert strip_diff_path("/dev/null") == "/dev/null"
     assert strip_diff_path("plain/path.py") == "plain/path.py"
-
-
-def test_strip_path_components_mimics_git_apply_p() -> None:
-    assert strip_path_components("a/b/c.py", 0) == "a/b/c.py"
-    assert strip_path_components("a/b/c.py", 1) == "b/c.py"
-    assert strip_path_components("a/b/c.py", 5) == "c.py"

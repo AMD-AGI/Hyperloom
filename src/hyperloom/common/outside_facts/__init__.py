@@ -7,7 +7,7 @@ aiter, SGLang, vLLM, PyTorch, the HIP runtime, argparse, Transformers and Infere
 Their values are not written here: they are read from the rule pack (``hyperloom.common.outside_facts.rule_pack``),
 where each fact carries the project that owns it, the reason it exists and its examples. This package binds each fact
 to the name the readers import, so a reader in ``hyperloom.measure``, ``hyperloom.common``, ``hyperloom.sandbox`` or
-``hyperloom_multibranch.toolbox`` never holds a copy. The pack is loaded when this package is first imported, because
+``hyperloom.toolbox`` never holds a copy. The pack is loaded when this package is first imported, because
 the readers build module-level patterns from these values; a pack that cannot be used stops that import, naming the
 entry. The package lives in ``hyperloom.common`` because that is the one layer all of those readers may import.
 
@@ -99,6 +99,7 @@ __all__ = [
     "SGLANG_CUDA_GRAPH_CAPTURE_END",
     "SGLANG_IMAGE_AITER_CONFIGS",
     "SGLANG_IMAGE_WORKSPACE",
+    "SGLANG_JIT_CACHE_ENV",
     "TORCH_MEMORY_SNAPSHOT_FRAME",
     "TORCH_SYMBOLIZE_BY_LOADER",
     "TORCH_SYMBOLIZE_MODE_ENV",
@@ -224,6 +225,8 @@ LONG_CONTEXT_TOUCH = _PACK.pattern("short_prompt_touch")
 _image = _PACK.names("sglang_image_layout", "workspace", "aiter_configs")
 SGLANG_IMAGE_WORKSPACE = _image["workspace"]
 SGLANG_IMAGE_AITER_CONFIGS = f"{SGLANG_IMAGE_WORKSPACE}/{_image['aiter_configs']}"
+#: The variable SGLang reads for the directory of its JIT kernel cache.
+SGLANG_JIT_CACHE_ENV = "SGLANG_JIT_CACHE_DIR"
 
 _context = _PACK.names("context_length_flags", "sglang", "vllm")
 CONTEXT_LENGTH_FLAGS = (_context["sglang"], _context["vllm"])

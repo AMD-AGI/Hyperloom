@@ -13,4 +13,3 @@ def test_scriptable_framework_registry_specs() -> None:
     assert xdit_spec.repo_url == "https://github.com/xdit-project/xDiT.git"
     assert framework_registry.is_scriptable("xdit")
     assert xdit_spec.extra_args_env == "EXTRA_XDIT_ARGS"
-    assert xdit_spec.throughput_unit == "img/s"

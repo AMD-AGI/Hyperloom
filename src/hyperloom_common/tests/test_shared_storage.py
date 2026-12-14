@@ -502,7 +502,7 @@ def test_io_shared_writes_are_664_whatever_the_umask_and_make_their_parents_2775
     target = shared / "events" / "session.json"
     _here(
         "from hyperloom_common.io import WriteOptions, atomic_write_text\n"
-        f"atomic_write_text({str(target)!r}, '{{}}', options=WriteOptions(make_parents=True, shared=True, mode=0o600))",
+        f"atomic_write_text({str(target)!r}, '{{}}', options=WriteOptions(make_parents=True, shared=True))",
         umask=0o077,
     )
     assert (_mode(target.parent), _mode(target)) == (0o2775, 0o664)

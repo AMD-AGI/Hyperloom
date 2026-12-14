@@ -7,7 +7,7 @@ myst:
 # Hyperloom Multi-branch RSI archive
 
 A multi-branch session reads its predecessors' search trees, lessons, scheduling playbooks and outcomes from this
-archive, and writes its own into it at CLOSE. `python -m hyperloom_multibranch.blackboard.rsi.lessons` (`list`, `show`,
+archive, and writes its own into it at CLOSE. `python -m hyperloom.blackboard.rsi.lessons` (`list`, `show`,
 `revise`, `retire`, `merge`, `purge`) is a person's look at, and change to, the lesson pool beside it; its `--archive`
 names the archive in place of `HYPERLOOM_RSI_ARCHIVE`. Without `--archive` the command reads the pool of the archive
 `HYPERLOOM_RSI_ARCHIVE` names, as a session does, so under `HYPERLOOM_RSI_WRITE_ONLY=1` it finds none and

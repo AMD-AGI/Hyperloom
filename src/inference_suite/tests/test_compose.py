@@ -21,7 +21,7 @@ from inference_suite.compose import (
     ready_timeout_sec,
     runner_owned,
 )
-from inference_suite.contracts import FailedStep, GoldenUse, LaunchDelta, ProfileConfig, RunnerLayer, WorkloadKind
+from inference_suite.contracts import FailedStep, GoldenUse, LaunchDelta, ProfileConfig, WorkloadKind
 from inference_suite.contracts.launch import (
     LAUNCH_SCHEMA,
     ClientInvocation,
@@ -75,31 +75,28 @@ def _sources(launch: Launch) -> list[tuple[str, tuple[str, ...], str, tuple[str,
 
 def test_layers_apply_in_the_fixed_order():
     launch = _launch(
-        user=LaunchDelta(args_add=("--chunked-prefill-size", "4096", "--tp", "4"), env_set={"SGLANG_USE_AITER": "0"}),
-        candidate=LaunchDelta(
-            args_add=("--chunked-prefill-size", "8192", "--watchdog-timeout", "300"),
+        user=LaunchDelta(
+            args_add=("--chunked-prefill-size", "4096", "--tp", "4"),
             args_remove=("--disable-radix-cache",),
+            env_set={"SGLANG_USE_AITER": "0"},
         ),
-        runner=RunnerLayer(env_prepend={"PYTHONPATH": "/farm"}, args_floor={"--watchdog-timeout": 600}),
     )
 
     assert _sources(launch) == [
         ("--json-model-override-args", ('{"a":1}',), "base", ()),
+        ("--chunked-prefill-size", ("4096",), "user", ()),
         ("--tp", ("4",), "user", ("base",)),
-        ("--chunked-prefill-size", ("8192",), "candidate", ("user",)),
         ("--speculative-algorithm", ("EAGLE",), "golden", ()),
         ("--speculative-num-steps", ("3",), "golden", ()),
         ("--model-path", ("/models/GLM-5.3",), "guard", ()),
         ("--host", ("127.0.0.1",), "guard", ()),
         ("--port", ("30000",), "guard", ()),
         ("--served-model-name", ("glm",), "guard", ()),
-        ("--watchdog-timeout", ("600",), "runner", ("candidate",)),
         ("--enable-metrics", (), "runner", ()),
     ]
-    assert launch.removed == (Removal("--disable-radix-cache", LayerSource.CANDIDATE),)
+    assert launch.removed == (Removal("--disable-radix-cache", LayerSource.USER),)
     assert launch.argv[:3] == ("/opt/venv/bin/python", "-m", "sglang.launch_server")
     assert launch.env["SGLANG_USE_AITER"] == "0"
-    assert launch.env["PYTHONPATH"] == "/farm"
     assert launch.env[GPU_MASK_ENV] == "0,1,2,3,4,5,6,7"
     assert {entry.name: entry.source for entry in launch.env_sources}["SGLANG_SIMULATE_ACC_LEN"] is LayerSource.GOLDEN
 
@@ -113,31 +110,13 @@ def test_every_base_group_is_kept_overridden_or_removed():
 
 
 def test_a_removal_scoped_to_a_value_keeps_other_values():
-    kept = _launch(candidate=LaunchDelta(args_remove=("--tp 4",)))
-    dropped = _launch(candidate=LaunchDelta(args_remove=("--tp=8",)))
+    kept = _launch(user=LaunchDelta(args_remove=("--tp 4",)))
+    dropped = _launch(user=LaunchDelta(args_remove=("--tp=8",)))
 
     assert ("--tp", ("8",), "base", ()) in _sources(kept)
     assert not kept.removed
     assert "--tp" not in dropped.argv
-    assert dropped.removed == (Removal("--tp", LayerSource.CANDIDATE),)
-
-
-def test_a_runner_floor_only_raises():
-    launch = _launch(
-        candidate=LaunchDelta(args_add=("--watchdog-timeout", "1200")),
-        runner=RunnerLayer(args_floor={"--watchdog-timeout": 600}),
-    )
-
-    assert ("--watchdog-timeout", ("1200",), "candidate", ()) in _sources(launch)
-
-
-def test_the_runner_prepends_to_a_path_the_layers_below_set():
-    launch = _launch(
-        user=LaunchDelta(env_set={"PYTHONPATH": "/user"}), runner=RunnerLayer(env_prepend={"PYTHONPATH": "/farm"})
-    )
-
-    entry = {entry.name: entry for entry in launch.env_sources}["PYTHONPATH"]
-    assert (entry.value, entry.source, entry.overrode) == ("/farm:/user", LayerSource.RUNNER, (LayerSource.USER,))
+    assert dropped.removed == (Removal("--tp", LayerSource.USER),)
 
 
 @pytest.mark.parametrize(
@@ -152,19 +131,18 @@ def test_the_runner_prepends_to_a_path_the_layers_below_set():
         (LaunchDelta(env_set={"SGLANG_SIMULATE_ACC_LEN": "4"}), "SGLANG_SIMULATE_ACC_LEN"),
     ],
 )
-@pytest.mark.parametrize("layer", ["user", "candidate"])
-def test_a_layer_touching_a_golden_key_is_refused(delta, named, layer):
-    refusal = _refusal(**{layer: delta})
+def test_a_layer_touching_a_golden_key_is_refused(delta, named):
+    refusal = _refusal(user=delta)
 
     assert refusal.step is FailedStep.GOLDEN_OWNED_TOUCHED
-    assert refusal.source is LayerSource(layer)
+    assert refusal.source is LayerSource.USER
     assert named in refusal.detail
 
 
 def test_without_a_golden_layer_the_draft_is_open():
-    launch = _launch(base=_base(golden_al=None), candidate=LaunchDelta(args_add=("--speculative-num-steps", "5")))
+    launch = _launch(base=_base(golden_al=None), user=LaunchDelta(args_add=("--speculative-num-steps", "5")))
 
-    assert ("--speculative-num-steps", ("5",), "candidate", ()) in _sources(launch)
+    assert ("--speculative-num-steps", ("5",), "user", ()) in _sources(launch)
     assert launch.forced_acceptance is False
 
 
@@ -178,10 +156,10 @@ def test_without_a_golden_layer_the_draft_is_open():
         (LaunchDelta(args_remove=("--enable-metrics",)), "--enable-metrics"),
     ],
 )
-def test_a_candidate_setting_a_runner_owned_key_is_refused(delta, named):
-    refusal = _refusal(candidate=delta)
+def test_a_user_layer_setting_a_runner_owned_key_is_refused(delta, named):
+    refusal = _refusal(user=delta)
 
-    assert (refusal.step, refusal.source) == (FailedStep.CONFIG_INVALID, LayerSource.CANDIDATE)
+    assert (refusal.step, refusal.source) == (FailedStep.CONFIG_INVALID, LayerSource.USER)
     assert named in refusal.detail
 
 
@@ -229,22 +207,10 @@ def test_a_launch_that_serves_its_pins_as_given_composes(pinned):
             "--context-length 131072 is pinned; the user layer sets --context-length 65536",
         ),
         (
-            ("--context-length", "65536"),
-            {"candidate": LaunchDelta(args_add=("--context-length", "4096"))},
-            LayerSource.CANDIDATE,
-            "--context-length 65536 is pinned; the candidate layer sets --context-length 4096",
-        ),
-        (
             ("--disable-radix-cache",),
-            {},
-            LayerSource.CANDIDATE,
-            "--disable-radix-cache is pinned; the candidate layer removes --disable-radix-cache",
-        ),
-        (
-            ("--watchdog-timeout", "300"),
-            {"candidate": LaunchDelta(args_add=("--watchdog-timeout", "300"))},
-            LayerSource.RUNNER,
-            "--watchdog-timeout 300 is pinned; the runner layer sets --watchdog-timeout 600",
+            {"user": LaunchDelta(args_remove=("--disable-radix-cache",))},
+            LayerSource.USER,
+            "--disable-radix-cache is pinned; the user layer removes --disable-radix-cache",
         ),
         (
             ("--max-running-requests", "64"),
@@ -253,7 +219,7 @@ def test_a_launch_that_serves_its_pins_as_given_composes(pinned):
             "--max-running-requests 64 is pinned; no layer sets --max-running-requests",
         ),
     ],
-    ids=["user-value", "candidate-value", "candidate-removal", "runner-floor", "never-set"],
+    ids=["user-value", "user-removal", "never-set"],
 )
 def test_a_launch_that_breaks_a_pin_is_refused_naming_the_layer(pinned, changes, source, detail):
     refusal = _refusal(pinned_args=pinned, **changes)
@@ -285,18 +251,12 @@ def test_the_runners_metrics_flag_is_no_abbreviation_of_a_flag_pinned_unset():
         ),
         (
             "--max-running-requests",
-            {"candidate": LaunchDelta(args_add=("--max-running-requests", "64"))},
-            LayerSource.CANDIDATE,
-            "--max-running-requests is pinned unset; the candidate layer sets --max-running-requests 64",
-        ),
-        (
-            "--watchdog-timeout",
-            {},
-            LayerSource.RUNNER,
-            "--watchdog-timeout is pinned unset; the runner layer sets --watchdog-timeout 600",
+            {"user": LaunchDelta(args_add=("--max-running-requests", "64"))},
+            LayerSource.USER,
+            "--max-running-requests is pinned unset; the user layer sets --max-running-requests 64",
         ),
     ],
-    ids=["base", "candidate", "runner-floor"],
+    ids=["base", "user"],
 )
 def test_a_launch_that_sets_an_unset_pin_is_refused_naming_the_layer(unset, changes, source, detail):
     refusal = _refusal(pinned_unset=(unset,), **changes)
@@ -315,17 +275,17 @@ def test_a_launch_that_sets_an_unset_pin_is_refused_naming_the_layer(unset, chan
 def test_a_pinned_switch_is_broken_by_its_negation_added_after_it(pinned, added):
     base = _base(args=("--tp", "8", pinned))
 
-    refusal = _refusal(base, pinned_args=(pinned,), candidate=LaunchDelta(args_add=(added,)))
+    refusal = _refusal(base, pinned_args=(pinned,), user=LaunchDelta(args_add=(added,)))
 
-    assert (refusal.step, refusal.source) == (FailedStep.PINNED_ARG_CHANGED, LayerSource.CANDIDATE)
-    assert refusal.detail == f"{pinned} is pinned; the candidate layer sets {added}"
+    assert (refusal.step, refusal.source) == (FailedStep.PINNED_ARG_CHANGED, LayerSource.USER)
+    assert refusal.detail == f"{pinned} is pinned; the user layer sets {added}"
 
 
 def test_a_pinned_switch_stands_when_the_last_of_it_and_its_negation_is_the_pin():
     base = _base(args=("--tp", "8", "--no-enable-prefix-caching"))
-    candidate = LaunchDelta(args_add=("--enable-prefix-caching",))
+    user = LaunchDelta(args_add=("--enable-prefix-caching",))
 
-    assert isinstance(_compose(base, pinned_args=("--enable-prefix-caching",), candidate=candidate), Launch)
+    assert isinstance(_compose(base, pinned_args=("--enable-prefix-caching",), user=user), Launch)
 
 
 def test_the_last_copy_of_a_repeated_base_flag_is_the_one_a_pin_checks():
@@ -487,8 +447,8 @@ def test_unknown_keys_are_refused():
 
 
 def test_the_digest_keeps_argv_order_and_covers_the_client():
-    launch = _launch(candidate=LaunchDelta(args_add=("--a", "--b")))
-    swapped = _launch(candidate=LaunchDelta(args_add=("--b", "--a")))
+    launch = _launch(user=LaunchDelta(args_add=("--a", "--b")))
+    swapped = _launch(user=LaunchDelta(args_add=("--b", "--a")))
 
     assert launch.digest() != swapped.digest()
     assert launch.digest() != replace(launch, client=replace(launch.client, seed=5)).digest()
@@ -548,11 +508,10 @@ def test_the_guard_masks_the_servers_cards_for_rocr_and_numbers_them_from_zero_f
         "GPU_DEVICE_ORDINAL",
     ],
 )
-@pytest.mark.parametrize("layer", ["user", "candidate"])
-def test_no_layer_may_set_a_device_mask_beside_the_guards(name, layer):
-    refusal = _refusal(**{layer: LaunchDelta(env_set={name: "0"})})
+def test_no_layer_may_set_a_device_mask_beside_the_guards(name):
+    refusal = _refusal(user=LaunchDelta(env_set={name: "0"}))
 
-    assert (refusal.step, refusal.source) == (FailedStep.CONFIG_INVALID, LayerSource(layer))
+    assert (refusal.step, refusal.source) == (FailedStep.CONFIG_INVALID, LayerSource.USER)
     assert name in refusal.detail
     assert name in runner_owned(_base()).env
 
@@ -616,26 +575,25 @@ def test_a_base_that_raises_the_ready_timeout_is_kept_and_the_guard_replaces_its
     )
 
 
-@pytest.mark.parametrize("layer", ["user", "candidate"])
-def test_the_guard_replaces_a_ready_timeout_any_layer_sets(layer):
+def test_the_guard_replaces_a_ready_timeout_any_layer_sets():
     """A round's user layer re-states its base's environment, so a layer that sets the ready timeout is not refused:
     the guard's value replaces it, and the launch records whose value it replaced."""
-    launch = _launch(_VLLM_BASE, **{layer: LaunchDelta(env_set={"VLLM_ENGINE_READY_TIMEOUT_S": "600"})})
+    launch = _launch(_VLLM_BASE, user=LaunchDelta(env_set={"VLLM_ENGINE_READY_TIMEOUT_S": "600"}))
 
     entry = {entry.name: entry for entry in launch.env_sources}["VLLM_ENGINE_READY_TIMEOUT_S"]
     assert (entry.value, entry.source, entry.overrode) == (
         str(READY_TIMEOUT_SEC),
         LayerSource.GUARD,
-        (LayerSource(layer),),
+        (LayerSource.USER,),
     )
     assert "VLLM_ENGINE_READY_TIMEOUT_S" not in runner_owned(_VLLM_BASE).env
 
 
-@pytest.mark.parametrize("candidate", [LaunchDelta(), LaunchDelta(env_set={"SGLANG_CUDA_COREDUMP_BEFORE_CRASH": "1"})])
-def test_the_guard_turns_off_the_core_dumps_sglang_waits_for_before_it_exits_a_crash(candidate):
+@pytest.mark.parametrize("user", [LaunchDelta(), LaunchDelta(env_set={"SGLANG_CUDA_COREDUMP_BEFORE_CRASH": "1"})])
+def test_the_guard_turns_off_the_core_dumps_sglang_waits_for_before_it_exits_a_crash(user):
     """SGLang's crash handler asks its schedulers for GPU core dumps and waits 60 s for them before it exits; a round's
     processes write no core dump, so the wait would only hold the cards of a server that already died."""
-    sources = {entry.name: entry for entry in _launch(candidate=candidate).env_sources}
+    sources = {entry.name: entry for entry in _launch(user=user).env_sources}
     entry = sources["SGLANG_CUDA_COREDUMP_BEFORE_CRASH"]
 
     assert (entry.value, entry.source) == ("0", LayerSource.GUARD)
@@ -690,31 +648,29 @@ def test_a_pinned_context_flag_is_served_by_any_of_its_spellings(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "context, candidate, detail",
+    "context, user, detail",
     [
         (
             ("--ctx-size", "8192"),
             LaunchDelta(args_add=("-c", "4096")),
-            "--ctx-size 8192 is pinned; the candidate layer sets -c 4096",
+            "--ctx-size 8192 is pinned; the user layer sets -c 4096",
         ),
         (
             ("-c", "8192"),
             # A removal spec must start with a long flag, so a layer drops -c by naming both spellings.
             LaunchDelta(args_remove=("--ctx-size -c",)),
-            "--ctx-size 8192 is pinned; the candidate layer removes -c",
+            "--ctx-size 8192 is pinned; the user layer removes -c",
         ),
     ],
     ids=["other-spelling-added", "other-spelling-removed"],
 )
-def test_a_pinned_context_flag_is_broken_by_any_of_its_spellings(tmp_path, context, candidate, detail):
+def test_a_pinned_context_flag_is_broken_by_any_of_its_spellings(tmp_path, context, user, detail):
     (tmp_path / "Qwen-Q8_0.gguf").write_text("")
 
-    refusal = _llamacpp_compose(
-        tmp_path, args=("-ngl", "99", *context), pinned_args=("--ctx-size", "8192"), candidate=candidate
-    )
+    refusal = _llamacpp_compose(tmp_path, args=("-ngl", "99", *context), pinned_args=("--ctx-size", "8192"), user=user)
 
     assert isinstance(refusal, Refusal), refusal
-    assert (refusal.step, refusal.source) == (FailedStep.PINNED_ARG_CHANGED, LayerSource.CANDIDATE)
+    assert (refusal.step, refusal.source) == (FailedStep.PINNED_ARG_CHANGED, LayerSource.USER)
     assert refusal.detail == detail
 
 
@@ -885,11 +841,9 @@ def test_compose_decides_a_pin_on_the_launch_a_kept_change_leaves(tmp_path, pinn
 
 
 def test_an_abbreviated_pinned_flag_is_named_as_the_layer_wrote_it():
-    refusal = _refusal(
-        pinned_args=("--context-length", "65536"), candidate=LaunchDelta(args_add=("--context-len", "4096"))
-    )
+    refusal = _refusal(pinned_args=("--context-length", "65536"), user=LaunchDelta(args_add=("--context-len", "4096")))
 
-    assert refusal.detail == "--context-length 65536 is pinned; the candidate layer sets --context-len 4096"
+    assert refusal.detail == "--context-length 65536 is pinned; the user layer sets --context-len 4096"
 
 
 def test_an_option_the_guard_sets_is_no_abbreviation_of_a_pinned_flag():

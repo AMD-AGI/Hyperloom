@@ -5,28 +5,13 @@
 
 from __future__ import annotations
 
-from hyperloom.common.benchmark_config import DATASET_PATH_ENV, configured_benchmark, is_agentx
 from hyperloom_common.coerce import optional_positive_float
 
 import argparse
-import os
-from dataclasses import dataclass
 from math import isfinite
 from typing import Any, Iterable, Mapping
 
-from hyperloom_common.env import env_bool, env_float, env_str
-
-INTVTY_V1 = "intvty_v1"
-
-_AGENTX_ENV = "HYPERLOOM_AGENTX"
-_PROMPT_DATASET_FIELD = "prompt_dataset"
-
-# The value ``SharedState.benchmark_mode`` carries for an AgentX session, stamped at seed so it outlives the shell
-# that started the run.
-_AGENTX_MODE = "agentx"
-
-# The ``SharedState`` attribute holding the baseline's graded-axis snapshot.
-_BASELINE_PERF_ATTR = "baseline_perf"
+from hyperloom_common.env import env_float
 
 # Graded axis names, which are also the snapshot keys they are read from. InferenceX publishes a 2-D Pareto frontier
 # with interactivity on x and per-chip throughput on y, and no fixed interactivity target, so trading one for the
@@ -44,10 +29,6 @@ TOTAL_TOKEN_THROUGHPUT = "total_token_throughput"
 DECODE_SPEED_P50 = "decode_speed_p50"
 TPOT_P50_MS = "tpot_p50_ms"
 _MS_PER_SECOND = 1000.0
-
-# Every percentile of the interactivity family. A consumer asking "was this graded on interactivity" must read this
-# rather than one axis name, or it silently answers no the next time the graded percentile moves.
-INTVTY_OBJECTIVES = (GRADED_INTVTY, GRADED_INTVTY_P50)
 
 # The y axis InferenceX plots the frontier on. Reported, not graded: tensor parallelism is fixed for a session, so
 # dividing both sides of a ratio by it leaves the guard's verdict unchanged.
@@ -114,86 +95,6 @@ GRADED_INTVTY_P50_CHECKPOINT = "e2e_norm_intvty_p50_1800s"
 AGENTX_CHECKPOINT_SEC = 1800.0
 AGENTX_CHECKPOINT_MAX_DROP_PCT = 2.0
 
-VERDICT_KEEP = "KEEP"
-VERDICT_REVERT = "REVERT"
-
-
-def agentx_enabled(env: Mapping[str, str] | None = None) -> bool:
-    """Return whether CLI workload translation or a bound YAML selects AgentX."""
-    return is_agentx(configured_benchmark(env)) or env_bool(_AGENTX_ENV, env=env)
-
-
-def prompt_dataset(env: Mapping[str, str] | None = None) -> str:
-    """The prompt dataset the fixed rounds send, as given: ``DATASET_PATH`` exported, else set in the bound YAML's
-    envs. Empty when they send random prompts, and for AgentX, whose rounds replay traces whatever it is set to."""
-    if agentx_enabled(env):
-        return ""
-    envs = configured_benchmark(env).get("envs")
-    bound = envs.get(DATASET_PATH_ENV) if isinstance(envs, Mapping) else None
-    return str((os.environ if env is None else env).get(DATASET_PATH_ENV) or bound or "").strip()
-
-
-def recorded_prompt_dataset(state: Any) -> str:
-    """The prompt dataset *state* (a ``SharedState`` or its mapping) records its fixed rounds send; empty when none."""
-    recorded = (
-        state.get(_PROMPT_DATASET_FIELD) if isinstance(state, Mapping) else getattr(state, _PROMPT_DATASET_FIELD, "")
-    )
-    return str(recorded or "").strip()
-
-
-def prompt_dataset_session(state: Any) -> bool:
-    """Whether *state* records a session whose fixed rounds send a prompt dataset. ISL and OSL do not describe its
-    requests, so no store keyed on them files it."""
-    return bool(recorded_prompt_dataset(state))
-
-
-def request_lengths_from_data(env: Mapping[str, str] | None = None) -> bool:
-    """Whether a round's requests take their lengths from a corpus (AgentX traces, a prompt dataset), so that ISL and
-    OSL do not bound them."""
-    return agentx_enabled(env) or bool(prompt_dataset(env))
-
-
-def is_agentx_mode(benchmark_mode: Any) -> bool:
-    """Whether a ``benchmark_mode`` names the agentic workload."""
-    return str(benchmark_mode or "").strip().lower() == _AGENTX_MODE
-
-
-def agentx_replay_session(state: Any) -> bool:
-    """Whether *state* records an AgentX session whose rounds replay traces, i.e. not one on the MLPerf backend."""
-    from hyperloom.common.agentx_workload import BACKEND_ENV, is_mlperf_backend
-
-    backend = str(getattr(state, "agentx_backend", "") or "")
-    return is_agentx_mode(getattr(state, "benchmark_mode", "")) and not is_mlperf_backend({BACKEND_ENV: backend})
-
-
-def agentx_active(*, benchmark_mode: Any = "") -> bool:
-    """Whether either persisted workload identity or the environment enables AgentX."""
-    return agentx_enabled() or is_agentx_mode(benchmark_mode)
-
-
-def intvty_grading_enabled(*, benchmark_mode: str = "") -> bool:
-    """True when interactivity grading applies; ``benchmark_mode`` is a parameter to keep this module a leaf."""
-    # Passing the mode matters: the env var describes only the shell that happens to be running, so a re-baseline or
-    # integrate round in a subprocess would otherwise grade an agentic measurement on the synthetic axis.
-    # The MLPerf harness publishes no per-request OSL/E2EL series, so its sessions grade on output throughput;
-    # asking for interactivity there would only degrade every round. Adding that series upstream in
-    # mlcommons/endpoints is future work, if MLPerf mandates grading on interactivity.
-    from hyperloom.common.agentx_workload import is_mlperf_backend
-
-    if is_mlperf_backend():
-        return False
-    raw = env_str("HYPERLOOM_PERF_METRIC").strip().lower()
-    if raw:
-        return raw == INTVTY_V1
-    if agentx_enabled():
-        return True
-    return is_agentx_mode(benchmark_mode)
-
-
-def intvty_serving_grading_enabled(*, scriptable: bool = False, benchmark_mode: str = "") -> bool:
-    """Interactivity grading, limited to non-scriptable serving runs, which have no interactivity axis."""
-    return intvty_grading_enabled(benchmark_mode=benchmark_mode) and not scriptable
-
 
 def parse_intvty_noise_pct() -> float:
     """Noise band in percent from ``HYPERLOOM_PERF_NOISE_PCT``."""
@@ -220,62 +121,6 @@ def decode_speed_of(source: Mapping[str, Any]) -> float | None:
     return None if tpot_ms is None else _MS_PER_SECOND / tpot_ms
 
 
-def perf_snapshot_from_mapping(source: Mapping[str, Any] | None) -> dict[str, float] | None:
-    """The graded axes from a measurement or a ``current_best``; None unless both interactivity percentiles and the
-    total throughput are positive."""
-    # Requiring all of them is what stops a lane half-applying the objective. A total that is absent, null or
-    # non-positive coalesces to input plus output. The decode speed is the exception: it is added only with a positive
-    # TPOT, and :func:`guard_holds` breaks its guard when one side has it and the other does not.
-    if not isinstance(source, Mapping):
-        return None
-    intvty = optional_positive_float(source.get(GRADED_INTVTY))
-    intvty_p50 = optional_positive_float(source.get(GRADED_INTVTY_P50))
-    duration = optional_positive_float(source.get(GRADED_DURATION)) or optional_positive_float(source.get("duration"))
-    error_rate = _non_negative(source.get(GRADED_ERROR_RATE))
-    inp = optional_positive_float(source.get("input_throughput"))
-    out = optional_positive_float(source.get(GRADED_OUTPUT)) or optional_positive_float(source.get("tput"))
-    total = optional_positive_float(source.get(GRADED_TOTAL)) or optional_positive_float(
-        source.get(TOTAL_TOKEN_THROUGHPUT)
-    )
-    if total is None and inp is not None and out is not None:
-        total = inp + out
-    if intvty is None or intvty_p50 is None or total is None:
-        return None
-    snap: dict[str, float] = {
-        GRADED_INTVTY: intvty,
-        GRADED_INTVTY_P50: intvty_p50,
-        GRADED_TOTAL: total,
-    }
-    for key, value in (
-        ("input_throughput", inp),
-        (GRADED_OUTPUT, out),
-        ("tpot_p90_ms", optional_positive_float(source.get("tpot_p90_ms"))),
-        ("ttft_p50_ms", optional_positive_float(source.get("ttft_p50_ms"))),
-        ("ttft_p90_ms", optional_positive_float(source.get("ttft_p90_ms"))),
-        (TPOT_P50_MS, optional_positive_float(source.get(TPOT_P50_MS))),
-        (DECODE_SPEED_P50, decode_speed_of(source)),
-        (GRADED_OUTPUT_PER_GPU, optional_positive_float(source.get(GRADED_OUTPUT_PER_GPU))),
-        (GRADED_INTVTY_P50_CHECKPOINT, optional_positive_float(source.get(GRADED_INTVTY_P50_CHECKPOINT))),
-        (GRADED_DURATION, duration),
-        (GRADED_ERROR_RATE, error_rate),
-        (GRADED_UNSERVED_REQUESTS, _non_negative(source.get(GRADED_UNSERVED_REQUESTS))),
-        (GRADED_REQUESTS_TOTAL, optional_positive_float(source.get(GRADED_REQUESTS_TOTAL))),
-    ):
-        if value is not None:
-            snap[key] = value
-    snap.update({key: source[key] for key in _AGENTX_EVIDENCE if key in source})
-    return snap
-
-
-def output_tput_of(source: Mapping[str, Any] | None) -> float:
-    """Output throughput from a measurement or a ``current_best``; 0.0 when absent."""
-    if not isinstance(source, Mapping):
-        return 0.0
-    return float(
-        optional_positive_float(source.get(GRADED_OUTPUT)) or optional_positive_float(source.get("tput")) or 0.0
-    )
-
-
 def axis_of(snapshot: Mapping[str, float] | None, key: str) -> float:
     """One axis from a perf snapshot; 0.0 when unavailable."""
     if not isinstance(snapshot, Mapping):
@@ -286,21 +131,6 @@ def axis_of(snapshot: Mapping[str, float] | None, key: str) -> float:
 def snapshot_axis(metric: str) -> str:
     """The key a perf snapshot carries round metric *metric* under: the snapshot normalises total token throughput."""
     return GRADED_TOTAL if metric == TOTAL_TOKEN_THROUGHPUT else metric
-
-
-def total_tput_of(snapshot: Mapping[str, float] | None) -> float:
-    """Total token throughput from a perf snapshot; 0.0 when unavailable."""
-    return axis_of(snapshot, GRADED_TOTAL)
-
-
-def baseline_on_axis(state: Any, objective: str) -> float | None:
-    """The session baseline read on *objective*'s axis, or None when that axis was not measured."""
-    # A ledger divides by this, so an output baseline must never stand in for an interactivity objective.
-    if objective in INTVTY_OBJECTIVES:
-        value = axis_of(getattr(state, _BASELINE_PERF_ATTR, None), objective)
-    else:
-        value = float(getattr(state, "baseline_tput", 0.0) or 0.0)
-    return value if value > 0 else None
 
 
 def graded_axes_of(source: Mapping[str, Any] | None) -> dict[str, float]:
@@ -343,50 +173,11 @@ def graded_axes_of(source: Mapping[str, Any] | None) -> dict[str, float]:
     return axes
 
 
-def resolve_grading_anchor_perf(state: Any) -> tuple[dict[str, float] | None, str]:
-    """Grading anchor: the current-best snapshot, falling back to the baseline; ``reason`` names any failure."""
-    # A ``current_best`` that exists but carries no axes must not fall through to ``baseline_perf`` -- that would
-    # anchor a candidate against a recipe it was never measured on.
-    current_best = getattr(state, "current_best", None)
-    if current_best:
-        snap = perf_snapshot_from_mapping(current_best)
-        if snap is not None:
-            return snap, ""
-        return None, "current_best_axes_missing"
-    baseline_snap = perf_snapshot_from_mapping(getattr(state, _BASELINE_PERF_ATTR, None))
-    if baseline_snap is not None:
-        return baseline_snap, ""
-    return None, "baseline_perf_missing"
-
-
 def _within_band(candidate: float, anchor: float, band_pct: float) -> bool:
     """Whether *candidate* is not worse than *anchor* by more than the band."""
     if anchor <= 0:
         return True
     return candidate >= anchor * (1.0 - band_pct / _PERCENT)
-
-
-def stamp_output_per_gpu(measurement: Any, tp: Any) -> None:
-    """Derive the frontier's y axis onto *measurement* in place; a non-positive chip count leaves it unstamped.
-
-    The chip count is the tensor-parallel degree, the same stand-in the roofline ceiling already divides by. It
-    undercounts a deployment that spreads over data or pipeline parallelism; correcting it belongs with those callers,
-    since a second denominator here would publish two different per-GPU figures for one session.
-    """
-    if not isinstance(measurement, dict):
-        return
-    chips = optional_positive_float(tp)
-    out = optional_positive_float(measurement.get(GRADED_OUTPUT)) or optional_positive_float(measurement.get("tput"))
-    if chips is None or out is None:
-        return
-    measurement[GRADED_OUTPUT_PER_GPU] = out / chips
-
-
-def with_output_per_gpu(measurement: Mapping[str, Any], tp: Any) -> dict[str, Any]:
-    """A copy of *measurement* carrying the per-GPU output, for a record written before its owner stamps it."""
-    stamped = dict(measurement)
-    stamp_output_per_gpu(stamped, tp)
-    return stamped
 
 
 def _unserved_rate_pct(side: Mapping[str, Any]) -> float | None:
@@ -439,21 +230,6 @@ def holds_within_band(
     return _within_band(axis_of(candidate, key), axis_of(anchor, key), band)
 
 
-def guard_holds(
-    candidate: Mapping[str, float],
-    anchor: Mapping[str, float],
-    key: str,
-    *,
-    noise_pct: float | None = None,
-) -> bool:
-    """Whether a KEEP guard on *key* holds: the candidate is within the noise band below the anchor, and one side
-    reporting the axis while the other does not breaks it, where :func:`holds_within_band` would read the missing side
-    as 0.0 and let it pass. A snapshot always has the interactivity and total axes, so this only bites on the decode
-    speed of a measurement without a positive ``tpot_p50_ms``; with neither side reporting it there is nothing to
-    hold."""
-    return (key in candidate) == (key in anchor) and holds_within_band(candidate, anchor, key, noise_pct=noise_pct)
-
-
 def _ceiling_veto(observed: Any, ceiling: float | None, *, exceeded: str, unmeasured: str) -> str:
     """``exceeded`` over the ceiling, ``unmeasured`` without a usable reading, else ""; "" when no ceiling is set.
 
@@ -489,8 +265,8 @@ def latency_veto_reason(observed_ms: Any, budget_ms: float) -> str:
     return _ceiling_veto(observed_ms, budget_ms, exceeded=LATENCY_BUDGET_EXCEEDED, unmeasured=LATENCY_UNMEASURED)
 
 
-# The session latency budget, ``--max-latency-ms``, as ``hyperloom optimize`` and ``hyperloom-multibranch run`` both
-# take it: the flag, and the stop when the baseline itself breaks it. The veto it puts on a candidate is
+# The session latency budget, ``--max-latency-ms``, as ``hyperloom run`` takes it: the flag, and the stop when the
+# baseline itself breaks it. The veto it puts on a candidate is
 # :func:`latency_veto_reason`.
 
 #: The stop reason when the baseline's own latency breaks the budget.
@@ -540,74 +316,6 @@ def add_latency_budget_argument(parser: argparse._ActionsContainer, frameworks: 
     )
 
 
-_POWER_UNMEASURED = "power_unmeasured"
-_POWER_BUDGET_EXCEEDED = "power_budget_exceeded"
-_GPU_POWER_BUDGET_EXCEEDED = "gpu_power_budget_exceeded"
-_POWER_VETO_REASONS = frozenset({_POWER_UNMEASURED, _POWER_BUDGET_EXCEEDED, _GPU_POWER_BUDGET_EXCEEDED})
-
-
-def power_veto_reason(
-    by_gpu_w: Any,
-    *,
-    total_budget_w: float = 0.0,
-    per_gpu_budget_w: Mapping[str, float] | None = None,
-) -> str:
-    """Why the power budgets refuse this candidate, or "" when they do not.
-
-    *by_gpu_w* is each serving card's mean power over the measured round, keyed by physical GPU id. *total_budget_w*
-    caps their sum (``--max-power-w``); *per_gpu_budget_w* caps individual cards (``--max-per-gpu-power-w``). A card
-    with no limit of its own is bound only by the total, and a limited card that did not serve this round is not
-    judged on it. Off entirely when neither budget is set. Fails closed on a candidate with no per-card reading: a
-    constraint nobody measured is not one anybody satisfied.
-    """
-    limits = {str(gpu): float(watts) for gpu, watts in (per_gpu_budget_w or {}).items() if watts and watts > 0}
-    total = float(total_budget_w or 0.0)
-    if total <= 0 and not limits:
-        return ""
-    if not isinstance(by_gpu_w, Mapping) or not by_gpu_w:
-        return _POWER_UNMEASURED
-    readings: dict[str, float] = {}
-    for gpu, watts in by_gpu_w.items():
-        if isinstance(watts, bool) or not isinstance(watts, (int, float)) or not isfinite(watts) or watts <= 0:
-            return _POWER_UNMEASURED
-        readings[str(gpu)] = float(watts)
-    if any(gpu in readings and readings[gpu] > limit for gpu, limit in limits.items()):
-        return _GPU_POWER_BUDGET_EXCEEDED
-    if total > 0 and sum(readings.values()) > total:
-        return _POWER_BUDGET_EXCEEDED
-    return ""
-
-
-def native_agentx_veto(source: Mapping[str, Any], state: Any) -> str:
-    """Refuse diagnostic, invalid or differently configured evidence in an AgentX session.
-
-    Validity is the report mapper's verdict (``round_measurement``). An MLPerf session's rounds are not AgentX trace replays and are not judged here.
-    """
-    if not agentx_replay_session(state):
-        return ""
-    if source.get("valid_measurement") is not True or source.get("diagnostic_only") is not False:
-        return "agentx_evidence_invalid"
-    anchor = getattr(state, "current_best", None) or getattr(state, _BASELINE_PERF_ATTR, None) or {}
-    identity = source.get("workload_identity")
-    if not identity or identity != anchor.get("workload_identity"):
-        return "agentx_workload_mismatch"
-    return ""
-
-
-def constraint_veto_reason(measurement: Any, state: Any) -> str:
-    """The first session constraint *measurement* breaks, or ""; the one reader every KEEP decision uses."""
-    source = measurement if isinstance(measurement, Mapping) else {}
-    return (
-        native_agentx_veto(source, state)
-        or latency_veto_reason(source.get(E2EL_MEAN_MS), float(getattr(state, "latency_budget_ms", 0.0) or 0.0))
-        or power_veto_reason(
-            source.get("gpu_power_by_gpu_w"),
-            total_budget_w=float(getattr(state, "power_budget_w", 0.0) or 0.0),
-            per_gpu_budget_w=getattr(state, "power_budget_per_gpu_w", None),
-        )
-    )
-
-
 #: Every measurement field a session constraint reads, with the mean power reported beside the per-card figures. A
 #: carrier that hands a measurement to a KEEP decision copies them together, so no lane drops one.
 CONSTRAINT_FIELDS = (
@@ -627,70 +335,16 @@ def constraint_fields(source: Any) -> dict[str, Any]:
     return {name: getattr(source, name, None) for name in CONSTRAINT_FIELDS}
 
 
-@dataclass(frozen=True)
-class GradedComparison:
-    """A candidate, the figure it must beat, and the verdict on that pair.
-
-    ``candidate`` and ``reference`` are both read on ``objective``. ``tput_*`` carry total throughput and are 0.0 off
-    AgentX. ``degrade_reason`` names why the interactivity axis did not apply on a session that asked for it.
-    ``veto_reason`` names a constraint that refused a candidate its throughput would otherwise have kept.
-    ``refused_by`` names, comma-joined, every interactivity gate the candidate failed.
-    """
-
-    objective: str
-    candidate: float
-    reference: float
-    verdict: str
-    tput_candidate: float = 0.0
-    tput_reference: float = 0.0
-    degrade_reason: str = ""
-    veto_reason: str = ""
-    refused_by: str = ""
-
-    @property
-    def comparable(self) -> bool:
-        """Whether both sides supplied the axes the session asked to be graded on.
-
-        A degraded pair still carries an output-axis figure, which is a useful diagnostic but not the objective the
-        session was configured for. Lanes that must not promote on a substitute axis read this rather than the
-        verdict, so an axis-less measurement fails closed instead of scoring as an output win.
-        """
-        return not self.degrade_reason
-
-    @property
-    def vetoed_by(self) -> str:
-        """The session constraint behind ``veto_reason``: ``power_budget`` or ``latency_budget``; ``""`` when none."""
-        if not self.veto_reason:
-            return ""
-        return "power_budget" if self.veto_reason in _POWER_VETO_REASONS else "latency_budget"
-
-    @property
-    def graded_on_intvty(self) -> bool:
-        """Whether the interactivity objective actually applied."""
-        return self.objective in INTVTY_OBJECTIVES
-
-
-@dataclass(frozen=True)
-class GradingAnchor:
-    """The reference a candidate is graded against in place of the session anchor; ``None`` keeps the session's."""
-
-    perf: Mapping[str, float] | None = None
-    tput: float | None = None
-
-
 __all__ = [
     "AGENTX_CHECKPOINT_MAX_DROP_PCT",
     "AGENTX_CHECKPOINT_SEC",
     "BASELINE_OVER_LATENCY_BUDGET",
     "BASELINE_OVER_LATENCY_BUDGET_EXPLANATION",
     "CONSTRAINT_FIELDS",
-    "DATASET_PATH_ENV",
     "DECODE_SPEED_P50",
     "DURATION_DRIFT_PCT",
     "E2EL_MEAN_MS",
     "ERROR_RATE_SLACK_PCT",
-    "GradedComparison",
-    "GradingAnchor",
     "GRADED_AXIS_KEYS",
     "GRADED_DURATION",
     "GRADED_ERROR_RATE",
@@ -704,39 +358,17 @@ __all__ = [
     "TOTAL_TOKEN_THROUGHPUT",
     "TPOT_P50_MS",
     "GRADED_UNSERVED_REQUESTS",
-    "INTVTY_OBJECTIVES",
-    "INTVTY_V1",
     "LATENCY_BUDGET_EXCEEDED",
     "LATENCY_UNMEASURED",
     "LATENCY_VETO_REASONS",
-    "VERDICT_KEEP",
-    "VERDICT_REVERT",
     "add_latency_budget_argument",
-    "agentx_active",
     "axis_of",
-    "baseline_on_axis",
     "decode_speed_of",
     "graded_axes_of",
-    "guard_holds",
     "holds_within_band",
     "incomparability_reason",
-    "intvty_grading_enabled",
-    "intvty_serving_grading_enabled",
-    "is_agentx_mode",
     "constraint_fields",
-    "constraint_veto_reason",
     "latency_veto_reason",
-    "power_veto_reason",
-    "prompt_dataset",
-    "prompt_dataset_session",
-    "recorded_prompt_dataset",
-    "request_lengths_from_data",
-    "output_tput_of",
     "parse_intvty_noise_pct",
-    "perf_snapshot_from_mapping",
-    "resolve_grading_anchor_perf",
     "snapshot_axis",
-    "stamp_output_per_gpu",
-    "with_output_per_gpu",
-    "total_tput_of",
 ]

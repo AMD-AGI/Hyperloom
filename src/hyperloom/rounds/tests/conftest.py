@@ -5,4 +5,9 @@
 
 from __future__ import annotations
 
-from hyperloom.orchestrator.tests._fixtures import _isolate_session_layout_env  # noqa: F401
+from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
+    _isolate_session_layout_env,
+    _kfd_nodes_in_pci_order,
+    _no_node_power_management,
+    _no_readable_cards,
+)

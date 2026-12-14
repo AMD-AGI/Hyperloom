@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.common.benchmark_config import BenchmarkPoint
+from hyperloom.common.benchmark_config import DATASET_PATH_ENV, BenchmarkPoint
 from hyperloom.common.outside_facts import (
     ENV_CONC,
     ENV_ISL,
@@ -44,7 +44,6 @@ from hyperloom.common.outside_facts import (
     ENV_RANDOM_RANGE_RATIO,
     ENV_RUN_EVAL,
 )
-from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.recipe import RecipeError
 from hyperloom.frameworks import framework_registry
 from hyperloom_common.fs_utils import file_sha256

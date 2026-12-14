@@ -190,7 +190,6 @@ def test_the_pinned_commit_as_it_is_runs_in_its_build_when_the_build_makes_execu
 
     assert [(r.id, r.kind) for r in environment.roots] == [(COMPONENT, "executable")]
     assert [ref.key for ref in environment.build_refs] == [built.inputs.key]
-    assert not environment.is_base
     assert (built.reused, again.status, again.reused) == (False, BuildStatus.BUILT, True)
 
 

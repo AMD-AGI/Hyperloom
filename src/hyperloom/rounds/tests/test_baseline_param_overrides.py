@@ -1,0 +1,488 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Baseline parameter override tests."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from hyperloom.rounds.suite.config import fixed_workload
+from hyperloom.rounds.workload.workload_envs import (
+    BenchmarkTarget,
+    LaunchLayer,
+    materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
+)
+from inference_suite import ClientPass, ClientTarget, ClientTool, client_argv
+
+
+# materialize_config_with_envs honors benchmark_script after gpu_type pop
+def _write_yaml(
+    path: Path,
+    *,
+    benchmark_script: str | None = None,
+    framework: str = "sglang",
+    model: str = "/path/models/Qwen-Qwen3-8B",
+) -> None:
+    cfg: dict = {
+        "benchmark": {
+            "framework": framework,
+            "model": model,
+            "precision": "bf16",
+            "run_mode": "local",
+            "envs": {"TP": 1, "CONC": 8, "ISL": 256, "OSL": 256},
+            "timeout_seconds": 600,
+            "profiler": {
+                "torch_profiler": {"enabled": False},
+                "system_profiler": {"enabled": False},
+            },
+            "gpu_selection": {"auto": False},
+        }
+    }
+    if benchmark_script is not None:
+        cfg["benchmark"]["benchmark_script"] = benchmark_script
+    with path.open("w") as f:
+        yaml.safe_dump(cfg, f)
+
+
+def test_materialize_config_with_envs_pins_the_explicit_benchmark_script(
+    tmp_path,
+):
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, benchmark_script="dsr1_fp8_mi300x.sh")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(
+            model_path="/path/models/DeepSeek-R1", gpu_type="mi300x", benchmark_script="sglang_mi300x.sh"
+        ),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    cfg = yaml.safe_load(materialized.read_text())
+    assert cfg["benchmark"]["benchmark_script"] == "sglang_mi300x.sh"
+    assert "runner_type" not in cfg["benchmark"]
+
+
+def test_materialize_config_with_envs_keeps_the_point_script_without_override(tmp_path):
+    """The board names no script: without an override the point keeps the one it carries."""
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, benchmark_script="dsr1_fp8_mi300x.sh")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    cfg = yaml.safe_load(materialized.read_text())
+    assert cfg["benchmark"]["benchmark_script"] == "dsr1_fp8_mi300x.sh"
+    assert "runner_type" not in cfg["benchmark"]
+
+
+def test_materialize_writes_operator_extra_env_but_not_its_credentials_into_vllm_yaml(tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        "INFERENCE_OPTIMIZER_EXTRA_ENV",
+        '{"VLLM_USE_BREAKABLE_CUDAGRAPH": "0", "KB_STORE_TOKEN": "kb-secret"}',
+    )
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, framework="vllm")
+    out = tmp_path / "out"
+    out.mkdir()
+    envs = yaml.safe_load(
+        materialize_config_with_envs(
+            base, out, target=BenchmarkTarget(gpu_type="mi355x"), options=MaterializeOptions(shape=WorkloadShape())
+        ).read_text()
+    )["benchmark"]["envs"]
+    assert envs["VLLM_USE_BREAKABLE_CUDAGRAPH"] == "0"
+    assert "KB_STORE_TOKEN" not in envs
+
+
+def test_kimi_materialize_enables_remote_client_trust(tmp_path):
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, model="/path/models/moonshotai-Kimi-K2.6")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path="/path/models/moonshotai-Kimi-K2.6", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
+
+    assert envs["SGLANG_ROCM_FUSED_DECODE_MLA"] == "0"
+    assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
+    assert "--trust-remote-code" in envs["EXTRA_SGLANG_ARGS"]
+
+
+def test_custom_tokenizer_auto_map_enables_client_and_server_trust(tmp_path):
+    model = tmp_path / "custom-tokenizer-model"
+    model.mkdir()
+    (model / "config.json").write_text(
+        """
+        {
+          "model_type": "custom_text",
+          "architectures": ["CustomForCausalLM"],
+          "auto_map": {"AutoTokenizer": ["tokenization_custom.CustomTokenizer", null]}
+        }
+        """,
+        encoding="utf-8",
+    )
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, model=str(model))
+    out = tmp_path / "out"
+    out.mkdir()
+
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path=str(model), gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
+
+    assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
+    assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
+    assert envs["HF_HUB_TRUST_REMOTE_CODE"] == "1"
+    assert "--trust-remote-code" in envs["EXTRA_SGLANG_ARGS"]
+
+
+def test_qwen36_materialize_enables_client_and_server_trust(tmp_path):
+    base = tmp_path / "base.yaml"
+    _write_yaml(
+        base,
+        framework="vllm",
+        model="/path/models/Qwen-Qwen3.6-35B-A3B",
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path="/path/models/Qwen-Qwen3.6-35B-A3B", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
+
+    assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
+    assert "--trust-remote-code" in envs["EXTRA_VLLM_ARGS"]
+
+
+def _write_yaml_with_server_args(
+    path: Path,
+    *,
+    framework: str,
+    env_key: str,
+    server_args: str,
+) -> None:
+    """Like ``_write_yaml`` but seeds a framework server-args env in the YAML."""
+    cfg: dict = {
+        "benchmark": {
+            "framework": framework,
+            "model": "/path/models/Qwen-Qwen3-8B",
+            "precision": "bf16",
+            "run_mode": "local",
+            "envs": {
+                "TP": 1,
+                "CONC": 8,
+                "ISL": 256,
+                "OSL": 256,
+                env_key: server_args,
+            },
+            "timeout_seconds": 600,
+            "profiler": {
+                "torch_profiler": {"enabled": False},
+                "system_profiler": {"enabled": False},
+            },
+            "gpu_selection": {"auto": False},
+        }
+    }
+    with path.open("w") as f:
+        yaml.safe_dump(cfg, f)
+
+
+def test_materialize_dedups_duplicate_vllm_attention_backend(tmp_path):
+    """A YAML EXTRA_VLLM_ARGS base + a variant's extra_server_args must not yield a duplicate --attention-backend in the materialized config (vLLM crashes EngineCoreProc on a duplicate)."""
+    base = tmp_path / "base.yaml"
+    _write_yaml_with_server_args(
+        base,
+        framework="vllm",
+        env_key="EXTRA_VLLM_ARGS",
+        server_args="--attention-backend ROCM_AITER_FA",
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        launch=LaunchLayer(extra_server_args="--attention-backend ROCM_FLASH"),
+        target=BenchmarkTarget(model_path="/path/models/Qwen-Qwen3-8B", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    vllm_args = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
+
+    assert vllm_args.count("--attention-backend") == 1, vllm_args
+    # last-wins: the variant override survives, the YAML base is dropped.
+    assert "ROCM_FLASH" in vllm_args
+    assert "ROCM_AITER_FA" not in vllm_args
+
+
+def test_materialize_keeps_sglang_repeated_attention_backend(tmp_path):
+    """SGLang tolerates a repeated flag (last-wins at the server), so materialize must NOT dedup it."""
+    base = tmp_path / "base.yaml"
+    _write_yaml_with_server_args(
+        base,
+        framework="sglang",
+        env_key="EXTRA_SGLANG_ARGS",
+        server_args="--attention-backend aiter",
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        launch=LaunchLayer(extra_server_args="--attention-backend triton"),
+        target=BenchmarkTarget(model_path="/path/models/Qwen-Qwen3-8B", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    sglang_args = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
+
+    assert sglang_args.count("--attention-backend") == 2, sglang_args
+
+
+# BaselineExecutor.__call__ end-to-end (subprocess mocked)
+
+
+def _make_ctx(params: dict) -> SimpleNamespace:
+    task = SimpleNamespace(task_id="t-baseline-1", params=params)
+    return SimpleNamespace(task=task, extra={})
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+# reference-script base layer (precedence + 0-degrade)
+def _fw_args(materialized: Path, env_name: str = "EXTRA_VLLM_ARGS") -> str:
+    cfg = yaml.safe_load(materialized.read_text())
+    return str(cfg["benchmark"]["envs"].get(env_name, ""))
+
+
+def _seed_reference(tmp_path, monkeypatch, *, server_args: str = "", envs: dict | None = None) -> None:
+    """Pin a session whose frozen base launch carries the reference recipe."""
+    from hyperloom.launch.tests._frozen_base import freeze_session_base
+
+    sd = tmp_path / "session"
+    sd.mkdir(parents=True, exist_ok=True)
+    freeze_session_base(sd, args=server_args.split(), env=envs)
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(sd))
+
+
+def test_reference_base_seeds_lowest_priority(tmp_path, monkeypatch):
+    """Reference flags appear in the framework env at lowest priority."""
+    _seed_reference(tmp_path, monkeypatch, server_args="--block-size 128 --attention-backend TRITON_ATTN")
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, framework="vllm", model="/path/models/X")
+    out = tmp_path / "out"
+    out.mkdir()
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    args = _fw_args(materialized)
+    assert "--block-size 128" in args
+    assert "TRITON_ATTN" in args
+
+
+def test_reference_base_reaches_a_caller_that_renders_its_own_yaml(tmp_path, monkeypatch):
+    """Every caller gets the recipe, not just the one that used to forward it."""
+    _seed_reference(
+        tmp_path,
+        monkeypatch,
+        server_args="--enable-prefix-caching",
+        envs={"AITER_SITUV2_A8W4": "1", "AITER_BF16_FP8_MOE_BOUND": "0"},
+    )
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, framework="vllm", model="/path/models/X")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape(), out_name="explore_base.with_envs.yaml"),
+    )
+
+    assert "--enable-prefix-caching" in _fw_args(materialized)
+    envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
+    assert envs["AITER_SITUV2_A8W4"] == "1"
+    assert envs["AITER_BF16_FP8_MOE_BOUND"] == "0"
+
+
+def test_reference_base_extra_args_override_wins(tmp_path, monkeypatch):
+    """A per-task extra_server_args override beats the reference base, deduped once."""
+    _seed_reference(tmp_path, monkeypatch, server_args="--block-size 128 --attention-backend TRITON_ATTN")
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, framework="vllm", model="/path/models/X")
+    out = tmp_path / "out"
+    out.mkdir()
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        launch=LaunchLayer(extra_server_args="--attention-backend ROCM_FLASH"),
+        target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    args = _fw_args(materialized)
+    # reference-only flag survives
+    assert args.count("--block-size") == 1
+    assert "--block-size 128" in args
+    # override flag wins and is not doubled
+    assert args.count("--attention-backend") == 1
+    assert "ROCM_FLASH" in args
+    assert "TRITON_ATTN" not in args
+
+
+def test_reference_and_extra_single_value_flag_deduped_recipe_wins(tmp_path, monkeypatch):
+    """A single-value flag in both reference and extra args collapses to last-wins."""
+    _seed_reference(tmp_path, monkeypatch, server_args="--gpu-memory-utilization 0.95")
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, framework="vllm", model="/path/models/X")
+    out = tmp_path / "out"
+    out.mkdir()
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        launch=LaunchLayer(extra_server_args="--kv-cache-dtype fp8 --gpu-memory-utilization 0.97"),
+        target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    args = _fw_args(materialized)
+    assert args.count("--gpu-memory-utilization") == 1
+    assert "0.97" in args and "0.95" not in args
+    assert "--kv-cache-dtype fp8" in args
+
+
+def _materialize_custom_tokenizer_model(tmp_path, monkeypatch, server_args: str, **launch) -> Path:
+    """Materialize a vLLM point of a model whose tokenizer is custom code, over a recipe of ``server_args``."""
+    model = tmp_path / "custom-tokenizer-model"
+    model.mkdir()
+    auto_map = {"AutoTokenizer": ["tokenization_custom.CustomTokenizer", None]}
+    (model / "config.json").write_text(json.dumps({"model_type": "custom_text", "auto_map": auto_map}))
+    _seed_reference(tmp_path, monkeypatch, server_args=server_args)
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, framework="vllm", model=str(model))
+    out = tmp_path / "out"
+    out.mkdir()
+
+    return materialize_config_with_envs(
+        base,
+        out,
+        launch=LaunchLayer(**launch),
+        target=BenchmarkTarget(model_path=str(model), gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+
+
+@pytest.mark.parametrize("opt_out", ["--no-trust-remote-code", "--no-trust_remote_code", "--no_trust_remote_code"])
+def test_reference_remote_code_opt_out_survives_a_custom_tokenizer_model(tmp_path, monkeypatch, opt_out):
+    """A recipe that turns remote code off keeps it off for a model whose tokenizer is custom code, server and client.
+
+    vLLM applies the last of a switch and its negation, so an appended ``--trust-remote-code`` would turn it back on.
+    """
+    materialized = _materialize_custom_tokenizer_model(tmp_path, monkeypatch, f"--max-model-len 4096 {opt_out}")
+
+    document = yaml.safe_load(materialized.read_text())
+    envs = document["benchmark"]["envs"]
+    args = envs["EXTRA_VLLM_ARGS"].split()
+    assert opt_out in args
+    assert "--trust-remote-code" not in args
+    assert (envs["BENCH_TRUST_REMOTE_CODE"], envs["HF_HUB_TRUST_REMOTE_CODE"]) == ("0", "0")
+    client = client_argv(
+        ClientTool("/opt/venv/bin/python", "/tools"),
+        ClientTarget("http://127.0.0.1:8888", str(tmp_path / "custom-tokenizer-model"), "m"),
+        fixed_workload(document),
+        ClientPass(seed=0, num_prompts=1, result=None),
+    )
+    assert "--trust-remote-code" not in client
+
+
+def test_an_operator_client_trust_outlives_a_reference_remote_code_opt_out(tmp_path, monkeypatch):
+    materialized = _materialize_custom_tokenizer_model(
+        tmp_path, monkeypatch, "--no-trust-remote-code", extra_envs={"BENCH_TRUST_REMOTE_CODE": "1"}
+    )
+
+    envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
+    assert "--trust-remote-code" not in envs["EXTRA_VLLM_ARGS"].split()
+    assert (envs["BENCH_TRUST_REMOTE_CODE"], envs["HF_HUB_TRUST_REMOTE_CODE"]) == ("1", "0")
+
+
+def test_a_remote_code_opt_out_in_the_task_args_counts(tmp_path, monkeypatch):
+    """The task's args turn remote code off as a recipe does."""
+    materialized = _materialize_custom_tokenizer_model(
+        tmp_path, monkeypatch, "--max-model-len 4096", extra_server_args="--no-trust-remote-code"
+    )
+
+    envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
+    args = envs["EXTRA_VLLM_ARGS"].split()
+    assert "--no-trust-remote-code" in args
+    assert "--trust-remote-code" not in args
+    assert (envs["BENCH_TRUST_REMOTE_CODE"], envs["HF_HUB_TRUST_REMOTE_CODE"]) == ("0", "0")
+
+
+def test_reference_envs_do_not_clobber_existing(tmp_path, monkeypatch):
+    """reference_envs use setdefault — never override a YAML/CLI-set env."""
+    _seed_reference(tmp_path, monkeypatch, envs={"VLLM_ROCM_USE_AITER": "0", "VLLM_FP8_PADDING": "1"})
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, framework="vllm", model="/path/models/X")
+    out = tmp_path / "out"
+    out.mkdir()
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        launch=LaunchLayer(extra_envs={"VLLM_ROCM_USE_AITER": "1"}),
+        target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
+    # extra_envs (CLI) wins over reference; the new reference key still lands.
+    assert envs["VLLM_ROCM_USE_AITER"] == "1"
+    assert envs["VLLM_FP8_PADDING"] == "1"
+
+
+def test_no_reference_recipe_is_a_no_op(tmp_path, monkeypatch):
+    """A session without a reference recipe renders exactly the plain YAML."""
+    _seed_reference(tmp_path, monkeypatch)
+    base = tmp_path / "base.yaml"
+    _write_yaml(base, framework="vllm", model="/path/models/X")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape(), out_name="x.yaml"),
+    )
+
+    assert _fw_args(materialized) == ""

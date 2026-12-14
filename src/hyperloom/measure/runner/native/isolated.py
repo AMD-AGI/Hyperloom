@@ -56,12 +56,17 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.bwrap import SYSTEM_ROOTS, BwrapPolicy, BwrapPolicyError
+from hyperloom.common.isolation.bwrap import SYSTEM_ROOTS, BwrapPolicy, BwrapPolicyError
 from hyperloom_common.cpu_list import cpu_list, runnable_cpus
 
 import hyperloom
-from hyperloom.common.agent_isolation import BwrapIsolation, NoIsolation, bwrap_isolation
-from hyperloom.common.confinement import Confinement, credential_paths, is_credential_location, toolchain_paths
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation, NoIsolation, bwrap_isolation
+from hyperloom.common.isolation.confinement import (
+    Confinement,
+    credential_paths,
+    is_credential_location,
+    toolchain_paths,
+)
 from hyperloom.common.id_map import unmapped_ids
 from hyperloom.measure import fsafe
 from hyperloom.measure.compile import BlobStore
@@ -246,7 +251,7 @@ def own_network_problem(found: BwrapIsolation) -> NoIsolation | None:
 
 
 def compile_bwrap() -> BwrapIsolation | NoIsolation:
-    """The compile's bubblewrap: :func:`~hyperloom.common.agent_isolation.bwrap_isolation`, where it also starts a
+    """The compile's bubblewrap: :func:`~hyperloom.common.isolation.agent_isolation.bwrap_isolation`, where it also starts a
     sandbox with a network of its own (:func:`own_network_problem`); else :class:`NoIsolation` naming why,
     ``transient`` where a probe gave no answer in time."""
     found = bwrap_isolation()
@@ -298,7 +303,7 @@ def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ:
     """The bubblewrap sandbox of the compile of ``laid`` in ``work`` by ``child``, whose environment is ``environ``.
 
     Writable: ``work`` alone. Read-only: what running the child's interpreter and the image's (which runs the build)
-    needs under ``environ`` (:func:`~hyperloom.common.confinement.toolchain_paths`: the system roots, this process's
+    needs under ``environ`` (:func:`~hyperloom.common.isolation.confinement.toolchain_paths`: the system roots, this process's
     interpreter's prefixes (the child's by default), the import path of the first ``python3`` on ``PATH``, every
     ``PATH`` entry, and each interpreter's own directory), the tree the child imports the builder from, the image's
     packages and the upstream build directory where they are not laid in ``work`` (:func:`_laid_in`: a farm's are,
@@ -307,7 +312,7 @@ def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ:
     ``/sys`` is only the CPU tree, ``/dev`` only the base nodes (``/dev/null`` and the like, no GPU), and the network is
     its own (loopback only). Every credential location of this process and the files it registers (the signing key
     among them) is absent: where a bound tree holds it, a directory is masked and a file left out of the tree, bound
-    entry by entry (:func:`~hyperloom.common.confinement.credential_paths`).
+    entry by entry (:func:`~hyperloom.common.isolation.confinement.credential_paths`).
 
     ``--die-with-parent`` is kept on whatever thread starts the compile: that thread waits for it, so it cannot end
     first, and only that flag lets a timeout's kill of bubblewrap end the sandbox, which runs in a session of its own.
@@ -367,7 +372,7 @@ def job_document(laid: LaidTree, factory: str) -> dict[str, Any]:
 
 
 class IsolatedBuilds:
-    """``runner(inputs) -> Build`` for :class:`~hyperloom_multibranch.toolbox.store_builds.StoreBuildDriver` (see the
+    """``runner(inputs) -> Build`` for :class:`~hyperloom.toolbox.store_builds.StoreBuildDriver` (see the
     module). ``isolation`` is how every compile is isolated, or what chooses it at each build (such as
     :func:`local_isolation` for a session that found none at its start: a bubblewrap whose probe gave no answer in time
     may answer later); :class:`Unisolated` refuses every build, naming its reasons; ``factories`` name each component's recipe factory as ``module:function``; ``child`` says what

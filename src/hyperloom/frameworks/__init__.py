@@ -5,7 +5,7 @@
 lives, the resolution of its source trees on this host, and the entry to the builds of a server built from source.
 
 How a server of a framework is launched is :mod:`inference_suite.frameworks`'s, which the registry derives from; what a
-multi-branch session does differently for a framework is :mod:`hyperloom_multibranch.frameworks`'s; the framework's
+session does for a framework in a way of its own is :mod:`hyperloom.frameworks.traits`'s; the framework's
 tuned kernel tables for a local test are :mod:`hyperloom.measure.framework`'s.
 """
 

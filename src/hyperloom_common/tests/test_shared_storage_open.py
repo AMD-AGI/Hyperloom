@@ -20,7 +20,7 @@ import pytest
 
 from hyperloom_common import io as io_module
 from hyperloom_common import shared_storage
-from hyperloom_common.io import SHARED, JsonLineFormat, append_jsonl, append_shared_jsonl, atomic_write_json
+from hyperloom_common.io import SHARED, JsonLineFormat, append_shared_jsonl, atomic_write_json
 from hyperloom_common.shared_storage import open_shared, open_shared_append
 from hyperloom_common.tests.shared_accounts import other_accounts
 from hyperloom_common.tests.fs_modes import setgid_dir
@@ -149,12 +149,6 @@ def test_append_shared_jsonl_makes_2775_parents_and_a_664_file_and_leaves_an_exi
     append_shared_jsonl(path, {"n": 2})
     assert [json.loads(line)["n"] for line in path.read_text().splitlines()] == [1, 2]
     assert _mode(path) == 0o640
-
-
-def test_append_jsonl_is_unchanged(tmp_path):
-    path = tmp_path / "plain" / "events.jsonl"
-    append_jsonl(path, {"n": 1}, make_parents=True)
-    assert path.read_text() == '{"n": 1}\n'
 
 
 def test_shared_atomic_write_replaces_a_file_another_account_made_unwritable(tmp_path):

@@ -3,12 +3,11 @@
 
 """Compose a round's launch from its frozen base and the config's layers.
 
-The order is fixed: base, user removals, user additions, candidate removals, candidate additions, the golden layer (when
-the round applies it), the guard (the round's model path, address, GPU mask or HRX card assignment, the framework's own ready timeout and its crash-dump switch), the runner's layer
-(with the framework's metrics flag when the round scrapes ``/metrics``), then the profiler layer of a profile round. A
-layer's flag beats every earlier group of the same flag; a later alias of it wins only because the engine applies the
-last one. Neither the user nor the candidate may set what the guard or the runner owns, nor, under a golden layer, what
-golden owns; such a layer is refused, not overridden, so the refusal names whose layer it was. The framework's own
+The order is fixed: base, user removals, user additions, the golden layer (when the round applies it), the guard (the
+round's model path, address, GPU mask or HRX card assignment, the framework's own ready timeout and its crash-dump
+switch), the framework's metrics flag when the round scrapes ``/metrics``, then the profiler layer of a profile round.
+A layer's flag beats every earlier group of the same flag; a later alias of it wins only because the engine applies the
+last one. The user may not set what the guard or the runner owns, nor, under a golden layer, what golden owns; such a layer is refused, not overridden, so the refusal names whose layer it was. The framework's own
 ready timeout and crash-dump switch are the exception: recipes raise the timeout for a slow start, and a round's user
 layer re-states its base's environment, so the guard's value replaces whatever a layer below set. A flag the server
 config pins must end the composition at its pinned values, and no layer may set a flag it pins unset; a launch that
@@ -41,7 +40,7 @@ from inference_suite.argv import (
     unset_pin_setter,
 )
 from inference_suite.contracts.base_launch import BaseLaunch, EnvValue, RunnerOwned
-from inference_suite.contracts.config import GoldenUse, LaunchDelta, RunnerLayer, ServerConfig, SuiteConfig
+from inference_suite.contracts.config import GoldenUse, LaunchDelta, ServerConfig, SuiteConfig
 from inference_suite.contracts.launch import (
     ClientInvocation,
     EvalInvocation,
@@ -148,7 +147,7 @@ def _layer_refusal(source: LayerSource, touch: _Touch, owned: _Touch, golden_hel
 
 
 def runner_owned(base: BaseLaunch) -> RunnerOwned:
-    """What no user or candidate layer on ``base`` may set: the base's runner-owned keys, the guard's and the metrics
+    """What no user layer on ``base`` may set: the base's runner-owned keys, the guard's and the metrics
     flag. A launch a round composed spells them, so a layer replayed from it leaves them out."""
     spec = framework_facts(Framework(base.framework))
     flags = {*base.runner_owned.args, *spec.round_flags()}
@@ -165,7 +164,6 @@ def _first_refusal(server: ServerConfig, base: BaseLaunch, owned: _Touch) -> Ref
     layers = (
         (LayerSource.BASE, base_touch),
         (LayerSource.USER, _delta_touch(server.user)),
-        (LayerSource.CANDIDATE, _delta_touch(server.candidate)),
     )
     golden_held = base.golden_al is not None
     return next(
@@ -225,22 +223,6 @@ class _Composer:
         self.unset_env(delta.env_unset, source)
         self.set_env(delta.env_set, source)
 
-    def apply_runner(self, runner: RunnerLayer, metrics_flag: str | None) -> None:
-        """Merge ``runner``, then ``metrics_flag`` when the round scrapes the server's ``/metrics``."""
-        prepended: dict[str, EnvValue] = {}
-        for name, value in runner.env_prepend.items():
-            previous = self.env.get(name)
-            if previous is not None and not isinstance(previous.value, str):
-                raise LaunchError(f"the runner prepends to {name}, whose value the base redacts")
-            prepended[name] = value if previous is None else f"{value}:{previous.value}"
-        self.set_env({**prepended, **runner.env_set}, LayerSource.RUNNER)
-        for flag, floor in runner.args_floor.items():
-            current = next((arg for arg in reversed(self.args) if _named(arg, canonical_flag_name(flag))), None)
-            if current is None or len(current.values) != 1 or float(current.values[0]) < floor:
-                self.add_args((flag, _number_text(floor)), LayerSource.RUNNER)
-        if metrics_flag is not None:
-            self.add_args((metrics_flag,), LayerSource.RUNNER)
-
 
 def _named(arg: LaunchArg, name: str) -> bool:
     return canonical_flag_name(arg.flag) == name
@@ -289,10 +271,6 @@ def _broken_pin_refusal(pin: tuple[str, ...], decision: PinDecision, composer: _
         detail = f"{pinned} is pinned; the {removal.by.value} layer removes {removal.name}"
         return Refusal(FailedStep.PINNED_ARG_CHANGED, removal.by, detail)
     return Refusal(FailedStep.PINNED_ARG_CHANGED, LayerSource.BASE, f"{pinned} is pinned; no layer sets {pin[0]}")
-
-
-def _number_text(value: float) -> str:
-    return str(int(value)) if float(value).is_integer() else str(value)
 
 
 def ready_timeout_sec(boot_budget_sec: float | None) -> int:
@@ -368,7 +346,6 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
 
     composer = _Composer(base)
     composer.apply_delta(server.user, LayerSource.USER)
-    composer.apply_delta(server.candidate, LayerSource.CANDIDATE)
     if server.golden is GoldenUse.APPLY and base.golden_al is not None:
         composer.add_args(base.golden_al.args, LayerSource.GOLDEN)
         composer.set_env(base.golden_al.env, LayerSource.GOLDEN)
@@ -380,7 +357,8 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
     composer.set_env(
         _guard_env(server, spec, config.deadlines.boot_budget_sec, facts.gpu_assignment), LayerSource.GUARD
     )
-    composer.apply_runner(server.runner, spec.metrics_flag if config.telemetry.kv else None)
+    if config.telemetry.kv and spec.metrics_flag is not None:
+        composer.add_args((spec.metrics_flag,), LayerSource.RUNNER)
     if facts.profiler is not None:
         composer.apply_delta(facts.profiler, LayerSource.PROFILE)
     refusal = _pin_refusal(server, composer, spec.options())

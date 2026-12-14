@@ -277,9 +277,6 @@ class RunLayout:
         staging.write_text(f"{active_unix:.3f}\n", encoding=_UTF8)
         os.replace(staging, self.boot_active_stamp)
 
-    def clear_ready_stamp(self) -> None:
-        self.ready_stamp.unlink(missing_ok=True)
-
     def claim(self) -> None:
         """Create the run_dir for one round.
 

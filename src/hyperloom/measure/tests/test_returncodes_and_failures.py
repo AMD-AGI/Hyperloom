@@ -465,7 +465,7 @@ def test_a_command_line_refusal_without_a_detail_is_still_a_candidate_serve_flag
 
 
 def test_a_launch_the_suite_refused_for_breaking_a_pin_is_a_candidate_failure_quoting_the_pin() -> None:
-    detail = "--max-model-len 131072 is pinned; the candidate layer sets --max-model-len 4096"
+    detail = "--max-model-len 131072 is pinned; the user layer sets --max-model-len 4096"
     verdict = classify_test_failure(
         returncode=1,
         evidence=FailureEvidence(step_failure=StepFailure(FailedStep.PINNED_ARG_CHANGED, detail)),
@@ -544,6 +544,21 @@ def test_a_probe_that_says_nothing_of_the_framework_leaves_the_verdict_to_the_lo
     for detail in details:
         verdict = _unknown_framework(detail, framework_changed)
         assert verdict == classify_test_failure(returncode=1, evidence=FailureEvidence()), detail
+
+
+@pytest.mark.parametrize(
+    ("detail", "unimportable"),
+    [
+        pytest.param("the probe ran\n/opt/py/bin/python cannot import sglang", True, id="last-line"),
+        pytest.param("/opt/py/bin/python cannot import sglang\n", True, id="trailing-newline"),
+        pytest.param("/opt/py/bin/python cannot import sglang\nthen the probe ran past 60 s", False, id="mid-line"),
+    ],
+)
+def test_the_probe_answer_counts_only_at_the_end_of_the_detail(detail: str, unimportable: bool) -> None:
+    """The probe says ``<python> cannot import <package>`` as the whole detail, so a line inside it that ends so is no
+    answer of the probe."""
+    verdict = _unknown_framework(detail, framework_changed=True)
+    assert (verdict.failure_class is FailureClass.CANDIDATE) is unimportable
 
 
 def test_a_stalled_server_is_unclear_and_does_not_settle_the_test_whatever_its_log_says() -> None:

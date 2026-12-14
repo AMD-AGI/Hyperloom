@@ -16,14 +16,15 @@ from hyperloom_common.io import (
     JsonFormat,
     JsonLineFormat,
     WriteOptions,
-    append_jsonl,
+    append_shared_jsonl,
     atomic_write_bytes,
     atomic_write_json,
     atomic_write_text,
     fsync_tree,
     fsync_tree_directories,
+    group_read_mode,
 )
-from hyperloom_common.tests.fs_modes import setgid_dir, umasked
+from hyperloom_common.tests.fs_modes import umasked
 
 
 def _tree(root: Path) -> Path:
@@ -150,22 +151,11 @@ def test_atomic_write_json_fsync(tmp_path):
     assert p.read_text().index('"a"') < p.read_text().index('"b"')
 
 
-def test_atomic_write_json_ensure_ascii_false_and_mode(tmp_path):
+def test_atomic_write_json_ensure_ascii_false_is_owner_only(tmp_path):
     p = tmp_path / "unicode.json"
-    atomic_write_json(
-        p,
-        {"msg": "café"},
-        fmt=JsonFormat(sort_keys=False, ensure_ascii=False),
-        options=WriteOptions(make_parents=True, mode=0o640),
-    )
+    with umasked(0o002):
+        atomic_write_json(p, {"msg": "café"}, fmt=JsonFormat(sort_keys=False, ensure_ascii=False))
     assert p.read_text(encoding="utf-8") == '{\n  "msg": "café"\n}'
-    # Group/other bits stripped: 0o640 clamped to owner-only.
-    assert stat.S_IMODE(p.stat().st_mode) == 0o600
-
-
-def test_atomic_write_text_mode(tmp_path):
-    p = tmp_path / "mode.txt"
-    atomic_write_text(p, "x", options=WriteOptions(mode=0o600))
     assert stat.S_IMODE(p.stat().st_mode) == 0o600
 
 
@@ -184,14 +174,6 @@ def test_atomic_write_bytes_preserve_mode_new_file_is_owner_only(tmp_path):
     assert stat.S_IMODE(p.stat().st_mode) == 0o600
 
 
-def test_atomic_write_bytes_mode_wins_over_preserve_mode(tmp_path):
-    p = tmp_path / "f.bin"
-    p.write_bytes(b"old")
-    p.chmod(0o644)
-    atomic_write_bytes(p, b"new", options=WriteOptions(mode=0o600, preserve_mode=True))
-    assert stat.S_IMODE(p.stat().st_mode) == 0o600
-
-
 @pytest.mark.parametrize(
     ("directory_mode", "expected"),
     [
@@ -200,58 +182,24 @@ def test_atomic_write_bytes_mode_wins_over_preserve_mode(tmp_path):
         pytest.param(0o750, 0o600, id="not-a-shared-tree"),
     ],
 )
-def test_atomic_write_group_read_follows_the_directory(tmp_path, directory_mode, expected):
-    shared = tmp_path / "session"
-    shared.mkdir()
-    shared.chmod(directory_mode)
-    if directory_mode & stat.S_ISGID and not shared.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
-    p = shared / "g.json"
-    atomic_write_text(p, "x", options=WriteOptions(group_read=True))
-    assert stat.S_IMODE(p.stat().st_mode) == expected
+def test_group_read_mode_follows_the_directory(directory_mode, expected):
+    assert group_read_mode(stat.S_IFDIR | directory_mode) == expected
 
 
-def test_atomic_write_group_read_yields_to_mode_and_preserve(tmp_path):
-    p = tmp_path / "m.txt"
-    atomic_write_text(p, "x", options=WriteOptions(mode=0o600, group_read=True))
-    assert stat.S_IMODE(p.stat().st_mode) == 0o600
-    q = tmp_path / "q.txt"
-    q.write_text("old")
-    q.chmod(0o600)
-    atomic_write_text(q, "new", options=WriteOptions(preserve_mode=True, group_read=True))
-    assert stat.S_IMODE(q.stat().st_mode) == 0o600
-
-
-def test_a_shared_group_read_write_makes_the_missing_parent_before_asking_it_for_its_group(tmp_path):
-    """Outside shared storage a ``shared`` write keeps its private mode, and ``group_read`` asks the parent for it:
-    the parent ``make_parents`` makes, which is not there before the call."""
-    top = setgid_dir(tmp_path / "top", 0o2750)
-    p = top / "missing" / "g.json"
-    with umasked(0o027):
-        atomic_write_text(p, "x", options=WriteOptions(shared=True, group_read=True, make_parents=True))
-    assert stat.S_IMODE(p.parent.stat().st_mode) == 0o2750, "made under the umask, keeping the setgid of its parent"
-    assert (p.read_text(), stat.S_IMODE(p.stat().st_mode)) == ("x", 0o640)
-
-
-class TestAppendJsonl:
+class TestAppendSharedJsonl:
     def test_appends_lines(self, tmp_path):
         p = tmp_path / "log.jsonl"
-        append_jsonl(p, {"i": 1})
-        append_jsonl(p, {"i": 2})
+        append_shared_jsonl(p, {"i": 1})
+        append_shared_jsonl(p, {"i": 2})
         lines = p.read_text().splitlines()
         assert lines == ['{"i": 1}', '{"i": 2}']
 
-    def test_make_parents(self, tmp_path):
-        p = tmp_path / "deep" / "log.jsonl"
-        append_jsonl(p, {"x": 1}, make_parents=True)
-        assert p.exists()
-
     def test_fsync(self, tmp_path):
         p = tmp_path / "log.jsonl"
-        append_jsonl(p, [1, 2], fsync=True)
+        append_shared_jsonl(p, [1, 2], fsync=True)
         assert p.read_text() == "[1, 2]\n"
 
     def test_line_format(self, tmp_path):
         p = tmp_path / "log.jsonl"
-        append_jsonl(p, {"b": 1, "a": "café"}, fmt=JsonLineFormat(ensure_ascii=False, sort_keys=True))
+        append_shared_jsonl(p, {"b": 1, "a": "café"}, fmt=JsonLineFormat(ensure_ascii=False, sort_keys=True))
         assert p.read_text(encoding="utf-8") == '{"a": "café", "b": 1}\n'

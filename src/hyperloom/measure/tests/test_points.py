@@ -55,10 +55,10 @@ from hyperloom.rounds.workload.workload_envs import (
 )
 from hyperloom.rounds.suite.config import suite_config
 from hyperloom.rounds.agentx_point import enable_profile
-from hyperloom.rounds.tests.test_suite_accuracy_round import _agentx_base
+from hyperloom.rounds.tests._agentx_point import agentx_base
 from hyperloom.rounds.tests.test_suite_config import _settings
-from hyperloom.launch.session_base import server_base
-from hyperloom.launch.tests._session_base import freeze_base
+from hyperloom.launch.frozen_base import server_base
+from hyperloom.launch.tests._frozen_base import freeze_base
 from inference_suite.contracts import SourcePointLaunch
 
 SERVER_ARGS = "--max-running-requests 77 --enable-dp-attention"
@@ -98,7 +98,7 @@ def blobs(tmp_path):
 
 
 def agentx_source(path: Path, conc: int) -> Path:
-    """The benchmark YAML an AgentX session at ``conc`` binds, written as ``hyperloom optimize`` writes it."""
+    """The benchmark YAML an AgentX session at ``conc`` binds, written as the session writes it."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
     write_agentx_benchmark(
@@ -471,7 +471,7 @@ def test_an_agentx_point_is_what_the_main_flow_hands_the_round_for_the_recipe_an
 
 
 def test_an_inferencex_point_is_seeded_with_the_server_base_it_is_rendered_with(tmp_path, model, blobs):
-    base = replace(_agentx_base(), args=("--tp", "2", "--mem-fraction-static", "0.71"))
+    base = replace(agentx_base(), args=("--tp", "2", "--mem-fraction-static", "0.71"))
     canonical = default_canonical(
         tmp_path / "canonical",
         primary_concurrency=32,
@@ -498,7 +498,7 @@ def test_each_point_is_seeded_with_the_source_launch_at_its_own_concurrency(tmp_
     """A value the recipe restates from the session's launch (32, at 32) leaves each point the source's own there."""
     by_conc = {4: ("--tp", "2", "--cuda-graph-max-bs", "4"), 32: ("--tp", "2", "--cuda-graph-max-bs", "32")}
     launches = tuple(SourcePointLaunch(conc, args, {}) for conc, args in by_conc.items())
-    base = _agentx_base()
+    base = agentx_base()
     base = replace(base, args=by_conc[32], point=replace(base.point, source_concs=(4, 32), source_launches=launches))
     canonical = default_canonical(
         tmp_path / "canonical",
@@ -523,7 +523,7 @@ def test_each_point_is_seeded_with_the_source_launch_at_its_own_concurrency(tmp_
 def test_a_point_seeded_at_another_concurrency_holds_the_sessions_pinned_flags():
     by_conc = {4: ("--tp", "2", "--cuda-graph-max-bs", "4"), 32: ("--tp", "2", "--cuda-graph-max-bs", "32")}
     launches = tuple(SourcePointLaunch(conc, args, {}) for conc, args in by_conc.items())
-    base = _agentx_base()
+    base = agentx_base()
     base = replace(base, args=by_conc[32], point=replace(base.point, source_concs=(4, 32), source_launches=launches))
     pins = ServerPins(("--cuda-graph-max-bs", "32"))
     canonical = points.CanonicalMeasurement(Path("c.yaml"), MeasurementSurface({}), 32, frozen_base=base, pins=pins)
@@ -534,7 +534,7 @@ def test_a_point_seeded_at_another_concurrency_holds_the_sessions_pinned_flags()
 def test_an_agentx_point_runs_on_the_sessions_frozen_base_as_the_main_flow_composes_it(
     tmp_path, model, blobs, monkeypatch
 ):
-    base = _agentx_base()
+    base = agentx_base()
     base = replace(
         base,
         topology=replace(base.topology, tp=2),
@@ -578,7 +578,7 @@ def test_what_a_test_serves_a_recipe_with_is_the_launch_its_point_carries(tmp_pa
     """An agent is served this: the point's arguments, the renderer's own and the seed pin among them, and its
     environment less what the measurement and the runner set."""
 
-    base = _agentx_base()
+    base = agentx_base()
     base = replace(
         base,
         topology=replace(base.topology, tp=2),
@@ -614,7 +614,7 @@ def test_a_recipe_is_served_on_the_session_s_own_launch_not_the_source_s_at_the_
 
     by_conc = {4: ("--tp", "2", "--cuda-graph-max-bs", "4"), 32: ("--tp", "2", "--cuda-graph-max-bs", "32")}
     launches = tuple(SourcePointLaunch(conc, args, {}) for conc, args in by_conc.items())
-    base = _agentx_base()
+    base = agentx_base()
     base = replace(base, args=by_conc[32], point=replace(base.point, source_concs=(4, 32), source_launches=launches))
     canonical = default_canonical(
         tmp_path / "canonical",
@@ -636,7 +636,7 @@ BASE_OPTION = "--enable-dp-attention"
 
 
 def _canonical_on_a_base_with(option, tmp_path, model):
-    base = _agentx_base()
+    base = agentx_base()
     base = replace(
         base,
         topology=replace(base.topology, tp=2),
@@ -709,7 +709,7 @@ def _effective_seed(argv: list[str]) -> str | None:
     ids=["base-seed", "base-seed-equals", "base-seed-underscore", "base-without-seed"],
 )
 def test_an_agentx_point_on_the_frozen_base_keeps_the_seed_the_base_sets(tmp_path, model, blobs, base_seed, effective):
-    base = _agentx_base()
+    base = agentx_base()
     base = replace(
         base,
         topology=replace(base.topology, tp=2),

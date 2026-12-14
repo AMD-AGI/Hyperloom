@@ -11,17 +11,8 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from enum import Enum
 
 from inference_suite.frameworks import Framework, FrameworkFacts, FrameworkKind, framework_facts
-
-
-class ProfilerBackend(str, Enum):
-    """Which profiler backend captures GPU traces for a framework."""
-
-    TORCH = "torch"
-    ROCPROF_V3 = "rocprofv3"
-    NONE = "none"
 
 
 @dataclass(frozen=True)
@@ -33,13 +24,9 @@ class FrameworkSpec:
     repo_url: str | None
     # The image's default checkout of the framework's source; ``None`` when it has none.
     source_root: str | None
-    throughput_unit: str
     # The native component the session builds the server from out of the framework checkout; ``None`` when the server
     # is the image's.
     native_component: str | None = None
-    # Whether the framework checkout is the model the server loads (a Loom package), so the source patches a session
-    # keeps there are the optimized model and the checkout at the session's base is the baseline one.
-    serves_framework_source: bool = False
     # The point variables, and the CLI options appended from ``extra_args_env``, that fix what a scriptable framework's
     # shipped script measures, which no test may change.
     workload_envs: tuple[str, ...] = ()
@@ -48,7 +35,6 @@ class FrameworkSpec:
     model_name_env: str | None = None
 
 
-SERVING = FrameworkKind.SERVING.value
 SCRIPTABLE = FrameworkKind.SCRIPTABLE.value
 
 
@@ -59,28 +45,24 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         extra_args_env="EXTRA_SGLANG_ARGS",
         repo_url="https://github.com/sgl-project/sglang.git",
         source_root="/sgl-workspace/sglang/",
-        throughput_unit="tok/s",
     ),
     Framework.VLLM.value: FrameworkSpec(
         name=Framework.VLLM.value,
         extra_args_env="EXTRA_VLLM_ARGS",
         repo_url="https://github.com/ROCm/vllm.git",
         source_root="/sgl-workspace/vllm/",
-        throughput_unit="tok/s",
     ),
     Framework.ATOM.value: FrameworkSpec(
         name=Framework.ATOM.value,
         extra_args_env="EXTRA_ATOM_ARGS",
         repo_url="https://github.com/ROCm/ATOM.git",
         source_root="/app/ATOM/atom/",
-        throughput_unit="tok/s",
     ),
     Framework.XDIT.value: FrameworkSpec(
         name=Framework.XDIT.value,
         extra_args_env="EXTRA_XDIT_ARGS",
         repo_url="https://github.com/xdit-project/xDiT.git",
         source_root="/app/xDiT/",
-        throughput_unit="img/s",
         model_name_env="XDIT_MODEL_NAME",
         workload_envs=(
             "XDIT_MODEL_NAME",
@@ -116,7 +98,6 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         extra_args_env="EXTRA_LLAMACPP_ARGS",
         repo_url="https://github.com/ggml-org/llama.cpp.git",
         source_root=None,
-        throughput_unit="tok/s",
         native_component="llamacpp",
     ),
     # The server is the installed hrx-loom SDK's loom-serve; what a session changes lives in the model package, which
@@ -126,15 +107,12 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         extra_args_env="EXTRA_LOOM_ARGS",
         repo_url="https://github.com/ROCm/hrx-system.git",
         source_root=None,
-        throughput_unit="tok/s",
-        serves_framework_source=True,
     ),
     Framework.CUSTOM.value: FrameworkSpec(
         name=Framework.CUSTOM.value,
         extra_args_env="EXTRA_CUSTOM_ARGS",
         repo_url=None,
         source_root=None,
-        throughput_unit="unit/s",
     ),
 }
 
@@ -211,35 +189,10 @@ def reads_hf_checkpoint(framework: str | None) -> bool:
     return facts.model_file is None and facts.model_card is None
 
 
-def served_model(framework: str | None, model_path: str) -> str:
-    """Return what ``framework``'s model flag names for the model at ``model_path``: the path, or the one model file
-    in it for a framework that loads a file itself.
-
-    Raises:
-        ModelFileError: When the directory holds no such file, or more than one model.
-    """
-    return _facts(_spec_or_default(framework)).served_model(model_path)
-
-
-def native_server(framework: str | None) -> FrameworkFacts | None:
-    """Return the launch facts of ``framework`` when its server is a native program, ``None`` when it runs as a
-    module of the serving interpreter, launches no server, or is not registered."""
-    spec = FRAMEWORKS.get(str(framework or "").strip().lower())
-    facts = None if spec is None else _facts(spec)
-    command = None if facts is None else facts.server_command
-    return facts if command is not None and command.native else None
-
-
 def native_component(framework: str) -> str | None:
     """Return the native component a session of ``framework`` builds its server from, or ``None`` when it builds none."""
     spec = FRAMEWORKS.get(framework.strip().lower())
     return None if spec is None else spec.native_component
-
-
-def serves_framework_source(framework: str | None) -> bool:
-    """Return whether ``framework``'s server loads its framework checkout as the model."""
-    spec = FRAMEWORKS.get(str(framework or "").strip().lower())
-    return spec is not None and spec.serves_framework_source
 
 
 def repo_url(framework: str) -> str:
@@ -251,21 +204,6 @@ def torch_profiled(framework: str | None) -> bool:
     """Return whether ``framework`` runs under the torch profiler (a native server does not)."""
     command = _facts(_spec_or_default(framework)).server_command
     return command is None or not command.native
-
-
-def profiler_backend(framework: str | None) -> ProfilerBackend:
-    """Derive the profiler backend for ``framework`` from ``inference_suite.frameworks``."""
-    facts = _facts(_spec_or_default(framework))
-    if facts.profiler is not None and facts.profiler.wrapper == "rocprofv3":
-        return ProfilerBackend.ROCPROF_V3
-    if facts.server_command is None or not facts.server_command.native:
-        return ProfilerBackend.TORCH
-    return ProfilerBackend.NONE
-
-
-def is_profiled(framework: str | None) -> bool:
-    """Return whether Hyperloom ships a profile configuration for ``framework`` (torch or rocprofv3)."""
-    return profiler_backend(framework) is not ProfilerBackend.NONE
 
 
 def shipped_config_name(kind: str, framework: str) -> str:
@@ -300,30 +238,3 @@ def expert_parallel_flag(framework: str | None) -> tuple[str, tuple[str, ...], b
 def model_name_env(framework: str) -> str | None:
     """Return the variable ``framework``'s shipped script reads the model's registry name from, ``None`` for none."""
     return _registered_spec(framework).model_name_env
-
-
-def throughput_unit(framework: str | None) -> str:
-    """Return the throughput unit string for ``framework``."""
-    return _spec_or_default(framework).throughput_unit
-
-
-def primary_metric_unit(framework: str | None) -> str:
-    """Return the human-readable unit for a session's primary display metric."""
-    return "ms" if is_scriptable(framework) else throughput_unit(framework)
-
-
-def primary_metric_value(framework: str | None, tput: float | int | None) -> float | None:
-    """Convert a session's stored throughput (the server aggregate, not per GPU) into the value shown."""
-    tput = float(tput or 0.0)
-    if is_scriptable(framework):
-        return (1000.0 / tput) if tput > 0 else None
-    return tput
-
-
-def format_primary_metric(framework: str | None, tput: float | int | None, *, precision: int = 1) -> str:
-    """Format a session's primary performance metric for human-readable display."""
-    unit = primary_metric_unit(framework)
-    value = primary_metric_value(framework, tput)
-    if value is None:
-        return f"n/a {unit}"
-    return f"{value:.{precision}f} {unit}"

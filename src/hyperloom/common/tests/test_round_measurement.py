@@ -17,13 +17,11 @@ from hyperloom.common.round_measurement import (
     agentx_report_field,
     round_measurement,
 )
-from hyperloom.rounds.benchmark_result import is_valid_measurement
 from inference_suite.contracts import (
     FIXED_METRIC_KEYS,
     AgentxResult,
     FailedStep,
     FixedMetrics,
-    LaunchDelta,
     MlperfResult,
     ProfileResult,
     RunStatus,
@@ -234,7 +232,7 @@ def test_a_profiled_agentx_round_is_diagnostic_only_and_succeeds() -> None:
 
 def test_an_agentx_round_served_with_the_prefix_cache_off_stays_a_valid_measurement() -> None:
     # The baseline prefix-cache refusal only judges a valid measurement, so the counts rule must not hide this round.
-    launch = _launch(candidate=LaunchDelta())
+    launch = _launch()
     assert "--disable-radix-cache" in launch.argv
     measurement = round_measurement(_agentx(), launch)
     assert measurement["valid_measurement"] is True
@@ -327,5 +325,4 @@ def test_the_harness_submission_verdict_reaches_the_measurement_gate(result: dic
     measurement = round_measurement(_mlperf(**result), None)
 
     assert measurement["valid_measurement"] is valid
-    assert is_valid_measurement(measurement) is valid
     assert measurement["submission_invalid_reasons"] == result.get("submission_invalid_reasons", [])

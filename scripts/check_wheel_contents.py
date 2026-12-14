@@ -131,7 +131,7 @@ _NON_EMPTY_TREES = {
     "kernelforge/roofline_ceiling/resources/": 1,
 }
 
-_INSPECTOR_DIR = "hyperloom_multibranch/inspector/static/modern/"
+_INSPECTOR_DIR = "hyperloom/inspector/static/modern/"
 _INSPECTOR_PAGE = _INSPECTOR_DIR + "index.html"
 
 #: Individual resources whose absence is a packaging bug rather than a smaller

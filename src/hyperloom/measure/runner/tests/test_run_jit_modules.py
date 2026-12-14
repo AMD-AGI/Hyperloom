@@ -21,10 +21,10 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure import signing
-from hyperloom.measure.compile import EnvEntry, EnvRoot, LocalBlobStore
+from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.jit.native.key import BuildInputs
 from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, manifest_sha256
-from hyperloom.measure.jit.native.needs import BuildRef
+from hyperloom.measure.jit.native.needs import BuildRef, EnvEntry, EnvRoot
 from hyperloom.measure.jit.native.record import READY, BuildRecord, OutputFile
 from hyperloom.measure.jit.native.store import BuildStore
 from hyperloom.measure.jit.native.trust import Signer, Trust, TrustedKey

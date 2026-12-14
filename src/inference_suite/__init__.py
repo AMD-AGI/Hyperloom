@@ -26,8 +26,7 @@ the manifest's sha256, stages nothing into a cache that already verifies, and ex
 damaged cache or a failed staging. A runner that runs
 the round in another process runs ``python -m inference_suite run``, which exits :data:`EXIT_REFUSED` when it refuses
 the config before the round starts. :func:`inferencex_root` is the staged InferenceX in a tool cache, and
-:data:`CLIENT_FILE` its benchmark client under that root; a harness that runs its client as a file runs
-:data:`CLIENT_SCRIPT` with :data:`CLIENT_ROOT_ENV` naming that root. A round's ``launch.json`` names the GPUs its server ran
+:data:`CLIENT_FILE` its benchmark client under that root. A round's ``launch.json`` names the GPUs its server ran
 on under :data:`GPU_MASK_ENV`; :func:`runner_owned` names the flags and environment a round sets itself, which no
 layer a host hands it may set. The AgentX client staging installs is patched to export the output token count of a
 reply it found nothing in under :data:`ERROR_OSL_METRIC` on that request's export line, and to log the error of a
@@ -90,8 +89,6 @@ from inference_suite.pins import INFERENCEX_CLIENT_COMMIT
 from inference_suite.contracts.normalised import NormalisedManifest
 from inference_suite.staging import (
     CLIENT_FILE,
-    CLIENT_ROOT_ENV,
-    CLIENT_SCRIPT,
     GSM8K_TASK,
     StagingError,
     inferencex_root,
@@ -105,8 +102,6 @@ from inference_suite.staging import (
 __all__ = [
     "AGENTX_TRACE_ENV",
     "CLIENT_FILE",
-    "CLIENT_ROOT_ENV",
-    "CLIENT_SCRIPT",
     "CLIENT_SITE_PACKAGES",
     "ClientPass",
     "ClientTarget",

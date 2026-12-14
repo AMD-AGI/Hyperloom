@@ -9,7 +9,7 @@ myst:
 A multi-branch session sets the prompt-cache TTL of every branch's Claude CLI. On an InferenceX workload a branch
 waits for its test in the same conversation for longer than the CLI's default 5-minute TTL, so the session
 defaults to `1h` there; on an AgentX workload, whose test outlasts even an hour, it keeps the CLI's default. A
-variable set in the session's environment wins on either workload, and reaches a single-lineage specialist too.
+variable set in the session's environment wins on either workload.
 
 A branch that runs on the DeepSeek Harness follows `CLAUDE_CODE_PROMPT_CACHE_TTL` as well: at `1h` its gateway route
 keeps the prompt cached for an hour (`cacheRetention: long`) and its cache writes are priced as 1-hour writes; at any

@@ -180,10 +180,7 @@ def test_an_unrecorded_request_is_an_error_not_a_null_golden():
         with_golden(_glm53_launch(), _agentx(_GLM53_MXFP4), GoldenTable(_inferencex("a1e8f975"), {}), None)
 
 
-def test_table_round_trips_and_a_length_is_a_value_or_an_error():
-    table = _table(_inferencex("a1e8f975"), _GLM53_REQUEST, GoldenLength(3.48, curve=_GLM53_CURVE))
-    assert GoldenTable.from_document(json.loads(json.dumps(table.to_document()))) == table
-
+def test_a_length_is_a_value_or_an_error():
     for value, curve, error in ((None, None, None), (3.48, None, None), (3.48, _GLM53_CURVE, "boom"), (0.0, "c", None)):
         with pytest.raises(RecipeSourceError):
             GoldenLength(value, curve, error)

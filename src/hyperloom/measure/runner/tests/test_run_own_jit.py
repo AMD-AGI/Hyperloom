@@ -20,11 +20,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.tests.test_aiter_serving_once import CARD_KERNEL, module_of
-from hyperloom.inference_optimizer.tests.test_aiter_serving_once import CU as SERVING_CU
-from hyperloom.inference_optimizer.tests.test_aiter_serving_once import GFX as SERVING_GFX
-from hyperloom.inference_optimizer.tests.test_aiter_serving_once import MODULE as SERVING_MODULE
-from hyperloom.inference_optimizer.tests.test_aiter_serving_once import VARIABLE as SERVING_VARIABLE
+from hyperloom.rounds.tests.test_aiter_serving_once import CARD_KERNEL, module_of
+from hyperloom.rounds.tests.test_aiter_serving_once import CU as SERVING_CU
+from hyperloom.rounds.tests.test_aiter_serving_once import GFX as SERVING_GFX
+from hyperloom.rounds.tests.test_aiter_serving_once import MODULE as SERVING_MODULE
+from hyperloom.rounds.tests.test_aiter_serving_once import VARIABLE as SERVING_VARIABLE
 from hyperloom.measure import local
 from hyperloom.measure.farm import Farm
 from hyperloom.measure.runner import run as run_module

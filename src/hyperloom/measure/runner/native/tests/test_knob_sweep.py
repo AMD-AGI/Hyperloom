@@ -16,7 +16,8 @@ import pytest
 from hyperloom.common.outside_facts.kernel_knob import KnobSpecError
 from hyperloom.measure.runner.native.backend_ops import BackendOpsError
 from hyperloom.measure.runner.native.knob_sweep import SweepError, SweepHooks, SweepTiming, plan_sweep, run_sweep
-from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
+from hyperloom.measure.runner.native.session import BuildStatus
+from hyperloom.measure.runner.native.session_builds import TreeBuild
 
 _ANCHOR = "    if (table_id == MMVQ_PARAMETERS_RDNA3_0) {"
 _MMVQ = "int calc_nwarps(int type, int ncols_dst, int table_id) {\n" + _ANCHOR + "\n        return 1;\n    }\n}\n"
@@ -62,7 +63,7 @@ class _Fakes:
         bin_dir = self.tmp / f"bin-{value or 'base'}"
         bin_dir.mkdir(exist_ok=True)
         self.forced[bin_dir] = forced
-        return TreeBuild(TreeBuildStatus.BUILT, key=f"key-{value or 'base'}", bin=bin_dir)
+        return TreeBuild(BuildStatus.BUILT, key=f"key-{value or 'base'}", bin=bin_dir)
 
     @contextlib.contextmanager
     def hold(self) -> Iterator[Mapping[str, str]]:
@@ -136,7 +137,7 @@ def test_a_winner_whose_check_against_the_cpu_fails_is_refused(tmp_path: Path) -
 
 
 def test_a_value_that_does_not_compile_is_reported_and_the_others_are_compared(tmp_path: Path) -> None:
-    broken = TreeBuild(TreeBuildStatus.COMPILE_ERROR, key="key-2", detail="error: too many warps")
+    broken = TreeBuild(BuildStatus.COMPILE_ERROR, key="key-2", detail="error: too many warps")
     fakes = _Fakes(tmp_path, {("2", "4"): 0.8}, fail={"2": broken})
 
     result = _sweep(tmp_path, fakes)
@@ -168,7 +169,7 @@ def test_a_value_whose_timing_fails_is_dropped_and_the_sweep_goes_on(tmp_path: P
 
 
 def test_a_sweep_none_of_whose_values_is_timed_fails_with_each_value_s_error(tmp_path: Path) -> None:
-    unbuilt = TreeBuild(TreeBuildStatus.COMPILE_ERROR, detail="blob 0a is not in the blob store")
+    unbuilt = TreeBuild(BuildStatus.COMPILE_ERROR, detail="blob 0a is not in the blob store")
     fakes = _Fakes(tmp_path, {}, fail={"2": unbuilt})
     timed = fakes.time
 
@@ -184,7 +185,7 @@ def test_a_sweep_none_of_whose_values_is_timed_fails_with_each_value_s_error(tmp
 
 
 def test_the_sweep_fails_when_the_pinned_commit_does_not_build(tmp_path: Path) -> None:
-    fakes = _Fakes(tmp_path, {}, fail={"": TreeBuild(TreeBuildStatus.INFRA, detail="no isolation")})
+    fakes = _Fakes(tmp_path, {}, fail={"": TreeBuild(BuildStatus.INFRA, detail="no isolation")})
 
     with pytest.raises(SweepError, match="no isolation"):
         _sweep(tmp_path, fakes)

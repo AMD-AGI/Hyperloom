@@ -164,7 +164,7 @@ def _with(launch: Launch, *args: tuple[str, tuple[str, ...]]) -> Launch:
     """``launch``'s own flags, the base's and the guard's (the shared compose fixture's other layers carry sglang
     flags), with ``args`` added as the candidate's."""
     own = tuple(arg for arg in launch.args if arg.source in (LayerSource.BASE, LayerSource.GUARD))
-    return replace(launch, args=own + tuple(LaunchArg(flag, values, LayerSource.CANDIDATE) for flag, values in args))
+    return replace(launch, args=own + tuple(LaunchArg(flag, values, LayerSource.USER) for flag, values in args))
 
 
 def test_flags_its_full_help_lists_pass_with_or_without_a_default(tmp_path, launch):
@@ -179,7 +179,7 @@ def test_a_flag_it_does_not_take_is_refused_naming_its_layer(tmp_path, launch):
     refusal = check(_with(launch, ("--max_batch", ("16",)), ("--workers", ("4",))), "unused", env, cwd=tmp_path)
 
     assert refusal is not None
-    assert refusal.flags == (RefusedFlag("--max_batch", LayerSource.CANDIDATE),)
+    assert refusal.flags == (RefusedFlag("--max_batch", LayerSource.USER),)
 
 
 def test_the_fixed_load_sends_random_prompts_as_chat_through_the_suites_own_client():

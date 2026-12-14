@@ -27,7 +27,7 @@ from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
 from hyperloom.sandbox.local_sandbox import BASE_ENV_NAMES
 from hyperloom.sandbox.templates import RESERVED_ENV_NAMES
-from hyperloom_common.hf_cache import default_hf_home
+from hyperloom.common.hf_cache import default_hf_home
 from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
 
 __all__ = [

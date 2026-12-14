@@ -36,7 +36,8 @@ BLOCKED_CHILD_ENV_NAMES: frozenset[str] = frozenset(
     }
 )
 
-#: The optimizer's ``--extra-env`` handoff blob: it repeats every pin's value, credentials included.
+#: The operator's ``--extra-env`` pins as the one blob a session hands its children: it repeats every pin's value,
+#: credentials included.
 OPERATOR_EXTRA_ENV_VAR = "INFERENCE_OPTIMIZER_EXTRA_ENV"
 
 

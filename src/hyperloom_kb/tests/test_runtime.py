@@ -6,16 +6,16 @@ import pytest
 
 from hyperloom_kb import (
     PACKAGED_DECLARATION,
-    ExperienceStart,
     NoOpExperienceKB,
-    Provenance,
     ReadStatus,
     RemoteClient,
     RemoteClientError,
     RemoteExperienceKB,
-    experience_kb_from_env,
     load_declaration,
 )
+from hyperloom_kb.remote import ExperienceStart
+from hyperloom_kb.schema import Provenance
+from hyperloom_kb.runtime import experience_kb_from_env
 
 
 def test_no_configuration_returns_true_noop() -> None:

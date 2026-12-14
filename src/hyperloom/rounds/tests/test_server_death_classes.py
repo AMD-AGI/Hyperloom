@@ -13,13 +13,8 @@ import pytest
 from hyperloom.common.bringup import LadderStage
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.grid.grid_base import failed_step_class
-from hyperloom.bringup import observe_bringup
-from hyperloom.rounds.failure_evidence import (
-    ENGINE_EXECUTE_TIMEOUT,
-    SERVER_DIED,
-    SERVER_INIT_DEAD,
-    classify_root_cause_type,
-)
+from hyperloom.enablement.bringup import observe_bringup
+from hyperloom.rounds.failure_evidence import ENGINE_EXECUTE_TIMEOUT, SERVER_DIED, SERVER_INIT_DEAD
 from inference_suite.contracts import Deadlines
 from inference_suite.runtime.watch import ServerWatch, Stop
 
@@ -106,15 +101,3 @@ def test_the_boot_observation_places_a_death_after_ready_above_it(log_text, serv
 
     assert observation.stage_failed is not None
     assert (observation.stage_failed > LadderStage.HTTP_READY) == served
-
-
-@pytest.mark.parametrize(
-    ("error_class", "log_text", "root_cause"),
-    [
-        (ENGINE_EXECUTE_TIMEOUT, _RPC_TIMEOUT, ENGINE_EXECUTE_TIMEOUT),
-        (SERVER_DIED, _ENGINE_DEATH, "engine_runtime_death"),
-        (SERVER_INIT_DEAD, _INIT_DEATH, "engine_core_init"),
-    ],
-)
-def test_only_a_server_that_never_served_has_an_engine_init_root_cause(error_class, log_text, root_cause):
-    assert classify_root_cause_type(error_class, log_text) == root_cause

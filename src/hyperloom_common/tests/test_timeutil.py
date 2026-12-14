@@ -3,19 +3,12 @@
 
 from __future__ import annotations
 
-import re
-
-from hyperloom_common.timeutil import iso_z, now_iso, utc_now_compact
+from hyperloom_common.timeutil import iso_z, now_iso
 
 
 def test_now_iso_z_suffix():
     assert now_iso(z_suffix=True).endswith("Z")
     assert "+00:00" in now_iso()
-
-
-def test_utc_now_compact_shape():
-    ts = utc_now_compact()
-    assert re.fullmatch(r"\d{8}T\d{6}Z", ts), ts
 
 
 class TestIsoZ:

@@ -30,10 +30,6 @@ def smi(monkeypatch):
     return type("Smi", (), {"payloads": payloads, "calls": calls})()
 
 
-def _partition_payload(mode: str, gpu_id: int = 0) -> dict:
-    return {"current_partition": [{"gpu_id": gpu_id, "accelerator_type": mode}]}
-
-
 class TestParseMode:
     def test_canonicalizes_case_and_whitespace(self):
         assert gp.parse_mode("  cpx ") == "CPX"
@@ -48,20 +44,15 @@ class TestParseMode:
             gp.parse_mode("opx")
 
 
-class TestReadPartitionMode:
-    def test_reads_the_mode_of_the_named_card(self, smi):
+class TestReadPartitionModes:
+    def test_reads_the_mode_of_every_card(self, smi):
         smi.payloads["partition"] = {
             "current_partition": [
                 {"gpu_id": 0, "accelerator_type": "SPX"},
                 {"gpu_id": 3, "accelerator_type": "CPX"},
             ]
         }
-        assert gp.read_partition_mode(3) == "CPX"
-
-    def test_a_card_absent_from_the_report_raises(self, smi):
-        smi.payloads["partition"] = _partition_payload("SPX", gpu_id=0)
-        with pytest.raises(gp.PartitionError, match="no state for GPU 7"):
-            gp.read_partition_mode(7)
+        assert gp.read_partition_modes() == {0: "SPX", 3: "CPX"}
 
     def test_an_empty_report_raises_rather_than_returning_nothing(self, smi):
         smi.payloads["partition"] = {"current_partition": []}
@@ -93,62 +84,6 @@ class TestLayoutFor:
         layout = gp.layout_for("SPX", cu_per_partition=256)
         assert layout.partitions == 1
         assert layout.partitioned is False
-
-
-def _device(gpu_id: int, compute_units: int | None, memory_mib: int) -> dict:
-    """An ``amd-smi static`` row of an MI355X device."""
-    asic = {"target_graphics_version": "gfx950", "num_compute_units": compute_units or "N/A"}
-    return {"gpu": gpu_id, "asic": asic, "vram": {"size": {"value": memory_mib, "unit": "MB"}}}
-
-
-#: One CPX partition of an MI355X, as amd-smi describes the device: 32 CUs and an eighth of 288 GiB.
-_CPX_PARTITION = _device(0, 32, 36862)
-
-
-class TestObservePartition:
-    def test_the_partitions_are_sized_by_the_device_amd_smi_reports(self, smi):
-        smi.payloads["partition"] = _partition_payload("CPX")
-        smi.payloads["static"] = {"gpu_data": [_CPX_PARTITION]}
-
-        layout = gp.observe_partition(0)
-
-        assert layout is not None
-        assert (layout.mode, layout.partitions, layout.cu_per_partition) == ("CPX", 8, 32)
-        assert layout.gib_per_partition == pytest.approx(36.0, abs=0.1)
-        assert [call[0] for call in smi.calls] == ["partition", "static"]
-
-    def test_a_gpu_in_cpx_beside_whole_cards_is_sized_by_its_own_device(self, smi):
-        smi.payloads["partition"] = {
-            "current_partition": [{"gpu_id": 0, "accelerator_type": "SPX"}, {"gpu_id": 3, "accelerator_type": "CPX"}]
-        }
-        smi.payloads["static"] = {"gpu_data": [_device(0, 256, 294912), _device(3, 32, 36862)]}
-
-        layout = gp.observe_partition(3)
-
-        assert layout is not None and (layout.mode, layout.cu_per_partition) == ("CPX", 32)
-        assert layout.gib_per_partition == pytest.approx(36.0, abs=0.1)
-
-    @pytest.mark.parametrize(
-        "static",
-        [{"gpu_data": []}, {"gpu_data": [_device(0, None, 294912)]}, gp.PartitionError("amd-smi static failed")],
-    )
-    def test_a_device_in_a_mode_without_a_compute_unit_count_is_unsized_and_says_so(self, smi, caplog, static):
-        smi.payloads["partition"] = _partition_payload("DPX")
-        smi.payloads["static"] = static
-        with caplog.at_level("WARNING"):
-            assert gp.observe_partition(0) is None
-        assert "no compute-unit count" in caplog.text
-
-    def test_an_unreadable_card_is_none_not_an_error(self, smi):
-        """A host without amd-smi is the ordinary case, not a failure."""
-        smi.payloads["partition"] = gp.PartitionError("amd-smi not found")
-        assert gp.observe_partition(0) is None
-
-    def test_a_mode_this_build_does_not_know_is_refused_loudly(self, smi, caplog):
-        smi.payloads["partition"] = _partition_payload("OPX")
-        with caplog.at_level("WARNING"):
-            assert gp.observe_partition(0) is None
-        assert "does not know" in caplog.text
 
 
 class TestFitsInPartition:
@@ -199,36 +134,3 @@ class TestPartitionDevicePredicate:
         is_partition = gp.partition_device_predicate(32)
         assert is_partition(32) is True
         assert is_partition(256) is False
-
-
-class TestPublishedShape:
-    def test_reads_back_what_a_launch_published(self):
-        env = {
-            gp.PARTITION_MODE_ENV: "CPX",
-            gp.PARTITION_COUNT_ENV: "8",
-            gp.PARTITION_CU_ENV: "32",
-            gp.PARTITION_STREAMS_ENV: "2",
-        }
-        assert gp.published_shape(env) == {
-            "mode": "CPX",
-            "partitions": 8,
-            "cu_per_partition": 32,
-            "streams_per_partition": 2,
-        }
-
-    def test_no_published_mode_is_none(self):
-        """Distinct from an unpartitioned card, which is a known SPX."""
-        assert gp.published_shape({}) is None
-
-    def test_unparseable_numbers_are_omitted_not_zeroed(self):
-        env = {gp.PARTITION_MODE_ENV: "DPX", gp.PARTITION_COUNT_ENV: "lots"}
-        assert gp.published_shape(env) == {"mode": "DPX"}
-
-    def test_it_reads_no_device(self, monkeypatch):
-        """This runs on the crash path, where spawning a probe is unacceptable."""
-
-        def explode(*args, **kwargs):
-            raise AssertionError("published_shape must not run amd-smi")
-
-        monkeypatch.setattr(gp, "_amd_smi_json", explode)
-        assert gp.published_shape({gp.PARTITION_MODE_ENV: "SPX"}) == {"mode": "SPX"}

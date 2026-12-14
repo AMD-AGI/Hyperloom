@@ -21,15 +21,14 @@ from typing import Any
 
 import pytest
 
-from hyperloom_common.bwrap import BwrapProbe
+from hyperloom.common.isolation.bwrap import BwrapProbe
 from hyperloom_common.git_safety import recorded_admin_dir, trusted_admin_dir
-from hyperloom.common import agent_isolation
-from hyperloom.common.agent_isolation import (
+from hyperloom.common.isolation import agent_isolation
+from hyperloom.common.isolation.agent_isolation import (
     AccountIsolation,
     BwrapIsolation,
     IsolationRefused,
     NoIsolation,
-    session_isolation_lines,
 )
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.proctree import REAP_MARK_ENV, running
@@ -40,7 +39,6 @@ from hyperloom.agent_runtime.agent_cli_config import SpecialistAgentUnavailableE
 from hyperloom.agent_runtime.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
     CLAUDE_LOGIN_UNCONFINED,
-    CODEX_BYPASS_FLAG,
     LaunchPlace,
     LaunchStatus,
     PreparedLaunch,
@@ -50,7 +48,6 @@ from hyperloom.agent_runtime.launch_env import (
     prepare_launch,
     specialist_confinement,
     stage_mcp_config,
-    without_codex_sandbox,
 )
 from hyperloom.agent_runtime.sandbox_network import RELAY
 
@@ -144,11 +141,9 @@ def test_a_sandbox_points_cli_state_and_caches_named_elsewhere_into_its_workspac
 
 
 def test_a_sandboxed_gpu_task_gets_its_jit_caches_in_its_workspace_not_in_the_read_only_frameworks(tmp_path):
-    """Unset, AITER builds its JIT modules in its installed tree, which the sandbox shows read-only; only a CPU task
-    had them set (``apply_gpu_env``)."""
+    """Unset, AITER builds its JIT modules in its installed tree, which the sandbox shows read-only."""
     place = _place(tmp_path, gpu=True)
     env = _env()
-    launch_env.apply_gpu_env(env, place.workspace, (0,))
     prepare_launch(_bwrap(), place, ["claude"], env).release()
 
     cache = place.workspace / ".cache"
@@ -242,8 +237,8 @@ def test_a_home_the_app_cannot_search_has_no_hugging_face_cache_to_show_and_the_
 _LAUNCH_AS_IT_IS = """
 import json, sys
 from pathlib import Path
-from hyperloom_common.bwrap import BwrapProbe
-from hyperloom.common.agent_isolation import BwrapIsolation
+from hyperloom.common.isolation.bwrap import BwrapProbe
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.agent_runtime.launch_env import LaunchPlace, prepare_launch
 home, ws = sys.argv[1], Path(sys.argv[2])
 env = {"PATH": "/usr/bin:/bin", "HOME": home, "CLAUDE_CODE_OAUTH_TOKEN": "token-value"}
@@ -313,15 +308,12 @@ def test_a_sandbox_launch_with_no_policy_is_refused_never_run_unconfined(tmp_pat
     assert prepared.status is None
 
 
-def test_an_unconfined_launch_is_counted_for_the_session_report_and_said_once(tmp_path, caplog):
-    with caplog.at_level(logging.WARNING, logger="hyperloom.common.agent_isolation"):
+def test_an_unconfined_launch_is_said_once(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger="hyperloom.common.isolation.agent_isolation"):
         for _ in range(2):
             prepare_launch(NoIsolation(("no tier here",)), _place(tmp_path), ["claude"], _env())
 
     assert len(caplog.records) == 1 and caplog.records[0].getMessage().endswith("(no tier here)")
-    assert session_isolation_lines() == ("agent isolation: 2 agent launches ran unconfined: no tier here",)
-    prepare_launch(_bwrap(), _place(tmp_path), ["claude"], _env()).release()
-    assert session_isolation_lines() == ("agent isolation: 2 agent launches ran unconfined: no tier here",)
 
 
 def test_the_parents_copy_of_the_status_pipe_is_closed_once_the_launch_holds_its_own(tmp_path):
@@ -509,23 +501,6 @@ def test_the_claude_login_reasons_say_why_and_how_to_run_it_confined():
     assert CLAUDE_LOGIN_UNCONFINED.startswith("a claude CLI with no login in its environment runs unconfined")
     assert CLAUDE_LOGIN_UNCONFINED.endswith("to run it confined")
     assert "must be isolated" in CLAUDE_LOGIN_REFUSAL
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["codex", "exec", "--json", "--sandbox", "workspace-write", "-"],
-        ["codex", "exec", "-s", "read-only", "--full-auto", "-"],
-        ["codex", "exec", "--sandbox=workspace-write", "-"],
-        ["codex", "exec", CODEX_BYPASS_FLAG, "-"],
-    ],
-)
-def test_codex_in_a_sandbox_runs_with_its_own_sandbox_off(argv):
-    out = without_codex_sandbox(argv)
-
-    assert out[:3] == ["codex", "exec", CODEX_BYPASS_FLAG] and out[-1] == "-"
-    assert not {"--sandbox", "-s", "--full-auto"} & set(out) and out.count(CODEX_BYPASS_FLAG) == 1
-    assert not any(arg.startswith("--sandbox=") or arg in ("workspace-write", "read-only") for arg in out)
 
 
 def test_a_sandbox_gets_a_copy_of_the_mcp_config_the_app_keeps_private(tmp_path):

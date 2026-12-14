@@ -272,7 +272,8 @@ def test_writable_share_modes(shared_tmp):
 # ---- review r2: a demoted child cannot make the app write elsewhere, and holds no capability ----
 @needs_root
 def test_a_child_planting_the_redaction_temp_name_cannot_make_the_app_overwrite_a_file(shared_tmp):
-    from hyperloom.common.env_safety import redact_file_in_place
+    from hyperloom_common.fs_utils import rewrite_lines_nofollow
+    from hyperloom_common.secret_values import redact_secret_values
 
     spec = resolve_run_as(UNPRIVILEGED)
     assert spec is not None
@@ -287,7 +288,7 @@ def test_a_child_planting_the_redaction_temp_name_cannot_make_the_app_overwrite_
     log.chmod(0o600)
     planted = _run_as_unprivileged(f"ln -s {victim} {workspace}/process.log.redacting")
     assert planted.returncode == 0, planted.stderr
-    redact_file_in_place(log)
+    rewrite_lines_nofollow(log, redact_secret_values, mode=0o600)
     assert victim.read_text(encoding="utf-8") == "keep me"
     assert "ghp_abcdef" not in log.read_text(encoding="utf-8")
     assert not (workspace / "process.log.redacting").exists()

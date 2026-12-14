@@ -8,7 +8,6 @@ from __future__ import annotations
 from hyperloom.sandbox.socket import (
     CommandResult,
     CreateOptions,
-    OutputSinks,
     Role,
     RunSettings,
     Sandbox,
@@ -25,7 +24,6 @@ from hyperloom.sandbox.socket import (
 __all__ = [
     "CommandResult",
     "CreateOptions",
-    "OutputSinks",
     "Role",
     "RunSettings",
     "Sandbox",

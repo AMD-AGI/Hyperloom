@@ -71,7 +71,6 @@ from hyperloom.sandbox.socket import (
     CreateOptions,
     DirEntry,
     EntryKind,
-    OutputSinks,
     Role,
     RunSettings,
     Sandbox,
@@ -243,27 +242,6 @@ def _is_transient(exc: Exception, *, capacity: bool) -> bool:
     return status in _SERVER_RETRY_STATUSES or (
         capacity and status >= _SERVER_ERROR and status not in _PERMANENT_SERVER_STATUSES
     )
-
-
-class _LineSink:
-    """Turns the chunks the SDK delivers into whole lines (each keeps its newline) for a caller's callback."""
-
-    def __init__(self, callback: Callable[[str], None] | None) -> None:
-        self._callback = callback
-        self._pending = ""
-
-    def feed(self, chunk: str) -> None:
-        if self._callback is None:
-            return
-        self._pending += chunk
-        while "\n" in self._pending:
-            line, self._pending = self._pending.split("\n", 1)
-            self._callback(line + "\n")
-
-    def flush(self) -> None:
-        if self._callback is not None and self._pending:
-            self._callback(self._pending)
-        self._pending = ""
 
 
 class _Control:
@@ -627,7 +605,6 @@ class _E2BSandbox:
         *,
         background: bool = False,
         settings: RunSettings = RunSettings(),
-        sinks: OutputSinks = OutputSinks(),
     ) -> CommandResult:
         """Run a shell command inside the sandbox.
 
@@ -645,21 +622,17 @@ class _E2BSandbox:
             if background:
                 handle.disconnect()
                 return CommandResult(0, "", "")
-            return self._wait(handle, sinks)
+            return self._wait(handle)
 
-    def _wait(self, handle: e2b.CommandHandle, sinks: OutputSinks) -> CommandResult:
-        out, err = _LineSink(sinks.on_stdout), _LineSink(sinks.on_stderr)
+    def _wait(self, handle: e2b.CommandHandle) -> CommandResult:
         try:
-            done = handle.wait(on_stdout=out.feed, on_stderr=err.feed)
+            done = handle.wait()
         except e2b.CommandExitException as exited:
             done = exited
         except e2b.TimeoutException:
             with contextlib.suppress(*_SDK_ERRORS):
                 handle.kill()
             raise
-        finally:
-            out.flush()
-            err.flush()
         return CommandResult(done.exit_code, done.stdout, done.stderr)
 
     def set_timeout(self, timeout_sec: int) -> None:

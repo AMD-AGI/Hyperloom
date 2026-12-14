@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.measurement import AccuracyValue
-from hyperloom.measure.accuracy import QUALITY_GATE_METRIC, QUALITY_GATE_TASK, RESULT_METRICS, read_accuracy
+from hyperloom.common.gain_math import ACCURACY_METRICS
+from hyperloom.measure.accuracy import QUALITY_GATE_METRIC, QUALITY_GATE_TASK, read_accuracy
 from hyperloom.measure.tests.run_dirs import run_dir_report, write_run_dir, write_scriptable_run_dir
 from inference_suite.contracts import RunLayout
 
@@ -65,8 +66,16 @@ def test_a_missing_directory_has_no_accuracy(tmp_path: Path) -> None:
     [
         ({"lpips": 0.05, "ssim": 0.95, "mse": 0.001}, 1.0),
         ({"lpips": 0.40, "ssim": 0.95, "mse": 0.001}, 0.0),
+        ({"lpips": None, "ssim": 0.80, "mse": 0.001}, 0.0),
+        ({"lpips": 0.10, "lpips_max": 0.05}, 0.0),
+        ({"lpips": 0.01, "lpips_max": 0.05}, 1.0),
+        ({"passed": True}, 1.0),
+        ({"passed": False}, 0.0),
         ({"skipped": True, "reason": "reference_established"}, 1.0),
         ({"skipped": True, "reason": "no_image"}, 0.0),
+        ({"passed": True, "skipped": True, "reason": "reference_missing"}, 0.0),
+        ({"note": "n/a"}, 0.0),
+        ({}, 0.0),
         (None, 0.0),
     ],
 )
@@ -81,4 +90,4 @@ def test_a_scriptable_round_reports_its_quality_gate_as_a_pass_or_a_failure(
 
 
 def test_the_quality_gate_fills_a_metric_the_rule_gate_reads() -> None:
-    assert QUALITY_GATE_METRIC in RESULT_METRICS
+    assert QUALITY_GATE_METRIC in ACCURACY_METRICS

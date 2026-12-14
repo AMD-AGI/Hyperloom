@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 
 from hyperloom.hosted.mcp_server import SPECIALIST_KIND, McpServer, McpServerConfig
-from hyperloom.agent_runtime.agent_runner import DEFAULT_MCP_TOKEN_ENV, LOST_AFTER_SEC, McpEndpoint
+from hyperloom.agent_runtime.agent_runner import LOST_AFTER_SEC
+from hyperloom.agent_runtime.agent_backend import DEFAULT_MCP_TOKEN_ENV, McpEndpoint
 from hyperloom.agent_runtime.tests._agent_fixtures import make_runner, make_spec
 
 # A stand-in for the agent CLI: it reads the MCP file the runner passed with --mcp-config, expands ${VAR} in the
