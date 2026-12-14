@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from hyperloom_common.llm import llm_config
+from hyperloom.common.preflight import PreflightRefused
 from hyperloom.common.preflight import credentials as cli_credentials
 from hyperloom.common.preflight import model_catalog
 
@@ -18,7 +19,7 @@ _ANTHROPIC_KEY = "_".join(("ANTHROPIC", "API", "KEY"))
 _ANTHROPIC_TOKEN = "_".join(("ANTHROPIC", "AUTH", "TOKEN"))
 
 
-# validate_credentials
+# check_credentials
 @pytest.fixture
 def clean_creds_env(monkeypatch):
     for var in (
@@ -71,11 +72,11 @@ def clean_creds_env(monkeypatch):
         ),
     ],
 )
-def test_validate_credentials_accepts_each_legal_shape(clean_creds_env, env):
+def test_check_credentials_accepts_each_legal_shape(clean_creds_env, env):
     """Every configured side has its own key, plus its own base URL or the official one that key implies."""
     for name, value in env.items():
         clean_creds_env.setenv(name, value)
-    cli_credentials.validate_credentials()
+    cli_credentials.check_credentials()
 
 
 @pytest.mark.parametrize(
@@ -111,14 +112,12 @@ def test_validate_credentials_accepts_each_legal_shape(clean_creds_env, env):
         ),
     ],
 )
-def test_validate_credentials_rejects_a_cross_provider_pairing(clean_creds_env, capsys, env):
+def test_check_credentials_rejects_a_cross_provider_pairing(clean_creds_env, env):
     """Each case leaves one side to borrow the other's key or base URL, which Hyperloom never does."""
     for name, value in env.items():
         clean_creds_env.setenv(name, value)
-    with pytest.raises(SystemExit) as exc_info:
-        cli_credentials.validate_credentials()
-    assert exc_info.value.code == 2
-    assert "Conflicting LLM credentials" in capsys.readouterr().err
+    with pytest.raises(PreflightRefused, match="Conflicting LLM credentials"):
+        cli_credentials.check_credentials()
 
 
 @pytest.mark.parametrize(
@@ -128,66 +127,63 @@ def test_validate_credentials_rejects_a_cross_provider_pairing(clean_creds_env, 
         pytest.param((_OAUTH_ENV, "sk-ant-oat01-fake"), id="oauth-token"),
     ],
 )
-def test_validate_credentials_accepts_implied_endpoints_on_both_sides(clean_creds_env, anthropic_env):
+def test_check_credentials_accepts_implied_endpoints_on_both_sides(clean_creds_env, anthropic_env):
     """A key that implies its own official endpoint never borrows the other side's, so it pairs with a bare OPENAI_API_KEY."""
     clean_creds_env.setenv(*anthropic_env)
     clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
-    cli_credentials.validate_credentials()
+    cli_credentials.check_credentials()
 
 
-def test_validate_credentials_warns_when_api_key_shadows_oauth(clean_creds_env, capsys):
+def test_check_credentials_warns_when_api_key_shadows_oauth(clean_creds_env, capsys):
     """The Claude CLI prefers the API key, so the subscription would go unused."""
     clean_creds_env.setenv(_OAUTH_ENV, "sk-ant-oat01-fake")
     clean_creds_env.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-ant-api")
-    cli_credentials.validate_credentials()
+    cli_credentials.check_credentials()
     err = capsys.readouterr().err
     assert "WARNING" in err
     assert _OAUTH_ENV in err
     assert "_".join(("ANTHROPIC", "API", "KEY")) in err
 
 
-def test_validate_credentials_warns_when_oauth_widens_an_openai_only_deploy(clean_creds_env, capsys):
+def test_check_credentials_warns_when_oauth_widens_an_openai_only_deploy(clean_creds_env, capsys):
     """A stray token silently moves orchestration off the configured gateway."""
     clean_creds_env.setenv(_OAUTH_ENV, "sk-ant-oat01-fake")
     clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
     clean_creds_env.setenv("OPENAI_BASE_URL", "https://gw.example.com/v1")
-    cli_credentials.validate_credentials()
+    cli_credentials.check_credentials()
     err = capsys.readouterr().err
     assert "WARNING" in err
     assert "OPENAI_BASE_URL" in err
 
 
-def test_validate_credentials_does_not_warn_when_anthropic_side_was_intended(clean_creds_env, capsys):
+def test_check_credentials_does_not_warn_when_anthropic_side_was_intended(clean_creds_env, capsys):
     """An explicit Anthropic key means the dual-sided shape was deliberate."""
     clean_creds_env.setenv(_OAUTH_ENV, "sk-ant-oat01-fake")
     clean_creds_env.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
     clean_creds_env.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-ant-api")
     clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
     clean_creds_env.setenv("OPENAI_BASE_URL", "https://gw.example.com/v1")
-    cli_credentials.validate_credentials()
+    cli_credentials.check_credentials()
     assert "orchestration runs on the Claude subscription" not in capsys.readouterr().err
 
 
-def test_validate_credentials_oauth_only_is_not_warned_about(clean_creds_env, capsys):
+def test_check_credentials_oauth_only_is_not_warned_about(clean_creds_env, capsys):
     clean_creds_env.setenv(_OAUTH_ENV, "sk-ant-oat01-fake")
-    cli_credentials.validate_credentials()
+    cli_credentials.check_credentials()
     assert "WARNING" not in capsys.readouterr().err
 
 
-def test_validate_credentials_exits_2_when_no_key(clean_creds_env, capsys):
+def test_check_credentials_refuses_when_no_key(clean_creds_env):
     """A base URL without any key is rejected."""
     clean_creds_env.setenv("OPENAI_BASE_URL", "https://gateway.example/v1")
-    with pytest.raises(SystemExit) as exc_info:
-        cli_credentials.validate_credentials()
-    assert exc_info.value.code == 2
-    err = capsys.readouterr().err
-    assert "usable endpoint/key pair" in err
+    with pytest.raises(PreflightRefused, match="usable endpoint/key pair"):
+        cli_credentials.check_credentials()
 
 
-def test_validate_credentials_names_the_missing_pair(clean_creds_env, capsys):
-    with pytest.raises(SystemExit):
-        cli_credentials.validate_credentials()
-    err = capsys.readouterr().err
+def test_check_credentials_names_the_missing_pair(clean_creds_env):
+    with pytest.raises(PreflightRefused) as refused:
+        cli_credentials.check_credentials()
+    err = str(refused.value)
     missing_line = err.split("Missing required credential(s):")[1].split("\n")[0]
     assert "usable endpoint/key pair" in missing_line
     assert "OPENAI_API_KEY" in missing_line

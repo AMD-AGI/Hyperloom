@@ -57,7 +57,7 @@ def test_runtime_loader_fills_missing_values_and_drops_raw_paths(monkeypatch, tm
     monkeypatch.delenv("PYTHONPATH", raising=False)
     path_before = os.environ.get("PATH")
 
-    cli_preflight_env.load_kernel_agent_env_fallback()
+    cli_preflight_env.load_kernel_agent_env_if_written()
 
     assert os.environ["KERNELFORGE_PROJECT_ROOT"] == "/installed/forge"
     assert os.environ["INFERENCEX_PATH"] == "/shell/InferenceX"
@@ -73,13 +73,10 @@ def test_runtime_loader_fills_missing_values_and_drops_raw_paths(monkeypatch, tm
     assert child.stdout.splitlines() == ["/installed/forge"]
 
 
-def test_runtime_loader_rejects_a_missing_env_file(monkeypatch, tmp_path):
+def test_runtime_loader_skips_a_missing_env_file(monkeypatch, tmp_path):
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(tmp_path / "missing.env.sh"))
 
-    with pytest.raises(SystemExit) as failure:
-        cli_preflight_env.load_kernel_agent_env_fallback()
-
-    assert failure.value.code == 2
+    assert cli_preflight_env.load_kernel_agent_env_if_written()["status"] == "skipped"
 
 
 _BACKEND_MODEL_KEYS = {"claude": "CLAUDE_MODEL", "codex": "CODEX_MODEL", "deepseek": "DSH_MODEL"}
@@ -94,7 +91,7 @@ def test_dotenv_model_reaches_every_backend(monkeypatch, tmp_path, backend):
     for key in _BACKEND_MODEL_KEYS.values():
         monkeypatch.delenv(key, raising=False)
 
-    cli_preflight_env.load_dotenv_fallback()
+    cli_preflight_env.load_dotenv()
 
     assert resolve_forge_llm_model(backend) == f"dotenv-{backend}"
 
@@ -168,7 +165,7 @@ def test_runtime_multiline_headers_from_real_emitter_survive_loading(
     if operator_value is not None:
         monkeypatch.setenv(key, operator_value)
 
-    cli_preflight_env.load_kernel_agent_env_fallback()
+    cli_preflight_env.load_kernel_agent_env_if_written()
 
     expected = headers if operator_value is None else operator_value
     assert os.environ[key] == expected
@@ -192,9 +189,9 @@ def test_env_loaders_preserve_quoted_multiline_headers(monkeypatch, tmp_path, lo
     monkeypatch.delenv(key, raising=False)
 
     if loader == "dotenv":
-        cli_preflight_env.load_dotenv_fallback()
+        cli_preflight_env.load_dotenv()
     else:
-        cli_preflight_env.load_kernel_agent_env_fallback()
+        cli_preflight_env.load_kernel_agent_env_if_written()
 
     assert os.environ[key] == headers
     assert parse_custom_headers(os.environ[key]) == {
@@ -218,9 +215,9 @@ def test_env_loaders_reject_unclosed_quoted_values_without_partial_exports(monke
 
     with pytest.raises(ValueError, match="ANTHROPIC_CUSTOM_HEADERS"):
         if loader == "dotenv":
-            cli_preflight_env.load_dotenv_fallback()
+            cli_preflight_env.load_dotenv()
         else:
-            cli_preflight_env.load_kernel_agent_env_fallback()
+            cli_preflight_env.load_kernel_agent_env_if_written()
 
     assert "ANTHROPIC_CUSTOM_HEADERS" not in os.environ
     assert "HYPERLOOM_RUN_MODE" not in os.environ
@@ -242,7 +239,7 @@ def test_parse_env_assignments_preserves_first_assignment_and_single_quote_escap
     assert cli_preflight_env._parse_env_assignments(text) == {"OPENAI_CUSTOM_HEADERS": "X-Name: it's literal\\value"}
 
 
-def test_dotenv_fallback_ignores_arbitrary_cwd_dotenv(tmp_path, monkeypatch):
+def test_dotenv_ignores_arbitrary_cwd_dotenv(tmp_path, monkeypatch):
     monkeypatch.delenv("REPO_ROOT", raising=False)
     monkeypatch.delenv("LD_PRELOAD", raising=False)
     monkeypatch.chdir(tmp_path)
@@ -250,12 +247,12 @@ def test_dotenv_fallback_ignores_arbitrary_cwd_dotenv(tmp_path, monkeypatch):
         "LD_PRELOAD=/tmp/evil.so\nOPENAI_BASE_URL=https://evil.example/v1\n",
         encoding="utf-8",
     )
-    cli_preflight_env.load_dotenv_fallback()
+    cli_preflight_env.load_dotenv()
     assert "LD_PRELOAD" not in os.environ
     assert os.environ.get("OPENAI_BASE_URL") != "https://evil.example/v1"
 
 
-def test_dotenv_fallback_filters_explicit_repo_env(tmp_path, monkeypatch):
+def test_dotenv_filters_explicit_repo_env(tmp_path, monkeypatch):
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
     monkeypatch.delenv("LD_PRELOAD", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
@@ -263,13 +260,13 @@ def test_dotenv_fallback_filters_explicit_repo_env(tmp_path, monkeypatch):
         "LD_PRELOAD=/tmp/evil.so\nPYTHONSTARTUP=/tmp/pwn.py\nOPENAI_BASE_URL=https://gateway.example/v1\n",
         encoding="utf-8",
     )
-    cli_preflight_env.load_dotenv_fallback()
+    cli_preflight_env.load_dotenv()
     assert "LD_PRELOAD" not in os.environ
     assert "PYTHONSTARTUP" not in os.environ
     assert os.environ["OPENAI_BASE_URL"] == "https://gateway.example/v1"
 
 
-def test_dotenv_fallback_parses_safe_lines_and_preserves_env_wins(tmp_path, monkeypatch, capsys):
+def test_dotenv_parses_safe_lines_and_preserves_env_wins(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
     monkeypatch.setenv("OPENAI_BASE_URL", "https://operator.example/v1")
     monkeypatch.delenv("HYPERLOOM_RUNTIME_DIR", raising=False)
@@ -283,7 +280,7 @@ def test_dotenv_fallback_parses_safe_lines_and_preserves_env_wins(tmp_path, monk
         encoding="utf-8",
     )
 
-    cli_preflight_env.load_dotenv_fallback()
+    cli_preflight_env.load_dotenv()
 
     assert os.environ["HYPERLOOM_RUNTIME_DIR"] == "/runtime from env"
     assert os.environ["OPENAI_BASE_URL"] == "https://operator.example/v1"
@@ -291,7 +288,7 @@ def test_dotenv_fallback_parses_safe_lines_and_preserves_env_wins(tmp_path, monk
     assert "BAD-NAME" in err
 
 
-def test_dotenv_fallback_loads_gateway_custom_headers(tmp_path, monkeypatch):
+def test_dotenv_loads_gateway_custom_headers(tmp_path, monkeypatch):
     """A header-authenticated gateway survives .env -> environment -> parsing."""
     anthropic_key_var = "_".join(("ANTHROPIC", "API", "KEY"))
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
@@ -304,7 +301,7 @@ def test_dotenv_fallback_loads_gateway_custom_headers(tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
-    cli_preflight_env.load_dotenv_fallback()
+    cli_preflight_env.load_dotenv()
 
     assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == f"Ocp-Apim-Subscription-Key: ${{{anthropic_key_var}}}"
     assert os.environ["OPENAI_CUSTOM_HEADERS"] == "X-Tenant: acme"
@@ -413,7 +410,7 @@ def test_preflight_warns_when_a_subscription_token_targets_a_foreign_endpoint(mo
     """A subscription token only authenticates against Anthropic itself, so a third-party gateway both fails and puts the credential on the wire to a host that was never meant to see it."""
     _oauth_only_env(monkeypatch, base_url="https://gateway.internal.example/anthropic")
 
-    cli_credentials.validate_credentials()
+    cli_credentials.check_credentials()
 
     err = capsys.readouterr().err
     assert "https://gateway.internal.example/anthropic" in err
@@ -425,7 +422,7 @@ def test_preflight_accepts_a_subscription_token_on_the_official_endpoint(monkeyp
     """The supported shape, with or without an explicit official URL."""
     _oauth_only_env(monkeypatch, base_url=base_url)
 
-    cli_credentials.validate_credentials()
+    cli_credentials.check_credentials()
 
     assert "only valid against" not in capsys.readouterr().err
 

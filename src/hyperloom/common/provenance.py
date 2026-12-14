@@ -38,11 +38,8 @@ _STACK_FINGERPRINT_ENVS: dict[str, tuple[str, ...]] = {
 # installer's ``$VLLM_VENV_ROOT`` is not read here directly: it is host
 # state that is only ever written, never cleared, so on its own it cannot say
 # whether the tree it names still holds the framework. It stays in play through
-# preflight, which leads with it and probes it -- and that is the right answer
-# either way, because ``derive_runtime_paths`` also puts that root at the head
-# of ``PATH`` and vLLM starts as a bare ``vllm serve``, so a root that still
-# holds a working vLLM *is* what serves. A root that no longer does fails the
-# probe and the scan moves on, where reading it directly would have recorded a
+# preflight, which leads with it and probes it. A root that no longer holds
+# the framework fails the probe and the scan moves on, where reading it directly would have recorded a
 # version from an environment the run never touched.
 #
 # Distinct from ``HYPERLOOM_FRAMEWORK_PYTHON``, the per-attempt YAML key a

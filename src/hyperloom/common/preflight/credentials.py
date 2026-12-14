@@ -9,7 +9,7 @@ import os
 import sys
 from pathlib import Path
 
-from hyperloom.common.preflight import PreflightRefused, exit_on_refusal
+from hyperloom.common.preflight import PreflightRefused
 from hyperloom_common.llm.llm_config import (
     ANTHROPIC_SYNTHESIZABLE_KEY_ENVS,
     CLAUDE_OAUTH_TOKEN_ENV,
@@ -175,12 +175,6 @@ def _warn_on_oauth_widened_provider_shape() -> None:
         "OpenAI-only run.",
         file=sys.stderr,
     )
-
-
-def validate_credentials() -> None:
-    """:func:`check_credentials`, exiting 2 with why when it refuses."""
-    with exit_on_refusal():
-        check_credentials()
 
 
 def check_credentials() -> None:

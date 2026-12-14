@@ -296,10 +296,8 @@ export_virtualenv_for_python() {
 # TheRock's pip-packaged ROCm splits libraries across up to three namespace
 # packages (_rocm_sdk_core, _rocm_sdk_libraries, _rocm_sdk_devel; which ones
 # are installed depends on the wheel's build profile), with some libraries
-# nested under subdirs the dynamic loader does not search by default. Mirrors
-# _rocm_sdk_wheel_lib_dirs() in common/preflight/preflight_env.py, which applies this at
-# actual launch; done here too so this check does not false-negative on a
-# stack that will resolve correctly at runtime. No-ops (prints nothing) on a
+# nested under subdirs the dynamic loader does not search by default. Searched
+# here so this check does not false-negative on such a stack. No-ops (prints nothing) on a
 # standard /opt/rocm image, where none of these packages exist.
 rocm_sdk_wheel_lib_dirs() {
   local py="$1"
@@ -2620,8 +2618,7 @@ enable_vllm_aiter_when_available() {
 }
 
 # Persist bare-metal runtime env to .env (single source of truth). PATH-class
-# values are NOT written here; preflight derives them from ROCM_PATH /
-# VIRTUAL_ENV / VLLM_VENV_ROOT at launch (derive_runtime_paths).
+# values are NOT written here.
 write_runtime_dotenv() {
   if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then log "would update runtime env: ${DOTENV}"; return 0; fi
   # FRAMEWORK for downstream demo skills; empty when none is importable. A stale

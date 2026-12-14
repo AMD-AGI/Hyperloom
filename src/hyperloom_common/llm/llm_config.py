@@ -226,7 +226,7 @@ def openai_agent_credentialed(env: Mapping[str, str] | None = None) -> bool:
 
     ``OPENAI_API_KEY`` is the only name that authenticates one, which is the
     same name :mod:`hyperloom.common.codex_session` resolves and the same one
-    ``validate_credentials`` admits a run on. A bare ``OPENAI_BASE_URL`` with
+    ``check_credentials`` admits a run on. A bare ``OPENAI_BASE_URL`` with
     it unset is an endpoint hint, not a credential, and treating the URL alone
     as configured is what sends an unauthenticated Codex run.
     """

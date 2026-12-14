@@ -58,8 +58,8 @@ def test_detection_sites_recognize_a_newly_registered_form(registered_fake_crede
     assert anthropic_url == "https://api.anthropic.com"
     # Cross-provider pairing sees an Anthropic side, so it stays silent.
     cr._reject_cross_provider_pairing()
-    # has_key / has_usable_endpoint both accept it: no SystemExit.
-    cr.validate_credentials()
+    # has_key / has_usable_endpoint both accept it: no PreflightRefused.
+    cr.check_credentials()
     # Single-provider intent, which decides whether a stale OpenAI side from the kernel-agent env file gets
     # suppressed.
     assert pf_env.provider_only_mode() == "anthropic"

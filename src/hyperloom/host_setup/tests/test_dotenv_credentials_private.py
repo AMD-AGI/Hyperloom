@@ -28,7 +28,7 @@ from unittest import mock
 import pytest
 
 from hyperloom.common.env_safety import is_lent_not_private_dotenv_assignment as is_lent
-from hyperloom.common.preflight import preflight_env
+from hyperloom.common.preflight import PreflightRefused, preflight_env
 
 from hyperloom.host_setup.tests.agent_tools_harness import (
     INSTALL_SH,
@@ -280,7 +280,7 @@ def test_credentials_left_in_a_shared_dotenv_are_neither_used_nor_copied(tmp_pat
     _assert_only_what_it_lends_is_kept(checkout / ".env")
     assert not [secret for secret in _SECRETS if secret.decode() in proc.stdout + proc.stderr]
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        detail = preflight_env.load_dotenv_fallback()["detail"]
+        detail = preflight_env.load_dotenv()["detail"]
         loaded = {key: os.environ.get(key) for key in (*_CREDENTIAL_KEYS, "ANTHROPIC_AUTH_TOKEN")}
     assert loaded == dict.fromkeys(loaded)
     assert detail["credentials"]["vars_loaded"] == 0
@@ -309,7 +309,7 @@ def test_a_private_dotenv_with_the_marker_lends_no_credentials_to_either_loader(
         check=True,
     ).stdout
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        preflight_env.load_dotenv_fallback()
+        preflight_env.load_dotenv()
         preflight = (os.environ.get("ANTHROPIC_BASE_URL"), os.environ.get(_MARKER))
 
     assert shell == "|kernel-agent-env"
@@ -383,16 +383,15 @@ def test_a_planted_env_file_lends_no_credentials_to_a_shared_checkouts_readers(t
         _write_installer(tmp_path / "assets"), checkout, {"USER_DATA_PATH": str(workspace), **_no_credentials()}
     )
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        with pytest.raises(SystemExit) as preflight:
-            preflight_env.load_dotenv_fallback()
+        with pytest.raises(PreflightRefused) as preflight:
+            preflight_env.load_dotenv()
         preflight_loaded = os.environ.get("ANTHROPIC_API_KEY")
-    preflight_err = capsys.readouterr().err
+    preflight_err = capsys.readouterr().err + str(preflight.value)
 
     assert proc.returncode == 2
     assert refusal in proc.stderr
     assert f"credentials not taken from {env_file}; export them in this shell" in proc.stderr
     assert not [value for value in _PLANTED if value in proc.stdout + proc.stderr]
-    assert preflight.value.code == 2
     assert refusal in preflight_err
     assert preflight_loaded is None
     assert not [value for value in _PLANTED if value in preflight_err]
@@ -793,7 +792,7 @@ def test_shell_and_preflight_load_the_same_from_a_private_checkout_reached_throu
         check=True,
     )
     with mock.patch.dict(os.environ, env, clear=True):
-        preflight_env.load_dotenv_fallback()
+        preflight_env.load_dotenv()
         preflight = [os.environ.get(key, "") for key in names]
 
     assert "not loaded from" not in shell.stderr
@@ -850,6 +849,6 @@ def test_a_packaged_workspace_reads_its_own_dotenv_without_repo_root(tmp_path, m
     monkeypatch.setattr(dep_checkouts, "__file__", str(module))
     monkeypatch.chdir(tmp_path)
     with mock.patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True):
-        result = preflight_env.load_dotenv_fallback()
+        result = preflight_env.load_dotenv()
 
     assert result["detail"]["source"] == str(workspace / ".env")

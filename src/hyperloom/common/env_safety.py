@@ -53,7 +53,6 @@ log = logging.getLogger(__name__)
 
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-_PYTHON_PACKAGE_ROOT_BASENAMES: frozenset[str] = frozenset({"site-packages", "dist-packages"})
 
 BLOCKED_UNTRUSTED_ENV_NAMES: frozenset[str] = frozenset(
     {
@@ -411,14 +410,6 @@ def is_allowed_variant_env_key(key: object) -> bool:
     """True when a per-variant env override is safe to hand a benchmark subprocess."""
     upper = str(key or "").strip().upper()
     return valid_env_key(upper) and upper not in BLOCKED_VARIANT_ENV_NAMES
-
-
-def is_python_package_root(path: object) -> bool:
-    """True when ``path`` is a ``site-packages``/``dist-packages`` dir."""
-    name = str(path or "").strip().rstrip("/")
-    if not name:
-        return False
-    return name.rsplit("/", 1)[-1] in _PYTHON_PACKAGE_ROOT_BASENAMES
 
 
 def valid_env_key(key: object) -> bool:
@@ -830,7 +821,6 @@ __all__ = [
     "is_allowed_variant_env_key",
     "is_file_referencing_env_name",
     "is_launch_provided_env_name",
-    "is_python_package_root",
     "launch_settings_naming_path_under",
     "operator_extra_env",
     "redact_secret_env_values",

@@ -12,18 +12,17 @@ import pytest
 
 
 def test_credentials_validate_and_reset_claude_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.common.preflight import credentials
+    from hyperloom.common.preflight import PreflightRefused, credentials
 
     for key in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
-    with pytest.raises(SystemExit) as exc:
-        credentials.validate_credentials()
-    assert exc.value.code == 2
+    with pytest.raises(PreflightRefused):
+        credentials.check_credentials()
 
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://anthropic.example")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-test-key")
-    credentials.validate_credentials()
+    credentials.check_credentials()
 
     monkeypatch.setenv("HOME", str(tmp_path))
     credentials._reset_claude_config_to_upstream("anthropic-test-key", "https://anthropic.example")
