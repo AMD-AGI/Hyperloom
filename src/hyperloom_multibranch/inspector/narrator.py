@@ -139,6 +139,20 @@ class NarratorStatus:
         return cls(False, reason, None, False, ())
 
 
+@dataclass(frozen=True)
+class _Call:
+    """One model call: the operation and its prompt, and what its entry records about it."""
+
+    operation: Operation
+    user: str
+    clock: float
+    focus: str
+    question: str = ""
+    item: explain.ItemRef | None = None
+    label: str = ""
+    fingerprint: str = ""
+
+
 class Narrator:
     """Narrations and answers for one watcher; thread-safe. One LLM call at a time, and at least
     :data:`MIN_NARRATION_GAP_SEC` between generated narrations."""
@@ -180,7 +194,7 @@ class Narrator:
         user = self._digest(view, earlier)
         if focus:
             user += f"\n\n## The user's focus\nPay particular attention to: {focus}"
-        return self._call(Operation.NARRATE, user, clock, focus, "", None, "", fingerprint)
+        return self._call(_Call(Operation.NARRATE, user, clock, focus, fingerprint=fingerprint))
 
     def ask(self, question: str, focus: str, item: explain.ItemRef | None) -> NarratorReply:
         """An answer to *question* from the digest at the clock and the earlier entries, about *item* when given (its
@@ -206,8 +220,8 @@ class Narrator:
             user += f"\n\n## The item to explain\n{facts.text}"
         user += f"\n\n## Question\n{question}"
         if facts is None:
-            return self._call(Operation.ASK, user, clock, focus, question, None, "", "")
-        return self._call(Operation.EXPLAIN, user, clock, focus, question, item, facts.label, "")
+            return self._call(_Call(Operation.ASK, user, clock, focus, question))
+        return self._call(_Call(Operation.EXPLAIN, user, clock, focus, question, item, facts.label))
 
     @staticmethod
     def _digest(view: Mapping, earlier: list[NarratorEntry]) -> str:
@@ -224,42 +238,32 @@ class Narrator:
             )
         self._busy = True
 
-    def _call(
-        self,
-        operation: Operation,
-        user: str,
-        clock: float,
-        focus: str,
-        question: str,
-        item: explain.ItemRef | None,
-        label: str,
-        fingerprint: str,
-    ) -> NarratorReply:
+    def _call(self, call: _Call) -> NarratorReply:
         """Ask the model, the call slot taken; the slot is given back however the call ends."""
         started = time.time()
         try:
-            reply = asyncio.run(self._complete[operation](_SYSTEM[operation], user))
+            reply = asyncio.run(self._complete[call.operation](_SYSTEM[call.operation], call.user))
         finally:
             with self._lock:
                 self._busy = False
-                if operation is Operation.NARRATE:
+                if call.operation is Operation.NARRATE:
                     self._last_narration = time.monotonic()
         text = redact_text(reply.text.strip()) or "(the model returned no text)"
         if reply.stop_reason == STOPPED_AT_MAX_TOKENS:
             text += "\n[cut off at the token limit]"
         entry = NarratorEntry(
             id=uuid.uuid4().hex[:12],
-            kind=EntryKind.NARRATION if operation is Operation.NARRATE else EntryKind.ANSWER,
-            clock=clock,
+            kind=EntryKind.NARRATION if call.operation is Operation.NARRATE else EntryKind.ANSWER,
+            clock=call.clock,
             written_at=started,
             duration_sec=round(time.time() - started, 1),
             model=self.model,
             text=text,
-            focus=focus,
-            question=question,
-            item=item,
-            label=label,
-            fingerprint=fingerprint,
+            focus=call.focus,
+            question=call.question,
+            item=call.item,
+            label=call.label,
+            fingerprint=call.fingerprint,
         )
         with self._lock:
             self._entries.append(entry)
