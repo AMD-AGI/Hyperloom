@@ -3,8 +3,8 @@
 <!--
   The narrator: a short summary of what the run is doing at the clock, written by the LLM the run asks, with a
   question box and a pinned focus. Branch names in the text are chips that filter the views like a graph click. Auto
-  mode asks for a narration when the panel opens, on a phase change and every two minutes; the server answers with
-  the latest one when nothing material changed. Explained items head their answers in the thread, the pending one
+  mode asks for a narration when the panel opens, on a phase change and when the clock has none to show; the server
+  answers with the latest one when nothing material changed. Explained items head their answers in the thread, the pending one
   scrolls the card into view, and the item last explained rides along with typed questions until removed.
 -->
 <script lang="ts">
@@ -21,7 +21,6 @@
 
   let { store, ui, narrator }: { store: InspectorStore; ui: UiState; narrator: NarratorStore } = $props();
 
-  const AUTO_SEC = 120;
   const POLL_MS = 5000;
   /** A narration further than this behind the clock is marked as describing an earlier time. */
   const STALE_SEC = 300;
@@ -52,14 +51,12 @@
     return () => clearInterval(id);
   });
 
-  // Auto narration: on open, on a phase change, then every two minutes.
+  // Auto narration: on open and on a phase change.
   $effect(() => {
     void phase;
     if (!narrator.open || !narrator.auto || !available) return;
     // narrate() reads the store's state; untracked, so its own updates don't rerun this effect.
     untrack(() => void narrator.narrate(false));
-    const id = setInterval(() => void narrator.narrate(false), AUTO_SEC * 1000);
-    return () => clearInterval(id);
   });
 
   // Auto narration also fills a gap: a replay that starts over or is scrubbed back hides the later narrations.
@@ -156,7 +153,7 @@
       <span class="muted peek">{headline(latest.narration.text)}</span>
     {/if}
     {#if narrator.available}
-      <label class="auto" title="Narrate on open, on a phase change and every two minutes">
+      <label class="auto" title="Narrate on open, on a phase change and when the clock has no narration to show">
         <input type="checkbox" checked={narrator.auto} onchange={(e) => narrator.setAuto(e.currentTarget.checked)} />
         auto
       </label>
