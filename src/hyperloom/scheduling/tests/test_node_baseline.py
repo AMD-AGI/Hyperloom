@@ -11,8 +11,9 @@ The bench's first leg merges ``c1`` onto the root. The session then moves to a n
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -41,6 +42,7 @@ from hyperloom.scheduling.tests.test_integrator import (
 from hyperloom.session.clock import Clock
 from hyperloom.session.requests import SessionChecks, SessionTests
 from hyperloom.tests.fakes import quick_polls  # noqa: F401
+from hyperloom.toolbox.resume_guard import MeasuredOn
 
 #: What a test reads on the node the session moves to, of what it read on the first one.
 NODE = 0.9
@@ -154,6 +156,99 @@ async def test_a_root_test_the_toolbox_refuses_fails_the_node_s_baseline_and_lea
     observer = bench.handle(Role.OBSERVER)
     assert await observer.baseline() == before
     assert (await observer.recorded_value(head)).values[GRADED_OUTPUT] == pytest.approx(C1)
+
+
+@dataclass
+class Record:
+    """The record of what a session's baseline was measured on, in memory: ``node`` is the node it names, ``None``
+    once it is withdrawn, and ``written`` every node it named in turn. ``refused`` fails the next write of that
+    name."""
+
+    node: str | None = "node-a"
+    here: str = "node-b"
+    written: list[str | None] = field(default_factory=list)
+    refused: str = ""
+
+    def withdraw(self) -> None:
+        self._write("withdraw", None)
+
+    def replace(self) -> None:
+        self._write("replace", self.here)
+
+    def _write(self, write: str, node: str | None) -> None:
+        if self.refused == write:
+            raise PermissionError(f"baseline-environment.json: {write} refused")
+        self.node = node
+        self.written.append(node)
+
+
+def _recording(bench: Bench, record: Record) -> NodeBaseline:
+    """:func:`_node_baseline` over ``bench``, for a session that keeps ``record``."""
+
+    tests = SessionTests(bench.toolbox, Clock(now=bench.clock, sleep=_instant))
+    checks = SessionChecks(tests, session_gate(bench.handle(Role.GATE), bench.toolbox), bench.regression)
+    decisions = DecisionLog(bench.decisions, Clock(now=bench.clock))
+    return NodeBaseline(checks, bench.repo, decisions, cast(MeasuredOn, record))
+
+
+async def test_the_record_names_no_node_while_the_baseline_is_measured_again_and_this_one_after(
+    tmp_path: Path,
+) -> None:
+    bench, _head, _c2 = await _moved_after_a_merge(tmp_path)
+    record = Record()
+    during: list[str | None] = []
+
+    def note(_test: TestRequest) -> None:
+        during.append(record.node)
+
+    bench.toolbox.reject_if(note)  # asked of every test the toolbox is given; it refuses none
+
+    await _recording(bench, record).measure(bench.root)
+
+    assert len(during) > BASELINE_TESTS and set(during) == {None}, "no test of it was asked for under a node's name"
+    assert record.written == [None, "node-b"]
+
+
+async def test_a_baseline_that_fails_on_the_head_leaves_a_record_that_names_no_node(tmp_path: Path) -> None:
+    """The root is this node's by then and the head is not: neither node may take the baseline for its own."""
+
+    bench, head, _c2 = await _moved_after_a_merge(tmp_path)
+    record = Record()
+    bench.toolbox.reject_if(
+        lambda test: RequestRejected(REFUSAL, "base_image_mismatch") if test.purpose is Purpose.INTEGRATION else None
+    )
+
+    with pytest.raises(NodeBaselineFailed, match="the toolbox refused the test of the integration head"):
+        await _recording(bench, record).measure(bench.root)
+
+    observer = bench.handle(Role.OBSERVER)
+    assert (await observer.baseline()).values[GRADED_OUTPUT] == pytest.approx(BASELINE_VALUE * NODE)
+    assert (await observer.recorded_value(head)).values[GRADED_OUTPUT] == pytest.approx(C1)
+    assert record.node is None and record.written == [None]
+
+
+async def test_a_record_that_cannot_be_withdrawn_measures_nothing(tmp_path: Path) -> None:
+    bench, _head, _c2 = await _moved_after_a_merge(tmp_path)
+    before = await bench.handle(Role.OBSERVER).baseline()
+    asked = len(bench.toolbox.requests)
+
+    with pytest.raises(NodeBaselineFailed, match="where the baseline is measured cannot be recorded"):
+        await _recording(bench, Record(refused="withdraw")).measure(bench.root)
+
+    assert len(bench.toolbox.requests) == asked and await bench.handle(Role.OBSERVER).baseline() == before
+
+
+async def test_a_record_that_cannot_name_this_node_leaves_the_baseline_measured_here_and_says_so(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    bench, head, _c2 = await _moved_after_a_merge(tmp_path)
+    record = Record(refused="replace")
+
+    measured = await _recording(bench, record).measure(bench.root)
+
+    assert measured.head == await bench.handle(Role.OBSERVER).recorded_value(head)
+    assert record.node is None, "the next resume measures again"
+    assert "the baseline is this node's and its record does not say so" in caplog.text
 
 
 async def test_only_a_commit_a_judgement_made_takes_a_value_measured_again(tmp_path: Path) -> None:

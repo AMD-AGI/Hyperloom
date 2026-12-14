@@ -7,7 +7,8 @@ A resume skips PRELUDE and judges every new test against the baseline the earlie
 still measure what a new test measures. The toolbox records, when it accepts the session's first baseline test, what
 that test is measured on (:class:`MeasurementEnvironment`): the node, the image digest, the card pool and the digest of
 the frozen base launch, in :data:`BASELINE_ENVIRONMENT_FILE` in its own session directory. The record is written once,
-and replaced only when the baseline itself is measured again (:meth:`MeasuredOn.replace`).
+and replaced only when the baseline itself is measured again: it names no node while that goes on
+(:meth:`MeasuredOn.withdraw`) and the node it was measured on once it has ended (:meth:`MeasuredOn.replace`).
 
 A hosted session's tests run in the grant's sandboxes, not on the node of the application that submits them, and a
 restart of a hosted run reschedules that application onto another node, often as another account of the run's group.
@@ -107,6 +108,19 @@ class MeasuredOn:
         text = json.dumps(self.environment().to_document(), indent=2, sort_keys=True) + "\n"
         return publish_shared_bytes(path, text.encode("utf-8"), mode=SHARED_FILE_MODE, make_parents=True)
 
+    def withdraw(self) -> None:
+        """Write the record with no node over the one the session has: its baseline is about to be measured again, and
+        until :meth:`replace` says where, no node's resume takes the baseline for its own. A leg that ends between the
+        two leaves a session whose next resume measures the baseline, on whatever node it runs. Blocks.
+
+        Raises:
+            BaseLaunchMismatch: The frozen base launch is not the one the session recorded.
+            BaseLaunchError: The frozen base launch cannot be read.
+            OSError: The record cannot be written.
+        """
+
+        self._write({**self.environment().to_document(), "node": None})
+
     def replace(self) -> None:
         """Write the record over the one the session has: its baseline was measured again, on this environment, and
         the record names what the latest one was measured on. Blocks.
@@ -117,7 +131,10 @@ class MeasuredOn:
             OSError: The record cannot be written.
         """
 
-        text = json.dumps(self.environment().to_document(), indent=2, sort_keys=True) + "\n"
+        self._write(self.environment().to_document())
+
+    def _write(self, document: Mapping[str, object]) -> None:
+        text = json.dumps(document, indent=2, sort_keys=True) + "\n"
         write_shared_bytes(self.toolbox_dir / BASELINE_ENVIRONMENT_FILE, text.encode("utf-8"), mode=SHARED_FILE_MODE)
 
 
@@ -130,9 +147,9 @@ def check_local_baseline(toolbox_dir: Path, node: str, cards: int) -> bool:
     (:func:`hyperloom.sandbox.node.node_name`) and ``cards`` how many cards the resumed session's pool holds. What
     refuses is what refuses a hosted restart (:data:`HOSTED_COMPARED`), compared the same way. ``False`` is no
     refusal: the session may go on once the caller has measured its root and its integration head again on this
-    node and recorded it (:meth:`MeasuredOn.replace`). A session that has no record is told the same: nothing says
-    where its baseline was measured, and measuring it here is what makes it this node's. Reads only; takes no lock
-    and writes nothing. Blocks.
+    node and recorded it (:meth:`MeasuredOn.replace`). A session that has no record is told the same, and so is one
+    whose record names no node (:meth:`MeasuredOn.withdraw`): nothing says where its baseline was measured, and
+    measuring it here is what makes it this node's. Reads only; takes no lock and writes nothing. Blocks.
 
     Raises:
         BaselineNotReusable: With a one-line reason: the record is unreadable, differs from now on a field that

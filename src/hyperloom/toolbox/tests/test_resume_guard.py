@@ -304,3 +304,35 @@ async def test_a_baseline_measured_again_on_another_node_is_recorded_as_that_nod
     assert check_local_baseline(tmp_path, OTHER_NODE, len(CARDS)) is True
     assert check_local_baseline(tmp_path, NODE, len(CARDS)) is False
     assert check_hosted_baseline_reusable(tmp_path, len(CARDS)) is None
+
+
+async def test_a_baseline_being_measured_again_is_no_node_s_until_it_has_been(tmp_path: Path) -> None:
+    """A leg that ends while it measures the baseline again leaves a root that may be this node's and a head that is
+    not. The record claims the baseline for no node meanwhile, so the next resume measures it again wherever it runs:
+    on the node the leg ran on, and back on the first one, whose name the record held until then."""
+
+    rig = await _baselined(tmp_path)
+    here = MeasuredOn(tmp_path, OTHER_NODE, IMAGE, len(CARDS))
+
+    here.withdraw()
+
+    recorded = json.loads((tmp_path / BASELINE_ENVIRONMENT_FILE).read_text())
+    assert recorded == {
+        "node": None,
+        "image_digest": IMAGE,
+        "cards": len(CARDS),
+        "base_launch_digest": base_launch().digest(),
+    }
+    assert check_local_baseline(tmp_path, OTHER_NODE, len(CARDS)) is False
+    assert check_local_baseline(tmp_path, NODE, len(CARDS)) is False
+    assert check_local_baseline(tmp_path, "", len(CARDS)) is False, "a node with no name is not the node of no record"
+    with pytest.raises(BaselineNotReusable):
+        check_local_baseline(tmp_path, OTHER_NODE, 4)
+    # The root tests of the baseline measured again are baseline tests: the toolbox keeps the record it finds.
+    rig.toolbox.measured_on = here
+    await rig.submit_drain(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE, server_args="--again"))
+    assert json.loads((tmp_path / BASELINE_ENVIRONMENT_FILE).read_text()) == recorded
+
+    here.replace()
+
+    assert check_local_baseline(tmp_path, OTHER_NODE, len(CARDS)) is True
