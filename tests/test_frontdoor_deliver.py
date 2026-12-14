@@ -121,7 +121,11 @@ def test_the_breakdown_has_1x_s_envelope_and_only_fields_1x_s_schema_declares(fi
 def test_the_outcome_is_the_whole_server_s_throughput_and_the_last_kept_change_s_reading(finished):
     deliver.write(finished)
     outcome = json.loads((finished / "session_breakdown.json").read_text())["outcome"]
-    assert (outcome["stop_reason"], outcome["status"], outcome["stage_reached"]) == ("deadline", "completed", "optimize")
+    assert (outcome["stop_reason"], outcome["status"], outcome["stage_reached"]) == (
+        "deadline",
+        "completed",
+        "optimize",
+    )
     assert outcome["baseline"]["output_throughput"] == 2000.0 and outcome["baseline"]["accuracy"] == 0.88
     assert outcome["baseline"]["measured"]["output_throughput_per_gpu"] == 1000.0
     final = outcome["final"]
@@ -129,8 +133,18 @@ def test_the_outcome_is_the_whole_server_s_throughput_and_the_last_kept_change_s
     assert final["action_path"] == ["m-kv", "m-block"]
     # What the mean latencies would be was not measured: null, never 0.
     assert final["ttft_mean_ms"] is None and final["e2el_mean_ms"] is None
-    assert outcome["validation"]["validated_total_gain_pct"] is None and outcome["validation"]["chain_total_gain_pct"] == 20.0
-    assert outcome["variants"] == {"bench_runs": 5, "distinct": 5, "kept": 2, "reverted": 1, "failed": 2, "keep_rate_pct": 40.0}
+    assert (
+        outcome["validation"]["validated_total_gain_pct"] is None
+        and outcome["validation"]["chain_total_gain_pct"] == 20.0
+    )
+    assert outcome["variants"] == {
+        "bench_runs": 5,
+        "distinct": 5,
+        "kept": 2,
+        "reverted": 1,
+        "failed": 2,
+        "keep_rate_pct": 40.0,
+    }
 
 
 def test_the_kept_launch_is_told_apart_from_the_one_the_campaign_started_from(finished):
@@ -142,7 +156,13 @@ def test_the_kept_launch_is_told_apart_from_the_one_the_campaign_started_from(fi
     assert document["close"]["final_recipe"]["throughput"] == 2400.0
     task = document["metadata"]["task_config"]
     assert task["launch_server_args"] == "--max-num-seqs 256 --block-size 16"
-    assert (task["model_name"], task["framework_name"], task["tp"], task["conc"], task["precision"]) == ("my-model", "vllm", 2, 8, "fp8")
+    assert (task["model_name"], task["framework_name"], task["tp"], task["conc"], task["precision"]) == (
+        "my-model",
+        "vllm",
+        2,
+        8,
+        "fp8",
+    )
 
 
 def test_the_base_launch_s_source_is_reported_without_what_a_url_can_carry_of_a_credential(finished):
@@ -185,11 +205,16 @@ def test_a_suite_round_s_own_record_gives_the_mean_latencies_1x_published(finish
                 "e2el_mean_ms": 9000.0, "tpot_p90_ms": 10.0,
             }))  # fmt: skip
     (finished / "engine" / "iter_5" / "host_bench" / "failed").mkdir()
-    (finished / "engine" / "iter_5" / "host_bench" / "failed" / "bench.json").write_text(json.dumps({"status": "failed: no"}))
+    (finished / "engine" / "iter_5" / "host_bench" / "failed" / "bench.json").write_text(
+        json.dumps({"status": "failed: no"})
+    )
     deliver.write(finished)
     outcome = json.loads((finished / "session_breakdown.json").read_text())["outcome"]
     assert (outcome["baseline"]["output_throughput"], outcome["baseline"]["ttft_mean_ms"]) == (2000.0, 400.0)
-    assert outcome["baseline"]["measured"]["by"] == "inference_suite" and outcome["baseline"]["measured"]["tpot_p90_ms"] == 10.0
+    assert (
+        outcome["baseline"]["measured"]["by"] == "inference_suite"
+        and outcome["baseline"]["measured"]["tpot_p90_ms"] == 10.0
+    )
     final = outcome["final"]
     assert (final["output_throughput"], final["ttft_mean_ms"], final["e2el_mean_ms"]) == (2700.0, 410.0, 9000.0)
     assert final["measured"]["output_throughput_per_gpu"] == 1350.0 and final["gain_pct"] == 35.0
@@ -203,7 +228,10 @@ def test_the_timeline_has_the_baseline_and_one_event_for_each_iteration(finished
         ("iter-3", "revert", "succeeded"), ("iter-4", "revert", "succeeded"), ("iter-5", "keep", "succeeded"),
         ("iter-6", "invalid", "failed"),
     ]  # fmt: skip
-    assert timeline[2]["ext"]["output_throughput_per_gpu"] == 1100.0 and timeline[4]["ext"]["output_throughput_per_gpu"] is None
+    assert (
+        timeline[2]["ext"]["output_throughput_per_gpu"] == 1100.0
+        and timeline[4]["ext"]["output_throughput_per_gpu"] is None
+    )
     assert timeline[2]["start_time"] == "2027-01-15T08:15:00Z" and timeline[2]["end_time"] == "2027-01-15T08:20:00Z"
 
 
@@ -212,8 +240,15 @@ def test_the_session_s_identity_and_times(finished):
     held = json.loads((finished / "session_breakdown.json").read_text())["metadata"]
     assert held["session"]["session_id"] == finished.name and held["session"]["session_dir"] == str(finished)
     assert held["session"]["user_data_path"] == str(finished.parent.parent)
-    assert (held["session"]["created_at_utc"], held["session"]["ended_at_utc"]) == ("2027-01-15T00:00:00Z", "2027-01-15T01:30:00Z")
-    assert (held["session"]["max_minutes"], held["session"]["elapsed_minutes"], held["session"]["pid"]) == (90, 90.0, 4242)
+    assert (held["session"]["created_at_utc"], held["session"]["ended_at_utc"]) == (
+        "2027-01-15T00:00:00Z",
+        "2027-01-15T01:30:00Z",
+    )
+    assert (held["session"]["max_minutes"], held["session"]["elapsed_minutes"], held["session"]["pid"]) == (
+        90,
+        90.0,
+        4242,
+    )
     assert held["versions"]["tools"]["engine"]["commit"] == "0123abcd" and held["warnings"] == []
 
 
@@ -244,8 +279,17 @@ def test_current_setting_is_the_kept_launch_in_1x_s_form(finished):
 def test_final_json_and_the_report_for_a_person(finished):
     deliver.write(finished)
     final = json.loads((finished / "reports" / "final.json").read_text())
-    assert (final["baseline_tput"], final["current_best"]["throughput"], final["current_best"]["gain_pct"]) == (2000.0, 2400.0, 20.0)
-    assert (final["stop_reason"], final["status"], final["optimization_stack_len"], final["iterations"]) == ("deadline", "completed", 2, 6)
+    assert (final["baseline_tput"], final["current_best"]["throughput"], final["current_best"]["gain_pct"]) == (
+        2000.0,
+        2400.0,
+        20.0,
+    )
+    assert (final["stop_reason"], final["status"], final["optimization_stack_len"], final["iterations"]) == (
+        "deadline",
+        "completed",
+        2,
+        6,
+    )
     assert final["report_complete"] is True and final["cumulative_gain_validated"] is None
     report = (finished / "reports" / "final.md").read_text()
     assert report.startswith("# my-model on vllm: +20.0%\n")
@@ -283,7 +327,18 @@ def test_the_directions_of_a_run_are_its_map_with_each_state_and_why(finished):
     assert [(d["id"], d["status"], d["why"], d["keeps"]) for d in directions] == [
         ("m-kv", "done", "kept at iteration 2", 1), ("m-async", "below_floor", "already the default", 0), ("m-attn", "open", "", 0),
     ]  # fmt: skip
-    assert set(directions[0]) == {"id", "title", "kind", "tier", "status", "why", "keeps", "ceiling", "measured", "rank"}
+    assert set(directions[0]) == {
+        "id",
+        "title",
+        "kind",
+        "tier",
+        "status",
+        "why",
+        "keeps",
+        "ceiling",
+        "measured",
+        "rank",
+    }
     assert (directions[0]["ceiling"], directions[0]["measured"], directions[0]["rank"]) == ("+12 % tok/s", True, 2.0)
     assert (directions[1]["ceiling"], directions[1]["measured"], directions[1]["rank"]) == ("", False, None)
     # The report has the map as a table: the ranked ones first, then the others in the map's order.
@@ -374,7 +429,9 @@ def test_a_campaign_that_kept_nothing_ends_on_its_baseline(finished):
     outcome = json.loads((finished / "session_breakdown.json").read_text())["outcome"]
     assert outcome["final"]["output_throughput"] == 2000.0 and outcome["final"]["gain_pct"] == 0.0
     assert outcome["final"]["extra_server_args"] == "" and outcome["final"]["action_path"] == []
-    assert "Nothing: the launch is the one the campaign started from." in (finished / "reports" / "final.md").read_text()
+    assert (
+        "Nothing: the launch is the one the campaign started from." in (finished / "reports" / "final.md").read_text()
+    )
     assert "vllm serve $MODEL --max-num-seqs 256 --block-size 16\n" in (finished / "current_setting.sh").read_text()
 
 
@@ -387,7 +444,11 @@ def test_a_campaign_that_left_nothing_still_gets_its_files_with_nulls_and_a_word
     assert len(written) == 4
     document = json.loads((finished / "session_breakdown.json").read_text())
     outcome = document["outcome"]
-    assert (outcome["status"], outcome["stop_reason"], outcome["stage_reached"]) == ("aborted", "no_exit_record", "start")
+    assert (outcome["status"], outcome["stop_reason"], outcome["stage_reached"]) == (
+        "aborted",
+        "no_exit_record",
+        "start",
+    )
     assert outcome["baseline"]["output_throughput"] is None and outcome["final"]["output_throughput"] is None
     assert outcome["final"]["gain_pct"] is None and outcome["variants"]["keep_rate_pct"] is None
     assert len(document["metadata"]["warnings"]) == 2 and document["close"]["status"] == "failed"
@@ -396,7 +457,9 @@ def test_a_campaign_that_left_nothing_still_gets_its_files_with_nulls_and_a_word
     assert "not measured" in (finished / "reports" / "final.md").read_text()
 
 
-@pytest.mark.parametrize("outcome,status", [("refused", "failed"), ("broken", "failed"), ("paused", "aborted"), ("resumable", "aborted")])
+@pytest.mark.parametrize(
+    "outcome,status", [("refused", "failed"), ("broken", "failed"), ("paused", "aborted"), ("resumable", "aborted")]
+)
 def test_the_engine_s_outcome_becomes_1x_s_status(finished, outcome, status):
     record = json.loads((finished / "engine" / "exit.json").read_text())
     record["outcome"] = outcome
@@ -412,14 +475,22 @@ def test_hyperloom_session_breakdown_writes_them_again(finished, capsys):
     # The breakdown first and its line, as 1.x prints them; then the other files.
     assert [line for line in lines if line.startswith("Wrote ")] == [
         f"Wrote {finished / name}"
-        for name in ("session_breakdown.json", "reports/final.json", "reports/final.md", "current_setting.sh", "patches/landed.patch")
+        for name in (
+            "session_breakdown.json",
+            "reports/final.json",
+            "reports/final.md",
+            "current_setting.sh",
+            "patches/landed.patch",
+        )
     ]
     assert lines[1].startswith("session_id=") and len(lines) == 6
     assert cli.main(["session", "breakdown", str(finished / "nowhere")]) == 2
     assert "session-dir does not exist" in capsys.readouterr().err
 
 
-def test_the_breakdown_command_takes_1x_s_command_line_and_prints_what_1x_prints(finished, tmp_path, monkeypatch, capsys):
+def test_the_breakdown_command_takes_1x_s_command_line_and_prints_what_1x_prints(
+    finished, tmp_path, monkeypatch, capsys
+):
     """A 1.x user names the session with --session-dir, or not at all under a launcher that set the variable."""
     assert deliver.main(["--session-dir", str(finished)]) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -435,12 +506,17 @@ def test_the_breakdown_command_takes_1x_s_command_line_and_prints_what_1x_prints
     before = (finished / "session_breakdown.json").stat().st_mtime_ns
     assert deliver.main(["--dry-run", "--print"]) == 0  # nothing is written; the line, then the whole document
     out = capsys.readouterr().out
-    assert not out.startswith("Wrote") and json.loads(out.split("\n", 1)[1])["schema_version"].startswith("hyperloom.session_breakdown")
+    assert not out.startswith("Wrote") and json.loads(out.split("\n", 1)[1])["schema_version"].startswith(
+        "hyperloom.session_breakdown"
+    )
     assert (finished / "session_breakdown.json").stat().st_mtime_ns == before
 
     elsewhere = tmp_path / "out" / "breakdown.json"
     assert deliver.main(["--session-dir", str(finished), "-o", str(elsewhere), "-v"]) == 0
-    assert capsys.readouterr().out.splitlines()[0] == f"Wrote {elsewhere}" and json.loads(elsewhere.read_text())["timeline"]
+    assert (
+        capsys.readouterr().out.splitlines()[0] == f"Wrote {elsewhere}"
+        and json.loads(elsewhere.read_text())["timeline"]
+    )
     assert (finished / "session_breakdown.json").stat().st_mtime_ns == before  # the session is not touched
 
 

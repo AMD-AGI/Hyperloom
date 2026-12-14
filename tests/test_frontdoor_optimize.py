@@ -31,6 +31,7 @@ from frontdoor_run import session_of as _session
 ROOT = Path(__file__).resolve().parent.parent
 CARD = Card(label="testcard", gfx="gfx950", memory_mib=1000, count=8)
 
+
 def _git(tree_, *args):
     return subprocess.run(["git", "-C", str(tree_), *args], capture_output=True, text=True, check=True).stdout
 
@@ -67,9 +68,15 @@ def test_a_run_makes_the_session_starts_the_engine_on_its_config_and_exits_0(tmp
     for name in ("session_breakdown.json", "reports/final.json", "reports/final.md", "current_setting.sh"):
         assert (session_dir / name).is_file() and f"wrote {session_dir / name}" in out
     breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
-    assert breakdown["outcome"]["status"] == "completed" and breakdown["outcome"]["baseline"]["output_throughput"] is None
+    assert (
+        breakdown["outcome"]["status"] == "completed" and breakdown["outcome"]["baseline"]["output_throughput"] is None
+    )
     assert breakdown["metadata"]["session"]["user_data_path"] == environ[session.ENV_WORKSPACE]
-    assert (session_dir / "current_setting.sh").read_text().endswith("vllm serve $MODEL --base-flag 1 --max-num-seqs 256\n")
+    assert (
+        (session_dir / "current_setting.sh")
+        .read_text()
+        .endswith("vllm serve $MODEL --base-flag 1 --max-num-seqs 256\n")
+    )
 
 
 def test_the_launch_line_is_1x_s_and_the_file_has_the_same_keys(tmp_path, served, environ, capfd):
@@ -78,7 +85,17 @@ def test_the_launch_line_is_1x_s_and_the_file_has_the_same_keys(tmp_path, served
     session_dir = _session(tmp_path)
     (line,) = [text for text in capfd.readouterr().out.splitlines() if text.startswith("HYPERLOOM_LAUNCH ")]
     pairs = dict(word.split("=", 1) for word in shlex.split(line)[1:])
-    assert list(pairs) == ["event", "pid", "session_dir", "session_id", "run_log", "manifest", "gpu_type", "framework", "model"]
+    assert list(pairs) == [
+        "event",
+        "pid",
+        "session_dir",
+        "session_id",
+        "run_log",
+        "manifest",
+        "gpu_type",
+        "framework",
+        "model",
+    ]
     assert pairs["event"] == "launch" and pairs["pid"] == str(os.getpid())
     assert pairs["session_dir"] == str(session_dir) and pairs["session_id"] == session_dir.name
     assert pairs["manifest"] == str(session_dir / "manifest.json")
@@ -121,7 +138,9 @@ def test_a_tree_that_is_no_repository_is_made_one_without_what_a_build_makes(tmp
     assert "was not a git repository" in capfd.readouterr().out
 
 
-def test_a_clean_tree_that_is_a_repository_is_left_as_it_is_and_git_s_own_identity_stands(tmp_path, served, environ, capfd):
+def test_a_clean_tree_that_is_a_repository_is_left_as_it_is_and_git_s_own_identity_stands(
+    tmp_path, served, environ, capfd
+):
     subprocess.run(["git", "-C", str(served), "init", "-q"], check=True)
     for key, value in (("user.name", "A Person"), ("user.email", "person@example.com")):
         subprocess.run(["git", "-C", str(served), "config", key, value], check=True)
@@ -136,7 +155,9 @@ def test_a_clean_tree_that_is_a_repository_is_left_as_it_is_and_git_s_own_identi
     assert "was not a git repository" not in out and "uncommitted" not in out
 
 
-def test_a_repository_with_uncommitted_changes_gets_one_commit_of_them_before_the_campaign(tmp_path, served, environ, capfd):
+def test_a_repository_with_uncommitted_changes_gets_one_commit_of_them_before_the_campaign(
+    tmp_path, served, environ, capfd
+):
     """A framework installed from a checkout that its image changed: the campaign begins on a commit of the tree as
     it stands, so that its first kept change does not take those changes in, nor a revert take them away."""
     tree.make_repository(served, dict(os.environ))
@@ -234,7 +255,10 @@ def test_a_run_no_base_launch_resolves_for_makes_nothing(tmp_path, served, envir
     suite.state["fail"] = "no source serves the query"
     assert optimize.main(_argv(served)) == 2
     captured = capfd.readouterr()
-    assert "no base launch could be resolved for this run:" in captured.err and "no source serves the query" in captured.err
+    assert (
+        "no base launch could be resolved for this run:" in captured.err
+        and "no source serves the query" in captured.err
+    )
     assert not (tmp_path / "workspace").exists() and not (served / ".git").exists()
 
 
@@ -248,22 +272,32 @@ def test_the_card_gives_the_label_when_the_command_line_gives_none(tmp_path, ser
     assert json.loads((session_dir / "manifest.json").read_text())["launch"]["kind"] == "default_table"
 
 
-def test_the_bench_of_record_is_the_suite_s_and_the_engine_is_given_its_command(tmp_path, served, environ, monkeypatch, capfd):
+def test_the_bench_of_record_is_the_suite_s_and_the_engine_is_given_its_command(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     cache = tmp_path / "workspace" / "runtime" / "tool-cache"
     cache.mkdir(parents=True)
     (cache / "staging_manifest.json").write_text("{}")
     monkeypatch.delenv(bench.ENV_BENCH)
-    assert optimize.main(_argv(served, "--tp", "2", "--conc", "8", "--session-dir", str(tmp_path / "workspace" / "one"))) == 0
+    assert (
+        optimize.main(_argv(served, "--tp", "2", "--conc", "8", "--session-dir", str(tmp_path / "workspace" / "one")))
+        == 0
+    )
     session_dir = tmp_path / "workspace" / "one"
 
     round_config = json.loads((session_dir / "suite_round.yaml").read_text())
     assert round_config["lifecycle"] == {"mode": "external", "pid_dir": None}
-    assert round_config["server"]["base"] == {"path": str(session_dir / "base_launch.json"), "digest": "sha256:" + "0" * 64}
+    assert round_config["server"]["base"] == {
+        "path": str(session_dir / "base_launch.json"),
+        "digest": "sha256:" + "0" * 64,
+    }
     assert round_config["server"]["gpus"] == [0, 1] and round_config["fixed"]["num_prompts"] == 40
     assert round_config["paths"]["tool_cache"] == str(cache)
 
     seen = json.loads((session_dir / "engine" / "seen-1.json").read_text())["config"]
-    assert seen["component"]["bench_command"].endswith(f"--config {session_dir / 'suite_round.yaml'} --port {{port}} --out {{out}}")
+    assert seen["component"]["bench_command"].endswith(
+        f"--config {session_dir / 'suite_round.yaml'} --port {{port}} --out {{out}}"
+    )
     assert seen["component"]["bench_read"]["file"] == "bench.json" and seen["num_prompts"] == 40
     manifest = json.loads((session_dir / "manifest.json").read_text())
     assert manifest["bench"]["by"] == "inference_suite" and manifest["bench"]["tool_cache"] == str(cache)
@@ -274,7 +308,11 @@ def test_with_nothing_staged_the_run_is_refused_and_makes_nothing(tmp_path, serv
     monkeypatch.delenv(bench.ENV_BENCH)
     assert optimize.main(_argv(served)) == 2
     err = capfd.readouterr().err
-    assert "none are staged" in err and "python -m inference_suite stage --tool-cache" in err and "HYPERLOOM_BENCH=engine" in err
+    assert (
+        "none are staged" in err
+        and "python -m inference_suite stage --tool-cache" in err
+        and "HYPERLOOM_BENCH=engine" in err
+    )
     assert not (tmp_path / "workspace").exists() and not (served / ".git").exists()
 
 
@@ -303,13 +341,28 @@ def test_session_dir_names_the_session_and_a_second_run_there_is_refused(tmp_pat
 
 def test_a_frozen_base_launch_is_kept_in_the_session(tmp_path, served, environ):
     record = tmp_path / "frozen.json"
-    record.write_text(json.dumps({"schema": launch.SCHEMA, "framework": "vllm", "args": ["--max-num-seqs", "64", "--port", "1"]}))
-    argv = ["--model", "/models/my-model", "--framework", "vllm", "--framework-path", str(served), "--reference-script", str(record)]
+    record.write_text(
+        json.dumps({"schema": launch.SCHEMA, "framework": "vllm", "args": ["--max-num-seqs", "64", "--port", "1"]})
+    )
+    argv = [
+        "--model",
+        "/models/my-model",
+        "--framework",
+        "vllm",
+        "--framework-path",
+        str(served),
+        "--reference-script",
+        str(record),
+    ]
     assert optimize.main(argv) == 0
     session_dir = _session(tmp_path)
     assert json.loads((session_dir / "base_launch.json").read_text()) == json.loads(record.read_text())
     assert json.loads((session_dir / "engine_config.json").read_text())["server_flags"] == "--max-num-seqs 64"
-    assert json.loads((session_dir / "manifest.json").read_text())["launch"] == {"from": "base_launch.json", "kind": "frozen", "tp": 1}
+    assert json.loads((session_dir / "manifest.json").read_text())["launch"] == {
+        "from": "base_launch.json",
+        "kind": "frozen",
+        "tp": 1,
+    }
 
 
 def test_a_resume_starts_the_engine_again_on_the_same_session(tmp_path, served, environ, monkeypatch, capfd):
@@ -324,7 +377,9 @@ def test_a_resume_starts_the_engine_again_on_the_same_session(tmp_path, served, 
     monkeypatch.setenv("STAND_IN_OUTCOME", "finished")
     assert optimize.main(["--resume-from", str(session_dir), "--conc", "16"]) == 2
     assert "--conc differs from the session's (8)" in capfd.readouterr().err
-    assert optimize.main(["--resume-from", str(session_dir), "--conc", "8", "--extra-env", "HF_TOKEN=s3kr1t-value"]) == 0
+    assert (
+        optimize.main(["--resume-from", str(session_dir), "--conc", "8", "--extra-env", "HF_TOKEN=s3kr1t-value"]) == 0
+    )
 
     assert (session_dir / "engine_config.json").read_text() == before
     assert json.loads((session_dir / "engine" / "seen-2.json").read_text())["starts"] == 2
@@ -382,7 +437,14 @@ def test_the_config_for_a_campaign(tmp_path, suite):
         "policy": {"kernel_lane": "off"},
     }
     plain = flags.campaign(flags.parse(["-m", "/m", "--gpu-type", "testcard"], {}), {})
-    built = config.build(plain, launch.resolve(plain, {}, card=CARD), session_dir=tmp_path, engine_root=tmp_path, workspace=tmp_path, environ={})
+    built = config.build(
+        plain,
+        launch.resolve(plain, {}, card=CARD),
+        session_dir=tmp_path,
+        engine_root=tmp_path,
+        workspace=tmp_path,
+        environ={},
+    )
     assert not {"port", "target", "agent_model", "policy"} & set(built)
     assert built["time_budget_minutes"] == 120
 
@@ -408,7 +470,9 @@ def _the_engine() -> Path | None:
     return None
 
 
-@pytest.mark.skipif(_the_engine() is None, reason="no engine checkout here (HYPERLOOM_TEST_ENGINE_ROOT, or the submodule)")
+@pytest.mark.skipif(
+    _the_engine() is None, reason="no engine checkout here (HYPERLOOM_TEST_ENGINE_ROOT, or the submodule)"
+)
 @pytest.mark.parametrize("framework", ["vllm", "sglang"])
 def test_the_engine_s_own_check_accepts_the_config(tmp_path, served, environ, monkeypatch, framework):
     """The config the front door writes is one the engine's ``launch --check`` takes, which needs no GPU."""
@@ -419,7 +483,10 @@ def test_the_engine_s_own_check_accepts_the_config(tmp_path, served, environ, mo
     model = tmp_path / "models" / "my-model"
     model.mkdir(parents=True)
     campaign = flags.campaign(
-        flags.parse(["-m", str(model), "--gpu-type", "testcard", "--framework", framework, "--framework-path", str(served)], {}), {}
+        flags.parse(
+            ["-m", str(model), "--gpu-type", "testcard", "--framework", framework, "--framework-path", str(served)], {}
+        ),
+        {},
     )
     base = launch.resolve(campaign, {}, card=CARD)
     tree.make_repository(served, dict(os.environ))
@@ -427,13 +494,22 @@ def test_the_engine_s_own_check_accepts_the_config(tmp_path, served, environ, mo
     session.create(session_dir, base)
     path = config.write(
         config.build(
-            campaign, base, session_dir=session_dir, engine_root=real, workspace=served, environ={},
+            campaign,
+            base,
+            session_dir=session_dir,
+            engine_root=real,
+            workspace=served,
+            environ={},
             bench=bench.component(session_dir / "suite_round.yaml"),  # the engine takes the front door's bench command
         ),  # fmt: skip
         session_dir,
     )
     done = subprocess.run(
-        engine.command(path, check=True), env=engine.environment(real, dict(os.environ)), capture_output=True, text=True, check=False
+        engine.command(path, check=True),
+        env=engine.environment(real, dict(os.environ)),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert done.returncode == 0, done.stdout + done.stderr
 
@@ -463,9 +539,13 @@ def test_python_m_runs_the_command_end_to_end(tmp_path, served, environ):
 def test_a_launch_on_vllm_s_rust_frontend_gets_an_accuracy_check_of_one_prompt_a_request(tmp_path, suite, extra, batch):
     """That frontend refuses a request that carries several prompts, and the engine's check sends several: every change
     of a campaign would end unjudged. What the command line says of the check's batch stands."""
-    campaign = flags.campaign(flags.parse(["-m", "/models/m", "--gpu-type", "testcard", "--framework", "vllm", *extra], {}), {})
+    campaign = flags.campaign(
+        flags.parse(["-m", "/models/m", "--gpu-type", "testcard", "--framework", "vllm", *extra], {}), {}
+    )
     base = launch.resolve(campaign, {}, card=CARD)
-    built = config.build(campaign, base, session_dir=tmp_path / "s", engine_root=tmp_path / "e", workspace=tmp_path / "w", environ={})
+    built = config.build(
+        campaign, base, session_dir=tmp_path / "s", engine_root=tmp_path / "e", workspace=tmp_path / "w", environ={}
+    )
     assert built["server_env"].get("GSM8K_BATCH") == batch
     assert config.one_prompt_a_request(base.env) is (batch == "1")
 
@@ -477,7 +557,9 @@ def test_the_run_says_when_it_sets_the_check_to_one_prompt_a_request(tmp_path, s
     assert seen["server_env"]["GSM8K_BATCH"] == "1" and seen["server_env"]["VLLM_USE_RUST_FRONTEND"] == "1"
 
 
-def test_a_campaign_shares_nothing_unless_its_environment_names_a_knowledge_base(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_campaign_shares_nothing_unless_its_environment_names_a_knowledge_base(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     """Whatever the engine's own default is, the config says it: off, or on for a run that names where to share."""
     assert optimize.main(_argv(served)) == 0
     seen = json.loads((_session(tmp_path) / "engine" / "seen-1.json").read_text())["config"]
@@ -492,15 +574,25 @@ def test_a_campaign_shares_nothing_unless_its_environment_names_a_knowledge_base
     assert "$HYPERLOOM_GLOBAL_KB_URL is set: this campaign's records are shared" in out and "kb.example" not in out
 
 
-def test_a_campaign_whose_agent_has_no_credential_is_refused_before_anything_is_made(tmp_path, served, environ, monkeypatch, capfd):
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
+def test_a_campaign_whose_agent_has_no_credential_is_refused_before_anything_is_made(
+    tmp_path, served, environ, monkeypatch, capfd
+):
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+    ):
         monkeypatch.delenv(name, raising=False)
     assert optimize.main(_argv(served)) == 2
     assert "names no credential the campaign's agent can use: set ANTHROPIC_API_KEY" in capfd.readouterr().err
     assert not (tmp_path / "workspace").exists() and not (served / ".git").exists()
 
 
-def test_a_gateway_s_header_goes_to_the_engine_with_its_credential_written_out_and_into_no_record(tmp_path, served, environ, monkeypatch):
+def test_a_gateway_s_header_goes_to_the_engine_with_its_credential_written_out_and_into_no_record(
+    tmp_path, served, environ, monkeypatch
+):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "the-key-of-this-test")
     monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "Subscription-Key: ${ANTHROPIC_API_KEY}")
     env = engine.environment(tmp_path, dict(os.environ))
@@ -510,7 +602,9 @@ def test_a_gateway_s_header_goes_to_the_engine_with_its_credential_written_out_a
     assert flags.is_secret("ANTHROPIC_CUSTOM_HEADERS") and flags.is_secret("OPENAI_CUSTOM_HEADERS")
     assert flags.is_secret("ANTHROPIC_BASE_URL") and not flags.is_secret("VLLM_ROCM_USE_AITER")
     assert "ANTHROPIC_CUSTOM_HEADERS" not in bench.inherited(dict(os.environ))
-    assert flags.masked("ANTHROPIC_CUSTOM_HEADERS", "x: the-key") == {"sha256": flags.masked("A_KEY", "x: the-key")["sha256"]}
+    assert flags.masked("ANTHROPIC_CUSTOM_HEADERS", "x: the-key") == {
+        "sha256": flags.masked("A_KEY", "x: the-key")["sha256"]
+    }
     assert optimize.main(_argv(served, "--extra-env", "OPENAI_CUSTOM_HEADERS=x: the-key-of-this-test")) == 0
     assert "the-key-of-this-test" not in (_session(tmp_path) / "manifest.json").read_text()
 
@@ -546,10 +640,17 @@ def test_what_a_run_starts_finds_the_commands_of_the_python_that_runs_it(tmp_pat
 
 def test_the_agent_s_model_defaults_to_the_variable_1x_read(tmp_path, served, environ, monkeypatch):
     monkeypatch.setenv("CLAUDE_MODEL", "the-model-of-the-environment")
-    assert flags.campaign(flags.parse(["-m", "/m"], {}), dict(os.environ)).claude_model == "the-model-of-the-environment"
-    assert flags.campaign(flags.parse(["-m", "/m", "--claude-model", "mine"], {}), dict(os.environ)).claude_model == "mine"
+    assert (
+        flags.campaign(flags.parse(["-m", "/m"], {}), dict(os.environ)).claude_model == "the-model-of-the-environment"
+    )
+    assert (
+        flags.campaign(flags.parse(["-m", "/m", "--claude-model", "mine"], {}), dict(os.environ)).claude_model == "mine"
+    )
     assert optimize.main(_argv(served)) == 0
-    assert json.loads((_session(tmp_path) / "engine_config.json").read_text())["agent_model"] == "the-model-of-the-environment"
+    assert (
+        json.loads((_session(tmp_path) / "engine_config.json").read_text())["agent_model"]
+        == "the-model-of-the-environment"
+    )
 
 
 # -- the concurrency sweep after a campaign ------------------------------------------------------------------------------
@@ -578,7 +679,9 @@ def swept(monkeypatch):
     return SimpleNamespace(calls=calls, held=held)
 
 
-def test_a_finished_campaign_is_swept_when_it_is_asked_to_and_its_reports_say_so(tmp_path, served, environ, swept, capfd):
+def test_a_finished_campaign_is_swept_when_it_is_asked_to_and_its_reports_say_so(
+    tmp_path, served, environ, swept, capfd
+):
     assert optimize.main(_argv(served)) == 0
     assert swept.calls == []  # not by default
     assert json.loads((_session(tmp_path) / "manifest.json").read_text())["conc_sweep"] == {"asked": False, "concs": []}
@@ -599,7 +702,9 @@ def test_a_finished_campaign_is_swept_when_it_is_asked_to_and_its_reports_say_so
     # The sweep's pair at the campaign's own concurrency is the gain measured again.
     assert final["cumulative_gain_validated"] == 25.0
     breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
-    assert breakdown["conc_sweep_summary"] == json.loads((session_dir / "reports" / "conc_sweep_summary.json").read_text())
+    assert breakdown["conc_sweep_summary"] == json.loads(
+        (session_dir / "reports" / "conc_sweep_summary.json").read_text()
+    )
     assert breakdown["outcome"]["validation"]["validated_total_gain_pct"] == 25.0
     report = (session_dir / "reports" / "final.md").read_text()
     assert "## Across concurrencies" in report and "| 64 | 1,000.0 | 1,250.0 | +25.0% |" in report
@@ -608,7 +713,9 @@ def test_a_finished_campaign_is_swept_when_it_is_asked_to_and_its_reports_say_so
     assert manifest["conc_sweep"] == {"asked": True, "concs": [16, 128], "state": "ended"}
 
 
-def test_a_campaign_that_did_not_finish_is_not_swept_and_a_sweep_takes_nothing_from_one_that_did(tmp_path, served, environ, swept, monkeypatch):
+def test_a_campaign_that_did_not_finish_is_not_swept_and_a_sweep_takes_nothing_from_one_that_did(
+    tmp_path, served, environ, swept, monkeypatch
+):
     monkeypatch.setenv("STAND_IN_CODE", "1")
     monkeypatch.setenv("STAND_IN_OUTCOME", "none")
     assert optimize.main(_argv(served, "--enable-conc-sweep")) == 1 and swept.calls == []
@@ -616,11 +723,18 @@ def test_a_campaign_that_did_not_finish_is_not_swept_and_a_sweep_takes_nothing_f
     monkeypatch.setenv("STAND_IN_OUTCOME", "finished")
     swept.held.update(exit_code=1, status="failed")
     assert optimize.main(["--resume-from", str(_session(tmp_path))]) == 0 and len(swept.calls) == 1  # the session asked
-    assert optimize.main(["--resume-from", str(_session(tmp_path)), "--no-enable-conc-sweep"]) == 0 and len(swept.calls) == 1
-    assert optimize.main(_argv(served, "--no-enable-conc-sweep", "--conc-sweep-concs", "4")) == 2  # the two against each other
+    assert (
+        optimize.main(["--resume-from", str(_session(tmp_path)), "--no-enable-conc-sweep"]) == 0
+        and len(swept.calls) == 1
+    )
+    assert (
+        optimize.main(_argv(served, "--no-enable-conc-sweep", "--conc-sweep-concs", "4")) == 2
+    )  # the two against each other
 
 
-def test_a_sweep_that_is_handed_over_is_carried_on_by_the_next_job_without_the_engine(tmp_path, served, environ, swept, capfd):
+def test_a_sweep_that_is_handed_over_is_carried_on_by_the_next_job_without_the_engine(
+    tmp_path, served, environ, swept, capfd
+):
     swept.held.update(exit_code=75, status="partial")
     assert optimize.main(_argv(served, "--enable-conc-sweep")) == 75
     session_dir = _session(tmp_path)
@@ -629,7 +743,9 @@ def test_a_sweep_that_is_handed_over_is_carried_on_by_the_next_job_without_the_e
 
     swept.held.update(exit_code=0, status="succeeded")
     assert optimize.main(["--resume-from", str(session_dir)]) == 0
-    assert len(swept.calls) == 2 and not (session_dir / "engine" / "seen-2.json").exists()  # the engine was not started again
+    assert (
+        len(swept.calls) == 2 and not (session_dir / "engine" / "seen-2.json").exists()
+    )  # the engine was not started again
     assert "the campaign finished in an earlier job: carrying its concurrency sweep on" in capfd.readouterr().out
     assert json.loads((session_dir / "manifest.json").read_text())["conc_sweep"]["state"] == "ended"
 
@@ -646,7 +762,9 @@ def _component(tmp_path) -> dict:
     return json.loads((_session(tmp_path) / "engine_config.json").read_text()).get("component") or {}
 
 
-def test_a_tree_with_a_history_of_its_own_gives_the_engine_the_commit_the_campaign_begins_on(tmp_path, served, environ, capfd):
+def test_a_tree_with_a_history_of_its_own_gives_the_engine_the_commit_the_campaign_begins_on(
+    tmp_path, served, environ, capfd
+):
     """A framework installed from a checkout: the engine would measure every patch, checkpoint and revert against
     the checkout's first commit, which is the framework's whole history."""
     tree.make_repository(served, dict(os.environ))
@@ -705,7 +823,9 @@ def test_a_target_given_as_a_gain_goes_to_the_engine_as_a_share_of_its_own_basel
     assert optimize.main(["--resume-from", str(session_dir), "--target-gain", "15"]) == 0
 
 
-def test_a_campaign_that_measured_nothing_fails_the_command_and_the_reports_say_failed(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_campaign_that_measured_nothing_fails_the_command_and_the_reports_say_failed(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     """An engine that ends in its own way with no baseline counted: every measurement failed (a bench that cannot
     start, an eval that is not found). It has nothing to deliver, and a launcher must not take exit 0 for a result."""
     monkeypatch.setenv("STAND_IN_NOTHING", "1")

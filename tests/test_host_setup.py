@@ -80,11 +80,13 @@ def test_the_installer_reads_a_file_this_module_wrote(tmp_path):
     file = tmp_path / ".env"
     hostfile.write(file, {"VLLM_VENV_ROOT": "/opt/a venv", "HYPERLOOM_FRAMEWORK_ENV": "isolated"})
     script = (
-        f'DOTENV={file}\n'
-        "eval \"$(sed -n '/^read_dotenv_var() {/,/^}/p' \"$1\")\"\n"
+        f"DOTENV={file}\n"
+        'eval "$(sed -n \'/^read_dotenv_var() {/,/^}/p\' "$1")"\n'
         "read_dotenv_var VLLM_VENV_ROOT; read_dotenv_var HYPERLOOM_FRAMEWORK_ENV\n"
     )
-    done = subprocess.run(["bash", "-c", script, "bash", str(host_setup.INSTALLER)], capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        ["bash", "-c", script, "bash", str(host_setup.INSTALLER)], capture_output=True, text=True, check=False
+    )
     assert done.stdout.splitlines() == ["/opt/a venv", "isolated"], done.stderr
 
 
@@ -150,7 +152,9 @@ def test_a_host_file_another_account_can_write_lends_nothing_and_the_reason_is_s
     lends_nothing(f"{directory} belongs to uid {owner}, not to this account (uid {owner + 1})")
     # Root takes the account that owns the directory as its own: a container's root on a user's workspace.
     monkeypatch.setattr(os, "getuid", lambda: 0)
-    assert hostfile.not_private(workspace) == "" and hostfile.lent(workspace, only=("FRAMEWORK",)) == {"FRAMEWORK": "vllm"}
+    assert hostfile.not_private(workspace) == "" and hostfile.lent(workspace, only=("FRAMEWORK",)) == {
+        "FRAMEWORK": "vllm"
+    }
     monkeypatch.undo()
     # A link is not followed, whatever it points at.
     real = file.with_name("real")
@@ -287,7 +291,9 @@ def host(tmp_path, stand_in, monkeypatch):
     monkeypatch.setattr(setup, "imported_from", lambda python, module, env: held.origin)
     # The check that KernelForge starts is a command of its own, with its output kept: its exit code is `probe`.
     held.probes = []
-    monkeypatch.setattr(setup, "run_quiet", lambda argv, env: held.probes.append((list(argv), dict(env))) or held.codes.get("probe", 0))
+    monkeypatch.setattr(
+        setup, "run_quiet", lambda argv, env: held.probes.append((list(argv), dict(env))) or held.codes.get("probe", 0)
+    )
     monkeypatch.setattr(check, "_has", lambda module: True)
     monkeypatch.setattr(setup.shutil, "which", lambda name: f"/usr/bin/{name}")
     return held
@@ -342,9 +348,22 @@ def test_verify_hotfix_is_only_that_and_its_answer_is_the_command_s(host):
 
 
 def test_the_host_phases_are_given_1x_s_flags_the_command_line_gave(host):
-    assert setup.run(["--apply-hotfix", "--frameworks", "sglang", "--require-frameworks", "--skip-base-check"], host.environ) == 0
+    assert (
+        setup.run(
+            ["--apply-hotfix", "--frameworks", "sglang", "--require-frameworks", "--skip-base-check"], host.environ
+        )
+        == 0
+    )
     ((argv, _),) = host.commands
-    assert argv[2:] == ["--install-framework", "none", "--frameworks", "sglang", "--require-frameworks", "--skip-base-check", "--yes"]
+    assert argv[2:] == [
+        "--install-framework",
+        "none",
+        "--frameworks",
+        "sglang",
+        "--require-frameworks",
+        "--skip-base-check",
+        "--yes",
+    ]
 
 
 # -- a framework install -----------------------------------------------------------------------------------------------
@@ -354,7 +373,15 @@ def test_an_install_runs_the_installer_first_then_setup_s_own_steps_in_a_new_pro
     host.left = {"FRAMEWORK": "sglang", "HYPERLOOM_FRAMEWORK_ENV": "shared", "SGLANG_USE_AITER": "1"}
     assert setup.run(["--", "--install-framework", "sglang", "--deps-root", "/d", "--yes"], host.environ) == 0
     (installer, env), (again, again_env) = host.commands
-    assert installer == ["bash", str(host_setup.INSTALLER), "--install-framework", "sglang", "--deps-root", "/d", "--yes"]
+    assert installer == [
+        "bash",
+        str(host_setup.INSTALLER),
+        "--install-framework",
+        "sglang",
+        "--deps-root",
+        "/d",
+        "--yes",
+    ]
     assert env["REPO_ROOT"] == str(hostfile.place(host.workspace)) and env[host_setup.ENV_HOST_ONLY] == "1"
     assert env["PYTHON"] == sys.executable and env["INFERENCE_OPTIMIZER_FORCE_PYTHON"] == "1"
     assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "HF_TOKEN"} & set(env)
@@ -365,7 +392,9 @@ def test_an_install_runs_the_installer_first_then_setup_s_own_steps_in_a_new_pro
     out = capsys.readouterr().out
     assert "the framework: sglang, with Hyperloom 1.x's installer" in out
     assert "setup carries on in a new process, which sees what was installed" in out
-    assert "(FRAMEWORK, HYPERLOOM_FRAMEWORK_ENV, SGLANG_USE_AITER)" in out and "run Hyperloom with its Python" not in out
+    assert (
+        "(FRAMEWORK, HYPERLOOM_FRAMEWORK_ENV, SGLANG_USE_AITER)" in out and "run Hyperloom with its Python" not in out
+    )
 
 
 def test_after_an_install_into_an_environment_of_its_own_setup_carries_on_under_that_python(host, tmp_path, capsys):
@@ -444,13 +473,16 @@ def test_the_host_file_names_another_serving_python_only_for_an_isolated_vllm_th
         assert hostfile.serving_python(tmp_path) == ""  # a name an earlier install left is not followed
 
 
-def test_setup_under_a_python_without_the_framework_names_the_one_an_install_put_it_under(host, tmp_path, monkeypatch, capsys):
+def test_setup_under_a_python_without_the_framework_names_the_one_an_install_put_it_under(
+    host, tmp_path, monkeypatch, capsys
+):
     python = tmp_path / "venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
     python.write_text("")
     python.chmod(0o755)
     hostfile.write(
-        hostfile.path(host.workspace), {"FRAMEWORK": "vllm", "HYPERLOOM_FRAMEWORK_ENV": "isolated", "VLLM_PYTHON": str(python)}
+        hostfile.path(host.workspace),
+        {"FRAMEWORK": "vllm", "HYPERLOOM_FRAMEWORK_ENV": "isolated", "VLLM_PYTHON": str(python)},
     )
     monkeypatch.setattr(check, "_has", lambda module: module not in {"vllm", "sglang"})
     assert setup.run(["--check-only"], host.environ) == 1
@@ -498,10 +530,19 @@ def test_what_an_install_cannot_be_given_is_refused_before_anything_is_run(host,
         (["--install-framework", "atom"], "--install-framework atom is refused: 2.0 serves vllm and sglang"),
         (["--install-framework", "tgi"], "--install-framework tgi is refused: it is one of none, vllm, sglang"),
         (["--vllm-venv-root", "/v"], "--vllm-venv-root is refused: it places a framework install, and none is asked"),
-        (["--install-framework", "vllm", "--framework-env", "venv"], "--framework-env venv is refused: it is one of shared, isolated"),
-        (["--install-framework", "sglang", "--framework-env", "isolated"], "--framework-env isolated is refused with sglang"),
+        (
+            ["--install-framework", "vllm", "--framework-env", "venv"],
+            "--framework-env venv is refused: it is one of shared, isolated",
+        ),
+        (
+            ["--install-framework", "sglang", "--framework-env", "isolated"],
+            "--framework-env isolated is refused with sglang",
+        ),
         (["--install-framework", "sglang", "--vllm-venv-root", "/v"], "--vllm-venv-root is refused with sglang"),
-        (["--install-framework", "vllm", "--verify-hotfix"], "--verify-hotfix is refused with another of setup's actions"),
+        (
+            ["--install-framework", "vllm", "--verify-hotfix"],
+            "--verify-hotfix is refused with another of setup's actions",
+        ),
         (["--apply-hotfix", "--migrate-env", "/f"], "--migrate-env is refused with another of setup's actions"),
         (["--verify-hotfix", "--migrate-env", "/f"], "--migrate-env is refused with another of setup's actions"),
     )

@@ -20,7 +20,17 @@ MODEL = "an-org/a-model"
 
 
 def _run(tmp_path, served, *more):
-    argv = ["--model", MODEL, "--framework", "vllm", "--framework-path", str(served), "--server-args", "--max-num-seqs 256", *more]
+    argv = [
+        "--model",
+        MODEL,
+        "--framework",
+        "vllm",
+        "--framework-path",
+        str(served),
+        "--server-args",
+        "--max-num-seqs 256",
+        *more,
+    ]
     assert optimize.main(argv) == 0
     (session_dir,) = (tmp_path / "workspace" / "a-model").iterdir()
     return session_dir

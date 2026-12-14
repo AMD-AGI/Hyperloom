@@ -177,7 +177,12 @@ def test_every_check_runs_so_one_run_says_all_that_is_not_ready(ready, monkeypat
     model, environ = ready
     monkeypatch.setattr(check, "_has", lambda module: False)
     monkeypatch.setattr(kfd, "resident_pids", lambda gpus: {101: [7], 202: []})
-    assert check.run_checks([str(tmp_path / "nowhere")], {"USER_DATA_PATH": str(tmp_path / "empty"), engine.ENV_ROOT: "/x"}) == 2
+    assert (
+        check.run_checks(
+            [str(tmp_path / "nowhere")], {"USER_DATA_PATH": str(tmp_path / "empty"), engine.ENV_ROOT: "/x"}
+        )
+        == 2
+    )
     out = capsys.readouterr()
     for part in ("gpu0=BUSY", "framework_missing", "engine_missing", "credentials_missing", "tool_cache_missing"):
         assert part in out.out, part
@@ -205,7 +210,10 @@ def test_check_says_why_a_credential_is_missing_a_backend_a_campaign_refuses_and
     bare = {name: value for name, value in environ.items() if name != "ANTHROPIC_API_KEY"}
     assert check.run_checks([str(model)], {**bare, "OPENAI_API_KEY": "a-made-up-key"}) == 2
     wanted = "credentials_missing=ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN)"
-    assert f"{wanted}: only the OpenAI side is set, and 2.0's agents run on the Claude backend only" in capsys.readouterr().out
+    assert (
+        f"{wanted}: only the OpenAI side is set, and 2.0's agents run on the Claude backend only"
+        in capsys.readouterr().out
+    )
     assert check.run_checks([str(model)], {**environ, "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex"}) == 2
     out = capsys.readouterr().out.splitlines()
     assert "credentials_ok=ANTHROPIC_API_KEY" in out
@@ -217,7 +225,9 @@ def test_check_says_why_a_credential_is_missing_a_backend_a_campaign_refuses_and
     assert "credentials_note=the OpenAI side is set" in out and "a-made-up-key" not in out
 
 
-def test_check_judges_what_a_campaign_would_run_with_and_names_the_python_an_install_used(ready, tmp_path, monkeypatch, capsys):
+def test_check_judges_what_a_campaign_would_run_with_and_names_the_python_an_install_used(
+    ready, tmp_path, monkeypatch, capsys
+):
     model, environ = ready
     python = tmp_path / "venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
@@ -355,4 +365,6 @@ def test_a_name_that_is_no_path_is_an_id_and_a_path_that_is_not_there_is_missing
     assert capsys.readouterr().out.startswith("model_not_fetched=a-model (no directory of that name here")
     (tmp_path / "an-org" / "a-model").mkdir(parents=True)
     assert check.run_checks([HUB_ID], environ) == 0
-    assert capsys.readouterr().out.splitlines()[0] == f"model_path_ok={HUB_ID}", "a folder of that name here is the model"
+    assert capsys.readouterr().out.splitlines()[0] == f"model_path_ok={HUB_ID}", (
+        "a folder of that name here is the model"
+    )

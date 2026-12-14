@@ -24,7 +24,9 @@ ROOT = Path(__file__).resolve().parents[3]
 _ARGS = ("--install-framework", "none", "--yes", "--frameworks", "atom")
 
 
-def _run(tmp_path: Path, python: Path, *, host_only: bool, args: tuple[str, ...] = _ARGS) -> subprocess.CompletedProcess[str]:
+def _run(
+    tmp_path: Path, python: Path, *, host_only: bool, args: tuple[str, ...] = _ARGS
+) -> subprocess.CompletedProcess[str]:
     text = _INSTALLER.read_text(encoding="utf-8")
     marker = '\nmain "$@"\n'
     assert marker in text
@@ -43,7 +45,9 @@ def _run(tmp_path: Path, python: Path, *, host_only: bool, args: tuple[str, ...]
         "apply_rocm_profiler_hotfix() { echo HOTFIX_PHASE_RAN; }\n"
         'main "$@"\n',
     )
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("ANTHROPIC_", "OPENAI_", "HYPERLOOM_"))}
+    env = {
+        key: value for key, value in os.environ.items() if not key.startswith(("ANTHROPIC_", "OPENAI_", "HYPERLOOM_"))
+    }
     for key in ("VIRTUAL_ENV", "FRAMEWORK_ENV", "FRAMEWORKS", "USER_DATA_PATH", "KERNEL_OPT_BACKEND_ORDER",
                 "CLAUDE_CODE_OAUTH_TOKEN", "LLM_GATEWAY_KEY"):  # fmt: skip
         env.pop(key, None)

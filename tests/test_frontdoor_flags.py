@@ -44,7 +44,9 @@ def _one_x_flags() -> set[str]:
     found: set[str] = set()
     for name in ONE_X_FILES:
         for node in ast.walk(ast.parse((ONE_X_CLI / name).read_text(encoding="utf-8"))):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_argument"):
+            if not (
+                isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_argument"
+            ):
                 continue
             optional = any(k.arg == "action" and "BooleanOptionalAction" in ast.unparse(k.value) for k in node.keywords)
             for arg in node.args:
@@ -62,7 +64,12 @@ def test_the_reference_is_in_the_tree_and_its_flags_are_read():
 
 
 def test_every_flag_of_1x_is_in_exactly_one_class():
-    classes = {"mapped": MAPPED, "recorded": set(flags.RECORDED), "accepted": set(flags.ACCEPTED), "refused": set(_refused())}
+    classes = {
+        "mapped": MAPPED,
+        "recorded": set(flags.RECORDED),
+        "accepted": set(flags.ACCEPTED),
+        "refused": set(_refused()),
+    }
     for flag in sorted(_one_x_flags()):
         homes = [name for name, members in classes.items() if flag in members]
         assert len(homes) == 1, f"{flag} is in {homes or 'no class'}"
@@ -90,7 +97,13 @@ def test_a_flag_not_given_is_none_and_the_campaign_takes_1x_s_defaults():
     settings = flags.parse(["--model", "/models/dir/my-model/"], {})
     assert settings.framework is None and settings.conc is None and settings.no_kernel is None
     campaign = flags.campaign(settings, {})
-    assert (campaign.framework, campaign.tp, campaign.conc, campaign.isl, campaign.osl) == ("sglang", None, 64, 1024, 1024)
+    assert (campaign.framework, campaign.tp, campaign.conc, campaign.isl, campaign.osl) == (
+        "sglang",
+        None,
+        64,
+        1024,
+        1024,
+    )
     assert campaign.max_hours == 2.0 and campaign.model_name == "my-model"
     assert campaign.server_args == "" and campaign.extra_env == {} and campaign.no_kernel is False
 
@@ -114,7 +127,9 @@ def test_the_recorded_flags_are_kept_and_change_nothing_else():
         "gpu_type": "mi350x", "precision": "fp8", "ep": 2, "gpus_per_node": 8, "framework_version": "0.9",
         "inferencex_commit": "abc",
     }  # fmt: skip
-    assert flags.campaign(settings, {}) == flags.campaign(flags.parse(["-m", "/m"], {"GPU_TYPE": "mi350x"}), {"GPU_TYPE": "mi350x"})
+    assert flags.campaign(settings, {}) == flags.campaign(
+        flags.parse(["-m", "/m"], {"GPU_TYPE": "mi350x"}), {"GPU_TYPE": "mi350x"}
+    )
 
 
 def test_the_accepted_switches_are_taken_and_noted():
@@ -133,7 +148,21 @@ def test_each_refused_flag_is_refused_by_name_with_its_values_taken(flag, values
 
 def test_several_refusals_are_all_said_at_once():
     with pytest.raises(Refused) as refused:
-        flags.parse(["--quantize", "q", "--max-power-w", "100", "--framework", "atom", "--session-dir", "/a", "--resume-from", "/b"], {})
+        flags.parse(
+            [
+                "--quantize",
+                "q",
+                "--max-power-w",
+                "100",
+                "--framework",
+                "atom",
+                "--session-dir",
+                "/a",
+                "--resume-from",
+                "/b",
+            ],
+            {},
+        )
     assert len(refused.value.lines) == 4
 
 
@@ -159,7 +188,9 @@ def test_extra_env_must_be_a_name_and_a_value():
 
 
 def test_a_secret_is_kept_as_its_hash_in_what_the_manifest_holds():
-    settings = flags.parse(["-m", "/m", "--extra-env", "HF_TOKEN=s3kr1t-value", "--extra-env", "VLLM_MAX_NUM_BATCHED_TOKENS=9"], {})
+    settings = flags.parse(
+        ["-m", "/m", "--extra-env", "HF_TOKEN=s3kr1t-value", "--extra-env", "VLLM_MAX_NUM_BATCHED_TOKENS=9"], {}
+    )
     kept = settings.campaign()["extra_env"]
     assert set(kept["HF_TOKEN"]) == {"sha256"} and "s3kr1t-value" not in str(kept)
     assert kept["VLLM_MAX_NUM_BATCHED_TOKENS"] == "9"
@@ -169,7 +200,10 @@ def test_a_secret_is_kept_as_its_hash_in_what_the_manifest_holds():
 def test_a_resume_refuses_a_setting_that_differs_and_takes_one_that_is_the_same():
     first = flags.campaign(flags.parse(["-m", "/m", "--conc", "8", "--server-args", " --x 1 "], {}), {}).document(2)
     assert flags.differences(flags.parse([], {}), first) == []
-    assert flags.differences(flags.parse(["-m", "/m", "--conc", "8", "--tp", "2", "--server-args", "--x 1"], {}), first) == []
+    assert (
+        flags.differences(flags.parse(["-m", "/m", "--conc", "8", "--tp", "2", "--server-args", "--x 1"], {}), first)
+        == []
+    )
     assert flags.differences(flags.parse(["--isl", "1024", "--max-hours", "2"], {}), first) == []
     lines = flags.differences(flags.parse(["--conc", "16", "--no-kernel", "--extra-env", "A=1"], {}), first)
     assert [line.split()[0] for line in lines] == ["--conc", "--extra-env", "--no-kernel"]

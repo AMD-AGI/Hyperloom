@@ -18,7 +18,9 @@ CARD = Card(label="testcard", gfx="gfx950", memory_mib=1000, count=8)
 
 
 def _campaign(*argv, environ=None):
-    return flags.campaign(flags.parse(["-m", "/models/m", "--gpu-type", "testcard", *argv], environ or {}), environ or {})
+    return flags.campaign(
+        flags.parse(["-m", "/models/m", "--gpu-type", "testcard", *argv], environ or {}), environ or {}
+    )
 
 
 def _resolve(*argv, environ=None, recorded=None):
@@ -38,13 +40,25 @@ def _record(tmp_path, **fields):
 
 def test_with_no_reference_the_base_launch_is_resolved_and_the_command_line_s_come_after(suite):
     got = _resolve("--framework", "vllm", "--server-args", "--max-num-seqs 256", "--extra-env", "A=1")
-    assert (got.flags, got.env, got.tp, got.kind) == ("--base-flag 1 --max-num-seqs 256", {"BASE": "1", "A": "1"}, 1, "default_table")
-    assert got.document["schema"] == launch.SCHEMA and got.document["args"] == ["--base-flag", "1", "--tensor-parallel-size", "1"]
+    assert (got.flags, got.env, got.tp, got.kind) == (
+        "--base-flag 1 --max-num-seqs 256",
+        {"BASE": "1", "A": "1"},
+        1,
+        "default_table",
+    )
+    assert got.document["schema"] == launch.SCHEMA and got.document["args"] == [
+        "--base-flag",
+        "1",
+        "--tensor-parallel-size",
+        "1",
+    ]
     assert _resolve().flags == "--base-flag 1 --tp-size 1"  # nothing given at all: the resolved launch alone
 
 
 def test_the_suite_is_asked_for_the_campaign_s_model_card_and_point(suite):
-    _resolve("--framework", "vllm", "--conc", "8", "--isl", "512", "--osl", "64", recorded={"ep": 2, "gpus_per_node": 4})
+    _resolve(
+        "--framework", "vllm", "--conc", "8", "--isl", "512", "--osl", "64", recorded={"ep": 2, "gpus_per_node": 4}
+    )
     assert suite.queries == [
         {"model_id": "m", "framework": "vllm", "board": "testcard", "workload": "fixed", "concurrencies": [8], "tp": None,
          "ep": 2, "isl": 512, "osl": 64, "gfx": "gfx950", "memory_mib": 1000},
@@ -144,7 +158,9 @@ def test_a_base_launch_loses_what_the_engine_places_and_keeps_the_rest_in_order(
 
 def test_server_args_and_extra_env_come_after_the_base_launch_s(tmp_path):
     path = _record(tmp_path, args=["--max-num-seqs", "256"], env={"A": "1", "B": "2"})
-    got = _resolve("--framework", "vllm", "--reference-script", path, "--server-args", "--max-num-seqs 64", "--extra-env", "B=3")
+    got = _resolve(
+        "--framework", "vllm", "--reference-script", path, "--server-args", "--max-num-seqs 64", "--extra-env", "B=3"
+    )
     assert got.flags == "--max-num-seqs 256 --max-num-seqs 64"
     assert got.env == {"A": "1", "B": "3"}
 
@@ -192,7 +208,9 @@ def test_max_model_len_is_added_for_vllm_when_the_launch_names_none(suite):
 def test_a_value_the_record_keeps_as_a_hash_is_this_process_s_own_when_it_is_the_same(tmp_path):
     digest = hashlib.sha256(b"secret").hexdigest()
     path = _record(tmp_path, args=["--x", "1"], env={"HF_TOKEN": {"sha256": digest}})
-    assert _resolve("--framework", "vllm", "--reference-script", path, environ={"HF_TOKEN": "secret"}).env == {"HF_TOKEN": "secret"}
+    assert _resolve("--framework", "vllm", "--reference-script", path, environ={"HF_TOKEN": "secret"}).env == {
+        "HF_TOKEN": "secret"
+    }
     for environ in ({}, {"HF_TOKEN": "another"}):
         with pytest.raises(Refused, match="keeps HF_TOKEN's value as a hash"):
             _resolve("--framework", "vllm", "--reference-script", path, environ=environ)
@@ -208,7 +226,13 @@ def test_a_gpu_mask_and_an_empty_launch_are_refused(suite, tmp_path):
 
 @pytest.mark.parametrize(
     "words",
-    [["--a", "1"], ["--json", '{"a": 1, "b": [2]}'], ["--name=it's here"], ["--chat-template", "/p/with space.jinja"], ["--neg", "-1"]],
+    [
+        ["--a", "1"],
+        ["--json", '{"a": 1, "b": [2]}'],
+        ["--name=it's here"],
+        ["--chat-template", "/p/with space.jinja"],
+        ["--neg", "-1"],
+    ],
 )
 def test_words_joined_are_split_back_to_the_same_words(words):
     assert launch.split_words(launch.join_words(words)) == words

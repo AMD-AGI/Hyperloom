@@ -100,7 +100,11 @@ def test_a_campaign_on_sglang_runs_to_the_engine_s_end(tmp_path, sglang_tree, re
     assert not {name for name in config["server_env"] if name.startswith("VLLM_")}
 
     manifest = json.loads((session_dir / "manifest.json").read_text())
-    assert (manifest["framework"], manifest["launch"]["kind"], manifest["launch"]["tp"]) == ("sglang", "default_table", 1)
+    assert (manifest["framework"], manifest["launch"]["kind"], manifest["launch"]["tp"]) == (
+        "sglang",
+        "default_table",
+        1,
+    )
     (line,) = [text for text in out.splitlines() if text.startswith("HYPERLOOM_LAUNCH ")]
     assert dict(word.split("=", 1) for word in shlex.split(line)[1:])["framework"] == "sglang"
     assert "the campaign ended: finished" in out
@@ -112,7 +116,12 @@ def test_a_campaign_on_sglang_runs_to_the_engine_s_end(tmp_path, sglang_tree, re
 
 
 def test_the_size_a_user_gives_goes_to_the_base_launch_and_stays_in_the_flags(tmp_path, sglang_tree, resolved):
-    assert optimize.main(_argv(sglang_tree, "--framework", "sglang", "--tp", "4", "--server-args", "--context-length 8192")) == 0
+    assert (
+        optimize.main(
+            _argv(sglang_tree, "--framework", "sglang", "--tp", "4", "--server-args", "--context-length 8192")
+        )
+        == 0
+    )
     (asked,) = resolved
     assert asked["tp"] == 4
     config = _config(tmp_path)

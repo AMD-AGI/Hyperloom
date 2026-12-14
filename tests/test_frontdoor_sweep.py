@@ -74,7 +74,11 @@ def _published(session_dir, at):
         **(base.get("point") or {"conc": at[0], "exact": True, "alternatives": []}),
         "source_concs": sorted(at),
         "source_launches": [
-            {"conc": conc, "args": base["args"] if conc == at[0] else wide, "env": base["env"] if conc == at[0] else {**base["env"], "WIDE": "1"}}
+            {
+                "conc": conc,
+                "args": base["args"] if conc == at[0] else wide,
+                "env": base["env"] if conc == at[0] else {**base["env"], "WIDE": "1"},
+            }
             for conc in sorted(at)
         ],
     }
@@ -150,15 +154,32 @@ def test_the_ladder_is_the_campaign_s_concurrency_first_then_the_others_ascendin
 def test_a_sweep_reads_each_arm_s_points_on_one_server_and_leaves_the_summary_and_the_csv(session_dir, rounds):
     seen, _ = rounds
     got = api.sweep(session_dir, concs=[32, 4])
-    assert got.exit_code == 0 and got.status == "succeeded" and got.report == session_dir / "reports" / "conc_sweep_summary.json"
+    assert (
+        got.exit_code == 0
+        and got.status == "succeeded"
+        and got.report == session_dir / "reports" / "conc_sweep_summary.json"
+    )
     # the baseline arm, then the optimized; in each the campaign's own concurrency first, then ascending
-    assert seen == [(8, "baseline"), (4, "baseline"), (32, "baseline"), (8, "optimized"), (4, "optimized"), (32, "optimized")]
+    assert seen == [
+        (8, "baseline"),
+        (4, "baseline"),
+        (32, "baseline"),
+        (8, "optimized"),
+        (4, "optimized"),
+        (32, "optimized"),
+    ]
     # one boot an arm, and each arm's server stopped when its points are read
     assert MODES == ["boot", "reuse", "reuse", "boot", "reuse", "reuse"] and STOPS == ["start", "kept"]
     doc = _summary(session_dir)
     assert doc == got.document and doc["schema_version"] == "2.1" and doc["status"] == "succeeded"
     assert doc["concs"] == [8, 4, 32] and doc["concs_source"] == "operator" and doc["point_launches"] == "session"
-    assert (doc["framework"], doc["tp"], doc["isl"], doc["osl"], doc["benchmark_mode"]) == ("vllm", 1, 1024, 1024, "synthetic")
+    assert (doc["framework"], doc["tp"], doc["isl"], doc["osl"], doc["benchmark_mode"]) == (
+        "vllm",
+        1,
+        1024,
+        1024,
+        "synthetic",
+    )
     assert doc["baseline"]["extra_server_args"] == "" and doc["baseline"]["overlay"] == ""
     assert doc["optimized"]["extra_server_args"] == "--max-num-seqs 128 --kv-cache-dtype fp8"
     assert doc["optimized"]["extra_envs"] == {"A": "2", "NEW": "x"}
@@ -190,7 +211,11 @@ def test_without_concurrencies_of_the_caller_s_the_recipe_s_are_swept_and_withou
     base["point"] = {**(base.get("point") or {}), "source_concs": [16, 8, 2]}
     (session_dir / "base_launch.json").write_text(json.dumps(base))
     got = api.sweep(session_dir)
-    assert got.status == "succeeded" and got.document["concs"] == [8, 2, 16] and got.document["concs_source"] == "inferencex"
+    assert (
+        got.status == "succeeded"
+        and got.document["concs"] == [8, 2, 16]
+        and got.document["concs_source"] == "inferencex"
+    )
 
 
 def test_a_campaign_that_kept_nothing_is_not_swept(tmp_path, served, environ, rounds):
@@ -206,7 +231,9 @@ def test_a_point_that_does_not_measure_is_a_failed_row_and_the_sweep_goes_on_as_
     got = api.sweep(session_dir, concs=[4, 16])
     assert got.exit_code == 0 and got.status == "partial" and len(seen) == 6
     failed = next(p for p in got.document["optimized"]["points"] if p["conc"] == 4)
-    assert failed["status"] == "failed" and failed["error_class"] == "not_measured" and failed["output_throughput"] is None
+    assert (
+        failed["status"] == "failed" and failed["error_class"] == "not_measured" and failed["output_throughput"] is None
+    )
     assert "left no report" in failed["error"]
     row = next(r for r in got.document["comparison"] if r["conc"] == 4)
     assert row["speedup"] is None and (row["baseline_status"], row["optimized_status"]) == ("succeeded", "failed")
@@ -248,13 +275,17 @@ def test_a_later_sweep_measures_only_what_is_missing_when_the_arms_are_what_they
     _git(served, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "iter-2: another change")
     del seen[:]
     got = api.sweep(session_dir, concs=[4, 16, 64])
-    assert seen == [(8, "optimized"), (4, "optimized"), (16, "optimized"), (64, "optimized")] and got.status == "succeeded"
+    assert (
+        seen == [(8, "optimized"), (4, "optimized"), (16, "optimized"), (64, "optimized")] and got.status == "succeeded"
+    )
 
 
 def test_a_summary_of_another_schema_is_set_aside_and_every_point_is_measured_again(session_dir, rounds):
     reports = session_dir / "reports"
     reports.mkdir(exist_ok=True)
-    (reports / "conc_sweep_summary.json").write_text(json.dumps({"schema_version": "1.0", "baseline": {"points": [{"conc": 8}]}}))
+    (reports / "conc_sweep_summary.json").write_text(
+        json.dumps({"schema_version": "1.0", "baseline": {"points": [{"conc": 8}]}})
+    )
     got = api.sweep(session_dir, concs=[4])
     assert got.status == "succeeded" and len(rounds[0]) == 4
     assert json.loads((reports / "conc_sweep_summary.1.0.json").read_text())["schema_version"] == "1.0"
@@ -297,7 +328,9 @@ def test_a_point_that_cannot_end_before_the_job_s_hand_off_time_is_not_started_a
     monkeypatch.setattr(bench, "run_round", run_round)
     monkeypatch.setenv("HYPERLOOM_JOB_UNTIL", str(int(clock[0] + 350)))  # room for three points, not for a fourth
     got = api.sweep(session_dir, concs=[4])
-    assert got.exit_code == 75 and got.status == "cancelled" and got.document["cancel_reason"] == "the job's hand-off time"
+    assert (
+        got.exit_code == 75 and got.status == "cancelled" and got.document["cancel_reason"] == "the job's hand-off time"
+    )
     assert len(seen) == 3
     monkeypatch.delenv("HYPERLOOM_JOB_UNTIL")
     del seen[:]
@@ -330,7 +363,9 @@ def test_in_another_container_the_campaign_s_tree_is_laid_in_and_then_swept(sess
     assert "restore laid the checkpoint in" in (session_dir / "optimizer_runs" / "lay-in.log").read_text()
 
 
-def test_a_kept_tree_that_cannot_be_laid_in_is_not_swept_and_the_summary_says_why(session_dir, served, rounds, monkeypatch):
+def test_a_kept_tree_that_cannot_be_laid_in_is_not_swept_and_the_summary_says_why(
+    session_dir, served, rounds, monkeypatch
+):
     _elsewhere(session_dir, served)
     monkeypatch.setenv("STAND_IN_RESTORE_CODE", "2")
     got = api.sweep(session_dir, concs=[4])
@@ -385,7 +420,10 @@ def _agentx_session(tmp_path, served, monkeypatch):
             "--no-agentx-accuracy"]  # fmt: skip
     assert optimize.main(argv) == 0
     start = json.loads((session_dir / "engine_config.json").read_text())
-    kept = {"server_flags": f"{start.get('server_flags') or ''} --kept-flag 1".strip(), "server_env": start.get("server_env") or {}}
+    kept = {
+        "server_flags": f"{start.get('server_flags') or ''} --kept-flag 1".strip(),
+        "server_env": start.get("server_env") or {},
+    }
     (session_dir / "engine" / "workspace_config.json").write_text(json.dumps({"workspace_config": kept}))
     return session_dir
 
@@ -398,13 +436,24 @@ def replays(monkeypatch):
     def run_round(config, run_dir, log, environ):
         document = json.loads(config.read_text())
         kept = bool(document["server"]["candidate"]["args"]["add"])
-        seen.append((document["agentx"]["concurrency"], "optimized" if kept else "baseline", document["lifecycle"]["mode"]))
+        seen.append(
+            (document["agentx"]["concurrency"], "optimized" if kept else "baseline", document["lifecycle"]["mode"])
+        )
         run_dir.mkdir()
         better = 1.25 if kept else 1.0
-        report = {"run_status": "completed", "agentx": {
-            "counts": {"successful": 90, "dropped_total": 2, "warmup_dropped": 2, "context_overflow": 0},
-            "throughput": {"total_tokens_per_second": 50000.0, "output_tokens_per_second": 800.0, "duration_seconds": 3600.0},
-            "latency_seconds": {"tpot_p50": 0.02, "tpot_p90": 0.04}, "e2e_norm_intvty": {"p50": 40.0 * better, "p90": 20.0 * better}}}
+        report = {
+            "run_status": "completed",
+            "agentx": {
+                "counts": {"successful": 90, "dropped_total": 2, "warmup_dropped": 2, "context_overflow": 0},
+                "throughput": {
+                    "total_tokens_per_second": 50000.0,
+                    "output_tokens_per_second": 800.0,
+                    "duration_seconds": 3600.0,
+                },
+                "latency_seconds": {"tpot_p50": 0.02, "tpot_p90": 0.04},
+                "e2e_norm_intvty": {"p50": 40.0 * better, "p90": 20.0 * better},
+            },
+        }
         (run_dir / "report.json").write_text(json.dumps(report))
         return 0
 
@@ -412,7 +461,9 @@ def replays(monkeypatch):
     return seen
 
 
-def test_an_agentx_session_is_swept_by_replays_each_on_a_server_of_its_own(tmp_path, served, environ, suite, replays, monkeypatch):
+def test_an_agentx_session_is_swept_by_replays_each_on_a_server_of_its_own(
+    tmp_path, served, environ, suite, replays, monkeypatch
+):
     session_dir = _agentx_session(tmp_path, served, monkeypatch)
     got = api.sweep(session_dir, concs=[4])
     assert got.status == "succeeded" and got.exit_code == 0
@@ -422,7 +473,9 @@ def test_an_agentx_session_is_swept_by_replays_each_on_a_server_of_its_own(tmp_p
     assert document["benchmark_mode"] == "agentx" and document["isl"] is None and document["osl"] is None
     # compared on the figure the campaign is graded on
     assert document["summary"]["metric"] == "e2e_norm_intvty_p50" and document["summary"]["successful_pairs"] == 2
-    assert [(row["baseline_value"], row["optimized_value"], row["speedup"]) for row in document["comparison"]] == [(40.0, 50.0, 1.25)] * 2
+    assert [(row["baseline_value"], row["optimized_value"], row["speedup"]) for row in document["comparison"]] == [
+        (40.0, 50.0, 1.25)
+    ] * 2
     point = document["baseline"]["points"][0]
     assert point["output_throughput"] == 800.0 and point["total_token_throughput"] == 50000.0
     assert point["e2e_norm_intvty_p90"] == 20.0 and point["tpot_p90_ms"] == 40.0 and point["duration_seconds"] == 3600.0
@@ -443,7 +496,9 @@ def test_a_sweep_draws_its_curve_at_its_end_in_place_of_an_earlier_one(session_d
     calls = chart
     got = api.sweep(session_dir, concs=[4])
     assert got.curve == session_dir / "reports" / "conc_sweep_curve.png" and got.curve.read_bytes() == b"fake-png"
-    lines = {kwargs["label"]: args for args, kwargs in calls["plots"] if kwargs.get("label") in ("baseline", "optimized")}
+    lines = {
+        kwargs["label"]: args for args, kwargs in calls["plots"] if kwargs.get("label") in ("baseline", "optimized")
+    }
     # each user's output throughput against each GPU's (the campaign served on one), in the ladder's order
     assert lines["baseline"][:2] == ([100.0, 100.0], [400.0, 800.0])
     assert lines["optimized"][:2] == ([200.0, 200.0], [800.0, 1600.0])
@@ -479,7 +534,10 @@ def test_a_point_is_launched_as_the_base_s_source_launches_its_concurrency(sessi
     at_8, at_32 = configs[0], configs[1]
     assert at_8["user"]["args"] == {"add": ["--max-num-seqs", "256"], "remove": []}
     # the source's launch at 32 stands where the base's own did, and the operator's flag stays on top
-    assert at_32["user"]["args"] == {"add": ["--base-flag", "2", "--wide", "--max-num-seqs", "256"], "remove": ["--base-flag"]}
+    assert at_32["user"]["args"] == {
+        "add": ["--base-flag", "2", "--wide", "--max-num-seqs", "256"],
+        "remove": ["--base-flag"],
+    }
     assert at_32["user"]["env"] == {"set": {"WIDE": "1", "A": "1"}, "unset": []}
     # what the campaign kept is the same change at either concurrency
     assert configs[2]["candidate"] == configs[3]["candidate"] and configs[3]["user"] == at_32["user"]
@@ -508,13 +566,18 @@ def test_a_campaign_that_asks_for_it_is_swept_at_its_end_and_a_later_job_carries
 
     monkeypatch.setattr(bench, "run_round", run_round)
     monkeypatch.setenv("HYPERLOOM_JOB_UNTIL", str(int(now() + 3600)))
-    argv = _argv(served, "--conc", "8", "--extra-env", "A=1", "--session-dir", str(session_dir), "--conc-sweep-concs", "4")
+    argv = _argv(
+        served, "--conc", "8", "--extra-env", "A=1", "--session-dir", str(session_dir), "--conc-sweep-concs", "4"
+    )
     assert optimize.main(argv) == 75  # the campaign finished, and its sweep is handed over
     assert seen == [(8, "baseline"), (4, "baseline"), (8, "optimized")]
     manifest = json.loads((session_dir / "manifest.json").read_text())
     assert manifest["conc_sweep"] == {"asked": True, "concs": [4], "state": "handed over"}
     final = json.loads((session_dir / "reports" / "final.json").read_text())
-    assert final["conc_sweep_summary"]["status"] == "cancelled" and final["conc_sweep_summary"]["summary"]["successful_pairs"] == 1
+    assert (
+        final["conc_sweep_summary"]["status"] == "cancelled"
+        and final["conc_sweep_summary"]["summary"]["successful_pairs"] == 1
+    )
     # the pair at the campaign's own concurrency is the campaign's gain, measured again: the kept launch doubles it
     assert final["cumulative_gain_validated"] == 100.0
 
@@ -530,11 +593,16 @@ def test_a_campaign_that_asks_for_it_is_swept_at_its_end_and_a_later_job_carries
         "summary": _summary(session_dir)["summary"],
     }  # fmt: skip
     assert final["conc_sweep_summary"]["summary"]["successful_pairs"] == 2
-    assert final["conc_sweep_curve_png"] == "reports/conc_sweep_curve.png" and final["cumulative_gain_validated"] == 100.0
+    assert (
+        final["conc_sweep_curve_png"] == "reports/conc_sweep_curve.png" and final["cumulative_gain_validated"] == 100.0
+    )
     report = (session_dir / "reports" / "final.md").read_text()
     assert "## Across concurrencies" in report
     breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
-    assert breakdown["conc_sweep_summary"]["status"] == "succeeded" and breakdown["conc_sweep_summary"]["concs"] == [8, 4]
+    assert breakdown["conc_sweep_summary"]["status"] == "succeeded" and breakdown["conc_sweep_summary"]["concs"] == [
+        8,
+        4,
+    ]
 
 
 def test_the_reading_a_sweep_makes_can_be_another_s(session_dir):
@@ -557,7 +625,10 @@ def test_the_command_takes_a_session_and_concurrencies_and_ends_with_the_sweep_s
     assert cli.main(["conc-sweep", str(session_dir), "--conc-sweep-concs", "4, 16"]) == 0
     # the session's reports are written again, with the sweep in them
     final = json.loads((session_dir / "reports" / "final.json").read_text())
-    assert final["conc_sweep_summary"]["status"] == "succeeded" and final["conc_sweep_curve_png"] == "reports/conc_sweep_curve.png"
+    assert (
+        final["conc_sweep_summary"]["status"] == "succeeded"
+        and final["conc_sweep_curve_png"] == "reports/conc_sweep_curve.png"
+    )
     assert "## Across concurrencies" in (session_dir / "reports" / "final.md").read_text()
     assert "[hyperloom] sweep: succeeded: 3 of 3 concurrencies have both arms" in capsys.readouterr().out
     assert sweep.main([str(session_dir), "--conc-sweep-concs", "four"]) == 2

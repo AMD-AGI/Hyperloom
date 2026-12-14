@@ -266,7 +266,9 @@ def test_every_turn_runs_without_background_tasks_and_is_given_the_leg_s_setting
     assert len(turns) == 2
     for turn in turns:
         assert "bg=1 framework=sglang " in turn and "agent_model=test-model" in turn
-        assert f"model={leg_env['LEG_MODELS_DIR']}/Qwen3-8B " in turn and f"user_data={leg_env['USER_DATA_PATH']} " in turn
+        assert (
+            f"model={leg_env['LEG_MODELS_DIR']}/Qwen3-8B " in turn and f"user_data={leg_env['USER_DATA_PATH']} " in turn
+        )
         assert f"engine={leg_env['HYPERLOOM_ENGINE_ROOT']} " in turn and "--dangerously-skip-permissions" in turn
     assert "--session-id" in turns[0] and "--resume" in turns[1]
 
@@ -335,9 +337,13 @@ def test_every_prompt_belongs_to_a_leg_and_says_how_its_turn_ends():
         text = (PROMPTS / name).read_text(encoding="utf-8")
         assert "## How this turn ends" in text and "credential" in text
         # The one thing a prompt says of a .env is that 2.0 reads none.
-        assert not re.search(r"(?<!\w)\.env\b(?!`? file, and none is written)", text), f"{name} sends its reader to a .env"
+        assert not re.search(r"(?<!\w)\.env\b(?!`? file, and none is written)", text), (
+            f"{name} sends its reader to a .env"
+        )
     for backend in ("sglang", "vllm"):
-        assert f"`setup complete: docker/{backend}`" in (PROMPTS / f"setup-image-{backend}.md").read_text(encoding="utf-8")
+        assert f"`setup complete: docker/{backend}`" in (PROMPTS / f"setup-image-{backend}.md").read_text(
+            encoding="utf-8"
+        )
     assert "`hyperloom-qwen3-8b-3h`" in (PROMPTS / "demo-3h.md").read_text(encoding="utf-8")
     twelve = (PROMPTS / "demo-12h.md").read_text(encoding="utf-8")
     # The runner carries no campaign over a scheduler's jobs: the prompt keeps the agent off the skill's step for it.

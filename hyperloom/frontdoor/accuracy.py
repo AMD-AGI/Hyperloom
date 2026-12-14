@@ -120,7 +120,9 @@ def _side(arm: str, of: Mapping[str, Any], got: readings.Reading | None) -> dict
     figures = got.figures
     side.update(
         tree=got.of.get("tree"),
-        status=OK if got.measured else (
+        status=OK
+        if got.measured
+        else (
             "refused: " + "; ".join(got.refused) if got.refused else readings.brief(figures.get("status")) or "failed"
         ),
         accuracy=got.accuracy,
@@ -138,7 +140,9 @@ def _settle(document: dict[str, Any]) -> None:
     if not_ok:
         document.update(status=NOT_SCORED, reason="; ".join(not_ok))
     elif base["definition_digest"] != kept["definition_digest"] or base["metric"] != kept["metric"]:
-        document.update(status=NOT_SCORED, reason="the two rounds' evals were not defined alike, so their scores do not compare")
+        document.update(
+            status=NOT_SCORED, reason="the two rounds' evals were not defined alike, so their scores do not compare"
+        )
     else:
         passed = verdict(base["accuracy"], kept["accuracy"], document["tolerance"])
         document.update(

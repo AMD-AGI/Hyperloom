@@ -69,7 +69,9 @@ def _hub_cache(environ: Mapping[str, str]) -> pathlib.Path:
     if environ.get("HF_HOME", "").strip():
         return pathlib.Path(environ["HF_HOME"].strip()).expanduser() / "hub"
     home = environ.get("HOME", "").strip() or os.path.expanduser("~")
-    return pathlib.Path(environ.get("XDG_CACHE_HOME", "").strip() or os.path.join(home, ".cache")) / "huggingface" / "hub"
+    return (
+        pathlib.Path(environ.get("XDG_CACHE_HOME", "").strip() or os.path.join(home, ".cache")) / "huggingface" / "hub"
+    )
 
 
 def _hub_snapshot(model_id: str, environ: Mapping[str, str]) -> tuple[pathlib.Path | None, str]:
@@ -98,7 +100,10 @@ def _hub_snapshot(model_id: str, environ: Mapping[str, str]) -> tuple[pathlib.Pa
     entries = list(found.rglob("*"))
     lost = sum(1 for path in entries if path.is_symlink() and not path.exists())
     if cut or lost or not any(path.is_file() for path in entries):
-        return None, f"its copy in this host's hub cache, {repo}, is not whole: {cut} file(s) not fetched to the end, {lost} missing"
+        return (
+            None,
+            f"its copy in this host's hub cache, {repo}, is not whole: {cut} file(s) not fetched to the end, {lost} missing",
+        )
     return found, ""
 
 

@@ -87,8 +87,16 @@ def test_an_accuracy_reading_is_a_round_with_no_load_and_the_eval_alone(session_
     }  # fmt: skip
     assert config["lifecycle"] == {"mode": "own", "pid_dir": None} and config["deadlines"]["eval_sec"] == 3600
     assert "golden" not in config["server"]  # this base has no golden layer to leave out
-    assert got.accuracy == 0.87 and got.output_throughput is None and got.figures["metric"] == "exact_match,strict-match"
-    assert got.of == {"launch": "kept", "tree": _git(served, "rev-parse", "HEAD"), "conc": 8, "workload": "accuracy", "limit": 200}
+    assert (
+        got.accuracy == 0.87 and got.output_throughput is None and got.figures["metric"] == "exact_match,strict-match"
+    )
+    assert got.of == {
+        "launch": "kept",
+        "tree": _git(served, "rev-parse", "HEAD"),
+        "conc": 8,
+        "workload": "accuracy",
+        "limit": 200,
+    }
     assert "-kept-accuracy-" in got.run_dir.name and got.run_dir.parent == session_dir / "readings"
     assert json.loads((got.run_dir / "bench.json").read_text())["accuracy"] == 0.87
     # the start launch is scored on the tree the session began on, and every question unless a limit is given
@@ -120,7 +128,10 @@ def test_an_accuracy_round_serves_the_launch_with_its_real_acceptance(session_di
     assert server["golden"] == "exclude"
     words = [*server["user"]["args"]["add"], *server["candidate"]["args"]["add"]]
     # the draft stays, as the launch names it; the simulation is in neither layer
-    assert "--speculative-config.method" in server["user"]["args"]["add"] and "--max-num-seqs" in server["user"]["args"]["add"]
+    assert (
+        "--speculative-config.method" in server["user"]["args"]["add"]
+        and "--max-num-seqs" in server["user"]["args"]["add"]
+    )
     assert "synthetic" not in words and "--speculative-config.synthetic_acceptance_length" not in words
     assert server["candidate"]["args"] == {"add": ["--kv-cache-dtype", "fp8"], "remove": []}
     envs = {**server["user"]["env"]["set"], **server["candidate"]["env"]["set"]}
@@ -139,7 +150,9 @@ def test_the_suite_s_own_contract_takes_an_accuracy_round_s_config(session_dir, 
     path.write_text(json.dumps(base))
     reading.accuracy_reading(session_dir, limit=100)
     parsed = SuiteConfig.from_document(evals[0][-1][1]).to_document()
-    assert parsed["workload"] == {"kind": "none"} and parsed["eval"]["enabled"] is True and parsed["eval"]["limit"] == 100
+    assert (
+        parsed["workload"] == {"kind": "none"} and parsed["eval"]["enabled"] is True and parsed["eval"]["limit"] == 100
+    )
     assert parsed["eval"]["task"] == "gsm8k" and parsed["server"]["golden"] == "exclude"
 
 
@@ -197,7 +210,9 @@ def test_a_score_that_dropped_past_the_tolerance_is_a_verdict_and_not_a_failure_
     _, scores, _ = evals
     scores["optimized"] = 0.70
     got = api.accuracy(session_dir)
-    assert (got.exit_code, got.status, got.passed) == (0, "dropped", False) and got.document["drop"] == pytest.approx(0.18)
+    assert (got.exit_code, got.status, got.passed) == (0, "dropped", False) and got.document["drop"] == pytest.approx(
+        0.18
+    )
 
 
 def test_a_round_that_did_not_score_leaves_no_verdict_and_the_next_check_runs_it_alone(session_dir, evals):
@@ -222,7 +237,9 @@ def test_a_round_whose_server_died_is_one_line_in_the_report(session_dir):
 
     def read(session, *, launch, limit, environ):
         if launch == "start":
-            return Reading(exit_code=1, run_dir=session / "readings" / launch, of={"tree": "t"}, figures={"status": died})
+            return Reading(
+                exit_code=1, run_dir=session / "readings" / launch, of={"tree": "t"}, figures={"status": died}
+            )
         figures = {"status": "ok", "accuracy": 0.94, "metric": "exact_match,strict-match", "definition_digest": DIGEST}
         return Reading(exit_code=0, run_dir=session / "readings" / launch, of={"tree": "t"}, figures=figures)
 
@@ -303,7 +320,9 @@ def test_what_cannot_be_checked_is_refused_with_its_line(tmp_path, session_dir, 
     engine_session, now = session_dir / "engine", time.time()
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 600))
     (engine_session / "launcher").mkdir(parents=True, exist_ok=True)
-    (engine_session / "launcher" / "launcher.json").write_text(json.dumps({"launches": [{"n": 1, "started": stamp, "ended": None}]}))
+    (engine_session / "launcher" / "launcher.json").write_text(
+        json.dumps({"launches": [{"n": 1, "started": stamp, "ended": None}]})
+    )
     (engine_session / "heartbeat.json").write_text(json.dumps({"epoch": now - 30}))
     got = api.accuracy(session_dir)
     assert got.exit_code == 2 and "still runs" in got.refused[0] and evals[0] == []
@@ -312,7 +331,9 @@ def test_what_cannot_be_checked_is_refused_with_its_line(tmp_path, session_dir, 
 def test_the_command_takes_a_session_and_a_limit_and_ends_with_the_check_s_code(session_dir, evals, capsys):
     assert accuracy.main([str(session_dir), "--limit", "100"]) == 0
     out = capsys.readouterr().out
-    assert "[hyperloom] accuracy: passed: 0.88 to 0.87, a drop of 0.01" in out and evals[0][0][1]["eval"]["limit"] == 100
+    assert (
+        "[hyperloom] accuracy: passed: 0.88 to 0.87, a drop of 0.01" in out and evals[0][0][1]["eval"]["limit"] == 100
+    )
 
 
 def test_an_agentx_campaign_that_finished_is_scored_by_the_real_check_and_its_reports_say_so(
@@ -334,7 +355,16 @@ def test_an_agentx_campaign_that_finished_is_scored_by_the_real_check_and_its_re
         "envs": {"TP": 2, "CONC": 8, "MODEL_PATH": "/models/my-model"},
     }}))  # fmt: skip
     session_dir = tmp_path / "workspace" / "one"
-    argv = ["--benchmark-config", str(given), "--framework-path", str(served), "--max-hours", "12", "--session-dir", str(session_dir)]
+    argv = [
+        "--benchmark-config",
+        str(given),
+        "--framework-path",
+        str(served),
+        "--max-hours",
+        "12",
+        "--session-dir",
+        str(session_dir),
+    ]
     assert optimize.main(argv) == 0
     assert [arm for arm, _ in seen] == ["baseline", "optimized"]
     # each round is the eval alone, of the AgentX launch, with no replay
@@ -344,7 +374,10 @@ def test_an_agentx_campaign_that_finished_is_scored_by_the_real_check_and_its_re
     assert json.loads((session_dir / "manifest.json").read_text())["agentx_accuracy"]["asked"] is True
     final = json.loads((session_dir / "reports" / "final.json").read_text())
     assert final["accuracy_check"]["status"] == "passed" and final["accuracy_check"]["passed"] is True
-    assert final["accuracy_check"]["report_path"] == "reports/accuracy.json" and final["accuracy_check"]["tolerance"] == 0.05
+    assert (
+        final["accuracy_check"]["report_path"] == "reports/accuracy.json"
+        and final["accuracy_check"]["tolerance"] == 0.05
+    )
     # the stand-in engine keeps a launch and records no kept change, so the reports take the baseline for both
     # ends; the check's own two scores are in the report's words
     assert final["baseline_accuracy"] == 0.88

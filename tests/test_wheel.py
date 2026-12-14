@@ -28,7 +28,13 @@ from frontdoor_run import the_engine
 from hyperloom.frontdoor import engine
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ("hyperloom-setup", "hyperloom-optimize", "hyperloom-qwen3-8b-3h", "hyperloom-qwen3-14b-fp8-12h", "hyperloom-kb")
+SKILLS = (
+    "hyperloom-setup",
+    "hyperloom-optimize",
+    "hyperloom-qwen3-8b-3h",
+    "hyperloom-qwen3-14b-fp8-12h",
+    "hyperloom-kb",
+)
 AGENT_FOLDERS = (".agents", ".claude", ".cursor")
 
 
@@ -69,7 +75,9 @@ def test_a_build_carries_the_engine_only_when_asked(build_script, monkeypatch):
     assert build_script.engine_root() == Path("/an/engine").resolve()
 
 
-def test_the_engine_s_files_are_carried_without_caches_and_a_link_as_what_it_points_at(build_script, engine_tree, tmp_path):
+def test_the_engine_s_files_are_carried_without_caches_and_a_link_as_what_it_points_at(
+    build_script, engine_tree, tmp_path
+):
     assert build_script.engine_files(engine_tree) == [
         ".claude/skills/a-skill/SKILL.md", "arbor/__init__.py", "arbor/__main__.py", "packs/linked",
         "packs/serving/pack.yaml",
@@ -96,7 +104,9 @@ def test_a_checkout_s_tracked_files_are_what_is_carried(build_script, engine_tre
     assert not (dest / ".claude").exists()  # untracked: not the engine's
     # The copy has no repository to ask, so it carries the commit it was built from, and a run reads it there.
     head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    assert (dest / build_script.COMMIT_FILE).read_text() == head + "\n" and build_script.COMMIT_FILE == engine.COMMIT_FILE
+    assert (
+        dest / build_script.COMMIT_FILE
+    ).read_text() == head + "\n" and build_script.COMMIT_FILE == engine.COMMIT_FILE
     assert engine.commit(dest) == head and engine.commit(engine_tree) == head
 
 
@@ -113,7 +123,9 @@ def test_a_copy_inside_someone_s_repository_does_not_take_that_repository_s_comm
     assert engine.commit(dest) == "" and build_script.engine_commit(dest) == ""
 
 
-def test_a_build_that_is_not_asked_takes_out_the_engine_a_build_before_left(build_script, engine_tree, tmp_path, monkeypatch):
+def test_a_build_that_is_not_asked_takes_out_the_engine_a_build_before_left(
+    build_script, engine_tree, tmp_path, monkeypatch
+):
     """A build directory is reused, and a wheel takes all of it."""
     build_lib = tmp_path / "build" / "lib"
     monkeypatch.setenv(build_script.ENV_CARRY, "1")
@@ -193,10 +205,14 @@ def _install(target: Path, env: dict[str, str]) -> subprocess.CompletedProcess[s
 
 def _hyperloom(target: Path, *argv: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(target), "HOME": str(cwd)}
-    return subprocess.run([sys.executable, "-m", "hyperloom", *argv], cwd=cwd, env=env, capture_output=True, text=True, check=False)
+    return subprocess.run(
+        [sys.executable, "-m", "hyperloom", *argv], cwd=cwd, env=env, capture_output=True, text=True, check=False
+    )
 
 
-@pytest.mark.skipif(os.environ.get("HYPERLOOM_TEST_WHEEL") != "1", reason="the whole install runs with HYPERLOOM_TEST_WHEEL=1")
+@pytest.mark.skipif(
+    os.environ.get("HYPERLOOM_TEST_WHEEL") != "1", reason="the whole install runs with HYPERLOOM_TEST_WHEEL=1"
+)
 def test_an_install_into_an_empty_directory(tmp_path, build_script):
     real = the_engine()
     plain, with_engine, elsewhere = tmp_path / "plain", tmp_path / "with-engine", tmp_path / "elsewhere"
@@ -204,7 +220,11 @@ def test_an_install_into_an_empty_directory(tmp_path, build_script):
     env = {name: value for name, value in os.environ.items() if not name.startswith("HYPERLOOM_")}
 
     # Two builds from one tree, the first with the engine: the second must not hold what the first left in build/.
-    done = _install(tmp_path / "first", {**env, build_script.ENV_CARRY: "1", build_script.ENV_ENGINE_ROOT: str(real)}) if real else None
+    done = (
+        _install(tmp_path / "first", {**env, build_script.ENV_CARRY: "1", build_script.ENV_ENGINE_ROOT: str(real)})
+        if real
+        else None
+    )
     assert done is None or done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     done = _install(plain, env)
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]

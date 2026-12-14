@@ -100,7 +100,11 @@ def test_a_workflow_runs_to_its_end_with_each_job_launched_once_and_one_job_a_no
     assert state["tree"] == "merged" and state["learned"] == ["a", "m", "b"] and state["step"] == 3
     assert len(state["readings"]) == 12  # every job but the prepare left a value
     assert all(by[j["id"]]["result"]["saw_note"] for j in state["jobs"] if j["kind"] == "work")
-    assert [p.name for p in sorted((tmp_path / "runs").glob("notes-*.md"))] == ["notes-0.md", "notes-1.md", "notes-2.md"]
+    assert [p.name for p in sorted((tmp_path / "runs").glob("notes-*.md"))] == [
+        "notes-0.md",
+        "notes-1.md",
+        "notes-2.md",
+    ]
     assert not _claims(tmp_path)
     assert _run(spec) == 0 and len(_launches(tmp_path)) == 13  # run again: nothing is left to do
     assert steps.status(_flow(spec)) == 0
@@ -184,8 +188,7 @@ def test_a_job_that_hands_itself_over_is_launched_again_until_it_ends_and_is_boo
     """A job that ends its part with 75 has not ended: nothing is booked for it, its node goes back to the pool,
     and its command is launched again. Its next run carries it on; when that ends, the job is booked as any
     other."""
-    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1", "p2"]}], extra=" --hand-over 2",
-                 nodes=["n0"])
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1", "p2"]}], extra=" --hand-over 2", nodes=["n0"])
     assert _run(spec) == 0
     state = _state(spec)
     assert [j["state"] for j in state["jobs"]] == ["ended", "ended"] and len(state["readings"]) == 2
@@ -195,7 +198,11 @@ def test_a_job_that_hands_itself_over_is_launched_again_until_it_ends_and_is_boo
     first = steps.plan_of(_flow(spec), 0)["jobs"][0]
     jdir = Path(_flow(spec).planner.job_dir(_flow(spec).spec, first))
     assert sorted(p.name for p in jdir.glob("handover-*")) == [
-        "handover-1.json", "handover-1.rc", "handover-2.json", "handover-2.rc"]
+        "handover-1.json",
+        "handover-1.rc",
+        "handover-2.json",
+        "handover-2.rc",
+    ]
     assert (jdir / "rc").read_text().strip() == "0" and not _claims(tmp_path)
     assert not (tmp_path / "runs" / "fake" / "violations.log").exists()  # one job a node, hand-overs included
 
@@ -231,9 +238,15 @@ def test_a_job_that_does_not_end_on_sigterm_keeps_its_node_until_its_processes_a
     it is booked failed and the node is free."""
     monkeypatch.setattr(steps, "STOP_GRACE_S", 0.3)
     # The launch line ignores SIGTERM before the job starts, and an ignored signal stays ignored in what it starts.
-    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1", "p2"]}], sleep=30.0,
-                 extra=" --ignore-term", nodes=["n0"], measure={"job_hours": {"work": 1.0}},
-                 launch="trap '' TERM; export FAKE_NODE={node}; {command}")
+    spec = _spec(
+        tmp_path,
+        [{"id": "a", "block": "work", "points": ["p1", "p2"]}],
+        sleep=30.0,
+        extra=" --ignore-term",
+        nodes=["n0"],
+        measure={"job_hours": {"work": 1.0}},
+        launch="trap '' TERM; export FAKE_NODE={node}; {command}",
+    )
     flow, pids = _flow(spec), []
     try:
         assert driver.run(flow, 0.1, max_loops=2) == driver.EXIT_PASSES  # the first job is launched
@@ -503,7 +516,9 @@ def test_a_planner_is_named_and_checked(tmp_path, monkeypatch):
     monkeypatch.setenv(planner.ENV, STANDIN)
     module = planner.load(None)
     assert all(callable(getattr(module, name)) for name in planner.REQUIRED)
-    assert planner.constant(module, "ENDED") == "ended" and planner.constant(module, "UNTIL")[0] == "all_beaten_or_on_par"
+    assert (
+        planner.constant(module, "ENDED") == "ended" and planner.constant(module, "UNTIL")[0] == "all_beaten_or_on_par"
+    )
 
 
 def test_a_spec_without_blocks_is_refused(tmp_path):
@@ -521,13 +536,20 @@ def test_a_pending_job_pinned_to_a_node_that_left_the_spec_is_pinned_again(tmp_p
     state = _state(spec)
     assert [(j["node"], j["ran_on"], j["state"]) for j in state["jobs"]] == [("n0", "n0", "ended")] * 2
     assert sum("its node n9 is not in nodes; pinned to n0 now" in x for x in state["log"]) == 2
-    moved = steps.repins(["n0", "n1"], {"n1": steps.LAUNCH_TRIES}, [
-        {"id": "a", "point": "p", "recipe": "r", "node": "n0"},
-        {"id": "b", "point": "p", "recipe": "r", "node": "n1"},  # its node is out, and its repeat is on n0
-        {"id": "c", "point": "q", "recipe": "r", "node": "n1"},
-    ], lambda j: True)
+    moved = steps.repins(
+        ["n0", "n1"],
+        {"n1": steps.LAUNCH_TRIES},
+        [
+            {"id": "a", "point": "p", "recipe": "r", "node": "n0"},
+            {"id": "b", "point": "p", "recipe": "r", "node": "n1"},  # its node is out, and its repeat is on n0
+            {"id": "c", "point": "q", "recipe": "r", "node": "n1"},
+        ],
+        lambda j: True,
+    )
     assert [(j["id"], old, new, why) for j, old, new, why in moved] == [
-        ("b", "n1", None, "failed 3 launches"), ("c", "n1", "n0", "failed 3 launches")]
+        ("b", "n1", None, "failed 3 launches"),
+        ("c", "n1", "n0", "failed 3 launches"),
+    ]
 
 
 def test_a_closing_job_whose_node_left_the_spec_fails_without_a_launch(tmp_path):
@@ -537,7 +559,9 @@ def test_a_closing_job_whose_node_left_the_spec_fails_without_a_launch(tmp_path)
     steps.init(flow, steps.state_before(flow, 0))
     steps.plan(flow, 0, steps.plan_file(flow, 0))
     work, close = steps.read(steps.plan_file(flow, 0))["jobs"]
-    steps.write(steps.done_file(flow, work["id"]), {**work, "state": "ended", "ran_on": "n9", "result": {"rc": 0, "value": 1.0}})
+    steps.write(
+        steps.done_file(flow, work["id"]), {**work, "state": "ended", "ran_on": "n9", "result": {"rc": 0, "value": 1.0}}
+    )
     assert driver.run(flow, 0, _starter(started), max_loops=50) == 0
     by = {j["kind"]: j for j in _state(spec)["jobs"]}
     assert by["close"]["state"] == "failed" and by["close"]["result"]["why"] == "its work's node n9 is not in nodes"

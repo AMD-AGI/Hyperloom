@@ -74,7 +74,10 @@ def test_a_campaign_job_leaves_its_result_and_what_it_learned(tmp_path, served, 
     assert job.main(["campaign", "--config", str(config), "--out", str(out), "--objective", "output throughput"]) == 0
     result = _result(out)
     assert result["exit_code"] == 0 and result["finished"] and result["refused"] == []
-    assert result["session_dir"] == str(tmp_path / "workspace" / "sessions" / "c8") and result["result"]["status"] == "completed"
+    assert (
+        result["session_dir"] == str(tmp_path / "workspace" / "sessions" / "c8")
+        and result["result"]["status"] == "completed"
+    )
     assert result["objective"] == "output throughput" and result["note"] is False
     # The stand-in engine learns nothing: the two files a planner reads are there, and empty.
     assert json.loads((tmp_path / "learned" / "session.json").read_text()) == {"lessons": []}
@@ -172,7 +175,9 @@ def test_a_reading_before_any_campaign_makes_its_session_and_a_campaign_there_la
     session_dir = tmp_path / "workspace" / "sessions" / "c64"
     argv = _argv(served, "--conc", "64")
     control = tmp_path / "c64.json"
-    control.write_text(json.dumps({"argv": argv, "session_dir": str(session_dir), "session_root": str(tmp_path / "l64")}))
+    control.write_text(
+        json.dumps({"argv": argv, "session_dir": str(session_dir), "session_root": str(tmp_path / "l64")})
+    )
     variant = tmp_path / "c64-wide.json"
     variant.write_text(json.dumps({"argv": argv, "session_dir": str(session_dir), "launch": "start",
                                    "server_args": "--max-num-seqs 512"}))  # fmt: skip
@@ -223,8 +228,15 @@ def test_an_accuracy_job_scores_the_session_s_two_launches_and_leaves_the_verdic
         assert document["workload"] == {"kind": "none"} and document["eval"]["limit"] == 100
         run_dir.mkdir()
         score = 0.80 if document["server"]["candidate"]["args"]["add"] else 0.88
-        report = {"run_status": "completed", "eval": {"task": "gsm8k", "scores": {"exact_match,strict-match": score},
-                                                       "definition_digest": "sha256:" + "a" * 64, "probe": {"tripped": False}}}
+        report = {
+            "run_status": "completed",
+            "eval": {
+                "task": "gsm8k",
+                "scores": {"exact_match,strict-match": score},
+                "definition_digest": "sha256:" + "a" * 64,
+                "probe": {"tripped": False},
+            },
+        }
         (run_dir / "report.json").write_text(json.dumps(report))
         return 0
 

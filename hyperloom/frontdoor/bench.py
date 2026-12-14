@@ -234,7 +234,9 @@ def from_the_hub(config: Mapping[str, Any]) -> bool:
     tilde, and no directory on this machine."""
     server = config.get("server") if isinstance(config.get("server"), Mapping) else {}
     model = str(server.get("model_path") or "")
-    an_id = bool(model) and not model.startswith((".", "~")) and not Path(model).is_absolute() and not Path(model).is_dir()
+    an_id = (
+        bool(model) and not model.startswith((".", "~")) and not Path(model).is_absolute() and not Path(model).is_dir()
+    )
     return (config.get("workload") or {}).get("kind") == agentx.AGENTX or an_id
 
 
@@ -314,7 +316,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--config", required=True, type=Path, help="The session's round config")
     parser.add_argument("--port", required=True, type=int, help="The port the server listens on")
-    parser.add_argument("--out", required=True, type=Path, help="Where this measurement goes; bench.json is written there")
+    parser.add_argument(
+        "--out", required=True, type=Path, help="Where this measurement goes; bench.json is written there"
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     measured = measure(args.config, args.port, args.out, os.environ)
     print(f"[hyperloom bench] {json.dumps(measured)}", flush=True)

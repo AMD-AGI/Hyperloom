@@ -149,7 +149,11 @@ class Records:
         return {
             "output_throughput": total,
             # The figure the session is graded on, when that is not the output throughput.
-            **({} if on_throughput else {self.graded_on: _number(bench.get(self.graded_on)) or _number(per_gpu) or None}),
+            **(
+                {}
+                if on_throughput
+                else {self.graded_on: _number(bench.get(self.graded_on)) or _number(per_gpu) or None}
+            ),
             # A round of inference_suite reports the means. The engine pack's own bench reports the median and the
             # 90th percentile only, and then these two are not measured.
             "ttft_mean_ms": _number(bench.get("ttft_mean_ms")),
@@ -373,7 +377,8 @@ def _metadata(records: Records, exported: str) -> dict[str, Any]:
             "objective": {
                 "metric": session.get("metric_name") or "output_throughput",
                 "direction": session.get("metric_direction") or "max",
-                "target_tput": campaign.get("target_tput") or (manifest.get("roofline") or {}).get("target_tok_per_sec"),
+                "target_tput": campaign.get("target_tput")
+                or (manifest.get("roofline") or {}).get("target_tok_per_sec"),
                 "target_gain_pct": campaign.get("target_gain"),
             },
             "launch_env": {str(name): masked(str(name), str(value)) for name, value in env.items()},
@@ -389,10 +394,15 @@ def _variants(records: Records) -> dict[str, Any]:
     failed = [
         row
         for row in records.rows
-        if row.get("decision") == INVALID or (row.get("decision") == REVERT and not (_number(row.get("metric")) or 0) > 0)
+        if row.get("decision") == INVALID
+        or (row.get("decision") == REVERT and not (_number(row.get("metric")) or 0) > 0)
     ]
     runs = kept + len(measured) + len(failed)
-    changes = {str(row.get("change") or "").split(" ", 1)[0] for row in records.rows if row.get("decision") in (KEEP, REVERT, INVALID)}
+    changes = {
+        str(row.get("change") or "").split(" ", 1)[0]
+        for row in records.rows
+        if row.get("decision") in (KEEP, REVERT, INVALID)
+    }
     return {
         "bench_runs": runs,
         "distinct": len(changes - {""}),
@@ -433,10 +443,13 @@ def _outcome(records: Records) -> dict[str, Any]:
     return {
         "stop_reason": str(records.exit.get("reason") or "no_exit_record"),
         "status": _status(records),
-        "stage_reached": "optimize" if any(r.get("decision") in _ITERATION_DECISIONS for r in records.rows) else (
-            "baseline" if records.session.get("baseline") else "start"
-        ),
-        "derived_from_event_ids": {"baseline": ["baseline"] if records.session.get("baseline") else [], "validation": []},
+        "stage_reached": "optimize"
+        if any(r.get("decision") in _ITERATION_DECISIONS for r in records.rows)
+        else ("baseline" if records.session.get("baseline") else "start"),
+        "derived_from_event_ids": {
+            "baseline": ["baseline"] if records.session.get("baseline") else [],
+            "validation": [],
+        },
         "baseline": records.baseline(),
         "anchoring_eval": None,
         "final": {
@@ -615,7 +628,9 @@ def _accuracy_lines(session_dir: Path) -> list[str]:
     side = {arm: held.get(arm) if isinstance(held.get(arm), dict) else {} for arm in ("baseline", "optimized")}
     began, kept = (_figure(side[arm].get("accuracy"), 4) for arm in ("baseline", "optimized"))
     of = f"{held['limit']} of its questions" if held.get("limit") else "all its questions"
-    scores = f"the kept launch scores {kept} on {task} against {began} for the launch the campaign began with ({of} each)"
+    scores = (
+        f"the kept launch scores {kept} on {task} against {began} for the launch the campaign began with ({of} each)"
+    )
     tolerance = held.get("tolerance")
     if status == "passed":
         line = f"The accuracy check passed: {scores}, within the tolerance of {tolerance}."
@@ -628,7 +643,11 @@ def _accuracy_lines(session_dir: Path) -> list[str]:
         line = f"The accuracy check: the campaign kept no change; the launch it began with scores {began} on {task} ({of})."
     else:
         why = held.get("skip_reason") or held.get("reason") or ""
-        line = f"The accuracy check ended {status or 'with no status'}" + (f" ({_cell(why, 160)})" if why else "") + ": it gives no verdict."
+        line = (
+            f"The accuracy check ended {status or 'with no status'}"
+            + (f" ({_cell(why, 160)})" if why else "")
+            + ": it gives no verdict."
+        )
     return [line + f" Its report: `{ACCURACY_REPORT}`.", ""]
 
 
@@ -658,7 +677,11 @@ def _sweep_pointers(session_dir: Path) -> dict[str, Any]:
     if not held:
         return {}
     out: dict[str, Any] = {
-        "conc_sweep_summary": {"report_path": SWEEP_SUMMARY, "status": held.get("status"), "summary": held.get("summary") or {}}
+        "conc_sweep_summary": {
+            "report_path": SWEEP_SUMMARY,
+            "status": held.get("status"),
+            "summary": held.get("summary") or {},
+        }
     }
     if (session_dir / SWEEP_CURVE).is_file():
         out["conc_sweep_curve_png"] = SWEEP_CURVE
@@ -670,7 +693,10 @@ def _unread(held: Mapping[str, Any]) -> list[str]:
     of them's cause in the round's own words. A campaign whose kept change mends a fault of the launch it began
     with has no baseline to compare with under the sweep's load, and the table alone does not say why."""
     lines = []
-    for arm, name in (("baseline", "The launch the campaign began with"), ("optimized", "The launch the campaign kept")):
+    for arm, name in (
+        ("baseline", "The launch the campaign began with"),
+        ("optimized", "The launch the campaign kept"),
+    ):
         side = held.get(arm) if isinstance(held.get(arm), dict) else {}
         failed = [p for p in side.get("points") or [] if isinstance(p, dict) and p.get("status") == "failed"]
         if not failed:
@@ -693,7 +719,11 @@ def _across(session_dir: Path) -> list[str]:
     rows = [row for row in held.get("comparison") or [] if isinstance(row, dict)]
     if not rows:
         why = held.get("skip_reason") or held.get("skip_detail") or ""
-        ended = f"The sweep ended {held.get('status')}" + (f" ({_cell(why, 160)})" if why else "") + ": it has no point to show."
+        ended = (
+            f"The sweep ended {held.get('status')}"
+            + (f" ({_cell(why, 160)})" if why else "")
+            + ": it has no point to show."
+        )
         return [*lines, ended, *(["", *_unread(held)] if _unread(held) else [])]
     lines += [
         f"The launch the campaign began with against the one it kept, at each concurrency, on `{metric}`. "
@@ -710,7 +740,11 @@ def _across(session_dir: Path) -> list[str]:
         )
     if _unread(held):
         lines += ["", *_unread(held)]
-    lines += ["", f"The sweep in full: `{SWEEP_SUMMARY}`" + (f", and its curve: `{SWEEP_CURVE}`." if (session_dir / SWEEP_CURVE).is_file() else ".")]
+    lines += [
+        "",
+        f"The sweep in full: `{SWEEP_SUMMARY}`"
+        + (f", and its curve: `{SWEEP_CURVE}`." if (session_dir / SWEEP_CURVE).is_file() else "."),
+    ]
     return lines
 
 
@@ -798,7 +832,10 @@ def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
         **(
             {
                 "graded_on": records.graded_on,
-                "graded": {"baseline": outcome["baseline"].get(records.graded_on), "final": final.get(records.graded_on)},
+                "graded": {
+                    "baseline": outcome["baseline"].get(records.graded_on),
+                    "final": final.get(records.graded_on),
+                },
             }
             if records.graded_on != "output_throughput"
             else {}

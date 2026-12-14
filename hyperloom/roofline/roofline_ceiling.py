@@ -50,7 +50,6 @@ class RuntimeDtype:
     compute_precision_tag: str = ""
 
 
-
 def resolve_runtime_dtype(
     server_args: str,
     meta: "ModelMeta",

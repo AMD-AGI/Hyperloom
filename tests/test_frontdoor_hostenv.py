@@ -23,7 +23,10 @@ def host(tmp_path, environ, monkeypatch):
     for name in (*hostfile.SETTINGS, *hostenv.RUN_SETTINGS, hostenv.ENV_FRAMEWORK_PATH):
         monkeypatch.delenv(name, raising=False)
     file = hostfile.path(tmp_path / "workspace")
-    hostfile.write(file, {"FRAMEWORK": "vllm", "ROCM_PATH": "/opt/rocm-x", "VLLM_ROCM_USE_AITER": "1", "PYTHON": "/venv/bin/python"})
+    hostfile.write(
+        file,
+        {"FRAMEWORK": "vllm", "ROCM_PATH": "/opt/rocm-x", "VLLM_ROCM_USE_AITER": "1", "PYTHON": "/venv/bin/python"},
+    )
     return file
 
 
@@ -35,7 +38,10 @@ def test_a_run_takes_what_its_environment_does_not_set_and_never_a_python_or_a_c
     assert taken == {"FRAMEWORK": "vllm", "VLLM_ROCM_USE_AITER": "1"}
     assert merged["ROCM_PATH"] == "/mine" and merged["SGLANG_USE_AITER"] == "" and merged["FRAMEWORK"] == "vllm"
     assert "PYTHON" not in merged and "ANTHROPIC_API_KEY" not in merged and "HIP_PATH" not in merged
-    assert hostenv.under({"USER_DATA_PATH": str(tmp_path / "elsewhere")}) == ({"USER_DATA_PATH": str(tmp_path / "elsewhere")}, {})
+    assert hostenv.under({"USER_DATA_PATH": str(tmp_path / "elsewhere")}) == (
+        {"USER_DATA_PATH": str(tmp_path / "elsewhere")},
+        {},
+    )
 
 
 def test_a_campaign_runs_with_what_setup_found_and_its_session_says_so(tmp_path, served, host, capfd):
@@ -48,7 +54,10 @@ def test_a_campaign_runs_with_what_setup_found_and_its_session_says_so(tmp_path,
     seen = json.loads((session_dir / "engine" / "seen-1.json").read_text())
     assert seen["host"] == {"ROCM_PATH": "/opt/rocm-x", "VLLM_ROCM_USE_AITER": "1", "PYTHON": None}
     out = capfd.readouterr().out
-    assert f"from what setup found on this host ({host}): FRAMEWORK=vllm, ROCM_PATH=/opt/rocm-x, VLLM_ROCM_USE_AITER=1" in out
+    assert (
+        f"from what setup found on this host ({host}): FRAMEWORK=vllm, ROCM_PATH=/opt/rocm-x, VLLM_ROCM_USE_AITER=1"
+        in out
+    )
 
     assert optimize.main(["--resume-from", str(session_dir)]) == 0  # a resume runs with it too, and says so
     assert json.loads((session_dir / "engine" / "seen-2.json").read_text())["host"]["ROCM_PATH"] == "/opt/rocm-x"
@@ -79,7 +88,9 @@ def test_a_workspace_with_no_host_file_changes_nothing(tmp_path, served, environ
     assert "from what setup found" not in capfd.readouterr().out
 
 
-def test_the_framework_s_source_tree_defaults_to_the_variable_then_to_what_setup_built(tmp_path, served, host, monkeypatch):
+def test_the_framework_s_source_tree_defaults_to_the_variable_then_to_what_setup_built(
+    tmp_path, served, host, monkeypatch
+):
     monkeypatch.delenv(hostenv.ENV_FRAMEWORK_PATH, raising=False)
     checkout = tmp_path / "checkouts" / "vllm"
     checkout.mkdir(parents=True)

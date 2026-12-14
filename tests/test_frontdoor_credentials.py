@@ -24,7 +24,9 @@ def test_a_key_a_token_or_a_subscription_token_is_a_credential_and_only_names_co
 def test_why_there_is_none_is_said_when_it_is_more_than_none_being_set():
     half = credentials.survey({"ANTHROPIC_BASE_URL": "https://gateway.example"})
     assert not half.ready and half.why_not == "ANTHROPIC_BASE_URL is set with no key for it"
-    other_side = credentials.survey({"OPENAI_API_KEY": "a-made-up-key", "OPENAI_BASE_URL": "https://gateway.example/v1"})
+    other_side = credentials.survey(
+        {"OPENAI_API_KEY": "a-made-up-key", "OPENAI_BASE_URL": "https://gateway.example/v1"}
+    )
     assert not other_side.ready
     assert other_side.why_not == "only the OpenAI side is set, and 2.0's agents run on the Claude backend only"
 

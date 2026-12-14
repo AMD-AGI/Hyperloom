@@ -21,7 +21,9 @@ FLOOR = (3, 10)
 #: What the standard library got after 3.10 and this tree has been seen to reach for: a module, or names of one.
 NEWER: dict[str, frozenset[str] | None] = {
     "tomllib": None,  # the whole module, 3.11: `tomli` is the same parser under its earlier name
-    "typing": frozenset({"Self", "LiteralString", "Never", "Required", "NotRequired", "Unpack", "assert_never", "override"}),
+    "typing": frozenset(
+        {"Self", "LiteralString", "Never", "Required", "NotRequired", "Unpack", "assert_never", "override"}
+    ),
     "enum": frozenset({"StrEnum", "ReprEnum", "verify"}),
     "datetime": frozenset({"UTC"}),
     "itertools": frozenset({"batched"}),
@@ -65,11 +67,19 @@ def newer_than_the_floor(source: str, name: str = "<source>") -> list[str]:
         if id(node) in guarded:
             continue
         if isinstance(node, ast.Import):
-            taken = [alias.name for alias in node.names if alias.name.split(".")[0] in NEWER and NEWER[alias.name.split(".")[0]] is None]
+            taken = [
+                alias.name
+                for alias in node.names
+                if alias.name.split(".")[0] in NEWER and NEWER[alias.name.split(".")[0]] is None
+            ]
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").split(".")[0] in NEWER:
             names = NEWER[(node.module or "").split(".")[0]]
             taken = [f"{node.module}.{alias.name}" for alias in node.names if names is None or alias.name in names]
-        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.attr in (NEWER.get(node.value.id) or ()):
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.attr in (NEWER.get(node.value.id) or ())
+        ):
             taken = [f"{node.value.id}.{node.attr}"]
         else:
             continue

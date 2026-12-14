@@ -83,7 +83,9 @@ def survey(environ: Mapping[str, str]) -> Survey:
         if openai:
             notes.append("the OpenAI side is set (OPENAI_BASE_URL, OPENAI_API_KEY): 2.0 does not use it")
     notes += [f"{name} is set: 2.0 does not use it" for name in OTHER_MODELS if has(name)]
-    return Survey(names=names, credentialed=credentialed, why_not=why_not, other_backend=other_backend, notes=tuple(notes))
+    return Survey(
+        names=names, credentialed=credentialed, why_not=why_not, other_backend=other_backend, notes=tuple(notes)
+    )
 
 
 __all__ = ["CLAUDE_ONLY", "OTHER_MODELS", "Survey", "survey"]

@@ -81,7 +81,9 @@ def session_ceiling(
     # Rescale weights to the dtype the run actually read.
     rt = resolve_runtime_dtype(server_args, meta)
     meta = apply_runtime_dtype(meta, rt)
-    target = ComputeTarget(card=card, num_gpus=int(tp or 1), precision_tag=rt.compute_precision_tag or precision or "bf16")
+    target = ComputeTarget(
+        card=card, num_gpus=int(tp or 1), precision_tag=rt.compute_precision_tag or precision or "bf16"
+    )
     shape = DecodeShape(isl=int(isl), osl=int(osl), concurrency=int(concurrency or 1))
     mem = compute_theoretical_peak_output_tok_per_sec(
         meta, shape, card=target.card, num_gpus=target.num_gpus, kv_dtype_bytes=_activation_kv_dtype_bytes(meta)
@@ -99,7 +101,12 @@ def session_ceiling(
     made = compute_roofline_from_perfmodel(meta=meta, target=target, shape=shape)
     by_operators = made is not None and made.decode_tok_per_s > 0
     if by_operators:
-        peak, mem, cmp, bound_kind = made.decode_tok_per_s, made.decode_mem_tok_per_s, made.decode_cmp_tok_per_s, made.bound_kind
+        peak, mem, cmp, bound_kind = (
+            made.decode_tok_per_s,
+            made.decode_mem_tok_per_s,
+            made.decode_cmp_tok_per_s,
+            made.bound_kind,
+        )
     record: dict[str, Any] = {
         "available": True,
         "throughput_unit": UNIT,
@@ -141,8 +148,13 @@ def session_ceiling(
             "peak_tflops": made.peak_tflops,
             "ops": [
                 {
-                    "name": op.name, "flops": op.flops, "bytes_moved": op.bytes_moved, "ai": op.ai,
-                    "time_s": op.time_s, "bound": op.bound, "pct_time": op.pct_time,
+                    "name": op.name,
+                    "flops": op.flops,
+                    "bytes_moved": op.bytes_moved,
+                    "ai": op.ai,
+                    "time_s": op.time_s,
+                    "bound": op.bound,
+                    "pct_time": op.pct_time,
                 }
                 for op in made.ops[:MOST_OPS]
             ],  # fmt: skip
@@ -170,7 +182,10 @@ def kept_ceiling(record: Mapping[str, Any] | None, server_args: str) -> dict[str
     if not record.get("available"):
         return record or _none("the session has no ceiling")
     held = record.get("roofline_provenance") or {}
-    if all(server_arg_value(server_args, flag) == str(held.get("launch_" + flag.strip("-")) or "") for flag in PRECISION_FLAGS):
+    if all(
+        server_arg_value(server_args, flag) == str(held.get("launch_" + flag.strip("-")) or "")
+        for flag in PRECISION_FLAGS
+    ):
         return record
     try:
         return session_ceiling(
@@ -179,7 +194,9 @@ def kept_ceiling(record: Mapping[str, Any] | None, server_args: str) -> dict[str
             osl=int(held["runtime_osl"]), server_args=server_args, precision=str(held.get("runtime_precision") or ""),
         )  # fmt: skip
     except Exception as error:  # noqa: BLE001 - a record from another version, or with no card: no ceiling
-        return _none(f"the kept launch names another precision, and its ceiling could not be worked out ({type(error).__name__})")
+        return _none(
+            f"the kept launch names another precision, and its ceiling could not be worked out ({type(error).__name__})"
+        )
 
 
 # -- the record as Hyperloom 1.x's reports show it ---------------------------------------------------------------------
@@ -191,7 +208,9 @@ _CEILING_REL_TOL = 0.01
 _CEILING_LABEL = "Roofline ceiling"
 
 
-def snapshot(record: Mapping[str, Any] | None, *, snapshot_id: int, ts: str, achieved: float | None, framework: str) -> dict[str, Any]:
+def snapshot(
+    record: Mapping[str, Any] | None, *, snapshot_id: int, ts: str, achieved: float | None, framework: str
+) -> dict[str, Any]:
     """One side of the comparison, with the keys of 1.x's roofline snapshot: the ceiling of ``record``, the
     ``achieved`` throughput of the whole server, and the share of the ceiling it is. What 1.x reads from a trace
     (the shares of the GPU's time, the top bottleneck, the top kernel) is ``None``: 2.0 takes no trace."""
@@ -266,13 +285,19 @@ def comparison(baseline: Mapping[str, Any], latest: Mapping[str, Any] | None = N
             "idle_pct": None,
             "comm_pct": None,
             "top_kernel_efficiency_pct": None,
-            "within_roofline_pct": _delta(latest.get("within_roofline_pct"), baseline.get("within_roofline_pct")) if comparable else None,
-            "gap_to_roofline_pct": _delta(latest.get("gap_to_roofline_pct"), baseline.get("gap_to_roofline_pct")) if comparable else None,
+            "within_roofline_pct": _delta(latest.get("within_roofline_pct"), baseline.get("within_roofline_pct"))
+            if comparable
+            else None,
+            "gap_to_roofline_pct": _delta(latest.get("gap_to_roofline_pct"), baseline.get("gap_to_roofline_pct"))
+            if comparable
+            else None,
         },
     }
 
 
-def progress(record: Mapping[str, Any] | None, trajectory: Sequence[Mapping[str, Any]], gain_pct: float | None) -> dict[str, Any]:
+def progress(
+    record: Mapping[str, Any] | None, trajectory: Sequence[Mapping[str, Any]], gain_pct: float | None
+) -> dict[str, Any]:
     """1.x's ``close.roofline_progress``: how far the session got against its ceiling. ``trajectory`` is the
     throughput curve, the baseline first, then each kept change."""
     record = record or {}
@@ -346,14 +371,23 @@ def comparison_lines(held: Mapping[str, Any]) -> list[str]:
     def row(label: str, cells: list[str], change: object = None) -> str:
         return f"| {label} | {' | '.join(cells if single else [*cells, _signed(change)])} |"
 
-    lines += ["| Metric | Value |", "|--------|-------|"] if single else ["| Metric | Base | Opt | Δ |", "|--------|------|-----|---|"]
-    lines += [row(label, ["—" for _ in sides]) for label in ("Compute %", "Idle %", "Comm %", "Top bottleneck", "Top kernel efficiency")]
+    lines += (
+        ["| Metric | Value |", "|--------|-------|"]
+        if single
+        else ["| Metric | Base | Opt | Δ |", "|--------|------|-----|---|"]
+    )
+    lines += [
+        row(label, ["—" for _ in sides])
+        for label in ("Compute %", "Idle %", "Comm %", "Top bottleneck", "Top kernel efficiency")
+    ]
     lines.append(row("Achieved output_throughput", [_tput(side.get("achieved_tok_per_sec")) for side in sides]))
     for label, key in (("Within roofline %", "within_roofline_pct"), ("Gap to roofline %", "gap_to_roofline_pct")):
         lines.append(row(label, [_pct(side.get(key)) for side in sides], delta.get(key)))
     over = [name for name, side in zip(("Base", "Opt"), sides) if side.get("roofline_ceiling_exceeded")]
     if over:
-        lines.append(row("Within roofline % (uncapped)", [_pct(side.get("within_roofline_pct_uncapped")) for side in sides]))
+        lines.append(
+            row("Within roofline % (uncapped)", [_pct(side.get("within_roofline_pct_uncapped")) for side in sides])
+        )
         lines += [
             "",
             f"> **Ceiling model exceeded ({', '.join(over)}):** the measured throughput is above the modelled "

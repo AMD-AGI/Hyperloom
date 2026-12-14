@@ -48,8 +48,14 @@ def suite(monkeypatch):
             "env": dict(held.state["env"]),
             "golden_al": None,
             # A recipe names the corpus an AgentX replay reads, in the client's environment.
-            "client": {"tool": "aiperf", "env": dict(held.state["client_env"]) if asked["workload"] == "agentx" else {}},
-            "runner_owned": {"args": ["--host", "--port", "--model", "--served-model-name"], "env": ["CUDA_VISIBLE_DEVICES"]},
+            "client": {
+                "tool": "aiperf",
+                "env": dict(held.state["client_env"]) if asked["workload"] == "agentx" else {},
+            },
+            "runner_owned": {
+                "args": ["--host", "--port", "--model", "--served-model-name"],
+                "env": ["CUDA_VISIBLE_DEVICES"],
+            },
         }
         Path(argv[argv.index("--out") + 1]).write_text(json.dumps(record))
         return subprocess.CompletedProcess(argv, 0, "sha256:0\n", "")

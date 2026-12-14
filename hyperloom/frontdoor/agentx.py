@@ -136,7 +136,9 @@ def _simulates(key: str, value: object) -> bool:
     return key == _LENGTH or (key == _SAMPLER and str(value).strip().lower() == _SYNTHETIC)
 
 
-def real_acceptance(words: Sequence[str], env: Mapping[str, str], framework: str = "") -> tuple[list[str], dict[str, str]]:
+def real_acceptance(
+    words: Sequence[str], env: Mapping[str, str], framework: str = ""
+) -> tuple[list[str], dict[str, str]]:
     """The launch ``words`` and ``env`` with every simulation of speculative acceptance taken out, and nothing else
     changed: the draft, its length and its method stay. For a round that judges answers (GSM8K) on a launch whose
     campaign replays a trace with a simulated acceptance.
@@ -229,7 +231,9 @@ def bound(benchmark: Mapping[str, Any]) -> dict[str, Any]:
             lines.append(f"the benchmark config's `{key}` is required")
     framework = str(benchmark.get("framework") or "").strip().lower()
     if framework and framework not in FRAMEWORKS:
-        lines.append(f"the benchmark config's framework is {framework}: 2.0 serves AgentX on {' and '.join(FRAMEWORKS)}")
+        lines.append(
+            f"the benchmark config's framework is {framework}: 2.0 serves AgentX on {' and '.join(FRAMEWORKS)}"
+        )
     section = benchmark.get("agentx")
     if not _on(section):
         lines.append("the benchmark config does not turn `agentx` on: 2.0 takes --benchmark-config for AgentX only")
@@ -245,7 +249,9 @@ def bound(benchmark: Mapping[str, Any]) -> dict[str, Any]:
         if str(section.get("mode") or "canonical") != "canonical":
             lines.append(f"the benchmark config's agentx.mode is {section.get('mode')!r}: only `canonical` is measured")
         if section.get("concurrency") not in (None, conc):
-            lines.append(f"the benchmark config's agentx.concurrency ({section.get('concurrency')}) differs from envs.CONC")
+            lines.append(
+                f"the benchmark config's agentx.concurrency ({section.get('concurrency')}) differs from envs.CONC"
+            )
         if section.get("failed_request_threshold") not in (None, FAILED_REQUEST_THRESHOLD):
             lines.append(f"the benchmark config's agentx.failed_request_threshold is not {FAILED_REQUEST_THRESHOLD}")
         overrides = section.get("launch_overrides")
@@ -284,7 +290,10 @@ def bound(benchmark: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def conflicts(
-    bound_values: Mapping[str, Any], given: Mapping[str, Any], extra_env: Mapping[str, str], how: str = "--benchmark-config"
+    bound_values: Mapping[str, Any],
+    given: Mapping[str, Any],
+    extra_env: Mapping[str, str],
+    how: str = "--benchmark-config",
 ) -> list[str]:
     """One line for each thing the command line says against the file, and for each flag an AgentX workload has no
     use for. ``given`` holds the flags the command line gave, by name; ``how`` is what made the campaign an AgentX
@@ -370,7 +379,10 @@ def result(report: Mapping[str, Any] | None, exit_code: int, cards: int) -> dict
     errors = max((_number(counts.get("dropped_total")) or 0.0) - (_number(counts.get("warmup_dropped")) or 0.0), 0.0)
     error_rate = 100.0 * errors / (successful + errors) if successful + errors else None
     p50, p90 = _number(intvty.get("p50")), _number(intvty.get("p90"))
-    total, output = _number(throughput.get("total_tokens_per_second")), _number(throughput.get("output_tokens_per_second"))
+    total, output = (
+        _number(throughput.get("total_tokens_per_second")),
+        _number(throughput.get("output_tokens_per_second")),
+    )
     tpot_p50 = _number(latency.get("tpot_p50"))
     why = None
     if not report:

@@ -240,7 +240,10 @@ def stage_python(setup: Setup, workspace: Path) -> str | None:
             f"with ${ENV_STAGE_PYTHON}"
         )
         return None
-    if setup.run([str(python), "-m", "pip", "install", "--no-input", "--disable-pip-version-check", *STAGE_PACKAGES]) != 0:
+    if (
+        setup.run([str(python), "-m", "pip", "install", "--no-input", "--disable-pip-version-check", *STAGE_PACKAGES])
+        != 0
+    ):
         setup.missing(f"pip could not install {', '.join(STAGE_PACKAGES)} into {venv}")
         return None
     return str(python)
@@ -330,7 +333,9 @@ def _installer(setup: Setup, workspace: Path, *argv: str) -> int:
         hostfile.place(workspace).mkdir(parents=True, exist_ok=True)
         hostfile.keep_private(workspace)
     mode = ["--check-only"] if setup.check_only else ["--dry-run"] if setup.dry_run else []
-    return setup.run(["bash", str(host_setup.INSTALLER), *mode, *argv], env=installer_env(setup, workspace), always=True)
+    return setup.run(
+        ["bash", str(host_setup.INSTALLER), *mode, *argv], env=installer_env(setup, workspace), always=True
+    )
 
 
 def frameworks_named(args: argparse.Namespace) -> list[str]:
@@ -416,7 +421,11 @@ def _source_checkout(setup: Setup, args: argparse.Namespace, install: str, works
     candidates = [recorded]
     if install == "sglang":
         # Where the installer clones SGLang for a build from source: $SGLANG_ROOT, else under its dependency root.
-        deps = args.deps_root or setup.environ.get("HYPERLOOM_CACHE_DIR", "").strip() or str(hostfile.place(workspace) / ".cache")
+        deps = (
+            args.deps_root
+            or setup.environ.get("HYPERLOOM_CACHE_DIR", "").strip()
+            or str(hostfile.place(workspace) / ".cache")
+        )
         candidates.append(setup.environ.get("SGLANG_ROOT", "").strip() or str(Path(deps).expanduser() / "sglang"))
     origin = imported_from(python, install, setup.environ)
     for candidate in candidates:
@@ -559,19 +568,62 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--check-only", action="store_true", help="Verify only; change nothing")
     parser.add_argument("--dry-run", action="store_true", help="Say what would be done; change nothing")
-    parser.add_argument("--user-data-path", default=None, metavar="PATH", help="The workspace, in place of $USER_DATA_PATH")
+    parser.add_argument(
+        "--user-data-path", default=None, metavar="PATH", help="The workspace, in place of $USER_DATA_PATH"
+    )
     parser.add_argument("--yes", "-y", action="store_true", help="Taken: 2.0's setup asks nothing")
-    parser.add_argument("--install-framework", default="none", metavar="FW", help="Install a framework first, with 1.x's installer: sglang or vllm (default: none)")
-    parser.add_argument("--framework-env", default=None, metavar="MODE", help="With an install: shared or isolated (vLLM goes to an isolated environment unless told)")
-    parser.add_argument("--vllm-venv-root", default=None, metavar="PATH", help="With an install of vLLM: its isolated environment (default: /opt/hyperloom/vllm-venv)")
-    parser.add_argument("--deps-root", default=None, metavar="PATH", help="With an install: where the dependency checkouts go (default: under the workspace)")
-    parser.add_argument("--frameworks", default=None, metavar="LIST", help="The frameworks to look for, comma separated (default: $FRAMEWORK, else vllm and sglang)")
-    parser.add_argument("--require-frameworks", action="store_true", help="Every framework looked for must import, not one of them")
-    parser.add_argument("--skip-base-check", action="store_true", help="With the installer: leave its base preflight out")
-    parser.add_argument("--apply-hotfix", action="store_true", help="Also run 1.x's host phases: the base preflight and the ROCm profiler hotfix (ROCm 7.2)")
-    parser.add_argument("--verify-hotfix", action="store_true", help="Only check that the ROCm profiler hotfix is in place")
-    parser.add_argument("--migrate-env", default=None, metavar="FILE", help="Only bring a Hyperloom 1.x .env over to the workspace")
-    parser.add_argument("--print-env", action="store_true", help="Only print the settings a run takes from the host file, as export lines")
+    parser.add_argument(
+        "--install-framework",
+        default="none",
+        metavar="FW",
+        help="Install a framework first, with 1.x's installer: sglang or vllm (default: none)",
+    )
+    parser.add_argument(
+        "--framework-env",
+        default=None,
+        metavar="MODE",
+        help="With an install: shared or isolated (vLLM goes to an isolated environment unless told)",
+    )
+    parser.add_argument(
+        "--vllm-venv-root",
+        default=None,
+        metavar="PATH",
+        help="With an install of vLLM: its isolated environment (default: /opt/hyperloom/vllm-venv)",
+    )
+    parser.add_argument(
+        "--deps-root",
+        default=None,
+        metavar="PATH",
+        help="With an install: where the dependency checkouts go (default: under the workspace)",
+    )
+    parser.add_argument(
+        "--frameworks",
+        default=None,
+        metavar="LIST",
+        help="The frameworks to look for, comma separated (default: $FRAMEWORK, else vllm and sglang)",
+    )
+    parser.add_argument(
+        "--require-frameworks", action="store_true", help="Every framework looked for must import, not one of them"
+    )
+    parser.add_argument(
+        "--skip-base-check", action="store_true", help="With the installer: leave its base preflight out"
+    )
+    parser.add_argument(
+        "--apply-hotfix",
+        action="store_true",
+        help="Also run 1.x's host phases: the base preflight and the ROCm profiler hotfix (ROCm 7.2)",
+    )
+    parser.add_argument(
+        "--verify-hotfix", action="store_true", help="Only check that the ROCm profiler hotfix is in place"
+    )
+    parser.add_argument(
+        "--migrate-env", default=None, metavar="FILE", help="Only bring a Hyperloom 1.x .env over to the workspace"
+    )
+    parser.add_argument(
+        "--print-env",
+        action="store_true",
+        help="Only print the settings a run takes from the host file, as export lines",
+    )
     return parser
 
 
@@ -583,7 +635,9 @@ def refusals(args: argparse.Namespace) -> list[str]:
     if install == "atom":
         lines.append(f"--install-framework atom is refused: 2.0 serves {served}, and installs no other framework")
     elif install not in ("none", *INSTALLABLE):
-        lines.append(f"--install-framework {args.install_framework} is refused: it is one of none, {', '.join(INSTALLABLE)}")
+        lines.append(
+            f"--install-framework {args.install_framework} is refused: it is one of none, {', '.join(INSTALLABLE)}"
+        )
     installs = install in INSTALLABLE
     for flag in _PLACING:
         if getattr(args, flag[2:].replace("-", "_")) is not None and not installs:
@@ -591,7 +645,9 @@ def refusals(args: argparse.Namespace) -> list[str]:
     if args.framework_env is not None and args.framework_env not in FRAMEWORK_ENVS:
         lines.append(f"--framework-env {args.framework_env} is refused: it is one of {', '.join(FRAMEWORK_ENVS)}")
     if install == "sglang" and args.framework_env == "isolated":
-        lines.append("--framework-env isolated is refused with sglang: the installer has an environment of its own for vLLM only")
+        lines.append(
+            "--framework-env isolated is refused with sglang: the installer has an environment of its own for vLLM only"
+        )
     if install == "sglang" and args.vllm_venv_root is not None:
         lines.append("--vllm-venv-root is refused with sglang: it is where vLLM's own environment goes")
     if args.frameworks is not None and not frameworks_named(args):
@@ -625,7 +681,9 @@ def _own_steps(
     if args.apply_hotfix and not asked_install:
         _hotfix(setup, workspace, installer_words(args, "none"))
     elif args.skip_base_check and not asked_install:
-        setup.say("--skip-base-check: no base check runs without --install-framework or --apply-hotfix, so none is skipped")
+        setup.say(
+            "--skip-base-check: no base check runs without --install-framework or --apply-hotfix, so none is skipped"
+        )
     _credentials(setup)
     if not setup.ok:
         setup.say("this host is not ready: the lines marked NOT READY say what is left")
@@ -651,16 +709,25 @@ def run(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = N
         return 2
     setup = Setup(check_only=args.check_only, dry_run=args.dry_run, environ=os.environ if environ is None else environ)
     if args.migrate_env:
-        return migrate(args.migrate_env, Path(args.user_data_path).expanduser() if args.user_data_path else None, setup.environ)
+        return migrate(
+            args.migrate_env, Path(args.user_data_path).expanduser() if args.user_data_path else None, setup.environ
+        )
     if args.print_env:
-        return print_env(Path(args.user_data_path).expanduser() if args.user_data_path else session.workspace_root(setup.environ))
+        return print_env(
+            Path(args.user_data_path).expanduser() if args.user_data_path else session.workspace_root(setup.environ)
+        )
     if args.verify_hotfix:
         # As in 1.x: only this, and its answer is the command's.
         given = Path(args.user_data_path).expanduser() if args.user_data_path else session.workspace_root(setup.environ)
         setup.check_only = True
-        return READY if setup.run(
-            ["bash", str(host_setup.INSTALLER), "--verify-hotfix"], env=installer_env(setup, given), always=True
-        ) == 0 else FAILED
+        return (
+            READY
+            if setup.run(
+                ["bash", str(host_setup.INSTALLER), "--verify-hotfix"], env=installer_env(setup, given), always=True
+            )
+            == 0
+            else FAILED
+        )
     install = str(args.install_framework).strip().lower()
     if install != "none":
         return _with_install(setup, args, install)

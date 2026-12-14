@@ -261,7 +261,9 @@ def _comparison(document: Mapping[str, Any], metric: str = METRIC) -> list[dict[
 
 def _summary(comparison: Sequence[Mapping[str, Any]], metric: str = METRIC) -> dict[str, Any]:
     pairs = [row for row in comparison if row["speedup"] is not None]
-    failed = [row for row in comparison if row["speedup"] is None and row["baseline_status"] and row["optimized_status"]]
+    failed = [
+        row for row in comparison if row["speedup"] is None and row["baseline_status"] and row["optimized_status"]
+    ]
     best = max(pairs, key=lambda row: row["speedup"], default=None)
     return {
         "metric": metric,
@@ -314,7 +316,9 @@ def _csv(document: Mapping[str, Any]) -> str:
 
 def _write(reports: Path, document: dict[str, Any]) -> None:
     """The summary, whole or not at all, and the CSV when the sweep has arms' points."""
-    document.update(host=socket.gethostname(), pid=os.getpid(), updated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    document.update(
+        host=socket.gethostname(), pid=os.getpid(), updated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
     reports.mkdir(parents=True, exist_ok=True)
     scratch = reports / f"{SUMMARY}.{os.getpid()}.tmp"
     scratch.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
@@ -343,7 +347,9 @@ def _set_aside(reports: Path, earlier: Mapping[str, Any]) -> None:
     os.replace(reports / SUMMARY, reports / f"conc_sweep_summary.{version}.json")
 
 
-def _carried(earlier: Mapping[str, Any], arms: Mapping[str, Mapping[str, Any]], concs: Sequence[int]) -> dict[str, list]:
+def _carried(
+    earlier: Mapping[str, Any], arms: Mapping[str, Mapping[str, Any]], concs: Sequence[int]
+) -> dict[str, list]:
     """The points an earlier sweep measured that this one need not measure again: those of an arm whose launch and
     tree are unchanged, at a concurrency that is still a point."""
     out: dict[str, list] = {arm: [] for arm in ARMS}
@@ -497,7 +503,9 @@ def _swept(
         pass
     handed_over = False
     try:
-        _say(f"{len(pending)} point(s) to measure at {concs} (from {source}), {sum(len(v) for v in carried.values())} carried")
+        _say(
+            f"{len(pending)} point(s) to measure at {concs} (from {source}), {sum(len(v) for v in carried.values())} carried"
+        )
         document["comparison"] = _comparison(document, metric)
         document["summary"] = _summary(document["comparison"], metric)
         _write(reports, document)
@@ -528,7 +536,9 @@ def _swept(
                     document["elapsed_sec"] = round(time.time() - began, 1)
                     document["estimated_sec"] = round(max(longest, least) * (len(pending) - index))
                     _write(reports, document)
-                    _say(f"{arm} at C{conc}: {'measured' if got.measured else 'not measured'} ({index} of {len(pending)})")
+                    _say(
+                        f"{arm} at C{conc}: {'measured' if got.measured else 'not measured'} ({index} of {len(pending)})"
+                    )
             finally:
                 if server is not None:
                     server.close()  # the arm's server is stopped here, also when the sweep is

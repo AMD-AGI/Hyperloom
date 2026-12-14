@@ -107,7 +107,11 @@ def test_a_flow_of_campaigns_and_readings_runs_through_the_front_door(tmp_path, 
     assert campaign["result"]["finished"] and campaign["result"]["session_dir"] == str(sessions / "c16")
     # Each reading is of its campaign's session, at its point; the variant adds its own flags to the start launch.
     close = next(j for j in state["jobs"] if j["kind"] == "close" and j["point"] == "c16")
-    assert close["result"]["measured"] and close["result"]["of"]["conc"] == 16 and close["result"]["of"]["launch"] == "kept"
+    assert (
+        close["result"]["measured"]
+        and close["result"]["of"]["conc"] == 16
+        and close["result"]["of"]["launch"] == "kept"
+    )
     variant = state["jobs"][-1]["result"]
     assert variant["of"]["launch"] == "start" and variant["figures"]["output_throughput_total"] == 4000.0
     assert len(state["readings"]) == 3 and state["readings"][-1]["value"] == variant["total"]

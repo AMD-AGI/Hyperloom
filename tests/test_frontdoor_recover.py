@@ -271,7 +271,10 @@ def test_a_rebuild_that_fails_exits_1_and_still_says_how_the_campaign_stands(tmp
         (["--confirm-stopped", "t1"], "--confirm-stopped is not"),
         (["--confirm-scope-gone", "boot:1"], "--confirm-scope-gone is not"),
         (["--confirmation-reason", "the node was lost"], "--confirmation-reason is not"),
-        (["--confirm-stopped", "t1", "--confirmation-reason", "x"], "--confirm-stopped and --confirmation-reason are not"),
+        (
+            ["--confirm-stopped", "t1", "--confirmation-reason", "x"],
+            "--confirm-stopped and --confirmation-reason are not",
+        ),
         (
             ["--confirm-scope-gone", "s", "--confirm-stopped", "t", "--confirmation-reason", "x"],
             "--confirm-stopped, --confirm-scope-gone and --confirmation-reason are not",

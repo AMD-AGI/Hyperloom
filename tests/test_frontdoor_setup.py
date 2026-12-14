@@ -45,7 +45,9 @@ def host(tmp_path, stand_in, monkeypatch):
     monkeypatch.setattr(setup, "run_command", run_command)
     # The check that KernelForge starts is a command of its own, with its output kept: its exit code is `probe`.
     held.probes = []
-    monkeypatch.setattr(setup, "run_quiet", lambda argv, env: held.probes.append((list(argv), dict(env))) or held.codes.get("probe", 0))
+    monkeypatch.setattr(
+        setup, "run_quiet", lambda argv, env: held.probes.append((list(argv), dict(env))) or held.codes.get("probe", 0)
+    )
     monkeypatch.setattr(check, "_has", lambda module: module not in held.lacking)
     monkeypatch.setattr(setup.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(setup, "externally_managed", lambda: False)
@@ -98,7 +100,9 @@ def test_the_pins_are_the_extras(host):
     assert {requirement for _, requirement in setup.PACKAGES} <= listed
     assert set(setup.STAGE_PACKAGES) <= listed
     # Everything `hyperloom check` asks of this Python is something setup installs.
-    assert {module for module, _ in (*check.ENGINE_NEEDS, *check.BENCH_NEEDS)} <= {module for module, _ in setup.PACKAGES}
+    assert {module for module, _ in (*check.ENGINE_NEEDS, *check.BENCH_NEEDS)} <= {
+        module for module, _ in setup.PACKAGES
+    }
 
 
 def test_check_only_changes_nothing_and_says_all_that_is_missing(host, capsys):
@@ -127,7 +131,10 @@ def test_a_python_named_for_staging_is_used_and_no_venv_is_made(host, tmp_path, 
     python.chmod(0o755)
     assert setup.run([], {**host.environ, setup.ENV_STAGE_PYTHON: str(python)}) == 0
     assert [argv[0] for argv, _ in host.commands] == [str(python)]
-    assert setup.run(["--user-data-path", str(tmp_path / "other")], {**host.environ, setup.ENV_STAGE_PYTHON: "/no/python"}) == 1
+    assert (
+        setup.run(["--user-data-path", str(tmp_path / "other")], {**host.environ, setup.ENV_STAGE_PYTHON: "/no/python"})
+        == 1
+    )
     assert "$HYPERLOOM_STAGE_PYTHON=/no/python is not a Python that can be run" in _lines(capsys)
 
 
@@ -177,7 +184,9 @@ def test_no_framework_no_engine_no_git_and_no_credential_are_each_not_ready(host
 
 def test_setup_says_why_a_credential_is_missing_a_backend_a_campaign_refuses_and_what_is_not_used(host, capsys):
     environ = {**host.environ, bench.ENV_BENCH: "engine"}
-    assert setup.run(["--check-only"], {**environ, "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex", "CODEX_MODEL": "m"}) == 1
+    assert (
+        setup.run(["--check-only"], {**environ, "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex", "CODEX_MODEL": "m"}) == 1
+    )
     out = _lines(capsys)
     assert "an LLM credential is in the environment" in out
     assert "NOT READY: $INFERENCE_OPTIMIZER_AGENT_BACKEND=codex: 2.0's agents run on the Claude backend only" in out
@@ -197,8 +206,18 @@ def test_a_workspace_given_by_flag_is_made_and_the_export_is_said(host, tmp_path
 
 
 def test_1x_s_words_after_the_separator_are_taken_and_what_2_0_does_not_do_is_refused(host, capsys):
-    assert setup.run(["--check-only", "--", "--install-framework", "none", "--yes"], {**host.environ, bench.ENV_BENCH: "engine"}) == 0
-    assert setup.run(["--", "--install-framework", "atom", "--framework-env", "isolated", "--deps-root", "/d"], host.environ) == 2
+    assert (
+        setup.run(
+            ["--check-only", "--", "--install-framework", "none", "--yes"], {**host.environ, bench.ENV_BENCH: "engine"}
+        )
+        == 0
+    )
+    assert (
+        setup.run(
+            ["--", "--install-framework", "atom", "--framework-env", "isolated", "--deps-root", "/d"], host.environ
+        )
+        == 2
+    )
     err = capsys.readouterr().err.splitlines()
     assert [line.split(" is refused")[0] for line in err] == [
         "hyperloom setup: --install-framework atom", "hyperloom setup: --framework-env", "hyperloom setup: --deps-root",

@@ -87,7 +87,9 @@ def problems(wheel: Path, tree: Path = ROOT, carries_engine: bool = False) -> li
         if len(info) != 1:
             return [f"the wheel has {len(info)} .dist-info folders, not one"]
         dist = info[0][: -len(".dist-info")]
-        metadata = archive.read(f"{dist}.dist-info/METADATA").decode("utf-8") if f"{dist}.dist-info/METADATA" in held else ""
+        metadata = (
+            archive.read(f"{dist}.dist-info/METADATA").decode("utf-8") if f"{dist}.dist-info/METADATA" in held else ""
+        )
         entry_points = (
             archive.read(f"{dist}.dist-info/entry_points.txt").decode("utf-8")
             if f"{dist}.dist-info/entry_points.txt" in held
@@ -99,7 +101,9 @@ def problems(wheel: Path, tree: Path = ROOT, carries_engine: bool = False) -> li
     # The engine: never in a wheel anyone may have, and whole in one that was built to carry it.
     engine = [name for name in names if name.startswith(ENGINE)]
     if engine and not carries_engine:
-        wrong.append(f"the wheel carries the engine ({len(engine)} files under {ENGINE}): build it without HYPERLOOM_WHEEL_ENGINE")
+        wrong.append(
+            f"the wheel carries the engine ({len(engine)} files under {ENGINE}): build it without HYPERLOOM_WHEEL_ENGINE"
+        )
     if carries_engine and f"{ENGINE}arbor/__main__.py" not in held:
         wrong.append(f"the wheel was to carry the engine and has no {ENGINE}arbor/__main__.py")
 
@@ -149,7 +153,9 @@ def problems(wheel: Path, tree: Path = ROOT, carries_engine: bool = False) -> li
         if value and not key.startswith("[")
     }
     if scripts != declared["scripts"]:
-        wrong.append(f"the wheel's commands are {sorted(scripts)}, and the packaging file declares {sorted(declared['scripts'])}")
+        wrong.append(
+            f"the wheel's commands are {sorted(scripts)}, and the packaging file declares {sorted(declared['scripts'])}"
+        )
     return wrong
 
 
@@ -193,10 +199,15 @@ def started(environment: Path, tree: Path = ROOT) -> list[str]:
                 wrong.append(f"{said} prints no usage")
 
         # A command 2.0 leaves out, and a run with no engine: each one line and exit code 2, never a traceback.
-        for command, word in ((left_out[:1], "does not have"), (["optimize", "--model", "/models/m", "--framework", "vllm"], "engine")):
+        for command, word in (
+            (left_out[:1], "does not have"),
+            (["optimize", "--model", "/models/m", "--framework", "vllm"], "engine"),
+        ):
             code, out, err = _run([hyperloom, *command], empty, {**environ, "ANTHROPIC_API_KEY": "not-a-real-key"})
             if code != 2 or word not in err or "Traceback" in err or out.strip():
-                wrong.append(f"`hyperloom {' '.join(command)}` exits {code} and says: {err.strip()[:200] or out.strip()[:200]}")
+                wrong.append(
+                    f"`hyperloom {' '.join(command)}` exits {code} and says: {err.strip()[:200] or out.strip()[:200]}"
+                )
     return wrong
 
 

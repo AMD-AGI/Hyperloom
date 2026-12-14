@@ -134,7 +134,9 @@ def test_a_session_whose_job_still_runs_says_its_phase_and_no_end(tmp_path, caps
         engine / "launcher" / "launcher.json": {"launches": [{"n": 1, "started": "2027-01-15T00:00:00Z"}]},
     })  # fmt: skip
     assert state.main([str(session_dir)]) == 0
-    said = dict(line.split(": ", 1) for line in capsys.readouterr().out.split("\n") if ": " in line and not line.startswith("#"))
+    said = dict(
+        line.split(": ", 1) for line in capsys.readouterr().out.split("\n") if ": " in line and not line.startswith("#")
+    )
     assert (said["stop_reason"], said["outcome"], said["phase"], said["run"]) == ("None", "None", "bench", "running")
     assert said["iteration"] == "5", "the last iteration with a row; the heartbeat's is the one in flight"
 
@@ -149,7 +151,9 @@ def test_an_end_one_of_a_running_job_s_commands_wrote_does_not_close_the_session
         engine / "launcher" / "launcher.json": {"launches": [{"n": 1, "started": "2027-01-15T00:00:00Z"}]},
     })  # fmt: skip
     assert state.main([str(session_dir)]) == 0
-    said = dict(line.split(": ", 1) for line in capsys.readouterr().out.split("\n") if ": " in line and not line.startswith("#"))
+    said = dict(
+        line.split(": ", 1) for line in capsys.readouterr().out.split("\n") if ": " in line and not line.startswith("#")
+    )
     assert (said["stop_reason"], said["outcome"], said["phase"], said["run"]) == ("None", "None", "agent", "running")
 
 

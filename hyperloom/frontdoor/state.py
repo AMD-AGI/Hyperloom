@@ -93,7 +93,11 @@ def _current_best(records: deliver.Records) -> dict[str, Any] | None:
     if not records.session.get("baseline"):
         return None
     final = records.final()
-    return {"throughput": final.get(records.graded_on), "accuracy": final.get("accuracy"), "gain_pct": records.gain_pct()}
+    return {
+        "throughput": final.get(records.graded_on),
+        "accuracy": final.get("accuracy"),
+        "gain_pct": records.gain_pct(),
+    }
 
 
 def run(engine_session: Path, ended: bool, now: float | None = None) -> str | None:

@@ -14,7 +14,20 @@ from pathlib import Path
 import pytest
 
 from frontdoor_run import the_engine
-from hyperloom.frontdoor import Refused, agentx, api, bench, config, deliver, engine, flags, launch, optimize, session, tree
+from hyperloom.frontdoor import (
+    Refused,
+    agentx,
+    api,
+    bench,
+    config,
+    deliver,
+    engine,
+    flags,
+    launch,
+    optimize,
+    session,
+    tree,
+)
 from hyperloom.frontdoor.card import Card
 
 pytest.importorskip("yaml", reason="a benchmark config is YAML")
@@ -86,7 +99,9 @@ def test_the_file_gives_the_campaign_its_framework_model_sizes_and_concurrency(t
 
 
 def test_the_command_line_may_say_the_same_as_the_file(tmp_path):
-    same = _campaign(tmp_path, "--framework", "vllm", "--tp", "2", "--conc", "8", "-m", "org/my-model", "--precision", "FP8")
+    same = _campaign(
+        tmp_path, "--framework", "vllm", "--tp", "2", "--conc", "8", "-m", "org/my-model", "--precision", "FP8"
+    )
     assert same == _campaign(tmp_path)
 
 
@@ -151,14 +166,22 @@ def test_the_base_launch_is_asked_for_an_agentx_workload(suite, tmp_path):
 
 def test_a_base_launch_of_another_workload_is_refused(tmp_path):
     record = tmp_path / "frozen.json"
-    frozen = {"schema": launch.SCHEMA, "framework": "vllm", "args": ["--max-num-seqs", "64"], "query": {"workload": "fixed"}}
+    frozen = {
+        "schema": launch.SCHEMA,
+        "framework": "vllm",
+        "args": ["--max-num-seqs", "64"],
+        "query": {"workload": "fixed"},
+    }
     record.write_text(json.dumps(frozen))
     with pytest.raises(Refused, match="is for a fixed workload, and this run's is agentx"):
         launch.resolve(_campaign(tmp_path, "--reference-script", str(record)), {}, card=CARD)
     record.write_text(json.dumps({**frozen, "query": {"workload": "agentx"}}))
     assert launch.resolve(_campaign(tmp_path, "--reference-script", str(record)), {}, card=CARD).tp == 2
     with pytest.raises(Refused, match="is for a agentx workload, and this run's is fixed"):
-        fixed = flags.campaign(flags.parse(["-m", "/m", "--gpu-type", "x", "--framework", "vllm", "--reference-script", str(record)], {}), {})
+        fixed = flags.campaign(
+            flags.parse(["-m", "/m", "--gpu-type", "x", "--framework", "vllm", "--reference-script", str(record)], {}),
+            {},
+        )
         launch.resolve(fixed, {}, card=CARD)
 
 
@@ -217,7 +240,11 @@ def test_a_completed_replay_gives_the_figures_the_engine_grades_by():
     assert measured["status"] == "ok" and measured["workload"] == "agentx"
     assert (measured["e2e_norm_intvty_p50"], measured["e2e_norm_intvty_p90"]) == (30.0, 12.0)
     assert (measured["total_token_throughput"], measured["decode_speed_p50"]) == (9400.0, 50.0)
-    assert (measured["output_throughput"], measured["output_throughput_total"], measured["num_gpus"]) == (200.0, 400.0, 2)
+    assert (measured["output_throughput"], measured["output_throughput_total"], measured["num_gpus"]) == (
+        200.0,
+        400.0,
+        2,
+    )
     assert measured["request_error_rate"] == pytest.approx(100 * 2 / 102)  # the warmup's drops are not errors
     assert (measured["completed_requests"], measured["failed_requests"]) == (100, 2)
     assert (measured["ttft_p50_ms"], measured["tpot_p50_ms"], measured["e2el_p99_ms"]) == (1500.0, 20.0, 150000.0)
@@ -248,7 +275,9 @@ def test_a_replay_that_is_no_measurement_gives_no_figure_and_says_why(report, ex
 
 def test_the_command_measures_an_agentx_round_and_gives_the_client_the_hub_s_token(tmp_path, monkeypatch):
     path = tmp_path / "suite_round.yaml"
-    path.write_text(json.dumps({"server": {"port": 1, "gpus": [0, 1], "env": {"inherit": []}}, "workload": {"kind": "agentx"}}))
+    path.write_text(
+        json.dumps({"server": {"port": 1, "gpus": [0, 1], "env": {"inherit": []}}, "workload": {"kind": "agentx"}})
+    )
     seen = {}
 
     def run_round(round_config, run_dir, log, environ):
@@ -272,8 +301,19 @@ def _engine_config(suite, tmp_path, engine_root=Path("/engine"), *argv):
     base = launch.resolve(campaign, {}, card=CARD)
     session_dir = tmp_path / "workspace" / "s"
     given = bench.component(session_dir / "suite_round.yaml", campaign)
-    return campaign, base, session_dir, config.build(
-        campaign, base, session_dir=session_dir, engine_root=engine_root, workspace=tmp_path / "tree", environ={}, bench=given
+    return (
+        campaign,
+        base,
+        session_dir,
+        config.build(
+            campaign,
+            base,
+            session_dir=session_dir,
+            engine_root=engine_root,
+            workspace=tmp_path / "tree",
+            environ={},
+            bench=given,
+        ),
     )
 
 
@@ -290,12 +330,16 @@ def test_the_engine_grades_by_interactivity_and_is_told_how_long_a_bench_may_tak
     assert component["bench_read"] == {
         "file": "bench.json", "keys": {key: key for key in agentx.READ_KEYS}, "require": {"status": "ok"},
     }  # fmt: skip
-    assert component["bench_command"].endswith(f"--config {session_dir / 'suite_round.yaml'} --port {{port}} --out {{out}}")
+    assert component["bench_command"].endswith(
+        f"--config {session_dir / 'suite_round.yaml'} --port {{port}} --out {{out}}"
+    )
     # A fixed campaign's config says none of it.
     assert "phase_minutes" not in bench.component(session_dir / "suite_round.yaml")
 
 
-@pytest.mark.skipif(the_engine() is None, reason="no engine checkout here (HYPERLOOM_TEST_ENGINE_ROOT, or the submodule)")
+@pytest.mark.skipif(
+    the_engine() is None, reason="no engine checkout here (HYPERLOOM_TEST_ENGINE_ROOT, or the submodule)"
+)
 def test_the_engine_s_own_check_accepts_an_agentx_config(tmp_path, served, environ, suite, monkeypatch):
     """The config of an AgentX campaign is one the engine's ``launch --check`` takes, which needs no GPU."""
     real = the_engine()
@@ -310,13 +354,22 @@ def test_the_engine_s_own_check_accepts_an_agentx_config(tmp_path, served, envir
     session.create(session_dir, base)
     path = config.write(
         config.build(
-            campaign, base, session_dir=session_dir, engine_root=real, workspace=served, environ={},
+            campaign,
+            base,
+            session_dir=session_dir,
+            engine_root=real,
+            workspace=served,
+            environ={},
             bench=bench.component(session_dir / "suite_round.yaml", campaign),
         ),  # fmt: skip
         session_dir,
     )
     done = subprocess.run(
-        engine.command(path, check=True), env=engine.environment(real, dict(os.environ)), capture_output=True, text=True, check=False
+        engine.command(path, check=True),
+        env=engine.environment(real, dict(os.environ)),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert done.returncode == 0, done.stdout + done.stderr
 
@@ -352,7 +405,9 @@ def test_a_run_on_a_benchmark_config_is_an_agentx_campaign(tmp_path, served, env
     assert suite.queries[0]["workload"] == "agentx"
     assert json.loads((session_dir / "suite_round.yaml").read_text())["agentx"]["dataset"] == "the-recipe-s-corpus"
     seen = json.loads((session_dir / "engine" / "seen-1.json").read_text())["config"]
-    assert seen["opt_objective"]["metric"] == "e2e_norm_intvty_p50" and seen["component"]["phase_minutes"] == {"bench": 130}
+    assert seen["opt_objective"]["metric"] == "e2e_norm_intvty_p50" and seen["component"]["phase_minutes"] == {
+        "bench": 130
+    }
     assert seen["time_budget_minutes"] == 720
 
     # The same file resumes it.
@@ -361,11 +416,22 @@ def test_a_run_on_a_benchmark_config_is_an_agentx_campaign(tmp_path, served, env
 
 def _run(tmp_path, served, *more) -> tuple[int, Path]:
     session_dir = tmp_path / "workspace" / "one"
-    argv = ["--benchmark-config", _file(tmp_path), "--framework-path", str(served), "--max-hours", "12", "--session-dir", str(session_dir)]
+    argv = [
+        "--benchmark-config",
+        _file(tmp_path),
+        "--framework-path",
+        str(served),
+        "--max-hours",
+        "12",
+        "--session-dir",
+        str(session_dir),
+    ]
     return optimize.main([*argv, *more]), session_dir
 
 
-def test_a_finished_agentx_campaign_is_scored_and_its_reports_say_so(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
+def test_a_finished_agentx_campaign_is_scored_and_its_reports_say_so(
+    tmp_path, served, environ, suite, scored, monkeypatch, capfd
+):
     """The accuracy check follows an AgentX campaign that finished, as 1.x's round is part of one."""
     _staged(tmp_path, monkeypatch)
     monkeypatch.setenv("STAND_IN_KEPT", "--kept-flag 1")
@@ -374,7 +440,10 @@ def test_a_finished_agentx_campaign_is_scored_and_its_reports_say_so(tmp_path, s
     out = capfd.readouterr().out
     assert "when the campaign has finished, the launch it kept is scored against the one it began with" in out
     assert "the campaign has finished: scoring the launch it kept" in out and "the accuracy check ended: passed" in out
-    assert json.loads((session_dir / "manifest.json").read_text())["agentx_accuracy"] == {"asked": True, "state": "ended"}
+    assert json.loads((session_dir / "manifest.json").read_text())["agentx_accuracy"] == {
+        "asked": True,
+        "state": "ended",
+    }
     final = json.loads((session_dir / "reports" / "final.json").read_text())
     assert final["accuracy_check"] == {
         "report_path": "reports/accuracy.json", "status": "passed", "passed": True, "task": "gsm8k", "limit": None,
@@ -389,7 +458,9 @@ def test_a_finished_agentx_campaign_is_scored_and_its_reports_say_so(tmp_path, s
     assert breakdown["outcome"]["validation"]["notes"][0].startswith("The accuracy check passed")
 
 
-def test_a_kept_launch_that_fails_the_accuracy_check_fails_the_command_and_the_reports_say_failed(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
+def test_a_kept_launch_that_fails_the_accuracy_check_fails_the_command_and_the_reports_say_failed(
+    tmp_path, served, environ, suite, scored, monkeypatch, capfd
+):
     """Hyperloom 1.x never delivers a launch that lost accuracy. 2.0 scores once, after the campaign, so a drop is
     found when the campaign is over: the command exits 1, and a reader of the reports sees ``failed``."""
     _staged(tmp_path, monkeypatch)
@@ -412,7 +483,9 @@ def test_a_kept_launch_that_fails_the_accuracy_check_fails_the_command_and_the_r
     assert json.loads((session_dir / "manifest.json").read_text())["conc_sweep"]["state"] == "ended"
 
 
-def test_a_campaign_that_did_not_finish_is_not_scored_and_a_resume_may_turn_the_check_off(tmp_path, served, environ, suite, scored, monkeypatch):
+def test_a_campaign_that_did_not_finish_is_not_scored_and_a_resume_may_turn_the_check_off(
+    tmp_path, served, environ, suite, scored, monkeypatch
+):
     _staged(tmp_path, monkeypatch)
     monkeypatch.setenv("STAND_IN_CODE", "1")
     monkeypatch.setenv("STAND_IN_OUTCOME", "none")
@@ -426,7 +499,9 @@ def test_a_campaign_that_did_not_finish_is_not_scored_and_a_resume_may_turn_the_
     assert optimize.main(["--resume-from", str(session_dir)]) == 0 and scored.calls == []
 
 
-def test_a_check_that_is_handed_over_is_carried_on_by_the_next_job_and_the_sweep_follows_it(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
+def test_a_check_that_is_handed_over_is_carried_on_by_the_next_job_and_the_sweep_follows_it(
+    tmp_path, served, environ, suite, scored, monkeypatch, capfd
+):
     """Over several jobs: the check first, then the sweep, and the engine is not started again for either."""
     from hyperloom.frontdoor import sweep
 
@@ -449,7 +524,10 @@ def test_a_check_that_is_handed_over_is_carried_on_by_the_next_job_and_the_sweep
     assert optimize.main(["--resume-from", str(session_dir)]) == 0
     assert len(scored.calls) == 2 and swept == [[4]]
     assert not (session_dir / "engine" / "seen-2.json").exists()  # the engine was not started again
-    assert "the campaign finished in an earlier job: carrying its accuracy check and its concurrency sweep on" in capfd.readouterr().out
+    assert (
+        "the campaign finished in an earlier job: carrying its accuracy check and its concurrency sweep on"
+        in capfd.readouterr().out
+    )
     manifest = json.loads((session_dir / "manifest.json").read_text())
     assert manifest["agentx_accuracy"]["state"] == "ended" and manifest["conc_sweep"]["state"] == "ended"
 
@@ -469,10 +547,21 @@ def test_the_switch_is_refused_for_a_campaign_that_is_not_agentx(tmp_path, serve
     assert "--no-agentx-accuracy is for an AgentX campaign" in capfd.readouterr().err
 
 
-def test_a_reading_of_an_agentx_session_is_a_replay_on_a_server_of_its_own(tmp_path, served, environ, suite, scored, monkeypatch):
+def test_a_reading_of_an_agentx_session_is_a_replay_on_a_server_of_its_own(
+    tmp_path, served, environ, suite, scored, monkeypatch
+):
     _staged(tmp_path, monkeypatch)
     session_dir = tmp_path / "workspace" / "one"
-    argv = ["--benchmark-config", _file(tmp_path), "--framework-path", str(served), "--max-hours", "12", "--session-dir", str(session_dir)]
+    argv = [
+        "--benchmark-config",
+        _file(tmp_path),
+        "--framework-path",
+        str(served),
+        "--max-hours",
+        "12",
+        "--session-dir",
+        str(session_dir),
+    ]
     assert optimize.main(argv) == 0
     rounds = []
 
@@ -480,10 +569,19 @@ def test_a_reading_of_an_agentx_session_is_a_replay_on_a_server_of_its_own(tmp_p
         rounds.append(json.loads(config.read_text()))
         run_dir.mkdir()
         better = 1.0 + 0.25 * (len(rounds) - 1)  # the second replay answers a quarter faster
-        report = {"run_status": "completed", "agentx": {
-            "counts": {"successful": 90, "dropped_total": 2, "warmup_dropped": 2, "context_overflow": 0},
-            "throughput": {"total_tokens_per_second": 50000.0, "output_tokens_per_second": 800.0, "duration_seconds": 3600.0},
-            "latency_seconds": {"tpot_p50": 0.02}, "e2e_norm_intvty": {"p50": 40.0 * better, "p90": 20.0 * better}}}
+        report = {
+            "run_status": "completed",
+            "agentx": {
+                "counts": {"successful": 90, "dropped_total": 2, "warmup_dropped": 2, "context_overflow": 0},
+                "throughput": {
+                    "total_tokens_per_second": 50000.0,
+                    "output_tokens_per_second": 800.0,
+                    "duration_seconds": 3600.0,
+                },
+                "latency_seconds": {"tpot_p50": 0.02},
+                "e2e_norm_intvty": {"p50": 40.0 * better, "p90": 20.0 * better},
+            },
+        }
         (run_dir / "report.json").write_text(json.dumps(report))
         return 0
 
@@ -494,7 +592,9 @@ def test_a_reading_of_an_agentx_session_is_a_replay_on_a_server_of_its_own(tmp_p
     assert both.base.of == {"launch": "start", "tree": both.base.of["tree"], "conc": 8, "workload": "agentx"}
     made = rounds[0]
     assert made["workload"] == {"kind": "agentx"} and "fixed" not in made and made["lifecycle"]["mode"] == "own"
-    assert made["agentx"] == json.loads((session_dir / "suite_round.yaml").read_text())["agentx"]  # the campaign's replay
+    assert (
+        made["agentx"] == json.loads((session_dir / "suite_round.yaml").read_text())["agentx"]
+    )  # the campaign's replay
     assert made["deadlines"]["round_sec"] == 7800
     # A replay has no sequence shape to give, and another concurrency is the caller's to name.
     assert "has no sequence lengths to give" in api.reading(session_dir, isl=512).refused[0]
@@ -557,7 +657,9 @@ def test_the_result_is_graded_on_interactivity(tmp_path):
     assert "+10.0%" in text and "graded on the p50 of normalized interactivity: 30.00 at the baseline, 33.00" in text
 
 
-def test_1x_s_switch_makes_an_agentx_campaign_of_the_ordinary_flags(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
+def test_1x_s_switch_makes_an_agentx_campaign_of_the_ordinary_flags(
+    tmp_path, served, environ, suite, scored, monkeypatch, capfd
+):
     """``HYPERLOOM_AGENTX=1`` with the flags a fixed campaign takes: the session keeps the workload as a file."""
     _staged(tmp_path, monkeypatch)
     monkeypatch.setenv(agentx.ENV_SWITCH, "1")
@@ -584,17 +686,32 @@ def test_1x_s_switch_makes_an_agentx_campaign_of_the_ordinary_flags(tmp_path, se
 def test_the_switch_refuses_what_an_agentx_campaign_has_no_use_for(tmp_path, served, environ, monkeypatch, capfd):
     monkeypatch.setenv(agentx.ENV_SWITCH, "true")
     with pytest.raises(Refused) as refused:
-        flags.campaign(flags.parse(["-m", "/m", "--isl", "512", "--target-tput", "900", "--extra-env", "AIPERF_X=1"], dict(os.environ)), dict(os.environ))
+        flags.campaign(
+            flags.parse(
+                ["-m", "/m", "--isl", "512", "--target-tput", "900", "--extra-env", "AIPERF_X=1"], dict(os.environ)
+            ),
+            dict(os.environ),
+        )
     said = "\n".join(refused.value.lines)
-    assert "--isl is refused with $HYPERLOOM_AGENTX=1" in said and "--target-tput is refused with $HYPERLOOM_AGENTX=1" in said
+    assert (
+        "--isl is refused with $HYPERLOOM_AGENTX=1" in said
+        and "--target-tput is refused with $HYPERLOOM_AGENTX=1" in said
+    )
     assert "--extra-env AIPERF_X is refused with $HYPERLOOM_AGENTX=1" in said
     with pytest.raises(Refused, match="needs the model"):
         flags.campaign(flags.parse([], dict(os.environ)), dict(os.environ))
     made = flags.campaign(flags.parse(["-m", "/m", "--framework", "sglang"], dict(os.environ)), dict(os.environ))
-    assert made.workload == "agentx" and made.conc == flags.DEFAULT_CONC and made.tp is None and made.benchmark_config is None
+    assert (
+        made.workload == "agentx"
+        and made.conc == flags.DEFAULT_CONC
+        and made.tp is None
+        and made.benchmark_config is None
+    )
     # The engine's own bench replays nothing.
     assert optimize.main(["--model", "/models/my-model", "--framework-path", str(served)]) == 2
-    assert "is refused with $HYPERLOOM_AGENTX=1: only a round of inference_suite replays AgentX" in capfd.readouterr().err
+    assert (
+        "is refused with $HYPERLOOM_AGENTX=1: only a round of inference_suite replays AgentX" in capfd.readouterr().err
+    )
     # A value that turns the switch off is a fixed campaign.
     monkeypatch.setenv(agentx.ENV_SWITCH, "0")
     assert flags.campaign(flags.parse(["-m", "/m"], dict(os.environ)), dict(os.environ)).workload != "agentx"
@@ -623,8 +740,19 @@ def test_a_launch_for_an_accuracy_round_has_no_simulated_acceptance_and_is_other
     assert "synthetic" not in said and "SIMULATE_ACC" not in said and "spec-synth" not in said
     assert "spec-decode-acceptance" not in said and "SPEC_SYNTH" not in said
     # What draws the draft stays, and so does everything that has nothing to do with acceptance.
-    for word in ("--max-num-seqs", "num_speculative_tokens", "--tensor-parallel-size", "--keep", "positional",
-                 "--speculative-num-steps", "--speculative-algorithm", "--x", "strict", "typical", "not json"):
+    for word in (
+        "--max-num-seqs",
+        "num_speculative_tokens",
+        "--tensor-parallel-size",
+        "--keep",
+        "positional",
+        "--speculative-num-steps",
+        "--speculative-algorithm",
+        "--x",
+        "strict",
+        "typical",
+        "not json",
+    ):
         assert (word in " ".join(words)) == (word in said), word
     assert {name for name in env if name in ("A", "SGLANG_USE_AITER", "HF_TOKEN")} <= set(got_env)
 
@@ -637,7 +765,9 @@ def test_the_front_door_s_rule_is_the_suite_s_own(words, env):
     from inference_suite import golden
 
     # The suite is given a launch whose flags and values are separate words, as its layers hold them.
-    words = [part for word in words for part in (word.split("=", 1) if word.startswith("--") and "=" in word else [word])]
+    words = [
+        part for word in words for part in (word.split("=", 1) if word.startswith("--") and "=" in word else [word])
+    ]
     ours, our_env = agentx.real_acceptance(words, env)
     theirs, their_env = golden.real_acceptance(words, env)
 
@@ -645,7 +775,7 @@ def test_the_front_door_s_rule_is_the_suite_s_own(words, env):
         out = []
         for word in argv:
             head, eq, value = word.partition("=")
-            for part in ([head, value] if eq and head.startswith("--") else [word]):
+            for part in [head, value] if eq and head.startswith("--") else [word]:
                 try:
                     out.append(json.dumps(json.loads(part), sort_keys=True) if part.startswith("{") else part)
                 except ValueError:

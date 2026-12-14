@@ -45,13 +45,29 @@ def steps(spec: dict) -> tuple[str, ...]:
 
 def plan(spec: dict, state: dict, k: int) -> list[dict]:
     name = steps(spec)[k]
-    return [{"id": f"s{k}-{name.lower()}-{i:03d}-{point}", "kind": "work", "point": point, "name": name,
-             "round": ROUND.get(name, 0)} for i, point in enumerate(spec["fixed"][name])]
+    return [
+        {
+            "id": f"s{k}-{name.lower()}-{i:03d}-{point}",
+            "kind": "work",
+            "point": point,
+            "name": name,
+            "round": ROUND.get(name, 0),
+        }
+        for i, point in enumerate(spec["fixed"][name])
+    ]
 
 
 def new_state(spec: dict) -> dict:
-    return {"run": "run", "step": 0, "jobs": [], "readings": [], "log": [], "tree": None, "candidate": None,
-            "learned": []}
+    return {
+        "run": "run",
+        "step": 0,
+        "jobs": [],
+        "readings": [],
+        "log": [],
+        "tree": None,
+        "candidate": None,
+        "learned": [],
+    }
 
 
 def block_hash(block: dict) -> str:
@@ -66,8 +82,16 @@ def plan_block(spec: dict, state: dict, k: int) -> list[dict]:
     block, jobs = spec["_flow"][k], []
 
     def add(kind: str, point: str, **more) -> str:
-        jobs.append({"id": f"s{k}-{block['id']}-{len(jobs):03d}-{point}", "kind": kind, "point": point,
-                     "name": block["id"], "round": block["round"], **more})
+        jobs.append(
+            {
+                "id": f"s{k}-{block['id']}-{len(jobs):03d}-{point}",
+                "kind": kind,
+                "point": point,
+                "name": block["id"],
+                "round": block["round"],
+                **more,
+            }
+        )
         return jobs[-1]["id"]
 
     if block["block"] == "merge":
@@ -119,7 +143,9 @@ def book(spec: dict, state: dict, job: dict, got: dict) -> None:
 
 def accept_merge(spec: dict, state: dict, k: int) -> str:
     block = spec["_flow"][k]
-    bad = [j["point"] for j in state["jobs"] if j["name"] == block["id"] and j["kind"] == "work" and j["state"] != ENDED]
+    bad = [
+        j["point"] for j in state["jobs"] if j["name"] == block["id"] and j["kind"] == "work" and j["state"] != ENDED
+    ]
     if bad or not state.get("candidate"):
         return f"merge {block['id']} rejected: {', '.join(bad) or 'no tree'}"
     state["tree"] = state["candidate"]

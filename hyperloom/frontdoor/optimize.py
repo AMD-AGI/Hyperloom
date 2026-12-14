@@ -88,7 +88,9 @@ def _share_of(ceiling: dict, share: float | None) -> float | None:
     return target
 
 
-def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, str], engine_root: Path) -> tuple[Path, dict]:
+def _new(
+    settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, str], engine_root: Path
+) -> tuple[Path, dict]:
     """Make a new session and its config. Returns the session directory and its manifest."""
     campaign = flags.campaign(settings, environ)
     seen = card.read()
@@ -115,7 +117,9 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         staged = bench.tool_cache(session.workspace_root(environ), environ)
         digest = bench.base_digest(base.document)
     _under_the_serving_python(campaign.framework, environ)
-    workspace = tree.find(campaign.framework, campaign.framework_path or hostenv.framework_path(environ, campaign.framework))
+    workspace = tree.find(
+        campaign.framework, campaign.framework_path or hostenv.framework_path(environ, campaign.framework)
+    )
     tree.writable(workspace)
     session_dir = session.place(settings, campaign, environ)
 
@@ -182,7 +186,9 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         )
     if campaign.workload == agentx.AGENTX:
         minutes = agentx.bench_minutes(campaign.conc, campaign.duration_sec)
-        _say(f"AgentX: one measurement may take up to {minutes} minutes; this campaign has {campaign.max_hours:g} hours")
+        _say(
+            f"AgentX: one measurement may take up to {minutes} minutes; this campaign has {campaign.max_hours:g} hours"
+        )
         if settings.no_agentx_accuracy:
             _say("AgentX: --no-agentx-accuracy: nothing scores the launch the campaign keeps")
         else:
@@ -235,8 +241,15 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         _say(f"${bench.ENV_BENCH}={bench.ENGINE}: the engine's own bench measures this campaign, not inference_suite")
     config.write(
         config.build(
-            campaign, base, session_dir=session_dir, engine_root=engine_root, workspace=workspace, environ=environ,
-            bench=given, target_tput=target, root=root,
+            campaign,
+            base,
+            session_dir=session_dir,
+            engine_root=engine_root,
+            workspace=workspace,
+            environ=environ,
+            bench=given,
+            target_tput=target,
+            root=root,
         ),  # fmt: skip
         session_dir,
     )
@@ -413,7 +426,9 @@ def _time_of_a_resume(session_dir: Path, document: dict, settings: flags.Setting
     ``--extend-hours`` adds to the campaign's hours, and the manifest keeps each grant."""
     if settings.extend_hours:
         document.setdefault("extended", []).append({"utc": session.utc_now(), "hours": settings.extend_hours})
-    granted = sum(float(grant.get("hours") or 0.0) for grant in document.get("extended") or [] if isinstance(grant, dict))
+    granted = sum(
+        float(grant.get("hours") or 0.0) for grant in document.get("extended") or [] if isinstance(grant, dict)
+    )
     hours = float((document.get("campaign") or {}).get("max_hours") or flags.DEFAULT_MAX_HOURS) + granted
     words, ran, left = jobs.time_flags(session_dir / session.ENGINE_DIR, hours * 3600.0)
     if not words and granted:
@@ -423,8 +438,7 @@ def _time_of_a_resume(session_dir: Path, document: dict, settings: flags.Setting
         more = f" ({granted:g} of them given since)" if granted else ""
         _say(
             f"the campaign has run {ran / 3600.0:.1f} of its {hours:g} hours{more}: {left / 3600.0:.1f} are left, "
-            "counted in the time it runs"
-            + ("" if left > 0 else "; --extend-hours H gives it more")
+            "counted in the time it runs" + ("" if left > 0 else "; --extend-hours H gives it more")
         )
     return words
 
@@ -553,6 +567,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     command = engine.command(config_path, job=[*job, *clock])
     if settings.verbose:
         _say(f"engine: {' '.join(command)}")
+
     def laid(line: bytes = b"restored") -> None:
         # A repository this resume made for a handed-over campaign stays marked as unfinished until the engine has
         # laid the campaign's tree in: looked at when the engine says it restored, and once more at its end.

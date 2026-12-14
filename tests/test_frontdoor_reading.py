@@ -60,8 +60,16 @@ def rounds(monkeypatch):
         seen.append(document)
         run_dir.mkdir()
         added = len(document["server"]["candidate"]["args"]["add"])
-        report = {"run_status": "completed", "fixed": {"output_throughput": 1000.0 + 1000.0 * added, "tpot_p90_ms": 10.0,
-                                                       "completed_requests": 40, "requested_requests": 40, "ttft_mean_ms": 400.0}}
+        report = {
+            "run_status": "completed",
+            "fixed": {
+                "output_throughput": 1000.0 + 1000.0 * added,
+                "tpot_p90_ms": 10.0,
+                "completed_requests": 40,
+                "requested_requests": 40,
+                "ttft_mean_ms": 400.0,
+            },
+        }
         (run_dir / "report.json").write_text(json.dumps(report))
         return 0
 
@@ -76,7 +84,10 @@ def test_what_turns_one_launch_into_another_is_what_to_take_out_and_what_to_add(
     # Of a flag given twice the server reads the last, so the last is what is compared.
     assert reading.delta(["--m", "0.95"], ["--m", "0.95", "--m", "0.90"]) == {"add": ["--m", "0.90"], "remove": ["--m"]}
     assert reading.delta(["--a", "1"], ["--a", "1"]) == {"add": [], "remove": []}
-    assert reading.env_delta({"A": "1", "B": "2"}, {"A": "1", "B": "3", "C": "4"}) == {"set": {"B": "3", "C": "4"}, "unset": []}
+    assert reading.env_delta({"A": "1", "B": "2"}, {"A": "1", "B": "3", "C": "4"}) == {
+        "set": {"B": "3", "C": "4"},
+        "unset": [],
+    }
     assert reading.env_delta({"A": "1"}, {}) == {"set": {}, "unset": ["A"]}
 
 
@@ -87,7 +98,10 @@ def test_a_reading_of_the_kept_launch_boots_its_own_server_with_the_launch_as_la
     assert config["lifecycle"] == {"mode": "own", "pid_dir": None}
     assert config["server"]["base"]["path"] == str(session_dir / "base_launch.json")
     # What the command line added to the base launch, and what the campaign kept on top of that.
-    assert config["server"]["user"] == {"args": {"add": ["--max-num-seqs", "256"], "remove": []}, "env": {"set": {"A": "1"}, "unset": []}}
+    assert config["server"]["user"] == {
+        "args": {"add": ["--max-num-seqs", "256"], "remove": []},
+        "env": {"set": {"A": "1"}, "unset": []},
+    }
     assert config["server"]["candidate"] == {
         "args": {"add": ["--max-num-seqs", "128", "--kv-cache-dtype", "fp8"], "remove": ["--max-num-seqs"]},
         "env": {"set": {"A": "2", "NEW": "x"}, "unset": []},
@@ -103,12 +117,19 @@ def test_a_reading_of_the_start_launch_has_no_candidate_and_another_point_is_tak
     got = api.reading(session_dir, launch="start", conc=64, isl=512, osl=512)
     (config,) = rounds
     assert config["server"]["candidate"] == {"args": {"add": [], "remove": []}, "env": {"set": {}, "unset": []}}
-    assert (config["fixed"]["concurrency"], config["fixed"]["isl"], config["fixed"]["osl"], config["fixed"]["num_prompts"]) == (64, 512, 512, 640)
+    assert (
+        config["fixed"]["concurrency"],
+        config["fixed"]["isl"],
+        config["fixed"]["osl"],
+        config["fixed"]["num_prompts"],
+    ) == (64, 512, 512, 640)
     assert got.output_throughput == 1000.0 and got.of["conc"] == 64
 
 
 def test_a_variant_of_the_caller_s_own_goes_on_top_of_the_launch(session_dir, rounds):
-    got = api.reading(session_dir, launch="start", server_args="--max-num-seqs 16 --new-flag", extra_env={"A": "9", "V": "1"})
+    got = api.reading(
+        session_dir, launch="start", server_args="--max-num-seqs 16 --new-flag", extra_env={"A": "9", "V": "1"}
+    )
     assert rounds[0]["server"]["candidate"] == {
         "args": {"add": ["--max-num-seqs", "16", "--new-flag"], "remove": ["--max-num-seqs"]},
         "env": {"set": {"A": "9", "V": "1"}, "unset": []},
@@ -126,7 +147,9 @@ def test_the_tree_goes_with_the_launch_unless_it_is_named(session_dir, served, m
     """Where a campaign has run, the served tree is what it left: a reading of the start launch is of the tree before."""
     head, first = _git(served, "rev-parse", "HEAD"), _git(served, "rev-list", "--max-parents=0", "HEAD")
     during = []
-    monkeypatch.setattr(bench, "run_round", lambda config, run_dir, log, environ: during.append(_git(served, "rev-parse", "HEAD")) or 1)
+    monkeypatch.setattr(
+        bench, "run_round", lambda config, run_dir, log, environ: during.append(_git(served, "rev-parse", "HEAD")) or 1
+    )
     assert api.reading(session_dir, launch="start").of["tree"] == first
     assert api.reading(session_dir, launch="kept").of["tree"] == head
     assert api.reading(session_dir, launch="start", tree="standing").of["tree"] == head
@@ -134,7 +157,9 @@ def test_the_tree_goes_with_the_launch_unless_it_is_named(session_dir, served, m
     assert during == [first, head, head, first] and _git(served, "rev-parse", "HEAD") == head
 
 
-def test_first_is_the_tree_the_session_began_on_not_the_root_of_a_repository_that_was_there(tmp_path, served, environ, rounds):
+def test_first_is_the_tree_the_session_began_on_not_the_root_of_a_repository_that_was_there(
+    tmp_path, served, environ, rounds
+):
     """A framework served from a source checkout has a history of its own before any campaign."""
     _git(served, "init", "-q")
     for number in (1, 2):
@@ -218,7 +243,7 @@ def test_a_reading_of_the_kept_launch_is_refused_on_a_tree_another_campaign_has_
     _git(served, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "another campaign")
     got = api.reading(session_dir)
     assert got.exit_code == 2 and "is not the tree this session's campaign last kept" in got.refused[0]
-    assert "tree=\"standing\"" in got.refused[1] and len(rounds) == 1
+    assert 'tree="standing"' in got.refused[1] and len(rounds) == 1
     # the tree it began on is still its own, and the tree as it stands may be asked for by name
     assert api.reading(session_dir, launch="start").measured
     assert api.reading(session_dir, tree="standing").of["tree"] == _git(served, "rev-parse", "HEAD")
@@ -269,14 +294,20 @@ def test_a_reading_of_another_commit_checks_it_out_and_puts_the_tree_back(sessio
     monkeypatch.setattr(bench, "run_round", run_round)
     got = api.reading(session_dir, launch="start", tree="first")
     assert during == [(first, "# the framework\n")] and got.of["tree"] == first
-    assert _git(served, "rev-parse", "HEAD") == head and (served / "__init__.py").read_text() == "# the framework, changed\n"
+    assert (
+        _git(served, "rev-parse", "HEAD") == head
+        and (served / "__init__.py").read_text() == "# the framework, changed\n"
+    )
     assert got.exit_code == 1 and not got.measured and got.output_throughput is None
     assert got.figures["status"].startswith("failed: ")
 
 
 def test_a_pair_is_the_start_on_the_first_tree_then_the_kept_on_the_tree_as_it_stands(session_dir, served, rounds):
     both = api.pair(session_dir)
-    assert [config["server"]["candidate"]["args"]["add"] for config in rounds] == [[], ["--max-num-seqs", "128", "--kv-cache-dtype", "fp8"]]
+    assert [config["server"]["candidate"]["args"]["add"] for config in rounds] == [
+        [],
+        ["--max-num-seqs", "128", "--kv-cache-dtype", "fp8"],
+    ]
     assert (both.base.of["launch"], both.candidate.of["launch"]) == ("start", "kept")
     assert both.base.of["tree"] == _git(served, "rev-list", "--max-parents=0", "HEAD")
     assert both.candidate.of["tree"] == _git(served, "rev-parse", "HEAD")
@@ -313,14 +344,18 @@ def test_a_prepared_session_takes_readings_before_any_campaign_and_a_campaign_af
     assert [config["server"]["candidate"]["args"]["add"] for config in rounds] == [[], ["--max-num-seqs", "16"], []]
 
     run = api.campaign(["--resume-from", str(made.session_dir)])
-    assert run.finished and run.session_dir == made.session_dir and (made.session_dir / "engine" / "exit.json").is_file()
+    assert (
+        run.finished and run.session_dir == made.session_dir and (made.session_dir / "engine" / "exit.json").is_file()
+    )
     assert api.prepare(["--resume-from", str(made.session_dir)]).refused == (
         "a session is prepared once: --resume-from names one that is made already",
     )
     assert api.prepare(_argv(served, "--quantize", "int8")).exit_code == 2
 
 
-def test_a_prepared_session_resumed_where_the_tree_is_as_installed_gets_its_repository_there(tmp_path, served, environ, capfd):
+def test_a_prepared_session_resumed_where_the_tree_is_as_installed_gets_its_repository_there(
+    tmp_path, served, environ, capfd
+):
     """As in another container of the same image: the same path, the tree as installed, no repository."""
     made = api.prepare(_argv(served))
     _no_repository(served)

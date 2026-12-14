@@ -87,7 +87,10 @@ _POWER = "2.0 has no power or partition settings"
 # (why, ((flag, number of values), ...)). A flag is refused only when the command line gives it.
 REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
     ("a campaign that keeps to settings alone is not in 2.0 yet", (("--no-source-changes", 0),)),
-    ("2.0 does not quantize; quantize the model first, then pass it as --model", (("--quantize", 1), ("--quantize-scheme", 1))),
+    (
+        "2.0 does not quantize; quantize the model first, then pass it as --model",
+        (("--quantize", 1), ("--quantize-scheme", 1)),
+    ),
     (
         "2.0's targets are a throughput (--target-tput), a gain over the baseline (--target-gain) and a share of the "
         "roofline's ceiling (--target-roofline)",
@@ -306,7 +309,12 @@ def build_parser() -> argparse.ArgumentParser:
     add("--isl", type=_positive_int, default=None, help=f"Input sequence length (default {DEFAULT_ISL})")
     add("--osl", type=_positive_int, default=None, help=f"Output sequence length (default {DEFAULT_OSL})")
     add("--max-hours", type=_positive_float, default=None, help=f"The campaign's time (default {DEFAULT_MAX_HOURS})")
-    add("--target-tput", type=_positive_float, default=None, help="Stop when the campaign's best output throughput reaches this, the server's total")
+    add(
+        "--target-tput",
+        type=_positive_float,
+        default=None,
+        help="Stop when the campaign's best output throughput reaches this, the server's total",
+    )
     add(
         "--target-gain", type=_positive_float, default=None, metavar="PCT",
         help="Stop when the campaign's best figure reaches its own baseline raised by this, in percent",
@@ -356,7 +364,9 @@ def build_parser() -> argparse.ArgumentParser:
         accepted.add_argument(flag, dest=_dest(flag), action="store_true", default=argparse.SUPPRESS)
     for _, group in REFUSED:
         for flag, values in group:
-            kwargs: dict[str, Any] = {"action": "store_true"} if values == 0 else {"nargs": values if values > 1 else None}
+            kwargs: dict[str, Any] = (
+                {"action": "store_true"} if values == 0 else {"nargs": values if values > 1 else None}
+            )
             parser.add_argument(flag, dest=_dest(flag), default=argparse.SUPPRESS, help=argparse.SUPPRESS, **kwargs)
     return parser
 
@@ -379,10 +389,7 @@ def _extra_env(pairs: Sequence[str] | None) -> dict[str, str] | None:
 def refusals(namespace: argparse.Namespace, environ: Mapping[str, str]) -> list[str]:
     """One line for each thing the command line (or the environment) asks that 2.0 cannot do."""
     lines = [
-        f"{flag} is refused: {why}"
-        for why, group in REFUSED
-        for flag, _ in group
-        if hasattr(namespace, _dest(flag))
+        f"{flag} is refused: {why}" for why, group in REFUSED for flag, _ in group if hasattr(namespace, _dest(flag))
     ]
     backend = environ.get(ENV_BACKEND, "").strip().lower()
     if backend and backend != "claude":
@@ -397,7 +404,9 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
     namespace = build_parser().parse_args(list(argv))
     lines = refusals(namespace, environ)
     if namespace.conc_sweep is False and namespace.conc_sweep_concs:
-        lines.append("--no-enable-conc-sweep and --conc-sweep-concs: the one turns the sweep off, the other asks for it")
+        lines.append(
+            "--no-enable-conc-sweep and --conc-sweep-concs: the one turns the sweep off, the other asks for it"
+        )
     targets = [
         flag
         for flag, value in (("--target-tput", namespace.target_tput), ("--target-gain", namespace.target_gain), ("--target-roofline", namespace.target_roofline))
@@ -407,7 +416,9 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         count = {2: "two", 3: "three"}[len(targets)]
         lines.append(f"{', '.join(targets[:-1])} and {targets[-1]} are {count} targets: give one")
     if namespace.roofline is False and namespace.target_roofline is not None:
-        lines.append("--no-enable-roofline and --target-roofline: the one leaves the ceiling out, the other is a share of it")
+        lines.append(
+            "--no-enable-roofline and --target-roofline: the one leaves the ceiling out, the other is a share of it"
+        )
     if namespace.extend_hours is not None and not namespace.resume_from:
         lines.append("--extend-hours gives a resumed campaign more time: give it with --resume-from")
     if namespace.session_dir and namespace.resume_from:
@@ -558,7 +569,9 @@ def _agentx_campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign
     """The campaign of an AgentX workload: the benchmark config gives the framework, the model, the sizes and the
     concurrency, and the command line may say the same or nothing."""
     held = agentx.bound(agentx.read(str(settings.benchmark_config)))
-    given = {name: getattr(settings, name) for name in ("framework", "tp", "conc", "model", "isl", "osl", "max_model_len")}
+    given = {
+        name: getattr(settings, name) for name in ("framework", "tp", "conc", "model", "isl", "osl", "max_model_len")
+    }
     lines = agentx.conflicts(held, given, settings.extra_env or {})
     for flag, key in (("--precision", "precision"), ("--ep", "ep"), ("--docker-image", "docker_image")):
         value = settings.recorded.get(key)
@@ -612,8 +625,16 @@ def _agentx_from_flags(settings: Settings, environ: Mapping[str, str]) -> Campai
     framework = settings.framework or environ.get(ENV_FRAMEWORK, "").strip().lower() or DEFAULT_FRAMEWORK
     if framework not in agentx.FRAMEWORKS:
         lines.append(f"{how} with the framework {framework}: 2.0 serves AgentX on {' and '.join(agentx.FRAMEWORKS)}")
-    held = {"framework": framework, "tp": settings.tp, "conc": settings.conc, "model": str(model), "model_id": str(model)}
-    given = {name: getattr(settings, name) for name in ("framework", "tp", "conc", "model", "isl", "osl", "max_model_len")}
+    held = {
+        "framework": framework,
+        "tp": settings.tp,
+        "conc": settings.conc,
+        "model": str(model),
+        "model_id": str(model),
+    }
+    given = {
+        name: getattr(settings, name) for name in ("framework", "tp", "conc", "model", "isl", "osl", "max_model_len")
+    }
     lines += agentx.conflicts(held, given, settings.extra_env or {}, how)
     if settings.target_tput is not None:
         lines.append(
@@ -659,7 +680,9 @@ def differences(given: Settings, first: Mapping[str, Any]) -> list[str]:
     for name in CAMPAIGN_FIELDS:
         if name in now and now[name] != first.get(name):
             flag = "--" + name.replace("_", "-")
-            lines.append(f"{flag} differs from the session's ({first.get(name)!r}); a resume carries on the same campaign")
+            lines.append(
+                f"{flag} differs from the session's ({first.get(name)!r}); a resume carries on the same campaign"
+            )
     return lines
 
 

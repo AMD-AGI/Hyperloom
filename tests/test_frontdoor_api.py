@@ -38,8 +38,12 @@ def test_a_run_gives_its_lessons_and_its_directions_and_a_refused_one_gives_none
     (run.session_dir / "engine" / "session.json").write_text(
         '{"lessons": [{"iteration": "1", "decision": "KEEP", "metric": "10.5", "change": "m-x — a change", "tier": "config"}]}'
     )
-    (run.session_dir / "engine" / "directions.json").write_text('{"directions": [{"id": "m-x", "status": "done", "keeps": 1}]}')
-    assert [(row["iteration"], row["decision"], row["output_throughput_per_gpu"]) for row in run.lessons()] == [(1, "KEEP", 10.5)]
+    (run.session_dir / "engine" / "directions.json").write_text(
+        '{"directions": [{"id": "m-x", "status": "done", "keeps": 1}]}'
+    )
+    assert [(row["iteration"], row["decision"], row["output_throughput_per_gpu"]) for row in run.lessons()] == [
+        (1, "KEEP", 10.5)
+    ]
     assert [(d["id"], d["status"], d["keeps"]) for d in run.directions()] == [("m-x", "done", 1)]
     refused = api.campaign(_argv(served, "--quantize", "int8"))
     assert refused.lessons() == [] and refused.directions() == []

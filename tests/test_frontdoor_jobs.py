@@ -91,7 +91,9 @@ def test_no_hand_off_time_is_no_flag_and_a_time_is_passed_as_given():
         ({jobs.ENV_SUCCESSOR: "sbatch next.sh"}, "needs this job's hand-off time"),
     ],
 )
-def test_a_hand_off_time_that_cannot_be_is_refused_before_anything_is_made(tmp_path, served, environ, monkeypatch, capfd, given, words):
+def test_a_hand_off_time_that_cannot_be_is_refused_before_anything_is_made(
+    tmp_path, served, environ, monkeypatch, capfd, given, words
+):
     for name, value in given.items():
         monkeypatch.setenv(name, value)
     assert optimize.main(_argv(served)) == 2
@@ -105,7 +107,9 @@ def test_a_job_s_minutes_go_to_the_engine_as_a_time_with_its_successor(tmp_path,
     before = time.time()
     assert optimize.main(_argv(served)) == 0
     given = _seen(session_of(tmp_path), "seen-1.json")["argv"]
-    assert given[:2] == ["launch", "--config"] and given[3] == "--until" and given[5:] == ["--successor", "sbatch next.sh"]
+    assert (
+        given[:2] == ["launch", "--config"] and given[3] == "--until" and given[5:] == ["--successor", "sbatch next.sh"]
+    )
     # Two seconds of room: a clock may step back a little between two readings of it.
     assert before + 200 * 60 - 2 <= int(given[4]) <= time.time() + 200 * 60 + 2
 
@@ -118,7 +122,9 @@ def test_a_hand_over_exits_75_and_says_how_the_next_job_carries_on(tmp_path, ser
     assert "this job's part of the campaign ended: handed_off" in out
     assert f"the next job carries it on with: hyperloom optimize --resume-from {session_of(tmp_path)}" in out
     assert "to carry it on:" not in out
-    assert (session_of(tmp_path) / "reports" / "final.json").is_file()  # the deliverables are written at a hand-over too
+    assert (
+        session_of(tmp_path) / "reports" / "final.json"
+    ).is_file()  # the deliverables are written at a hand-over too
 
 
 # -- what the last job did ----------------------------------------------------------------------------------------------
@@ -171,7 +177,9 @@ def test_a_job_that_runs_on_past_its_hand_off_time_or_has_none_is_not_waited_for
 # -- a resume in a new container ----------------------------------------------------------------------------------------
 
 
-def test_a_handed_over_campaign_is_resumed_on_a_tree_as_installed_and_the_engine_lays_its_tree_in(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_handed_over_campaign_is_resumed_on_a_tree_as_installed_and_the_engine_lays_its_tree_in(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     session_dir = _first_job(tmp_path, served, monkeypatch)
     engine_session = _record(session_dir, ended=True, handed_over=True)
     (engine_session / "launcher" / "handover.json").write_text("{}")
@@ -186,13 +194,21 @@ def test_a_handed_over_campaign_is_resumed_on_a_tree_as_installed_and_the_engine
     assert _seen(session_dir, "seen-2.json")["starts"] == 2
 
 
-def test_a_campaign_whose_last_job_ended_another_way_gets_its_latest_checkpoint_laid_in_first(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_campaign_whose_last_job_ended_another_way_gets_its_latest_checkpoint_laid_in_first(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     session_dir = _first_job(tmp_path, served, monkeypatch, code="1", outcome="none")
     engine_session = _record(session_dir, ended=True)
     capfd.readouterr()
     assert optimize.main(["--resume-from", str(session_dir)]) == 0
     restored = _seen(session_dir, "restore-1.json")
-    assert restored["argv"] == ["restore", "--config", str(session_dir / "engine_config.json"), "--dossier", "checkpoint"]
+    assert restored["argv"] == [
+        "restore",
+        "--config",
+        str(session_dir / "engine_config.json"),
+        "--dossier",
+        "checkpoint",
+    ]
     # Before the engine's second start, on a repository that is marked as owed the campaign's tree, with an author.
     assert restored["launches"] == 1 and restored["repository"] and restored["owed"] == [tree.OWED]
     assert restored["git"]["GIT_AUTHOR_NAME"] == "Hyperloom"
@@ -203,7 +219,9 @@ def test_a_campaign_whose_last_job_ended_another_way_gets_its_latest_checkpoint_
     assert not list(engine_session.glob("restore-2.json"))
 
 
-def test_a_killed_job_handed_nothing_over_and_its_latest_checkpoint_is_laid_in(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_killed_job_handed_nothing_over_and_its_latest_checkpoint_is_laid_in(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     session_dir = _first_job(tmp_path, served, monkeypatch, code="1", outcome="none")
     _record(session_dir, ended=False, until=time.time() - 60, age=jobs.GONE_S + 120)
     capfd.readouterr()
@@ -212,7 +230,9 @@ def test_a_killed_job_handed_nothing_over_and_its_latest_checkpoint_is_laid_in(t
     assert _seen(session_dir, "restore-1.json")["launches"] == 1 and (served / "laid_in.py").is_file()
 
 
-def test_a_checkpoint_that_is_not_laid_in_refuses_the_resume_and_leaves_the_tree_as_found(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_checkpoint_that_is_not_laid_in_refuses_the_resume_and_leaves_the_tree_as_found(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     session_dir = _first_job(tmp_path, served, monkeypatch, code="1", outcome="none")
     _record(session_dir, ended=True)
     monkeypatch.setenv("STAND_IN_RESTORE_CODE", "2")
@@ -242,7 +262,9 @@ def test_a_repository_an_earlier_resume_left_unfinished_is_made_again(tmp_path, 
     assert log.stdout.strip() == tree.FIRST_COMMIT
 
 
-def test_a_campaign_with_no_checkpoint_yet_goes_on_from_the_tree_as_installed(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_campaign_with_no_checkpoint_yet_goes_on_from_the_tree_as_installed(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     session_dir = _first_job(tmp_path, served, monkeypatch, code="1", outcome="none")
     engine_session = _record(session_dir, ended=True, checkpoint=False)
     capfd.readouterr()
@@ -251,7 +273,9 @@ def test_a_campaign_with_no_checkpoint_yet_goes_on_from_the_tree_as_installed(tm
     assert not list(engine_session.glob("restore-*.json")) and (served / ".git").is_dir()
 
 
-def test_a_campaign_that_still_runs_elsewhere_with_no_hand_off_time_is_not_resumed(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_campaign_that_still_runs_elsewhere_with_no_hand_off_time_is_not_resumed(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     session_dir = _first_job(tmp_path, served, monkeypatch, code="1", outcome="none")
     _record(session_dir, ended=False, age=30)
     assert optimize.main(["--resume-from", str(session_dir)]) == 2
@@ -275,8 +299,12 @@ def test_a_resume_where_the_campaign_s_commits_are_changes_nothing_in_the_tree(t
 # -- the engine's own word ---------------------------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(the_engine() is None, reason="no engine checkout here (HYPERLOOM_TEST_ENGINE_ROOT, or the submodule)")
-def test_the_engine_s_own_check_takes_a_job_s_hand_off_time_and_its_successor(tmp_path, served, environ, suite, monkeypatch):
+@pytest.mark.skipif(
+    the_engine() is None, reason="no engine checkout here (HYPERLOOM_TEST_ENGINE_ROOT, or the submodule)"
+)
+def test_the_engine_s_own_check_takes_a_job_s_hand_off_time_and_its_successor(
+    tmp_path, served, environ, suite, monkeypatch
+):
     pytest.importorskip("yaml", reason="the engine needs pyyaml")
     real = the_engine()
     assert real is not None
@@ -284,13 +312,19 @@ def test_the_engine_s_own_check_takes_a_job_s_hand_off_time_and_its_successor(tm
     model = tmp_path / "models" / "my-model"
     model.mkdir(parents=True)
     campaign = flags.campaign(
-        flags.parse(["-m", str(model), "--gpu-type", "testcard", "--framework", "vllm", "--framework-path", str(served)], {}), {}
+        flags.parse(
+            ["-m", str(model), "--gpu-type", "testcard", "--framework", "vllm", "--framework-path", str(served)], {}
+        ),
+        {},
     )
     base = launch.resolve(campaign, {}, card=CARD)
     tree.make_repository(served, dict(os.environ))
     session_dir = tmp_path / "workspace" / "s"
     session.create(session_dir, base)
-    path = config.write(config.build(campaign, base, session_dir=session_dir, engine_root=real, workspace=served, environ={}), session_dir)
+    path = config.write(
+        config.build(campaign, base, session_dir=session_dir, engine_root=real, workspace=served, environ={}),
+        session_dir,
+    )
     job = jobs.flags({jobs.ENV_MINUTES: "225", jobs.ENV_SUCCESSOR: "true"})
     done = subprocess.run(
         engine.command(path, check=True, job=job), env=engine.environment(real, dict(os.environ)), capture_output=True, text=True, check=False
@@ -322,14 +356,18 @@ def test_a_reader_has_the_campaign_s_tree_laid_into_a_tree_as_installed(tmp_path
     # A hand-over that waits is the next job's: a reader takes the latest checkpoint and leaves the hand-over.
     assert (engine_session / "launcher" / "handover.json").exists()
     restored = _seen(session_dir, "restore-1.json")
-    assert restored["repository"] and restored["owed"] == [tree.OWED] and restored["git"]["GIT_AUTHOR_NAME"] == "Hyperloom"
+    assert (
+        restored["repository"] and restored["owed"] == [tree.OWED] and restored["git"]["GIT_AUTHOR_NAME"] == "Hyperloom"
+    )
     assert (served / "laid_in.py").is_file() and not tree.unfinished(served)
     assert "restore laid the checkpoint in" in (session_dir / "optimizer_runs" / "lay-in.log").read_text()
     assert said[-1] == f"the session's latest checkpoint is laid into {served}"
     assert jobs.lay_in(session_dir, say=said.append) == jobs.THERE
 
 
-def test_a_reader_is_refused_while_the_campaign_runs_and_when_the_checkpoint_is_not_laid_in(tmp_path, served, environ, monkeypatch):
+def test_a_reader_is_refused_while_the_campaign_runs_and_when_the_checkpoint_is_not_laid_in(
+    tmp_path, served, environ, monkeypatch
+):
     session_dir = _first_job(tmp_path, served, monkeypatch, code="1", outcome="none")
     _record(session_dir, ended=False, until=time.time() + 600, age=30)
     with pytest.raises(Refused, match="still runs: its tree is laid in here once it has ended or handed over"):
@@ -352,7 +390,10 @@ def _launches(session_dir: Path, *spans, first: float) -> Path:
     """The engine's record of launches that each ran from ``start`` to ``end`` (epoch seconds; ``None``: no end)."""
     engine_session = session_dir / "engine"
     (engine_session / "launcher").mkdir(parents=True, exist_ok=True)
-    launches = [{"n": n, "started": _stamp(start), "ended": _stamp(end) if end else None} for n, (start, end) in enumerate(spans, 1)]
+    launches = [
+        {"n": n, "started": _stamp(start), "ended": _stamp(end) if end else None}
+        for n, (start, end) in enumerate(spans, 1)
+    ]
     (engine_session / "launcher" / "launcher.json").write_text(json.dumps({"launches": launches, "commands": []}))
     (engine_session / "component.json").write_text(json.dumps({"first_start": first}))
     return engine_session
@@ -371,7 +412,9 @@ def test_a_campaign_s_time_is_the_time_it_ran_not_the_time_since_it_began(tmp_pa
     assert jobs.time_flags(tmp_path / "nowhere", 3600.0, now) == ([], 0.0, 3600.0)  # never started: the config's own
 
 
-def test_a_resume_gives_the_engine_what_is_left_of_the_time_the_campaign_runs(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_resume_gives_the_engine_what_is_left_of_the_time_the_campaign_runs(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     monkeypatch.setenv("STAND_IN_CODE", "1")
     monkeypatch.setenv("STAND_IN_OUTCOME", "none")
     assert optimize.main(_argv(served, "--max-hours", "2")) == 1
@@ -386,7 +429,9 @@ def test_a_resume_gives_the_engine_what_is_left_of_the_time_the_campaign_runs(tm
     given = _seen(session_dir, "seen-2.json")["argv"]
     minutes = float(given[given.index("--minutes") + 1])
     assert (86_400 + 4_200) / 60 - 0.2 <= minutes <= (86_400 + 4_200) / 60 + 0.2  # 70 minutes are left, from now
-    assert "the campaign has run 0.8 of its 2 hours: 1.2 are left, counted in the time it runs" in capfd.readouterr().out
+    assert (
+        "the campaign has run 0.8 of its 2 hours: 1.2 are left, counted in the time it runs" in capfd.readouterr().out
+    )
 
     # More time is a grant the manifest keeps, and a later resume counts it too.
     assert optimize.main(["--resume-from", str(session_dir), "--extend-hours", "3"]) == 0
@@ -442,7 +487,9 @@ def test_a_reader_is_told_when_the_tree_is_not_the_one_its_session_kept(tmp_path
     assert "does not have the commit this session's campaign last kept" in jobs.not_the_kept_tree(session_dir, served)
 
 
-def test_an_engine_killed_before_it_laid_the_tree_in_leaves_a_repository_the_next_resume_makes_again(tmp_path, served, environ, monkeypatch, capfd):
+def test_an_engine_killed_before_it_laid_the_tree_in_leaves_a_repository_the_next_resume_makes_again(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     """A handed-over campaign's tree is the engine's to lay in at its start. An engine killed between its fetch of
     the campaign's commits and its reset leaves a repository on the tree as installed: it stays marked as
     unfinished, so the next resume takes it apart and starts from the tree as installed again."""

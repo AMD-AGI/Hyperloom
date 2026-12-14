@@ -16,7 +16,20 @@ import pytest
 
 from frontdoor_run import argv as _argv
 from frontdoor_run import session_of, the_engine
-from hyperloom.frontdoor import Refused, bench, check, config, engine, flags, forge, launch, optimize, session, setup, tree
+from hyperloom.frontdoor import (
+    Refused,
+    bench,
+    check,
+    config,
+    engine,
+    flags,
+    forge,
+    launch,
+    optimize,
+    session,
+    setup,
+    tree,
+)
 from hyperloom.frontdoor.card import Card
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +38,9 @@ ASKED = {forge.ENV_ORDER: "forge"}
 
 
 def _campaign(environ, *argv):
-    return flags.campaign(flags.parse(["-m", "/models/my-model", "--gpu-type", "testcard", "--framework", "vllm", *argv], {}), environ)
+    return flags.campaign(
+        flags.parse(["-m", "/models/my-model", "--gpu-type", "testcard", "--framework", "vllm", *argv], {}), environ
+    )
 
 
 # -- the switch --------------------------------------------------------------------------------------------------------
@@ -66,7 +81,13 @@ def _config(suite, tmp_path, environ, *, given=None):
     campaign = _campaign(environ)
     base = launch.resolve(campaign, {}, card=CARD)
     return config.build(
-        campaign, base, session_dir=tmp_path / "s", engine_root=Path("/engine"), workspace=tmp_path / "tree", environ={}, bench=given
+        campaign,
+        base,
+        session_dir=tmp_path / "s",
+        engine_root=Path("/engine"),
+        workspace=tmp_path / "tree",
+        environ={},
+        bench=given,
     )
 
 
@@ -84,9 +105,13 @@ def test_the_engine_s_config_turns_the_forge_on_and_gives_the_agent_s_phase_its_
     assert made["component"]["phase_minutes"] == {"agent": 100} and made["forge"] == {"minutes": 90}
 
 
-@pytest.mark.skipif(the_engine() is None, reason="no engine checkout here (HYPERLOOM_TEST_ENGINE_ROOT, or the submodule)")
+@pytest.mark.skipif(
+    the_engine() is None, reason="no engine checkout here (HYPERLOOM_TEST_ENGINE_ROOT, or the submodule)"
+)
 @pytest.mark.parametrize("with_bench", [True, False])
-def test_the_engine_s_own_check_accepts_a_config_with_the_forge_on(tmp_path, served, environ, suite, monkeypatch, with_bench):
+def test_the_engine_s_own_check_accepts_a_config_with_the_forge_on(
+    tmp_path, served, environ, suite, monkeypatch, with_bench
+):
     """The engine refuses a forge whose time could never start one: its own ``launch --check`` takes this config."""
     pytest.importorskip("yaml", reason="the engine needs pyyaml")
     real = the_engine()
@@ -95,7 +120,9 @@ def test_the_engine_s_own_check_accepts_a_config_with_the_forge_on(tmp_path, ser
     model = tmp_path / "models" / "my-model"
     model.mkdir(parents=True)
     campaign = flags.campaign(
-        flags.parse(["-m", str(model), "--gpu-type", "testcard", "--framework", "vllm", "--framework-path", str(served)], {}),
+        flags.parse(
+            ["-m", str(model), "--gpu-type", "testcard", "--framework", "vllm", "--framework-path", str(served)], {}
+        ),
         {**ASKED, forge.ENV_MINUTES: "70"},
     )
     base = launch.resolve(campaign, {}, card=CARD)
@@ -117,7 +144,9 @@ def test_the_engine_s_own_check_accepts_a_config_with_the_forge_on(tmp_path, ser
 # -- a run -------------------------------------------------------------------------------------------------------------
 
 
-def test_a_run_that_asks_tells_the_engine_and_puts_kernelforge_on_its_path(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_run_that_asks_tells_the_engine_and_puts_kernelforge_on_its_path(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     monkeypatch.setenv(forge.ENV_ORDER, "geak,forge")
     monkeypatch.setenv("PYTHONPATH", "/somewhere/else")
     assert optimize.main(_argv(served)) == 0
@@ -150,7 +179,9 @@ def test_a_run_that_does_not_ask_says_nothing_of_it(tmp_path, served, environ, c
     assert "KernelForge" not in capfd.readouterr().out
 
 
-def test_a_time_no_forge_could_start_with_refuses_the_run_before_anything_is_made(tmp_path, served, environ, monkeypatch, capfd):
+def test_a_time_no_forge_could_start_with_refuses_the_run_before_anything_is_made(
+    tmp_path, served, environ, monkeypatch, capfd
+):
     monkeypatch.setenv(forge.ENV_ORDER, "forge")
     monkeypatch.setenv(forge.ENV_MINUTES, "30")
     assert optimize.main(_argv(served)) == 2
@@ -192,7 +223,10 @@ def test_a_kernelforge_that_does_not_start_is_not_ready_and_a_dry_run_only_says_
     host.code = 1
     assert setup.run([], host.environ) == 1
     out = capsys.readouterr().out
-    assert "NOT READY: KernelForge does not start under this Python; to see why:" in out and "kernelforge.cli forge-loop --help" in out
+    assert (
+        "NOT READY: KernelForge does not start under this Python; to see why:" in out
+        and "kernelforge.cli forge-loop --help" in out
+    )
     host.probes.clear()
     assert setup.run(["--dry-run"], host.environ) == 0
     assert host.probes == [] and "would check that KernelForge starts" in capsys.readouterr().out

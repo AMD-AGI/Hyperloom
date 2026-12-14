@@ -114,7 +114,9 @@ class Flow:
         if not self.fixed:
             return self.spec["_flow"]
         rounds = getattr(self.planner, "ROUND", {})
-        return [{"id": name, "block": name, "round": rounds.get(name, 0)} for name in self.planner.steps(self.spec)[:-1]]
+        return [
+            {"id": name, "block": name, "round": rounds.get(name, 0)} for name in self.planner.steps(self.spec)[:-1]
+        ]
 
     def constant(self, name: str):
         return planners.constant(self.planner, name)
@@ -339,8 +341,12 @@ def past_bound(flow: Flow, job: dict, rec: dict, handle, hours) -> tuple[dict | 
         if not rec.get("held"):
             rec = {**rec, "held": True}
             write(started, rec)
-            event(flow, block_of(job["id"]), f"{job['id']}: still running after {rec['stopping']}; {rec['node']} "
-                  "stays held until its processes end (a job is never sent SIGKILL: a person stops them)")
+            event(
+                flow,
+                block_of(job["id"]),
+                f"{job['id']}: still running after {rec['stopping']}; {rec['node']} "
+                "stays held until its processes end (a job is never sent SIGKILL: a person stops them)",
+            )
         return None, rec, handle
     if not (jdir / "rc").exists():
         (jdir / "rc").write_text("124\n")
@@ -389,8 +395,11 @@ def resumed(flow: Flow, k: int) -> None:
         if out:
             write(flow.workdir / "nodes" / "failures.json", {})
     if out:
-        event(flow, k, f"a new run of the driver: {', '.join(out)} get jobs again (their failed launches were of "
-                       "the last run)")
+        event(
+            flow,
+            k,
+            f"a new run of the driver: {', '.join(out)} get jobs again (their failed launches were of the last run)",
+        )
 
 
 def stranded(flow: Flow, k: int) -> str | None:
@@ -683,8 +692,11 @@ def launch_failed(flow: Flow, job: dict, rec: dict, code: int) -> dict:
         fails[node] = fails.get(node, 0) + 1
         write(flow.workdir / "nodes" / "failures.json", fails)
     if fails[node] == LAUNCH_TRIES:
-        event(flow, k, f"{node}: {LAUNCH_TRIES} launches in a row failed on it; it gets no job until the driver is "
-                       "run again")
+        event(
+            flow,
+            k,
+            f"{node}: {LAUNCH_TRIES} launches in a row failed on it; it gets no job until the driver is run again",
+        )
     had = tries(flow, job)
     count = int(had.get("launches_failed", 0)) + 1
     write(jdir / "tries.json", {"launches_failed": count, "failed_on": [*(had.get("failed_on") or []), node]})
@@ -713,7 +725,9 @@ def handover(flow: Flow, job: dict, rec: dict) -> dict:
     jdir = flow.planner.job_dir(spec, job)
     had = tries(flow, job)
     count = int(had.get("handed_over", 0)) + 1
-    write(jdir / "tries.json", {**had, "handed_over": count, "handed_over_on": [*(had.get("handed_over_on") or []), node]})
+    write(
+        jdir / "tries.json", {**had, "handed_over": count, "handed_over_on": [*(had.get("handed_over_on") or []), node]}
+    )
     if count > MAX_HANDOVERS:
         return {"rc": HANDED_OVER, "why": f"it handed itself over {count} times, and {MAX_HANDOVERS} is the most"}
     os.replace(jdir / "started.json", jdir / f"handover-{count}.json")  # that launch's record is set aside

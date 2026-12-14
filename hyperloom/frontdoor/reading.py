@@ -164,7 +164,8 @@ def source_launch(base: Mapping[str, Any], conc: int) -> dict[str, Any] | None:
     point = base.get("point") if isinstance(base.get("point"), dict) else {}
     held = point.get("source_launches") if isinstance(point.get("source_launches"), list) else []
     published = sorted(
-        (each for each in held if isinstance(each, dict) and isinstance(each.get("conc"), int)), key=lambda each: each["conc"]
+        (each for each in held if isinstance(each, dict) and isinstance(each.get("conc"), int)),
+        key=lambda each: each["conc"],
     )
     if not published:
         return None
@@ -323,7 +324,9 @@ class _Tree:
         if resolved == head:
             return head
         if _git(self.tree, "status", "--porcelain", "--untracked-files=no").stdout.strip():
-            raise Refused(f"{self.tree} has changes that are not committed: a reading of another commit would lose them")
+            raise Refused(
+                f"{self.tree} has changes that are not committed: a reading of another commit would lose them"
+            )
         branch = _git(self.tree, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
         self.back = branch or head
         done = _git(self.tree, "checkout", "--quiet", "--detach", resolved)
@@ -490,7 +493,10 @@ def _ready(
         # is this session's only while no other campaign has run on it since.
         why = jobs.not_the_kept_tree(session_dir, served)
         if why:
-            raise Refused(why, f"name the tree to read the kept launch on: tree=\"{STANDING}\" for the tree as it stands, or a commit")
+            raise Refused(
+                why,
+                f'name the tree to read the kept launch on: tree="{STANDING}" for the tree as it stands, or a commit',
+            )
     return {
         "held": held,
         "cache": cache,
@@ -515,7 +521,11 @@ def _point(ready: Mapping[str, Any], conc: int | None, isl: int | None, osl: int
     campaign = ready["held"]["campaign"]
     if campaign.get("workload") == agentx.AGENTX and (isl or osl):
         raise Refused("a reading of an AgentX session replays its corpus: it has no sequence lengths to give")
-    return {"conc": int(conc or campaign["conc"]), "isl": int(isl or campaign["isl"]), "osl": int(osl or campaign["osl"])}
+    return {
+        "conc": int(conc or campaign["conc"]),
+        "isl": int(isl or campaign["isl"]),
+        "osl": int(osl or campaign["osl"]),
+    }
 
 
 def _measure(
@@ -535,10 +545,20 @@ def _measure(
     written.write_text(
         json.dumps(
             round_config(
-                ready["held"], launch, session_dir=session_dir, cache=ready["cache"],
-                manifest_sha256=ready["manifest_sha256"], digest=ready["digest"], port=config.port(environ),
-                point=point, environ=environ, server_args=server_args, extra_env=extra_env, lifecycle=lifecycle,
-                point_launch=ready["point_launch"], eval_only=ready["eval_only"],
+                ready["held"],
+                launch,
+                session_dir=session_dir,
+                cache=ready["cache"],
+                manifest_sha256=ready["manifest_sha256"],
+                digest=ready["digest"],
+                port=config.port(environ),
+                point=point,
+                environ=environ,
+                server_args=server_args,
+                extra_env=extra_env,
+                lifecycle=lifecycle,
+                point_launch=ready["point_launch"],
+                eval_only=ready["eval_only"],
             ),  # fmt: skip
             indent=2,
         )
@@ -553,13 +573,21 @@ def _measure(
     if ready["held"]["campaign"].get("workload") == agentx.AGENTX:
         of = {"launch": launch, "tree": commit, "conc": point["conc"], "workload": agentx.AGENTX}
     if ready["eval_only"] is not None:
-        of = {"launch": launch, "tree": commit, "conc": point["conc"], "workload": ACCURACY, "limit": ready["eval_only"].get("limit")}
+        of = {
+            "launch": launch,
+            "tree": commit,
+            "conc": point["conc"],
+            "workload": ACCURACY,
+            "limit": ready["eval_only"].get("limit"),
+        }
     if server_args.strip() or extra_env:
         of["server_args"], of["extra_env"] = server_args.strip(), sorted(extra_env or {})
     if ready["point_launch"] == SOURCE and source_launch(ready["held"]["base_launch"], point["conc"]) is not None:
         of["point_launch"] = SOURCE
     (out / "reading.json").write_text(json.dumps({"of": of, "figures": figures}, indent=2) + "\n", encoding="utf-8")
-    return Reading(exit_code=COMPLETED if figures.get("status") == "ok" else NOT_MEASURED, run_dir=out, of=of, figures=figures)
+    return Reading(
+        exit_code=COMPLETED if figures.get("status") == "ok" else NOT_MEASURED, run_dir=out, of=of, figures=figures
+    )
 
 
 def accuracy_result(report: Mapping[str, Any] | None, exit_code: int) -> dict[str, Any]:
@@ -569,7 +597,12 @@ def accuracy_result(report: Mapping[str, Any] | None, exit_code: int) -> dict[st
     held = report.get("eval") if isinstance(report.get("eval"), dict) else {}
     scores = held.get("scores") if isinstance(held.get("scores"), dict) else {}
     name = next(
-        (n for n in ACCURACY_METRICS if isinstance(scores.get(n), (int, float)) and not isinstance(scores.get(n), bool)), None
+        (
+            n
+            for n in ACCURACY_METRICS
+            if isinstance(scores.get(n), (int, float)) and not isinstance(scores.get(n), bool)
+        ),
+        None,
     )
     probe = held.get("probe") if isinstance(held.get("probe"), dict) else {}
     why = None
@@ -694,7 +727,9 @@ def series(
         for point in points:
             try:
                 moved = point["conc"] if point_launch == SOURCE else None
-                launched = layers(ready["held"], launch, environ, server_args=server_args, extra_env=extra_env, conc=moved)
+                launched = layers(
+                    ready["held"], launch, environ, server_args=server_args, extra_env=extra_env, conc=moved
+                )
                 if running and launched != runs:  # the source launches this concurrency another way
                     stop_held(pid_dir, environ)
                     running = False

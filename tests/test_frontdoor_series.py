@@ -41,17 +41,28 @@ def rounds(served, monkeypatch):
     def run_round(config, run_dir, log, environ):
         document = json.loads(config.read_text())
         conc = document["fixed"]["concurrency"]
-        seen.append((conc, document["lifecycle"]["mode"], document["lifecycle"]["pid_dir"], _git(served, "rev-parse", "HEAD")))
+        seen.append(
+            (conc, document["lifecycle"]["mode"], document["lifecycle"]["pid_dir"], _git(served, "rev-parse", "HEAD"))
+        )
         if conc in fails:
             return 1
         run_dir.mkdir()
-        report = {"run_status": "completed", "fixed": {"output_throughput": 100.0 * conc, "tpot_p90_ms": 10.0,
-                                                       "completed_requests": 10, "requested_requests": 10}}
+        report = {
+            "run_status": "completed",
+            "fixed": {
+                "output_throughput": 100.0 * conc,
+                "tpot_p90_ms": 10.0,
+                "completed_requests": 10,
+                "requested_requests": 10,
+            },
+        }
         (run_dir / "report.json").write_text(json.dumps(report))
         return 0
 
     monkeypatch.setattr(bench, "run_round", run_round)
-    monkeypatch.setattr(reading, "stop_held", lambda pid_dir, environ: stops.append((str(pid_dir), _git(served, "rev-parse", "HEAD"))))
+    monkeypatch.setattr(
+        reading, "stop_held", lambda pid_dir, environ: stops.append((str(pid_dir), _git(served, "rev-parse", "HEAD")))
+    )
     return seen, stops, fails
 
 

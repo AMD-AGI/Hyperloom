@@ -78,7 +78,10 @@ def commit(engine_root: Path) -> str:
         pass
     try:
         done = subprocess.run(
-            ["git", "-C", str(engine_root), "rev-parse", "--show-prefix", "HEAD"], capture_output=True, text=True, check=False
+            ["git", "-C", str(engine_root), "rev-parse", "--show-prefix", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
         )
     except OSError:
         return ""
@@ -112,7 +115,9 @@ def _write_out_headers(env: dict[str, str]) -> None:
         env[name] = llm_config.expand_env_refs(env[name], source, only=llm_config.HEADER_REF_ALLOWLIST)
 
 
-def environment(engine_root: Path, environ: Mapping[str, str], extra: Mapping[str, str] | None = None) -> dict[str, str]:
+def environment(
+    engine_root: Path, environ: Mapping[str, str], extra: Mapping[str, str] | None = None
+) -> dict[str, str]:
     """The child's environment: this process's, with the engine's root first on the module path, the directory of
     this Python first on the command path (``pathenv``: the server's command and the eval's are found there with
     no environment activated), and a gateway's headers with the credential they name written out: the agent's

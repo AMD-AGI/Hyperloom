@@ -39,7 +39,9 @@ def _report(**fixed):
 # -- at a session's start ----------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("isl,osl,waves", [(512, 512, 10), (1024, 1024, 5), (2048, 2048, 5), (8000, 1000, 3), (16000, 1000, 2)])
+@pytest.mark.parametrize(
+    "isl,osl,waves", [(512, 512, 10), (1024, 1024, 5), (2048, 2048, 5), (8000, 1000, 3), (16000, 1000, 2)]
+)
 def test_a_round_sends_1x_s_number_of_requests(isl, osl, waves):
     assert bench.prompts(64, isl, osl) == 64 * waves
 
@@ -57,10 +59,16 @@ def test_the_tool_cache_is_the_workspace_s_or_the_one_named_and_must_be_staged(t
     assert str(cache) in refused.value.lines[0]
     assert f"python -m inference_suite stage --tool-cache {cache}" in refused.value.lines[1]
     assert "HYPERLOOM_BENCH=engine" in refused.value.lines[2]
-    for place, environ in ((cache, {}), (tmp_path / "elsewhere", {"HYPERLOOM_TOOL_CACHE": str(tmp_path / "elsewhere")})):
+    for place, environ in (
+        (cache, {}),
+        (tmp_path / "elsewhere", {"HYPERLOOM_TOOL_CACHE": str(tmp_path / "elsewhere")}),
+    ):
         place.mkdir(parents=True)
         (place / "staging_manifest.json").write_bytes(b'{"tools": 1}')
-        assert bench.tool_cache(tmp_path / "ws", environ) == (place.resolve(), hashlib.sha256(b'{"tools": 1}').hexdigest())
+        assert bench.tool_cache(tmp_path / "ws", environ) == (
+            place.resolve(),
+            hashlib.sha256(b'{"tools": 1}').hexdigest(),
+        )
 
 
 def test_the_round_s_config_is_a_fixed_round_against_an_external_server(suite, tmp_path):
@@ -144,7 +152,11 @@ def test_the_digest_is_the_suite_s_own_for_the_base_launch(tmp_path):
 def test_a_completed_round_gives_the_pack_s_names_with_the_throughput_for_each_gpu():
     measured = bench.result(_report(), 0, cards=2)
     assert measured["status"] == "ok" and measured["source"] == "inference_suite"
-    assert (measured["output_throughput"], measured["output_throughput_total"], measured["num_gpus"]) == (1000.0, 2000.0, 2)
+    assert (measured["output_throughput"], measured["output_throughput_total"], measured["num_gpus"]) == (
+        1000.0,
+        2000.0,
+        2,
+    )
     assert (measured["p90_interactivity"], measured["p50_interactivity"]) == (100.0, 125.0)
     assert (measured["ttft_mean_ms"], measured["e2el_mean_ms"], measured["completed_requests"]) == (400.0, 9000.0, 40)
     assert "e2e_norm_intvty_p90" not in measured  # a figure the round did not measure is left out, not written as null
@@ -156,7 +168,11 @@ def test_a_completed_round_gives_the_pack_s_names_with_the_throughput_for_each_g
     "report,exit_code,said",
     [
         (None, 1, "left no report (inference_suite exited 1)"),
-        ({"run_status": "failed", "failed_step": "staging_missing", "failure_detail": "no manifest"}, 1, "staging_missing: no manifest"),
+        (
+            {"run_status": "failed", "failed_step": "staging_missing", "failure_detail": "no manifest"},
+            1,
+            "staging_missing: no manifest",
+        ),
         (_report(), 1, "ended 'completed' (exit 1)"),
         (_report(completed_requests=39), 0, "39 of 40 requests were answered"),
         (_report(output_throughput=0.0), 0, "no output throughput"),
@@ -199,7 +215,9 @@ def round_config(tmp_path):
     return path
 
 
-def test_the_command_runs_one_round_at_the_engine_s_port_and_writes_bench_json(tmp_path, round_config, monkeypatch, capsys):
+def test_the_command_runs_one_round_at_the_engine_s_port_and_writes_bench_json(
+    tmp_path, round_config, monkeypatch, capsys
+):
     seen = {}
 
     def run_round(config, run_dir, log, environ):
@@ -215,7 +233,10 @@ def test_the_command_runs_one_round_at_the_engine_s_port_and_writes_bench_json(t
     out.mkdir(parents=True)  # the engine makes it, empty
     assert bench.main(["--config", str(round_config), "--port", "9001", "--out", str(out)]) == 0
     assert seen["config"]["server"]["port"] == 9001 and seen["run_dir"] == out / "round"
-    assert "PATH" in seen["config"]["server"]["env"]["inherit"] and "HF_TOKEN" not in seen["config"]["server"]["env"]["inherit"]
+    assert (
+        "PATH" in seen["config"]["server"]["env"]["inherit"]
+        and "HF_TOKEN" not in seen["config"]["server"]["env"]["inherit"]
+    )
     measured = json.loads((out / "bench.json").read_text())
     assert measured["status"] == "ok" and measured["output_throughput"] == 1000.0
     assert json.loads(round_config.read_text())["server"]["port"] == 8888  # the session's own config is not changed

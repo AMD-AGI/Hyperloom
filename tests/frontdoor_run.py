@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-STAND_IN = '''
+STAND_IN = """
 import json, os, sys
 from pathlib import Path
 
@@ -72,7 +72,7 @@ if outcome != "none":
     (session / "exit.json").write_text(json.dumps({"schema": "arbor.exit/1", "outcome": outcome, "reason": "test"}))
 print("stand-in engine: ended", file=sys.stderr, flush=True)
 sys.exit(int(os.environ.get("STAND_IN_CODE", "0")))
-'''
+"""
 
 
 def argv(served, *more):

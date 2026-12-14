@@ -175,7 +175,11 @@ def _variables_the_code_reads() -> dict[str, str]:
     read: dict[str, str] = {}
     for path, tree in trees.items():
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
                 for target in node.targets:
                     if isinstance(target, ast.Name) and _VARIABLE.match(node.value.value):
                         constants.setdefault(target.id, set()).add(node.value.value)
@@ -195,7 +199,9 @@ def _variables_the_code_reads() -> dict[str, str]:
         for node in ast.walk(tree):
             found: set[str] = set()
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
-                looked_up = node.func.attr in {"get", "pop", "setdefault"} and _ENVIRONMENT.search(ast.unparse(node.func.value))
+                looked_up = node.func.attr in {"get", "pop", "setdefault"} and _ENVIRONMENT.search(
+                    ast.unparse(node.func.value)
+                )
                 if looked_up or node.func.attr == "getenv":
                     found = names(node.args[0])
             elif isinstance(node, ast.Subscript) and _ENVIRONMENT.search(ast.unparse(node.value)):
@@ -268,7 +274,11 @@ def test_the_upgrade_page_lists_every_flag_2_0_records_only_notes_or_refuses():
 
 def test_the_upgrade_page_puts_each_refused_flag_with_the_others_of_its_reason():
     """A row is one reason of the front door's table: a flag in another reason's row would be told a wrong way out."""
-    rows = [row for row in _section(UPGRADE.read_text(encoding="utf-8"), "### Flags 2.0 refuses").splitlines() if row.startswith("| `")]
+    rows = [
+        row
+        for row in _section(UPGRADE.read_text(encoding="utf-8"), "### Flags 2.0 refuses").splitlines()
+        if row.startswith("| `")
+    ]
     by_row = [sorted(re.findall(r"`([^`]+)`", row.split("|")[1])) for row in rows]
     assert by_row == [sorted(flag for flag, _ in group) for _, group in flags.REFUSED]
 

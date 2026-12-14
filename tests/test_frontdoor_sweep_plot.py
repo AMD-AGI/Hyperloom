@@ -23,7 +23,11 @@ POINT = {"conc": 8, "output_throughput": 183.44, "total_token_throughput": 25984
 
 def test_the_output_throughput_is_read_for_each_user_against_each_gpu():
     axes = sweep_plot.axes_for("output_throughput", 4.0)
-    assert sweep_plot.arm_series([POINT], 4.0, axes) == ([pytest.approx(183.44 / 8)], [pytest.approx(183.44 / 4)], [8.0])
+    assert sweep_plot.arm_series([POINT], 4.0, axes) == (
+        [pytest.approx(183.44 / 8)],
+        [pytest.approx(183.44 / 4)],
+        [8.0],
+    )
     assert "output_throughput / concurrency" in axes.x_label and "tok/s/GPU" in axes.y_label
 
 
@@ -69,7 +73,9 @@ OPTIMIZED = {4: (75.09, 25519.5), 8: (76.30, 47001.8), 14: (61.68, 71828.6), 28:
 
 
 def _arm(rows):
-    return {"points": [{"conc": c, "e2e_norm_intvty_p50": x, "total_token_throughput": y} for c, (x, y) in rows.items()]}
+    return {
+        "points": [{"conc": c, "e2e_norm_intvty_p50": x, "total_token_throughput": y} for c, (x, y) in rows.items()]
+    }
 
 
 def _summary(baseline=BASELINE, optimized=OPTIMIZED):
@@ -88,13 +94,19 @@ def test_an_arm_s_points_are_in_the_order_of_their_concurrencies_even_where_inte
 def test_the_drawn_line_joins_the_points_in_the_order_of_their_concurrencies(tmp_path, monkeypatch):
     calls = fake_matplotlib(monkeypatch)
     out = tmp_path / "reports" / "curve.png"
-    assert render(_summary(), out, Options(model_label="org/my-model", gpu_label="testcard", tp=8, isl=1024, osl=1024)) == out
+    assert (
+        render(_summary(), out, Options(model_label="org/my-model", gpu_label="testcard", tp=8, isl=1024, osl=1024))
+        == out
+    )
     assert out.read_bytes() == b"fake-png" and calls["backend"] == "Agg" and calls["closed"]
-    lines = {kwargs["label"]: args[0] for args, kwargs in calls["plots"] if kwargs.get("label") in ("baseline", "optimized")}
+    lines = {
+        kwargs["label"]: args[0] for args, kwargs in calls["plots"] if kwargs.get("label") in ("baseline", "optimized")
+    }
     assert lines["optimized"] == [pytest.approx(OPTIMIZED[c][0]) for c in (4, 8, 14, 28)]
     assert lines["baseline"] == [pytest.approx(BASELINE[c][0]) for c in (8, 14, 28)]
     assert sorted(text for (text, *_), _ in calls["annotations"]) == sorted(
-        [f"c={c} {y / 8:.0f}" for c, (_, y) in BASELINE.items()] + [f"c={c} {y / 8:.0f}" for c, (_, y) in OPTIMIZED.items()]
+        [f"c={c} {y / 8:.0f}" for c, (_, y) in BASELINE.items()]
+        + [f"c={c} {y / 8:.0f}" for c, (_, y) in OPTIMIZED.items()]
     )
     assert ("x", "P50 Interactivity  (tok/s/user)") in calls["labels"]
     # a replay names no sequence lengths

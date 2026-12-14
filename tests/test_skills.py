@@ -133,7 +133,9 @@ def test_the_line_that_carries_a_demo_over_a_scheduler_s_jobs_is_one_2_0_takes()
     text = _text("hyperloom-qwen3-14b-fp8-12h")
     lines = [line for line in text.splitlines() if "-m hyperloom optimize" in line and "--resume-from" in line]
     assert len(lines) == 1
-    words = shlex.split(lines[0].split("-m hyperloom optimize", 1)[1].split("#", 1)[0].replace('"$SESSION_DIR"', "/a/session"))
+    words = shlex.split(
+        lines[0].split("-m hyperloom optimize", 1)[1].split("#", 1)[0].replace('"$SESSION_DIR"', "/a/session")
+    )
     assert flags.parse(words, {}).resume_from == "/a/session"
     assert "HYPERLOOM_JOB_MINUTES" in text and "exits with code 75" in text
 
