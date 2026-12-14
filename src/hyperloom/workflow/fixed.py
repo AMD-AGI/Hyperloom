@@ -18,7 +18,8 @@ The spec is a JSON file:
 
 - **The job** is a module the spec names (``job``), importable where a step runs. Its ``main(argv)`` takes
   ``<kind> --config FILE --out DIR``, does the step's work, may leave a ``result.json`` in ``DIR``, and returns
-  the step's exit code. This planner has no job of its own.
+  the step's exit code. This planner has no job of its own: a spec that names none runs the tree's own kinds
+  (``hyperloom.workflow.kinds``).
 - **A step** is one call of that job: its ``kind`` is a word the job knows, and its ``config`` is what the job is
   handed, as the file.
 - **The steps run in their order,** one after the other, each a block of one job. A step that failed does not
@@ -35,7 +36,7 @@ The spec is a JSON file:
 
 A step's command is this module's own (``python -m hyperloom.workflow.fixed <job> <kind> --config FILE --out
 DIR``), which holds ``needs`` and then calls the job. ``inline`` runs a step in the caller's own process in place
-of the spec's launch line.
+of the spec's launch line. ``code_of`` is the flow's own exit code, for a command that ends with one.
 """
 
 from __future__ import annotations
@@ -56,13 +57,15 @@ MODULE = "hyperloom.workflow.fixed"
 UTF8 = "utf-8"
 #: What a step's job may leave in the step's folder: its result, as a JSON file.
 RESULT = "result.json"
+#: The module that runs the steps of a spec that names none: the tree's own job kinds.
+DEFAULT_JOB = "hyperloom.workflow.kinds"
 _MODULE_NAME = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
 
 
 def load_spec(path) -> dict:
     path = Path(path)
     spec = json.loads(path.read_text(encoding=UTF8))
-    job = spec.get("job")
+    job = spec.setdefault("job", DEFAULT_JOB)
     if not isinstance(job, str) or not _MODULE_NAME.fullmatch(job):
         raise SystemExit(f"{path}: a flow of fixed steps names the module that runs its steps (`job`)")
     keep = spec.get("keep", list(KEEP))
@@ -209,6 +212,14 @@ def status(spec: dict, state: dict) -> dict:
         "beaten_or_on_par": len(booked),
         "steps": {block["id"]: booked.get(block["id"]) for block in spec["_flow"]},
     }
+
+
+def code_of(spec: dict, state: dict) -> int:
+    """The flow's own exit code: that of the first step, in the flow's order, that did not end with 0, and 0 when
+    every booked step did. A step that did not run for the step it needs ended with that step's code."""
+    booked = state.get("steps") or {}
+    codes = (booked[block["id"]]["rc"] for block in spec["_flow"] if block["id"] in booked)
+    return next((code for code in codes if code != 0), 0)
 
 
 def render(st: dict, title: str = "") -> str:

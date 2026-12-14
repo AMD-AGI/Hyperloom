@@ -102,6 +102,8 @@ def test_a_step_that_needs_a_failed_one_does_not_run_and_ends_as_that_one_did(tm
     assert _calls(tmp_path) == ["s0-a", "s1-b", "s4-e"]  # the job of c and of d was never called
     booked = _booked(spec)
     assert [booked[name]["rc"] for name in "abcde"] == [0, 3, 3, 3, 0]
+    flow = _flow(spec)
+    assert fixed.code_of(flow.spec, steps.latest_state(flow)[1]) == 3  # the flow's own code: the first that is not 0
     run = tmp_path / "run" / "run"
     left = json.loads((run / "s2-c" / "result.json").read_text())
     assert left["status"] == "b said" and left["not_run"] == "the step it needs (s1-b) ended with 3"
@@ -113,7 +115,10 @@ def test_a_step_that_needs_a_failed_one_does_not_run_and_ends_as_that_one_did(tm
 
 def test_the_state_keeps_the_keys_of_a_result_that_the_spec_lists(tmp_path):
     spec = _spec(tmp_path, [_say("a", more={"count": 4, "long": ["x"] * 9})], keep=["count"])
+    flow = _flow(spec)
+    assert fixed.code_of(flow.spec, steps.latest_state(flow)[1]) == 0  # nothing is booked yet
     assert _run(spec) == 0
+    assert fixed.code_of(flow.spec, steps.latest_state(flow)[1]) == 0  # and every step ended with 0
     assert _booked(spec)["a"] == {"rc": 0, "count": 4, "out": str(tmp_path / "run" / "run" / "s0-a")}
 
 
@@ -185,6 +190,15 @@ def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, cha
     with pytest.raises(SystemExit) as refused:
         fixed.load_spec(path)
     assert why in str(refused.value)
+
+
+def test_a_spec_that_names_no_job_runs_the_tree_s_own_kinds(tmp_path):
+    path = tmp_path / "flow.json"
+    path.write_text(json.dumps({"steps": [{"id": "a", "kind": "enablement", "config": {}}]}))
+    spec = fixed.load_spec(path)
+    assert spec["job"] == fixed.DEFAULT_JOB == "hyperloom.workflow.kinds"
+    job = fixed.plan_block(spec, {}, 0)[0]
+    assert fixed.argv_of(spec, job)[:2] == ["hyperloom.workflow.kinds", "enablement"]
 
 
 def test_a_step_that_hands_itself_over_is_launched_again_and_booked_once(tmp_path):
