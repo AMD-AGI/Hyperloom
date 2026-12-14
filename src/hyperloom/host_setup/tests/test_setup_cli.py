@@ -1094,36 +1094,18 @@ def _dotenv_lines(dotenv: Path) -> list[str]:
         pytest.param({"sglang", "vllm", "atom"}, ("--frameworks", "atom"), "atom", id="explicit-atom"),
     ],
 )
-@pytest.mark.parametrize(
-    ("in_dotenv", "in_env", "expected"),
-    [
-        pytest.param(None, None, None, id="unset"),
-        pytest.param(None, "forge", None, id="env-not-written"),
-        pytest.param("forge", None, "forge", id="dotenv-line-kept"),
-        pytest.param("geak", "forge", "geak", id="env-does-not-replace-dotenv"),
-    ],
-)
-def test_baremetal_main_records_the_framework_and_writes_no_backend(
+def test_baremetal_main_records_the_framework(
     tmp_path: Path,
     monkeypatch,
     importable: set[str],
     args: tuple[str, ...],
     expected_framework: str,
-    in_dotenv: str | None,
-    in_env: str | None,
-    expected: str | None,
 ):
-    """Setup records the framework and writes no kernel backend: a line already in ``.env`` stays as it was."""
+    """Setup records the framework; a line already in ``.env`` stays as it was."""
     monkeypatch.setenv("REPO_ROOT", tmp_path.as_posix())
     monkeypatch.delenv("FRAMEWORKS", raising=False)
-    monkeypatch.delenv("KERNEL_OPT_BACKEND_ORDER", raising=False)
-    if in_env is not None:
-        monkeypatch.setenv("KERNEL_OPT_BACKEND_ORDER", in_env)
     dotenv = tmp_path / ".env"
-    content = "KEEP_ME=1\n"
-    if in_dotenv is not None:
-        content += f"KERNEL_OPT_BACKEND_ORDER={in_dotenv}\n"
-    dotenv.write_text(content, encoding="utf-8", newline="\n")
+    dotenv.write_text("KEEP_ME=1\n", encoding="utf-8", newline="\n")
 
     res = _drive_installer(
         tmp_path,
@@ -1145,8 +1127,6 @@ def test_baremetal_main_records_the_framework_and_writes_no_backend(
     lines = _dotenv_lines(dotenv)
     assert f"FRAMEWORK={expected_framework}" in lines
     assert "KEEP_ME=1" in lines
-    backend_lines = [line for line in lines if line.startswith("KERNEL_OPT_BACKEND_ORDER=")]
-    assert backend_lines == ([] if expected is None else [f"KERNEL_OPT_BACKEND_ORDER={expected}"])
 
 
 def test_baremetal_atom_only_host_writes_framework_atom(tmp_path: Path):

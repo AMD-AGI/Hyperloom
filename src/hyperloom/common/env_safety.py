@@ -118,7 +118,6 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         # The Recipe KB: its service and token, or the root of a local one.
         "KB_STORE_TOKEN",
         "KB_STORE_URL",
-        "KERNEL_OPT_BACKEND_ORDER",
         "KNOWLEDGE_LOCAL_ROOT",
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
@@ -146,7 +145,6 @@ DOTENV_PREFIX_ALLOWLIST: tuple[str, ...] = (
     "HF_",
     "HYPERLOOM_",
     "INFERENCE_OPTIMIZER_",
-    "KERNEL_OPT_",
     "SGLANG_",
     "VLLM_",
 )
@@ -187,7 +185,6 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "INFERENCEX_PATH",
         # KernelForge's writable-state root.
         "KERNELFORGE_PROJECT_ROOT",
-        "KERNEL_OPT_BACKEND_ORDER",
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
         # install.sh never writes the OpenAI side itself, but the URL and key are already accepted from an

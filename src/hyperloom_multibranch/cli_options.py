@@ -51,7 +51,6 @@ from hyperloom_multibranch.scheduling.settings import (
     MAX_BOOT_BUDGET_SEC,
     SHARE_MINUTES,
     InferenceXShape,
-    KernelOptimizer,
     PlaybookMode,
     RunSettings,
     ScriptableShape,
@@ -365,7 +364,7 @@ def _add_workload_shape_options(run: argparse.ArgumentParser) -> None:
 
 
 def _add_workload_options(run: argparse.ArgumentParser) -> None:
-    """The fixed workload, and the kernel optimizer its recipes are scoped to."""
+    """The fixed workload."""
 
     run.add_argument("--model", help="Model path, or an id found under HL_MODEL_BASE or in the Hugging Face cache.")
     _add_workload_shape_options(run)
@@ -381,12 +380,6 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
             " longer than half of the timeout. Not given, a boot may take half of a test's timeout, which is 3600 s"
             " for inferencex and the trace window plus 3600 s for agentx."
         ),
-    )
-    run.add_argument(
-        "--kernel-optimizer",
-        choices=[optimizer.value for optimizer in KernelOptimizer],
-        default=KernelOptimizer.FORGE.value,
-        help="Kernel optimizer the session's recipes are scoped to.",
     )
     run.add_argument(
         "--reference-script",
@@ -964,7 +957,6 @@ def _asked_workload(
         args.conc,
         args.precision,
         args.gpu_type,
-        KernelOptimizer(args.kernel_optimizer),
         _workload_shape(args),
         args.ep,
         args.agentx_duration_sec,

@@ -35,13 +35,11 @@ from hyperloom_multibranch.scheduling import final
 from hyperloom_multibranch.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.roster import RosterCaps
-from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, RunSettings, Workload
+from hyperloom_multibranch.scheduling.settings import InferenceXShape, RunSettings, Workload
 from hyperloom_multibranch.scheduling.stops import SessionStopReason
 from inference_suite.contracts import SourceKind
 
-WORKLOAD = Workload(
-    "/models/Llama-3.1-8B-Instruct", "sglang", 2, 16, "fp8", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 512)
-)
+WORKLOAD = Workload("/models/Llama-3.1-8B-Instruct", "sglang", 2, 16, "fp8", "mi355x", InferenceXShape(1024, 512))
 AGENTX = replace(WORKLOAD, inferencex=None)
 CHOSEN = FinalCandidate("integration", "integration", "c0ffee", 130.0)
 

@@ -3,7 +3,7 @@
 
 """``hyperloom-multibranch``: command-line entry for a multi-branch session.
 
-``run`` takes the fixed workload, the wall-clock budget and the kernel optimizer its recipes are scoped to, and the hard limits the judge works within. Of the workload only ``--model`` is
+``run`` takes the fixed workload, the wall-clock budget and the hard limits the judge works within. Of the workload only ``--model`` is
 required: the other options take the values :mod:`~hyperloom_multibranch.run_defaults` gives, logged with where each
 came from. ``--workload`` names the workload
 kind: ``inferencex`` takes ``--isl`` and ``--osl``, and ``agentx`` refuses them, as the trace it replays fixes its

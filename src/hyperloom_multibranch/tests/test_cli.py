@@ -155,7 +155,6 @@ from hyperloom_multibranch.scheduling.settings import (
     DOSSIER_MINUTES,
     SHARE_MINUTES,
     InferenceXShape,
-    KernelOptimizer,
     OperatorScript,
     PlaybookMode,
     RunSettings,
@@ -261,7 +260,6 @@ def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
             16,
             "fp8",
             "mi300x",
-            KernelOptimizer.FORGE,
             InferenceXShape(1024, 512, max_model_len=1024 + 512 + 4096),
         ),
         max_hours=MB_DEFAULT_MAX_HOURS,
@@ -310,7 +308,7 @@ def test_a_llamacpp_session_runs_on_w7900d() -> None:
 def test_an_agentx_run_has_no_sequence_lengths_and_is_graded_on_p50_interactivity_at_its_conc_alone() -> None:
     workload = _settings(workload=AGENTX_ARGS).workload
 
-    assert workload == Workload("/models/Llama-3-8B", "vllm", 2, 16, "fp8", "mi300x", KernelOptimizer.FORGE, None)
+    assert workload == Workload("/models/Llama-3-8B", "vllm", 2, 16, "fp8", "mi300x", None)
     assert (workload.kind, workload.metric, workload.final_sweep_concs) == (WorkloadKind.AGENTX, GRADED_INTVTY_P50, ())
 
 
@@ -788,10 +786,6 @@ def test_an_agentx_model_directory_is_recorded_by_its_resolved_path(
     assert _settings(workload=inferencex).workload.model == "llama"
 
 
-def test_kernel_optimizer_can_be_geak() -> None:
-    assert _settings("--kernel-optimizer", "geak").workload.kernel_optimizer is KernelOptimizer.GEAK
-
-
 def test_parallel_tests_default_fills_the_machine() -> None:
     settings = cli_options.settings_from(
         cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS[:5], "8", *WORKLOAD_ARGS[6:]])
@@ -826,7 +820,6 @@ def test_parallel_tests_default_fills_the_machine() -> None:
         ["run", *WORKLOAD_ARGS, "--agent-share-minutes", "nan"],
         ["run", *WORKLOAD_ARGS, "--agent-share-minutes", "inf"],
         ["run", *WORKLOAD_ARGS, "--conc", "many"],
-        ["run", *WORKLOAD_ARGS, "--kernel-optimizer", "triton"],
         ["run", *WORKLOAD_ARGS, "--workload", "sharegpt"],
         ["run", *WORKLOAD_ARGS, "--isl", "0"],
         ["run", *AGENTX_ARGS, "--isl", "1024"],

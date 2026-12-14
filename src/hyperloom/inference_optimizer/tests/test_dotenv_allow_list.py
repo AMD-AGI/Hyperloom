@@ -85,7 +85,6 @@ _FETCH_AND_ENDPOINT_VALUES = {
     "KNOWLEDGE_LOCAL_ROOT": "/planted/knowledge",
     "HYPERLOOM_CACHE_DIR": "/planted/deps",
     "HYPERLOOM_DOCKER_TARGET_HOST": "planted-host.invalid",
-    "KERNEL_OPT_BACKEND_ORDER": "geak",
     "HF_HOME": "/planted/hf",
     "USER_DATA_PATH": "/planted/workspace",
     # Written unquoted into the kernel-agent env file this account sources.
@@ -551,7 +550,7 @@ def test_install_baremetal_keeps_a_private_checkouts_credentials_in_dotenv(tmp_p
 
 @pytest.mark.parametrize("how", _HOW)
 def test_install_baremetal_reads_from_a_shared_dotenv_only_what_the_loader_lends(tmp_path, how):
-    """Its own .env reads (the vLLM venv, the workspace, the backend order, the run mode) keep to runtime_env_dotenv_lent:
+    """Its own .env reads (the vLLM venv, the workspace, the run mode) keep to runtime_env_dotenv_lent:
     a listed name with a listed value, nothing else."""
     root = _shared_place(how, tmp_path)
     try:
@@ -559,13 +558,13 @@ def test_install_baremetal_reads_from_a_shared_dotenv_only_what_the_loader_lends
         checkout.mkdir()
         checkout.chmod(0o777)
         (checkout / ".env").write_text(
-            "VLLM_VENV_ROOT=/planted/venv\nUSER_DATA_PATH=/shared/workspace\nKERNEL_OPT_BACKEND_ORDER=geak\n"
+            "VLLM_VENV_ROOT=/planted/venv\nUSER_DATA_PATH=/shared/workspace\n"
             "HYPERLOOM_RUN_MODE=planted\nHYPERLOOM_FRAMEWORK_ENV=isolated\n",
             encoding="utf-8",
         )
         tail = (
             'DOTENV_NOT_PRIVATE="$(runtime_env_dotenv_not_private "$DOTENV")"\n'
-            "for k in VLLM_VENV_ROOT USER_DATA_PATH KERNEL_OPT_BACKEND_ORDER HYPERLOOM_RUN_MODE HYPERLOOM_FRAMEWORK_ENV; do "
+            "for k in VLLM_VENV_ROOT USER_DATA_PATH HYPERLOOM_RUN_MODE HYPERLOOM_FRAMEWORK_ENV; do "
             'printf "%s=%s\\n" "$k" '
             '"$(read_dotenv_var "$k")"; done\n'
         )
@@ -575,7 +574,6 @@ def test_install_baremetal_reads_from_a_shared_dotenv_only_what_the_loader_lends
         assert proc.stdout.splitlines() == [
             "VLLM_VENV_ROOT=",
             "USER_DATA_PATH=",
-            "KERNEL_OPT_BACKEND_ORDER=",
             "HYPERLOOM_RUN_MODE=",
             "HYPERLOOM_FRAMEWORK_ENV=isolated",
         ]

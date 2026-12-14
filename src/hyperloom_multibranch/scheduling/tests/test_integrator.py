@@ -95,7 +95,7 @@ from hyperloom_multibranch.rulegate.power import (
     PowerBudget,
 )
 from hyperloom_multibranch.scheduling.requests import SessionChecks, SessionTests, integration_test_request
-from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
+from hyperloom_multibranch.scheduling.settings import InferenceXShape, Workload
 from hyperloom_multibranch.scheduling.tests.peer_fakes import (
     BASE_IMAGE_DIGEST,
     MAIN_POINT,
@@ -1948,14 +1948,14 @@ async def _merged_into(bench: Bench, commit: str) -> str | None:
 
 
 def test_only_an_agentx_workload_bundles_its_merges() -> None:
-    agentx = Workload("org/model", "sglang", 4, 10, "fp4", "mi355x", KernelOptimizer.FORGE, None)
+    agentx = Workload("org/model", "sglang", 4, 10, "fp4", "mi355x", None)
     inferencex = replace(agentx, inferencex=InferenceXShape(1024, 1024))
 
     assert agentx.bundles_merges and not inferencex.bundles_merges
 
 
 def test_an_inferencex_integration_branch_opens_at_two_tests_at_once_and_an_agentx_one_at_one() -> None:
-    agentx = Workload("org/model", "sglang", 4, 10, "fp4", "mi355x", KernelOptimizer.FORGE, None)
+    agentx = Workload("org/model", "sglang", 4, 10, "fp4", "mi355x", None)
     inferencex = replace(agentx, inferencex=InferenceXShape(1024, 1024))
 
     assert (inferencex.integration_k, agentx.integration_k) == (2, 1)

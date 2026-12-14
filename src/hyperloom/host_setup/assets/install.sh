@@ -1189,19 +1189,13 @@ _ensure_pandas_lt3_for_rocpc() {
 }
 
 ensure_rocprof_compute() {
-  # UNCONDITIONAL, not gated on KERNEL_OPT_BACKEND_ORDER: install.sh runs at
-  # setup time under the default geak backend — a launch sets
-  # KERNEL_OPT_BACKEND_ORDER=forge only later on the optimize command, AFTER
-  # install.sh has finished — so a backend gate here would skip
-  # the install and a later forge session would still profile on the PMC path.
-  # rocprof-compute (~11 MB) + pandas<3 are only useful for forge but harmless
-  # otherwise (pandas<3 is conflict-free), so running always is the safe,
-  # ordering-independent choice. The backend value is logged for context only.
+  # Unconditional: rocprof-compute (~11 MB) + pandas<3 are only useful for
+  # forge but harmless otherwise (pandas<3 is conflict-free).
   #
   # This used to be gated on the presence of a KernelForge checkout. Vendoring
   # forge in removed the checkout, which would have turned the gate into a
   # permanent skip: roofline profiling silently uninstalled on every pod.
-  log "rocprof-compute: ensuring roofline profiling deps (KERNEL_OPT_BACKEND_ORDER='${KERNEL_OPT_BACKEND_ORDER:-}')"
+  log "rocprof-compute: ensuring roofline profiling deps"
 
   local rocm_root libexec rocm_ver
   rocm_root="${ROCM_PATH:-/opt/rocm}"
@@ -1623,8 +1617,6 @@ ensure_bubblewrap
 # step (install_kernel_agent_tools included; nothing below installs packages). This makes
 # the pandas<3 pin the final word (no later `pip install` can re-pull pandas>=3)
 # and its own re-check the truthful end state, not a premature false-positive.
-# Unconditional (not gated on the backend): the default-geak install a later
-# forge session inherits still gets rocprof-compute + pandas<3.
 ensure_rocprof_compute
 
 # Runtime caches a framework checkout writes into itself without ignoring them.

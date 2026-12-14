@@ -164,7 +164,6 @@ from hyperloom_multibranch.scheduling.roster import BranchOrigin, BranchStatus, 
 from hyperloom_multibranch.scheduling.reference import ReferenceSource
 from hyperloom_multibranch.scheduling.settings import (
     InferenceXShape,
-    KernelOptimizer,
     RunSettings,
     Workload,
 )
@@ -239,9 +238,7 @@ START = 1_700_000_000.0
 CONC = 16
 #: An ownership scope of a pod that is gone: another boot, so none of its pids is a process of this environment.
 ANOTHER_POD = "0" * 32 + ":1:1"
-WORKLOAD = Workload(
-    "/models/Llama-3-8B", "sglang", 1, CONC, "bf16", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 1024)
-)
+WORKLOAD = Workload("/models/Llama-3-8B", "sglang", 1, CONC, "bf16", "mi355x", InferenceXShape(1024, 1024))
 #: The same workload as an AgentX trace replay.
 AGENTX = replace(WORKLOAD, inferencex=None)
 #: How the session's peers launch its agents and tests: all unconfined, as no account is configured and no bubblewrap

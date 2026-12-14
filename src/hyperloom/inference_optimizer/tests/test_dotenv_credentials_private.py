@@ -74,7 +74,7 @@ _CREDENTIAL_LINES = (
 _OTHER_LINES = (
     b"# shared checkout settings\n",
     b"HF_HOME=/models/hf\n",
-    b"KERNEL_OPT_BACKEND_ORDER=geak\r\n",
+    b"SGLANG_USE_AITER=1\r\n",
     b"# ANTHROPIC_API_KEY=only-a-comment\n",
     b"OPENAI_BASE_URL=https://gateway.invalid/v1\n",
     b"OPENAI_API_KEY=ak-test-openai-side",
@@ -772,7 +772,7 @@ def test_shell_and_preflight_load_the_same_from_a_private_checkout_reached_throu
     link.symlink_to(checkout)
     kept = {
         "HF_HOME": "/models/hf",
-        "KERNEL_OPT_BACKEND_ORDER": "geak",
+        "SGLANG_USE_AITER": "1",
         "OPENAI_BASE_URL": "https://gateway.invalid/v1",
     }
     names = [*kept, *_CREDENTIAL_KEYS]

@@ -83,7 +83,7 @@ from hyperloom_multibranch.scheduling.roster import (
     RosterCaps,
     StopCause,
 )
-from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
+from hyperloom_multibranch.scheduling.settings import InferenceXShape, Workload
 from hyperloom_multibranch.scheduling.similarity import SimilarBranch
 from hyperloom_multibranch.scheduling.widening import WideningSignals
 from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox, FakeWiring
@@ -133,7 +133,7 @@ WIDENING = WideningSignals(
     running_by_branch={"b01": 1},
     queued_by_branch={"b01": 4},
 )
-AGENTX = Workload("org/model", "sglang", 4, 10, "fp4", "mi355x", KernelOptimizer.FORGE, None)
+AGENTX = Workload("org/model", "sglang", 4, 10, "fp4", "mi355x", None)
 INFERENCEX = replace(AGENTX, inferencex=InferenceXShape(1024, 1024))
 
 
