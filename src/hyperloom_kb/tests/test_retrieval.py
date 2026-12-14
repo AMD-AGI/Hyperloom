@@ -8,11 +8,8 @@ from typing import Any
 
 import pytest
 
-from hyperloom_kb import (
+from hyperloom_kb.schema import (
     METADATA_FIELDS,
-    CandidateHit,
-    CapabilityState,
-    CapabilityUnavailable,
     Experience,
     ExperienceDeclaration,
     ExperienceStatus,
@@ -20,20 +17,27 @@ from hyperloom_kb import (
     FieldKind,
     FieldRole,
     FileRef,
-    InMemoryExperienceStore,
-    InMemoryQueryViewStore,
-    LeaseExpired,
-    LocalRetrievalService,
     ObjectiveDeclaration,
     Provenance,
+)
+from hyperloom_kb.query_view import (
+    CapabilityState,
+    InMemoryQueryViewStore,
     QueryView,
     QueryViewBuilder,
-    ReadLeaseManager,
     RetrievalCapability,
-    RetrievalResult,
-    derive_experience_id,
 )
-from hyperloom_kb.retrieval import render_complete_experience
+from hyperloom_kb.storage import InMemoryExperienceStore
+from hyperloom_kb.identity import derive_experience_id
+from hyperloom_kb.retrieval import (
+    CandidateHit,
+    CapabilityUnavailable,
+    LeaseExpired,
+    LocalRetrievalService,
+    ReadLeaseManager,
+    RetrievalResult,
+    render_complete_experience,
+)
 from hyperloom_kb.tests.logs import LOG
 from hyperloom_kb.tests.view_fixtures import publish_view, submit_complete
 

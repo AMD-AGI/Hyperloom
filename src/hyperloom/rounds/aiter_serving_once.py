@@ -1,30 +1,27 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The launch preflight of aiter's serving modules under this host's lock, and the build once of what a caller whose
-servers never build into the image moves aside.
+"""The build once of the serving modules aiter's preflight moves aside, for a caller whose servers never build into the
+image.
 
 :func:`~.aiter_jit.prepare_serving_so_for_csvs` moves a serving module aside when the tables a boot loads name kernels
-the module lacks for this card, so that the next server builds it. :func:`prepare_serving_so_once` runs it under a lock
-in this host's ``/tmp``, never on a shared mount, so a second session's preflight, or the GEMM tuning lane
-(:func:`under_host_lock`), waits for it with no bound (and says for whom). Every account on the host shares ``/tmp``: the
-lock is taken only in a directory of this account's that only it can write, and neither the lock nor the record of
-attempts beside it is opened through a link; when that directory cannot be used, or another account made it or can
-write it, the preflight runs unlocked and says so. The launch of a boot builds nothing here: its servers build what was
-moved aside, as before.
+the module lacks for this card, so that the next server builds it. A caller whose servers each build into a directory
+of their own (the measure runner gives each test one, with links to the image's modules) would have every test build a
+moved-aside module again, as no server's build reaches the image. It calls :func:`build_image_own_once`, which checks
+the image's own tables for this card -- what a server loads and builds for when nothing sets an ``AITER_CONFIG_*``,
+``GPU_ARCHS`` or ``CU_NUM`` -- and never a test's: no server would put back a module moved aside for a test's own tables
+or target, and such a test is not given a module they make stale anyway. When the card's target is unknown it checks
+nothing: every row would count, and a module moved aside for another GPU's rows would be built by no one.
 
-A caller whose servers each build into a directory of their own (the measure runner gives each test one, with links to
-the image's modules) would have every test build a moved-aside module again, as no server's build reaches the image.
-It calls :func:`build_image_own_once`, which checks the image's own tables for this card -- what a server loads and
-builds for when nothing sets an ``AITER_CONFIG_*``, ``GPU_ARCHS`` or ``CU_NUM`` -- and never a test's: no server would
-put back a module moved aside for a test's own tables or target, and such a test is not given a module they make stale
-anyway. It builds what it moved aside once, under the same lock: ``build`` builds them on CPU from the image's tree and
+It runs under a lock in this host's ``/tmp``, never on a shared mount, so a second session's prewarm waits for it with
+no bound (and says for whom). Every account on the host shares ``/tmp``: the lock is taken only in a directory of this
+account's that only it can write, and neither the lock nor the record of attempts beside it is opened through a link;
+when that directory cannot be used, or another account made it or can write it, the preflight runs unlocked and says
+so, and nothing is built. It builds what it moved aside once: ``build`` builds them on CPU from the image's tree and
 tables for this card's gfx and CU count as ``rocminfo`` reports them, checks them with the preflight's coverage test and
 installs them into the image's ``aiter/jit`` with the prewarm manifest. A later test links them unless its own tables,
-build variables or patch touch them, and a later preflight keeps them. When the card's target is unknown it checks
-nothing: every row would count, and a module moved aside for another GPU's rows would be built by no one. A record in
-the lock's directory of each attempt keeps a build that failed from being tried again on this container: its servers
-then build the modules themselves.
+build variables or patch touch them, and a later preflight keeps them. A record in the lock's directory of each attempt
+keeps a build that failed from being tried again on this container: its servers then build the modules themselves.
 """
 
 from __future__ import annotations
@@ -39,7 +36,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from hyperloom_common.fs_utils import is_private_dir, read_text_nofollow, write_text_nofollow
 
@@ -52,8 +49,6 @@ __all__ = [
     "Rebuild",
     "ServingPreflight",
     "build_image_own_once",
-    "prepare_serving_so_once",
-    "under_host_lock",
 ]
 
 log = logging.getLogger(__name__)
@@ -64,7 +59,6 @@ _LOCK, _ATTEMPTS = "preflight.lock", "attempts.json"
 _LOCK_FLAGS = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
 _HOLDER_BYTES = 4096
 _UTF8 = "utf-8"
-_T = TypeVar("_T")
 
 #: ``build(package, variables, gfx, cu_num) -> report``: builds into the aiter at ``package`` the modules of the tables
 #: of the ``AITER_CONFIG_*`` ``variables`` for ``gfx`` and ``cu_num``, installs them with the prewarm manifest and
@@ -124,20 +118,6 @@ class ServingPreflight:
         return line
 
 
-def prepare_serving_so_once(envs: dict[str, str], environ: Mapping[str, str]) -> ServingPreflight:
-    """Run the preflight for a boot whose ``AITER_CONFIG_*`` are ``envs`` and whose servers run in ``environ``, leaving
-    what it moves aside to the boot's servers. Blocks while another preflight on this host holds the lock.
-
-    Raises:
-        OSError: The jit directory cannot be used.
-    """
-    with _host_lock("the launch preflight of a boot"):
-        outcome = prepare_serving_so_for_csvs(envs, environ=environ)
-    if outcome.get("action") != "invalidate":
-        return ServingPreflight(outcome)
-    return ServingPreflight(outcome, Rebuild(left=_moved(outcome), why="the launch leaves them to its servers"))
-
-
 def build_image_own_once(build: ModuleBuild) -> ServingPreflight:
     """Run the preflight on the image's own tables for this card, and build what it moves aside once for this container
     with ``build`` (see the module); nothing is checked when the card's target is unknown. Blocks while another
@@ -160,13 +140,6 @@ def build_image_own_once(build: ModuleBuild) -> ServingPreflight:
 
 def _moved(outcome: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(Path(path).stem for path in outcome.get("removed") or ())
-
-
-def under_host_lock(doing: str, call: Callable[..., _T], *args: Any, **kwargs: Any) -> _T:
-    """``call(*args, **kwargs)`` under this host's preflight lock, saying it is ``doing`` to a preflight that waits; unlocked
-    (with a warning) when the lock cannot be used. For a caller that moves serving modules aside outside the launch."""
-    with _host_lock(doing):
-        return call(*args, **kwargs)
 
 
 class _HostLock:

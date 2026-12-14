@@ -99,9 +99,9 @@ def test_a_round_that_applies_golden_says_so(staged, tmp_path):
 
 
 def test_the_last_context_flag_of_the_final_argv_is_the_served_context(staged, tmp_path):
-    candidate = LaunchDelta(args_add=("--context-length", "16384"))
+    user = LaunchDelta(args_add=("--context-length", "16384"))
 
-    assert _accepted(_accuracy_round(), staged, tmp_path, candidate=candidate).definition.max_length == 16384
+    assert _accepted(_accuracy_round(), staged, tmp_path, user=user).definition.max_length == 16384
 
 
 @pytest.mark.parametrize(
@@ -111,18 +111,18 @@ def test_the_last_context_flag_of_the_final_argv_is_the_served_context(staged, t
 def test_the_completion_budget_is_what_the_served_context_leaves_after_the_prompt_room(
     staged, tmp_path, served, max_tokens
 ):
-    candidate = LaunchDelta(args_add=("--context-length", str(served)))
+    user = LaunchDelta(args_add=("--context-length", str(served)))
 
-    plan = _accepted(_accuracy_round(), staged, tmp_path, candidate=candidate)
+    plan = _accepted(_accuracy_round(), staged, tmp_path, user=user)
 
     assert (plan.definition.max_length, plan.request.max_tokens) == (served, max_tokens)
     assert plan.definition.max_tokens_cap == max_tokens
 
 
 def test_a_smaller_completion_cap_fits_a_smaller_context(staged, tmp_path):
-    candidate = LaunchDelta(args_add=("--context-length", "16384"))
+    user = LaunchDelta(args_add=("--context-length", "16384"))
 
-    plan = _accepted(replace(_accuracy_round(), eval=_eval(max_tokens_cap=2048)), staged, tmp_path, candidate=candidate)
+    plan = _accepted(replace(_accuracy_round(), eval=_eval(max_tokens_cap=2048)), staged, tmp_path, user=user)
 
     assert (plan.definition.max_length, plan.request.max_tokens) == (16384, 2048)
 
@@ -205,7 +205,7 @@ def test_the_last_request_slots_flag_wins_for_per_slot_context(tmp_path):
         tmp_path,
         LaunchArg("-c", ("65536",), LayerSource.BASE),
         LaunchArg("-np", ("16",), LayerSource.BASE),
-        LaunchArg("--parallel", ("8",), LayerSource.CANDIDATE),
+        LaunchArg("--parallel", ("8",), LayerSource.USER),
     )
 
     assert served_context(launch, tmp_path / "gguf") == 8192
@@ -227,7 +227,7 @@ def test_different_llamacpp_slot_counts_produce_distinct_eval_definitions_and_bu
         launch = _llamacpp_launch(
             tmp_path,
             LaunchArg("-c", (ctx,), LayerSource.BASE),
-            LaunchArg("-np", (slots,), LayerSource.CANDIDATE),
+            LaunchArg("-np", (slots,), LayerSource.USER),
         )
         config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
         plan = plan_eval(config, launch, staged, RunLayout(tmp_path / name))
@@ -268,7 +268,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
     launch = _llamacpp_launch(
         tmp_path,
         LaunchArg("-c", (ctx,), LayerSource.BASE),
-        LaunchArg("-np", (slots,), LayerSource.CANDIDATE),
+        LaunchArg("-np", (slots,), LayerSource.USER),
     )
     config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
 
@@ -303,7 +303,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
                 LaunchArg("-c", ("32768",), LayerSource.BASE),
                 LaunchArg("-np", ("8",), LayerSource.BASE),
                 LaunchArg("-kvu", (), LayerSource.BASE),
-                LaunchArg("-no-kvu", (), LayerSource.CANDIDATE),
+                LaunchArg("-no-kvu", (), LayerSource.USER),
             ),
             4096,
         ),
@@ -312,7 +312,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
                 LaunchArg("-c", ("32768",), LayerSource.BASE),
                 LaunchArg("-np", ("8",), LayerSource.BASE),
                 LaunchArg("--no-kv-unified", (), LayerSource.BASE),
-                LaunchArg("--kv-unified", (), LayerSource.CANDIDATE),
+                LaunchArg("--kv-unified", (), LayerSource.USER),
             ),
             32768,
         ),
@@ -328,7 +328,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
                 LaunchArg("-c", ("32768",), LayerSource.BASE),
                 LaunchArg("-np", ("8",), LayerSource.BASE),
                 LaunchArg("-kvu", (), LayerSource.BASE),
-                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.CANDIDATE),
+                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.USER),
             ),
             8192,
         ),
@@ -336,7 +336,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
             (
                 LaunchArg("-c", ("32768",), LayerSource.BASE),
                 LaunchArg("-np", ("16",), LayerSource.BASE),
-                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.CANDIDATE),
+                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.USER),
             ),
             2048,
         ),

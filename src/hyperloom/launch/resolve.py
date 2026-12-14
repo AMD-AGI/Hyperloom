@@ -7,7 +7,7 @@ The base comes from the operator's launch file when one is given, otherwise from
 the session, otherwise, for a fixed workload only, from the default table, which also runs a fixed session when a
 recipe source cannot be read. An AgentX session no recipe serves is refused, and so is a fixed one under a pinned
 InferenceX commit, which never takes the default table. Resolving reads every source once; the session then freezes
-what it resolved (:mod:`hyperloom.launch.session_base`) and never resolves again.
+what it resolved (:mod:`hyperloom.launch.frozen_base`) and never resolves again.
 """
 
 from __future__ import annotations

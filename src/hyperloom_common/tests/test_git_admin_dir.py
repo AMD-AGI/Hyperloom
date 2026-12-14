@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_common.git_safety import app_git, app_git_diff, recorded_admin_dir, trusted_admin_dir, worktree_head
+from hyperloom_common.git_safety import app_git, recorded_admin_dir, trusted_admin_dir
 
 _IDENTITY = ("-c", "user.email=t@t", "-c", "user.name=t")
 
@@ -69,7 +69,7 @@ def test_an_agent_of_the_apps_uid_passes_every_ownership_check_and_still_never_p
     repo = _repo(tmp_path / "repo")
     worktree = _worktree(repo, tmp_path / "ws" / "worktree")
     admin = recorded_admin_dir(repo, worktree)
-    head = worktree_head(worktree, admin=admin)
+    head = app_git(worktree, "rev-parse", "HEAD", admin=admin).stdout.strip()
     (worktree / "mod.py").write_text("new = 2\n", encoding="utf-8")
 
     forged = _forge(worktree, tmp_path / "ws", repo / ".git" / "objects", head)
@@ -80,8 +80,8 @@ def test_an_agent_of_the_apps_uid_passes_every_ownership_check_and_still_never_p
     # Pinned, the worktree's .git is not read at all.
     assert recorded_admin_dir(repo, worktree) == admin
     assert app_git(worktree, "rev-parse", "--absolute-git-dir", admin=admin).stdout.strip() == str(admin)
-    assert worktree_head(worktree, admin=admin) == head
-    diff = app_git_diff(worktree, head, ["."], admin=admin).stdout
+    assert app_git(worktree, "rev-parse", "HEAD", admin=admin).stdout.strip() == head
+    diff = app_git(worktree, "diff", "--no-ext-diff", head, admin=admin).stdout
     assert "--- a/mod.py\n+++ b/mod.py\n" in diff and "+new = 2" in diff
 
 

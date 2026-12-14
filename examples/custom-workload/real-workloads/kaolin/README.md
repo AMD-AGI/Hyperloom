@@ -1,7 +1,7 @@
 # kaolin — a kernel-optimization adapter
 
 The minimap2 adapter sweeps *configuration*. This one exposes a **kernel** to the loop: kaolin's
-spherical-gaussian inner product, JIT-built from source so the KERNEL phase can edit the `.cu` and
+spherical-gaussian inner product, JIT-built from source so a specialist can edit the `.cu` and
 this adapter re-benchmarks the result. The whole measure → optimize → validate cycle closes through
 one script.
 
@@ -52,7 +52,7 @@ loop has to prove is that the *rewritten* kernel still agrees with the *pre-rewr
 inputs — an independent reimplementation would only test whether the reimplementation is right.
 Delete `$KAOLIN_REF_STORE` to re-baseline after an intentional change.
 
-## What the levers do here — honestly, very little
+## What configuration does here — honestly, very little
 
 Measured on one MI350X (gfx950), ROCm 10, torch 2.13:
 
@@ -63,9 +63,9 @@ Measured on one MI350X (gfx950), ROCm 10, torch 2.13:
 | `kernarg_plus_queues` | 15,177.50 | 0.99x |
 
 All within ~1%, which is measurement noise. **That is the useful finding**: this kernel is not
-configuration-tunable, and `levers.json` is shipped mainly to show the shape of a declaration. The
-gain on this workload comes from the KERNEL phase rewriting the `.cu` — a different mechanism from
-minimap2's configuration sweep, and the reason both adapters are worth reading side by side.
+configuration-tunable. The gain on this workload comes from a specialist rewriting the `.cu` — a
+different mechanism from minimap2's configuration sweep, and the reason both adapters are worth
+reading side by side.
 
 If your workload behaves like this, a near-flat sweep is a signal to let the kernel path do the
 work rather than evidence that the loop failed.
@@ -77,8 +77,3 @@ work rather than evidence that the loop failed.
 | `custom_mi355x.sh` | Hyperloom entrypoint |
 | `_kaolin_bench.sh` | Build-env fixes, runs the benchmark, writes `inferencex_result.json` |
 | `benchmark.py` | JIT-builds the kernel, times fwd+bwd, applies the gate |
-| `levers.json` | Six HIP runtime variants (near-no-ops here, by measurement) |
-
-`levers.json` is read by the declared-lever grid in
-[#1546](https://github.com/AMD-AGI/Hyperloom/pull/1546); until that lands the adapter still runs and
-still reports through the contract, but the declared variants are not seeded.

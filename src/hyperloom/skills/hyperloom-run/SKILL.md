@@ -11,9 +11,8 @@ best commit (FINAL), and writes its report (CLOSE). Do not tune anything by hand
 chat. Launch the command, check on it when you are invoked, and report what its files
 say.
 
-`hyperloom run` opens one branch unless `--max-branches` says otherwise. Its process
-replaces itself with the multi-branch command (`python -m hyperloom_multibranch`), so
-the pid it reports is the session's.
+`hyperloom run` opens one branch unless `--max-branches` says otherwise. It runs the
+session in its own process, so the pid it reports is the session's.
 
 ## Session layout
 
@@ -153,7 +152,7 @@ fi
 # Live = that pid still runs a session (`python -m hyperloom ...`): a pid file can
 # outlive its process, and the pid be reused. In docker mode the session ran in the
 # container, so the pid is one of the container's.
-IS_SESSION='import sys; a = open(f"/proc/{sys.argv[1]}/cmdline", "rb").read().split(b"\0"); sys.exit(a[1] != b"-m" or a[2].removesuffix(b"_multibranch") != b"hyperloom")'
+IS_SESSION='import sys; a = open(f"/proc/{sys.argv[1]}/cmdline", "rb").read().split(b"\0"); sys.exit(a[1:3] != [b"-m", b"hyperloom"])'
 if [ -n "$PRIOR_PID" ] && [ "${HYPERLOOM_RUN_MODE:-}" = docker ]; then
   if docker exec "$CURRENT_CONTAINER" python3 -c "$IS_SESSION" "$PRIOR_PID" 2>/dev/null; then PRIOR_PID_LIVE=true; fi
 elif [ -n "$PRIOR_PID" ]; then
@@ -168,9 +167,12 @@ echo "prior_session=${PRIOR_SESSION:-none}"
 # Sessions and servers. Both spellings of vLLM are needed: a test starts its server
 # through the vLLM CLI, which then renames its processes (APIServer, EngineCore,
 # Worker_TP<n>) so that no entrypoint scan sees them. A server still loading weights
-# holds no VRAM yet, so the host check's GPU lines do not cover for a missed match. Each
-# pattern brackets a letter so that it does not match this shell's own command line.
-pgrep -af '[h]yperloom[-_]multibranch' || true
+# holds no VRAM yet, so the host check's GPU lines do not cover for a missed match. The
+# patterns are the host check's STALE_PROCESS_PATTERNS (host_setup/check.py), whose
+# session lines also find a session started through the console script, the hosted
+# session and the specialists. Each pattern brackets a letter so that it does not match
+# this shell's own command line.
+pgrep -af '[h]yperloom-multibranch|[h]yperloom (run|final-only|review|enablement|conc-sweep)|[h]yperloom\.cli\.session|[h]yperloom\.specialist\.' || true
 pgrep -af '[a]tom\.entrypoints|[s]glang\.launch_server|[s]glang::|[v]llm\.entrypoints|[v]llm serve|[V]LLM::' || true
 
 # Other hyperloom-named containers -- exclude the one we will reuse
@@ -359,7 +361,7 @@ if [ -z "$pid" ]; then
 import os, sys
 
 def launched(args):
-    if args[1:3] not in (["-m", "hyperloom"], ["-m", "hyperloom_multibranch"]):
+    if args[1:3] != ["-m", "hyperloom"]:
         return False
     tail = args[args.index("--launch-info-file") + 1 :] if "--launch-info-file" in args else []
     return tail[:1] == [sys.argv[1]]
@@ -564,7 +566,7 @@ RUN_TAG="conc-sweep-$(date +%Y%m%d_%H%M%S)"
 RUN_LOG="$RUN_DIR/run_${RUN_TAG}.log" PID_FILE="$RUN_DIR/run_${RUN_TAG}.pid" LAUNCH_INFO_FILE="$RUN_DIR/launch_${RUN_TAG}.json"
 printf 'export RUN_TAG=%q RUN_LOG=%q PID_FILE=%q LAUNCH_INFO_FILE=%q\n' \
   "$RUN_TAG" "$RUN_LOG" "$PID_FILE" "$LAUNCH_INFO_FILE" >> "$RUN_ENV"
-"${PYTHON:-python3}" -m hyperloom_multibranch conc-sweep "${SESSION_DIR:?SESSION_DIR missing}" \
+"${PYTHON:-python3}" -m hyperloom conc-sweep "${SESSION_DIR:?SESSION_DIR missing}" \
   --launch-info-file "$LAUNCH_INFO_FILE" > "$RUN_LOG" 2>&1 < /dev/null
 ```
 

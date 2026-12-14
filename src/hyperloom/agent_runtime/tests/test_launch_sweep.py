@@ -1,25 +1,21 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The sweep after a launch ends: what carries the launch's reap mark is ended, another run's is not, and a sweep that
-never returns is given up on."""
+"""The sweep after a launch ends: what carries the launch's reap mark is ended, another run's is not."""
 
 from __future__ import annotations
 
-import asyncio
 import os
 import signal
 import subprocess
 import sys
-import threading
-import time
 
 import pytest
 
 from hyperloom_common.proctree import REAP_MARK_ENV, running
-from hyperloom.common.agent_isolation import AccountIsolation, NoIsolation
+from hyperloom.common.isolation.agent_isolation import AccountIsolation
 from hyperloom.agent_runtime import launch_env
-from hyperloom.agent_runtime.launch_env import LaunchPlace, PreparedLaunch, compose_launch_env, prepare_launch
+from hyperloom.agent_runtime.launch_env import LaunchPlace, PreparedLaunch, prepare_launch, stamp_reap_mark
 
 
 class _SameUidRunAs:
@@ -56,7 +52,7 @@ def test_demoted_reap_signals_only_pids_the_specialist_account_owns(monkeypatch)
 
 @pytest.mark.skipif(sys.platform == "win32", reason="procfs is Linux-only")
 @pytest.mark.parametrize("demoted", [False, True], ids=["app_user", "demoted"])
-async def test_the_sweep_after_a_natural_exit_ends_what_the_cli_detached_and_spares_another_runs(
+def test_the_sweep_after_a_natural_exit_ends_what_the_cli_detached_and_spares_another_runs(
     monkeypatch, tmp_path, demoted
 ):
     """A heartbeat loop detached before the CLI exits does not outlive the launch's sweep; another run's loop does."""
@@ -75,7 +71,8 @@ async def test_the_sweep_after_a_natural_exit_ends_what_the_cli_detached_and_spa
         monkeypatch.setattr(launch_env, "marked_pids", lambda key, value: [])
     else:
         isolation = launch_env.resolve_launch_isolation()
-    env, mark = compose_launch_env("detached-heartbeat")
+    env = dict(os.environ)
+    mark = stamp_reap_mark(env)
     cmd = [sys.executable, "-c", child_code]
     prepared = prepare_launch(isolation, LaunchPlace(tmp_path), cmd, env)
     spawn = prepared.local(cmd, env)
@@ -98,7 +95,7 @@ async def test_the_sweep_after_a_natural_exit_ends_what_the_cli_detached_and_spa
         assert cli.wait(timeout=5) == 0
         heartbeat_pid = int(pid_path.read_text())
         assert running(heartbeat_pid) is True
-        await prepared.sweep_marked(mark, task_id="detached-heartbeat")
+        prepared.reap_marked(mark)
         assert running(heartbeat_pid) is False
         assert running(bystander.pid) is True
     finally:
@@ -107,20 +104,3 @@ async def test_the_sweep_after_a_natural_exit_ends_what_the_cli_detached_and_spa
             os.kill(heartbeat_pid, signal.SIGKILL)
         bystander.kill()
         bystander.wait(timeout=5)
-
-
-async def test_a_sweep_that_never_returns_is_given_up_on_within_its_bound(monkeypatch, caplog):
-    """A straggler sweep stuck in the kernel is left behind after its bound, so whoever awaits it goes on."""
-    stuck = threading.Event()
-    monkeypatch.setattr(PreparedLaunch, "reap_marked", lambda self, mark: stuck.wait(30))
-    monkeypatch.setattr(launch_env, "STRAGGLER_SWEEP_BOUND_SEC", 0.2)
-    started = time.monotonic()
-    try:
-        with caplog.at_level("WARNING", logger=launch_env.log.name):
-            await asyncio.wait_for(
-                PreparedLaunch(NoIsolation(("why",))).sweep_marked("mark", task_id="stuck-sweep"), 10
-            )
-    finally:
-        stuck.set()
-    assert time.monotonic() - started < 5
-    assert "stuck-sweep: the sweep for processes its launch left behind outlasted" in caplog.text

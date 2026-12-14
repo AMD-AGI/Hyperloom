@@ -109,8 +109,6 @@ subtrees:
         title: Compute partitioning
       - file: reference/environment-variables/env-vars-quantization.md
         title: Quantization
-      - file: reference/environment-variables/env-vars-enablement.md
-        title: Enablement admission
       - file: reference/environment-variables/env-vars-benchmark-deadlines.md
         title: Benchmark deadlines
       - file: reference/environment-variables/env-vars-gpu-card.md
@@ -119,8 +117,6 @@ subtrees:
         title: CPU placement on a shared host
       - file: reference/environment-variables/env-vars-checkpoint-prefetch.md
         title: Checkpoint prefetch
-      - file: reference/environment-variables/env-vars-reactor-budgets.md
-        title: Reactor budgets
       - file: reference/environment-variables/env-vars-framework-discovery.md
         title: Framework / source-tree discovery
       - file: reference/environment-variables/env-vars-targeted-builds.md
@@ -133,8 +129,6 @@ subtrees:
         title: Session / observability hand-off
       - file: reference/environment-variables/env-vars-agentx-performance.md
         title: AgentX performance metric
-      - file: reference/environment-variables/env-vars-phase-tuning.md
-        title: Phase tuning
       - file: reference/environment-variables/env-vars-hosted-inputs.md
         title: Hosted run inputs
       - file: reference/environment-variables/env-vars-measurement-guard.md

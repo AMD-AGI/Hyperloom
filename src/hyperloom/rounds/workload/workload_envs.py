@@ -28,7 +28,7 @@ from typing import Any, ClassVar, Mapping, NamedTuple
 
 import yaml
 
-from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
+from hyperloom.common.benchmark_config import DATASET_PATH_ENV, BenchmarkPoint, is_agentx_mode
 from hyperloom.common.outside_facts import (
     ENV_CONC,
     ENV_EP,
@@ -47,7 +47,6 @@ from hyperloom_common.coerce import to_str_list
 from hyperloom_common.io import atomic_write_text
 from inference_suite.argv import sglang_graph_disabled
 from hyperloom_common import gpu_card
-from hyperloom.common.perf_metric import DATASET_PATH_ENV, is_agentx_mode
 from hyperloom.common.env_safety import (
     BLOCKED_EXTERNAL_ENV_NAMES,
     filter_untrusted_env_mapping,
@@ -76,7 +75,7 @@ from inference_suite.argv import compact_json_server_args, remove_server_args
 from inference_suite import read_prompts
 from hyperloom.frameworks import framework_registry
 from hyperloom.frameworks.framework_registry import server_args_env_name
-from hyperloom.launch.session_base import ServerBase, session_cards, session_server_base
+from hyperloom.launch.frozen_base import ServerBase, session_cards, session_server_base
 from hyperloom.rounds.failure_evidence import YAML_BUILD_ERROR
 from ..gpu.gpu_pin import pin_rocr_visible_devices
 from ..serving.server_argv import (
@@ -861,29 +860,6 @@ class MaterializeOptions:
     server_base: ServerBase | None = None
 
 
-def prepare_grid_benchmark_config(
-    config_path: Path,
-    output_dir: Path,
-    *,
-    launch: LaunchLayer = LaunchLayer(),
-    target: BenchmarkTarget = BenchmarkTarget(),
-    options: MaterializeOptions,
-) -> Path:
-    """Keep the verified native baseline intact until the grid composes its candidate.
-
-    A native workload YAML that was never materialized (the pre-baseline fallback) is
-    materialized first, so the operator ``--server-args`` reach every candidate.
-    """
-    point = read_benchmark_point(config_path)
-    if point.agentx:
-        if point.agentx_launch.composed:
-            return config_path
-        return materialize_benchmark_config(
-            config_path, output_dir, launch=LaunchLayer(args_mode=launch.args_mode), target=target, options=options
-        )
-    return materialize_config_with_envs(config_path, output_dir, launch=launch, target=target, options=options)
-
-
 def materialize_benchmark_config(
     config_path: Path,
     output_dir: Path,
@@ -907,11 +883,10 @@ def materialize_benchmark_config(
     if not BenchmarkPoint.from_document(config, source=str(config_path)).agentx:
         return materialize_config_with_envs(config_path, output_dir, launch=launch, target=target, options=options)
     replacing = launch.args_mode == "replace"
-    inherited = "" if replacing else os.environ.get("INFERENCE_OPTIMIZER_SERVER_ARGS", "")
     seed_session_base(
         config["benchmark"], session_server_base() if options.server_base is None else options.server_base
     )
-    apply_launch_changes(config["benchmark"], LaunchChanges(args=inherited), accepted=True)
+    apply_launch_changes(config["benchmark"], LaunchChanges(), accepted=True)
     from hyperloom_common.env import is_truthy
 
     unset_envs = to_str_list(launch.unset_envs)
@@ -967,10 +942,7 @@ def materialize_config_with_envs(
         ValueError: If the point's ROCR mask names a card outside the process's.
     """
     server_args = (launch.extra_server_args or "").strip()
-    operator_server_args = os.environ.get("INFERENCE_OPTIMIZER_SERVER_ARGS", "").strip()
     replace_args = str(launch.args_mode or "append").strip().lower() == "replace"
-    if operator_server_args and not replace_args:
-        server_args = merge_server_args(operator_server_args, server_args)
     with config_path.open(encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     bench = cfg.setdefault("benchmark", {})

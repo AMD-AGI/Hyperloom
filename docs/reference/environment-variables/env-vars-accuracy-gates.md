@@ -1,37 +1,38 @@
 ---
 myst:
     html_meta:
-        "description": "Accuracy gate variables for Hyperloom: eval generation bounds, per-generation token ceiling, truncation probe settings, and the fixed 5-point tolerance for candidate KEEP decisions."
+        "description": "Accuracy gate variables for Hyperloom: eval generation bounds, per-generation token ceiling, truncation probe settings, and the fixed 5-point tolerance the rule gate holds an InferenceX candidate to."
         "keywords": "Hyperloom, environment variables, accuracy gates, eval, HYPERLOOM_EVAL_LIMIT, HYPERLOOM_EVAL_MAX_TOKENS, HYPERLOOM_EVAL_PROBE, lm-eval"
 ---
 # Hyperloom Accuracy gates
 
-A candidate that clears the throughput bar must also hold accuracy before it is
-kept. Grading runs only *after* the throughput bar is cleared, and reads the
-score back from the run's own eval output, so a gate never costs an extra eval
-and a regressing candidate never spends a verdict on itself.
-
-In every lane a measured drop beyond the tolerance is a `REVERT`. A missing
-verdict while a positive baseline accuracy is on record drops to
-`NEEDS_REVIEW` — eval should have worked and didn't. No baseline accuracy at
-all degrades to a throughput-only `KEEP` rather than blocking every candidate,
-so eval-less environments still make progress. The accuracy eval always runs:
-a baseline whose eval fails stops the run instead of falling back to a
-throughput-only measurement.
+The rule gate holds every InferenceX measurement's eval score, read back from
+the round's own eval output, to the baseline accuracy: the score must reach the
+floor `DEFAULT_ENABLEMENT_ACCURACY_FLOOR` (`0.5`) and stay within the tolerance
+below the mean of PRELUDE's baseline scores (`hyperloom.rulegate.accuracy`). A
+gain is settled by a retest on another sandbox, and both measurements are held to
+the gate: a gain both failed it on is `blocked` and handed to its specialist to
+diagnose, one only one of them failed is `inconclusive` and only recorded, and
+only a gain that passed on both is `improved` and committed. A first measurement
+that skipped its eval is judged on throughput alone (`not_measured`), so the
+retest's eval decides. PRELUDE fails the session when one of its baselines
+reports no score, or when the mean of their scores is below the floor
+(`baseline_accuracy`): one baseline below the floor does not, if the mean
+reaches it. An AgentX workload is held to its request error rate instead (at
+most 10%).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HYPERLOOM_QUALITY_REF`<br>`HYPERLOOM_QUALITY_REF_WRITE` | Derived under the session dir | The scriptable quality gate's reference artifact: `_WRITE` establishes it on the baseline, the other compares against it on every later candidate. What the artifact holds is the workload's own business — xDiT stores an image, an operator-supplied `custom` workload stores whatever its script compares. |
-| `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY` | On | Gates the `KEEP` for a kernel patch integrated by the kernel lane. Set to `0` / `false` / `no` / `off`, or to an empty value, to fall back to a throughput-only `KEEP`; `1` / `true` / `yes` / `on` leaves it on, and any other value stops the run with an `EnvValueError`. Disable only when the eval lane is known-broken: this gate is what stops a faster-but-wrong kernel from being kept. |
-| `HYPERLOOM_EVAL_LIMIT` | Unset (full task set) | Caps the number of eval problems (`lm_eval --limit`). Useful for smoke runs; see the noise caveat below before using it on a run whose `KEEP` decisions matter. |
+| `HYPERLOOM_EVAL_LIMIT` | Unset (full task set) | Caps the number of eval problems (`lm_eval --limit`). Useful for smoke runs; see the noise caveat below before using it on a run whose rule-gate decisions matter. |
 
 The tolerance is deliberately not an env knob: `ACCURACY_THRESHOLD` in
 `src/hyperloom/common/gain_math.py` is a fixed
 `0.05`, that is, a candidate must stay within 5 percentage points of the recorded
 baseline accuracy.
 
-Note that the score is measured once per candidate, not averaged over repeats.
-On a full GSM8K run (1319 problems) the 5-point tolerance sits several standard
+Note that each measurement's score is held to the tolerance on its own; the
+record keeps the mean of the two. On a full GSM8K run (1319 problems) the 5-point tolerance sits several standard
 errors away from the baseline, so single-run noise does not trip it. Capping the
 eval with a small `HYPERLOOM_EVAL_LIMIT` shrinks that margin sharply and can make
 the gate noise-sensitive — prefer the full task set whenever a gate decision

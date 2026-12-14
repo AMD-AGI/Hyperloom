@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The native recipes: sgl-kernel and vLLM placed by the rule pack, budgeted and preflighted by the single-lineage
-runner's recipes; llama.cpp built from its pinned checkout with a torch-free preflight."""
+"""The native recipes: sgl-kernel and vLLM placed by the rule pack, budgeted and preflighted by ``targeted_build``'s
+recipes; llama.cpp built from its pinned checkout with a torch-free preflight."""
 
 from __future__ import annotations
 

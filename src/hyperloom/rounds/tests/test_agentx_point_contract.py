@@ -16,12 +16,11 @@ from hyperloom.rounds.workload.workload_envs import (
     LaunchLayer,
     materialize_benchmark_config,
     MaterializeOptions,
-    prepare_grid_benchmark_config,
     WorkloadShape,
 )
 from hyperloom.rounds.agentx_point import bind_source_evidence, enable_profile
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
-from hyperloom.launch.tests._session_base import freeze_session_base
+from hyperloom.launch.tests._frozen_base import freeze_session_base
 
 
 def load_benchmark(path: Path) -> dict:
@@ -97,30 +96,6 @@ def test_a_candidate_that_unsets_hit_logging_runs_without_it(source, tmp_path):
     candidate = build_variant_yaml(GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "candidate")
     launch = load_benchmark(candidate)["agentx"]["launch_overrides"]
     assert (launch["env"], launch["unset_env"]) == ({}, ["AITER_LOG_TUNED_CONFIG"])
-
-
-@pytest.mark.parametrize("seeded", [False, True], ids=["no-overrides", "cli-generated"])
-def test_pre_baseline_candidate_carries_operator_server_args(source, tmp_path, monkeypatch, seeded):
-    if seeded:
-        config = yaml.safe_load(source.read_text())
-        # The shape write_agentx_benchmark writes for a session driven by workload flags.
-        config["benchmark"]["agentx"]["launch_overrides"] = {"version": 1}
-        source.write_text(yaml.safe_dump(config))
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SERVER_ARGS", "--max-num-seqs 16")
-    base = prepare_grid_benchmark_config(
-        source, tmp_path / "integrate", options=MaterializeOptions(shape=WorkloadShape())
-    )
-    candidate = build_variant_yaml(
-        GridRecipe(base_yaml_path=base),
-        GridVariant("candidate", "--language-model-only", {}),
-        output_subdir=tmp_path / "candidate",
-    )
-    argv = load_benchmark(candidate)["agentx"]["launch_overrides"]["append_args"]
-    assert argv == ["--max-num-seqs", "16", "--language-model-only"]
-    assert (
-        prepare_grid_benchmark_config(base, tmp_path / "next", options=MaterializeOptions(shape=WorkloadShape()))
-        == base
-    )
 
 
 @pytest.mark.parametrize("option", ["--cuda-graph-max-bs", "-tp"])

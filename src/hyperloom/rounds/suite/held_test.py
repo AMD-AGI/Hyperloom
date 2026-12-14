@@ -19,7 +19,6 @@ runs, and stops the server once, however the test ends.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -111,9 +110,7 @@ class HeldTest:
             return False
         return True if self.must_evaluate else None
 
-    def run(
-        self, purpose: RoundPurpose, route: SuiteRoute, round_: HeldRound, *, on_poll: Callable[[], None]
-    ) -> RoundResult:
+    def run(self, purpose: RoundPurpose, route: SuiteRoute, round_: HeldRound) -> RoundResult:
         """Run ``round_`` as the test's ``purpose`` round on ``route``, as :func:`~.rounds.run_suite_round` runs one.
 
         Raises:
@@ -134,7 +131,7 @@ class HeldTest:
             evaluates=self.evaluates(purpose),
             port=self._port,
         )
-        ran = run_suite_round(route, request, on_poll=on_poll)
+        ran = run_suite_round(route, request)
         self._ran[purpose] = load_measured(ran.report)
         return ran
 
@@ -187,9 +184,9 @@ class HeldPass:
         """Whether the round runs on the server its test's warm-up left up."""
         return self.purpose is RoundPurpose.MEASURE and self.test.warmed
 
-    def run(self, route: SuiteRoute, round_: HeldRound, *, on_poll: Callable[[], None]) -> RoundResult:
+    def run(self, route: SuiteRoute, round_: HeldRound) -> RoundResult:
         """Run ``round_`` as this round of its test (:meth:`HeldTest.run`)."""
-        return self.test.run(self.purpose, route, round_, on_poll=on_poll)
+        return self.test.run(self.purpose, route, round_)
 
 
 __all__ = [

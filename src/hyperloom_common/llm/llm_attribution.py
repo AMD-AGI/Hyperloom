@@ -5,13 +5,11 @@
 
 from __future__ import annotations
 
-import contextlib
-import contextvars
 import json
 import os
 import re
 from dataclasses import dataclass
-from typing import Callable, Iterator, Mapping, MutableMapping, Sequence
+from typing import Callable, Mapping, MutableMapping, Sequence
 
 from hyperloom_common.llm.llm_headers import format_custom_headers
 
@@ -39,52 +37,10 @@ __all__ = [
     "PRESETS",
     "attribution_context",
     "call_headers",
-    "current_action",
-    "current_action_scope",
     "gateway_selected",
-    "current_phase",
     "inject_env",
     "sdk_env_overlay",
-    "set_current_phase",
 ]
-
-# Publishing the phase here rather than threading it through every signature is deliberate: the sites that spawn an
-# LLM child are spread across orchestration, specialists and kernel tools, and most have no route to ``SharedState``.
-_current_phase = ""
-
-
-def set_current_phase(phase: str) -> None:
-    """Publish the phase the orchestrator just entered."""
-    global _current_phase
-    _current_phase = _sanitize(phase)
-
-
-def current_phase() -> str:
-    """Return the phase last published by :func:`set_current_phase`."""
-    return _current_phase
-
-
-# The action is *not* process-wide the way the phase is: the dispatcher runs several actions at once, so a module
-# global would label every call with whichever action started last.
-_current_action: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "hyperloom_llm_attribution_action",
-    default="",
-)
-
-
-@contextlib.contextmanager
-def current_action_scope(action: str) -> Iterator[None]:
-    """Label every LLM call made while one action runs."""
-    token = _current_action.set(_sanitize(action))
-    try:
-        yield
-    finally:
-        _current_action.reset(token)
-
-
-def current_action() -> str:
-    """Return the action whose scope this code is running inside."""
-    return _current_action.get()
 
 
 def _sanitize(value: object) -> str:
@@ -97,7 +53,6 @@ def attribution_context(
     *,
     component: str,
     operation: str = "",
-    phase: str | None = None,
     env: Mapping[str, str] | None = None,
     **extra: str,
 ) -> dict[str, str]:
@@ -107,8 +62,6 @@ def attribution_context(
         "application": DEFAULT_APPLICATION,
         "session": source.get(CLAW_SESSION_ID_ENV, ""),
         "component": component,
-        "phase": current_phase() if phase is None else phase,
-        "type": current_action(),
         "operation": operation,
         **extra,
     }
@@ -155,22 +108,13 @@ _PARSERS: dict[str, Callable[[Sequence[str], str], dict[str, str]]] = {
 }
 
 #: Fields a child may take from the tag its parent wrote. They describe *where*
-#: a call happens rather than what makes it: ``session`` identifies the run,
-#: ``task`` the dispatched task a specialist process works on, and ``phase`` and
-#: ``type`` are ambient state that lives in one process only --
-#: :data:`_current_phase` is a module global and :data:`_current_action` a
-#: context variable, so a spawned child starts with both empty and could not
-#: restate them if it wanted to. ``application`` is absent because this module
-#: always supplies it, so an inherited copy could never be reached. ``component``
-#: and ``operation`` are absent by intent: a call site that names itself is
-#: declaring a new producer, and inheriting the parent's purpose would label its
-#: calls with work they are not doing.
-_INHERITED_FIELDS = ("session", "phase", "type", "task")
-
-#: The inherited fields describing the *running process* rather than the run's
-#: identity. Only a genuinely different process may take these; see
-#: :func:`inject_env` for why re-reading them into their own writer is unsound.
-_AMBIENT_FIELDS = ("phase", "type")
+#: a call happens rather than what makes it: ``session`` identifies the run and
+#: ``task`` the dispatched task a specialist process works on. ``application`` is
+#: absent because this module always supplies it, so an inherited copy could
+#: never be reached. ``component`` and ``operation`` are absent by intent: a call
+#: site that names itself is declaring a new producer, and inheriting the
+#: parent's purpose would label its calls with work they are not doing.
+_INHERITED_FIELDS = ("session", "task")
 
 
 @dataclass(frozen=True)
@@ -189,7 +133,7 @@ PRESETS: dict[str, tuple[AttributionHeader, ...]] = {
         AttributionHeader(
             "x-litellm-tags",
             "combined",
-            ("application", "session", "component", "phase", "type", "operation", "task"),
+            ("application", "session", "component", "operation", "task"),
         ),
         # Sets the spend log's session_id column and propagates to nested MCP and A2A calls, so it is the column a
         # per-session reconciliation joins on.
@@ -231,10 +175,7 @@ def call_headers(
     base: Mapping[str, str] | None = None,
     **extra: str,
 ) -> dict[str, str]:
-    """Render the selected gateway's attribution headers for a request.
-
-    ``extra`` overrides any field, ``phase`` included (unset: the published phase).
-    """
+    """Render the selected gateway's attribution headers for a request; ``extra`` overrides any field."""
     source = env if env is not None else os.environ
     headers = _configured_headers(source)
     if not headers:
@@ -301,7 +242,7 @@ def _inherited_context(
     env: Mapping[str, str],
     headers: Sequence[AttributionHeader],
 ) -> dict[str, str]:
-    """Recover the ambient attribution fields already present in ``env``."""
+    """Recover the inherited attribution fields already present in ``env``."""
     recovered: dict[str, str] = {}
     for variable in (ANTHROPIC_CUSTOM_HEADERS_ENV, OPENAI_CUSTOM_HEADERS_ENV):
         present = _raw_headers(env.get(variable))
@@ -333,10 +274,6 @@ def inject_env(
     if not configured:
         return
     inherited = _inherited_context(env, configured)
-    if env is configuration:
-        # Injecting into the environment the configuration is read from -- as forge_fusion does for the author
-        # environment its CLI keeps for a whole run -- leaves that tag in place for that environment's life.
-        inherited = {name: value for name, value in inherited.items() if name not in _AMBIENT_FIELDS}
     headers = call_headers(
         component=component,
         operation=operation,

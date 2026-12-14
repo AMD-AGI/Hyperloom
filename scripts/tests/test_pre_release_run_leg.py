@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common.preflight.preflight_env import _dotenv_not_private
-from hyperloom_multibranch.scheduling.stops import COMPLETED_REASONS
+from hyperloom.scheduling.stops import COMPLETED_REASONS
 
 ROOT = Path(__file__).resolve().parents[2]
 PRE_RELEASE = ROOT / ".github/pre-release"

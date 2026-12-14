@@ -1,0 +1,598 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import io
+import tarfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hyperloom.common.perf_metric import GRADED_OUTPUT
+from hyperloom.contracts.measurement import (
+    FailureClass,
+    Purpose,
+    TestKind,
+    TestRequest,
+    TestResult,
+    Validity,
+)
+from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
+from hyperloom.contracts.blackboard.records import Withdrawal
+from hyperloom.contracts.blackboard.vocab import QuarantineAction
+from hyperloom.contracts.toolbox import (
+    CancelOutcome,
+    RequestRejected,
+    TestProgress,
+    TestWithdrawn,
+    ToolboxError,
+)
+from hyperloom.contracts.blackboard import ClaimKey, ClaimLost, Role, Writer
+from hyperloom.contracts.blackboard.vocab import ClaimStatus
+from hyperloom.blackboard import LocalBlackboard
+from hyperloom.blackboard.local.segments import EntryKind
+from hyperloom.blackboard.tests.factories import TTL, FakeClock, intent
+from hyperloom.toolbox.submission_log import SubmissionLog
+from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring, MemoryBlackboard
+from hyperloom.toolbox.tests.fake_model import Fate, FakeToolboxConfig, NoiseModel
+
+DELTA = RecipeDelta(config=ConfigDelta(server_args="--max-num-seqs 256"))
+QUIET = NoiseModel(node_bias_median=0.0, node_bias_p90=0.0, test_noise_sigma=0.0)
+
+
+def _request(branch: str = "b1", **overrides: object) -> TestRequest:
+    fields: dict[str, object] = {
+        "kind": TestKind.TEST,
+        "purpose": Purpose.EXPLORE,
+        "branch_id": branch,
+        "parent_commit": "c0",
+        "delta": DELTA,
+    }
+    return TestRequest(**{**fields, **overrides})
+
+
+def _toolbox(*, blackboard: MemoryBlackboard | None = None, autorun: bool = False, **config: object) -> FakeToolbox:
+    return FakeToolbox(FakeToolboxConfig(**config), blackboard=blackboard, autorun=autorun)
+
+
+async def _run_one(box: FakeToolbox, request: TestRequest | None = None) -> TestResult:
+    request_id = await box.submit_test(request or _request())
+    await box.drain()
+    return box.results[request_id]
+
+
+# --- acceptance --------------------------------------------------------------------------------------------------
+
+
+async def test_submit_returns_a_stable_uuid_and_writes_the_request_before_returning() -> None:
+    book = MemoryBlackboard()
+    box = _toolbox(blackboard=book)
+    first = await box.submit_test(_request())
+    assert book.of("request")[0].request_id == first
+    assert box.requests[first].request_id == first
+    twin = _toolbox()
+    assert await twin.submit_test(_request()) == first
+    assert await box.submit_test(_request()) != first
+    await box.drain()
+    await twin.drain()
+
+
+async def test_a_rejection_raises_with_its_reason_and_writes_nothing() -> None:
+    book = MemoryBlackboard()
+    box = FakeToolbox(blackboard=book, autorun=False, wiring=FakeWiring(parent_exists=lambda commit: commit == "c0"))
+    with pytest.raises(RequestRejected) as raised:
+        await box.submit_test(_request(parent_commit="c9"))
+    assert raised.value.code == "unknown_parent"
+    with pytest.raises(RequestRejected) as raised:
+        await box.submit_test(_request(purpose=Purpose.CONFIRM, retest_of="nope"))
+    assert raised.value.code == "unknown_retest"
+    box.reject_if(
+        lambda r: RequestRejected("patch does not apply", "delta_not_applicable") if r.delta.components == () else None
+    )
+    with pytest.raises(RequestRejected, match="patch does not apply"):
+        await box.submit_test(_request())
+    assert book.log == [] and box.requests == {}
+
+
+async def test_confirm_retest_of_a_known_request_is_accepted() -> None:
+    box = _toolbox()
+    first = await box.submit_test(_request())
+    again = await box.submit_test(_request(purpose=Purpose.CONFIRM, retest_of=first, avoid_nodes=("node-0",)))
+    assert box.requests[again].retest_of == first
+    await box.drain()
+
+
+# --- queue -------------------------------------------------------------------------------------------------------
+
+
+async def test_default_priority_follows_the_purpose_and_queue_state_shows_it() -> None:
+    box = _toolbox(max_parallel_tests=1)  # the first test runs (held); the rest queue
+    await box.submit_test(_request(purpose=Purpose.EXPLORE))
+    await box.submit_test(_request(purpose=Purpose.PROFILE, delta=DELTA))
+    await box.submit_test(_request(purpose=Purpose.REPRO, kind=TestKind.REPRO, attachments=_attach()))
+    await box.submit_test(_request(purpose=Purpose.EXPLORE, priority=1))
+    state = await box.queue_state()
+    assert dict(state.queued_by_priority) == {0: 0, 1: 2, 2: 0, 3: 1, 4: 0}
+    assert dict(state.queued_by_branch) == {"b1": 3}
+    assert state.running == 1
+    await box.drain()
+
+
+async def test_the_cold_start_is_unknown_until_a_test_settled_and_then_the_attempt_time() -> None:
+    box = _toolbox(attempt_seconds=420.0)
+    assert (await box.queue_state()).cold_start_seconds is None
+    await box.submit_test(_request())
+    await box.drain()
+    assert (await box.queue_state()).cold_start_seconds == 420.0
+
+
+async def test_progress_counts_the_tests_queued_ahead_and_times_the_running_one() -> None:
+    box = _toolbox(max_parallel_tests=1, default_k=9)
+    running = await box.submit_test(_request(priority=2))  # starts at once, held by the gate
+    later = await box.submit_test(_request(priority=4))
+    sooner = await box.submit_test(_request(priority=1))
+    assert await box.progress(running) == TestProgress("running", running_seconds=0.0)
+    assert await box.progress(sooner) == TestProgress("queued", queued_ahead=0)
+    assert await box.progress(later) == TestProgress("queued", queued_ahead=1)
+    await box.drain()
+    assert [await box.progress(request_id) for request_id in (running, later, sooner)] == [None, None, None]
+
+
+def _attach():
+    from hyperloom.contracts.measurement import AttachmentRef
+
+    return (AttachmentRef("case", "file", "a" * 64),)
+
+
+# --- results and attempts ----------------------------------------------------------------------------------------
+
+
+async def test_a_quiet_success_is_complete_and_written_to_the_blackboard() -> None:
+    book = MemoryBlackboard()
+    box = _toolbox(blackboard=book, noise=QUIET, default_effect=0.02)
+    result = await _run_one(box)
+    assert result.validity is Validity.SUCCEEDED and result.failure_class is None
+    assert book.of("result") == [result]
+    assert result.sandbox is not None and result.sandbox.node_name in box.config.nodes
+    assert len(result.attempts) == 1 and result.attempts[0].sandbox == result.sandbox
+    assert [r.phase for r in result.rounds] == ["warmup", "measure", "measure", "measure"]
+    assert result.rounds[1].metrics[GRADED_OUTPUT] == pytest.approx(1020.0)
+    assert result.manifest_sha256 and result.output_dir == f"tests/{result.request_id}"
+    assert result.gpu_seconds == box.config.attempt_seconds * box.config.gpu_count
+    assert result.finished_at - result.started_at == box.config.attempt_seconds
+    assert TestResult.from_document(result.to_document()) == result
+
+
+async def test_a_profile_test_reports_where_the_profile_is() -> None:
+    result = await _run_one(_toolbox(), _request(kind=TestKind.PROFILE, purpose=Purpose.PROFILE))
+    assert result.profile_location == f"tests/{result.request_id}/profile"
+
+
+async def test_infra_failure_retries_on_another_node_and_the_submitter_gets_one_result() -> None:
+    book = MemoryBlackboard()
+    box = _toolbox(blackboard=book)
+    box.script(lambda r: True, [Fate.INFRA, Fate.INFRA, Fate.OK])
+    result = await _run_one(box)
+    assert result.validity is Validity.SUCCEEDED
+    assert [a.failure_class for a in result.attempts] == [FailureClass.INFRA, FailureClass.INFRA, None]
+    nodes = [a.sandbox.node_name for a in result.attempts]
+    assert len(set(nodes)) == 3
+    assert len({a.sandbox.sandbox_id for a in result.attempts}) == 3
+    assert len(book.of("result")) == 1
+    assert [e.node for e in book.of("quarantine")] == nodes[:2]
+    assert box.quarantined == set(nodes[:2])
+    assert all(e.action is QuarantineAction.QUARANTINE for e in book.of("quarantine"))
+
+
+async def _reran_clear(box: FakeToolbox, request: TestRequest | None = None) -> str:
+    box.script(lambda r: True, [Fate.UNCLEAR, Fate.OK])
+    result = await _run_one(box, request)
+    assert result.validity is Validity.SUCCEEDED
+    assert result.attempts[0].failure_reason.startswith("unclear failure did not reproduce on a rerun")
+    return result.attempts[0].sandbox.node_name
+
+
+async def test_two_non_reproducing_failures_on_the_only_node_are_counted_and_do_not_quarantine_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    book = MemoryBlackboard()
+    box = _toolbox(blackboard=book, nodes=("a",))
+    assert box.single_node
+    with caplog.at_level("INFO", logger="hyperloom.toolbox.toolbox"):
+        assert await _reran_clear(box) == "a"
+        assert await _reran_clear(box, _request("b2")) == "a"
+    assert box.quarantined == set() and book.of("quarantine") == []
+    assert [r.getMessage().split(";")[0] for r in caplog.records] == [
+        "node a not quarantined: single node (1 failures counted",
+        "node a not quarantined: single node (2 failures counted",
+    ]
+    result = await _run_one(box, _request("b3"))
+    assert result.validity is Validity.SUCCEEDED and result.attempts[0].sandbox.same_node is False
+
+
+async def test_an_infra_failure_on_the_only_node_does_not_quarantine_it() -> None:
+    book = MemoryBlackboard()
+    box = _toolbox(blackboard=book, nodes=("a",))
+    box.script(lambda r: True, [Fate.INFRA, Fate.OK])
+    result = await _run_one(box)
+    assert result.validity is Validity.SUCCEEDED and result.attempts[0].failure_class is FailureClass.INFRA
+    assert box.quarantined == set() and book.of("quarantine") == []
+
+
+def test_a_fleet_of_several_nodes_is_not_a_single_node() -> None:
+    assert not _toolbox(nodes=("a", "b")).single_node and _toolbox(nodes=("a",)).single_node
+
+
+async def test_avoid_nodes_are_honoured_by_the_first_attempt() -> None:
+    nodes = tuple(f"n{i}" for i in range(4))
+    box = _toolbox(nodes=nodes)
+    result = await _run_one(box, _request(avoid_nodes=("n0", "n1", "n2")))
+    assert result.sandbox.node_name == "n3" and result.sandbox.same_node is False
+    result = await _run_one(box, _request(avoid_nodes=nodes))
+    assert result.sandbox.same_node is True
+
+
+async def test_a_fleet_with_every_node_quarantined_ends_in_measurement_failed() -> None:
+    box = _toolbox(nodes=("a", "b"))
+    box.script(lambda r: True, [Fate.INFRA] * 10)
+    result = await _run_one(box)
+    assert result.validity is Validity.MEASUREMENT_FAILED
+    assert box.quarantined == {"a", "b"}
+    # quarantine only widens avoid_nodes: the last attempt runs on a node it was to avoid
+    assert result.attempts[-1].sandbox.same_node is True
+
+
+# --- cancel ------------------------------------------------------------------------------------------------------
+
+
+class HeldWithdrawals(MemoryBlackboard):
+    """Holds each withdrawal write until ``release`` is set; ``holding`` is set once one waits."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.holding, self.release = asyncio.Event(), asyncio.Event()
+
+    async def write_withdrawal(self, withdrawal: Withdrawal) -> None:
+        self.holding.set()
+        await self.release.wait()
+        await super().write_withdrawal(withdrawal)
+
+
+async def _until(done: Callable[[], bool]) -> None:
+    async def poll() -> None:
+        while not done():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(poll(), timeout=5)
+
+
+async def test_a_result_that_lands_while_its_branch_is_withdrawn_is_kept_not_withdrawn() -> None:
+    book = HeldWithdrawals()
+    box = _toolbox(blackboard=book, noise=QUIET)
+    box.script(lambda r: True, [Fate.OK])
+    first, second = await box.submit_test(_request()), await box.submit_test(_request())
+    assert (await box.queue_state()).running == 2
+
+    stopping = asyncio.create_task(box.withdraw_branch("b1"))
+    await asyncio.wait_for(book.holding.wait(), timeout=5)  # the first one's withdrawal is being written
+    box.executor.gate.set()  # and meanwhile the second one is measured
+    await _until(lambda: second in box.results)
+    book.release.set()
+
+    assert await stopping == (first,)
+    assert (await box.outcome(second)).validity is Validity.SUCCEEDED
+    assert box.withdrawn == {first: "branch stopped"}
+    assert [w.request_id for w in book.of("withdrawal")] == [first]
+    assert [r.request_id for r in book.of("result")] == [second]
+
+
+async def test_a_test_cancelled_while_its_branch_is_withdrawn_is_withdrawn_once() -> None:
+    book = MemoryBlackboard()
+    box = _toolbox(blackboard=book)
+    request_id = await box.submit_test(_request())
+    assert (await box.queue_state()).running == 1
+
+    cancelled, stopped = await asyncio.gather(box.cancel(request_id), box.withdraw_branch("b1"))
+
+    assert (cancelled, stopped) == (CancelOutcome.WITHDRAWN, (request_id,))
+    assert box.withdrawn == {request_id: "branch stopped"}
+    assert [w.request_id for w in book.of("withdrawal")] == [request_id]
+
+
+class HeldResults(MemoryBlackboard):
+    """Holds each result write until ``release`` is set; ``holding`` is set once one waits."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.holding, self.release = asyncio.Event(), asyncio.Event()
+
+    async def write_result(self, result: TestResult) -> None:
+        self.holding.set()
+        await self.release.wait()
+        await super().write_result(result)
+
+
+async def test_cancel_of_a_test_whose_result_is_being_written_lets_the_write_finish() -> None:
+    """The result is logged, its blackboard write is under way: the cancel leaves that write to land now, not at a
+    later tick after the write was cut off."""
+    book = HeldResults()
+    box = _toolbox(blackboard=book)
+    request_id = await box.submit_test(_request())
+    box.executor.gate.set()
+    await asyncio.wait_for(book.holding.wait(), timeout=5)
+
+    assert await box.cancel(request_id) is CancelOutcome.FINISHED
+    book.release.set()
+
+    await _until(lambda: bool(book.of("result")))
+    assert [r.request_id for r in book.of("result")] == [request_id] and book.of("withdrawal") == []
+    assert box.withdrawn == {}
+
+
+class LostClaims:
+    """Claims taken by another branch by the time the toolbox hands them to a test."""
+
+    async def attach_request(self, key: ClaimKey, request_id: str) -> None:
+        raise ClaimLost(f"the claim on {key.parent_commit} is another branch's")
+
+
+class UnwritableWithdrawals(MemoryBlackboard):
+    """Withdrawal writes fail until ``reachable`` is set."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reachable = False
+
+    async def write_withdrawal(self, withdrawal: Withdrawal) -> None:
+        if not self.reachable:
+            raise ConnectionError("the blackboard cannot be reached")
+        await super().write_withdrawal(withdrawal)
+
+
+class Housekeeping(FakeToolbox):
+    """A fake toolbox whose backend's housekeeping counts its rounds and raises ``failure`` when one is set."""
+
+    rounds = 0
+    failure: Exception | None = None
+
+    async def _housekeeping(self) -> None:
+        self.rounds += 1
+        if self.failure is not None:
+            raise self.failure
+
+
+async def test_housekeeping_that_cannot_read_the_host_after_a_test_ended_is_logged_and_the_result_stands(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The result is logged and written before the backend's housekeeping runs, so it stands."""
+    book = MemoryBlackboard()
+    box = Housekeeping(blackboard=book)
+    box.failure = OSError("the provider's lost cards could not be read")
+    box.script(lambda request: True, [Fate.OK])
+    request_id = await box.submit_test(_request())
+
+    await box.drain()
+
+    assert (await box.outcome(request_id)).validity is Validity.SUCCEEDED
+    assert [result.request_id for result in book.of("result")] == [request_id] and book.of("withdrawal") == []
+    (logged,) = [record for record in caplog.records if record.exc_info and record.exc_info[0] is OSError]
+    assert logged.levelname == "WARNING" and request_id in logged.getMessage()
+
+
+async def test_an_unexpected_error_that_ends_a_tests_task_makes_the_toolbox_refuse_every_call() -> None:
+    box = Housekeeping(blackboard=MemoryBlackboard())
+    box.failure = RuntimeError("a bug in the backend's housekeeping")
+    box.script(lambda request: True, [Fate.OK])
+    await box.submit_test(_request())
+
+    await box.drain()
+
+    with pytest.raises(ToolboxError, match="RuntimeError: a bug in the backend's housekeeping"):
+        await box.queue_state()
+    with pytest.raises(ToolboxError):
+        await box.submit_test(_request())
+    await box.close()
+
+
+async def test_a_lost_claim_whose_withdrawal_cannot_be_written_leaves_no_request_waiting() -> None:
+    book = UnwritableWithdrawals()
+    box = FakeToolbox(blackboard=book, autorun=False, wiring=FakeWiring(claims=LostClaims()))  # type: ignore[arg-type]
+
+    with pytest.raises(RequestRejected, match="the claim of this request is not held"):
+        await box.submit_test(_request(intent_fingerprint="intent-1"))
+
+    (written,) = book.of("request")
+    assert (await box.queue_state()).queued == 0 and book.of("withdrawal") == []
+    with pytest.raises(TestWithdrawn, match="claim lost"):
+        await asyncio.wait_for(box.outcome(written.request_id), timeout=5)
+
+
+async def test_a_lost_claims_withdrawal_the_blackboard_refused_is_written_by_the_next_tick() -> None:
+    """The request row is on the blackboard already: without its withdrawal it would read as in flight for good."""
+    book = UnwritableWithdrawals()
+    box = FakeToolbox(blackboard=book, autorun=False, wiring=FakeWiring(claims=LostClaims()))  # type: ignore[arg-type]
+    with pytest.raises(RequestRejected):
+        await box.submit_test(_request(intent_fingerprint="intent-1"))
+    (written,) = book.of("request")
+
+    book.reachable = True
+    await box.tick()
+
+    assert [(w.request_id, w.reason.startswith("claim lost")) for w in book.of("withdrawal")] == [
+        (written.request_id, True)
+    ]
+
+
+async def test_a_lost_claims_withdrawal_the_blackboard_refused_is_written_by_the_next_start(tmp_path: Path) -> None:
+    log_path = tmp_path / "submissions.jsonl"
+    book = UnwritableWithdrawals()
+    wiring = FakeWiring(claims=LostClaims(), log_path=log_path)  # type: ignore[arg-type]
+    first = FakeToolbox(blackboard=book, autorun=False, wiring=wiring)
+    with pytest.raises(RequestRejected):
+        await first.submit_test(_request(intent_fingerprint="intent-1"))
+    await first.close()
+    (written,) = book.of("request")
+
+    book.reachable = True
+    restarted = FakeToolbox(blackboard=book, autorun=False, wiring=wiring)
+    try:
+        await restarted.drain()  # the toolbox starts on first use: recovery writes what the log holds unwritten
+    finally:
+        await restarted.close()
+
+    assert [(w.request_id, w.reason.startswith("claim lost")) for w in book.of("withdrawal")] == [
+        (written.request_id, True)
+    ]
+
+
+class UnloggedRefusals(LocalBlackboard):
+    """A blackboard whose segment cannot take the claim entry that records a refused change."""
+
+    def _append(self, kind: EntryKind, *args: Any, **kwargs: Any) -> Any:
+        if kind is EntryKind.CLAIM:
+            raise OSError("the blackboard folder cannot be written")
+        return super()._append(kind, *args, **kwargs)
+
+
+async def test_a_refusal_the_blackboard_cannot_log_withdraws_the_request_and_leaves_its_claim_released(
+    tmp_path: Path,
+) -> None:
+    """The claim is handed to the request before the change is checked against the other branches' tests: a failure
+    there must end the request, or its claim reads held, blocking its intent for every branch, for the session."""
+    root = tmp_path / "blackboard"
+    board = UnloggedRefusals(root, Writer(Role.TOOLBOX, "toolbox"), clock=FakeClock())
+    box = FakeToolbox(
+        FakeToolboxConfig(noise=QUIET),
+        blackboard=board,
+        wiring=FakeWiring(claims=board, records=board),
+        autorun=False,
+    )
+
+    def specialist(branch: str) -> LocalBlackboard:
+        return LocalBlackboard(root, Writer(Role.SPECIALIST_RUNTIME, "specialist", branch), clock=FakeClock())
+
+    first, second = intent("b1", "c0", "moe gemm", "tuned kernel"), intent("b2", "c0", "moe gemm", "more sequences")
+    await specialist("b1").acquire(first, RecipeDelta().fingerprint(), ttl_seconds=TTL)
+    await box.submit_test(_request("b1", intent_fingerprint=first.fingerprint))
+    claim = await specialist("b2").acquire(second, RecipeDelta().fingerprint(), ttl_seconds=TTL)
+
+    with pytest.raises(OSError, match="folder cannot be written"):
+        await box.submit_test(_request("b2", intent_fingerprint=second.fingerprint))
+
+    (withdrawn,) = box.withdrawn.values()
+    assert withdrawn.startswith("claim not attached: OSError(")
+    assert (await specialist("b2").lookup(claim.key, DELTA.fingerprint())).claim is None
+    state = await box.queue_state()
+    assert (state.queued, state.running_by_branch) == (0, {"b1": 1})
+
+
+class HeldClaims:
+    """Claims handed to tests as asked."""
+
+    async def attach_request(self, key: ClaimKey, request_id: str) -> None:
+        return None
+
+
+async def test_a_test_whose_claim_recovery_finds_lost_is_withdrawn_once_as_a_lost_claim(tmp_path: Path) -> None:
+    """Recovery hands the claim over again and the claim is gone: the withdrawal that records the lost claim is the
+    outcome. Another one, "not recoverable", logged and written over it, would make the log and the blackboard say
+    the test was withdrawn twice, for two reasons."""
+    log_path = tmp_path / "submissions.jsonl"
+    book = MemoryBlackboard()
+    first = FakeToolbox(blackboard=book, autorun=False, wiring=FakeWiring(claims=HeldClaims(), log_path=log_path))  # type: ignore[arg-type]
+    request_id = await first.submit_test(_request(intent_fingerprint="intent-1"))
+    await first.close()  # the process dies with the test unfinished
+
+    restarted = FakeToolbox(blackboard=book, autorun=False, wiring=FakeWiring(claims=LostClaims(), log_path=log_path))  # type: ignore[arg-type]
+    try:
+        await restarted.drain()  # the toolbox starts on first use: recovery hands the claim over again and loses it
+        with pytest.raises(TestWithdrawn, match="claim lost"):
+            await asyncio.wait_for(restarted.outcome(request_id), timeout=5)
+    finally:
+        await restarted.close()
+
+    assert [(w.request_id, w.reason.startswith("claim lost")) for w in book.of("withdrawal")] == [(request_id, True)]
+    replayed = SubmissionLog(log_path, str(restarted.config.campaign_id)).get(request_id)
+    assert replayed is not None and replayed.outcome is not None
+    assert str(replayed.outcome["withdrawal"]).startswith("claim lost")
+
+
+# --- the real blackboard -------------------------------------------------------------------------------------------
+
+
+async def test_the_fake_writes_requests_results_withdrawals_and_quarantine_into_a_local_blackboard(
+    tmp_path: Path,
+) -> None:
+    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"), clock=FakeClock())
+    box = FakeToolbox(
+        FakeToolboxConfig(noise=QUIET),
+        blackboard=blackboard,
+        wiring=FakeWiring(claims=blackboard, records=blackboard),
+        autorun=False,
+    )
+    box.script(lambda r: r.branch_id == "flaky", [Fate.INFRA, Fate.OK])
+    box.script(lambda r: r.branch_id == "broken", [Fate.CANDIDATE])
+    target, action = intent("b1", "c0"), DELTA
+    specialist = LocalBlackboard(
+        tmp_path / "blackboard", Writer(Role.SPECIALIST_RUNTIME, "specialist", "b1"), clock=FakeClock()
+    )
+    claim = await specialist.acquire(target, action.fingerprint(), ttl_seconds=TTL)
+    measured = await box.submit_test(_request(intent_fingerprint=target.fingerprint))
+    flaky = await box.submit_test(_request("flaky"))
+    broken = await box.submit_test(_request("broken"))
+    dropped = await box.submit_test(_request("b3"))
+    assert await box.cancel(dropped) is CancelOutcome.WITHDRAWN
+    await box.drain()
+
+    record = await blackboard.record(measured)
+    assert record.result is not None and record.result.validity.value == "succeeded"
+    assert record.result.sandbox.node in box.config.nodes
+    assert record.result.rounds == box.results[measured].rounds
+    assert {(r.phase, metric) for r in record.result.rounds for metric in r.metrics} == {
+        (phase, metric) for phase in ("warmup", "measure") for metric in box.config.baseline
+    }
+    held = (await specialist.lookup(claim.key, action.fingerprint())).claim
+    assert held is None or held.status is ClaimStatus.COMPLETED or held.request_id == measured
+    retried = (await blackboard.record(flaky)).result
+    assert retried is not None and [a.failure.value if a.failure else None for a in retried.attempts] == ["infra", None]
+    failed = (await blackboard.record(broken)).result
+    assert failed is not None and failed.validity.value == "candidate_failed"
+    assert (await blackboard.record(dropped)).withdrawn_at is not None
+    assert {event.node for event in await blackboard.quarantined()} == box.quarantined != set()
+
+
+# --- attachments -------------------------------------------------------------------------------------------------
+
+
+async def test_the_fake_keeps_an_attachment_and_returns_a_usable_ref() -> None:
+    fake = FakeToolbox()
+    ref = await fake.put_attachment("note-1", "file", b"hello")
+
+    assert (ref.id, ref.kind) == ("note-1", "file") and fake.blobs.get(ref.sha256) == b"hello"
+    assert await fake.put_attachment("note-1", "file", b"hello") == ref
+    with pytest.raises(RequestRejected) as refused:
+        await fake.put_attachment("case", "dir", b"not a tar")
+    assert refused.value.code == "attachment_unreadable"
+
+    escaping, buffer = b"x", io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as tar:
+        info = tarfile.TarInfo("../escape")
+        info.size = len(escaping)
+        tar.addfile(info, io.BytesIO(escaping))
+    with pytest.raises(RequestRejected) as unsafe:
+        await fake.put_attachment("case", "dir", buffer.getvalue())
+    assert unsafe.value.code == "attachment_unsafe"
+
+
+async def test_the_fake_refuses_an_attachment_id_the_sheet_would_refuse_and_a_truncated_archive() -> None:
+    fake = FakeToolbox()
+    with pytest.raises(RequestRejected, match="must match"):
+        await fake.put_attachment("../x", "file", b"hello")
+    with pytest.raises(RequestRejected) as truncated:
+        await fake.put_attachment("case", "dir", gzip.compress(b"x" * 2000)[:20])
+    assert truncated.value.code == "attachment_unreadable"

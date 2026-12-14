@@ -22,25 +22,20 @@ import yaml
 
 from hyperloom_kb import (
     PACKAGED_DECLARATION,
-    ExperienceDeclaration,
-    ExperienceHTTPService,
-    FieldDeclaration,
-    HTTPServiceConfig,
     LocalService,
     LocalServiceError,
-    ObjectiveDeclaration,
     RemoteClient,
     RemoteClientError,
     RemoteConfig,
-    ServiceSettings,
-    create_http_server,
     ensure_local_service,
     is_loopback,
     load_declaration,
 )
+from hyperloom_kb.schema import ExperienceDeclaration, FieldDeclaration, ObjectiveDeclaration
+from hyperloom_kb.http_service import ServiceSettings, create_http_server
 from hyperloom_kb import local_service
 from hyperloom_kb.database import SQLITE_FILE
-from hyperloom_kb.experience_service import code_digest
+from hyperloom_kb.experience_service import ExperienceHTTPService, HTTPServiceConfig, code_digest
 from hyperloom_kb.tests.conftest import fresh_database
 
 TOKEN = "local-service-token"

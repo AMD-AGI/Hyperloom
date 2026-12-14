@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Launch a specialist on the DeepSeek Harness ``dsh`` CLI.
+"""Prepare the private ``DSH_HOME`` a specialist's DeepSeek Harness ``dsh`` runtime boots from.
 
-``dsh --profile headless`` answers one task and exits. Each task gets a
-private ``DSH_HOME`` holding the system prompt as ``AGENTS.md`` (sent as the
-run's baseline instructions) and a patch overlay for the shipped profile;
-the run's record is the session log the harness writes under that home.
+The home holds the system prompt as ``AGENTS.md`` (sent as the run's baseline
+instructions) and a patch overlay for the shipped profile; the run's record is
+the session log the harness writes under that home.
 """
 
 from __future__ import annotations
@@ -15,7 +14,6 @@ import contextlib
 import json
 import os
 import re
-import shutil
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from importlib import metadata
@@ -35,14 +33,11 @@ from hyperloom_common.fs_utils import write_text_nofollow
 from .agent_cli_config import (
     McpServer,
     SpecialistAgentUnavailableError,
-    codex_provider_resolver_overlay,
     _private_mcp_env_name,
     _resolve_env_references,
     load_mcp_servers,
 )
 
-# ``dsh --profile headless`` reads its task from argv alone, and Linux caps one argument at MAX_ARG_STRLEN (32 pages).
-_TASK_ARG_LIMIT_BYTES = 32 * 4096
 # dsh-mcp-client's ``serverName`` rule.
 _PATCH_CONFIG = "  config:"
 _MCP_SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
@@ -54,64 +49,9 @@ _PRIVATE_FILE_MODE = 0o600
 _ENCODING = "utf-8"
 
 
-@dataclass(frozen=True)
-class DshLaunchRequest:
-    """What one specialist's headless ``dsh`` run is launched with.
-
-    Attributes:
-        executable: The resolved ``dsh`` CLI, ``""`` when none exists.
-        model: Harness model id.
-        workspace: The task workspace; its ``.dsh`` is the run's ``DSH_HOME``.
-        system_prompt: Sent as the run's baseline instructions.
-        user_prompt: The headless task.
-    """
-
-    executable: str
-    model: str
-    workspace: Path
-    system_prompt: str
-    user_prompt: str
-
-
-@dataclass(frozen=True)
-class DshLaunch:
-    """The argv of one headless ``dsh`` run and the env values only its child sees."""
-
-    cmd: list[str]
-    env_additions: dict[str, str]
-
-
 def dsh_home(workspace: Path) -> Path:
     """The private ``DSH_HOME`` of the task whose workspace is ``workspace``."""
     return workspace / ".dsh"
-
-
-def resolve_dsh_executable(explicit: str = "") -> str:
-    """Resolve the DeepSeek Harness CLI a specialist subprocess should spawn.
-
-    Order: an explicit path, then ``dsh`` on ``$PATH``, then the runtime the
-    harness SDK ships, so an operator's own installation still wins.
-
-    Args:
-        explicit: Operator-configured path; returned as-is when non-empty.
-
-    Returns:
-        The resolved executable path, or ``""`` when no harness runtime exists.
-    """
-    pinned = (explicit or "").strip()
-    if pinned:
-        return pinned
-    on_path = shutil.which("dsh")
-    if on_path:
-        return on_path
-    try:
-        # Installed as the ``deepseek-harness-sdk`` package's own runtime dependency.
-        from deepseek_harness_runtime import resolve_bundled_launch_args
-
-        launch = tuple(resolve_bundled_launch_args())
-    except (ImportError, OSError):
-        return ""
-    return launch[0] if len(launch) == 1 and Path(launch[0]).exists() else ""
 
 
 def dsh_sdk_version() -> str:
@@ -272,14 +212,6 @@ def _write_home(home: Path, *, instructions: str, patch: str) -> Path:
     return patch_path
 
 
-def prepare_home(home: Path, *, instructions: str, patch: str) -> Path:
-    """Write the task's private ``DSH_HOME``; return its patch file."""
-    with _private_home(home):
-        # The harvest reads every session under DSH_HOME; a rerun of this task id must not count the last one.
-        shutil.rmtree(home / "sessions", ignore_errors=True)
-        return _write_home(home, instructions=instructions, patch=patch)
-
-
 @dataclass(frozen=True)
 class DshSessionBoot:
     """What the runtime of a conversation boots with: its patch file, and the env values only that runtime sees."""
@@ -343,59 +275,3 @@ def prepare_session_home(request: DshSessionHome, env: Mapping[str, str]) -> Dsh
     with _private_home(request.home):
         patch_path = _write_home(request.home, instructions=request.instructions, patch=patch)
     return DshSessionBoot(patch_path, mcp.env_additions)
-
-
-def build_dsh_launch(request: DshLaunchRequest, base_env: Mapping[str, str]) -> DshLaunch:
-    """Build the ``dsh --profile headless`` argv of one specialist task and its child-only env values.
-
-    Raises:
-        SpecialistAgentUnavailableError: When no ``dsh`` exists, the gateway is
-            unset, the user prompt cannot travel as one argument, or the private
-            home cannot be prepared.
-    """
-    executable = request.executable
-    if not executable:
-        raise SpecialistAgentUnavailableError(
-            "no dsh CLI found: set SpecialistSubprocessConfig.dsh_executable, install `dsh` on $PATH, "
-            "or install the DeepSeek Harness SDK (pip install 'hyperloom-inference_optimizer[deepseek]')"
-        )
-    task_bytes = len(request.user_prompt.encode(_ENCODING))
-    if task_bytes >= _TASK_ARG_LIMIT_BYTES:
-        raise SpecialistAgentUnavailableError(
-            f"the specialist user prompt is {task_bytes} bytes; dsh headless takes its "
-            f"task as one argument, which the kernel caps below {_TASK_ARG_LIMIT_BYTES} bytes"
-        )
-    try:
-        gateway = gateway_env(codex_provider_resolver_overlay(base_env))
-        max_tokens = max_tokens_from_env({**os.environ, **base_env})
-    except DeepSeekSessionUnavailableError as exc:
-        raise SpecialistAgentUnavailableError(str(exc)) from exc
-    env_additions = {
-        **gateway,
-        "DSH_PERMISSION_MODE": "danger-full-access",
-        "DSH_TELEMETRY_MODE": "DISABLED",
-    }
-    instructions = request.system_prompt or ""
-    home = dsh_home(request.workspace)
-    patch_path = prepare_home(
-        home,
-        instructions=instructions,
-        patch=_render_patch(
-            model=request.model,
-            route=gateway_route_patch(gateway[GATEWAY_BASE_URL_ENV], request.model, max_tokens=max_tokens),
-            instruction_bytes=len(instructions.encode(_ENCODING)),
-            mcp_rows=[],
-        ),
-    )
-    env_additions["DSH_HOME"] = str(home)
-    # The launcher consumes the first ``--`` and the headless app the second,
-    # so a task that starts with ``-`` is not parsed as an option.
-    cmd = [executable, "--profile", "headless", "--patch", str(patch_path), "--", "--", request.user_prompt]
-    return DshLaunch(cmd=cmd, env_additions=env_additions)
-
-
-def remove_dsh_profiles(workspace: Path) -> None:
-    """Remove the megabytes of profile modules dsh materializes per ``DSH_HOME``; a finished task never boots it again."""
-    home = dsh_home(workspace)
-    if not home.is_symlink():  # a link left by the task's account must not send the removal elsewhere
-        shutil.rmtree(home / "profiles", ignore_errors=True)

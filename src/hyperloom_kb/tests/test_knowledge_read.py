@@ -13,37 +13,40 @@ import httpx
 import openai
 import pytest
 
-from hyperloom_kb import (
+from hyperloom_kb import ReadStatus
+from hyperloom_kb.retrieval_policy import (
     LEXICAL_FUZZY_PROVIDER_REF,
+    LexicalFuzzyProvider,
+    ResultShape,
+    RetrievalConfiguration,
+)
+from hyperloom_kb.schema import (
     Experience,
     ExperienceDeclaration,
     ExperienceStatus,
     FieldDeclaration,
     FieldKind,
     FieldRole,
-    GatewayPlannerBackend,
-    InMemoryExperienceStore,
-    InMemoryQueryViewStore,
-    KnowledgeReadService,
-    LexicalFuzzyProvider,
-    LLMQueryPlanner,
-    LocalRetrievalService,
     ObjectiveDeclaration,
+    Provenance,
+)
+from hyperloom_kb.knowledge_read import (
+    GatewayPlannerBackend,
+    KnowledgeReadService,
+    LLMQueryPlanner,
     PlannerConfiguration,
     PlannerExecutionError,
     PlannerGatewayConfig,
-    Provenance,
     QueryExecutor,
     QueryPlanValidationError,
     ReadRequest,
-    ReadStatus,
     ReadTrace,
-    ResultShape,
-    RetrievalCapability,
-    RetrievalConfiguration,
     WeightedQueryPlan,
-    derive_experience_id,
 )
+from hyperloom_kb.storage import InMemoryExperienceStore
+from hyperloom_kb.query_view import InMemoryQueryViewStore, RetrievalCapability
+from hyperloom_kb.retrieval import LocalRetrievalService
+from hyperloom_kb.identity import derive_experience_id
 from hyperloom_common.llm import llm_config
 from hyperloom_kb.tests.view_fixtures import publish_view, submit_complete
 

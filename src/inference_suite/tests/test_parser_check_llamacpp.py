@@ -30,7 +30,7 @@ def _server(root: Path) -> dict[str, str]:
 
 
 def _with(launch: Launch, *args: tuple[str, tuple[str, ...]]) -> Launch:
-    added = tuple(LaunchArg(flag, values, LayerSource.CANDIDATE) for flag, values in args)
+    added = tuple(LaunchArg(flag, values, LayerSource.USER) for flag, values in args)
     return replace(launch, args=launch.args + added)
 
 
@@ -88,8 +88,8 @@ def test_flags_the_server_does_not_take_are_refused_naming_their_layer(tmp_path,
 
     assert refusal is not None
     assert refusal.flags == (
-        RefusedFlag("--no-mmap", LayerSource.CANDIDATE),
-        RefusedFlag("--mlock", LayerSource.CANDIDATE),
+        RefusedFlag("--no-mmap", LayerSource.USER),
+        RefusedFlag("--mlock", LayerSource.USER),
     )
     assert "--mlock" in refusal.detail
 
@@ -99,5 +99,5 @@ def test_a_removed_flag_is_refused_with_what_replaced_it(tmp_path, launch):
     refusal = check(_with(launch, ("--draft-max", ("8",))), "unused", env, cwd=tmp_path)
 
     assert refusal is not None
-    assert refusal.flags == (RefusedFlag("--draft-max", LayerSource.CANDIDATE),)
+    assert refusal.flags == (RefusedFlag("--draft-max", LayerSource.USER),)
     assert "--spec-draft-n-max" in refusal.detail

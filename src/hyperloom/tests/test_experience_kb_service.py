@@ -15,11 +15,8 @@ import pytest
 
 import hyperloom
 from hyperloom import experience_kb_service
-from hyperloom_kb import (
-    ExperienceDeclaration,
-    LocalService,
-    LocalServiceError,
-)
+from hyperloom_kb import LocalService, LocalServiceError
+from hyperloom_kb.schema import ExperienceDeclaration
 
 _PACKAGE = Path(hyperloom.__file__).parent
 

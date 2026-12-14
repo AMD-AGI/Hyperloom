@@ -38,18 +38,7 @@ from hyperloom.contracts._validate import (
     _strings,
     _text,
 )
-from hyperloom.contracts.long_context import (
-    LONG_CONTEXT_COMPLETE,
-    LONG_CONTEXT_INCOMPLETE,
-    LONG_CONTEXT_STATUSES,
-    PROMPT_ERROR,
-    PROMPT_NOT_RUN,
-    PROMPT_OK,
-    PROMPT_STATUSES,
-    LongContextPrompt,
-    LongContextResult,
-    LongContextTask,
-)
+from hyperloom.contracts.long_context import LongContextResult
 from hyperloom.contracts.power_settings import ObservedSettings
 from hyperloom.contracts.recipe import RecipeDelta, RecipeError
 
@@ -1124,13 +1113,6 @@ __all__ = [
     "TABLE_NOT_EXERCISED",
     "TABLE_NOT_OBSERVABLE",
     "TABLE_STATUSES",
-    "LONG_CONTEXT_COMPLETE",
-    "LONG_CONTEXT_INCOMPLETE",
-    "LONG_CONTEXT_STATUSES",
-    "PROMPT_ERROR",
-    "PROMPT_NOT_RUN",
-    "PROMPT_OK",
-    "PROMPT_STATUSES",
     "AccuracyValue",
     "AgentxCheckpointRuling",
     "AttachmentRef",
@@ -1139,9 +1121,6 @@ __all__ = [
     "BuildPayment",
     "FailureClass",
     "JitCacheState",
-    "LongContextPrompt",
-    "LongContextResult",
-    "LongContextTask",
     "MAX_PHASE_SECONDS",
     "MeasurementError",
     "PhaseTiming",

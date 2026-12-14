@@ -82,7 +82,7 @@ _DISK_FULL_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
 #: another installed (``hyperloom.measure.farm.FrameworkVersionMismatch``): laying them would mix two releases in one
 #: package, so the runner refuses the test before it lays anything. The candidate is not to blame, and every sandbox of
 #: the same image has the same version: an infrastructure failure that is not retried
-#: (``hyperloom_multibranch.toolbox.attempts``) and not held against the node.
+#: (``hyperloom.toolbox.attempts``) and not held against the node.
 FRAMEWORK_VERSION_MISMATCH = "framework_version_mismatch"
 
 #: No sandbox started within the runner's start timeout (``hyperloom.measure.hosted``): the platform short of sandboxes,
@@ -91,7 +91,7 @@ RUNNER_START_TIMEOUT = "runner_start_timeout"
 
 #: A listed result file whose every copy out of the sandbox received another byte count than the signed manifest lists
 #: (``hyperloom.measure.hosted_copy``); the detail names the path and both sizes. The platform's file API ended the
-#: transfer early, so neither the candidate nor the node is to blame: ``hyperloom_multibranch.toolbox.attempts`` retries
+#: transfer early, so neither the candidate nor the node is to blame: ``hyperloom.toolbox.attempts`` retries
 #: it in a new sandbox after a wait and does not hold it against the node. A download whose sizes all match and then
 #: fails verification stays a refused result.
 RESULT_DOWNLOAD_INCOMPLETE = "result_download_incomplete"
@@ -103,7 +103,7 @@ RUNNER_EXITED = "runner_exited"
 #: The files a test that succeeded left add up to more than its result may carry (``hyperloom.measure.runner.inventory``;
 #: a failed test's largest files are left out instead, ``runner.trace_fit``), so the runner signs no result and nothing
 #: about the candidate was learned. A fresh sandbox runs the same test and writes the same output: an infrastructure
-#: failure that is not retried (``hyperloom_multibranch.toolbox.attempts``) and not held against the node.
+#: failure that is not retried (``hyperloom.toolbox.attempts``) and not held against the node.
 OUTPUT_TOO_LARGE = "output_too_large"
 #: The output holds a link, a special file or a name the result bundle owns (``hyperloom.measure.runner.inventory``),
 #: so the runner signs no result of it: a program error.
@@ -114,25 +114,25 @@ RUNNER_ERROR = "runner_error"
 #: The server's scheduler watchdog fired while a rank was still building an aiter JIT module (a tuned table named
 #: kernel instances the image's prebuilt module lacks, so aiter rebuilt it at the first prefill). Nothing about the
 #: candidate's speed was learned, so it is an infrastructure failure, but a fresh sandbox rebuilds the same module: the
-#: attempts retry it once only (``hyperloom_multibranch.toolbox.attempts``). The reason is ``jit_build_timeout: <the
+#: attempts retry it once only (``hyperloom.toolbox.attempts``). The reason is ``jit_build_timeout: <the
 #: watchdog's line>``.
 JIT_BUILD_TIMEOUT = "jit_build_timeout"
 #: A ``git`` fetch the benchmark client runs for its own dependencies timed out; the reason is ``<this>: <the line>``.
 GIT_FETCH_TIMEOUT = "git_fetch_timeout"
 #: The Hugging Face Hub refused a download of the benchmark client (its trace dataset, say) for the rate limit of the
 #: address the sandbox reaches it from, after the client's own retries; the reason is ``<this>: <the line>``. No candidate
-#: causes it and the node has no part in it (``hyperloom_multibranch.toolbox.attempts`` does not report it against one).
+#: causes it and the node has no part in it (``hyperloom.toolbox.attempts`` does not report it against one).
 HUB_RATE_LIMITED = "hub_rate_limited"
 #: A Hugging Face cache (the ``datasets`` lock of the evaluation's dataset, say) refused the test with ``[Errno 13]
 #: Permission denied``; the reason is ``<this>: <the path refused>``. The cache is a volume every sandbox of the platform
-#: mounts alike, so no candidate causes it and a fresh sandbox meets it again: ``hyperloom_multibranch.toolbox.attempts``
+#: mounts alike, so no candidate causes it and a fresh sandbox meets it again: ``hyperloom.toolbox.attempts``
 #: ends the test with it at once and does not hold it against the node. A runner that could not link the datasets of an
 #: unwritable ``datasets`` cache (``hyperloom.measure.runner.datasets_cache``) reports it as its ``error_class``.
 HF_CACHE_PERMISSION = "hf_cache_permission"
 #: The test's own timeout passed while its attempt waited for a slot of the sandbox pool or for room in the grant's
 #: quota, before any sandbox was made (``hyperloom.measure.sandboxes.AcquireTimedOut``); the reason is ``<this>: <what it
 #: waited for and what held it>``. Nothing ran, so no node and no candidate is to blame, and a retry would wait on the same
-#: sandboxes: ``hyperloom_multibranch.toolbox.attempts`` ends the test with it.
+#: sandboxes: ``hyperloom.toolbox.attempts`` ends the test with it.
 SANDBOX_ACQUIRE_TIMEOUT = "sandbox_acquire_timeout"
 
 #: A warmup request of an AgentX replay was refused as longer than the context the server serves, so the replay aborted
@@ -170,7 +170,7 @@ AGENTX_EARLY_STOP = "agentx_early_stop"
 #: (``torch.cuda.memory._dump_snapshot``; on a ROCm PyTorch ``RuntimeError: stoi`` from its addr2line symbolizer). Only a
 #: profile's ``--enable-profile-cuda-graph`` runs that dump, and it fails on what the image's PyTorch makes of the stacks it
 #: recorded, so it says nothing of the candidate, whose measurement runs without it: an infrastructure failure, which every
-#: sandbox of the image repeats (``hyperloom_multibranch.toolbox.attempts`` ends the test with it at once). The reason is
+#: sandbox of the image repeats (``hyperloom.toolbox.attempts`` ends the test with it at once). The reason is
 #: ``<this>: <the exception the dump raised>``.
 PROFILER_SNAPSHOT_FAILED = "profiler_snapshot_failed"
 
@@ -178,7 +178,7 @@ PROFILER_SNAPSHOT_FAILED = "profiler_snapshot_failed"
 #: silence (``FailedStep.SERVER_STALLED``). The profiler hung the server: on an image whose kernel tracer hangs the
 #: framework, every sandbox of that image hangs the same way at the same point, and the candidate, whose measurement runs
 #: without the profiler, is not what failed. An infrastructure failure every sandbox repeats
-#: (``hyperloom_multibranch.toolbox.attempts`` ends the test with it at once). The reason is ``<this>: <the server log's
+#: (``hyperloom.toolbox.attempts`` ends the test with it at once). The reason is ``<this>: <the server log's
 #: last line>`` when the log has one. A stall before the window opened, or after it closed, stays ``server_stalled``, and
 #: so does one whose only sign is an unanswered ``/start_profile``: the window sends it whatever the server is doing.
 PROFILER_HUNG = "profiler_hung"
@@ -187,7 +187,7 @@ PROFILER_HUNG = "profiler_hung"
 #: logs name no failure a candidate is known to cause. The profiler killed the server: an image whose activity tracer
 #: crashes a worker on live serving steps crashes it in every sandbox of that image, and the candidate, whose measurement
 #: runs without the profiler, is not what failed. An infrastructure failure a fresh sandbox likely repeats, though not
-#: when the fault was the node's (``hyperloom_multibranch.toolbox.attempts`` retries it once, on another node). The reason is ``<this>: <the round's
+#: when the fault was the node's (``hyperloom.toolbox.attempts`` retries it once, on another node). The reason is ``<this>: <the round's
 #: failure detail>`` when the round gave one. A death before the window opened stays with the logs, and so does one
 #: after it closed: after a closing ``/stop_profile`` the server answered, or, for a window that closed before the
 #: round's ``finished`` mark, after that close (``round_marks.died_in_profile_window``).
@@ -195,7 +195,7 @@ PROFILER_DIED = "profiler_died"
 
 #: The server of a profile round answered its ``/start_profile`` with an error status, and the round ended there
 #: (``FailedStep.PROFILE_REFUSED``): the image's server will not profile as the round asks, which is no candidate's
-#: doing, and every sandbox of the image refuses it the same way (``hyperloom_multibranch.toolbox.attempts`` ends the
+#: doing, and every sandbox of the image refuses it the same way (``hyperloom.toolbox.attempts`` ends the
 #: test with it at once). The reason is ``<this>: <the refused request and the status>``.
 PROFILE_REFUSED = FailedStep.PROFILE_REFUSED.value
 
@@ -229,7 +229,7 @@ PROGRAM_ERROR_CLASSES: frozenset[str] = frozenset(
 )
 
 #: The test ran past its own timeout: unclear, since a hung server and a test longer than its timeout end alike.
-#: ``hyperloom_multibranch.toolbox.attempts`` does not rerun a sweep that ends so.
+#: ``hyperloom.toolbox.attempts`` does not rerun a sweep that ends so.
 TEST_TIMEOUT_REASON = "timeout"
 #: The server could not bind its port. The launcher picks a free port and releases it before the server binds, so
 #: another process can take it in between; the candidate has no say in that, and a fresh sandbox does not repeat it.

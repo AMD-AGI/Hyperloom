@@ -14,9 +14,12 @@ from typing import Any, Mapping
 
 import yaml
 
+from hyperloom_common.env import env_bool
+
 BENCHMARK_CONFIG_ENV = "HYPERLOOM_BENCHMARK_CONFIG"
 #: The JSONL file of real prompts a fixed round sends in place of InferenceX's random ones.
 DATASET_PATH_ENV = "DATASET_PATH"
+_AGENTX_ENV = "HYPERLOOM_AGENTX"
 
 _BLOCK = "benchmark"
 _AGENTX = "agentx"
@@ -216,3 +219,30 @@ def is_agentx(benchmark: Mapping[str, Any]) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"true", "enabled", "enable", "yes", "1"}
     return value is True
+
+
+def agentx_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Return whether CLI workload translation or a bound YAML selects AgentX."""
+    return is_agentx(configured_benchmark(env)) or env_bool(_AGENTX_ENV, env=env)
+
+
+def prompt_dataset(env: Mapping[str, str] | None = None) -> str:
+    """The prompt dataset the fixed rounds send, as given: ``DATASET_PATH`` exported, else set in the bound YAML's
+    envs. Empty when they send random prompts, and for AgentX, whose rounds replay traces whatever it is set to."""
+    if agentx_enabled(env):
+        return ""
+    envs = configured_benchmark(env).get("envs")
+    bound = envs.get(DATASET_PATH_ENV) if isinstance(envs, Mapping) else None
+    return str((os.environ if env is None else env).get(DATASET_PATH_ENV) or bound or "").strip()
+
+
+def request_lengths_from_data(env: Mapping[str, str] | None = None) -> bool:
+    """Whether a round's requests take their lengths from a corpus (AgentX traces, a prompt dataset), so that ISL and
+    OSL do not bound them."""
+    return agentx_enabled(env) or bool(prompt_dataset(env))
+
+
+def is_agentx_mode(benchmark_mode: Any) -> bool:
+    """Whether a ``benchmark_mode`` (what a session records for its workload, so it outlives the shell that started
+    the run) names the agentic workload."""
+    return str(benchmark_mode or "").strip().lower() == _AGENTX

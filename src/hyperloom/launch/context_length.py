@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import sys
 
-from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
+from hyperloom.common.benchmark_config import DATASET_PATH_ENV, agentx_enabled
 from hyperloom.model_facts.model_config_utils import load_model_max_position_embeddings
 from hyperloom_common.coerce import optional_positive_int
 
@@ -22,10 +22,10 @@ _DATASET_ESTIMATE_NOTE = (
 def resolve_run_max_model_len(model: str, isl: int, osl: int, *, lengths_from_data: bool) -> tuple[int, str]:
     """The run's ``MAX_MODEL_LEN`` where no ``--max-model-len`` pins it, and where it came from: ``$MAX_MODEL_LEN``,
     else the model's native context when ``lengths_from_data`` (an AgentX trace or a prompt dataset sets the requests'
-    lengths, not ISL/OSL), else ISL+OSL+headroom clamped to that context (``"auto"``, also where it cannot be read).
-    ``hyperloom optimize`` and ``hyperloom-multibranch run`` settle the context their servers are given and their
-    accuracy evaluation runs in here. When the requests' lengths come from data and the model's context cannot be read
-    (a model not on disk yet), a NOTE on stderr says the value is a planning estimate.
+    lengths, not ISL/OSL), else ISL+OSL+headroom clamped to that context (``"auto"``, also where it cannot be read). A
+    session settles the context its servers are given and its accuracy evaluation runs in here. When the requests'
+    lengths come from data and the model's context cannot be read (a model not on disk yet), a NOTE on stderr says the
+    value is a planning estimate.
 
     Raises:
         ValueError: When ``$MAX_MODEL_LEN`` is not a positive integer.

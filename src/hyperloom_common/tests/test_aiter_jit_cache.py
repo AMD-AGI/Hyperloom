@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Filesystem contracts for shared AITER JIT cache transactions."""
+"""Filesystem contracts for shared AITER JIT cache resolution and invalidation."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def jit(tmp_path):
 
 @pytest.mark.parametrize("scope", (None, ("module_gemm", "module_absent"), (), ("module_absent",)))
 @pytest.mark.parametrize("had_build", (False, True))
-def test_scope_round_trip_preserves_unselected_modules(jit, tmp_path, scope, had_build):
+def test_scope_moves_only_selected_modules(jit, tmp_path, scope, had_build):
     if not had_build:
         (jit / "baseline.o").unlink()
         jit.rmdir()
@@ -46,25 +46,21 @@ def test_scope_round_trip_preserves_unselected_modules(jit, tmp_path, scope, had
     assert record["module_scope"] == (None if scope is None else list(scope))
     assert record["module_names"] == sorted(f"{name}.so" for name in selected)
     assert record["build_existed"] is had_build
+    assert json.loads(json.dumps(record)) == record
     assert not jit.exists()
     for name in originals:
         assert (jit.parent / f"{name}.so").exists() is (name not in selected)
-    jit.mkdir()
-    (jit / "candidate.o").write_bytes(b"candidate build")
-    for name in originals | {"module_absent", "module_new"}:
-        (jit.parent / f"{name}.so").write_bytes(b"candidate")
-
-    restored = cache.restore_jit_cache(json.loads(json.dumps(record)), jit, backup_root)
-
-    assert restored == {"status": "ok", "restored_to": str(jit)}
-    assert jit.exists() is had_build
-    assert not (jit / "candidate.o").exists()
     if had_build:
-        assert (jit / "baseline.o").read_bytes() == b"baseline build"
-    for name in originals:
-        assert (jit.parent / f"{name}.so").read_bytes() == (name.encode() if name in selected else b"candidate")
-    for name in ("module_absent", "module_new"):
-        assert (jit.parent / f"{name}.so").exists() is (scope is not None and name not in scope)
+        assert (Path(record["backup_path"]) / "baseline.o").read_bytes() == b"baseline build"
+    else:
+        assert "backup_path" not in record
+    if selected:
+        saved = Path(record["modules_backup_path"])
+        assert {path.name: path.read_bytes() for path in saved.iterdir()} == {
+            f"{name}.so": name.encode() for name in selected
+        }
+    else:
+        assert "modules_backup_path" not in record
     assert (jit.parent / "__init__.py").is_file()
     assert (jit.parent / "nested" / "untouched.so").read_bytes() == b"nested"
 
@@ -88,76 +84,6 @@ def test_invalid_scope_fails_without_moving_build(jit, tmp_path, scope):
     assert (jit.parent / "module_gemm.so").read_bytes() == b"module_gemm"
 
 
-def test_legacy_record_without_scope_restores_only_build(jit, tmp_path):
-    backup_root = tmp_path / "backups"
-    record = cache.invalidate_jit_cache(jit, backup_root, ())
-    record.pop("module_scope")
-    record.pop("module_names")
-    record.pop("build_existed")
-    candidate = jit.parent / "candidate.so"
-    candidate.write_bytes(b"candidate")
-    result = cache.restore_jit_cache(record, jit, backup_root)
-    assert result["status"] == "ok", result
-    assert candidate.read_bytes() == b"candidate"
-    assert (jit.parent / "module_gemm.so").read_bytes() == b"module_gemm"
-    assert (jit / "baseline.o").read_bytes() == b"baseline build"
-
-
-def test_legacy_clean_record_removes_build_only(jit, tmp_path):
-    record = {"status": "clean", "src": str(jit)}
-    result = cache.restore_jit_cache(record, jit, tmp_path / "backups")
-    assert result["status"] == "ok", result
-    assert not jit.exists()
-    assert (jit.parent / "module_gemm.so").read_bytes() == b"module_gemm"
-
-
-@pytest.mark.parametrize("missing", ("backup_path", "modules_backup_path", "module_file", "module_names"))
-def test_missing_or_incomplete_backup_does_not_delete_candidates(jit, tmp_path, missing):
-    backup_root = tmp_path / "backups"
-    record = cache.invalidate_jit_cache(jit, backup_root)
-    if missing in {"backup_path", "modules_backup_path"}:
-        record[missing] = str(backup_root / "absent")
-    elif missing == "module_file":
-        (Path(record["modules_backup_path"]) / "module_gemm.so").unlink()
-    else:
-        record["module_names"].append("unrecorded.so")
-    jit.mkdir()
-    (jit / "candidate.o").write_bytes(b"candidate build")
-    candidate = jit.parent / "module_gemm.so"
-    candidate.write_bytes(b"candidate")
-
-    result = cache.restore_jit_cache(record, jit, backup_root)
-
-    assert result["status"] == "failed", result
-    assert candidate.read_bytes() == b"candidate"
-    assert (jit / "candidate.o").read_bytes() == b"candidate build"
-
-
-@pytest.mark.parametrize(
-    "change",
-    (
-        {"module_scope": "all"},
-        {"module_scope": []},
-        {"module_scope": ["module_other"]},
-        {"module_scope": "absent"},
-    ),
-)
-def test_unknown_or_conflicting_scope_cannot_expand_restore(jit, tmp_path, change):
-    backup_root = tmp_path / "backups"
-    record = cache.invalidate_jit_cache(jit, backup_root, ("module_gemm",))
-    record.update(change)
-    if change.get("module_scope") == "absent":
-        record.pop("module_scope")
-    candidate = jit.parent / "module_gemm.so"
-    candidate.write_bytes(b"candidate")
-
-    result = cache.restore_jit_cache(record, jit, backup_root)
-
-    assert result["status"] == "failed", result
-    assert candidate.read_bytes() == b"candidate"
-    assert (jit.parent / "module_other.so").read_bytes() == b"module_other"
-
-
 def test_move_failure_rolls_back_and_allows_new_attempt(jit, tmp_path, monkeypatch):
     real_move = cache.shutil.move
 
@@ -174,48 +100,6 @@ def test_move_failure_rolls_back_and_allows_new_attempt(jit, tmp_path, monkeypat
     assert (jit.parent / "module_attention.so").read_bytes() == b"module_attention"
     monkeypatch.setattr(cache.shutil, "move", real_move)
     assert cache.invalidate_jit_cache(jit, tmp_path / "backups")["status"] == "ok"
-
-
-@pytest.mark.parametrize("failure", ("copy", "move"))
-def test_restore_failure_keeps_backup_retryable(jit, tmp_path, monkeypatch, failure):
-    backup_root = tmp_path / "backups"
-    record = cache.invalidate_jit_cache(jit, backup_root)
-    saved_build = Path(record["backup_path"])
-    target = "copy2" if failure == "copy" else "move"
-    real = getattr(cache.shutil, target)
-
-    def fail(*args, **kwargs):
-        raise OSError("simulated restore failure")
-
-    monkeypatch.setattr(cache.shutil, target, fail)
-    assert cache.restore_jit_cache(record, jit, backup_root)["status"] == "failed"
-    assert saved_build.is_dir()
-    monkeypatch.setattr(cache.shutil, target, real)
-    assert cache.restore_jit_cache(record, jit, backup_root)["status"] == "ok"
-    assert (jit / "baseline.o").read_bytes() == b"baseline build"
-    assert (jit.parent / "module_gemm.so").read_bytes() == b"module_gemm"
-
-
-@pytest.mark.parametrize("key", ("src", "backup_path", "modules_backup_path"))
-def test_untrusted_record_paths_preserve_candidate(jit, tmp_path, key):
-    backup_root = tmp_path / "backups"
-    record = cache.invalidate_jit_cache(jit, backup_root)
-    outside = tmp_path / "outside" / "build"
-    outside.mkdir(parents=True)
-    record[key] = str(outside)
-    candidate = jit.parent / "module_gemm.so"
-    candidate.write_bytes(b"candidate")
-    assert cache.restore_jit_cache(record, jit, backup_root)["status"] == "failed"
-    assert candidate.read_bytes() == b"candidate"
-
-
-def test_restore_rejects_backup_inside_candidate_build(jit, tmp_path):
-    nested = jit / "backup"
-    nested.mkdir()
-    record = {"status": "ok", "src": str(jit), "backup_path": str(nested)}
-    result = cache.restore_jit_cache(record, jit, tmp_path)
-    assert result["status"] == "failed"
-    assert (jit / "baseline.o").read_bytes() == b"baseline build"
 
 
 @pytest.mark.parametrize("value", ("", " missing cache ", "~/literal"))
@@ -363,17 +247,15 @@ def test_serving_context_retains_caller_probes_only_when_package_missing(tmp_pat
     )
 
 
-@pytest.mark.parametrize("alias_side", ("src", "expected"))
-def test_build_leaf_alias_is_never_trusted(jit, tmp_path, monkeypatch, alias_side):
+def test_build_leaf_alias_is_refused(jit, tmp_path, monkeypatch):
     alias = tmp_path / "victim" / "build"
     real_resolve, real_symlink = Path.resolve, Path.is_symlink
     monkeypatch.setattr(
         Path, "resolve", lambda self, *args, **kwargs: real_resolve(jit if self == alias else self, *args, **kwargs)
     )
     monkeypatch.setattr(Path, "is_symlink", lambda self: self == alias or real_symlink(self))
-    src, expected = (alias, jit) if alias_side == "src" else (jit, alias)
-    assert not cache.trusted_jit_build_dir(src, expected)
     assert cache.invalidate_jit_cache(alias, tmp_path / "backup")["status"] == "failed"
+    assert (jit / "baseline.o").read_bytes() == b"baseline build"
 
 
 @pytest.mark.parametrize("path_kind", ("build_file", "module_directory", "nested_backup"))
@@ -424,41 +306,14 @@ def test_failed_rollback_reports_recoverable_backup_locations(jit, tmp_path, mon
     assert (jit.parent / "module_attention.so").read_bytes() == b"module_attention"
 
 
-@pytest.mark.parametrize("record", (None, {}, {"status": "failed"}, {"status": "ok"}))
-def test_restore_skips_without_a_recorded_destination(tmp_path, record):
-    assert cache.restore_jit_cache(record, tmp_path / "build", tmp_path)["status"] == "skipped"
-
-
-@pytest.mark.parametrize(
-    "change",
-    ({"build_existed": False}, {"backup_path": ""}, {"build_existed": "yes"}, {"module_names": "module.so"}),
-)
-def test_inconsistent_inventory_preserves_candidates(jit, tmp_path, change):
-    backup_root = tmp_path / "backups"
-    record = cache.invalidate_jit_cache(jit, backup_root)
-    record.update(change)
-    candidate = jit.parent / "new.so"
-    candidate.write_bytes(b"candidate")
-    assert cache.restore_jit_cache(record, jit, backup_root)["status"] == "failed"
-    assert candidate.read_bytes() == b"candidate"
-
-
-def test_candidate_module_directory_fails_before_cleanup(jit, tmp_path):
-    backup_root = tmp_path / "backups"
-    record = cache.invalidate_jit_cache(jit, backup_root)
-    (jit.parent / "invalid.so").mkdir()
-    candidate = jit.parent / "candidate.so"
-    candidate.write_bytes(b"candidate")
-    assert cache.restore_jit_cache(record, jit, backup_root)["status"] == "failed"
-    assert candidate.read_bytes() == b"candidate"
-
-
-def test_trusted_path_resolution_failure_is_false(jit, monkeypatch):
+def test_path_resolution_failure_fails_before_mutation(jit, tmp_path, monkeypatch):
     def fail_resolve(*args, **kwargs):
         raise RuntimeError("symlink loop")
 
     monkeypatch.setattr(Path, "resolve", fail_resolve)
-    assert not cache.trusted_jit_build_dir(jit, jit)
+    assert cache.invalidate_jit_cache(jit, tmp_path / "backups")["status"] == "failed"
+    assert (jit / "baseline.o").read_bytes() == b"baseline build"
+    assert (jit.parent / "module_gemm.so").read_bytes() == b"module_gemm"
 
 
 def test_core_loads_as_standalone_stdlib_file(tmp_path):
@@ -483,7 +338,6 @@ assert module.resolve_serving_context() == (package, package / 'jit' / 'build')
 assert not any(name.startswith(('hyperloom', 'aiter', 'torch')) for name in sys.modules)
 record = module.invalidate_jit_cache(root / 'jit' / 'build', root / 'backups', ())
 assert record['status'] == 'clean', record
-assert module.restore_jit_cache(record, root / 'jit' / 'build', root / 'backups')['status'] == 'ok'
 """
     proc = subprocess.run(
         [sys.executable, "-I", "-S", "-B", "-c", script, str(copied), str(tmp_path)],

@@ -8,12 +8,9 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-import yaml
 
-from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.frameworks.framework_registry import expert_parallel_flag, server_args_env_name
 
 from hyperloom.launch.server_args import merge_server_args
@@ -179,63 +176,8 @@ def seal_server_argv(
     return sealed
 
 
-class ConfigUnreadable(Exception):
-    """A materialised benchmark YAML that cannot be read as a config."""
-
-
-def config_point(config_path: str | Path) -> BenchmarkPoint:
-    """Read the point a materialised benchmark YAML holds.
-
-    Raises:
-        ConfigUnreadable: When the file cannot be opened, is not UTF-8, is not
-            YAML a safe loader can construct, or holds no ``benchmark`` mapping.
-    """
-    try:
-        return read_benchmark_point(Path(config_path))
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise ConfigUnreadable(f"{config_path}: {exc}") from exc
-
-
-def config_server_argv(config_path: str | Path) -> ServerArgv:
-    """Return the sealed argv a materialised config will launch with.
-
-    Args:
-        config_path: Path to the materialised YAML.
-
-    Returns:
-        ServerArgv: The argv carried by the config's benchmark envs.
-
-    Raises:
-        ConfigUnreadable: When the config cannot be read.
-    """
-    point = config_point(config_path)
-    return _sealed(point.framework, str(point.envs.get(server_args_env_name(point.framework)) or "").strip())
-
-
-def config_launch_env(config_path: str | Path, base: Mapping[str, str]) -> dict[str, str]:
-    """Return the environment the server will be launched into.
-
-    Args:
-        config_path: Path to the materialised YAML.
-        base: The environment the benchmark subprocess is handed.
-
-    Returns:
-        dict[str, str]: ``base`` overlaid with the config's benchmark envs.
-
-    Raises:
-        ConfigUnreadable: When the config cannot be read.
-    """
-    merged = {str(key): str(value) for key, value in base.items()}
-    merged.update({str(key): str(value) for key, value in config_point(config_path).envs.items() if value is not None})
-    return merged
-
-
 __all__ = [
-    "ConfigUnreadable",
     "ServerArgv",
     "add_server_arg_unless_pinned",
-    "config_launch_env",
-    "config_point",
-    "config_server_argv",
     "seal_server_argv",
 ]

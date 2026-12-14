@@ -13,8 +13,8 @@
 #   MODEL            --model, verbatim
 #
 # Anything else the benchmark reads -- EXAMPLE_WORKERS and EXAMPLE_CHUNK here --
-# arrives as ordinary environment, either from --extra-env or from a variant the
-# optimizer is trying. That is the whole mechanism: the loop restarts this script
+# arrives as ordinary environment, either from --extra-env or from a change a
+# specialist is testing. That is the whole mechanism: each test restarts this script
 # with different environment and compares what comes back.
 set -euo pipefail
 

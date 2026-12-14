@@ -4,12 +4,11 @@
 """What a specialist of a server built from its checkout reads of the model files a launch names.
 
 Such a specialist is told to list the directory of every model file its launch names, following symlinks, for other
-builds of that file. In a sandbox it sees its model's directory and nothing a link in it leads to, and nothing of a
-file the launch names elsewhere. So what it reads is derived here from the launch, once for a single-branch and a
-multi-branch specialist alike: the directory behind the served model file where that file is a link, and the directory
-of each file the base launch names with a flag the rule pack lists as naming an auxiliary model
-(``NATIVE_AUX_MODEL_FLAGS``), with the one behind it. A directory that is more than a model's gives the file in it
-alone (:func:`_shown`). A framework the rule pack lists no such flag of gains nothing.
+builds of that file. In a sandbox it sees its model's directory and nothing a link in it leads to, and nothing of a file
+the launch names elsewhere. So what it reads is derived here from the launch: the directory behind the served model file
+where that file is a link, and the directory of each file the base launch names with a flag the rule pack lists as
+naming an auxiliary model (``NATIVE_AUX_MODEL_FLAGS``), with the one behind it. A directory that is more than a model's
+gives the file in it alone (:func:`_shown`). A framework the rule pack lists no such flag of gains nothing.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ import logging
 import os
 from pathlib import Path
 
-from hyperloom.common.confinement import credential_paths
+from hyperloom.common.isolation.confinement import credential_paths
 from hyperloom.common.outside_facts import NATIVE_AUX_MODEL_FLAGS
 from hyperloom.frameworks.framework_registry import native_component
 from inference_suite.argv import canonical_flag_name, flag_occurrences

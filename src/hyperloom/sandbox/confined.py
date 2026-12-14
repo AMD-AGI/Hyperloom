@@ -6,7 +6,7 @@
 A test's server runs a branch's patches. Every sandbox's processes run as the provider's own account; where a provider
 is given a :class:`RunnerPlan` (:attr:`~hyperloom.sandbox.local.ProcessUsers.plan`), bubblewrap is what keeps them
 apart from the app and from each other: they run in it where the chooser gives it
-(:func:`~hyperloom.common.agent_isolation.choose_test_isolation`), and as before where it does not, which is said once
+(:func:`~hyperloom.common.isolation.agent_isolation.choose_test_isolation`), and as before where it does not, which is said once
 at WARNING; a hosted run refuses that instead. Each sandbox starts from an empty root: its
 ``fs/`` (the file API's ``/in``, ``/out`` and ``/work``) and a private ``/tmp`` and full-size ``/dev/shm`` are
 writable, and so is a sealed sandbox's own ``private/``, where its runner reads its signing key and then removes it
@@ -22,14 +22,14 @@ The launcher runs inside, so its subreaper keeps what the command leaves in the 
 (:data:`~hyperloom.sandbox.card_occupancy.SANDBOX_TAG_ENV`) is set inside only: bubblewrap's own processes carry no
 mark, a reap's SIGTERM reaches the sandbox's processes with their grace, and the tag sweep and the card guard find
 them by it as before. A sealed sandbox runs one command, in a pid namespace of its own; any other runs its commands in
-one holder's (:class:`~hyperloom_common.bwrap.Holder`), so a later command sees and stops what an earlier one started,
+one holder's (:class:`~hyperloom.common.isolation.bwrap.Holder`), so a later command sees and stops what an earlier one started,
 as it would on the host.
 
 A sandbox whose paths bubblewrap cannot bind safely runs as before, said at WARNING, and a hosted run refuses it: a
 plan's path that is itself one of the app's credential locations (a home, a login file) is one, since a mask hides
 what lies below a bind, never the bound path itself, and so is a plan whose maker refused a tree it found
 (:attr:`RunnerPlan.refused`). A sealed sandbox, whose one launch finds its scratch as it was made, falls back to a
-fresh ``/tmp`` of its own where a bubblewrap older than :data:`~hyperloom_common.bwrap.NESTED_SAFE` refuses binds below
+fresh ``/tmp`` of its own where a bubblewrap older than :data:`~hyperloom.common.isolation.bwrap.NESTED_SAFE` refuses binds below
 a bound one.
 
 Tests unconfined only because bubblewrap's probe gave no answer in time are so for that launch alone: the next
@@ -48,9 +48,9 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from hyperloom_common.bwrap import NESTED_SAFE, BwrapPolicy, BwrapPolicyError, Holder, Scratch
+from hyperloom.common.isolation.bwrap import NESTED_SAFE, BwrapPolicy, BwrapPolicyError, Holder, Scratch
 
-from hyperloom.common.agent_isolation import (
+from hyperloom.common.isolation.agent_isolation import (
     BWRAP,
     NONE,
     REFUSED,
@@ -59,7 +59,7 @@ from hyperloom.common.agent_isolation import (
     NoIsolation,
     choose_test_isolation,
 )
-from hyperloom.common.confinement import Confinement, credential_paths, toolchain_paths
+from hyperloom.common.isolation.confinement import Confinement, credential_paths, toolchain_paths
 from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
 from hyperloom.sandbox.socket import SandboxDenied
 
@@ -195,7 +195,7 @@ def _within(path: Path, trees: Sequence[Path]) -> bool:
 
 def _credential_locations(paths: Sequence[Path], env: Mapping[str, str], trees: Sequence[Path]) -> tuple[str, ...]:
     """Why each of ``paths`` that is, resolved, one of the credential locations of the app or of the sandbox's
-    environment ``env`` (a home, a login file or directory; :func:`~hyperloom.common.confinement.credential_paths`
+    environment ``env`` (a home, a login file or directory; :func:`~hyperloom.common.isolation.confinement.credential_paths`
     with nothing allowed names each, whole) must not be bound: a mask hides what lies below a bound path, never the
     path itself, so its bind would show every credential in it."""
     locations = set(credential_paths(env, writable=trees))
@@ -305,7 +305,7 @@ class SandboxConfiner:
 
 def sandbox_confiner(plan: RunnerPlan, *, base: Path, python: str) -> SandboxConfiner:
     """How a provider with ``plan`` confines its sandboxes
-    (:func:`~hyperloom.common.agent_isolation.choose_test_isolation`); tests that will run unconfined are said once, at
+    (:func:`~hyperloom.common.isolation.agent_isolation.choose_test_isolation`); tests that will run unconfined are said once, at
     WARNING, with the reasons.
 
     Raises:
@@ -319,13 +319,13 @@ def sandbox_confiner(plan: RunnerPlan, *, base: Path, python: str) -> SandboxCon
 
 def local_test_isolation() -> tuple[str, tuple[str, ...]]:
     """How a local test sandbox is launched now, as a session's record names it, and why it is not isolated:
-    :data:`~hyperloom.common.agent_isolation.BWRAP`; :data:`~hyperloom.common.agent_isolation.NONE`
-    (unconfined, as before) with the reasons of both tiers; or :data:`~hyperloom.common.agent_isolation.REFUSED` with
+    :data:`~hyperloom.common.isolation.agent_isolation.BWRAP`; :data:`~hyperloom.common.isolation.agent_isolation.NONE`
+    (unconfined, as before) with the reasons of both tiers; or :data:`~hyperloom.common.isolation.agent_isolation.REFUSED` with
     them, in a hosted run where bubblewrap cannot sandbox a test. Never raises.
 
     This is the tier, as the chooser gives it: a sandbox whose own paths bubblewrap cannot bind safely
     (:meth:`SandboxConfiner.confine`) runs as before even where this says
-    :data:`~hyperloom.common.agent_isolation.BWRAP`, which its own WARNING says; a hosted run refuses it."""
+    :data:`~hyperloom.common.isolation.agent_isolation.BWRAP`, which its own WARNING says; a hosted run refuses it."""
     try:
         found = choose_test_isolation()
     except IsolationRefused as refused:

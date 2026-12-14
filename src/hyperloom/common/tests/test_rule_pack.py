@@ -174,6 +174,7 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "SGLANG_CUDA_GRAPH_CAPTURE_END": _SGLANG_CUDA_GRAPH_CAPTURE_END,
     "SGLANG_IMAGE_AITER_CONFIGS": "/sgl-workspace/aiter/aiter/configs",
     "SGLANG_IMAGE_WORKSPACE": "/sgl-workspace",
+    "SGLANG_JIT_CACHE_ENV": "SGLANG_JIT_CACHE_DIR",
     "TRANSFORMERS_DOES_NOT_RECOGNIZE": "Transformers does not recognize",
     "TRANSFORMERS_UNKNOWN_ARCHITECTURE": "does not recognize this architecture",
     "TORCH_MEMORY_SNAPSHOT_FRAME": r"\bin (?:_dump_snapshot|_post_process_after_profile)\s*$|\b_cuda_memorySnapshot\(",

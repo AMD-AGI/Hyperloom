@@ -22,15 +22,8 @@ import pytest
 
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts, theirs
 from hyperloom.measure.runner import cache_build
-from hyperloom.measure.runner.cache_build_lock import exclusive
-from hyperloom.measure.runner.cache_build import (
-    BuildOptions,
-    CacheBuildError,
-    CacheConflict,
-    CacheEntry,
-    build_lock,
-    ensure_runner_cache,
-)
+from hyperloom.measure.runner.cache_build_lock import CacheBuildError, build_lock, exclusive
+from hyperloom.measure.runner.cache_build import BuildOptions, CacheConflict, CacheEntry, ensure_runner_cache
 from hyperloom.measure.runner.cache_layout import (
     BOOTSTRAP_NAME,
     MANIFEST_NAME,

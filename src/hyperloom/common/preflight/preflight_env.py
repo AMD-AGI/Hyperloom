@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Preflight env loading: the repo ``.env``, the kernel-agent env file, provider-only mode, and runtime paths."""
+"""Preflight env loading: the repo ``.env``, the kernel-agent env file, and provider-only mode."""
 
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import io
 import os
 import re
@@ -17,14 +16,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom.common.preflight import PreflightRefused, exit_on_refusal
+from hyperloom.common.preflight import PreflightRefused
 from hyperloom.common.dep_checkouts import repo_root
 from hyperloom.common.env_safety import (
     filter_untrusted_env_mapping,
     is_allowed_dotenv_key,
     is_allowed_kernel_agent_env_key,
     is_lent_not_private_dotenv_assignment,
-    is_python_package_root,
 )
 from hyperloom_common.env import env_bool
 from hyperloom_common.llm.llm_config import is_anthropic_only, is_openai_only, provider_model_defaults
@@ -118,7 +116,7 @@ _DOTENV_CREDENTIAL_KEYS: tuple[str, ...] = (
     "ANTHROPIC_CUSTOM_HEADERS",
     "CLAUDE_CODE_OAUTH_TOKEN",
 )
-# Their retired spellings: a .env that keeps no credentials lends none of these either (load_dotenv_fallback).
+# Their retired spellings: a .env that keeps no credentials lends none of these either (load_dotenv).
 # RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS in assets/runtime_env.sh, which load_dotenv_no_clobber skips and
 # write_env_file removes.
 _DOTENV_RETIRED_CREDENTIAL_KEYS: tuple[str, ...] = (
@@ -156,12 +154,6 @@ def _shell_lines(text: str) -> str:
     that holds one is still one comment, as the shell reads it; universal newlines would make an assignment of what
     follows it."""
     return "\n".join(line.removesuffix("\r") for line in text.split("\n"))
-
-
-def load_dotenv_fallback() -> dict[str, Any]:
-    """:func:`load_dotenv`, exiting 2 with why when it refuses the run, as ``hyperloom optimize``'s preflight does."""
-    with exit_on_refusal():
-        return load_dotenv()
 
 
 def load_dotenv() -> dict[str, Any]:
@@ -256,106 +248,6 @@ def _load_moved_dotenv_credentials(env_file: Path, elsewhere: str) -> dict[str, 
     return {"why": elsewhere, "vars_loaded": loaded, "source": str(env_path) if env_path else None}
 
 
-def _prepend_path(var: str, entry: str) -> None:
-    """Prepend ``entry`` to a ``:``-separated env var, skipping if already leading."""
-    if not entry:
-        return
-    current = os.environ.get(var, "")
-    parts = [p for p in current.split(os.pathsep) if p]
-    if parts and parts[0] == entry:
-        return
-    parts = [entry] + [p for p in parts if p != entry]
-    os.environ[var] = os.pathsep.join(parts)
-
-
-_ROCM_SDK_WHEEL_PACKAGES: tuple[str, ...] = (
-    "_rocm_sdk_core",
-    "_rocm_sdk_libraries",
-    "_rocm_sdk_devel",
-)
-_LIB = "lib"
-_ROCM_SDK_WHEEL_LIB_SUBDIRS: tuple[str, ...] = (
-    _LIB,
-    "lib/host-math/lib",
-    "lib/rocm_sysdeps/lib",
-)
-
-
-def _rocm_sdk_wheel_roots() -> list[Path]:
-    """Importable ``_rocm_sdk_*`` package roots, in package order.
-
-    TheRock splits libraries across up to three namespace packages
-    (``_rocm_sdk_core``, ``_rocm_sdk_libraries``, ``_rocm_sdk_devel``); which
-    ones are installed depends on the wheel's build profile. Returns [] on a
-    standard ``/opt/rocm`` image, where none of these packages are importable.
-    """
-    roots: list[Path] = []
-    for pkg in _ROCM_SDK_WHEEL_PACKAGES:
-        spec = importlib.util.find_spec(pkg)
-        if spec and spec.origin:
-            roots.append(Path(spec.origin).resolve().parent)
-    return roots
-
-
-def _rocm_sdk_wheel_lib_dirs() -> list[str]:
-    """Lib dirs for TheRock's pip-packaged ROCm (``_rocm_sdk_*`` wheels).
-
-    Each package can nest libraries under subdirs (host-math, rocm_sysdeps) the
-    dynamic loader does not search by default.
-    """
-    dirs: list[str] = []
-    for root in _rocm_sdk_wheel_roots():
-        for subdir in _ROCM_SDK_WHEEL_LIB_SUBDIRS:
-            candidate = root / subdir
-            if candidate.is_dir():
-                dirs.append(str(candidate))
-    return dirs
-
-
-def _derive_rocm_path() -> None:
-    """Point ROCM_PATH at a wheel carrying the unversioned ``librocm_smi64.so``.
-
-    GPU tooling that ctypes-loads ``$ROCM_PATH/lib/librocm_smi64.so`` defaults to
-    ``/opt/rocm``, which a wheel install never creates. Without this derivation the
-    loader finds no library and card discovery reports zero GPUs.
-
-    The file decides, not the package: only the devel wheel ships the unversioned
-    development symlink, while core has just ``librocm_smi64.so.1``, which that load
-    does not find.
-    """
-    current = os.environ.get("ROCM_PATH", "")
-    if current and Path(current).is_dir():
-        return
-    for root in _rocm_sdk_wheel_roots():
-        if (root / _LIB / "librocm_smi64.so").is_file():
-            os.environ["ROCM_PATH"] = str(root)
-            return
-
-
-def derive_runtime_paths() -> None:
-    """Rebuild PATH / LD_LIBRARY_PATH from .env-loaded roots (replaces hyperloom.env.sh)."""
-    venv = os.environ.get("VIRTUAL_ENV", "")
-    if venv:
-        _prepend_path("PATH", str(Path(venv) / "bin"))
-    _derive_rocm_path()
-    rocm = os.environ.get("ROCM_PATH", "")
-    if rocm:
-        _prepend_path("PATH", str(Path(rocm) / "bin"))
-        _prepend_path("LD_LIBRARY_PATH", str(Path(rocm) / _LIB))
-    for lib_dir in reversed(_rocm_sdk_wheel_lib_dirs()):
-        _prepend_path("LD_LIBRARY_PATH", lib_dir)
-    vllm_root = os.environ.get("VLLM_VENV_ROOT", "")
-    if os.environ.get("FRAMEWORK", "").strip().lower() == "vllm" and vllm_root:
-        _prepend_path("PATH", str(Path(vllm_root) / "bin"))
-
-    # Reconstruct the installer's import roots instead of accepting raw PATH/PYTHONPATH assignments from files.
-    package_parent = Path(__file__).resolve().parents[2].parent
-    root = Path(os.environ.get("REPO_ROOT") or package_parent)
-    for candidate in (root / "src", root):
-        if (candidate / "hyperloom").is_dir() and not is_python_package_root(candidate.as_posix()):
-            _prepend_path("PYTHONPATH", str(candidate))
-
-
 _SHELL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -417,7 +309,7 @@ def dotenv_is_authoritative(env_file: Path) -> bool:
 def _workspace_selection() -> Mapping[str, str]:
     """The variables that select this run's workspace and so its runtime dir.
 
-    That is the environment, which ``load_dotenv_fallback`` has already filled from ``.env``, except where a ``.env``
+    That is the environment, which ``load_dotenv`` has already filled from ``.env``, except where a ``.env``
     written by ``hyperloom setup`` (:func:`dotenv_is_authoritative`) names the workspace itself and the shell's copies
     are stale. This mirrors ``runtime_env.sh`` (``runtime_env_forget_stale_workspace``), which install.sh runs;
     ``test_install_session_paths.py`` holds the two to the same answer.
@@ -470,41 +362,17 @@ def _legacy_kernel_agent_env(runtime_dir: str, user_data: str) -> set[str]:
     return places
 
 
-def _kernel_agent_env_path() -> Path:
-    """The kernel-agent env file this run sources; raises :class:`PreflightRefused` when it cannot be resolved, does
-    not exist, or is not private.
+def _check_kernel_agent_env_path(env_path: Path) -> None:
+    """Raise :class:`PreflightRefused` when the kernel-agent env file at ``env_path`` or its directory is not private.
 
-    Its directory and the file, where they exist, are held to ``_kernel_agent_env_problem`` before anything is read.
+    Each is held to ``_kernel_agent_env_problem`` before anything is read.
     """
-    candidate = _kernel_agent_env_candidate()
-
-    if not candidate:
-        raise PreflightRefused(
-            "Preflight: ERROR — none of $KERNEL_AGENT_ENV, $HYPERLOOM_RUNTIME_DIR, $USER_DATA_PATH is set. Cannot "
-            "resolve kernel-agent.env.sh. Run "
-            "src/hyperloom/host_setup/assets/install.sh and export "
-            "USER_DATA_PATH=/path/to/sessions first."
-        )
-    env_path = Path(candidate)
     for entry, is_dir in ((env_path.parent, True), (env_path, False)):
         try:
             entry_stat = entry.lstat()
         except OSError:
             continue
         _require_private_kernel_agent_env(env_path, entry, entry_stat, is_dir=is_dir)
-    if not env_path.is_file():
-        raise PreflightRefused(
-            f"Preflight: ERROR — kernel-agent env file not found at "
-            f"{env_path}. install.sh writes it into this container's "
-            f"temporary directory, never onto shared storage, so it does "
-            f"not outlive the container. Either "
-            f"(a) re-run src/hyperloom/host_setup/assets/install.sh from this checkout in "
-            f"this container with the same USER_DATA_PATH (it writes the file where this check looks), or "
-            f"(b) set $KERNEL_AGENT_ENV to point at an existing file. "
-            f"Aborting now (was: silently warning and "
-            f"letting trace_analyze fail 10h in)."
-        )
-    return env_path
 
 
 def _kernel_agent_env_problem(entry_stat: os.stat_result, *, is_dir: bool, also_owner: int | None = None) -> str | None:
@@ -547,7 +415,7 @@ def _read_kernel_agent_env(env_path: Path) -> str:
     """The text of ``env_path``, checked again on the descriptors it is read through.
 
     The directory is opened without following a link and the file opened inside it the same way, so neither can be
-    swapped between ``_kernel_agent_env_path``'s check and this read.
+    swapped between ``_check_kernel_agent_env_path`` and this read.
     """
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     dir_fd = os.open(env_path.parent, flags | os.O_DIRECTORY)
@@ -628,46 +496,36 @@ def _dotenv_credentials_elsewhere(env_file: Path, parsed: Mapping[str, str] | No
 def _kernel_agent_env_credentials() -> tuple[Path | None, dict[str, str]]:
     """The kernel-agent env file install.sh wrote in this container, and its ``_DOTENV_CREDENTIAL_KEYS`` read as data.
 
-    No file and no credentials when install.sh has not written one: ``load_kernel_agent_env_fallback``, which runs
-    next, stops the run and says why. A file another account could have written is refused, unread, as that step
-    refuses it (:class:`PreflightRefused`). A copy of ``runtime_env_load_kernel_agent_credentials`` in assets/runtime_env.sh.
+    No file and no credentials when install.sh has not written one. A file another account could have written is
+    refused, unread (:class:`PreflightRefused`), as ``load_kernel_agent_env_if_written`` refuses it. A copy of
+    ``runtime_env_load_kernel_agent_credentials`` in assets/runtime_env.sh.
     """
-    if not _kernel_agent_env_written():
+    env_path = _written_kernel_agent_env()
+    if env_path is None:
         return None, {}
-    env_path = _kernel_agent_env_path()
+    _check_kernel_agent_env_path(env_path)
     parsed = _parse_env_assignments(_kernel_agent_env_text(env_path))
     return env_path, {key: parsed[key] for key in _DOTENV_CREDENTIAL_KEYS if parsed.get(key)}
 
 
-def _kernel_agent_env_written() -> bool:
-    """Whether there is anything at the kernel-agent env file's path (``_kernel_agent_env_candidate``)."""
+def _written_kernel_agent_env() -> Path | None:
+    """The kernel-agent env file's path (``_kernel_agent_env_candidate``) when there is anything at it, else None."""
     candidate = _kernel_agent_env_candidate()
-    return bool(candidate) and os.path.lexists(candidate)
-
-
-def load_kernel_agent_env_fallback() -> dict[str, Any]:
-    """:func:`_load_kernel_agent_env`, exiting 2 with why when the file is missing or refused, as ``hyperloom
-    optimize``'s preflight requires the file install.sh writes."""
-    with exit_on_refusal():
-        return _load_kernel_agent_env()
+    return Path(candidate) if candidate and os.path.lexists(candidate) else None
 
 
 def load_kernel_agent_env_if_written() -> dict[str, Any]:
-    """:func:`_load_kernel_agent_env` when install.sh wrote the file in this container, skipped when nothing is at its
-    path; raises :class:`PreflightRefused` when the file there is refused."""
-    if not _kernel_agent_env_written():
+    """Auto-source the kernel-agent env file install.sh wrote in this container (see ``_kernel_agent_env_candidate``),
+    skipped when nothing is at its path; raises :class:`PreflightRefused` when the file there is refused or sets no
+    supported variable."""
+    env_path = _written_kernel_agent_env()
+    if env_path is None:
         return {
             "status": _SKIPPED,
             "skip_reason": "kernel_agent_env_missing",
             "detail": {"vars_loaded": 0, "env_file": None},
         }
-    return _load_kernel_agent_env()
-
-
-def _load_kernel_agent_env() -> dict[str, Any]:
-    """Auto-source the installer-written kernel-agent env file (see ``_kernel_agent_env_candidate``); raises
-    :class:`PreflightRefused` when it is missing, refused, or sets no supported variable."""
-    env_path = _kernel_agent_env_path()
+    _check_kernel_agent_env_path(env_path)
     parsed_file_vars = _parse_env_assignments(_kernel_agent_env_text(env_path))
     file_vars, dropped_file_vars = filter_untrusted_env_mapping(
         parsed_file_vars,

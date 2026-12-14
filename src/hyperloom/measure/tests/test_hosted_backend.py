@@ -864,7 +864,6 @@ def test_the_sheet_carries_only_whitelisted_variables_and_never_a_credential(rig
         "HF_TOKEN": "secret",
         "HYPERLOOM_AGENTX": "1",
         "PATH": "/x",
-        "INFERENCE_OPTIMIZER_SERVER_ARGS": "--a",
         "INFERENCE_OPTIMIZER_EXTRA_ENV": '{"HF_TOKEN": "secret"}',
     }
     r = rig(spec={"process_environ": environ, "platform_env": {"NCCL_IB_SL": "3", "MASTER_ADDR": "m", "HOME": "/h"}})

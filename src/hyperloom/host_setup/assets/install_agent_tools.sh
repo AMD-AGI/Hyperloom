@@ -187,16 +187,15 @@ ensure_patch_tools() {
 
 # Pin `ts` (from the `moreutils` Debian/Ubuntu package) so timestamp-prefixed
 # logging in downstream benchmark wrappers (any
-# `cmd 2>&1 | ts '[%H:%M:%S]'` shim the optimizer fork-execs) doesn't blow
+# `cmd 2>&1 | ts '[%H:%M:%S]'` shim a session fork-execs) doesn't blow
 # up with `ts: command not found`.
 #
 # Background: stripped upstream runtime images (minimal SGLang/vLLM serving
 # images, as opposed to the `rocm/hyperloom` ones) ship without moreutils.
 # When a wrapper pipes its stdout/stderr through `ts` for per-line timestamps
 # and `ts` is missing, bash propagates exit code 127 up through the pipeline.
-# The driving inference_optimizer validate_stack executor sees
-# `subprocess_nonzero`, classifies the run as a baseline failure, and loops —
-# burning minutes per iteration on a one-line apt fix. moreutils itself is a
+# The session sees `subprocess_nonzero` and classifies the run as a baseline
+# failure, over a one-line apt fix. moreutils itself is a
 # tiny perl-only package (<1 MB with deps), so this is a strict win over the
 # retry cost.
 #
@@ -310,7 +309,7 @@ write_env_file() {
   # (with their retired spellings) are removed first, before any write below copies .env; a link there is replaced, or
   # removed when it points at anything but a regular file. They were never loaded (load_dotenv_no_clobber skips them
   # in such a .env), so none of them, another account's included, reached the file above. Readers that took them from
-  # .env take them from that file instead (install.sh preflight_load_dotenv, preflight's load_dotenv_fallback).
+  # .env take them from that file instead (install.sh preflight_load_dotenv, preflight's load_dotenv).
   # Asked before the first write below, which replaces .env with a file of this account's.
   # Every other line such a .env would not lend goes with them (runtime_env_keep_lent_dotenv_lines): the writes below
   # leave a file of this account's, which the next reader may find private, so a line another account planted

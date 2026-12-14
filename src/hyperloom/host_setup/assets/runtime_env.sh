@@ -593,7 +593,7 @@ runtime_env_dotenv_lent() {
 # PYTHONPATH, HTTPS_PROXY, VLLM_REPO or OPENAI_BASE_URL never reaches this account's shell. A private .env is read as before: install_agent_tools.sh and
 # install_baremetal.sh themselves keep names there (PYTHONPATH, VLLM_PYTHON)
 # that preflight's list does not carry and the documented shell flows read back. Preflight's copy of both skips is in
-# load_dotenv_fallback in common/preflight/preflight_env.py.
+# load_dotenv in common/preflight/preflight_env.py.
 load_dotenv_no_clobber() {
   DOTENV_LOADED_COUNT=0
   # shellcheck disable=SC2034 # read by install.sh after its top-level load

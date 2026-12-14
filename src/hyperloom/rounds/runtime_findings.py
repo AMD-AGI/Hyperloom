@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Pattern
@@ -17,7 +17,6 @@ from hyperloom.common.launch_log_evidence import LAUNCH_RECORD_FRAMEWORKS, engin
 from hyperloom.common.prompt_safety import flatten_for_prompt
 from hyperloom.common.server_timing import read_timing_lines
 from hyperloom.frameworks.framework_registry import native_component
-from hyperloom.rounds.aiter_shape_lookups import parse_aiter_shape_lookups
 
 CORRECTNESS = "correctness"
 PERF_PATH = "perf_path"
@@ -27,21 +26,10 @@ NOT_DETECTED = "not_detected"
 UNKNOWN = "unknown"
 
 RUNTIME_FINDINGS_FILE = "runtime_findings.json"
-#: Largest throughput drop a verified correctness fix may cost and still KEEP.
-CORRECTNESS_FIX_MAX_DROP_PCT = 3.0
-KEEP_REASON_CORRECTNESS_FIX = "correctness_fix"
-#: Rules whose resolution may justify a correctness-fix KEEP; each names a concrete, checkable cause.
-CORRECTNESS_FIX_RULES = frozenset(
-    {
-        "vllm.unknown_env",
-        "feature_disabled",
-        "capability_disabled",
-        "comm.custom_ar_disabled",
-        "comm.multimem_allgather_disabled",
-    }
-)
 _EVIDENCE_MAX_CHARS = 300
 _AITER_MISS_MARKER = "not found tuned config"
+#: aiter's line on every tuned-config lookup miss, naming the GEMM shape and the table it consulted.
+_AITER_SHAPE_MISS_RE = re.compile(r"shape is M:(\d+), N:(\d+), K:(\d+)(?:[^\n]*?)not found tuned config in (\S+?),")
 _TRACEBACK_MARKER = "Traceback (most recent call last):"
 #: vLLM process, torch ``[rankN]:`` glog and vLLM logger prefixes; one trailing space only, so frames stay indented.
 _LOG_PREFIX_RE = re.compile(
@@ -146,23 +134,6 @@ _CATEGORIES: dict[str, str] = {
     AITER_TUNED_MISS: PERF_PATH,
     _RUNTIME_TRACEBACK: CORRECTNESS,
 }
-#: Correctness-fix rules a patch clears by restoring a path the framework switched off, i.e. by bridging a gate.
-RESTORED_PATH_RULES = frozenset(rule for rule in CORRECTNESS_FIX_RULES if _CATEGORIES[rule] == PERF_PATH)
-
-
-def restores_disabled_path(finding_id: str) -> bool:
-    """Whether the ``rule_id:subject`` names a path the framework switched off, which only a bridge restores."""
-    return finding_id.partition(":")[0] in RESTORED_PATH_RULES
-
-
-_RESTORED_PATH_LINE = re.compile(
-    r"^- detected \[[^\]\n]*\] (?:" + "|".join(map(re.escape, sorted(RESTORED_PATH_RULES))) + r")[ :]", re.M
-)
-
-
-def lists_disabled_path(rendered: str) -> bool:
-    """Whether ``render_runtime_findings`` output detects a switched-off path a bridge could restore."""
-    return bool(_RESTORED_PATH_LINE.search(rendered))
 
 
 def _line_rules(framework: str) -> list[_LineRule]:
@@ -263,7 +234,7 @@ def _scan_lines(path: str, framework: str, declared_env: Collection[str], hits: 
         for line in handle:
             _apply_line_rules(line, line_rules, declared_env, hits)
             if _AITER_MISS_MARKER in line:
-                shapes, _ = parse_aiter_shape_lookups(line)
+                shapes = {(int(m), int(n), int(k)) for m, n, k, _table in _AITER_SHAPE_MISS_RE.findall(line)}
                 if shapes and not first_miss_line:
                     first_miss_line = line
                 missed_shapes |= shapes
@@ -311,76 +282,3 @@ def persist_runtime_findings(report: dict[str, Any], *, slot: Path) -> None:
     slot.mkdir(parents=True, exist_ok=True)
     path = slot / RUNTIME_FINDINGS_FILE
     path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-
-
-def _findings_path(measurement: Mapping[str, Any]) -> Path | None:
-    evidence_path = str(measurement.get("launch_evidence_path") or "")
-    return Path(evidence_path).parent / RUNTIME_FINDINGS_FILE if evidence_path else None
-
-
-def load_runtime_findings(measurement: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Load the findings stored beside a measurement's launch evidence; ``None`` when absent."""
-    path = _findings_path(measurement)
-    if path is None or not path.is_file():
-        return None
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def finding_id(finding: Mapping[str, Any]) -> str:
-    """The ``rule_id:subject`` a patch names in ``resolves_finding``."""
-    return f"{finding['rule_id']}:{finding['subject']}" if finding["subject"] else str(finding["rule_id"])
-
-
-def fix_finding_id_refusal(finding_id: str) -> str:
-    """Why ``finding_id`` cannot name a correctness fix at all; empty when its form and rule can."""
-    rule_id, separator, _ = finding_id.partition(":")
-    if not separator:
-        return f"resolves_finding {finding_id!r} is not rule_id:subject"
-    if rule_id not in CORRECTNESS_FIX_RULES:
-        return f"{rule_id} cannot justify a correctness fix"
-    return ""
-
-
-def correctness_fix_refusal(before: dict[str, Any] | None, after: dict[str, Any] | None, finding_id: str) -> str:
-    """Why ``finding_id`` is not a listed finding the candidate resolved; empty when it is."""
-    malformed = fix_finding_id_refusal(finding_id)
-    if malformed:
-        return malformed
-    rule_id, _, subject = finding_id.partition(":")
-    if before is None:
-        return "no runtime findings for the current best"
-    if not any((f["rule_id"], f["subject"], f["status"]) == (rule_id, subject, DETECTED) for f in before["findings"]):
-        return f"{finding_id} is not detected on the current best"
-    if after is None:
-        return "no runtime findings for the candidate run"
-    observed = [f for f in after["findings"] if f["rule_id"] == rule_id]
-    if not observed or any(f["status"] == UNKNOWN for f in observed):
-        return f"{rule_id} was not observable on the candidate run"
-    if any(f["subject"] == subject and f["status"] == DETECTED for f in observed):
-        return f"{finding_id} is still detected on the candidate run"
-    return ""
-
-
-def render_runtime_findings(measurement: Mapping[str, Any]) -> str:
-    """Render the findings stored beside a measurement's launch evidence."""
-    path = _findings_path(measurement)
-    if path is None:
-        return "(no measurement slot recorded for the current best)"
-    report = load_runtime_findings(measurement)
-    if report is None:
-        return f"(no runtime findings written at {path})"
-    findings = report["findings"]
-    lines = [f"runtime findings for {report['log_path'] or '(no server log)'} [{report['framework']}]"]
-    lines.extend(
-        f"- detected [{f['category']}] {finding_id(f)} x{f['count']}: {f['evidence']}"
-        for f in findings
-        if f["status"] == DETECTED
-    )
-    clear = [f["rule_id"] for f in findings if f["status"] == NOT_DETECTED]
-    if clear:
-        lines.append(f"- not_detected: {', '.join(clear)}")
-    lines.extend(f"- unknown: {f['rule_id']} ({f['reason']})" for f in findings if f["status"] == UNKNOWN)
-    if timing_lines := report.get("timing_lines"):
-        lines.append("- timing lines, the last of each kind the log holds, oldest first:")
-        lines.extend(f"    {line}" for line in timing_lines)
-    return "\n".join(lines)

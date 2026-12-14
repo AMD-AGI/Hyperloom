@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "How to optimize your own workload with Hyperloom using --framework custom. Covers the code checkout, the entrypoint contract, the mandatory quality gate, and pinning knobs with --extra-env."
-        "keywords": "Hyperloom, custom framework, scriptable workload, quality gate, AMD GPU, ROCm, framework rewrite, host probe, extra-env, optimization"
+        "description": "How to optimize your own workload with Hyperloom using --framework custom. Covers the code checkout and its snapshot, the entrypoint contract, the mandatory quality gate, and pinning knobs with --extra-env."
+        "keywords": "Hyperloom, custom framework, scriptable workload, quality gate, AMD GPU, ROCm, snapshot, extra-env, optimization"
 ---
 # Optimize your own Hyperloom workload
 
@@ -37,35 +37,29 @@ hyperloom run --workload scriptable --framework custom \
 
 Neither `--framework-path` nor `--benchmark-scripts-dir` is optional here. With
 no shipped entrypoint to fall back on, a missing path fails at launch rather
-than at the first benchmark.
+than at the first benchmark. A `custom` session runs only on this machine's
+cards: `--measurement hosted` refuses it.
 
 ## The code checkout
 
 `--framework-path` is the code checkout, which is not the same thing as the
-weights under `--model`. It does more than tell your script where the code
-lives: it registers the tree as the framework source root a session searches and
-patches. The source probe discovers pip-installed packages on its own but never
-a git checkout, which is why this must be explicit.
+weights under `--model`. The session snapshots it once, as it starts: the
+compile, the specialists' source base and every test, the baseline included,
+read the snapshot, each test its own copy of it, and a resumed session loads
+the snapshot it took. Nothing reads the checkout afterwards, so an edit made
+there after the start is not measured.
 
-The equivalent environment variables resolve in this order:
-`<FRAMEWORK>_REPO_PATH` > `<FRAMEWORK>_DIR` > `FRAMEWORK_REPO_PATH`. Prefer the
-generic `FRAMEWORK_REPO_PATH`: a session is single-framework by construction
-(the CLI locks `$FRAMEWORK` for the run), so the prefix resolves no possible
-collision and only forces you to rename variables when you switch frameworks.
+The checkout must be the top of a git checkout with a remote whose tracked
+files are as its `HEAD` has them. The snapshot holds every tracked file,
+submodules included, and the untracked build outputs a run of the tree needs
+(a compiled extension, a generated `_version.py`). Refused at start: changes
+to tracked files, untracked build artifacts over 8 GiB, and the session
+directory, `--benchmark-scripts-dir` or a Python environment (the session's
+own, or the first `python` on `PATH`) inside the checkout.
 
-A flag wins over an exported value: `--framework-path` sets
-`<FRAMEWORK>_REPO_PATH`, `<FRAMEWORK>_DIR` and `FRAMEWORK_REPO_PATH` to its
-path, and without the flag the CLI sets all three to the tree the order above
-resolves, and `--benchmark-scripts-dir` sets `HYPERLOOM_BYPASS_SCRIPTS_DIR`. The same variable serves a shipped framework
-you build from source: an editable `vllm` or `sglang` checkout is as invisible
-to the source probe as a custom one, so point `FRAMEWORK_REPO_PATH` (or `--framework-path`) at it.
-
-```{warning}
-Hyperloom commits into this tree. Each accepted candidate lands as a commit
-whose message looks like `hyperloom KEEP <id> (+12.34%)`. Point the flag at a
-checkout dedicated to the run, not at a tree you rely on as a measurement
-reference.
-```
+The session points `<FRAMEWORK>_REPO_PATH`, `<FRAMEWORK>_DIR` and
+`FRAMEWORK_REPO_PATH` at the checkout, and `HYPERLOOM_BYPASS_SCRIPTS_DIR` at
+`--benchmark-scripts-dir`; a pin naming any of them is refused.
 
 ## The entrypoint
 
@@ -111,9 +105,8 @@ A scriptable workload has no server, and therefore no accuracy benchmark. The
 fail-closed:
 
 ```{important}
-A baseline whose report carries no `quality_gate` stops the run at once with
-`stop_reason: baseline_accuracy_failed`; the log line names the report it read.
-A candidate whose report has no gate scores 0.0 accuracy and is rejected.
+A report that carries no `quality_gate`, or one that fails, scores 0.0
+accuracy, and a candidate with that score is rejected.
 ```
 
 A gate with `passed` is taken as written. A gate without it is judged on the
@@ -133,132 +126,26 @@ margin, then require later legs to stay inside it) is the pattern that holds up.
 
 ## Pinning knobs with `--extra-env`
 
-`--extra-env` carries the knobs your script reads. A pin becomes a real
-environment variable for the session, so it also sets a Hyperloom control
-variable of the same name. Their semantics matter:
+`--extra-env` carries the knobs your script reads: every test, the baseline
+included, gives the script each pin as given. The session keeps them in one
+blob the round renders from (`INFERENCE_OPTIMIZER_EXTRA_ENV`), never under
+their own names, so no other process the session starts inherits them.
 
-> Whatever you pin becomes part of the measurement contract. A variant can
-> add keys but must not overwrite a pinned one, because the baseline number was
-> measured with it.
+Refused at start: a name the round, the measurement or the options above set,
+one that reads as an acceptance threshold, a credential (`HF_TOKEN`, one of
+Hyperloom's own, or a value that is recognisably a token; keep those in the
+shell or `.env`), and a path inside the checkout the snapshot does not hold, or
+one no confined test can read.
 
-So pin what must not move, and leave the rest for exploration. This is also what
+Pin what must not move, and leave the rest for exploration. This is also what
 decides your baseline. Given one code tree and one entrypoint, pinning a set of
 already-validated optimization switches makes the baseline the optimized number
 and asks the search for an increment on existing work; pinning none of them
 makes the baseline the stock path, so every switch the search finds is its own
 discovery.
 
-The CLI exports each pin under its own name, persists them in `state.json`, and
-also serializes them into `INFERENCE_OPTIMIZER_EXTRA_ENV` as a JSON object so a
-resume can tell which names the previous launch set.
-
-On a fresh launch a pin and an `export` of the same name are equivalent: no name
-is withheld. For a knob Hyperloom resolves itself — `ISL`, `OSL`, `CONC`, `TP`,
-`EP`, `PRECISION`, `MAX_MODEL_LEN`, `FRAMEWORK` — the environment is one rung of
-that knob's ladder: an explicit flag wins, then the environment (where your
-pin lands), then the default. So `--extra-env ISL=4096` sets the ISL, and
-`--isl 2048 --extra-env ISL=4096` runs at 2048. A resume runs the workload the
-session recorded for `ISL`, `OSL`, `CONC`, `TP`, `EP`, `PRECISION` and
-`MAX_MODEL_LEN`: a bare `export` is overwritten, and a flag or pin naming
-another value is refused with exit 2. `FRAMEWORK`
-belongs to the session: a resume re-exports the recorded framework and reads
-`$FRAMEWORK` only when the session recorded none, so neither a pin nor a flag
-changes it.
-Everything else a pin names is set directly and is not interpreted.
-Forward every pin as its own `--extra-env` flag — a dropped pin is lost
-silently. On `--resume` the persisted pins are re-exported, so they only need
-re-passing when you want to change them.
-
-## Declaring the levers to explore
-
-"Leave the rest for exploration" needs somewhere for the search to start. An LLM
-framework has source the model can read to infer its knobs; a `custom` workload
-does not, so its seed grid is empty and EXPLORE has nothing to sweep until the
-model guesses.
-
-Declare the knob space instead, in `levers.json` beside your benchmark script
-(inside `--benchmark-scripts-dir`):
-
-```json
-[
-  {"name": "workers_1", "extra_envs": {"GPU_CHAIN_WORKERS": "1"}},
-  {"name": "workers_2", "extra_envs": {"GPU_CHAIN_WORKERS": "2"}},
-  {"name": "threads_4",  "extra_envs": {"OMP_NUM_THREADS": "4"}}
-]
-```
-
-Each entry is an explore variant: a `name` plus at least one thing a restart can
-apply (`extra_envs` as an object, `extra_args`, `remove_args`, `unset_envs`,
-or `args_mode: "replace"`). Each entry is judged by the same rule the executor
-applies when it builds the grid, so a shape that normalizes away — `extra_envs`
-given as a string or a list, say — is rejected at launch rather than quietly
-benchmarking the baseline again under a new name. The declarations are seeded ahead of the model's own
-proposals, so the sweep runs even when the model proposes nothing; a variant the
-model proposes under the same name wins, and a declaration whose name already
-appears in the explore ledger's `tested` rows is not re-seeded on later rounds.
-
-The file is optional — but if it exists and is malformed, the launch fails with
-exit code 2 rather than starting a run whose grid silently comes back empty. It
-lives in the scripts dir because that directory is already persisted and
-re-exported on `--resume`.
-
-## The FRAMEWORK_AGENT phase
-
-`custom` runs the FRAMEWORK_AGENT phase by default, and it is the only phase
-that can restructure the pipeline itself: sequence-parallel all-to-all,
-per-step host-to-device copies, repeated work hoisted out of a rollout loop.
-`explore` reaches none of that, because an explore variant is only CLI flags
-plus environment. Pass `--no-framework-agent` to skip the phase, but do not
-assume it is the default.
-
-Because a scriptable framework has no server, the authoring arm dispatches
-`framework_rewrite_specialist` rather than `serving_specialist`. The two share no
-optimization surface: an autoregressive video rollout has no scheduler, no
-continuous batching and no KV-cache admission policy, and its wins are the
-redundant work its loop structure creates. The specialist's prompt carries the
-rewrite-pattern taxonomy it labels that evidence with.
-
-### Evidence: the host probe
-
-A `profile` leg arms a host-side probe that is injected through a `PYTHONPATH`
-prefix, so your entrypoint is untouched. It writes
-`framework_rewrite_evidence.json` beside the workspace and measures what a GPU
-kernel breakdown structurally cannot: object collectives round-tripping through
-the host, device-to-host syncs, and repeated host-to-device copies.
-
-| Setting | Effect |
-|---------|--------|
-| (default) | Tier 1 on, and cheap |
-| `HYPERLOOM_FRAMEWORK_REWRITE_EVIDENCE_DEEP=1` | Tier 2: per-function call counts with argument-repeat rates |
-| `HYPERLOOM_FRAMEWORK_REWRITE_EVIDENCE=0` | Disables the probe entirely |
-
-Tier 2 is what separates a memoization candidate from a loop-hoist enabler —
-whether a value should be cached or lifted out of the loop is exactly what the
-argument-repeat rate tells you. It inflates host time enough to skew a
-co-collected torch trace, so give it its own leg.
-
-### Every rewrite ships behind a switch that defaults off
-
-This is a mechanism, not a style preference. Each rewrite must sit behind its own
-environment switch that defaults off, declared in a `framework_switches`
-manifest with `category`, `target`, `depends_on` and `enables`. That discipline
-buys three things:
-
-- A switch-off parity leg runs with every switch unset and must reproduce the
-  base within ±2%. A patch that is not genuinely inert when disabled is reverted
-  rather than silently poisoning every later measurement.
-- A bundle that passes correctness but misses the throughput threshold is kept
-  inert instead of reverted. Default-off code costs nothing, and reverting
-  would discard the rewrites that do pay along with the one that does not.
-- Accepted switches are registered as search levers, so `explore` measures
-  each rewrite's own contribution (additive while the levers are dormant,
-  leave-one-out once they are on) and searches combinations along the declared
-  dependency closure, so an enabler is never judged alone.
-
-That last point is not a nicety. A hoist whose only value is making a downstream
-cache hit measures flat on its own; a greedy accept/reject loop rejects it and
-then measures every dependent rewrite against a permanently cold cache, losing
-the bundle rather than the lever.
+A resumed session runs on the settings it recorded, its pins included: `run
+--resume` takes no `--extra-env`.
 
 ## Other requirements
 
@@ -286,29 +173,23 @@ fi
 load_dotenv_no_clobber
 ```
 
-**Sessions.** `USER_DATA_PATH` sets the session root, and each `optimize`
-creates a new timestamped subdirectory under it. Use
-`--resume-from <subdir>` to continue an existing session; `--force-resume`
-pushes past the terminal-state guard. Without `--resume-from` you always get a
-fresh session, so an interrupted run is never picked up by accident.
+**Sessions.** `USER_DATA_PATH` sets the workspace, and each `hyperloom run`
+creates a new session directory under it, `<model>/MB-<UTC>-<id>/`. Use
+`hyperloom run --resume SESSION_DIR` to continue a session that stopped before
+FINAL, on its own settings; without `--resume` you always get a fresh session,
+so an interrupted run is never picked up by accident.
 
-A resumed session keeps the budget it started with. Elapsed time is summed
-forward over every leg, so resuming never hands the run another `--max-hours`,
-however the previous leg ended. To let a run that has spent its budget carry
-on, grant more explicitly with `--extend-hours <n>`; the grant is recorded in
-the session state with its reason.
+A resumed session's deadline moves by its downtime, not by another
+`--max-hours`. To let a run carry on past it, grant more explicitly with
+`--extend-hours N`; see
+[Resuming a stopped session](run-multibranch.md#resuming-a-stopped-session).
 
 ## Monitor the run and read the output
 
 The benchmark output does not go to the launcher log; it lands in the session
-directory:
-
-```text
-<session>/runs/baseline/<id>/.../suite_run_<n>/client/stdout.log
-<session>/runs/baseline/<id>/.../suite_run_<n>/client/inferencex_result.json
-<session>/runs/baseline/<id>/.../suite_run_<n>/report.json
-<session>/reports/optimization_journal.json
-```
+directory. How to watch a session and what it writes are in
+[Run a Hyperloom session](run-multibranch.md); `MB-reports/MB-report.md` sums it
+up once the session has ended.
 
 Check the baseline `output_throughput` first. If a pin is wrong, that number
 shows it immediately, instead of after hours of search against the wrong
@@ -321,9 +202,10 @@ denominator. For the full artifact schema, see
 |---------|-------|
 | Missing-path error at launch | `--framework-path` or `--benchmark-scripts-dir` not given; `custom` has no shipped entrypoint to fall back on |
 | Entrypoint not resolved | The directory has no `custom_<gpu-type>.sh` and does not contain exactly one `.sh` |
-| Run stops after the baseline with `baseline_accuracy_failed` | The report carries no `quality_gate`; the stop line names the report |
-| Whole budget spent in `PRELUDE` | Credentials not exported from the launching shell; every orchestration turn returns 401 |
-| Specialist patches never land | `--framework-path` not given, so PolicyGate does not recognize the tree |
+| Refused at start, naming the checkout | It is not the top of a git checkout with a remote, its tracked files changed, or the session directory, the scripts directory or a Python environment lies inside it |
+| Every candidate rejected on accuracy | The report carries no `quality_gate`, or it fails |
+| Session refuses to start, naming the LLM credentials | Credentials not exported from the launching shell or `.env`, or one provider's key paired with the other's endpoint |
+| An edit to the checkout is not measured | The session measures the snapshot it took at start; start a new session |
 | Baseline higher than expected | `--extra-env` pins optimization switches, so the search is incrementing on already-optimized code |
 
 For failures unrelated to this path, see [Troubleshooting

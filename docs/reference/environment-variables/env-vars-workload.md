@@ -6,31 +6,32 @@ myst:
 ---
 # Hyperloom Workload configuration
 
-Set with CLI flags. On a fresh launch `ISL` / `OSL` / `CONC` / `TP` / `EP`
-take an explicit flag, then the environment (where an `--extra-env NAME=VALUE`
-pin lands), then the default; `PRECISION` takes `--precision`, then
-`$PRECISION`, then the checkpoint's own dtype, then the default. A resume runs
-the workload the session recorded (`TP`, `EP`, `CONC`, `ISL`, `OSL`,
-`MAX_MODEL_LEN`, `PRECISION`) and does not read the shell for it: a flag or an
-`--extra-env` pin on the resume that names another value is refused with
-exit 2, naming the recorded and the passed value. The GPU type is the
-label of the card the session reads when the card names its model; otherwise
-`--gpu-type`, then `GPU_TYPE`, name it (see
-[GPU card](env-vars-gpu-card.md)).
+Set with `hyperloom run` flags. A fresh launch takes each value from its flag,
+else from the default `hyperloom run --help` states; variables such as `TP` or
+`FRAMEWORK` are not read. A resume (`--resume SESSION_DIR`) runs on the
+settings the session recorded and takes no other option but `--extend-hours`,
+`-v`, `--launch-info-file` and `--degraded-kb`. The GPU type is the label
+results are filed under: `--gpu-type`, else the label of this machine's cards
+(see [GPU card](env-vars-gpu-card.md)).
 
-- **Model / workload shape:** `--model`, `--model-class`, `--framework`,
-  `--framework-version`, `--precision`, `--tp`, `--ep`, `--isl`, `--osl`,
-  `--conc`, `--max-model-len`, `--profile-osl`.
-- **Goal / budget:** `--target-gain`, `--target-roofline`, `--max-hours`,
-  `--target-tput`. The roofline target composes with
-  the others: whichever is met first ends the run.
-  `--max-latency-ms` is a constraint on KEEP rather than a target, and applies
-  to scriptable frameworks (`xdit`, `custom`) only; the CLI refuses it for a
-  serving framework, including on resume. `--max-power-w` is the same kind of
-  constraint on the serving GPUs' total mean power, for the serving frameworks
-  (refused on a scriptable one, which runs no server to sample), and
-  `--max-per-gpu-power-w GPU_ID W` (repeatable) adds a limit for one card; the
-  per-GPU limits must add up to no more than the total. That power is sampled
+- **Model / workload shape:** `--model`, `--framework`, `--workload`
+  (`inferencex`, `agentx` or `scriptable`), `--precision`, `--tp`, `--ep`,
+  `--isl`, `--osl`, `--conc`; for an AgentX workload `--agentx-duration-sec`
+  and `--agentx-objective`; for a scriptable one `--xdit-model-name`,
+  `--framework-path`, `--benchmark-scripts-dir` and, for `--framework custom`
+  only, `--extra-env NAME=VALUE`.
+- **Base launch:** `--reference-script`, `--inferencex-commit`,
+  `--pin-server-args`, `--boot-budget-sec`.
+- **Goal / budget:** `--max-hours`, `--max-gpu-hours`, `--max-llm-usd`.
+  `--max-latency-ms` is a ceiling on mean end-to-end latency rather than a
+  target: the rule gate counts a test over it, or without a latency reading, as
+  a defect whatever it gains, and holds the session's baseline to it too. It
+  applies to scriptable frameworks (`xdit`, `custom`) only; the CLI refuses it for a
+  serving framework. `--max-power-w` is the same kind of constraint on the
+  serving GPUs' total mean power, for the serving frameworks (refused on a
+  scriptable one, which runs no server to sample), and `--max-per-gpu-power-w W`
+  holds every serving card of every test to one ceiling; given both, each
+  holds, and the lower binds. That power is sampled
   by Hyperloom over the measured window into each round's `power.json`;
   `HYPERLOOM_GPU_POWER_SAMPLING=0` turns the sampler off (the round then falls
   back to the benchmark report's reading, and either power budget is refused at
@@ -40,57 +41,46 @@ label of the card the session reads when the card names its model; otherwise
   read can put two samples two intervals apart and a gap over 3 s invalidates the
   window's energy).
 - **GPU power settings:** `--gpu-power-cap-w`, `--gpu-perf-level`,
-  `--gpu-sclk-max-mhz`. By default asserted: set them with `amd-smi set` before
-  launch; the session refuses to start or resume if a card it uses differs, and
-  records what the cards report either way. `--apply-gpu-power-settings` is the
-  command's, not the session's: `run`, `run --resume`, `final-only` and
-  `conc-sweep` each take it again to set the declared cap and perf level (never
-  the clock limit) on the cards of that command's integer visible-device mask,
-  and put the originals back when the command ends; it needs root (records under
+  `--gpu-sclk-max-mhz`, `--compute-partition-mode`. Asserted by default: set
+  them with `amd-smi set` before launch. A session measured on this machine
+  does not start, and every test's runner refuses to measure, on a card that
+  differs; what each test's cards report is recorded either way.
+  `--apply-gpu-power-settings` is the command's, not the session's: `run`,
+  `run --resume`, `final-only` and `conc-sweep` each take it again to set the
+  declared cap and perf level (never the clock limit or the partition mode) on
+  the cards of that command's integer visible-device mask, and put the
+  originals back when the command ends; it needs root (records under
   `/var/tmp/hyperloom/gpu_power_settings/`). See
   [Letting the command set the cards](../../how-to/run-multibranch.md#letting-the-command-set-the-cards).
 - **Node power management (MI350 series):** `--node-power-management`
-  (`enabled` / `disabled`), `--node-power-limit-w`. Always asserted against
-  `amd-smi node -p`, never set by the session: NPM is set on the BMC. The
-  session refuses to start or resume if the node differs, and records the
-  observed state and limit either way where `amd-smi` reports them. With NPM
-  enabled, a session whose visible-device mask leaves any of the node's GPUs
-  out is refused; `--allow-shared-npm-node` (on every launch and resume)
-  measures anyway and records the cards left out.
-- **GPU topology:** `--gpus-per-node`, `--gpu-type`, `--server-args`.
-- **Phase toggles:** `--enable-roofline` / `--no-enable-roofline`,
-  `--no-framework-agent`, `--no-framework-local-explore`, `--no-kernel`,
-  `--no-source-changes`.
-- **Agent models:** `--claude-model`, `--codex-model`.
-- **Session / resume:** `--resume-from`, `--force-resume`, `--reset-state`,
-  `--extend-hours`.
-- **Quantization:** `--quantize`, `--quantize-scheme`.
-- **Operator-defined specialist:** `--custom-specialist-prompt-file` (focus
-  text, max 16 KiB) and `--custom-specialist-description` (one line, max 200
-  chars), passed together; unset means no `custom_specialist`. Refused with
-  `--no-framework-agent`, `--research-lane-capacity 0` or `--reset-state`.
-  `HYPERLOOM_CUSTOM_SPECIALIST_ONLY=1` (settable by `export` or `--extra-env`;
-  needs the pair; any other value than a boolean exits 2) makes FRAMEWORK_AGENT run only that specialist and the
-  bench of its proposals and patches, then move on to KERNEL_AGENT when
-  enabled, else CYCLE_END. All three are persisted in `state.json`; the env on a
-  `--resume-from` turns only mode on, never off. Re-pass both flags on
-  `--resume-from` only to replace the definition, or pass `--reset-state`
-  alone to clear it. `--reset-state` discards the whole state: patches it had
-  kept stay on the framework tree unrecorded, so put the tree back first.
+  (`enabled` / `disabled`), `--node-power-limit-w`. Asserted like the GPU power
+  settings against `amd-smi node -p`, never set by the session: NPM is set on
+  the BMC. With NPM enabled, a test that holds only some of the node's GPUs is
+  refused; `--allow-shared-npm-node` measures anyway and records the cards
+  outside each test. The session keeps it: a resume needs no option.
+- **Phases:** `--no-source-changes`, `--stop-after-map`, `--degraded-kb`, and
+  the concurrency sweep after CLOSE: `--enable-conc-sweep` /
+  `--no-enable-conc-sweep`, `--conc-sweep-concs`, `--conc-sweep-parallel`.
+- **Branches and specialists:** `--max-branches`, `--max-parallel-tests`,
+  `--max-k-per-branch`, `--dev-leases`, `--specialist-prompt FILE` (a direction
+  for one specialist; repeatable), `--reference NAME=DIR`,
+  `--judge-interval-sec`, `--playbook`, and for component
+  agents `--autonomous-agent`, the `--agent-*` flags and `--no-review-gate`.
+- **Where tests run:** `--measurement` (`local` or `hosted`).
+- **Session / resume:** `--resume`, `--extend-hours`.
+- **Quantization:** run `hyperloom quantize` before the session.
 
 One variable bounds the shape a launch takes:
 
 | Variable | Default | Description |
 |---|---|---|
-| `HYPERLOOM_PROFILE_MAX_STEPS_CAP` | `128` | Most steps a profile round captures; the profile OSL is lowered until its steady state fits. The warning for an explicit `--profile-osl` that does not fit names it. |
+| `HYPERLOOM_PROFILE_MAX_STEPS_CAP` | `128` | Most steps a profile round captures; the profile OSL is lowered until its steady state fits. |
 
-Run `hyperloom optimize --help` for the exhaustive flag list.
+Run `hyperloom run --help` for the exhaustive flag list.
 
-The prompts of a fixed workload have no flag; they are read from the environment of `hyperloom optimize` or
-`hyperloom-multibranch run` into every rendered point. `hyperloom optimize` also takes one its shell
-does not set from the checkout's `.env`, unless another account can write that file; `hyperloom-multibranch run` reads
-its shell alone:
+The prompts of a fixed workload have no flag; they are read from the environment of `hyperloom run` (its shell
+alone) into every rendered point:
 
 | Variable | Default | Description |
 |---|---|---|
-| `DATASET_PATH` | Unset (InferenceX's random prompts of `ISL` tokens) | Absolute path of a JSONL file of real prompts every fixed round sends instead, each line a `prompt` string or a `turns` list whose first turn is sent. Every measured round sends the whole file once, at every concurrency level: its request count is the number of prompts in the file, counted when the point is rendered, and a file that cannot be read there, or a line that holds no prompt, fails the render naming the file, before any round. `NUM_PROMPTS` is not read from the environment; `hyperloom optimize --extra-env NUM_PROMPTS=<n>` overrides the count of the baseline round and the candidate rounds, not of a concurrency sweep's rungs, which send the file's prompt count whatever is pinned. The round reads the file again before it starts its server, and refuses as `config_invalid` a path that is not absolute or a file it cannot read where it runs. A prompt the server answers with a 4xx status fails the round, naming the prompt's line. A session records the path: a `hyperloom optimize --resume-from` with another value, or none, is refused, and a session with a dataset is kept out of the Recipe KB and the Experience KB's random-prompt identity. A `hyperloom-multibranch run` session records the value exported when it starts, and every leg, a `--resume` too, sends that file or none. The process that runs `hyperloom-multibranch run` renders every point, on the hosted backend too, so the file must be readable there as well as where the test runs; a session that cannot count it does not start. A `hyperloom-multibranch run` test whose runner bubblewrap confines reads it only in a tree its sandbox shows, such as the model directory or the Hugging Face hub cache. See [InferenceSuite benchmark rounds](../inference-suite.md#launch-layers). |
+| `DATASET_PATH` | Unset (InferenceX's random prompts of `ISL` tokens) | Absolute path of a JSONL file of real prompts every fixed round sends instead, each line a `prompt` string or a `turns` list whose first turn is sent. Every measured round sends the whole file once, at every concurrency level: its request count is the number of prompts in the file, counted when the point is rendered, and a file that cannot be read there, or a line that holds no prompt, fails the render naming the file, before any round. `NUM_PROMPTS` is not read from the environment. The round reads the file again before it starts its server, and refuses as `config_invalid` a path that is not absolute or a file it cannot read where it runs. A prompt the server answers with a 4xx status fails the round, naming the prompt's line. A session records the value exported when `hyperloom run` starts, and every leg, a `--resume` too, sends that file or none; a session with a dataset is kept out of the Recipe KB and the Experience KB's random-prompt identity. The process that runs `hyperloom run` renders every point, on the hosted backend too, so the file must be readable there as well as where the test runs; a session that cannot count it does not start. A test whose runner bubblewrap confines reads it only in a tree its sandbox shows, such as the model directory or the Hugging Face hub cache. See [InferenceSuite benchmark rounds](../inference-suite.md#launch-layers). |

@@ -62,7 +62,8 @@ from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom_common.child_env import without_credentials
 from hyperloom_common.gpu_card import canon_arch
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
-from hyperloom.measure.compile import EnvRoot, LocalBlobStore
+from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.measure.jit.native.needs import EnvRoot
 from hyperloom.measure.farm import FarmError, locate_package
 from hyperloom.measure.framework.table_modules import table_modules
 from hyperloom.measure.jit.key import AITER_PACKAGE
@@ -71,7 +72,7 @@ from hyperloom.measure.jit.prewarmed import CU_NUM, build_record
 from hyperloom.measure.jit.native.record import READY
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.jit.store import BLOBS_DIR
-from hyperloom.measure.runner.cache_layout import file_sha256
+from hyperloom_common.fs_utils import file_sha256
 from hyperloom.measure.runner.native.aiter_modules import (
     AITER_COMPONENT,
     AITER_RECIPE_FACTORY,

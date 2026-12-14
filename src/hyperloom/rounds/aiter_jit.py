@@ -32,9 +32,6 @@ from hyperloom_common.fs_utils import file_sha256
 log = logging.getLogger(__name__)
 
 
-# < N .so files under aiter jit/ ⇒ COLD start (first-time JIT compile pending).
-COLD_START_KERNEL_THRESHOLD = 20
-
 # Fallback probe paths for aiter's JIT cache dir; first existing wins.
 AITER_JIT_PROBE_PATHS: tuple[str, ...] = (
     "/sgl-workspace/aiter/aiter/jit",
@@ -69,55 +66,7 @@ COMPILER_PROCESS_NAMES = frozenset(
 
 # Lock file names left by aiter / ninja under the jit dir.
 _LOCK_NAMES = {"lock", ".ninja_lock"}
-_BATON_WAIT_MARKER = "waiting for baton release at"
-_BATON_LOG_NAMES = {"server.log", "benchmark_stderr.log", "benchmark_stdout.log"}
-# Bounds on the baton-wait scan: newest log files read, and bytes read from the end of each.
-_BATON_SCAN_MAX_FILES = 20
-_BATON_SCAN_TAIL_BYTES = 256 * 1024
 _UTF8 = "utf-8"
-
-
-def probe_aiter_jit_cache() -> dict[str, Any]:
-    """Inspect the JIT cache aiter will serve from and classify the next start as cold or warm.
-
-    A cache the runtime cannot reach at all stays ``not_found``: reporting it as cold
-    would promise a first-time compile that is never going to land there.
-    """
-    info: dict[str, Any] = {
-        "path": None,
-        "kernel_count": 0,
-        "size_mb": 0,
-        "is_cold": None,
-        "probe_status": "not_found",
-    }
-    try:
-        context = _serving_context()
-        if context is None:
-            return info
-        # aiter keeps the serving ``module_*.so`` next to ``build/``, so the cache root is what counts.
-        chosen = context[1].parent
-        if not chosen.is_dir():
-            return info
-        info["path"] = str(chosen)
-
-        total_bytes = 0
-        kernel_count = 0
-        for so_path in chosen.rglob("*.so"):
-            try:
-                total_bytes += so_path.stat().st_size
-                kernel_count += 1
-            except OSError:
-                continue
-        info["kernel_count"] = kernel_count
-        info["size_mb"] = total_bytes // (1024 * 1024)
-        info["is_cold"] = kernel_count < COLD_START_KERNEL_THRESHOLD
-        info["probe_status"] = "found"
-        return info
-    except (OSError, RuntimeError) as exc:
-        log.warning("aiter_jit: cache probe failed: %s", exc)
-        info["probe_status"] = "error"
-        info["is_cold"] = None
-        return info
 
 
 def _compiler_match(info: dict[str, Any], build_dirs: list[str]) -> bool | None:
@@ -345,46 +294,6 @@ def sweep_stale_aiter_locks_if_dead(
     return stats
 
 
-def find_aiter_baton_wait(search_root: Path, *, since_unix: float | None = None) -> dict[str, str] | None:
-    """Find bounded log evidence of an aiter process blocked on a FileBaton."""
-    try:
-        candidates = [path for path in search_root.rglob("*") if path.is_file() and path.name in _BATON_LOG_NAMES]
-    except OSError:
-        return None
-
-    def _mtime(path: Path) -> float:
-        try:
-            return path.stat().st_mtime
-        except OSError:
-            return 0.0
-
-    candidates.sort(key=_mtime, reverse=True)
-    if since_unix is not None:
-        candidates = [path for path in candidates if _mtime(path) >= since_unix]
-    marker_lower = _BATON_WAIT_MARKER.lower()
-    for path in candidates[:_BATON_SCAN_MAX_FILES]:
-        try:
-            with path.open("rb") as handle:
-                handle.seek(0, os.SEEK_END)
-                size = handle.tell()
-                handle.seek(max(0, size - _BATON_SCAN_TAIL_BYTES))
-                text = handle.read().decode(errors="replace")
-        except OSError:
-            continue
-        marker_index = text.lower().rfind(marker_lower)
-        if marker_index < 0:
-            continue
-        line_end = text.find("\n", marker_index)
-        excerpt_end = len(text) if line_end < 0 else min(len(text), line_end + 512)
-        return {
-            "log_path": str(path),
-            "excerpt": text[marker_index:excerpt_end].strip(),
-        }
-    return None
-
-
-COMPILED_REGISTRY_MARKER = "not present in the compiled registry"
-
 # kernelName values with these libtypes are not linked into serving ``module_*.so``.
 NON_JIT_SO_LIBTYPES = frozenset({"asm", "triton", "gluon", "opus", "flydsl"})
 
@@ -432,13 +341,6 @@ _KERNEL_PREFIX_TO_MODULE: tuple[tuple[str, dict[str, str]], ...] = (
 #: Each module's libtype, the key a table's row picks its module by.
 _MODULE_LIBTYPE: dict[str, str] = {
     module: lib for _, by_lib in _KERNEL_PREFIX_TO_MODULE for lib, module in by_lib.items()
-}
-
-#: Modules one kernel name can live in. Both blockscale tables generate their cktile rows with
-#: ``ck_gemm_a8w8_blockscale/gen_instances_cktile.py``, so a bpreshuffle table's cktile rows are named
-#: ``a8w8_blockscale_cktile_*`` too, and the shared ``.cu`` raises the same registry error for either.
-_MODULES_SHARING_NAMES: dict[str, tuple[str, ...]] = {
-    _BLOCKSCALE_CKTILE: (_BLOCKSCALE_CKTILE, _BLOCKSCALE_BPRESHUFFLE_CKTILE),
 }
 
 # Serving modules whose codegen reads the matching AITER_CONFIG_* tune file.
@@ -564,43 +466,6 @@ def _read_card() -> tuple[str, int] | None:
 def target_names(targets: BuildTargets | None) -> list[str]:
     """``targets`` as ``<gfx>/<cu_num>`` words, sorted; empty when they are not known."""
     return sorted(f"{gfx}/{cu_num}" for gfx, cu_num in targets or ())
-
-
-def is_aiter_jit_registry_mismatch(*texts: str) -> bool:
-    """True when logs show a tuned CSV kernel name missing from the compiled .so."""
-    blob = "\n".join(t for t in texts if t).lower()
-    return COMPILED_REGISTRY_MARKER in blob
-
-
-#: How aiter names the kernel it could not find: ``kernel '<name>' is not present``.
-_MISSING_KERNEL_RE = re.compile(r"kernel '([^']+)' is not present", re.IGNORECASE)
-
-
-def registry_mismatch_modules(*texts: str) -> tuple[str, ...]:
-    """Serving modules that own the kernels a registry mismatch named.
-
-    The env a round carries does not always reach the module at fault: a round tuning
-    one CSV still boots against every CSV aiter merges, so the missing kernel can
-    belong to a variable the round never set -- and to one absent from
-    :data:`AITER_ENV_TO_SERVING_MODULES` entirely, which leaves the env-keyed drop
-    with no module to invalidate and the retry certain to fail the same way. The error text
-    names the kernel, and the kernel names its module.
-
-    Args:
-        texts: Error strings or log excerpts from the failed round.
-
-    Returns:
-        Module stems to invalidate, deduplicated, empty when no kernel was named.
-    """
-    blob = "\n".join(t for t in texts if t)
-    modules: list[str] = []
-    for kernel in _MISSING_KERNEL_RE.findall(blob):
-        # libtype is not in the message; the prefix table answers for ck, and a
-        # cktile kernel carries it in its own name.
-        resolved = serving_module_for_kernel(kernel, "cktile" if "cktile" in kernel else "ck")
-        if resolved:
-            modules.extend(_MODULES_SHARING_NAMES.get(resolved, (resolved,)))
-    return tuple(dict.fromkeys(modules))
 
 
 def serving_module_for_kernel(kernel_name: str, libtype: str, table_modules: tuple[str, ...] = ()) -> str | None:
@@ -845,18 +710,6 @@ def _invalidate_jit_build(jit_build: Path, backup_dir: Path, modules: tuple[str,
     return record
 
 
-def _modules_for_envs(envs: dict[str, str] | None) -> tuple[str, ...]:
-    if not envs:
-        modules: list[str] = []
-        for names in AITER_ENV_TO_SERVING_MODULES.values():
-            modules.extend(names)
-        return tuple(dict.fromkeys(modules))
-    modules: list[str] = []
-    for key in envs:
-        modules.extend(AITER_ENV_TO_SERVING_MODULES.get(str(key), ()))
-    return tuple(dict.fromkeys(modules))
-
-
 def csvs_aiter_will_load(configs_dir: Path, tuned_file_name: str, value: str) -> list[Path]:
     """The CSV set this boot resolves to, by aiter's own two-branch rule.
 
@@ -965,50 +818,6 @@ def prepare_serving_so_for_csvs(
     }
 
 
-def drop_serving_so_for_envs(
-    envs: dict[str, str] | None = None,
-    *,
-    backup_dir: Path | None = None,
-    also_modules: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """Back up serving GEMM modules and ``jit/build`` so a later start rebuilds.
-
-    Args:
-        envs: ``AITER_CONFIG_*`` the round carried; ``None`` or empty means every known module.
-        backup_dir: Where to park the invalidated cache.
-        also_modules: Modules to invalidate on top of the env's own, for a mismatch whose
-            kernel belongs to a variable this round never set. Without them an env
-            that maps to no module invalidates none and the retry repeats the failure.
-    """
-    context = _serving_context()
-    if context is None:
-        return {"action": "noop", "reason": "aiter jit dir not found"}
-    package_root, jit_build = context
-    jit_dir = jit_build.parent
-    # A module a registry mismatch named is dropped even when it is the image's own: its tables changed under it.
-    targets = aiter_build_targets(package_root, os.environ)
-    own = image_own_modules(jit_dir, package_root / "configs", envs, targets) - set(also_modules)
-    modules = tuple(m for m in dict.fromkeys((*_modules_for_envs(envs), *also_modules)) if m not in own)
-    dest = backup_dir or (jit_dir / "hyperloom_jit_backup")
-    invalidation = _invalidate_jit_build(jit_build, dest, modules)
-    removed = [str(Path(invalidation["src"]).parent / name) for name in invalidation["module_names"]]
-    return {
-        "action": "invalidate",
-        "jit_dir": str(jit_dir),
-        "removed": removed,
-        "jit_build": invalidation,
-    }
-
-
-def result_is_aiter_jit_registry_mismatch(result: dict[str, Any] | None) -> bool:
-    """True when an integrate/baseline result is a compiled-registry miss."""
-    if not isinstance(result, dict):
-        return False
-    if str(result.get("error_class") or "") == "aiter_jit_registry_mismatch":
-        return True
-    return is_aiter_jit_registry_mismatch(str(result.get("error") or ""))
-
-
 __all__ = [
     "AITER_CPP_BUILD_PROBE_PATHS",
     "AITER_ENV_TO_SERVING_MODULES",
@@ -1018,29 +827,19 @@ __all__ = [
     "AITER_PREWARM_MANIFEST",
     "AITER_PREWARM_SCHEMA",
     "BuildTargets",
-    "COLD_START_KERNEL_THRESHOLD",
     "COMPILER_PROCESS_NAMES",
-    "COMPILED_REGISTRY_MARKER",
     "NON_JIT_SO_LIBTYPES",
     "aiter_build_targets",
     "card_target",
     "clean_stale_aiter_locks",
     "csv_jit_kernel_rows",
     "csvs_aiter_will_load",
-    "drop_serving_so_for_envs",
-    "find_aiter_baton_wait",
     "image_own_modules",
-    "is_aiter_jit_registry_mismatch",
     "prepare_serving_so_for_csvs",
-    "probe_aiter_jit_cache",
     "read_prewarm_manifest",
-    "registry_mismatch_modules",
-    "result_is_aiter_jit_registry_mismatch",
     "serving_module_for_kernel",
     "serving_modules_cover_rows",
     "sweep_stale_aiter_locks_if_dead",
     "target_names",
     "tuned_tables_sha256",
-    "_any_live_compiler",
-    "_resolve_lock_sweep_dirs",
 ]

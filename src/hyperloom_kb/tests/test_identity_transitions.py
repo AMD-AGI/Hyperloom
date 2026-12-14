@@ -5,12 +5,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from hyperloom_kb import (
-    Experience,
-    Provenance,
-    SchemaValidationError,
-    derive_experience_id,
-)
+from hyperloom_kb.schema import Experience, Provenance, SchemaValidationError
+from hyperloom_kb.identity import derive_experience_id
 
 NOW = datetime(2026, 9, 4, 21, 0, tzinfo=timezone.utc)
 SCHEMA_REF = f"schema:sha256:{'a' * 64}"

@@ -20,11 +20,11 @@ from typing import Callable, Iterator
 
 import pytest
 
-from hyperloom_common.tests._bwrap_host import unavailable, usable_bwrap
-from hyperloom.common import confinement
-from hyperloom.common.agent_isolation import BwrapIsolation
+from hyperloom.common.tests._bwrap_host import unavailable, usable_bwrap
+from hyperloom.common.isolation import confinement
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.agent_runtime import agent_runner, launch_env
-from hyperloom.agent_runtime.agent_runner import McpEndpoint
+from hyperloom.agent_runtime.agent_backend import McpEndpoint
 from hyperloom.agent_runtime.launch_env import (
     LaunchPlace,
     SandboxedProcess,

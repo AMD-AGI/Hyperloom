@@ -988,13 +988,13 @@ def test_launch_records_where_the_serving_interpreter_imports_each_probed_packag
     assert framework.import_roots == {"sglang": "/site-packages/sglang", "aiter": "/site-packages/aiter"}
 
 
-def test_a_flag_the_parser_refuses_names_the_candidate_layer(rig):
-    rig.refusal = FlagRefusal((RefusedFlag("--cuda-graph-max-bs", LayerSource.CANDIDATE),), "unrecognized arguments")
+def test_a_flag_the_parser_refuses_names_the_user_layer(rig):
+    rig.refusal = FlagRefusal((RefusedFlag("--cuda-graph-max-bs", LayerSource.USER),), "unrecognized arguments")
 
     report = run.run_round(rig.config("r1")).report
 
     assert report.failed_step is FailedStep.FLAG_UNKNOWN
-    assert report.failure_detail == "the candidate layer: unrecognized arguments"
+    assert report.failure_detail == "the user layer: unrecognized arguments"
 
 
 def test_a_flag_pinned_unset_is_held_to_the_parser_which_stops_the_round_when_it_has_no_such_option(rig):
