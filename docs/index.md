@@ -23,6 +23,7 @@ These pages are being written. Until a part has its page here, the part describe
 | --- | --- |
 | Installing Hyperloom and making a host ready | [Install Hyperloom 2.0](install/install.md) |
 | The skills a coding agent follows, and the two demos | [Run Hyperloom with a coding agent](how-to/skills.md) |
+| After a campaign: the concurrency sweep and the accuracy check | [Sweep a finished campaign and check what it kept](how-to/after-a-campaign.md) |
 | The `hyperloom` command: `optimize`, `setup`, `check`, a session's commands | [`hyperloom/frontdoor/README.md`](https://github.com/AMD-AGI/Hyperloom/blob/hyperloom-2.0/hyperloom/frontdoor/README.md) |
 | Campaigns arranged into a workflow | [`hyperloom/workflow/README.md`](https://github.com/AMD-AGI/Hyperloom/blob/hyperloom-2.0/hyperloom/workflow/README.md) |
 | The environment variables Hyperloom reads | [Environment variables](reference/environment-variables.md) |

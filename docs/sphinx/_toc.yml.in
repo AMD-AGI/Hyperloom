@@ -15,6 +15,8 @@ subtrees:
   entries:
   - file: how-to/skills.md
     title: Run Hyperloom with a coding agent
+  - file: how-to/after-a-campaign.md
+    title: Sweep a finished campaign and check what it kept
 
 - caption: Components
   entries:
