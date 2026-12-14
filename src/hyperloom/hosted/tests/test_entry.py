@@ -165,15 +165,8 @@ def test_a_command_that_cannot_start_is_final_with_return_code_2(run, monkeypatc
         (lambda r, m: m.setenv("USER_DATA_PATH", "relative"), "USER_DATA_PATH must be set to an absolute path"),
         pytest.param(
             lambda r, m: _break_spec(r, {**MINIMAL, "flow": "single"}),
-            "campaign spec refused: flow 'single' is retired; leave flow out or set it to 'multibranch'",
-            id="the-retired-single-flow",
-        ),
-        pytest.param(
-            lambda r, m: _break_spec(r, {key: value for key, value in MINIMAL.items() if key != "multibranch"}),
-            "campaign spec refused: a spec with neither flow nor multibranch ran the single flow, which is retired;"
-            " set flow to 'multibranch' and add a multibranch section with workload, and give workload.conc and"
-            " workload.precision",
-            id="an-unchanged-single-spec-of-1.2.0",
+            "campaign spec refused: flow must be one of 'multibranch', 'conc_sweep', got 'single'",
+            id="an-unknown-flow",
         ),
     ],
 )
