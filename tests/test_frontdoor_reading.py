@@ -20,6 +20,18 @@ def _git(tree, *args):
     return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
+def _no_repository(tree):
+    """Take the tree's repository away, as another container of the same image has it. Git may still be tidying
+    the repository in the background after a commit (a lock that comes and goes), so the removal is tried again."""
+    for _ in range(40):
+        try:
+            shutil.rmtree(tree / ".git")
+            return
+        except OSError:  # a file git's housekeeping made or took away under the removal
+            time.sleep(0.05)
+    shutil.rmtree(tree / ".git")
+
+
 @pytest.fixture
 def session_dir(tmp_path, served, environ, monkeypatch):
     """The session of a campaign that kept one change: a server flag, an environment variable and a source commit."""
@@ -143,9 +155,7 @@ def test_first_is_the_tree_the_session_began_on_not_the_root_of_a_repository_tha
 
 def test_a_tree_as_installed_is_the_tree_a_session_began_on(session_dir, served, rounds):
     """As in another container of the same image: no repository, and nothing to check out."""
-    import shutil
-
-    shutil.rmtree(served / ".git")
+    _no_repository(served)
     assert api.reading(session_dir, launch="start").of["tree"] == ""
     assert api.reading(session_dir, launch="kept", tree="standing").of["tree"] == ""
     assert "is no git repository here" in api.reading(session_dir, tree="abc1234").refused[0]
@@ -232,7 +242,7 @@ def _ran(session_dir):
 
 def test_in_another_container_a_reading_of_the_kept_tree_has_it_laid_in_first(session_dir, served, rounds, monkeypatch):
     """The tree as installed and a campaign that ran: the first tree is read as it is, the kept one is laid in."""
-    shutil.rmtree(served / ".git")
+    _no_repository(served)
     _ran(session_dir)
     assert api.reading(session_dir, launch="start").measured
     assert not (served / ".git").exists() and not (served / "laid_in.py").exists()
@@ -312,10 +322,8 @@ def test_a_prepared_session_takes_readings_before_any_campaign_and_a_campaign_af
 
 def test_a_prepared_session_resumed_where_the_tree_is_as_installed_gets_its_repository_there(tmp_path, served, environ, capfd):
     """As in another container of the same image: the same path, the tree as installed, no repository."""
-    import shutil
-
     made = api.prepare(_argv(served))
-    shutil.rmtree(served / ".git")
+    _no_repository(served)
     run = api.campaign(["--resume-from", str(made.session_dir)])
     assert run.finished and (served / ".git").is_dir()
     assert _git(served, "log", "--format=%s") == "The tree as it was before the campaign"

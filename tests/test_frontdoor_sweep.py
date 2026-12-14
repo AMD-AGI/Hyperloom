@@ -26,6 +26,18 @@ def _git(tree, *args):
     return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
+def _no_repository(tree):
+    """Take the tree's repository away, as another container of the same image has it. Git may still be tidying
+    the repository in the background after a commit (a lock that comes and goes), so the removal is tried again."""
+    for _ in range(40):
+        try:
+            shutil.rmtree(tree / ".git")
+            return
+        except OSError:  # a file git's housekeeping made or took away under the removal
+            time.sleep(0.05)
+    shutil.rmtree(tree / ".git")
+
+
 def _stamp(epoch):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
 
@@ -45,7 +57,7 @@ def _launched(session_dir, *, ended=True):
 def _elsewhere(session_dir, served):
     """The session as another container of the same image finds it: the campaign has run and kept a source
     change, and the served tree is as installed."""
-    shutil.rmtree(served / ".git")
+    _no_repository(served)
     _launched(session_dir)
     (session_dir / "patches").mkdir(exist_ok=True)
     (session_dir / "patches" / "landed.patch").write_text("diff --git a/x b/x\n")
@@ -348,7 +360,7 @@ def test_a_session_whose_campaign_still_runs_is_not_swept(session_dir, rounds):
 
 def test_a_kept_source_change_with_no_checkpoint_to_lay_in_is_not_swept(session_dir, served, rounds):
     """The tree as installed, and a session that holds no checkpoint: the kept launch would be read on that tree."""
-    shutil.rmtree(served / ".git")
+    _no_repository(served)
     (session_dir / "patches").mkdir(exist_ok=True)
     (session_dir / "patches" / "landed.patch").write_text("diff --git a/x b/x\n")
     got = api.sweep(session_dir, concs=[4])
