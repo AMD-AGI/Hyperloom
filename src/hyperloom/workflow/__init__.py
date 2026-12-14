@@ -9,8 +9,9 @@ stopped, or the next job of a scheduler, goes on from where the run was.
 
 The runner is here and knows nothing of what the work is: ``steps`` (what a run does, a step at a time),
 ``driver`` (the built-in driver that orders the steps), ``planner`` (how the runner finds the code that knows what
-the work is), ``fixed`` (a planner whose flow is the steps a spec lists) and ``awaited`` (jobs the caller runs in
-its own process). ``snakemake/`` holds a second driver for the same steps and the same files.
+the work is), ``fixed`` (a planner whose flow is the steps a spec lists), ``awaited`` (jobs the caller runs in
+its own process) and ``subjobs`` (a record of the jobs a job opens as it runs). ``snakemake/`` holds a second driver
+for the same steps and the same files.
 """
 
 from __future__ import annotations
