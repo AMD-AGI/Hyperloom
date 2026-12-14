@@ -26,6 +26,7 @@ from hyperloom.common.gpu_power_control import (
     restore_gpu_power_settings,
 )
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings, GpuPowerSettingsError
+from hyperloom.common.kfd_topology import GpuVram, KfdUnreadable
 from hyperloom_multibranch import gpu_power_apply
 from hyperloom_multibranch.gpu_power_apply import (
     AppliedPowerSettings,
@@ -49,6 +50,18 @@ def _leaving_through_the_restore():
 
 def _cards(cap: float = 1400.0, level: str = "auto", gpus=range(8)) -> dict[int, dict]:
     return {gpu: {"power_cap_w": cap, "perf_level": level} for gpu in gpus}
+
+
+def _kernel_view(held, asked: list):
+    """Stands in for ``card_vram``: ROCm-numbered cards, those in ``held`` held by another process; ``None`` reads none."""
+
+    def _card_vram(cards):
+        asked.append(list(cards))
+        if held is None:
+            raise KfdUnreadable("permission denied", denied=True)
+        return {card: GpuVram(284.0, 294912.0, held=card in held) for card in cards}
+
+    return _card_vram
 
 
 class _AmdSmi:
@@ -75,16 +88,20 @@ def guard(monkeypatch):
         signal.signal(sig, handler)
 
 
-def _install(monkeypatch, ledger, *, observed=None, vram=None, mask=_MASK, smi=None, modes=None) -> _AmdSmi:
-    """What the apply reads (cards, VRAM, mask, partition modes, ledger); *smi* answers every ``amd-smi`` command it runs."""
+def _install(
+    monkeypatch, ledger, *, observed=None, held=(), order=range(8), asked=None, mask=_MASK, smi=None, modes=None
+) -> _AmdSmi:
+    """What the apply reads (cards, the kernel's view of their memory, mask, partition modes, ledger); *smi* answers
+    every ``amd-smi`` command it runs. ``order`` is amd-smi's indices in ROCm order, ``held`` the ROCm numbers another
+    process holds memory on."""
     smi = smi or _AmdSmi()
     monkeypatch.setattr(gpu_power_apply, "read_partition_modes", lambda: dict.fromkeys(range(8), "SPX") | (modes or {}))
     reads = list(observed or [_cards(), _cards()])
-    resident = dict.fromkeys(range(8), 284.0) if vram is None else vram
     monkeypatch.setattr(
         gpu_power_apply, "read_gpu_power_settings", lambda: reads.pop(0) if len(reads) > 1 else reads[0]
     )
-    monkeypatch.setattr(gpu_power_apply, "read_resident_vram_mb", lambda: resident)
+    monkeypatch.setattr(gpu_power_apply, "gpus_in_rocm_order", lambda: list(order))
+    monkeypatch.setattr(gpu_power_apply, "card_vram", _kernel_view(held, [] if asked is None else asked))
     monkeypatch.setattr(gpu_power_apply, "visible_gpu_indices", lambda: mask)
     monkeypatch.setattr(gpu_power_apply, "GPU_POWER_LEDGER_DIR", ledger)
     monkeypatch.setattr(amd_smi.subprocess, "run", smi)
@@ -150,10 +167,18 @@ class TestApplyDeclared:
         assert orphaned_power_records(tmp_path) == {}
 
     def test_a_card_with_someone_elses_model_is_refused_untouched(self, tmp_path, monkeypatch):
-        vram = dict.fromkeys(range(8), 284.0) | {6: 260_000.0}
         smi = _AmdSmi()
         with pytest.raises(GpuPowerSettingsError, match=r"GPU\(s\) 6 already hold"):
-            _apply(monkeypatch, tmp_path, vram=vram, smi=smi)
+            _apply(monkeypatch, tmp_path, held={6}, smi=smi)
+        assert smi.calls == []
+
+    def test_a_held_card_is_found_by_its_rocm_number_and_named_by_its_amd_smi_index(self, tmp_path, monkeypatch):
+        """ROCm numbers cards in KFD node order and amd-smi in PCI order; on MI300X boards the two differ."""
+        asked: list = []
+        smi = _AmdSmi()
+        with pytest.raises(GpuPowerSettingsError, match=r"GPU\(s\) 4 already hold"):
+            _apply(monkeypatch, tmp_path, order=[1, 0, 3, 2, 5, 4, 7, 6], held={5}, asked=asked, smi=smi)
+        assert asked == [[4, 5, 6, 7]], "amd-smi's 4, 5, 6 and 7 are ROCm's 5, 4, 7 and 6"
         assert smi.calls == []
 
     @pytest.mark.parametrize("modes", [{6: "CPX"}, {6: "DPX"}, None], ids=["cpx", "dpx", "unreadable"])
@@ -184,10 +209,9 @@ class TestApplyDeclared:
         assert list(tmp_path.iterdir()) == []
 
     def test_a_card_whose_vram_cannot_be_read_is_refused_untouched(self, tmp_path, monkeypatch):
-        vram = {gpu: 284.0 for gpu in range(8) if gpu != 5}
         smi = _AmdSmi()
-        with pytest.raises(GpuPowerSettingsError, match=r"VRAM use of GPU\(s\) 5 could not be read"):
-            _apply(monkeypatch, tmp_path, vram=vram, smi=smi)
+        with pytest.raises(GpuPowerSettingsError, match=r"memory use of GPU\(s\) 4, 5, 6, 7 could not be read"):
+            _apply(monkeypatch, tmp_path, held=None, smi=smi)
         assert smi.calls == []
         assert orphaned_power_records(tmp_path) == {}
 

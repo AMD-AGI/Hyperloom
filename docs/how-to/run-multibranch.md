@@ -670,8 +670,9 @@ assertions.
 - **What it needs:** root, as `amd-smi set` does. In a container root is not enough: the cards' power attributes
   are read-only unless the container is privileged.
 - **Refusals (exit 1, nothing set):** the command is not root or has no such mask; or one of its cards is
-  partitioned (a cap is per socket, and would cap the sibling partitions), holds a resident model (more than 2 GB
-  of VRAM in use before the command started anything: a cap is card-wide), is at the `manual` or `determinism`
+  partitioned (a cap is per socket, and would cap the sibling partitions), holds a resident model (by the rule each
+  test's runner applies: a process the kernel lists with more than 1 GiB resident on it, or, where that list cannot
+  be read, used VRAM above 1% of the card and 1 GiB; a cap is card-wide), is at the `manual` or `determinism`
   performance level when the level is to change (a restore could not bring its clock limits back), cannot be read,
   or has its settings held by another running command. Where a set fails, what was set before it is put back.
 - **Nothing to set:** the option sets a power cap that is a whole number of watts, which is all `amd-smi set`

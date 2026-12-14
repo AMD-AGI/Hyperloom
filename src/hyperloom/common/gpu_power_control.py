@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Mapping, TypeGuard
 
-from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, metric_value, read_amd_smi_json, run_amd_smi
+from hyperloom_common.amd_smi import AmdSmiError, run_amd_smi
 
 from hyperloom.common.gpu_power_settings import PERF_LEVEL, POWER_CAP_W, GpuPowerSettingsError, normalize_perf_level
 
@@ -35,7 +35,6 @@ __all__ = [
     "apply_gpu_power_settings",
     "current_boot_id",
     "orphaned_power_records",
-    "read_resident_vram_mb",
     "restore_command_lines",
     "restore_gpu_power_settings",
 ]
@@ -62,18 +61,6 @@ def current_boot_id() -> str:
         return _BOOT_ID_PATH.read_text(encoding=_UTF8).strip()
     except OSError:
         return ""
-
-
-def read_resident_vram_mb() -> dict[int, float]:
-    """``{gpu: used VRAM in MB}``; how a launch tells a card someone else has a model resident on."""
-    out: dict[int, float] = {}
-    for row in gpu_rows(read_amd_smi_json("metric", "--mem-usage")):
-        mem_usage = row.get("mem_usage")
-        mem = mem_usage if isinstance(mem_usage, dict) else {}
-        used = metric_value(mem.get("used_vram"))
-        if used is not None:
-            out[row["gpu"]] = used
-    return out
 
 
 def _set_commands(settings: Mapping[int, Mapping[str, Any]]) -> list[list[str]]:

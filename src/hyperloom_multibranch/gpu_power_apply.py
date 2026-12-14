@@ -25,14 +25,13 @@ from dataclasses import dataclass
 from types import FrameType
 from typing import Any, Callable, Iterator, Mapping
 
-from hyperloom_common.amd_smi import AmdSmiError
+from hyperloom_common.amd_smi import AmdSmiError, gpus_in_rocm_order
 
 from hyperloom.common.gpu_power_control import (
     GPU_POWER_LEDGER_DIR,
     PowerSettingsLease,
     apply_gpu_power_settings,
     orphaned_power_records,
-    read_resident_vram_mb,
     restore_command_lines,
     restore_gpu_power_settings,
 )
@@ -48,6 +47,7 @@ from hyperloom.common.gpu_power_settings import (
     reading_matches,
     visible_gpu_indices,
 )
+from hyperloom.common.kfd_topology import KfdUnreadable, card_vram, vram_busy
 
 __all__ = [
     "AppliedPowerSettings",
@@ -59,9 +59,6 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-#: A card holding more than this much VRAM before the session has started anything has someone else's model resident,
-#: and a cap is card-wide: setting it would change that tenant's run too.
-_FOREIGN_RESIDENT_VRAM_MB = 2048.0
 _DETERMINISM = "determinism"
 _LABELS = {POWER_CAP_W: "power cap", PERF_LEVEL: "perf level"}
 #: Starting perf levels a perf-level restore cannot bring back: determinism's clock soft-max is set with
@@ -101,15 +98,19 @@ def _refuse_partitioned_cards(gpus: set[int]) -> None:
         )
 
 
-def _refuse_busy_cards(gpus: set[int], resident: Mapping[int, float]) -> None:
-    """Refuse a card holding someone else's model, or one whose VRAM cannot be read, which cannot be ruled out."""
-    unread = sorted(gpu for gpu in gpus if gpu not in resident)
-    if unread:
+def _refuse_busy_cards(gpus: set[int]) -> None:
+    """Refuse a card another process holds memory on, by the rule each test's runner holds its cards to
+    (:func:`~hyperloom.common.kfd_topology.vram_busy`), or one whose memory use cannot be read, which cannot be ruled
+    out. The kernel's view numbers cards as ROCm does, so each amd-smi index is looked up by its ROCm number."""
+    rocm = {index: card for card, index in enumerate(gpus_in_rocm_order())}
+    try:
+        used = card_vram(sorted(rocm[gpu] for gpu in gpus))
+    except KfdUnreadable as exc:
         raise GpuPowerSettingsError(
-            f"the VRAM use of GPU(s) {', '.join(map(str, unread))} could not be read, so a model resident on them "
-            "cannot be ruled out; a power cap is card-wide and would change that workload too"
-        )
-    busy = sorted(gpu for gpu in gpus if resident[gpu] > _FOREIGN_RESIDENT_VRAM_MB)
+            f"the memory use of GPU(s) {', '.join(map(str, sorted(gpus)))} could not be read ({exc}), so a model "
+            "resident on them cannot be ruled out; a power cap is card-wide and would change that workload too"
+        ) from exc
+    busy = sorted(gpu for gpu in gpus if vram_busy(used[rocm[gpu]]))
     if busy:
         raise GpuPowerSettingsError(
             f"GPU(s) {', '.join(map(str, busy))} already hold a resident model; a power cap is card-wide and would "
@@ -307,7 +308,7 @@ def apply_declared_gpu_power_settings(declared: DeclaredPowerSettings, *, owner:
     applied_keys = [key for key, value in wanted.items() if value]
     try:
         recovered = _recover_orphans(lease)
-        _refuse_busy_cards(gpus, read_resident_vram_mb())
+        _refuse_busy_cards(gpus)
         observed = read_gpu_power_settings()
         # A setting a card is already at is left alone: neither set nor put back. So a manual or determinism card
         # asked to stay where it is needs no refusal, and no record holds an applied value equal to its original.
