@@ -16,7 +16,14 @@ from __future__ import annotations
 import ast
 import re
 import runpy
+import shlex
+import subprocess
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10: the same parser, under the name it had before 3.11
+    import tomli as tomllib
 
 import pytest
 
@@ -320,6 +327,154 @@ def test_every_line_the_troubleshooting_page_quotes_is_one_the_code_prints():
             lost.append((words, where))
     assert lost == []
     assert sorted({words for words, _ in rows if [w for w, _ in rows].count(words) > 1}) == [], "a line has two rows"
+
+
+# -- the page of skills, against the skills and what the package installs ---------------------------------------------
+
+SKILLS_PAGE = DOCS / "how-to" / "skills.md"
+#: The demo skills: the page gives the launch of each as the skill does.
+DEMO_SKILLS = ("hyperloom-qwen3-8b-3h", "hyperloom-qwen3-14b-fp8-12h")
+
+
+def _installed_skills() -> dict[str, Path]:
+    """Every skill the package puts into a workspace, with its source: the build's own table of data files."""
+    table = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"]["data-files"]
+    found = {}
+    for folder, sources in table.items():
+        if folder.startswith(".claude/skills/"):
+            (source,) = sources
+            found[folder.rsplit("/", 1)[1]] = ROOT / source
+    return found
+
+
+def _optimize_lines(text: str) -> list[list[str]]:
+    """The arguments of every ``hyperloom optimize`` line in the text's code blocks, in the text's order: a line
+    carried over ``\\`` is one line, and a redirection or a comment ends it."""
+    found = []
+    for block in _code_blocks(text):
+        for line in block.replace("\\\n", " ").splitlines():
+            if "-m hyperloom optimize" in line:
+                command = line.split("-m hyperloom optimize", 1)[1].split(">", 1)[0].split(";", 1)[0]
+                found.append(shlex.split(command, comments=True))
+    return found
+
+
+def test_the_skills_page_lists_every_skill_the_package_installs():
+    """A skill the page does not name is one a reader never asks for; a name with no skill sends an agent nowhere."""
+    installed = _installed_skills()
+    assert len(installed) >= 5 and all(path.is_file() for path in installed.values()), installed
+    listed = _first_cells(_section(SKILLS_PAGE.read_text(encoding="utf-8"), "## The skills"))
+    assert sorted(listed) == sorted(installed)
+
+
+def test_a_demo_s_launch_on_the_skills_page_is_the_skill_s_own():
+    """The page shows what a demo is by its launch. A setting changed in the skill and not on the page would show a
+    reader a campaign the demo no longer runs."""
+    installed = _installed_skills()
+    assert set(DEMO_SKILLS) <= set(installed)
+    of_the_skills = [
+        line
+        for skill in DEMO_SKILLS
+        for line in _optimize_lines(installed[skill].read_text(encoding="utf-8"))
+        if "--resume-from" not in line
+    ]
+    assert len(of_the_skills) == len(DEMO_SKILLS), "each demo skill has one launch"
+    page = _section(SKILLS_PAGE.read_text(encoding="utf-8"), "### The launch of each demo")
+    assert _optimize_lines(page) == of_the_skills
+
+
+def test_the_line_that_carries_a_demo_over_jobs_is_the_skill_s_own():
+    """The twelve-hour demo fits no short job: the page's two lines for the next job are the ones its skill gives."""
+    skill = _installed_skills()[DEMO_SKILLS[1]].read_text(encoding="utf-8")
+    carried = [line for line in _optimize_lines(skill) if "--resume-from" in line]
+    assert len(carried) == 1, "the twelve-hour demo carries itself on with one line"
+    section = _section(SKILLS_PAGE.read_text(encoding="utf-8"), "## A demo longer than a scheduler's job")
+    assert _optimize_lines(section) == carried
+    minutes = re.search(r"^export HYPERLOOM_JOB_MINUTES=(\d+)", skill, re.M)
+    assert minutes and f"export HYPERLOOM_JOB_MINUTES={minutes.group(1)}\n" in section
+
+
+# -- the page of the release's legs, against the runner ---------------------------------------------------------------
+
+LEGS_PAGE = DOCS / "reference" / "release-legs.md"
+RUN_LEG = ROOT / ".github" / "pre-release" / "run-leg.sh"
+#: Every id of the leg grammar: 1.x's matrix.
+MATRIX = [
+    f"{scenario}-{framework}{forge}-{hours}"
+    for scenario in ("baremetal", "docker")
+    for framework in ("sglang", "vllm", "atom")
+    for forge in ("", "-forge")
+    for hours in ("3h", "12h")
+]
+
+
+def _resolved(leg: str) -> tuple[dict[str, str], str]:
+    """What the runner says the id stands for (empty when it refuses the id), and the line it refuses it with."""
+    done = subprocess.run(["bash", str(RUN_LEG), "--resolve", leg], capture_output=True, text=True, check=False)
+    if done.returncode == 0:
+        return dict(line.split("=", 1) for line in done.stdout.splitlines()), ""
+    assert done.returncode == 2, done.stderr
+    return {}, done.stderr.strip()
+
+
+def test_the_legs_page_lists_the_legs_the_runner_takes_and_what_each_runs():
+    """The page's table is the runner's own answer: the ids it resolves, each with its model and its demo's skill."""
+    rows = [
+        [cell.strip().strip("`") for cell in row.split("|")[1:4]]
+        for row in _section(LEGS_PAGE.read_text(encoding="utf-8"), "### Legs 2.0 runs").splitlines()
+        if row.startswith("| `")
+    ]
+    taken = {leg: found for leg in MATRIX for found, _ in [_resolved(leg)] if found}
+    assert sorted(leg for leg, _, _ in rows) == sorted(taken) and len(rows) == len(taken)
+    for leg, skill, model in rows:
+        assert taken[leg]["model"] == model, leg
+        prompt = (ROOT / taken[leg]["demo_prompt"]).read_text(encoding="utf-8")
+        assert f"`{skill}`" in prompt and skill in DEMO_SKILLS, leg
+
+
+def test_the_legs_page_gives_the_line_each_other_leg_is_refused_with():
+    """Every id the runner refuses is refused with words the page quotes, and the page quotes no other words."""
+    section = _section(LEGS_PAGE.read_text(encoding="utf-8"), "### Legs 2.0 does not run yet")
+    quoted = [row.split("|")[2].strip().strip("`") for row in section.splitlines() if row.startswith("| every ")]
+    assert len(quoted) >= 3
+    refusals = [line for leg in MATRIX for found, line in [_resolved(leg)] if not found]
+    assert len(refusals) == len(MATRIX) - 4
+    assert [line for line in refusals if not any(words in line for words in quoted)] == []
+    assert [words for words in quoted if not any(words in line for line in refusals)] == []
+
+
+def test_the_legs_page_names_every_variable_the_runner_takes_and_no_other():
+    """A variable of the runner's own, ``LEG_...``, is one a caller may set: the page has a row for each the script
+    reads and does not set itself. Every other name a table gives is one the script names."""
+    script = RUN_LEG.read_text(encoding="utf-8")
+    its_own = set(re.findall(r"^[ \t]*(?:local )?(LEG_[A-Z0-9_]+)=", script, re.M))
+    taken = set(re.findall(r"\bLEG_[A-Z0-9_]+\b", script)) - its_own
+    text = LEGS_PAGE.read_text(encoding="utf-8")
+    rows = [
+        name for heading in ("## What the runner needs", "## Timing") for name in _first_cells(_section(text, heading))
+    ]
+    assert sorted(name for name in rows if name.startswith("LEG_")) == sorted(taken)
+    assert [name for name in rows if not re.search(rf"(?<![A-Z0-9_]){name}(?![A-Z0-9_])", script)] == []
+
+
+def test_the_legs_page_gives_the_runner_s_own_defaults():
+    script = RUN_LEG.read_text(encoding="utf-8")
+    rows = re.findall(
+        r"^\| `(LEG_[A-Z0-9_]+)` \| (\d+) \|", _section(LEGS_PAGE.read_text(encoding="utf-8"), "## Timing"), re.M
+    )
+    assert len(rows) >= 7
+    assert [(name, value) for name, value in rows if f"${{{name}:-{value}}}" not in script] == []
+
+
+def test_every_line_the_legs_page_quotes_is_one_the_runner_logs():
+    """Each row's words are how a line of the runner's log begins: the words of a pass are also inside the line of
+    a rehearsal's, so words found anywhere in the script would not do."""
+    script = RUN_LEG.read_text(encoding="utf-8")
+    quoted = _first_cells(_section(LEGS_PAGE.read_text(encoding="utf-8"), "## How a leg is judged"))
+    assert len(quoted) >= 8 and len(set(quoted)) == len(quoted)
+    assert [words for words in quoted if f'log "{words}' not in script] == []
+    # The words that end a leg well are there, each as the runner writes it.
+    assert {"PASS: the campaign completed", "REHEARSAL PASS: the campaign completed"} <= set(quoted)
 
 
 def test_what_the_checks_above_rest_on():

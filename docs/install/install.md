@@ -76,6 +76,7 @@ The skills the install puts in the workspace do the steps of this page. Ask the 
 follows `hyperloom-setup`; `hyperloom-optimize` then checks the host for a model and starts a campaign, and
 `hyperloom-qwen3-8b-3h` is a three-hour demo, a first campaign for a new host. `hyperloom-qwen3-14b-fp8-12h` is
 a twelve-hour one. An agent is never given a credential in the chat: export it in the shell.
+[Run Hyperloom with a coding agent](../how-to/skills.md) says what each skill does and what a demo is.
 
 ## A host with no serving framework
 

@@ -138,3 +138,4 @@ is `<session>/engine`, and its config `<session>/engine_config.json`.
 The package installs five skills into a workspace: `hyperloom-setup`, `hyperloom-optimize`, `hyperloom-kb` and
 two demos, the three-hour `hyperloom-qwen3-8b-3h` and the twelve-hour `hyperloom-qwen3-14b-fp8-12h`. The
 twelve-hour demo with KernelForge and the demo for a custom workload are not carried yet.
+[Run Hyperloom with a coding agent](../how-to/skills.md) says what each skill does.

@@ -11,6 +11,11 @@ subtrees:
   - file: install/install.md
     title: Install Hyperloom 2.0
 
+- caption: How to
+  entries:
+  - file: how-to/skills.md
+    title: Run Hyperloom with a coding agent
+
 - caption: Components
   entries:
   - file: components/kernelforge/reference/cli.md
@@ -26,3 +31,5 @@ subtrees:
     title: Upgrade from Hyperloom 1.x
   - file: reference/inference-suite.md
     title: InferenceSuite benchmark rounds
+  - file: reference/release-legs.md
+    title: Release test legs
