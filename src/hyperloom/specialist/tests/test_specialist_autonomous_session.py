@@ -32,6 +32,7 @@ from hyperloom.contracts.recipe import (
 )
 from hyperloom.measure.compile import LocalBlobStore, PackageBase, kernel_rows_only
 from hyperloom.sandbox import SandboxGone
+from hyperloom.sandbox.launch_line import NodeUnreached
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.contracts.blackboard.vocab import Conclusion, LeaseKind
@@ -1907,6 +1908,31 @@ async def test_a_stop_whose_kill_times_out_is_noted_and_the_lease_still_goes_bac
 
     assert any("the sandbox service timed out" in notice for notice in await rig.notices())
     assert rig.toolbox.released == ["L1"]
+
+
+async def test_a_stop_that_raised_is_asked_of_the_same_sandbox_by_the_stop_that_is_run_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stop that raised confirmed nothing, so the session keeps its sandbox: forgotten, the next stop would pass
+    without asking, and the lease would go back while the agent may still run."""
+    rig = await _rig(tmp_path, Agent(keeps=(), tail=30.0))
+    stop = LocalSandbox.stop
+
+    async def unreached(self: LocalSandbox) -> None:
+        self.stops += 1
+        raise NodeUnreached("what ran there is not known to have ended")
+
+    await rig.session.preflight()
+    monkeypatch.setattr(LocalSandbox, "stop", unreached)
+    with pytest.raises(NodeUnreached, match="not known to have ended"):
+        await rig.session.stop()
+    assert rig.sandbox.stops == 1
+
+    monkeypatch.setattr(LocalSandbox, "stop", stop)
+    await rig.session.stop()
+    await rig.session.stop()
+
+    assert rig.sandbox.stops == 2, "the second stop asked the sandbox again, and the third had none left to ask"
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared", "private"])

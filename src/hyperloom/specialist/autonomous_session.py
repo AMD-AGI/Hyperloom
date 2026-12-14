@@ -500,15 +500,17 @@ class AutonomousSession:
 
     async def _dropped(self) -> None:
         """Stop the sandbox the agent runs in, its holder and scratch with it, when there is one; a sandbox whose agent
-        could not be killed is noted. The agent has no sandbox after."""
+        could not be killed is noted. The agent has no sandbox after, unless the stop raised: the sandbox is kept then,
+        so a stop that is run again asks it again."""
 
-        sandbox, self._sandbox = self._sandbox, None
+        sandbox = self._sandbox
         if sandbox is not None:
             try:
                 await sandbox.stop()
             except SandboxUnavailable as error:
                 log.warning("the agent of %s could not be killed: %s", self._start.branch, error)
                 await self._note(f"the agent could not be killed: {error}")
+        self._sandbox = None
 
     async def _running(self) -> tuple[AgentManifest, AgentProcess, AgentSandbox]:
         """The agent preflight started, or, in a run after a crash, the agent resumed by the stored manifest, and the
