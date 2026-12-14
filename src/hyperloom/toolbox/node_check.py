@@ -19,7 +19,14 @@ answer to the session's own:
 - it sees the session's directory: a file the session wrote there a moment before reads the same;
 - no other account can reach that directory (:func:`private_to`): the node executes scripts the session writes there;
 - no process holds any of the cards the node was given with;
-- those cards read as the session declares its own (:func:`~hyperloom.measure.runner.hardware.check_settings`).
+- those cards read as the session declares its own (:func:`~hyperloom.measure.runner.hardware.check_settings`);
+- it can read what a branch reads outside that directory as the session reads it at home, such as the model and the
+  staged tools the bench's client runs from (:attr:`NodeRequest.reads`);
+- its own environment holds the credentials a branch's commands are given by name, whose values never cross to a node
+  (:func:`~hyperloom.sandbox.launch_line.held_on_node`): whoever started the node's container gave them there;
+- its clock is within :data:`CLOCK_BOUND_SEC` of this machine's, and the time the question took: an agent's
+  deadline is a time of this machine's clock that the node reads against its own, and the watch of an agent's
+  heartbeat compares the two. Both bound minutes, so the seconds a slow line adds do not matter.
 
 A node with a problem is left out of the session's account of cards, with the problem said; nothing there is changed.
 A branch's own measurements on a node are the agent's and judge nothing, so the rule that keeps a test off part of a
@@ -34,6 +41,7 @@ import secrets
 import shlex
 import stat
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -45,10 +53,24 @@ from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.sandbox.node import node_name
 from hyperloom.sandbox.socket import RunSettings, Sandbox, SandboxError
 
-__all__ = ["PROVE_SECONDS", "NodeRequest", "facts", "main", "private_to", "problems", "prove_node"]
+__all__ = [
+    "CLOCK_BOUND_SEC",
+    "PROVE_SECONDS",
+    "NodeRequest",
+    "facts",
+    "main",
+    "needs",
+    "private_to",
+    "problems",
+    "prove_node",
+]
 
 #: How long a node has to answer.
 PROVE_SECONDS = 180.0
+#: How far a node's clock may be from this machine's. The proof cannot tell a difference from the wait before the
+#: node stamps its clock or after it, so it never accuses a node wrongly and may pass one that is off by this and
+#: the time its question took.
+CLOCK_BOUND_SEC = 30.0
 _ENCODING = "utf-8"
 #: The bits of a directory's mode that give its group or everyone else anything.
 _OTHERS = stat.S_IRWXG | stat.S_IRWXO
@@ -58,7 +80,9 @@ _OTHERS = stat.S_IRWXG | stat.S_IRWXO
 class NodeRequest:
     """What a node is asked to show: ``node`` is the name it was given under, ``cards`` the cards it was given with,
     ``framework`` the session's, ``directory`` the session's directory, ``probe`` a file below it the session wrote
-    for this check, and ``declared`` the hardware settings the session declares."""
+    for this check, and ``declared`` the hardware settings the session declares. ``reads`` are the paths outside that
+    directory a branch reads on the node as the session reads them at home, each after what it is, and
+    ``credentials`` the names of the credentials a branch's commands are given by name; a name, never a value."""
 
     node: str
     cards: tuple[int, ...]
@@ -66,6 +90,8 @@ class NodeRequest:
     directory: str
     probe: str
     declared: DeclaredHardware = DeclaredHardware()
+    reads: tuple[tuple[str, str], ...] = ()
+    credentials: tuple[str, ...] = ()
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True)
@@ -75,13 +101,16 @@ class NodeRequest:
         document = json.loads(text)
         declared = document.pop("declared")
         hardware = DeclaredHardware(**{**declared, "power": DeclaredPowerSettings(**declared["power"])})
-        return cls(**{**document, "cards": tuple(document["cards"]), "declared": hardware})
+        reads = tuple((what, path) for what, path in document.get("reads", ()))
+        told = {"cards": tuple(document["cards"]), "declared": hardware, "reads": reads}
+        return cls(**{**document, **told, "credentials": tuple(document.get("credentials", ()))})
 
 
 def facts(request: NodeRequest) -> dict[str, Any]:
     """What this machine reads of itself for ``request``; nothing is changed. Each reading that fails says why in the
     place of its value, so one that cannot be made does not hide the others."""
 
+    began = time.time()
     return {
         "node": node_name(),
         "uid": os.getuid(),
@@ -90,7 +119,19 @@ def facts(request: NodeRequest) -> dict[str, Any]:
         "probe": _probe(Path(request.probe)),
         "cards": _holders(request.cards),
         "settings": _settings(request),
+        "reads": {path: _unread(Path(path)) for _, path in request.reads},
+        "unset": [name for name in request.credentials if not os.environ.get(name)],
+        "clock": [began, time.time()],
     }
+
+
+def _unread(path: Path) -> str:
+    """Why this account cannot read ``path`` here; empty when it can."""
+
+    if not path.exists():
+        return "is not there"
+    wanted = os.R_OK | os.X_OK if path.is_dir() else os.R_OK
+    return "" if os.access(path, wanted) else "cannot be read by this account there"
 
 
 def _image(framework: str) -> dict[str, str]:
@@ -188,6 +229,32 @@ def _directory_problems(request: NodeRequest, answer: Mapping[str, Any], probe: 
     return found
 
 
+def needs(request: NodeRequest, answer: Mapping[str, Any], asked: float, answered: float) -> list[str]:
+    """Where ``answer``, a node's :func:`facts`, lacks what a branch reads, holds and counts time by there: a path of
+    the request's ``reads``, a credential of its ``credentials``, and a clock within :data:`CLOCK_BOUND_SEC` of this
+    machine's, which read ``asked`` before the node was asked and ``answered`` once it had; the node stamps its
+    clock as it starts to read and once it has read. Empty when it lacks none."""
+
+    found = []
+    for what, path in request.reads:
+        why = answer["reads"].get(path, "was not looked for there")
+        if why:
+            found.append(f"{what}, {path}, {why}: a branch reads it as the session does at home")
+    found.extend(
+        f"its environment does not hold {name}: a credential is never sent to a node, so whoever starts the node's"
+        " container gives it"
+        for name in answer["unset"]
+    )
+    began, read = map(float, answer["clock"])
+    off = max(asked - began, read - answered)
+    if off > CLOCK_BOUND_SEC:
+        found.append(
+            f"its clock is {off:.0f} s from this machine's, more than the {CLOCK_BOUND_SEC:g} s an agent's deadline"
+            " and the watch of its heartbeat allow"
+        )
+    return found
+
+
 def prove_node(
     sandbox: Sandbox,
     request: NodeRequest,
@@ -203,18 +270,25 @@ def prove_node(
     probe = secrets.token_hex(16)
     Path(request.probe).write_text(probe, encoding=_ENCODING)
     command = f"{shlex.quote(python)} -m hyperloom.toolbox.node_check {shlex.quote(request.to_json())}"
+    asked = time.time()
     try:
         done = sandbox.run(command, settings=RunSettings(timeout_sec=timeout_sec))
     except SandboxError as error:
         return [f"it was not reached: {error}"]
+    answered = time.time()
     if done.exit_code != 0:
         said = done.stderr.strip().splitlines()[-1:] or ["nothing"]
         return [f"the check did not run there with {python} (exit {done.exit_code}): {said[0][:300]}"]
     try:
         answer = json.loads(done.stdout)
-        return problems(request, answer, uid=os.getuid(), image_digest=image_digest, probe=probe)
+        found = problems(request, answer, uid=os.getuid(), image_digest=image_digest, probe=probe)
     except (ValueError, KeyError, TypeError) as error:
         return [f"its answer cannot be read: {error!r}"]
+    try:
+        return found + needs(request, answer, asked, answered)
+    except (ValueError, KeyError, TypeError) as error:
+        # An image that differs carries another module: what it did answer names the cause, and is said first.
+        return [*found, f"its answer does not say what a branch reads and holds there: {error!r}"]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

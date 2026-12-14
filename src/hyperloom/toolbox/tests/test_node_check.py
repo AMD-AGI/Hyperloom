@@ -6,6 +6,7 @@ not the session's own. The node is this host behind a launch line that starts fr
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from hyperloom.measure.pins import ActiveImage, ImagePinError, PinnedImage
 from hyperloom.measure.runner.hardware import SettingsCheck
 from hyperloom.sandbox.card_occupancy import CardReading, Holder
 from hyperloom.sandbox.launch_line import LaunchLineSandbox
-from hyperloom.toolbox.node_check import NodeRequest, facts, main, private_to, problems, prove_node
+from hyperloom.toolbox.node_check import NodeRequest, facts, main, needs, private_to, problems, prove_node
 
 DIGEST = "sha256:" + "a" * 64
 OTHER = "sha256:" + "b" * 64
@@ -46,6 +47,9 @@ def _answer(**kw) -> dict:
         "probe": {"text": "p"},
         "cards": {"holders": []},
         "settings": {"problems": []},
+        "reads": {},
+        "unset": [],
+        "clock": [time.time(), time.time()],
     }
     return {**good, **kw}
 
@@ -56,9 +60,11 @@ def _problems(request: NodeRequest, answer: dict) -> list[str]:
 
 def test_a_request_crosses_to_the_node_as_json_with_what_the_session_declares(tmp_path):
     declared = DeclaredHardware(DeclaredPowerSettings(power_cap_w=600.0, perf_level="auto"), "SPX", True)
-    request = _request(tmp_path, declared=declared)
+    asked = {"reads": (("the model", "/models/m"),), "credentials": ("HF_TOKEN",)}
+    request = _request(tmp_path, declared=declared, **asked)
 
     assert NodeRequest.from_json(request.to_json()) == request
+    assert NodeRequest.from_json(_request(tmp_path).to_json()) == _request(tmp_path)
 
 
 def test_a_node_that_is_as_the_session_has_no_problem(tmp_path):
@@ -156,6 +162,9 @@ def test_the_facts_are_read_of_this_machine_for_the_cards_and_the_directory_aske
         "probe": {"text": "p"},
         "cards": {"holders": []},
         "settings": {"problems": []},
+        "reads": {},
+        "unset": [],
+        "clock": read["clock"],
     }
     assert asked == {
         "framework": "vllm",
@@ -192,7 +201,8 @@ def test_the_command_prints_the_facts_of_its_request(tmp_path, monkeypatch, caps
     _readers(monkeypatch)
 
     assert main([request.to_json()]) == 0
-    assert json.loads(capsys.readouterr().out) == facts(request)
+    printed = json.loads(capsys.readouterr().out)
+    assert printed == {**facts(request), "clock": printed["clock"]}
     assert main([]) == 2 and "usage" in capsys.readouterr().err
 
 
@@ -251,3 +261,80 @@ def test_a_node_that_is_not_reached_or_cannot_run_the_check_is_refused_with_why(
     assert "its answer cannot be read" in prove_node(node, request, DIGEST, python=garbled)[0]
     partial = _interpreter(tmp_path, request, "echo '{}'")
     assert "its answer cannot be read" in prove_node(node, request, DIGEST, python=partial)[0]
+
+
+NOT_HELD = "a credential is never sent to a node, so whoever starts the node's container gives it"
+
+
+def test_what_a_branch_reads_and_holds_is_read_on_the_node_and_a_credential_by_its_name_alone(tmp_path, monkeypatch):
+    model, absent = tmp_path / "model", tmp_path / "absent"
+    model.mkdir()
+    _readers(monkeypatch)
+    monkeypatch.setenv("HF_TOKEN", "a-value")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    reads = (("the model", str(model)), ("the staged tools of the bench", str(absent)))
+    request = _request(tmp_path, reads=reads, credentials=("HF_TOKEN", "ANTHROPIC_API_KEY"))
+    before = time.time()
+
+    read = facts(request)
+
+    assert read["reads"] == {str(model): "", str(absent): "is not there"}
+    assert read["unset"] == ["ANTHROPIC_API_KEY"] and "a-value" not in json.dumps(read)
+    began, ended = read["clock"]
+    assert before <= began <= ended <= time.time()
+
+
+def test_a_node_that_lacks_what_a_branch_reads_or_holds_is_told_each_by_its_name(tmp_path):
+    reads = (("the model", "/models/m"), ("the staged tools of the bench", "/cache/tools"))
+    request = _request(tmp_path, reads=reads, credentials=("ANTHROPIC_API_KEY", "HF_TOKEN"))
+    clock = [1000.0, 1001.0]
+    lacking = _answer(reads={"/models/m": "is not there", "/cache/tools": ""}, unset=["HF_TOKEN"], clock=clock)
+    whole = _answer(reads={"/models/m": "", "/cache/tools": ""}, unset=[], clock=clock)
+
+    assert needs(request, lacking, 1000.0, 1002.0) == [
+        "the model, /models/m, is not there: a branch reads it as the session does at home",
+        f"its environment does not hold HF_TOKEN: {NOT_HELD}",
+    ]
+    assert needs(request, whole, 1000.0, 1002.0) == []
+    unasked = needs(request, _answer(reads={}, unset=[], clock=clock), 1000.0, 1002.0)
+    assert [said.partition(":")[0] for said in unasked] == [
+        "the model, /models/m, was not looked for there",
+        "the staged tools of the bench, /cache/tools, was not looked for there",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("clock", "off"), [([960.0, 961.0], "40 s"), ([1050.0, 1052.0], "50 s"), ([971.0, 1031.0], None)]
+)
+def test_a_node_whose_clock_is_far_from_this_machine_s_is_refused(tmp_path, clock, off):
+    """An agent's deadline is a time of this machine's clock, read on the node's. The node stamps its clock as it
+    starts to read and once it has read; this machine read 1000 before it asked and 1002 once it was answered."""
+    found = needs(_request(tmp_path), _answer(clock=clock), 1000.0, 1002.0)
+
+    said = f"its clock is {off} from this machine's, more than the 30 s an agent's deadline and the watch of its"
+    assert found == ([] if off is None else [f"{said} heartbeat allow"])
+
+
+def test_a_node_s_proof_says_what_a_branch_would_lack_there(tmp_path):
+    request = _request(tmp_path, credentials=("HF_TOKEN",))
+    lacking = {**_answer(uid=os.getuid(), unset=["HF_TOKEN"]), "probe": {"text": "PROBE"}}
+    body = f"cat <<EOF\n{json.dumps(lacking).replace('PROBE', '$probe')}\nEOF"
+
+    found = prove_node(LaunchLineSandbox("node-b", LINE), request, DIGEST, python=_interpreter(tmp_path, request, body))
+
+    assert found == [f"its environment does not hold HF_TOKEN: {NOT_HELD}"]
+
+
+def test_an_answer_that_lacks_what_a_branch_needs_keeps_the_problems_it_does_name(tmp_path):
+    """A node on another image carries another module: its image is the cause, and is said before what is missing."""
+    request = _request(tmp_path)
+    older = {**_answer(uid=os.getuid(), image={"digest": OTHER}), "probe": {"text": "PROBE"}}
+    del older["reads"], older["unset"], older["clock"]
+    body = f"cat <<EOF\n{json.dumps(older).replace('PROBE', '$probe')}\nEOF"
+
+    found = prove_node(LaunchLineSandbox("node-b", LINE), request, DIGEST, python=_interpreter(tmp_path, request, body))
+
+    assert found == [
+        f"its image is {OTHER}, the session's {DIGEST}",
+        "its answer does not say what a branch reads and holds there: KeyError('unset')",
+    ]
