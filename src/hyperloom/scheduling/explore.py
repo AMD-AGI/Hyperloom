@@ -96,6 +96,7 @@ from hyperloom.scheduling.judge import (
     session_grace,
 )
 from hyperloom.session.manifest import read_manifest
+from hyperloom.scheduling.placement import HOME
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, StopCause, specialist_open
 from hyperloom.session.settings import BranchKind, Workload
 from hyperloom.scheduling.settle import failure_text, settled
@@ -403,16 +404,21 @@ class Explorer:
 
     async def _start_admitted(self, deadline: float) -> bool:
         """Land the admitted forks and start the forks and repairs the fork desk admitted; true when a fork did not land
-        or a branch failed to start, freeing its slot."""
+        or a branch failed to start, freeing its slot. A place is found for each before it leaves the desk: an agent's
+        branch that no node has room for stays there, admitted, and is asked for again at the next tick."""
 
         freed = False
         for admitted in self._desk.waiting():
+            entry = self._roster.entry(admitted.branch)
+            node = HOME if entry.stop is not None else await self._branches.place(entry.origin)
+            if node is None:
+                continue
             self._desk.release(admitted.branch)
             failure = await self._land(admitted.branch, deadline)
             if failure:
                 await self._branches.void_admitted(admitted.branch, failure)
             else:
-                await self._branches.start_admitted(admitted, deadline)
+                await self._branches.start_admitted(admitted, deadline, node)
             stop = self._roster.entry(admitted.branch).stop
             freed = freed or (stop is not None and stop.cause is StopCause.START_FAILED)
         return freed

@@ -407,6 +407,8 @@ def _branch_row(entry: BranchEntry, progress: BranchProgress | None, view: Judge
     }
     if entry.kind is BranchKind.SPECIALIST:
         row["focus"] = view.focus.get(entry.branch, "")
+    if entry.node:
+        row["node"] = entry.node
     if entry.branch == INTEGRATION_BRANCH:
         row["profile_running"] = view.profile_running
     behind = view.behind_integration_pct.get(entry.branch)

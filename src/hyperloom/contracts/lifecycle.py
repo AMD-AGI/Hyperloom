@@ -54,6 +54,9 @@ class BranchTask:
     map_for: tuple[str, ...] = ()
     #: How many tests the branch may have running at once from its start, until ``set_k`` says otherwise.
     k: int = 1
+    #: The node an autonomous branch's agent runs on, by the name the session's nodes are given under; ``""`` is the
+    #: node the session itself runs on, and what every other branch has.
+    node: str = ""
 
 
 class SpecialistLifecycle(Protocol):

@@ -115,7 +115,10 @@ class BranchStop:
 
 @dataclass(frozen=True)
 class BranchEntry:
-    """One branch of the roster; ``start_commit`` is empty while an admitted fork or repair waits to start."""
+    """One branch of the roster; ``start_commit`` is empty while an admitted branch waits to start: a fork or repair
+    for its turn, an agent's branch for a node. ``node`` is where the branch's agent runs, by the name the session's
+    nodes are given under: ``""`` for the node the session itself runs on, which is where every branch runs unless
+    it was placed on another."""
 
     branch: str
     kind: BranchKind
@@ -125,6 +128,7 @@ class BranchEntry:
     opened_at: float
     from_branch: str = ""
     stop: BranchStop | None = None
+    node: str = ""
 
     @property
     def status(self) -> BranchStatus:
@@ -265,7 +269,7 @@ class Roster:
     def open(
         self, branch: str, *, origin: BranchOrigin, start_commit: str, k: int, from_branch: str = ""
     ) -> BranchEntry:
-        """A specialist branch; an admitted fork passes an empty ``start_commit`` and is started by :meth:`started`."""
+        """A specialist branch; an admitted branch passes an empty ``start_commit`` and is started by :meth:`started`."""
 
         refusal = self.open_refusal()
         if refusal:
@@ -281,10 +285,18 @@ class Roster:
         )
         return self._add(entry)
 
-    def started(self, branch: str, start_commit: str) -> BranchEntry:
+    def placed(self, branch: str, node: str) -> BranchEntry:
+        """``branch`` runs on ``node`` (:attr:`BranchEntry.node`): said as a branch that opens started is issued, when
+        it runs on another node than the session's."""
+
+        return self._update(self._live(branch), node=node)
+
+    def started(self, branch: str, start_commit: str, node: str = "") -> BranchEntry:
+        """An admitted branch starts at ``start_commit``, on ``node`` (:attr:`BranchEntry.node`)."""
+
         if not start_commit:
             raise ValueError(f"{branch} cannot start without a commit")
-        return self._update(self._live(branch), start_commit=start_commit)
+        return self._update(self._live(branch), start_commit=start_commit, node=node)
 
     def set_k(self, branch: str, k: int) -> BranchEntry:
         entry = self._live(branch)
@@ -393,12 +405,16 @@ def _entry_from_record(record: dict[str, Any]) -> BranchEntry:
         float(record["opened_at"]),
         from_branch=record["from_branch"],
         stop=None if stop is None else BranchStop(StopCause(stop["cause"]), stop["reason"], float(stop["at"])),
+        node=str(record.get("node", "")),
     )
 
 
 def _entry_record(entry: BranchEntry) -> dict[str, object]:
+    """``entry`` as ``MB-roster.json`` keeps it. ``node`` is written only for a branch placed on another node than the
+    session's, so the roster of a session on one node reads as it always did."""
+
     stop = entry.stop
-    return {
+    record: dict[str, object] = {
         "branch": entry.branch,
         "kind": entry.kind.value,
         "origin": entry.origin.value,
@@ -409,6 +425,9 @@ def _entry_record(entry: BranchEntry) -> dict[str, object]:
         "from_branch": entry.from_branch,
         "stop": None if stop is None else {"cause": stop.cause.value, "reason": stop.reason, "at": stop.at},
     }
+    if entry.node:
+        record["node"] = entry.node
+    return record
 
 
 __all__ = [
