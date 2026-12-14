@@ -60,8 +60,9 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   spelling `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only`, `conc-sweep`,
   `review` and `enablement` are handed over as given.
 - **Several commands as one flow:** `hyperloom workflow run FLOW` runs the steps a JSON file lists, each one
-  Hyperloom command (an enablement, a quantization, a session, a sweep), in their order; see
-  [A flow of steps](#a-flow-of-steps-hyperloom-workflow).
+  Hyperloom command (an enablement, a quantization, a session, a sweep), in their order, keeps a record of how
+  each ended, and carries the flow on when it is started again; see
+  [Run several Hyperloom commands as one flow](run-a-flow-of-commands.md).
 - **A branch for the engine:** `--autonomous-agent engine` gives a branch to the engine this tree holds, an
   optimizer with a loop of its own, and `hyperloom engine ARGS...` runs one of the engine's own commands; see
   [Run a session with an engine branch](engine-branch.md).
@@ -910,61 +911,6 @@ a skipped sweep); a frozen base that no longer loads ends it `final: true` too. 
 sweep, start another such run on the same session, which measures only the points not yet measured; a restart of the
 same run takes over the lock its earlier start left in the session. The runner source is cloned per commit
 (`MB-runner-source/<sha>`), so a run of newer code than the session's measures with its own.
-
-## A flow of steps: `hyperloom workflow`
-
-`hyperloom workflow` runs several Hyperloom commands as one flow. A JSON file lists the steps, each one command;
-`run` runs them in their order and keeps a record of how each ended, and `status` reads that record.
-
-```bash
-hyperloom workflow run FLOW        # run the steps; start it again to carry the flow on
-hyperloom workflow status FLOW     # how far the flow is, and what runs now; --json prints the state
-hyperloom workflow go FLOW ROUND WHO AND WHY...   # a round's go-ahead, for a flow that waits for one
-```
-
-A flow that repairs a combo, runs a session from the base launch the repair left, and sweeps the closed session:
-
-```json
-{"workdir": "run",
- "nodes": ["here"],
- "launch": "{command}",
- "steps": [
-   {"id": "repair", "kind": "enablement",
-    "config": {"argv": ["--model", "/models/m"], "enablement_out": "/data/repair"}},
-   {"id": "session", "kind": "session", "needs": "repair",
-    "config": {"argv": ["--model", "/models/m", "--reference-script", "/data/repair/handover/base_launch.json"]}},
-   {"id": "sweep", "kind": "sweep", "needs": "session", "config": {}}]}
-```
-
-- **A step** is one Hyperloom command, run as that command. Its `kind` is `enablement`, `quantize`, `session` or
-  `sweep`, and its `config` is what the command is given: for an enablement and a session, `argv` holds the
-  arguments of `hyperloom enablement` (without `--out`) and of `hyperloom run` (without `--resume` and
-  `--launch-info-file`); a quantization's config holds its request (`prompt`) and where it writes (`workspace`);
-  a sweep takes the session of the step it needs, or the `session_dir` its config names.
-- **The order:** the steps run one after the other. A step that `needs` an earlier one does not run when that
-  one did not end with 0; a step that needs none runs whatever the steps before it did.
-- **Where a step runs:** on one of the flow's `nodes`, started by the flow's `launch` line, in which `{command}`
-  stands for the step's command and `{node}` for the node's name. `"{command}"` alone runs each step on the
-  machine `run` was started on.
-- **The record** is the folder `workdir` names, beside the flow file. Each step's folder holds its config, its log
-  and what it left (`result.json`).
-- **Carried on, not begun again:** `run` on a flow that was cut finds every step's record. A step that ended is
-  not run again, and a step that was running is looked at. A session step continues its session
-  (`hyperloom run --resume`) and starts no second one; an enablement or a quantization that was cut starts over.
-- **A started step is not changed:** `run` refuses a flow file whose started step has another kind or config.
-  Give another request a new `workdir`.
-
-| Exit code of `run` | Meaning |
-|---|---|
-| 0 | Every step ended with 0 |
-| a step's own | The exit code of the first step that did not end with 0, which is its command's |
-| 2 | A started step was changed in the flow file |
-| 3 | The flow waits for a go-ahead |
-| 4 | Another `run` holds the `workdir` |
-| 6 | No node is left for the steps that wait |
-| 75 | A step handed itself over, and the flow says to stop there |
-
-`status` says which step ended how.
 
 ## Launcher contract
 
