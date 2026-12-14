@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.sandbox import SandboxGone
-from hyperloom.sandbox.launch_line import LaunchLineSandbox
+from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.specialist.agent_sandbox import TIMED_OUT
 from hyperloom.specialist.agent_watch import MARKER, marked_pids
@@ -23,6 +23,8 @@ from hyperloom.specialist.remote_sandbox import (
     SANDBOX_TMP,
     RemoteAgentSandbox,
     claude_config_dir,
+    end_marked,
+    end_under,
     forwarded_env,
 )
 from hyperloom.tests.subprocess_sandbox import SubprocessSandbox
@@ -369,3 +371,59 @@ async def test_what_a_command_makes_outside_shared_storage_follows_the_umask(tmp
     assert done.returncode == 0, done.output
     assert _mode(remote.root / "home" / "made") & 0o020 == 0
     assert _mode(remote.root / "home" / "made" / "file") & 0o020 == 0
+
+
+#: A node's launch line on this host, and one that reaches no node.
+NODE_LINE = ("env", "-i", f"PATH={os.environ['PATH']}")
+NO_NODE = ("bash", "-c", "echo 'no route to host' >&2; exit 255", "line")
+
+
+def _on_node(tmp_path: Path, name: str = "sandbox") -> tuple[LaunchLineSandbox, RemoteAgentSandbox]:
+    node = LaunchLineSandbox("node-b", NODE_LINE)
+    remote = RemoteAgentSandbox(
+        node, tmp_path / name, (), cards=1, node_cards=(3,), grace_seconds=1.0, poll_seconds=0.05, probe_seconds=0.0
+    )
+    return node, remote
+
+
+async def test_a_stop_that_does_not_reach_the_node_is_no_stop_and_the_same_stop_asked_again_ends_it(tmp_path):
+    """A node's container ends nothing by itself: a session that took such a stop for done would give the branch's
+    cards to the next branch while its agent still serves on them."""
+    node, remote = _on_node(tmp_path)
+    await remote.start("setsid sleep 300 & wait", tmp_path, {})
+    node.launch = NO_NODE
+
+    with pytest.raises(NodeUnreached, match="not known to have ended on node:node-b"):
+        await remote.stop()
+
+    assert marked_pids(str(remote.root)) != [] and remote.alive()
+    node.launch = NODE_LINE
+    await remote.stop()
+    assert marked_pids(str(remote.root)) == [] and not remote.alive()
+
+
+async def test_ending_what_a_sandbox_ran_is_safe_to_ask_twice_and_of_a_root_no_sandbox_started_in(tmp_path):
+    node, remote = _on_node(tmp_path)
+    await remote.start("sleep 300", tmp_path, {})
+
+    await end_marked(node, remote.root, grace=1.0)
+    await end_marked(node, remote.root, grace=1.0)
+    await end_marked(LaunchLineSandbox("node-b", NO_NODE), tmp_path / "never-started", grace=1.0)
+
+    assert marked_pids(str(remote.root)) == []
+
+
+async def test_what_an_earlier_leg_left_below_the_session_s_directory_is_ended_and_nothing_else(tmp_path):
+    session = tmp_path / "session"
+    node, one = _on_node(session / "b01")
+    _, other = _on_node(session / "b02")
+    _, elsewhere = _on_node(tmp_path / "another-session")
+    for remote in (one, other, elsewhere):
+        await remote.start("sleep 300", tmp_path, {})
+
+    ended = end_under(node, session, grace=1.0)
+
+    assert ended == 2 and end_under(node, session, grace=1.0) == 0
+    assert marked_pids(str(one.root)) == [] and marked_pids(str(other.root)) == []
+    assert marked_pids(str(elsewhere.root)) != []
+    await elsewhere.stop()

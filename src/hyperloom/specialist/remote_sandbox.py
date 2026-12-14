@@ -59,6 +59,7 @@ from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_SECRET_EN
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.shared_storage import child_umask, create_shared_file, make_shared_dirs, write_shared_text
 from hyperloom.sandbox import RunSettings, Sandbox, SandboxGone, SandboxUnavailable
+from hyperloom.sandbox.launch_line import NodeUnreached
 from hyperloom.frameworks.traits import sandbox_env
 from hyperloom.repo.isolated_git import AGENT_IDENTITY
 from hyperloom.specialist.agent_onboarding import ENCODING, CommandResult
@@ -73,6 +74,10 @@ LOST = 137
 PROBE_SECONDS = 30.0
 #: How long one call that starts, probes or lists processes may take.
 CONTROL_SECONDS = 60.0
+#: How often a node is asked to end what a sandbox ran there before the kill counts as not confirmed, and how
+#: long one such call may take beyond its grace.
+NODE_KILL_TRIES = 2
+NODE_KILL_SECONDS = 12.0
 #: The sandbox's temporary directory, on its local disk.
 SANDBOX_TMP = "/tmp/hl"
 BIN_DIR, LOG_DIR, RUN_DIR, HOME_DIR, CACHE_DIR = "bin", "logs", "run", "home", "cache"
@@ -389,12 +394,20 @@ class RemoteAgentSandbox:
         return ""
 
     async def stop(self) -> None:
-        """Kill every process of the sandbox; one that ended has none left."""
+        """Kill every process of the sandbox; one that ended has none left. A node's container ends nothing by itself,
+        so there the kill is confirmed (:func:`end_marked`).
 
-        try:
-            await self.kill_marked(f"{MARKER}={self.root}")
-        except SandboxGone:
-            logger.info("the sandbox of %s had ended", self.root)
+        Raises:
+            NodeUnreached: In a node's container, when what the sandbox ran is not known to have ended.
+        """
+
+        if self.node_cards:
+            await end_marked(self.sandbox, self.root, grace=self.grace_seconds)
+        else:
+            try:
+                await self.kill_marked(f"{MARKER}={self.root}")
+            except SandboxGone:
+                logger.info("the sandbox of %s had ended", self.root)
         self._alive, self._alive_at = False, self.clock()
 
     async def kill_marked(self, mark: str) -> None:
@@ -429,6 +442,77 @@ class RemoteAgentSandbox:
             self._alive_at, self._refresh = self.clock(), None
 
 
+async def end_marked(sandbox: Sandbox, root: Path, *, grace: float = GRACE_SECONDS) -> None:
+    """End every process in ``sandbox``, a node's container, that carries the mark of the sandbox rooted at ``root``,
+    and return once none is left: SIGTERM, SIGKILL after ``grace``, then the marks are listed again. A call that does
+    not reach the node, or leaves something alive, is made again, :data:`NODE_KILL_TRIES` in all. Safe to call again,
+    and for a root no sandbox was ever started in, which has nothing to end.
+
+    Raises:
+        NodeUnreached: When no call confirmed that nothing carries the mark any more.
+    """
+
+    procs = root / BIN_DIR / PROCS
+    if not procs.is_file():
+        return
+    script, mark = shlex.quote(str(procs)), shlex.quote(f"{MARKER}={root}")
+    command = f"{script} kill {mark} {math.ceil(grace)}; {script} list {mark}"
+    settings = RunSettings(timeout_sec=grace + NODE_KILL_SECONDS)
+    why = "it was not asked"
+    for _ in range(NODE_KILL_TRIES):
+        try:
+            done = await asyncio.to_thread(sandbox.run, command, settings=settings)
+        except (SandboxUnavailable, SandboxGone) as error:
+            why = str(error)
+            continue
+        left = done.stdout.split()
+        if done.exit_code == 0 and not left:
+            return
+        why = f"processes {' '.join(left)} still carry its mark" if left else f"its kill exited {done.exit_code}"
+    raise NodeUnreached(f"what ran in {root} is not known to have ended on {sandbox.sandbox_id}: {why}")
+
+
+#: Ends every process whose environment holds a mark that starts with $1 (SIGTERM, SIGKILL to what is left after $2
+#: seconds) and prints how many there were.
+_END_UNDER_SCRIPT = """mark=$1
+found() {
+  for environ in /proc/[0-9]*/environ; do
+    pid=${environ#/proc/}
+    pid=${pid%/environ}
+    [ "$pid" = "$$" ] && continue
+    while IFS= read -r -d '' variable; do
+      case "$variable" in "$mark"*) echo "$pid"; break ;; esac
+    done < "$environ" 2>/dev/null
+  done
+}
+pids=$(found)
+count=$(echo $pids | wc -w)
+if [ -n "$pids" ]; then
+  kill -TERM $pids 2>/dev/null
+  end=$((SECONDS + $2))
+  while [ -n "$pids" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.5; pids=$(found); done
+  [ -n "$pids" ] && kill -KILL $pids 2>/dev/null
+fi
+echo "$count"
+"""
+
+
+def end_under(sandbox: Sandbox, directory: Path, grace: float = 10.0) -> int:
+    """End, in ``sandbox``, a node's container, every process that carries the mark of a sandbox rooted below
+    ``directory``, a session's directory, and return how many there were: what an earlier leg of the session left
+    there, which no process of this leg started and none of its stops reaches. Blocks.
+
+    Raises:
+        SandboxUnavailable, SandboxGone: When the node was not reached.
+    """
+
+    arguments = f"{shlex.quote(f'{MARKER}={directory}/')} {math.ceil(grace)}"
+    command = f"bash -c {shlex.quote(_END_UNDER_SCRIPT)} end-under {arguments}"
+    done = sandbox.run(command, settings=RunSettings(timeout_sec=grace + NODE_KILL_SECONDS))
+    counted = done.stdout.strip()
+    return int(counted) if counted.isdigit() else 0
+
+
 def _code_in(path: Path) -> int | None:
     text = path.read_text(encoding=ENCODING).strip()
     return int(text) if text else None
@@ -445,5 +529,7 @@ __all__ = [
     "RemoteAgentSandbox",
     "RemoteProcess",
     "claude_config_dir",
+    "end_marked",
+    "end_under",
     "forwarded_env",
 ]
