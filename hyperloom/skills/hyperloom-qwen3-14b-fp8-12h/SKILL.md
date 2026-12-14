@@ -29,6 +29,7 @@ for everything this page does not say.
 | GPUs | one (`--tp 1`) |
 | Load | concurrency 64, 1,024 tokens in and 1,024 out for each request |
 | Time | twelve hours at most |
+| Rounds | as many as the hours hold: when its plan is worked through, the campaign plans again (`--max-rounds 0`) |
 | Target | a gain of 50 % over the campaign's own baseline (`--target-gain 50`): a campaign that reaches it ends there |
 | Kernels | the campaign's to change, with the framework's launch and code |
 
@@ -87,7 +88,7 @@ mkdir -p "$USER_DATA_PATH/launch"
 LOG="$USER_DATA_PATH/launch/$(date -u +%Y%m%dT%H%M%SZ).log"
 setsid nohup "$PYTHON" -m hyperloom optimize \
     --model "$MODEL_PATH" --framework "$FRAMEWORK" --tp 1 --conc 64 --isl 1024 --osl 1024 \
-    --precision fp8 --target-gain 50 --max-hours 12 > "$LOG" 2>&1 &
+    --precision fp8 --target-gain 50 --max-hours 12 --max-rounds 0 > "$LOG" 2>&1 &
 echo "pid $!  log $LOG"
 ```
 
@@ -111,8 +112,10 @@ changed; at the end report from `reports/final.md`.
 
 - **The first measurement is the baseline.** Each change the campaign tries is served and measured again, and
   kept only when it measures better and the model's answers still pass the accuracy check.
-- **It may end before the twelve hours are up.** It ends when a kept change reaches the target, 50 % over its own
-  baseline, and it starts no change that it expects to end after its time limit.
+- **It uses its hours.** A campaign plans a list of directions and works them. When every one is closed and hours
+  are left, the demo plans again and goes on, where a campaign of your own ends there unless told otherwise.
+- **It may still end before the twelve hours are up.** It ends when a kept change reaches the target, 50 % over
+  its own baseline, and it starts no change that it expects to end after its time limit.
 - **A demo that kept nothing is still a finished demo.** The report says what was tried and why each change was
   dropped.
 

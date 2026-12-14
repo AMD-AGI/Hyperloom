@@ -43,6 +43,7 @@ A demo is a campaign whose settings are fixed, so that a first run needs no deci
 | GPUs | one | one |
 | Load | concurrency 64, 1,024 tokens in and 1,024 out | the same |
 | Time | three hours at most | twelve hours at most |
+| Rounds | as many as the hours hold | the same |
 | Target | a gain of 30 % over the campaign's own baseline | a gain of 50 % |
 | Kernels | left alone | the campaign's to change |
 
@@ -63,7 +64,7 @@ The three-hour demo:
 ```bash
 setsid nohup "$PYTHON" -m hyperloom optimize \
     --model "$MODEL_PATH" --framework "$FRAMEWORK" --tp 1 --conc 64 --isl 1024 --osl 1024 \
-    --precision bf16 --target-gain 30 --max-hours 3 --no-kernel > "$LOG" 2>&1 &
+    --precision bf16 --target-gain 30 --max-hours 3 --max-rounds 0 --no-kernel > "$LOG" 2>&1 &
 ```
 
 The twelve-hour demo:
@@ -71,7 +72,7 @@ The twelve-hour demo:
 ```bash
 setsid nohup "$PYTHON" -m hyperloom optimize \
     --model "$MODEL_PATH" --framework "$FRAMEWORK" --tp 1 --conc 64 --isl 1024 --osl 1024 \
-    --precision fp8 --target-gain 50 --max-hours 12 > "$LOG" 2>&1 &
+    --precision fp8 --target-gain 50 --max-hours 12 --max-rounds 0 > "$LOG" 2>&1 &
 ```
 
 `setsid nohup` and the trailing `&` detach the campaign: it goes on when the agent's turn ends, and when the chat
@@ -91,8 +92,11 @@ is closed.
 - **The result is in the session's directory:** `reports/final.md` for a person and `reports/final.json` for a
   program, with the launch the campaign ended on (`current_setting.sh`) and the source changes it kept
   (`patches/landed.patch`).
-- **It may end before its hours are spent.** It ends when a kept change reaches the target, and it starts no
-  change it expects to end after its time limit.
+- **A demo uses its hours.** A campaign plans a list of directions and works them. A demo whose plan is worked
+  through with hours left plans again and goes on (`--max-rounds 0`). A campaign of your own ends there unless
+  you give it the same flag.
+- **It may still end before its hours are spent.** It ends when a kept change reaches the target, and it starts
+  no change it expects to end after its time limit.
 - **A demo that kept nothing is still a finished demo.** The report says what was tried and why each change was
   dropped.
 

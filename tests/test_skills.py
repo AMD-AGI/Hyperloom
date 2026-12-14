@@ -64,7 +64,7 @@ REFUSED = [
 #: What stands in for the shell's variables in a skill's launch block.
 SHELL = {"MODEL_PATH": "/models/Qwen3-8B", "FRAMEWORK": "vllm"}
 #: A campaign setting the launch must give as a flag, so that nothing rests on a default or on the environment.
-GIVEN = ("--model", "--framework", "--tp", "--conc", "--isl", "--osl", "--max-hours", "--target-gain")
+GIVEN = ("--model", "--framework", "--tp", "--conc", "--isl", "--osl", "--max-hours", "--max-rounds", "--target-gain")
 #: Words for parts of 1.x that 2.0 leaves out (tests/test_wheel.py holds the other skills to the same list).
 NOT_IN_2_0 = ("conc-sweep", "quantize", "hosted", "hyperloom-multibranch")
 
@@ -107,6 +107,9 @@ def test_a_demo_s_launch_is_a_command_line_2_0_takes_with_the_demo_s_settings(sk
     assert (campaign.model, campaign.framework) == (SHELL["MODEL_PATH"], SHELL["FRAMEWORK"])
     for name, value in DEMOS[skill].items():
         assert getattr(campaign, name) == value, name
+    # A demo is named for its length: it works round after round of its plan until its hours are spent, where a
+    # campaign's own default is to end when its first plan is worked through.
+    assert settings.max_rounds == 0 and flags.DEFAULT_MAX_ROUNDS != 0
     assert settings.recorded == RECORDED[skill]
     assert settings.noted == (), "a switch for a part 2.0 does not run has no place in a demo's launch"
     # One target a campaign: the demo's is its gain, and it names no other.
