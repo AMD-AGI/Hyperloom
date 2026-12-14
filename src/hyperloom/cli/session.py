@@ -284,7 +284,7 @@ from hyperloom.scheduling.session_types import SessionHost, SessionOutcome, Sess
 from hyperloom.session.specialist_reach import require_specialist_reach
 from hyperloom.scheduling import leg_lock
 from hyperloom.scheduling.budget import leg_hand_off
-from hyperloom.scheduling.stops import SessionStopReason
+from hyperloom.scheduling.stops import HANDED_OVER_REASONS, SessionStopReason
 from hyperloom.session.settings import (
     RunSettings,
     Workload,
@@ -293,7 +293,7 @@ from hyperloom.session.settings import (
 EXIT_FAILED = 1
 EXIT_USAGE = 2
 #: The stop reasons after which a session's conc sweep does not run.
-_NO_SWEEP_AFTER = (SessionStopReason.SIGNAL, SessionStopReason.LEG_TIME_EXHAUSTED)
+_NO_SWEEP_AFTER = (SessionStopReason.SIGNAL, *HANDED_OVER_REASONS)
 #: Another process holds the session: its lock file is taken, or a process the session recorded still runs here.
 EXIT_BUSY = 3
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"

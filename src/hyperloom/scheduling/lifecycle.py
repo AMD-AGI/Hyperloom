@@ -136,16 +136,20 @@ from hyperloom.session.reference import copy_references
 from hyperloom.toolbox.quality_reference import session_quality_reference
 from hyperloom.scheduling.review import (
     MADE_BY_USER,
+    PENDING,
     POLL_SECONDS,
     REJECTED,
     REVIEW_APPROVED,
+    REVIEW_AWAITED,
     REVIEW_PAGE,
     REVIEW_REJECTED,
     REVIEW_REQUESTED,
     REVIEW_SKIPPED,
+    ReviewAwaited,
     Reviewed,
     ReviewRejected,
     request,
+    standing,
     wait,
 )
 from hyperloom.scheduling.root_shares import RootShares, ShareSources, root_shares
@@ -155,6 +159,7 @@ from hyperloom.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quot
 from hyperloom.session.settings import PlaybookMode, RunSettings
 from hyperloom.scheduling.stops import (
     COMPLETED_REASONS,
+    HANDED_OVER_REASONS,
     TOOLBOX_CLOSE_SECONDS,
     SessionStopper,
     SessionStopReason,
@@ -805,19 +810,18 @@ class Session(SessionPhases):
         EXPLORE the session pauses: each step is a ``PRELUDE`` decision, the deadline does not pass while it waits and
         moves by the time paused (:meth:`_extend`). For the mapping ``branch`` in EXPLORE, only that branch waits, each
         step a ``SHARE`` decision of it, and the deadline stays: its page shows the clock (:meth:`_share_time`). Raises
-        :class:`~hyperloom.scheduling.review.ReviewRejected` on a rejection."""
+        :class:`~hyperloom.scheduling.review.ReviewRejected` on a rejection, and
+        :class:`~hyperloom.scheduling.review.ReviewAwaited` before EXPLORE in a leg that is told its time, which
+        does not wait for a person (:meth:`_ask_review`)."""
 
         directory, began = self._layout.review, self._clock.now()
         kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
-        shown = Reviewed(map_file, dossier, made_by)
+        shown = Reviewed(map_file, dossier, made_by, in_legs=not branch and math.isfinite(self._hand_off))
         if branch and math.isfinite(self._explore_end):
             _runway, open_by = await self._share_time()
             timed = open_by if self._settings.agent_share_minutes > 0 else None
             shown = replace(shown, explore_end=self._explore_end, open_by=timed)
-        state = request(directory, self._layout.root, shown, began)
-        asked = {"page": str(directory / REVIEW_PAGE), "map": state["map"], "dossier": state["dossier"]}
-        self._decisions.record(Decision(kind, REVIEW_REQUESTED, holder, asked))
-        logger.warning("waiting for a person's review of the agent map: read %s", directory / REVIEW_PAGE)
+        self._ask_review(shown, branch, began)
         self._reviewing = not branch
         try:
             decided = await wait(directory, self._clock.sleep)
@@ -832,6 +836,27 @@ class Session(SessionPhases):
         self._decisions.record(Decision(kind, reason, holder, detail))
         if rejected:
             raise ReviewRejected(f"rejected by {decided.get('by') or 'a person'}: {decided.get('note') or ''}")
+
+    def _ask_review(self, shown: Reviewed, branch: str, began: float) -> None:
+        """Ask a person for the review of what ``shown`` names. Before EXPLORE, a review an earlier run of the
+        session asked for is not asked for again while it stands (:func:`~hyperloom.scheduling.review.standing`):
+        its decision is the one this run reads. In a leg that is told its time the session does not wait: with no
+        decision yet, it raises :class:`~hyperloom.scheduling.review.ReviewAwaited`, and the session is handed over."""
+
+        directory = self._layout.review
+        kind, holder = (DecisionKind.SHARE, branch) if branch else (DecisionKind.PRELUDE, INTEGRATION_BRANCH)
+        page = str(directory / REVIEW_PAGE)
+        state = None if branch else standing(directory, shown)
+        if state is None:
+            state = request(directory, self._layout.root, shown, began)
+            asked = {"page": page, "map": state["map"], "dossier": state["dossier"]}
+            self._decisions.record(Decision(kind, REVIEW_REQUESTED, holder, asked))
+        if state.get("status") != PENDING:
+            return
+        if shown.in_legs:
+            self._decisions.record(Decision(kind, REVIEW_AWAITED, holder, {"page": page}))
+            raise ReviewAwaited(f"no person has decided on the agent map yet: read {page}")
+        logger.warning("waiting for a person's review of the agent map: read %s", page)
 
     async def _stop_after_map(self, prelude: PreludeResult) -> SessionOutcome:
         """End the session before EXPLORE once its component agents' directions are mapped, for one component agent too:
@@ -1023,7 +1048,7 @@ class Session(SessionPhases):
         return reference_leads(self._reference_dirs()[source.name], profile, source.revision)
 
     async def _close(self, ending: SessionOutcome, hard_stop: HardStop) -> SessionOutcome:
-        if ending.stop_reason in (SessionStopReason.ABORTED, SessionStopReason.LEG_TIME_EXHAUSTED):
+        if ending.stop_reason in (SessionStopReason.ABORTED, *HANDED_OVER_REASONS):
             hard_stop.bring_forward()  # a handed-over session closes inside the grace its leg has left
         close_by = hard_stop.at
         try:

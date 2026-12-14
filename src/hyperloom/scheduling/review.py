@@ -23,6 +23,12 @@ component agent needs for one iteration; ``show`` says how long is left.
 
 A session that stops after its map (``--stop-after-map``) does not pause: its stop is the review point, and its map is
 reviewed offline, then given to a second run (``--agent-directions``, ``--agent-dossier``).
+
+A session that runs in legs does not pause either: a leg does not wait for a person. In a leg that is told its time,
+the session asks for the review before EXPLORE and is handed over at once, holding nothing (:class:`ReviewAwaited`);
+its next leg reads the decision (:func:`standing`). In any run that takes a session up, a decision stands while the
+map and the dossier are what the session read when it first took that decision; a file changed since is asked about
+again.
 """
 
 from __future__ import annotations
@@ -54,6 +60,7 @@ REVIEW_REQUESTED = "review requested"
 REVIEW_APPROVED = "review approved"
 REVIEW_REJECTED = "review rejected"
 REVIEW_SKIPPED = "review skipped (--no-review-gate)"
+REVIEW_AWAITED = "review awaited: the session is handed over, and its next leg reads the decision"
 #: What made the map the review shows.
 MADE_BY_USER = "given by --agent-directions"
 #: The command a person decides with, its actions, and its exit code when there is nothing to show or to decide.
@@ -63,6 +70,9 @@ DONE = {APPROVE: APPROVED, REJECT: REJECTED}
 EXIT_REFUSED = 2
 ENCODING = "utf-8"
 ISO = "%Y-%m-%dT%H:%M:%SZ"
+#: The key of ``review.json`` under which the first run that takes a decision keeps what the map and the dossier
+#: were then, by path; ``None`` until a run has.
+READ_DIGESTS = "read_digests"
 #: What ``REVIEW.md`` says before and after the commands: for a review that pauses the session, before EXPLORE, and for
 #: one in EXPLORE, where the clock runs (:func:`_clock`).
 PAUSED = (
@@ -72,6 +82,17 @@ PAUSED = (
 PAUSED_DECIDED = (
     "Approved, the session reads the map and the dossier again and opens its branches on them; rejected, it ends",
     "(`review_rejected`) and opens none. The pause does not count against --max-hours.",
+)
+#: The same, for a session that runs in legs: it does not wait for the person.
+HANDED_OVER = (
+    "The session runs in legs, and a leg does not wait for a person: once its component agents' map was made, before",
+    "it splits the map and before any agent branch opens, it handed itself over (`review_awaited`). It holds no cards",
+    "and no node.",
+)
+HANDED_OVER_DECIDED = (
+    "Decide before the session's next leg starts (`hyperloom run --resume`): approved, that leg reads the map and",
+    "the dossier again and opens its branches on them; rejected, it ends the session (`review_rejected`). A leg that",
+    "finds no decision hands the session over again. The time between legs does not count against --max-hours.",
 )
 RUNNING = (
     "A mapping branch made the component agents' map. **The session does not pause for this review:** its other",
@@ -87,18 +108,25 @@ class ReviewRejected(Exception):
     """A person rejected the session's agent map; the message is who and why."""
 
 
+class ReviewAwaited(Exception):
+    """No person has decided on the session's agent map, and the leg the session runs in does not wait for one: the
+    session is handed over, and its next leg reads the decision. The message names the page to read."""
+
+
 @dataclass(frozen=True)
 class Reviewed:
     """What a review shows: the map file and the dossier (either may be ``None``), and what made the map. A review
     in EXPLORE, which does not pause the session, has a clock: when EXPLORE ends, and the time after which a decision
     leaves the shares too little to run (``open_by``, ``None`` when they open whatever the time); ``explore_end`` is
-    ``None`` for a review that pauses the session."""
+    ``None`` for a review that pauses the session. ``in_legs`` is whether the session runs in a leg that is told its
+    time, and so is handed over at the review instead of pausing."""
 
     map_file: Path | None
     dossier: Path | None
     made_by: str
     explore_end: float | None = None
     open_by: float | None = None
+    in_legs: bool = False
 
 
 def _iso(now: float) -> str:
@@ -155,11 +183,12 @@ def request(directory: Path, session: Path, shown: Reviewed, now: float) -> dict
         "decided_at_iso": None,
         "by": None,
         "note": "",
-        "map": None if shown.map_file is None else str(shown.map_file),
-        "dossier": None if shown.dossier is None else str(shown.dossier),
+        "map": _text(shown.map_file),
+        "dossier": _text(shown.dossier),
         "made_by": shown.made_by,
         "requested_digests": digests(shown.map_file, shown.dossier),
         "changed": [],
+        READ_DIGESTS: None,
     }
     _save(directory, state)
     return state
@@ -175,17 +204,45 @@ def load(directory: Path) -> dict[str, Any] | None:
     return state if isinstance(state, dict) else None
 
 
+def standing(directory: Path, shown: Reviewed) -> dict[str, Any] | None:
+    """The review an earlier run of the session asked for what ``shown`` names, while it still stands: pending; or
+    decided, with the map and the dossier as the session read them when it first took the decision, or not read by
+    any run yet. ``None`` when there is none, when it shows something else, or when a file changed since a run took
+    the decision: the review is then asked for again."""
+
+    state = load(directory)
+    asked = {"map": _text(shown.map_file), "dossier": _text(shown.dossier), "made_by": shown.made_by}
+    if state is None or any(state.get(key) != value for key, value in asked.items()):
+        return None
+    read = state.get(READ_DIGESTS)
+    if state.get("status") != PENDING and read is not None and read != digests(shown.map_file, shown.dossier):
+        return None
+    return state
+
+
 async def wait(directory: Path, sleep: Callable[[float], Awaitable[None]]) -> dict[str, Any]:
     """Wait, reading ``directory``'s state every :data:`POLL_SECONDS`, until a person decided; the decided state, with
-    the files the review changed (``changed``), as the session reads them at the paths it asked about, written back."""
+    the files the review changed (``changed``), as the session reads them at the paths it asked about, written back.
+    The first run that takes a decision also keeps what the files were then (:data:`READ_DIGESTS`), which a later
+    run holds the decision to (:func:`standing`)."""
 
     while True:
         state = load(directory)
         if state is not None and state.get("status") in (APPROVED, REJECTED):
-            state["changed"] = _changed(state)
-            _save(directory, state)
+            if state.get(READ_DIGESTS) is None:
+                state["changed"] = _changed(state)
+                state[READ_DIGESTS] = digests(_path(state.get("map")), _path(state.get("dossier")))
+                _save(directory, state)
             return state
         await sleep(POLL_SECONDS)
+
+
+def _text(path: Path | None) -> str | None:
+    return None if path is None else str(path)
+
+
+def _path(text: object) -> Path | None:
+    return None if text is None else Path(str(text))
 
 
 def _save(directory: Path, state: Mapping[str, Any]) -> None:
@@ -197,8 +254,7 @@ def _save(directory: Path, state: Mapping[str, Any]) -> None:
 def _changed(state: Mapping[str, Any]) -> list[str]:
     """The files of the review ``state`` whose digest is not what it was when the review was asked for."""
 
-    map_file = None if state.get("map") is None else Path(state["map"])
-    dossier = None if state.get("dossier") is None else Path(state["dossier"])
+    map_file, dossier = _path(state.get("map")), _path(state.get("dossier"))
     before, after = state.get("requested_digests") or {}, digests(map_file, dossier)
     return sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
 
@@ -259,16 +315,17 @@ def _page(session: Path, shown: Reviewed, now: float) -> str:
     parts = sorted(path.name for path in dossier.iterdir()) if dossier is not None and dossier.is_dir() else []
     mapped = f"`{map_file}` ({made_by})" if map_file is not None else "none was made: each component agent maps its own"
     paused = shown.explore_end is None
+    before, after = (HANDED_OVER, HANDED_OVER_DECIDED) if shown.in_legs else (PAUSED, PAUSED_DECIDED)
     lines = [
         f"# Review before the agent branches open: {session.name}",
         "",
-        *(PAUSED if paused else RUNNING),
+        *(before if paused else RUNNING),
         "Read the map and the dossier below, edit either where it lies if you wish, then:",
         "",
         f'    {_command(session, APPROVE)} --note "..."',
         f'    {_command(session, REJECT)} --note "..."',
         "",
-        *(PAUSED_DECIDED if paused else RUNNING_DECIDED),
+        *(after if paused else RUNNING_DECIDED),
         *([] if paused else _clock(session, shown, now)),
         "",
         f"- **Map:** {mapped}",
