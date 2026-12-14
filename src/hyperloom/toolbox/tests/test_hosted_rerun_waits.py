@@ -12,6 +12,8 @@ timeout has passed, journal why, and end the test with that reason instead of re
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import asyncio
 import logging
 import time
@@ -52,7 +54,7 @@ async def test_a_rerun_whose_sandbox_cannot_start_ends_the_test_with_the_reason_
         lease_tuning=_FAST,
         framework_configs="",
     )
-    grant = {**_GRANT, "max_sandboxes": 1}  # one test at a time: the slot the first attempt's sandbox keeps
+    grant = replace(_GRANT, max_sandboxes=1)  # one test at a time: the slot the first attempt's sandbox keeps
     toolbox = _toolbox(service, tmp_path, planned={"fake_mode": "fail_unknown"}, grant_limits=grant, options=options)
     service.standin.plane.fail_next("kill", 503, times=100_000)  # kills are refused; the sandbox runs on
     try:

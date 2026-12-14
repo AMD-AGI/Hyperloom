@@ -19,7 +19,7 @@ import os
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -95,7 +95,7 @@ _SOURCE_REPO, _SOURCE_SHA = "https://source.invalid/hyperloom.git", "ab" * 20
 _MANIFEST = "cd" * 32  # the SHA-256 of the manifest file of a runner cache entry
 #: What the runner no longer reads: the repository its start-up script once fetched from. The host may still send it.
 _RETIRED_REPO_ENV = "HYPERLOOM_SOURCE_REPO"
-_GRANT = {"max_sandboxes": 8, "max_gpus": 8, "gpu_hours": 400.0, "max_runtime_sec": 7200}
+_GRANT = GrantLimits(max_sandboxes=8, max_gpus=8, gpu_hours=400.0, max_runtime_sec=7200)
 _SOURCE_FILE = "/out/source-envs.txt"
 #: The runner template's start command: note the source variables the sandbox was given (whatever their names are
 #: among the ones the runner's bootstrap reads, or used to read), then start the fake runner.
@@ -287,7 +287,6 @@ def test_the_inputs_never_print_a_key_and_a_refusal_names_the_field_not_the_valu
     ("changed", "message"),
     [
         ({"tp": 0}, "tp must be at least 1"),
-        ({"grant_limits": {**_GRANT, "max_sandboxes": 0}}, "at least one sandbox"),
     ],
 )
 def test_inputs_that_cannot_describe_a_session_are_refused(
@@ -396,11 +395,15 @@ def test_the_runner_cache_manifest_digest_is_a_create_environment_of_every_runne
 
 
 def test_the_grants_sandboxes_and_gpus_bound_the_tests_at_once(tmp_path: Path) -> None:
-    toolbox = _toolbox(None, tmp_path, grant_limits={**_GRANT, "max_sandboxes": 3})
+    toolbox = _toolbox(None, tmp_path, grant_limits=replace(_GRANT, max_sandboxes=3))
     assert toolbox._parallel_limit() == 3 and toolbox._queue.policy.global_concurrency == 3
     with pytest.raises(ValueError, match="a grant of 2 GPUs cannot run a test of TP=4"):
         _toolbox(
-            None, tmp_path, tp=4, grant_limits={**_GRANT, "max_gpus": 2}, sandbox_templates={"measurement": {"4": "r"}}
+            None,
+            tmp_path,
+            tp=4,
+            grant_limits=replace(_GRANT, max_gpus=2),
+            sandbox_templates={"measurement": {"4": "r"}},
         )
 
 
@@ -779,7 +782,7 @@ async def test_a_lease_is_recorded_as_its_sandbox_from_the_grant_to_one_return_a
 async def test_a_release_starts_the_test_the_cards_let_run_without_waiting_for_another_test_to_end(
     service: Service, tmp_path: Path
 ) -> None:
-    grant = {**_GRANT, "max_gpus": 2}
+    grant = replace(_GRANT, max_gpus=2)
     toolbox = _toolbox(service, tmp_path, grant_limits=grant, planned={"fake_delay": 6})
     try:
         await toolbox.start()

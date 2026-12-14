@@ -33,7 +33,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
@@ -246,7 +246,7 @@ def hosted_toolbox_inputs(host: HostInfo, layout: SessionLayout, tp: int) -> Hos
         source_sha=host.source_sha,
         tp=tp,
         dev_key=None if dev_key is None else dev_key.reveal(),
-        grant_limits=None if grant is None else asdict(grant),
+        grant_limits=grant,
         session_id=layout.session_id,
         tests_end_by=grant_tests_end_by(host),
         sandbox_metadata=dict(host.sandbox_metadata),

@@ -9,8 +9,8 @@ count, and is accepted only as a signed bundle that verified against the key the
 works in a ``dev`` sandbox of the same grant (:mod:`hyperloom.toolbox.hosted_leases`). The service, not the
 toolbox, owns the cards: the toolbox counts the grant's GPUs and gives the ones its leases hold back to nobody else.
 
-:class:`HostedToolboxInputs` holds plain values only, so the host entry (which reads the host's variables and may not
-import this package) can pass them as keyword arguments.
+:class:`HostedToolboxInputs` holds what the host entry (:mod:`hyperloom.scheduling.hosted_peers`) read of the host's
+variables.
 """
 
 from __future__ import annotations
@@ -148,7 +148,7 @@ class HostedToolboxInputs:
     source_sha: str
     tp: int = 1
     dev_key: str | None = field(default=None, repr=False)
-    grant_limits: Mapping[str, float] | None = None
+    grant_limits: GrantLimits | None = None
     runner_cache_manifest_sha256: str | None = None
     session_id: str | None = None
     tests_end_by: float | None = None
@@ -159,7 +159,6 @@ class HostedToolboxInputs:
             raise ValueError("dev_key is empty; leave it None for a session with no dev sandboxes")
         if self.tp < 1:
             raise ValueError("tp must be at least 1")
-        self.grant()
 
     def create_envs(self) -> dict[str, str]:
         """The environment every ``measurement`` sandbox is created with: the commit that names its runner cache entry
@@ -168,10 +167,6 @@ class HostedToolboxInputs:
         if self.runner_cache_manifest_sha256 is not None:
             envs[MANIFEST_PIN_ENV] = self.runner_cache_manifest_sha256
         return envs
-
-    def grant(self) -> GrantLimits | None:
-        """The limits as :class:`GrantLimits`, or ``None`` when the host gave none."""
-        return None if self.grant_limits is None else GrantLimits(**self.grant_limits)  # type: ignore[arg-type]
 
 
 @dataclass(frozen=True)
@@ -391,7 +386,7 @@ def _service_provider(inputs: HostedToolboxInputs, retry: RetryPolicy) -> E2BSan
 def _leases(provider: SandboxProvider, inputs: HostedToolboxInputs, tuning: LeaseTuning) -> HostedBranchLeases | None:
     """The branch sandbox leases: offered only where the grant is known to count their cards and a ``dev`` key makes
     them."""
-    grant = inputs.grant()
+    grant = inputs.grant_limits
     if grant is None or inputs.dev_key is None:
         return None
     return HostedBranchLeases(
@@ -505,7 +500,7 @@ def build_hosted_toolbox(
     acceptance = _acceptance_with_prompts(acceptance, os.environ, spec.model_dir)
     native = native_builds(os.environ, spec.blobs, acceptance.active_image_digest or spec.image_digest)
     acceptance = with_native_plan(acceptance, native)
-    grant = inputs.grant()
+    grant = inputs.grant_limits
     # A grant that cannot run one test is refused before the templates are read.
     parallel = parallel_tests_for(grant, inputs.tp)
     runner = _runner_template(inputs)  # refused before the lease templates are read

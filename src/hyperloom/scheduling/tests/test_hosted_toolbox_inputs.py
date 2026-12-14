@@ -14,6 +14,7 @@ from hyperloom.hosted.host_info import Var, read_host_info
 from hyperloom.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS
 from hyperloom.scheduling.hosted_peers import ToolboxInputsError, hosted_toolbox_inputs
 from hyperloom.session.layout import SessionLayout
+from hyperloom.toolbox.hosted_leases import GrantLimits
 from hyperloom.toolbox.hosted_toolbox import HostedToolboxInputs
 
 _SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -62,7 +63,7 @@ def test_every_value_is_mapped_from_its_host_input(env, tmp_path):
         source_sha=_SHA,
         tp=8,
         dev_key=_DEV,
-        grant_limits=_LIMITS,
+        grant_limits=GrantLimits(**_LIMITS),
         session_id=SessionLayout(tmp_path / "session").session_id,
         tests_end_by=datetime(2026, 10, 1, 12, 30, tzinfo=timezone.utc).timestamp() + 3600 - MB_CLOSE_GRACE_CAP_SECONDS,
         sandbox_metadata=_METADATA,
@@ -84,8 +85,8 @@ def test_no_sandbox_metadata_is_an_empty_mapping(env, tmp_path):
     assert _inputs(env, tmp_path).sandbox_metadata == {}
 
 
-def test_grant_limits_carry_all_four_keys(env, tmp_path):
-    assert set(_inputs(env, tmp_path).grant_limits) == {"max_sandboxes", "max_gpus", "gpu_hours", "max_runtime_sec"}
+def test_grant_limits_carry_all_four_totals(env, tmp_path):
+    assert _inputs(env, tmp_path).grant_limits == GrantLimits(**_LIMITS)
 
 
 def test_partial_grant_limits_are_refused_naming_the_missing_totals(env, tmp_path):
