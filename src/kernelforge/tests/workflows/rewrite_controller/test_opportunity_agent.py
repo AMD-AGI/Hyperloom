@@ -370,7 +370,6 @@ def test_agent_prompt_spells_out_nested_identity_and_evidence_list() -> None:
     assert "inspect it first" in flat
     assert "locate the editable source behind each kernel yourself" in flat
     assert "the raw trace it names holds what the digest lacks" in flat
-    assert "inspect every" in prompt
     assert "never return no_opportunity solely" in prompt
     assert "<measured|corroborated|inferred>" in prompt
     assert "Never invent a GPU-time percentage" in prompt

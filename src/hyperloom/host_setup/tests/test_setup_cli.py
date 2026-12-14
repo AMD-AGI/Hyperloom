@@ -14,7 +14,7 @@ import pytest
 
 from hyperloom.host_setup import setup
 
-from .kernel_tools_harness import RUNTIME_ENV_SH
+from .agent_tools_harness import RUNTIME_ENV_SH
 
 
 class _Completed:
@@ -350,7 +350,7 @@ _CLEAN_PROVIDER_ENV = [
     # Now that the shell reads the subscription token too, a developer machine exporting one would otherwise change
     # what these runs resolve.
     "unset CLAUDE_CODE_OAUTH_TOKEN",
-    "unset CLAUDE_MODEL CODEX_MODEL GEAK_CLAUDE_MODEL",
+    "unset CLAUDE_MODEL CODEX_MODEL",
 ]
 
 
@@ -1094,36 +1094,18 @@ def _dotenv_lines(dotenv: Path) -> list[str]:
         pytest.param({"sglang", "vllm", "atom"}, ("--frameworks", "atom"), "atom", id="explicit-atom"),
     ],
 )
-@pytest.mark.parametrize(
-    ("in_dotenv", "in_env", "expected"),
-    [
-        pytest.param(None, None, None, id="unset"),
-        pytest.param(None, "forge", None, id="env-not-written"),
-        pytest.param("forge", None, "forge", id="dotenv-line-kept"),
-        pytest.param("geak", "forge", "geak", id="env-does-not-replace-dotenv"),
-    ],
-)
-def test_baremetal_main_records_the_framework_and_writes_no_backend(
+def test_baremetal_main_records_the_framework(
     tmp_path: Path,
     monkeypatch,
     importable: set[str],
     args: tuple[str, ...],
     expected_framework: str,
-    in_dotenv: str | None,
-    in_env: str | None,
-    expected: str | None,
 ):
-    """Setup records the framework and writes no kernel backend: a line already in ``.env`` stays as it was."""
+    """Setup records the framework; a line already in ``.env`` stays as it was."""
     monkeypatch.setenv("REPO_ROOT", tmp_path.as_posix())
     monkeypatch.delenv("FRAMEWORKS", raising=False)
-    monkeypatch.delenv("KERNEL_OPT_BACKEND_ORDER", raising=False)
-    if in_env is not None:
-        monkeypatch.setenv("KERNEL_OPT_BACKEND_ORDER", in_env)
     dotenv = tmp_path / ".env"
-    content = "KEEP_ME=1\n"
-    if in_dotenv is not None:
-        content += f"KERNEL_OPT_BACKEND_ORDER={in_dotenv}\n"
-    dotenv.write_text(content, encoding="utf-8", newline="\n")
+    dotenv.write_text("KEEP_ME=1\n", encoding="utf-8", newline="\n")
 
     res = _drive_installer(
         tmp_path,
@@ -1145,8 +1127,6 @@ def test_baremetal_main_records_the_framework_and_writes_no_backend(
     lines = _dotenv_lines(dotenv)
     assert f"FRAMEWORK={expected_framework}" in lines
     assert "KEEP_ME=1" in lines
-    backend_lines = [line for line in lines if line.startswith("KERNEL_OPT_BACKEND_ORDER=")]
-    assert backend_lines == ([] if expected is None else [f"KERNEL_OPT_BACKEND_ORDER={expected}"])
 
 
 def test_baremetal_atom_only_host_writes_framework_atom(tmp_path: Path):
@@ -2623,16 +2603,16 @@ def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
 
 
 def _kernel_env_writer_sources() -> tuple[str, str, str]:
-    """The .env upsert helpers, ``_compose_pythonpath`` and ``write_env_file`` cut out of install_kernel_tools.sh,
+    """The .env upsert helpers, ``_compose_pythonpath`` and ``write_env_file`` cut out of install_agent_tools.sh,
     the first after the ``runtime_env.sh`` install.sh sources before it."""
-    install_script = Path(setup.__file__).resolve().parent / "assets" / "install_kernel_tools.sh"
+    install_script = Path(setup.__file__).resolve().parent / "assets" / "install_agent_tools.sh"
     script_text = install_script.read_text(encoding="utf-8")
     upsert_start = script_text.index("upsert_dotenv_var() {")
-    upsert_end = script_text.index("\nensure_python() {")
+    upsert_end = script_text.index("\n# Pin `git` and `patch`")
     compose_start = script_text.index("_compose_pythonpath() {")
     compose_end = script_text.index("\n# Keep REPO_ROOT on PYTHONPATH")
     env_start = script_text.index("write_env_file() {")
-    env_end = script_text.index("\nensure_geak() {")
+    env_end = script_text.index("\nensure_claude_cli() {")
     return (
         f'. "{install_script.with_name("runtime_env.sh").as_posix()}"\n' + script_text[upsert_start:upsert_end],
         script_text[compose_start:compose_end],
@@ -2680,9 +2660,6 @@ def test_kernel_env_authoritative_anthropic_mode_does_not_emit_openai_aliases(tm
                 "LLM_API_KEY=",
                 "PYTHONPATH=",
                 "INFERENCEX_PATH=",
-                "GEAK_E2E_RUNNER=",
-                "GEAK_ROOT=",
-                "GEAK_CLAUDE_MODEL_VAL=",
                 "log() { :; }",
                 "warn() { :; }",
                 dotenv_helpers,
@@ -2747,9 +2724,6 @@ def test_kernel_env_keeps_anthropic_creds_in_dotenv(tmp_path: Path):
                 "LLM_API_KEY=",
                 "PYTHONPATH=",
                 "INFERENCEX_PATH=",
-                "GEAK_E2E_RUNNER=",
-                "GEAK_ROOT=",
-                "GEAK_CLAUDE_MODEL_VAL=",
                 "log() { :; }",
                 "warn() { :; }",
                 dotenv_helpers,
@@ -2777,68 +2751,6 @@ def test_kernel_env_keeps_anthropic_creds_in_dotenv(tmp_path: Path):
     assert "export ANTHROPIC_CUSTOM_HEADERS='Ocp-Apim-Subscription-Key: ${ANTHROPIC_API_KEY}'" in kernel_text
     assert "export OPENAI_API_KEY=" not in kernel_text
     assert "OPENAI_API_KEY=" not in dotenv_text
-
-
-def test_kernel_env_persists_geak_claude_model_to_dotenv(tmp_path: Path):
-    """Fresh-shell CLI starts from .env, so an operator-set GEAK_CLAUDE_MODEL is persisted there in addition to
-    kernel-agent.env.sh."""
-
-    def bash_path(path: Path) -> str:
-        text = str(path)
-        if path.drive:
-            rest = text[len(path.drive) :].replace("\\", "/")
-            return f"/mnt/{path.drive[0].lower()}{rest}"
-        return text
-
-    dotenv_helpers, compose_pythonpath, write_env_file = _kernel_env_writer_sources()
-    dotenv = tmp_path / ".env"
-    kernel_env = tmp_path / "runtime" / "kernel-agent.env.sh"
-    dotenv.write_text(
-        "HYPERLOOM_RUN_MODE=baremetal\n",
-        encoding="utf-8",
-    )
-    runner = tmp_path / "kernel-run.sh"
-    runner_text = (
-        "\n".join(
-            [
-                "#!/usr/bin/env bash",
-                "set -euo pipefail",
-                f"DOTENV={bash_path(dotenv)}",
-                f"KERNEL_AGENT_ENV={bash_path(kernel_env)}",
-                f"USER_DATA_PATH={bash_path(tmp_path / 'session')}",
-                f"HYPERLOOM_RUNTIME_DIR={bash_path(tmp_path / 'runtime')}",
-                "CHECK_ONLY=0",
-                "DRY_RUN=0",
-                "_ANTHROPIC_BASE_URL_VAL=",
-                "_ANTHROPIC_KEY_VAL=",
-                "_OPENAI_BASE_URL_VAL=",
-                "_OPENAI_KEY_VAL=",
-                "LLM_GATEWAY_KEY=",
-                "LLM_API_KEY=",
-                "PYTHONPATH=",
-                "INFERENCEX_PATH=",
-                "GEAK_E2E_RUNNER=",
-                "GEAK_ROOT=",
-                "GEAK_CLAUDE_MODEL=claude-opus-4-8",
-                "log() { :; }",
-                "warn() { :; }",
-                dotenv_helpers,
-                compose_pythonpath,
-                write_env_file,
-                "write_env_file",
-            ]
-        )
-        + "\n"
-    )
-    with runner.open("w", encoding="utf-8", newline="\n") as f:
-        f.write(runner_text)
-
-    subprocess.run(["bash", bash_path(runner)], check=True)
-
-    kernel_text = kernel_env.read_text(encoding="utf-8")
-    dotenv_text = dotenv.read_text(encoding="utf-8")
-    assert "export GEAK_CLAUDE_MODEL='claude-opus-4-8'" in kernel_text
-    assert "GEAK_CLAUDE_MODEL=claude-opus-4-8" in dotenv_text
 
 
 def test_the_installer_setup_runs_is_a_shipped_file():

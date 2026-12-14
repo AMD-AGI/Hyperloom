@@ -47,7 +47,7 @@
 #   interpreter with no framework and the image's ROCm toolchain is not found),
 #   HF_TOKEN, ANTHROPIC_CUSTOM_HEADERS (a gateway that needs a header gets it from
 #   the caller; none is assumed),
-#   GEAK_CLAUDE_MODEL, OPENAI_BASE_URL, OPENAI_API_KEY,
+#   OPENAI_BASE_URL, OPENAI_API_KEY,
 #   CODEX_MODEL; timing knobs LEG_SETUP_DEADLINE_S, LEG_SETUP_STALL_S,
 #   LEG_SETUP_MAX_TURNS, LEG_TURN_GAP_S, LEG_WAIT_INTERVAL_S, LEG_STALL_GRACE_S,
 #   LEG_DEMO_REDRIVES, LEG_DEADLINE_S.
@@ -75,7 +75,7 @@ COMPLETED_REASONS="time_exhausted gpu_hours_exhausted llm_budget_exhausted judge
 # Keys copied from the caller's env into .env when set. The EXIT trap scrubs the
 # secret ones, and those setup writes there: the subscription token the installers
 # keep and the Experience KB token /hyperloom-setup generates.
-PASSTHROUGH_KEYS="ANTHROPIC_CUSTOM_HEADERS GEAK_CLAUDE_MODEL OPENAI_BASE_URL OPENAI_API_KEY CODEX_MODEL"
+PASSTHROUGH_KEYS="ANTHROPIC_CUSTOM_HEADERS OPENAI_BASE_URL OPENAI_API_KEY CODEX_MODEL"
 SECRET_KEYS="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS OPENAI_API_KEY CLAUDE_CODE_OAUTH_TOKEN HYPERLOOM_KB_TOKEN"
 
 log() {

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """The reference material a run is given: directories outside the session that its specialists read and no phase
-writes to, such as GEAK's tuning and kernel knowledge.
+writes to, such as an InferenceX checkout's reference launches.
 
 Each source is named on the command line and copied once, before the first phase, into ``MB-reference/<name>``. The
 copy is what every branch reads, so nothing is fetched over the network once a session is running and a directory

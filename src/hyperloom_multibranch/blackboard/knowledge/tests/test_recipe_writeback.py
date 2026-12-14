@@ -358,7 +358,7 @@ def test_the_final_commit_needs_a_recorded_value(snapshot: BlackboardSnapshot, f
     ("session_profile", "reason"),
     [
         (None, "no_session_profile"),
-        (profile(kernel_optimizer=""), "invalid_recipe_scope"),
+        (profile(tp=0), "invalid_recipe_scope"),
         (profile(dataset="/data/prompts.jsonl"), "invalid_recipe_scope"),
     ],
 )
@@ -515,8 +515,8 @@ def test_the_identity_follows_the_profile_and_agentx_has_its_own_scheme() -> Non
     agentx_id, agentx_scope = recipe_identity(profile(isl=None, osl=None))
 
     assert inference_id.startswith("inference:") and agentx_id.startswith("agentx:")
-    assert scope.as_dict() == {"kernel_optimizer": "forge", "tp": 8, "conc": 64, "isl": 1024, "osl": 1024}
-    assert agentx_scope.as_dict() == {"kernel_optimizer": "forge", "tp": 8, "conc": 64}
+    assert scope.as_dict() == {"tp": 8, "conc": 64, "isl": 1024, "osl": 1024}
+    assert agentx_scope.as_dict() == {"tp": 8, "conc": 64}
 
 
 def test_a_session_on_divided_cards_is_filed_under_the_gpu_type_with_their_mode_and_one_on_whole_cards_under_it_alone() -> (

@@ -154,9 +154,6 @@ def _validate_recipe_scope(
     shape = knowledge.get("workload_shape")
     if not scope.matches_workload_shape(shape):
         raise RemoteRecipeValidationError("Hyperloom Recipe workload shape does not match the requested scope")
-    provenance = knowledge.get("provenance")
-    if not isinstance(provenance, dict) or provenance.get("kernel_optimizer") != scope.kernel_optimizer:
-        raise RemoteRecipeValidationError("Hyperloom Recipe kernel optimizer does not match the requested scope")
     return envelope
 
 

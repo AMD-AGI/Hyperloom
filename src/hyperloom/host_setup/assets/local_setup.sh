@@ -5,8 +5,8 @@
 # Local Mode bootstrap for a fresh Hyperloom checkout.
 #
 # Scope: write local-setup.env.sh, the env file every later step sources
-# (REPO_ROOT / USER_DATA_PATH / HYPERLOOM_RUNTIME_DIR / HYPERLOOM_CACHE_DIR). Open-source deps (the InferenceSuite tools /
-# GEAK) are owned by install.sh. forge ships inside this distribution as the
+# (REPO_ROOT / USER_DATA_PATH / HYPERLOOM_RUNTIME_DIR / HYPERLOOM_CACHE_DIR). Open-source deps (the InferenceSuite tools)
+# are owned by install.sh. forge ships inside this distribution as the
 # `kernelforge` package, so there is nothing to clone for it.
 
 set -euo pipefail
@@ -25,7 +25,7 @@ usage() {
 Usage: src/hyperloom/host_setup/assets/local_setup.sh [options]
 
 Writes the local env file every later step sources. Open-source deps
-(the InferenceSuite tools / GEAK) are installed by install.sh, not here; the
+(the InferenceSuite tools) are installed by install.sh, not here; the
 forge kernel backend ships in this distribution and needs no checkout.
 
 Options:

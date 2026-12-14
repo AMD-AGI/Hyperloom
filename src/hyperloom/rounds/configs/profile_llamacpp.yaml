@@ -1,6 +1,6 @@
 # Profile benchmark point for $FRAMEWORK=llamacpp: baseline_llamacpp.yaml with rocprofv3 kernel tracing on,
-# so the round wraps llama-server under rocprofv3 and writes a rocprof_trace dir that rocprofv3_analysis and
-# KernelForge read. `benchmark.model` is a placeholder: the executor replaces it with --model / $MODEL_PATH.
+# so the round wraps llama-server under rocprofv3 and writes a rocprof_trace dir. `benchmark.model` is a
+# placeholder: the executor replaces it with --model / $MODEL_PATH.
 
 benchmark:
   framework: llamacpp

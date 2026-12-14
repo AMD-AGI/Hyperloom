@@ -49,9 +49,9 @@ measured on the previous release still counts), each in exactly this session's
 scope. They are warm-start leads for the specialists, and the best is replayed on
 the root beside the baseline; EXPLORE opens on it when it beats the baseline.
 
-The scope is the kernel optimizer and the workload's shape. For an InferenceX
+The scope is the workload's shape. For an InferenceX
 workload a local champion file is named, for example,
-`champions/conc=64,isl=1024,kernel_optimizer=forge,osl=1024,tp=8.json`.
+`champions/conc=64,isl=1024,osl=1024,tp=8.json`.
 
 CLOSE writes the recipe FINAL chose, and its patch and kernel files, back when it
 beats the scope's champion. `close.kb_write_back` in

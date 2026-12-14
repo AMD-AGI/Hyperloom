@@ -57,7 +57,6 @@ def profile(**overrides: object) -> SessionProfile:
         "conc": 64,
         "isl": 1024,
         "osl": 1024,
-        "kernel_optimizer": "forge",
         "roofline_ceiling": {"output_tps": 1500.0},
     }
     fields.update(overrides)

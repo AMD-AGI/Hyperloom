@@ -76,7 +76,6 @@ def _scope_int(value: Any) -> int | None:
 class RecipeScope:
     """The partition a Recipe belongs to in the KB Store."""
 
-    kernel_optimizer: str
     tp: int
     conc: int
     # AgentX trace replay omits the fixed-length InferenceX dimensions.
@@ -85,8 +84,6 @@ class RecipeScope:
 
     def validate(self) -> None:
         """Reject a scope the KB Store cannot partition on."""
-        if self.kernel_optimizer not in {"forge", "geak"}:
-            raise RemoteRecipeValidationError(f"unsupported kernel_optimizer: {self.kernel_optimizer!r}")
         if min(self.tp, self.conc) <= 0:
             raise RemoteRecipeValidationError("Recipe scope tp/conc must be positive")
         if (self.isl is None) != (self.osl is None):
@@ -96,11 +93,7 @@ class RecipeScope:
 
     def as_dict(self) -> dict[str, Any]:
         """Return the scope as the Store's query / payload mapping."""
-        scope = {
-            "kernel_optimizer": self.kernel_optimizer,
-            "tp": self.tp,
-            "conc": self.conc,
-        }
+        scope: dict[str, Any] = {"tp": self.tp, "conc": self.conc}
         if self.isl is not None:
             scope.update({"isl": self.isl, "osl": self.osl})
         return scope
@@ -119,16 +112,13 @@ class RecipeScope:
         return (
             isinstance(comparable, dict)
             and set(comparable) == set(expected)
-            and comparable.get("kernel_optimizer") == self.kernel_optimizer
             and self.matches_workload_shape(comparable)
         )
 
     def matches_workload_shape(self, value: Any) -> bool:
         """True when workload dimensions match, accepting URL string echoes."""
         return isinstance(value, dict) and all(
-            _scope_int(value.get(key)) == expected
-            for key, expected in self.as_dict().items()
-            if key != "kernel_optimizer"
+            _scope_int(value.get(key)) == expected for key, expected in self.as_dict().items()
         )
 
 

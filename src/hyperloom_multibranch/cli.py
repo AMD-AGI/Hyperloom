@@ -3,7 +3,7 @@
 
 """``hyperloom-multibranch``: command-line entry for a multi-branch session.
 
-``run`` takes the fixed workload, the wall-clock budget and the kernel optimizer its recipes are scoped to, and the hard limits the judge works within. Of the workload only ``--model`` is
+``run`` takes the fixed workload, the wall-clock budget and the hard limits the judge works within. Of the workload only ``--model`` is
 required: the other options take the values :mod:`~hyperloom_multibranch.run_defaults` gives, logged with where each
 came from. ``--workload`` names the workload
 kind: ``inferencex`` takes ``--isl`` and ``--osl``, and ``agentx`` refuses them, as the trace it replays fixes its
@@ -59,8 +59,8 @@ digits is a usage error. Each ``--specialist-prompt`` file holds a direction the
 wrote for one specialist: its branch opens at PRELUDE's root ahead of the opening batch, counted within
 ``--max-branches``, its specialist sees the text in every launch prompt, and the judge neither stops it nor lowers its K
 for its first judged tests; an empty or unreadable file, or more files than ``--max-branches``, is a usage error.
-Each ``--reference NAME=DIR`` names a directory the specialists read as reference, such as GEAK's tuning and kernel
-knowledge: it is copied to ``MB-reference/NAME`` before PRELUDE and the commit its checkout is on is recorded in the
+Each ``--reference NAME=DIR`` names a directory the specialists read as reference, such as an InferenceX checkout's
+reference launches: it is copied to ``MB-reference/NAME`` before PRELUDE and the commit its checkout is on is recorded in the
 manifest, so every branch reads one fixed copy and the session says which. Only an InferenceX checkout named
 :data:`~hyperloom_multibranch.blackboard.knowledge.reference_leads.INFERENCEX_REFERENCE` briefs the specialists on its
 reference launches for the workload. A ``DIR`` that is no readable directory

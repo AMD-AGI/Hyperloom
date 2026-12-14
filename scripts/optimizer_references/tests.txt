@@ -13,7 +13,6 @@ src/hyperloom/roofline/tests/test_roofline_ceiling_perfmodel_units.py 1
 src/hyperloom/roofline/tests/test_roofline_moe_layer_split.py 1
 src/hyperloom/rounds/tests/conftest.py 1
 src/hyperloom/trace_analysis/hl_trace/tests/test_trace_formats.py 1
-src/hyperloom/trace_analysis/tracelens/tests/test_tracelens_arch_benchmark.py 1
 src/hyperloom_multibranch/blackboard/knowledge/tests/test_recipe_writeback.py 1
 src/hyperloom_multibranch/scheduling/tests/conftest.py 1
 src/hyperloom_multibranch/scheduling/tests/test_hosted_peers.py 1

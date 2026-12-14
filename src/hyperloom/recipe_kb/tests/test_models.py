@@ -78,10 +78,9 @@ def test_path_limit_and_strict_json_validation(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("scope", "match"),
     [
-        (RecipeScope("native", 8, 64, 1024, 256), "unsupported kernel_optimizer"),
-        (RecipeScope("forge", 0, 64, 1024, 256), "tp/conc must be positive"),
-        (RecipeScope("forge", 8, 64, 1024, None), "present together"),
-        (RecipeScope("forge", 8, 64, 0, 256), "isl/osl must be positive"),
+        (RecipeScope(0, 64, 1024, 256), "tp/conc must be positive"),
+        (RecipeScope(8, 64, 1024, None), "present together"),
+        (RecipeScope(8, 64, 0, 256), "isl/osl must be positive"),
     ],
 )
 def test_a_scope_the_store_cannot_partition_on_is_refused(scope: RecipeScope, match: str) -> None:
@@ -90,15 +89,15 @@ def test_a_scope_the_store_cannot_partition_on_is_refused(scope: RecipeScope, ma
 
 
 def test_a_scope_without_isl_and_osl_belongs_to_the_agentx_scheme() -> None:
-    inference = RecipeScope("geak", 8, 64, 1024, 256)
-    agentx = RecipeScope("forge", 8, 64)
+    inference = RecipeScope(8, 64, 1024, 256)
+    agentx = RecipeScope(8, 64)
 
     inference.validate()
     agentx.validate()
 
     assert (inference.identity_scheme, agentx.identity_scheme) == ("inference", "agentx")
-    assert inference.as_dict() == {"kernel_optimizer": "geak", "tp": 8, "conc": 64, "isl": 1024, "osl": 256}
-    assert agentx.as_dict() == {"kernel_optimizer": "forge", "tp": 8, "conc": 64}
+    assert inference.as_dict() == {"tp": 8, "conc": 64, "isl": 1024, "osl": 256}
+    assert agentx.as_dict() == {"tp": 8, "conc": 64}
 
 
 def test_each_uploaded_element_of_a_config_file_env_list_is_a_ref() -> None:

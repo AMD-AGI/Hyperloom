@@ -237,7 +237,7 @@ async def test_a_session_that_ends_as_it_should_is_followed_by_a_fresh_one(rig):
 
 
 async def test_a_launch_shows_the_session_s_files_its_worktree_s_links_and_git_and_its_own_lease_area(rig, tmp_path):
-    reference, model = tmp_path / "MB-reference" / "geak", tmp_path / "models" / "llama"
+    reference, model = tmp_path / "MB-reference" / "notes", tmp_path / "models" / "llama"
     reference.mkdir(parents=True)
     model.mkdir(parents=True)
     areas = tmp_path / "branch-sandboxes"

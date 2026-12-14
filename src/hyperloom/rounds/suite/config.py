@@ -668,7 +668,6 @@ _MLPERF_TRAJECTORIES_ENV = "AGENTIC_NUM_TRAJECTORIES"
 _MLPERF_CONCURRENCY_ENV = "AGENTIC_CONCURRENCY"
 #: What the AgentX switch writes for the MLPerf client alone, beside its ``MLPERF_*`` and ``AGENTIC_*`` knobs.
 _MLPERF_CLIENT_ENV = frozenset({"MODEL", "FRAMEWORK"})
-_SERVED_MODEL_FLAG = "--served-model-name"
 #: An agentic turn idles for minutes between tool results, so a server defaulting to a short keep-alive drops the
 #: connection mid-trajectory.
 _KEEP_ALIVE_SEC = "900"
@@ -693,18 +692,12 @@ def _mlperf_workload(point: _Point) -> MlperfWorkload:
 
 
 def _mlperf_server_point(point: _Point) -> _Point:
-    """The point as its server reads it: no client knob, no served name of its own, an agentic turn's keep-alive.
-
-    The round's config names the served model, and the AgentX switch's ``--served-model-name`` stays in the point for
-    GEAK's handoff, which launches the builtin server script.
-    """
+    """The point as its server reads it: no client knob, an agentic turn's keep-alive."""
     envs = {
         name: value
         for name, value in point.envs.items()
         if name not in _MLPERF_CLIENT_ENV and not is_agentx_client_key(name, point.envs)
     }
-    extra = extra_args_env(point.framework.value)
-    envs[extra] = remove_server_args(envs.get(extra, ""), [_SERVED_MODEL_FLAG])
     keep_alive = _KEEP_ALIVE_ENV.get(point.framework)
     if keep_alive is not None:
         envs.setdefault(keep_alive, _KEEP_ALIVE_SEC)

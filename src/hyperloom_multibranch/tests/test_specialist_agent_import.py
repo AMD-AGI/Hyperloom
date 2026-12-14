@@ -3,7 +3,6 @@
 
 import hashlib
 import json
-import shlex
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -38,7 +37,6 @@ from hyperloom_multibranch.specialist import agent_import
 from hyperloom_multibranch.specialist.agent_import import SourceIncrement
 from hyperloom_multibranch.specialist.agent_manifest import ConfigSource
 from hyperloom_multibranch.specialist.component_agent import ResolvedLaunch
-from hyperloom_multibranch.specialist.geak_interface import RESULT_CONFIG
 from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.worktree import BranchWorktree, SourceBase, Upstream
 
@@ -149,58 +147,6 @@ async def test_a_whole_config_without_a_flag_of_the_base_removes_it() -> None:
 )
 async def test_a_whole_config_that_writes_a_served_flag_otherwise_changes_nothing(served: str, runs: str) -> None:
     assert await _whole_config_imported(served, runs, {}) is None
-
-
-async def test_geak_s_result_imports_only_what_it_accepted_over_the_served_launch_mb_seeds_its_handoff_with() -> None:
-    """GEAK grows ``accepted_config`` from the handoff's ``accepted_flags`` and ``accepted_env``, which MB sets to the
-    launch the agent is served, and reports it twice: ``env`` as shell words, ``env_map`` split, without a variable
-    whose words it could not split, which ``env_unparsed`` lists."""
-
-    env_map = {"SGLANG_USE_AITER": "1", "SGLANG_B": "1"}
-    env = shlex.join(f"{name}={value}" for name, value in env_map.items())
-    accepted = {"flags": f"{SERVED.server_flags} --page-size 16", "env": env, "env_map": env_map}
-    accepted["env_unparsed"] = ["SGLANG_B=$(true); SGLANG_A=1"]
-    state = {"result_source": "workflow_return", "accepted_config": accepted}
-    start = Recipe(ROOT.base_image_digest, launch=START_LAUNCH, components=ROOT.components)
-
-    kept = read_kept_change(_started(START_LAUNCH), state, RESULT_CONFIG, SERVED, SGLANG_FRAMEWORK)
-    delta = await import_delta(kept, root=start, head=start, components=("sglang",), stores=_stores(Store()))
-
-    assert _start_after(delta) == LaunchConfig(
-        "--mem-fraction-static 0.8 --page-size 16", {"SGLANG_A": "1", "SGLANG_B": "1"}
-    )
-
-
-async def test_a_geak_result_salvaged_from_its_run_directory_imports_only_its_kernel_tables(tmp_path: Path) -> None:
-    """A run GEAK's budget cut, recovered from its tuning artifacts, reports only what tuning added: read as the whole
-    launch, it would remove every served flag. Its table still goes in, as rows over the image's; one it was served
-    with is no change."""
-
-    table = tmp_path / "geak" / "tuning" / "tuned.csv"
-    table.parent.mkdir(parents=True)
-    table.write_text("M,N,K\n64,5120,5120\n", encoding="utf-8")
-    image = {"AITER_CONFIG_GEMM_BF16": "/image/bf16.csv"}
-    env_map = {TABLE_ENV: str(table), "SGLANG_B": "1", **image}
-    accepted = {
-        "flags": "--page-size 16",
-        "env": shlex.join(f"{k}={v}" for k, v in env_map.items()),
-        "env_map": env_map,
-    }
-    state = {
-        "status": "timeout",
-        "result_source": "disk_tuning_skillset_tuning_result_provisional",
-        "accepted_config": accepted,
-    }
-    start = Recipe(ROOT.base_image_digest, launch=START_LAUNCH, components=ROOT.components)
-
-    served = ResolvedLaunch(SERVED.server_flags, {**SERVED.server_env, **image})
-    kept = read_kept_change(_started(START_LAUNCH), state, RESULT_CONFIG, served, SGLANG_FRAMEWORK)
-    kept = with_own_files(kept, (tmp_path,))
-    delta = await import_delta(kept, root=start, head=start, components=("sglang",), stores=_stores(Store(), _table))
-
-    assert delta is not None
-    made = apply(start, delta)
-    assert made.kernels == (_artifact("M,N,K\n64,5120,5120\n"),) and made.launch == START_LAUNCH
 
 
 #: A vLLM base that writes the TP size short, as InferenceX's ATOM and vLLM launches do, under a start recipe's flag.

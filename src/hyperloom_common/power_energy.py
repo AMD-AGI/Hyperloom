@@ -13,8 +13,7 @@ The cards' hardware energy accumulators are read at the window's boundaries and 
 same span; like InferenceX, a disagreement beyond :data:`ACCUMULATOR_TOLERANCE` is a warning and does not invalidate
 the integral, which is the figure the samples support.
 
-A window is a list of intervals on the monotonic clock: an inference_suite round has one measured interval, a GEAK
-replay one per replica it boots.
+A window is a list of intervals on the monotonic clock: an inference_suite round has one measured interval.
 """
 
 from __future__ import annotations

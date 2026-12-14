@@ -155,7 +155,6 @@ def _run_setup(
         "FRAMEWORKS",
         "USER_DATA_PATH",
         "HYPERLOOM_SETUP_ENV_AUTHORITATIVE",
-        "KERNEL_OPT_BACKEND_ORDER",
         "HYPERLOOM_RUN_MODE",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "LLM_GATEWAY_KEY",
