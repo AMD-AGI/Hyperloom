@@ -28,6 +28,12 @@ from hyperloom.workflow.steps import Flow
 EXIT_HELD = 4
 #: The driver was given a number of passes, and has made them; jobs still run.
 EXIT_PASSES = 5
+#: The caller asked the driver to stop, and it did, between two blocks.
+EXIT_STOPPED = 7
+
+
+class HandedOver(Exception):
+    """A job handed itself over, and the spec says the driver ends there (``handover: stop``)."""
 
 
 def changed(flow: Flow) -> str | None:
@@ -73,9 +79,14 @@ def one_pass(flow: Flow, k: int, state: dict, handles: dict, spawn_fn=None) -> b
             continue
         job, before = dict(planned), dict(state)
         steps.ready(flow, doc, job, before)  # the node of the job it closes, a merge's candidate tree
+        handed = int(steps.tries(flow, job).get("handed_over", 0))
         got, rec, handle = steps.look(flow, job, steps.read(started), handles.get(jid), spawn_fn)
         if got is steps.AGAIN:  # its launch failed, or it handed itself over: pending again, and this pass may start it
             handles.pop(jid, None)
+            if spec.get("handover") == "stop" and int(steps.tries(flow, job).get("handed_over", 0)) > handed:
+                # A flow inside one job of a scheduler: the job that handed over ended its part at this job's
+                # hand-off time, and launched again here it would run past it. The next job's driver launches it.
+                raise HandedOver(jid)
             continue
         if handle is not None:
             handles[jid] = handle
@@ -109,11 +120,13 @@ def one_pass(flow: Flow, k: int, state: dict, handles: dict, spawn_fn=None) -> b
     return all(steps.done_file(flow, j["id"]).is_file() for j in doc["jobs"])
 
 
-def run(flow: Flow, poll: float = 30.0, spawn_fn=None, max_loops: int | None = None) -> int:
+def run(flow: Flow, poll: float = 30.0, spawn_fn=None, max_loops: int | None = None, stop=None) -> int:
     """Drive the workflow to its end, or to the point where it waits. 0: done. 2: a started block was changed.
     3: it waits for a go-ahead. 4: another driver holds the workdir. 5: ``max_loops`` passes were made, and jobs
-    still run. 6: no node is left for the jobs that wait. ``spawn_fn(spec, node, command)`` starts a job and gives
-    a handle with ``poll()``; the default runs the spec's launch line here."""
+    still run. 6: no node is left for the jobs that wait. 7: ``stop()`` said to stop, which is asked before
+    each block, so that a job that runs is waited for and booked. 75: a job handed itself over and the spec
+    says the driver ends there (``handover: stop``); a driver run again launches it. ``spawn_fn(spec, node,
+    command)`` starts a job and gives a handle with ``poll()``; the default runs the spec's launch line here."""
     flow.workdir.mkdir(parents=True, exist_ok=True)
     held = steps.lock_file(flow)
     held.parent.mkdir(parents=True, exist_ok=True)
@@ -134,6 +147,8 @@ def run(flow: Flow, poll: float = 30.0, spawn_fn=None, max_loops: int | None = N
         handles: dict[str, object] = {}
         loops = 0
         for k in range(booked, len(flow.blocks)):
+            if stop is not None and stop():
+                return EXIT_STOPPED
             rnd = steps.gate_round(flow, k)
             if rnd and not steps.gate_file(flow, rnd).is_file():
                 code = steps.gate(flow, rnd, steps.gate_file(flow, rnd))
@@ -143,19 +158,22 @@ def run(flow: Flow, poll: float = 30.0, spawn_fn=None, max_loops: int | None = N
             if code:
                 return code
             state = steps.read(steps.state_before(flow, k))
-            while not one_pass(flow, k, state, handles, spawn_fn):
-                why = steps.stranded(flow, k)
-                if why:  # the log's last line says why, and a driver run again tries every node again
-                    steps.event(flow, k, why)
-                    return steps.EXIT_NO_NODE
-                loops += 1
-                if max_loops is not None and loops >= max_loops:
-                    return EXIT_PASSES
-                time.sleep(poll)
+            try:
+                while not one_pass(flow, k, state, handles, spawn_fn):
+                    why = steps.stranded(flow, k)
+                    if why:  # the log's last line says why, and a driver run again tries every node again
+                        steps.event(flow, k, why)
+                        return steps.EXIT_NO_NODE
+                    loops += 1
+                    if max_loops is not None and loops >= max_loops:
+                        return EXIT_PASSES
+                    time.sleep(poll)
+            except HandedOver:
+                return steps.HANDED_OVER
             code = steps.book(flow, k, steps.state_after(flow, k))
             if code:
                 return code
     return 0
 
 
-__all__ = ["EXIT_HELD", "EXIT_PASSES", "changed", "one_pass", "run", "waits_for"]
+__all__ = ["EXIT_HELD", "EXIT_PASSES", "EXIT_STOPPED", "HandedOver", "changed", "one_pass", "run", "waits_for"]

@@ -26,6 +26,7 @@ is not built.
 | --- | --- |
 | `planner.py` | what a planner is, and how the runner finds one |
 | `fixed.py` | the planner of the tree's own: a flow is the steps its spec lists, each one job of `job.py`, in their order |
+| `after.py` | what follows a campaign, as such a flow on the machine the call is made on: the session's accuracy check and its sweep, each a step |
 | `steps.py` | the steps of a run: `init`, `gate`, `plan`, `job`, `book`, `status` |
 | `driver.py` | the built-in driver: one process that goes through the blocks and, in passes, looks at every running job and starts every job that can start |
 | `__main__.py` | `python -m hyperloom.workflow run`, `status`, `go` |
@@ -69,6 +70,7 @@ python -m hyperloom.workflow go     flow.yaml 2 "alice: round 1 looks right"
 | 3 | it waits for a go-ahead: the message names the file to write, and `go` writes it |
 | 4 | another driver holds the workdir |
 | 6 | no node is left for the jobs that wait: launches failed on every one. Run it again once they work |
+| 75 | a job handed itself over, and the spec says the driver ends there (`handover: stop`) |
 
 ## What a run leaves
 
@@ -110,6 +112,10 @@ Under the spec's workdir:
   does at its job's hand-off time. Nothing is booked for it: its node goes back to the pool and its command is
   launched again, sixteen times at most, and the job is booked when a run of it ends another way.
 - **A round can wait for a person** (`go_ahead: true` in the spec).
+- **A driver can end at a hand-over** (`handover: stop` in the spec): a flow that runs inside one job of a
+  scheduler ends with exit code 75 when one of its jobs hands itself over, and a driver run again launches it.
+- **A driver can be asked to stop** by its caller: it does so before the next block, so a job that runs is
+  waited for and booked (exit code 7).
 
 ## What the runner reads of a spec and a state
 
@@ -121,6 +127,28 @@ A planner defines both. The runner reads these keys, and no others.
 | A job | `id` (it starts with `s<block number>-`), `kind`, `node`, `of` (the job it closes), `after: prepare`, `point` and `recipe` (two jobs with the same pair are repeats of one another) |
 | The state | `step`, `log`, `jobs`, `candidate`, `ended_early` |
 | A status | `beaten_or_on_par`, `of` |
+
+## What follows a campaign
+
+A campaign that has finished may be followed by steps that read its session and change nothing: an accuracy
+check, a sweep over concurrencies. `after.py` runs them as a flow of fixed steps on the machine the call is
+made on. `hyperloom conc-sweep SESSION` is such a run with the sweep alone.
+
+```bash
+python -m hyperloom.workflow.after <session> --accuracy --sweep --concs 16,128
+```
+
+- **A run** is a folder in the session, `<session>/flows/after-<n>/`: its spec, the runner's record, and a
+  folder for each step with the step's output and what it left.
+- **Carried on:** a call with the steps of the session's latest run, when that run is not over, carries it on.
+  A step that ended is not run again; one that was cut is launched again and goes on from what it left in the
+  session. Any other call begins a new run.
+- **A stop:** SIGINT or SIGTERM is passed on to the step that runs, which ends in its own way, and no later
+  step is started.
+- **A job's hand-off time:** a step that hands itself over ends the call with exit code 75 (the spec's
+  `handover: stop`). It is not launched again in the same job, where it would run past the job's end.
+- **Its exit code:** the runner's when the run did not end (75, 4 another call drives the same run, 7 stopped
+  before a step), 2 for what is no session, else the highest of its steps' own.
 
 ## A job on its node
 
