@@ -64,7 +64,7 @@ from inference_suite.contracts import BaseLaunchError
 
 log = logging.getLogger(__name__)
 
-PROG = "hyperloom-multibranch"
+PROG = "hyperloom"
 MAX_PORT = 65535
 DEFAULT_MAX_BRANCHES = 4
 DEFAULT_JUDGE_INTERVAL_SECONDS = 600.0
