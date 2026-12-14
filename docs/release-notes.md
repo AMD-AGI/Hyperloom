@@ -64,6 +64,21 @@ it.
   `hyperloom.common.benchmark_config`; out-of-tree Python that imported a name through a module that only passed it on
   fails. See [Upgrade](reference/upgrade.md#required-each-python-name-is-imported-from-the-module-that-defines-it).
 
+- **The native build check, the D9 accuracy round and the candidate and runner launch layers are removed.**
+  **Breaking:** `python -m hyperloom.measure.runner.native.build_check` and the single-lineage native session path
+  behind it, the unused D9 AgentX accuracy round (`run_accuracy_suite_round`, `accuracy_config`), the
+  inference-suite candidate and runner launch layers (`RunnerLayer`, `server.candidate`, `server.runner`) and the
+  `CLIENT_SCRIPT` file client with `INFERENCE_SUITE_CLIENT_ROOT` had no caller and are gone. A round's launch is base,
+  user, golden, guard, metrics flag and profiler, as before for every real config; a `config.yaml` an earlier release
+  wrote is refused for its empty `server.candidate` and `server.runner` keys, and a round's `config_sha256` changes.
+  `SECONDS_PER_HOUR` is defined once, in `hyperloom_common.timeutil`, and `hyperloom.hosted.toolbox_inputs` is folded
+  into `hyperloom.scheduling.hosted_peers`. See
+  [Upgrade](reference/upgrade.md#required-the-native-build-check-the-accuracy-round-and-the-candidate-and-runner-launch-layers-are-removed).
+
+- **A local runner's repository named by a `file://` URL with `%` escapes is bound at the decoded path.** A
+  repository such as `file:///data/my%20mirrors/inferencex.git` was bound at `my%20mirrors`, not at `my mirrors`,
+  the directory its runner fetches from; both sides now decode the URL the same way.
+
 - **A multi-branch command can set the power cap and the performance level its session declares, and puts them
   back.** `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` take
   `--apply-gpu-power-settings`, the option `hyperloom optimize` had. On the cards of the command's integer

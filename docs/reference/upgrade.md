@@ -304,10 +304,9 @@ modules fails with `ModuleNotFoundError`.
   `prepare_grid_benchmark_config` of `.workload.workload_envs`; and the grid's
   progress notes. `SCRIPTABLE_QUALITY_LIMITS` and `quality_gate_passed` are in
   `hyperloom.measure.accuracy` (`quality_gate_passed` takes the gate alone and
-  fails a missing one), `ACCURACY_DIR` in `hyperloom.rounds.suite.rounds` and
-  `composed_benchmark_timeout_sec` in `hyperloom.rounds.subprocess_kill`;
-  `run_suite_round`, `run_accuracy_suite_round` and `run_grid_suite_round` take no
-  `on_poll`. The wheel no longer ships `hyperloom/rounds/configs/agentx_sglang.yaml`,
+  fails a missing one) and `composed_benchmark_timeout_sec` in
+  `hyperloom.rounds.subprocess_kill`; `run_suite_round` and
+  `run_grid_suite_round` take no `on_poll`. The wheel no longer ships `hyperloom/rounds/configs/agentx_sglang.yaml`,
   an AgentX sample nothing read.
 * Names in `hyperloom.common` that nothing but their tests called are removed:
   the modules `hyperloom.common.subprocess_bridge` and
@@ -359,8 +358,8 @@ modules fails with `ModuleNotFoundError`.
   `hyperloom.frameworks.native_builds`,
   `hyperloom.measure.runner.native.session_engine` and
   `hyperloom.rounds.candidate_builds`, and `tune_native_builds` of
-  `hyperloom.measure.runner.native.session_builds`. `NativeBuildsRefused`,
-  `TreeBuild` and `TreeBuildStatus` are in
+  `hyperloom.measure.runner.native.session_builds`. `TreeBuild` and
+  `TreeBuildStatus` are in
   `hyperloom.measure.runner.native.session_builds`, and `OptionVerdict` in
   `hyperloom.toolbox.option_reviews`. A runtime trial no longer refuses a
   venv whose interpreter reports no `site-packages` directory.
@@ -598,6 +597,46 @@ from the module that defines it.
   `AgentSpec` (`specialist.agent_spec`); `specialist.agent_session`'s
   `AgentLaunchSpec`; `toolbox.toolbox.AcceptanceSetup`
   (`toolbox.acceptance`).
+
+### Required: the native build check, the accuracy round and the candidate and runner launch layers are removed
+
+None of these had a caller in Hyperloom; out-of-tree Python that imports one
+fails with `ImportError` or `ModuleNotFoundError`.
+
+- `python -m hyperloom.measure.runner.native.build_check` is removed, with no
+  replacement: a native candidate's compile check is the toolbox build of the
+  test it submits. A session directory no longer gets `native/base.json`,
+  `native/trust.json` or `native/checks/` from it.
+- An inference-suite `config.yaml` has no `server.candidate` or
+  `server.runner`; put the launch change in `server.user`. A `config.yaml` an
+  earlier release wrote carries both keys, empty, and is refused as an unknown
+  key when it is read back: delete the two keys to re-run that round. A
+  round's `config_sha256` differs from the same round under an earlier
+  release.
+- `INFERENCE_SUITE_CLIENT_ROOT` is no longer read. A harness outside Hyperloom
+  that ran the load client as a file runs
+  `python -m infx.bench_serving.benchmark_serving` from the staged root.
+- A partial `HYPERLOOM_GRANT_LIMITS` met mid-run, on a resume or a restart leg
+  whose grant changed, writes `HYPERLOOM_GRANT_LIMITS states no X; a hosted
+  session needs all or none` as the `error` of `exit.json`; the return code
+  and the document are unchanged.
+
+| Old | New |
+|---|---|
+| `hyperloom.measure.runner.native.build_check` | removed |
+| `hyperloom.measure.runner.native.session_builds`: `NativeBuildsRefused`, `check_native_tree`, `open_native_builds`, `start_native_builds` | removed |
+| `SessionNativeBuilds(root, component, checkout, session)` and its `build_tree`, `check_tree`, `accept`, `current`, `checkout` | `SessionNativeBuilds(root, component, session)`; the methods are removed |
+| `hyperloom.measure.runner.native.session.component_checkout` | private; use `pinned_checkouts` |
+| `hyperloom.rounds.suite.rounds`: `run_accuracy_suite_round`, `AccuracyRound`, `ACCURACY_DIR`; `hyperloom.rounds.suite.config.accuracy_config` | removed |
+| `inference_suite.RunnerLayer`, `inference_suite.contracts.RunnerLayer` | removed |
+| `ServerConfig.candidate`, `ServerConfig.runner` (`server.candidate`, `server.runner` in `config.yaml`) | removed; use `server.user` |
+| `inference_suite.CLIENT_SCRIPT`, `inference_suite.CLIENT_ROOT_ENV`, `inference_suite/load/client_script.py` | removed |
+| `hyperloom.common.perf_metric.guard_holds` | removed; the KEEP gate's rule is in `hyperloom.rulegate.agentx` |
+| `hyperloom.scheduling.budget.MB_SECONDS_PER_HOUR`, `hyperloom.contracts.blackboard.records.SECONDS_PER_HOUR` | `hyperloom_common.timeutil.SECONDS_PER_HOUR` |
+| `hyperloom.hosted.toolbox_inputs.ToolboxInputsError` | `hyperloom.scheduling.hosted_peers.ToolboxInputsError` |
+| `hyperloom.hosted.toolbox_inputs.hosted_toolbox_inputs(host, session_dir=, tp=)`, which returned a dict | `hyperloom.scheduling.hosted_peers.hosted_toolbox_inputs(host, layout, tp)`, which returns `HostedToolboxInputs` |
+| `hyperloom.hosted.toolbox_inputs.grant_limits_totals` | removed; use `hyperloom.scheduling.hosted_run.toolbox_grant` |
+| `hyperloom.scheduling.hosted_run.EXIT_FILE` | `hyperloom.hosted.entry.EXIT_FILE` |
 
 ### Required: `hyperloom conc-sweep` sweeps a multi-branch session
 

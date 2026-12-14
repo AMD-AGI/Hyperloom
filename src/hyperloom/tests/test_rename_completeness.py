@@ -17,7 +17,9 @@ _DELETED = ("hyperloom.inference_optimizer", "hyperloom.orchestrator")
 #: Every name the move retired, in code and in text: the old package, the process pattern that matched its command
 #: line beside the console script's (``hyperloom[-_]multibranch``), the modules that moved out of ``hyperloom`` and
 #: ``hyperloom_common``, the deleted packages, the round-library modules only the Coordinator reached, and the
-#: single-branch native-build entry, and ``launch.session_base``, which shared ``session.base``'s name.
+#: single-branch native-build entry, ``launch.session_base``, which shared ``session.base``'s name, and the retired
+#: native build check, accuracy round, launch layers, file client and hosted toolbox-inputs module. Bare names are
+#: word-bounded, so ``MLPERF_CLIENT_SCRIPT`` and ``rulegate``'s ``_guard_holds`` stay allowed.
 _PATTERN = re.compile(
     r"\bhyperloom_multibranch\b"
     r"|\[-_\]multibranch"
@@ -28,6 +30,12 @@ _PATTERN = re.compile(
     r"|\bhyperloom\.rounds\.workload\.(agentx_preflight|agentx_report)\b"
     r"|\bhyperloom\.(frameworks\.native_builds|measure\.runner\.native\.session_engine|rounds\.candidate_builds)\b"
     r"|\bhyperloom[./]launch[./]session_base\b"
+    r"|\bhyperloom[./]measure[./]runner[./]native[./]build_check\b"
+    r"|\b(check_native_tree|open_native_builds|start_native_builds|NativeBuildsRefused)\b"
+    r"|\b(run_accuracy_suite_round|AccuracyRound|accuracy_config)\b"
+    r"|\b(RunnerLayer|CLIENT_SCRIPT|CLIENT_ROOT_ENV|INFERENCE_SUITE_CLIENT_ROOT|apply_runner|MB_SECONDS_PER_HOUR)\b"
+    r"|\bperf_metric\.guard_holds\b"
+    r"|\bhyperloom[./]hosted[./]toolbox_inputs\b|\bgrant_limits_totals\b"
 )
 
 # Occurrences that are deliberate. Each entry is (path glob, line regex, why).
