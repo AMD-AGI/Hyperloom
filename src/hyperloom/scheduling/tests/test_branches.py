@@ -866,3 +866,78 @@ async def test_a_specialist_stop_that_fails_is_asked_again_until_the_runtime_con
     bench.runtime.refusing = frozenset()
     assert await bench.control.stop_unconfirmed_specialists() == ()
     assert bench.sessions.stopped == ["b01"] and bench.sessions.running == set()
+
+
+async def test_the_stop_of_a_branch_on_another_node_ends_what_it_has_there_through_the_sessions_places(
+    tmp_path: Path,
+) -> None:
+    places = GivenPlaces(NODE_B, HOME)
+    bench = await Bench(tmp_path, places=places).rooted()
+    await bench.control.open_agent_branches((AGENT, AGENT), bench.root, OPEN_BY)
+    await bench.control.open_branches(1, BatchStart(BranchOrigin.FIRST_BATCH, bench.root, OPEN_BY))
+    assert [bench.roster.entry(branch).node for branch in ("b01", "b02", "b03")] == [NODE_B, HOME, HOME]
+
+    for branch in ("b01", "b02", "b03"):
+        assert await bench.control.stop_branch(branch, BranchStop(StopCause.JUDGE, "flat", NOW)) == ()
+
+    assert places.ended == [("b01", NODE_B)], "a branch at home has nothing on another node"
+    assert await bench.control.end_unconfirmed_on_nodes() == ()
+    assert places.ended == [("b01", NODE_B)], "an end the node confirmed is not asked again"
+
+
+async def test_an_end_the_node_did_not_confirm_is_a_failed_step_of_the_stop_and_is_asked_again_as_the_session_stops(
+    tmp_path: Path,
+) -> None:
+    places = GivenPlaces(NODE_B)
+    places.unreached = {NODE_B}
+    bench = await Bench(tmp_path, places=places).rooted()
+    await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+
+    failures = await bench.control.stop_branch("b01", BranchStop(StopCause.JUDGE, "flat", NOW))
+
+    assert [str(failure) for failure in failures] == [f"{NODE_B} was not reached"]
+    stop = bench.roster.entry("b01").stop
+    assert stop is not None and stop.cause is StopCause.JUDGE, "the branch is stopped all the same"
+    assert bench.sessions.stopped == ["b01"], "its specialist was stopped first"
+    [logged] = [row for row in _decisions(tmp_path) if row["kind"] == "stop"]
+    assert logged["detail"]["failures"] == [f"RuntimeError: {NODE_B} was not reached"]
+
+    assert await bench.control.end_unconfirmed_on_nodes() == (("b01", NODE_B),)
+    places.unreached = set()
+    assert await bench.control.end_unconfirmed_on_nodes() == ()
+    assert places.ended == [("b01", NODE_B)] * 3, "at the stop, and once at each ask after it"
+    assert await bench.control.stop_unconfirmed_specialists() == (), "the specialist's stop was confirmed long since"
+
+
+class _HangingPlaces(GivenPlaces):
+    """Places whose end on a node never answers; a failure double, not a placeholder."""
+
+    async def end_on_node(self, branch: str, node: str) -> None:
+        self.ended.append((branch, node))
+        await asyncio.Event().wait()
+
+
+async def test_an_end_on_a_node_that_never_answers_overruns_a_specialists_call_and_the_stop_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(branches, "SPECIALIST_CALL_SECONDS", 0.2)
+    bench = await Bench(tmp_path, places=_HangingPlaces(NODE_B)).rooted()
+    await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+
+    failures = await bench.control.stop_branch("b01", BranchStop(StopCause.SESSION_END, "signal", NOW))
+
+    assert [type(failure) for failure in failures] == [asyncio.TimeoutError]
+    assert bench.roster.entry("b01").stop is not None
+    [logged] = [row for row in _decisions(tmp_path) if row["kind"] == "stop"]
+    assert logged["detail"]["failures"] == ["TimeoutError: no result within 0.2 clock seconds"]
+    assert await bench.control.end_unconfirmed_on_nodes() == (("b01", NODE_B),)
+
+
+async def test_a_branch_placed_on_another_node_whose_start_failed_is_ended_there_too(tmp_path: Path) -> None:
+    places = GivenPlaces(NODE_B)
+    bench = await Bench(tmp_path, runtime=BrokenRuntime, places=places).rooted()
+
+    [entry] = await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+
+    assert entry.node == NODE_B and bench.roster.entry("b01").stop is not None
+    assert places.ended == [("b01", NODE_B)], "nothing started there, and the node is asked all the same"
