@@ -25,12 +25,11 @@ from pathlib import Path
 import pytest
 
 from hyperloom.blackboard import LocalBlackboard
-from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge
-from hyperloom.sandbox.launch_line import NodeUnreached
+from hyperloom.sandbox.launch_line import NodeUnreached, held_on_node
 from hyperloom.session.other_nodes import NodePlaces
 from hyperloom.specialist import autonomous_session
 from hyperloom.specialist.agent_onboarding import AgentSandbox, OnboardingSetup
@@ -54,7 +53,6 @@ from hyperloom.tests.agent_rig import BRANCH, ROOT, LocalSandbox, Toolbox, _unti
 from hyperloom.tests.branch_rig import branch_rig
 from hyperloom.toolbox.node_cards import NodeCards
 from hyperloom.toolbox.node_leases import NodeBranchLease, NodeLeases, lease_of
-from hyperloom_common.credential_names import is_credential_env_name
 
 NODE = "node-b"
 NODE_CARDS = (4, 5)
@@ -73,12 +71,13 @@ def fast_session(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def no_credential_here(monkeypatch: pytest.MonkeyPatch) -> None:
-    """This process holds no credential an agent's commands would be given: the node of these tests is entered with
+    """Of what an agent's commands would be given, this process holds nothing a node holds itself: no credential by
+    its name, and no address with a password in it, as a proxy's may be. The node of these tests is entered with
     nothing of this host's environment, so one held here would be one the node lacks, whatever machine runs the
     tests."""
 
-    for name in forwarded_env(os.environ):
-        if name in AGENT_CLI_SECRET_ENV_NAMES or is_credential_env_name(name):
+    for name, value in forwarded_env(os.environ).items():
+        if held_on_node(name, value):
             monkeypatch.delenv(name)
 
 
