@@ -10,7 +10,7 @@ name: REUSE Compliance
 # LICENSE/REUSE.toml consistent going forward.
 on:
   push:
-    branches: [main]
+    branches: [main, Hyperloom2.0-beta1]
   pull_request:
   workflow_dispatch:
 
