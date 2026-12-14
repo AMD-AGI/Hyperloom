@@ -110,6 +110,7 @@ if TYPE_CHECKING:
     from hyperloom.specialist.model_sessions import ModelSessions
     from hyperloom.specialist.tools import WorktreeFor
     from hyperloom.toolbox.mcp_tools import SpecialistToolOptions
+    from hyperloom.toolbox.node_cards import NodeCards
     from hyperloom.toolbox.option_reviews import OptionReviews
     from hyperloom.toolbox.toolbox import RealToolbox
     from hyperloom.toolbox.acceptance import AcceptanceSetup
@@ -497,6 +498,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     briefs = _specialist_briefs(setup, repo)
     _serve_specialist_tools(mcp, toolbox, runtime_blackboard, briefs, served)
     sandboxes = branch_sandboxes(host.backend, setup, lambda branch: built.worktrees(branch))
+    sandboxes, places = other_node_sandboxes(host, setup, toolbox, sandboxes)
     isolation = launch_isolation(local=host.backend.on_this_machine)
     announce_launch_isolation(isolation)
     leases = _lend_dev_sandboxes(mcp, setup, toolbox, runtime_blackboard, sandboxes)
@@ -530,7 +532,26 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
         isolation,
         built.dossier_pass,
         leases,
+        places,
     )
+
+
+def other_node_sandboxes(
+    host: MeasurementHost, setup: PeerSetup, toolbox: RealToolbox, sandboxes: BranchSandboxes
+) -> tuple[BranchSandboxes, NodeCards | None]:
+    """``sandboxes`` with the agent of a branch placed on one of this leg's other nodes run there, and what answers
+    where the next agent's branch can start; ``sandboxes`` as given, and ``None``, for a leg on one node
+    (:func:`~hyperloom.session.other_nodes.join_other_nodes`, which proves the nodes and raises
+    :class:`PeersUnavailable`)."""
+
+    from hyperloom.session.other_nodes import LegSession, join_other_nodes
+    from hyperloom.specialist.agent_sessions import NodeAgentSandboxes
+
+    layout = setup.layout
+    others = join_other_nodes(LegSession(layout.root, layout.toolbox, setup.workload, host.image.digest), toolbox)
+    if others is None:
+        return sandboxes, None
+    return replace(sandboxes, agents=NodeAgentSandboxes(sandboxes.agents, others.lines)), others.places
 
 
 def _option_reviews(base: BaseLaunch, toolbox: RealToolbox, directory: Path) -> OptionReviews | None:
