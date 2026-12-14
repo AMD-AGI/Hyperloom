@@ -929,3 +929,9 @@ def test_a_stop_that_is_not_the_rounds_is_never_taken_away(tmp_path, served, env
     stop.write_text("map-stop: map rounds 1 and 2 both ended without a KEEP\n")
     assert optimize.main(["--resume-from", str(session_dir), "--max-rounds", "0"]) == 0
     assert stop.exists() and _rounds(session_dir) == (0, {"max": 0})
+
+
+def test_leaving_kernels_alone_keeps_the_campaigns_number_of_rounds(tmp_path, served, environ):
+    assert optimize.main(_argv(served, "--no-kernel", "--max-rounds", "2")) == 0
+    config = json.loads((_session(tmp_path) / "engine_config.json").read_text())
+    assert config["policy"] == {"kernel_lane": "off", "map_max_rounds": 2}

@@ -160,7 +160,7 @@ def build(
     if campaign.claude_model:
         config["agent_model"] = campaign.claude_model
     if campaign.no_kernel:
-        config["policy"] = {"kernel_lane": "off"}
+        config["policy"] = {**config.get("policy", {}), "kernel_lane": "off"}
     if campaign.kernel_forge:
         keys = forge.engine_keys(campaign.forge_minutes)
         config["policy"] = {**config.get("policy", {}), **keys["policy"]}
