@@ -35,6 +35,7 @@ def _hand(config: dict, out: Path) -> int:
     runs = out / "runs"
     ran = int(runs.read_text()) if runs.is_file() else 0
     runs.write_text(str(ran + 1))
+    print(f"run {ran + 1} of the job", flush=True)
     if ran < int(config.get("times", 1)):  # its part of the work is done, and the job is not
         return 75
     _leave(out, {"status": f"ended in run {ran + 1}"})

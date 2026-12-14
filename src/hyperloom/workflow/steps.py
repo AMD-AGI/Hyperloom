@@ -98,6 +98,8 @@ UTF8 = "utf-8"
 STARTED = "started.json"
 #: How often a job's launch failed, and how often the job handed itself over, in its folder.
 TRIES = "tries.json"
+#: What a launched job printed, in its folder, when its launch line keeps it there: each launch writes it anew.
+JOB_LOG = "job.log"
 #: The kind of a job that prepares the tree of the jobs after it.
 PREPARE = "prepare"
 #: The lock of the nodes' folder, and the count of each node's failed launches in a row, both in that folder.
@@ -787,9 +789,9 @@ def handed_over(jdir: Path) -> bool:
 
 
 def handover(flow: Flow, job: dict, rec: dict) -> dict:
-    """A job that handed itself over: it has not ended, so nothing is booked. Its launch record and its ``rc`` are
-    set aside, its node goes back to the pool, and it is pending again (``AGAIN``): its next launch carries it on.
-    After ``MAX_HANDOVERS`` it is booked failed instead, with why."""
+    """A job that handed itself over: it has not ended, so nothing is booked. Its launch record, its ``rc`` and
+    what it printed are set aside, its node goes back to the pool, and it is pending again (``AGAIN``): its next
+    launch carries it on. After ``MAX_HANDOVERS`` it is booked failed instead, with why."""
     spec, node, k = flow.spec, rec["node"], block_of(job["id"])
     jdir = flow.planner.job_dir(spec, job)
     had = tries(flow, job)
@@ -800,6 +802,8 @@ def handover(flow: Flow, job: dict, rec: dict) -> dict:
         return {"rc": HANDED_OVER, "why": f"it handed itself over {count} times, and {most} is the most"}
     os.replace(jdir / STARTED, jdir / f"handover-{count}.json")  # that launch's record is set aside
     os.replace(jdir / "rc", jdir / f"handover-{count}.rc")
+    if (jdir / JOB_LOG).is_file():  # the next launch writes its log anew: this launch's is kept beside its record
+        os.replace(jdir / JOB_LOG, jdir / f"handover-{count}.log")
     if not job.get("of"):  # a closing job keeps its node, as when its launch failed
         release(flow, node, str(jdir))
     event(flow, k, f"{job['id']}: handed over on {node} (exit {HANDED_OVER}), not ended; its next launch carries it on")
@@ -882,7 +886,7 @@ def _without_rc(flow: Flow, job: dict, launch: Launch, spawn_fn=None) -> Looked:
         return Looked(launch_failed(flow, job, rec, code), rec, None)
     # A job this look ends itself has no result of its own: `book` then counts nothing of it, and the planner
     # learns nothing from it.
-    if "pid" not in rec and handle is None and age > LAUNCH_GRACE_S and not (jdir / "job.log").exists():
+    if "pid" not in rec and handle is None and age > LAUNCH_GRACE_S and not (jdir / JOB_LOG).exists():
         if not (jdir / "rc").exists():
             (jdir / "rc").write_text("125\n")
         return Looked({"rc": 125, "why": "the launch was lost: a launch record, and no job"}, rec, handle)

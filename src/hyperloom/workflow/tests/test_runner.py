@@ -200,8 +200,10 @@ def test_a_job_that_hands_itself_over_is_launched_again_until_it_ends_and_is_boo
     jdir = Path(_flow(spec).planner.job_dir(_flow(spec).spec, first))
     assert sorted(p.name for p in jdir.glob("handover-*")) == [
         "handover-1.json",
+        "handover-1.log",
         "handover-1.rc",
         "handover-2.json",
+        "handover-2.log",
         "handover-2.rc",
     ]
     assert (jdir / "rc").read_text().strip() == "0" and not _claims(tmp_path)

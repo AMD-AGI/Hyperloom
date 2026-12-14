@@ -215,6 +215,11 @@ def test_with_handover_stop_the_driver_ends_where_a_step_hands_over_and_the_next
     assert _calls(tmp_path) == ["s0-h"] and not _booked(spec)
     assert _run(spec) == 0
     assert _calls(tmp_path) == ["s0-h", "s0-h", "s1-b"] and _booked(spec)["h"]["rc"] == 0
+    # What the first launch printed is kept beside its record: the second launch wrote the step's log anew.
+    folder = tmp_path / "run" / "run" / "s0-h"
+    assert "run 1 of the job" in (folder / "handover-1.log").read_text()
+    assert "run 2 of the job" in (folder / steps.JOB_LOG).read_text()
+    assert "run 1 of the job" not in (folder / steps.JOB_LOG).read_text()
 
 
 def test_inline_runs_each_step_in_the_caller_s_own_process(tmp_path):
