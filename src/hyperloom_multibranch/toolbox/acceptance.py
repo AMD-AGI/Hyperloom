@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Collection, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 
@@ -27,6 +28,7 @@ from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta, Recipe
 from hyperloom.common.outside_facts import AITER_META_WHEEL_DIR
 from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.common.env_safety import launch_settings_naming_path_under
+from hyperloom.launch.session_base import ServerBase
 from hyperloom.measure.compile import BaseImageMismatchError, BlobStore, CompiledEnvironment
 from hyperloom.measure.eval_context import EvalContextError
 from hyperloom.measure.points import AcceptedMeasurement, ProfileUnsupported
@@ -34,7 +36,9 @@ from hyperloom.measure.fake_gain import (
     GOLDEN_ACCEPTANCE_REFUSAL,
     GoldenLookup,
     CONTEXT_COPY_REFUSAL,
+    HARNESS_FLAG_CHANGED,
     SPECULATIVE_DECODING_PINNED,
+    harness_flag_refusal,
     launch_golden_acceptance_refusal,
     launch_context_copy_refusal,
     pinned_speculative_refusal,
@@ -341,6 +345,9 @@ class AcceptanceSetup:
     ``source_changes`` off is a session that keeps launch configuration only (``run --no-source-changes``): a candidate
     whose recipe holds a patch, a kernel artifact or a component its parent lacks is refused as ``launch_config_only``,
     and so is one whose settings name a path under ``session_dir``, the session's directory (``None`` checks none).
+
+    ``served_base`` is the server half of the session's frozen base launch, which every test's point is rendered over;
+    a candidate's benchmark-harness flags are compared with its parent's as each runs over it.
     """
 
     repo: ExperimentRepo
@@ -355,6 +362,7 @@ class AcceptanceSetup:
     golden: GoldenLookup | None = None
     source_changes: bool = True
     session_dir: Path | None = None
+    served_base: ServerBase = field(default_factory=ServerBase)
 
 
 @dataclass(frozen=True)
@@ -391,6 +399,7 @@ class Acceptance:
         self._golden = setup.golden
         self._source_changes = setup.source_changes
         self._session_dir = setup.session_dir
+        self._served_base = setup.served_base
         self._root: tuple[str, LaunchConfig] | None = None
 
     def with_required_accuracy(self, request: TestRequest) -> TestRequest:
@@ -562,10 +571,14 @@ class Acceptance:
         """Refuse a candidate whose gain main refuses as fake: its launch is compared with its parent's.
 
         Either workload pins speculative decoding as main does (#1885): a draft whose acceptance length the parent
-        simulates stays as the parent sets it, and a draft the parent verifies keeps its measured acceptance.
-        InferenceX runs a synthetic benchmark, where a context-copy draft is refused as well (#1904).
+        simulates stays as the parent sets it, and a draft the parent verifies keeps its measured acceptance. Either
+        also keeps its parent's benchmark harness (#2805), read over the session's base. InferenceX runs a synthetic
+        benchmark, where a context-copy draft is refused as well (#1904).
         """
-        refusals = ((pinned_speculative_refusal, SPECULATIVE_DECODING_PINNED),)
+        refusals = (
+            (pinned_speculative_refusal, SPECULATIVE_DECODING_PINNED),
+            (partial(harness_flag_refusal, self._served_base), HARNESS_FLAG_CHANGED),
+        )
         if self._workload is WorkloadKind.INFERENCEX:
             refusals = ((launch_context_copy_refusal, CONTEXT_COPY_REFUSAL), *refusals)
         for refusal, code in refusals:

@@ -1221,16 +1221,19 @@ def test_an_agentx_budget_of_half_an_hour_keeps_the_window_s_timeout_and_its_hou
 
 
 @pytest.mark.parametrize("kept", [True, False])
-async def test_the_sessions_source_changes_setting_is_the_one_its_toolbox_accepts_tests_by(
+async def test_the_toolbox_accepts_tests_by_the_sessions_source_changes_setting_and_frozen_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kept: bool
 ) -> None:
     """``run --no-source-changes`` (``RunSettings`` and ``PeerSetup``) reaches the acceptance every test passes, with
-    the session's directory, under which a setting may name no file."""
+    the session's directory, under which a setting may name no file, and the server half of the session's frozen base,
+    over which a candidate's harness flags are compared with its parent's."""
     accepted_by: list[object] = []
     build = local_hosted.build_local_toolbox
 
     def recorded(session: object, blackboard: object, acceptance: object, spec: object, **options: object) -> object:
-        accepted_by.append((acceptance.source_changes, acceptance.session_dir))  # type: ignore[attr-defined]
+        accepted_by.append(
+            (acceptance.source_changes, acceptance.session_dir, acceptance.served_base)  # type: ignore[attr-defined]
+        )
         return build(session, blackboard, acceptance, spec, **options)  # type: ignore[arg-type]
 
     monkeypatch.setattr(local_hosted, "build_local_toolbox", recorded)
@@ -1238,7 +1241,11 @@ async def test_the_sessions_source_changes_setting_is_the_one_its_toolbox_accept
     async with _peers(tmp_path, monkeypatch, WORKLOAD, source_changes=kept) as built:
         pass
 
-    assert accepted_by == [(kept, built.layout.root)]
+    frozen = frozen_base(built.layout.toolbox)
+    assert frozen is not None
+    served = server_base(frozen.launch)
+    assert served.args
+    assert accepted_by == [(kept, built.layout.root, served)]
 
 
 def _serving_point(timeout_sec: int) -> BenchmarkPoint:
