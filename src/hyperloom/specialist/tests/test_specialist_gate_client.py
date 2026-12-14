@@ -27,6 +27,7 @@ from hyperloom.specialist.gate_client import AgentxGateClient, FixedGateClient, 
 from inference_suite import inferencex_root
 from inference_suite.cli import read_config
 from inference_suite.contracts import Lifecycle, LifecycleMode, WorkloadKind
+from inference_suite.contracts.config import PromptDataset
 
 MODEL = "Qwen/Qwen3-14B-FP8"
 
@@ -202,3 +203,27 @@ def test_an_agentx_client_is_refused_when_the_session_froze_no_base_or_staged_no
         read_gate_client(canonical, canonical.parent.parent, 4800)
     with pytest.raises(SuiteRoundRefused, match="froze no base launch"):
         read_gate_client(canonical, tmp_path, 4800)
+
+
+def test_a_fixed_client_says_the_paths_its_command_reads(tmp_path: Path, tool_cache: Path) -> None:
+    """A branch placed on another node runs the command there, so the node must show what it reads."""
+    client = _read(_canonical(tmp_path, ISL="128", OSL="128", CONC="4", NUM_PROMPTS="40", NUM_WARMUPS="0"))
+    prompts = replace(client, workload=replace(client.workload, dataset=PromptDataset("/data/prompts.jsonl")))
+
+    assert client.reads() == (("the staged tools the gate's client runs from", str(inferencex_root(tool_cache))),)
+    assert prompts.reads() == (*client.reads(), ("the prompts the gate's client sends", "/data/prompts.jsonl"))
+
+
+def test_an_agentx_client_says_the_corpus_the_tools_and_the_packages_its_command_reads(
+    tmp_path: Path, tool_cache: Path
+) -> None:
+    canonical, _ = _agentx_session(tmp_path, tool_cache)
+    client = read_gate_client(canonical, canonical.parent.parent, 4800)
+    assert isinstance(client, AgentxGateClient) and client.config.agentx is not None
+    packages = Path(inference_suite.__file__).resolve().parents[1]
+
+    assert client.reads() == (
+        ("the trace corpus of the gate's AgentX round", client.config.agentx.dataset),
+        ("the staged tools the gate's round runs", str(tool_cache)),
+        ("the packages the gate's round is run with", str(packages)),
+    )
