@@ -5,22 +5,22 @@
 
 from __future__ import annotations
 
-import contextlib
-import os
-import signal
 import subprocess
 import time
 from collections.abc import Sequence
 
+from hyperloom_common.proctree import collect_tree, kill_tree
 from hyperloom.common.deadline import cancel_scope_listener
 from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE
 
 _POLL_SECONDS = 0.05
+_KILL_CONFIRM_SECONDS = 5.0
 
 
 def run_until_cancelled(cmd: Sequence[str], *, timeout_sec: float) -> int:
     """Run ``cmd`` in a session of its own and return its returncode, or ``ORCHESTRATOR_CANCELLED_RETURNCODE`` once
-    the published cancel scope is cancelled. Its process group is killed before this returns, while it still listens.
+    the published cancel scope is cancelled. Its process tree is killed, and seen gone, before this returns, while it
+    still listens.
 
     Raises:
         subprocess.TimeoutExpired: When the child outlives ``timeout_sec``.
@@ -37,6 +37,5 @@ def run_until_cancelled(cmd: Sequence[str], *, timeout_sec: float) -> int:
                 time.sleep(_POLL_SECONDS)
             return proc.returncode
         finally:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            kill_tree(collect_tree([proc.pid]), grace_sec=_KILL_CONFIRM_SECONDS, confirm_sec=_KILL_CONFIRM_SECONDS)
             proc.wait()

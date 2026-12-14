@@ -229,7 +229,7 @@ def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         cli.main(["--help"])
     assert exc.value.code == 0
-    assert cli_options.PROG in capsys.readouterr().out
+    assert "usage: hyperloom " in capsys.readouterr().out
 
 
 def test_reference_help_says_which_name_briefs_inferencex_reference_launches(
