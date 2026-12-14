@@ -35,7 +35,7 @@ BASE_LAUNCH_FILE = "base_launch.json"
 PATCHES_DIR = "patches"
 
 #: The layers a later session reproduces: the frozen base and what the repair changed of it.
-_REPRODUCED_LAYERS = frozenset({LayerSource.BASE, LayerSource.USER, LayerSource.CANDIDATE})
+_REPRODUCED_LAYERS = frozenset({LayerSource.BASE, LayerSource.USER})
 _MEASURED_WARNING = (
     "the args and env are the ones an enablement's baseline was measured with; "
     "source names the launch before the enablement changed it"

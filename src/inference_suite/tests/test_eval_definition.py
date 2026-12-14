@@ -205,7 +205,7 @@ def test_the_last_request_slots_flag_wins_for_per_slot_context(tmp_path):
         tmp_path,
         LaunchArg("-c", ("65536",), LayerSource.BASE),
         LaunchArg("-np", ("16",), LayerSource.BASE),
-        LaunchArg("--parallel", ("8",), LayerSource.CANDIDATE),
+        LaunchArg("--parallel", ("8",), LayerSource.USER),
     )
 
     assert served_context(launch, tmp_path / "gguf") == 8192
@@ -227,7 +227,7 @@ def test_different_llamacpp_slot_counts_produce_distinct_eval_definitions_and_bu
         launch = _llamacpp_launch(
             tmp_path,
             LaunchArg("-c", (ctx,), LayerSource.BASE),
-            LaunchArg("-np", (slots,), LayerSource.CANDIDATE),
+            LaunchArg("-np", (slots,), LayerSource.USER),
         )
         config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
         plan = plan_eval(config, launch, staged, RunLayout(tmp_path / name))
@@ -268,7 +268,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
     launch = _llamacpp_launch(
         tmp_path,
         LaunchArg("-c", (ctx,), LayerSource.BASE),
-        LaunchArg("-np", (slots,), LayerSource.CANDIDATE),
+        LaunchArg("-np", (slots,), LayerSource.USER),
     )
     config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
 
@@ -303,7 +303,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
                 LaunchArg("-c", ("32768",), LayerSource.BASE),
                 LaunchArg("-np", ("8",), LayerSource.BASE),
                 LaunchArg("-kvu", (), LayerSource.BASE),
-                LaunchArg("-no-kvu", (), LayerSource.CANDIDATE),
+                LaunchArg("-no-kvu", (), LayerSource.USER),
             ),
             4096,
         ),
@@ -312,7 +312,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
                 LaunchArg("-c", ("32768",), LayerSource.BASE),
                 LaunchArg("-np", ("8",), LayerSource.BASE),
                 LaunchArg("--no-kv-unified", (), LayerSource.BASE),
-                LaunchArg("--kv-unified", (), LayerSource.CANDIDATE),
+                LaunchArg("--kv-unified", (), LayerSource.USER),
             ),
             32768,
         ),
@@ -328,7 +328,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
                 LaunchArg("-c", ("32768",), LayerSource.BASE),
                 LaunchArg("-np", ("8",), LayerSource.BASE),
                 LaunchArg("-kvu", (), LayerSource.BASE),
-                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.CANDIDATE),
+                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.USER),
             ),
             8192,
         ),
@@ -336,7 +336,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
             (
                 LaunchArg("-c", ("32768",), LayerSource.BASE),
                 LaunchArg("-np", ("16",), LayerSource.BASE),
-                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.CANDIDATE),
+                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.USER),
             ),
             2048,
         ),

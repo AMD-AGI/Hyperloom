@@ -50,7 +50,6 @@ class LayerSource(str, Enum):
 
     BASE = "base"
     USER = "user"
-    CANDIDATE = "candidate"
     GOLDEN = "golden"
     #: The round's runtime facts: model path, address and GPU mask.
     GUARD = "guard"
