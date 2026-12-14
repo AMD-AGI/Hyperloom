@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from hyperloom.blackboard.codec import encode
+from hyperloom.blackboard.rsi.archive import longest_root_test_seconds
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import LineageEvent
 from hyperloom.contracts.blackboard.vocab import LineageKind
@@ -34,7 +35,7 @@ from hyperloom.scheduling.branch_jobs import BranchJobs
 from hyperloom.scheduling.budget import explore_gpu_seconds
 from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.explore import ExploreWindow
-from hyperloom.scheduling.final import FinalCandidates, session_candidates
+from hyperloom.scheduling.final import FinalCandidates, FinalUnfinished, FinalWindow, session_candidates
 from hyperloom.scheduling.policy import SCHEDULING_POLICY
 from hyperloom.scheduling.prelude import PreludeFailed, PreludeResult
 from hyperloom.scheduling.review import ReviewRejected
@@ -51,6 +52,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 NO_CARDS_LEFT = "the toolbox has fewer usable cards than one test needs, so FINAL could not run"
+#: FINAL's decision in a leg whose time ends before its validation: nothing chosen, the steps left named.
+FINAL_LEFT = "FINAL has steps left that would have ended past the leg's time: the next leg carries it on"
 
 
 class AgentBranches(NamedTuple):
@@ -303,11 +306,30 @@ class SessionPhases:
         return prelude
 
     async def _final(self, candidates: FinalCandidates, reason: SessionStopReason) -> SessionOutcome:
+        """FINAL over ``candidates``; the session ends for ``reason``. In a leg that is told when its time is over,
+        FINAL starts no step that would end past one CLOSE grace before that time: with steps left it has chosen
+        nothing, and the session is handed over for the next leg's FINAL, which keeps the steps that ended."""
+
         self._in_final = True
         self._phase(session_flow.FINAL, candidates=encode(candidates.each))
-        final = await self._selector.select(candidates)
+        try:
+            final = await self._selector.select(candidates, await self._final_window())
+        except FinalUnfinished as unfinished:
+            logger.info("%s", unfinished)
+            left = {label: list(names) for label, names in unfinished.left.items()}
+            self._decisions.record(Decision(DecisionKind.FINAL, FINAL_LEFT, detail={"chosen": None, "left": left}))
+            return SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, "")
         self._decisions.record(Decision(DecisionKind.FINAL, final.reason, detail={"chosen": encode(final.chosen)}))
         return SessionOutcome(reason, final, None, "")
+
+    async def _final_window(self) -> FinalWindow | None:
+        """How long FINAL has in this leg: up to one CLOSE grace before the leg's time is over, a step priced by the
+        session's longest root test. ``None``, no bound, for a session that is told no such time."""
+
+        if math.isinf(self._hand_off) or self._budget is None:
+            return None
+        test_seconds = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
+        return FinalWindow(self._hand_off - self._budget.close_grace_seconds, self._clock.now, test_seconds)
 
     async def _final_cap(self, test_seconds: float) -> float:
         """:attr:`_explore_cap` of the FINAL the session would run now, one test taking ``test_seconds``."""
