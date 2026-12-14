@@ -289,7 +289,7 @@ def _fingerprint(view: Mapping, focus: str, replay: bool) -> str:
     branch's state, the commits, the focus and, in replay, the clock to the nearest few minutes (so a paused scrub to
     a new spot is narrated anew)."""
     tests = sorted((t["request_id"], t["state"], t["health"]) for t in view["tests"])
-    branches = sorted((b["branch"], b["stopped_at"], b["silent"]) for b in view["graph"]["branches"])
+    branches = sorted((b["branch"], b["stopped_at"]) for b in view["graph"]["branches"])
     commits = sorted((c["commit_id"], c["merged_into"]) for c in view["summary"]["commits"] or [])
     parts: list[object] = [view["summary"]["phase"], view["released"]["decision"], len(view["judge_calls"])]
     parts += [tests, branches, commits, focus]

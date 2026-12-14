@@ -74,7 +74,9 @@ def branch_line(branch: Mapping, clock: float) -> str:
         line += ", its specialist gave up after crashing again and again"
     if branch["probations"]:
         line += f", held through {branch['probations']} stalls"
-    return line + (", its specialist's log is silent" if branch["silent"] else "")
+    if branch["last_output_at"] is not None:
+        line += f", its specialist last wrote its process or dsh session log {ago(branch['last_output_at'], clock)}"
+    return line
 
 
 def commit_line(commit: Mapping, metric: str) -> str:

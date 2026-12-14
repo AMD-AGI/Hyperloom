@@ -80,6 +80,16 @@ def test_the_digest_at_a_replay_clock_names_nothing_that_happened_after_it(ran_s
     assert all(f"branch {b['branch']} " in text for b in live["graph"]["branches"] if b["opened_at"] <= clock)
 
 
+def test_the_digest_says_when_an_open_branch_s_specialist_last_wrote_its_log():
+    branch = {"branch": "b01", "origin": "open", "opened_at": 0.0, "head_commit": "c1", "stopped_at": None}
+    branch |= {"stop_reason": None, "crashed_out": False, "probations": 0, "last_output_at": 1000.0}
+
+    assert digest.branch_line(branch, 1420.0).endswith(
+        ", its specialist last wrote its process or dsh session log 7m ago"
+    )
+    assert "last wrote" not in digest.branch_line({**branch, "last_output_at": None}, 1420.0)
+
+
 def test_a_narration_is_asked_of_the_runs_model_masked_and_handed_back_until_the_view_changes(ran_session, model):
     narrator = Narrator(_live(ran_session), SingleCall(MODEL))
 
