@@ -165,6 +165,11 @@ extend-exclude = [
     "hyperloom_kb",
 ]
 
+# `ruff format` is for the Python files: this ruff also formats the code blocks of Markdown and reST, and those are
+# left as they were written, as in Hyperloom 1.x.
+[tool.ruff.format]
+exclude = ["**/*.md", "**/*.rst"]
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "BLE", "RUF100"]
 # E501 belongs to the formatter. E741 would only rename single-letter locals.
