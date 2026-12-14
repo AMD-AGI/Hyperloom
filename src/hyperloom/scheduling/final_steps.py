@@ -122,6 +122,11 @@ class FinalRecords:
         self._node = node
         self._attempt: Path | None = None
 
+    @property
+    def node(self) -> str | None:
+        """The node this FINAL is measured on; ``None`` where its tests run wherever a grant puts them."""
+        return self._node
+
     def begin(self, state: str) -> Path:
         """Take up the attempt an earlier FINAL began over ``state`` and did not end, or begin a new one; its
         directory. Blocks."""

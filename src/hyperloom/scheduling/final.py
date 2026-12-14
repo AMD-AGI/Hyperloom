@@ -69,7 +69,7 @@ from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.contracts.gate import NotMeasured, RegressionOutcome
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Blackboard
-from hyperloom.contracts.blackboard.records import BaselineRecord, BranchProgress
+from hyperloom.contracts.blackboard.records import BranchProgress
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import RequestRejected, TestWithdrawn
 from hyperloom.blackboard.changes import same_recipe
@@ -94,6 +94,7 @@ from hyperloom.scheduling.conc_sweep.report import (
     write_report,
 )
 from hyperloom.scheduling.explore import integration_row
+from hyperloom.scheduling.final_nodes import Anchor, session_anchor
 from hyperloom.scheduling.final_steps import (
     REGRESSION,
     REPRODUCTION,
@@ -151,14 +152,16 @@ def sweep_curve(result: TestResult, metric: str) -> dict[int, float]:
 
 @dataclass(frozen=True)
 class FinalCandidate:
-    """A commit FINAL validates; ``recorded_value`` is its recorded value of the primary metric, if it has one, and
-    ``root`` says it is the session's root."""
+    """A commit FINAL validates; ``recorded_value`` is its recorded value of the primary metric, if it has one,
+    ``root`` says it is the session's root, and ``node`` names the node that value was measured on, in a session
+    that ran on more than one (:mod:`~hyperloom.scheduling.final_nodes`)."""
 
     label: str
     branch: str
     commit: str
     recorded_value: float | None
     root: bool = False
+    node: str | None = None
 
 
 @dataclass(frozen=True)
@@ -192,11 +195,12 @@ async def choose_candidates(
     integration: BranchProgress,
     metric: str,
     repo: ExperimentRepo,
-    baseline: BaselineRecord,
+    anchor: Anchor,
 ) -> FinalCandidates:
     """The head of ``integration`` and the specialist head with the highest recorded ``metric`` over every branch the
-    blackboard knows, against the session's PRELUDE ``baseline``; its root commit is the integration head still when
-    nothing merged.
+    blackboard knows, against the session's baseline, ``anchor``'s; its root commit is the integration head still
+    when nothing merged. Heads recorded on more than one node are ranked by what each gained over the baseline of
+    its own node (:meth:`~hyperloom.scheduling.final_nodes.Anchor.gain`).
 
     A branch with no commit offers no single-branch candidate, and neither does one whose head carries the recipe the
     integration head already carries: a merge writes the branch's work as a new commit, so the two differ by commit
@@ -204,14 +208,14 @@ async def choose_candidates(
     single-branch work instead.
     """
 
-    head, root = integration.head_commit, baseline.root_commit
+    head, root = integration.head_commit, anchor.baseline.root_commit
     offered = [_branch_candidate(row, head, metric) for row in progress]
-    ranked = sorted((row for row in offered if row is not None), key=lambda candidate: -candidate.recorded_value)
-    candidate = FinalCandidate(
-        INTEGRATION_LABEL, INTEGRATION_BRANCH, head, integration.head_value.get(metric), head == root
-    )
+    named = [replace(row, node=anchor.nodes.get(row.commit)) for row in offered if row is not None]
+    ranked = sorted(named, key=lambda candidate: -anchor.gain(candidate.commit, candidate.recorded_value, metric))
+    value = integration.head_value.get(metric)
+    candidate = FinalCandidate(INTEGRATION_LABEL, INTEGRATION_BRANCH, head, value, head == root, anchor.nodes.get(head))
     best = await _best_of_its_own(ranked, head, repo)
-    return FinalCandidates(candidate, best, baseline.values[metric], session_state(progress))
+    return FinalCandidates(candidate, best, anchor.baseline.values[metric], session_state(progress))
 
 
 async def session_candidates(blackboard: Blackboard, repo: ExperimentRepo, metric: str) -> FinalCandidates:
@@ -221,7 +225,8 @@ async def session_candidates(blackboard: Blackboard, repo: ExperimentRepo, metri
     integration = integration_row(progress)
     if integration is None:
         raise RuntimeError("the blackboard has no integration branch after PRELUDE recorded its root")
-    return await choose_candidates(progress, integration, metric, repo, await blackboard.baseline())
+    anchor = await session_anchor(blackboard, progress, metric)
+    return await choose_candidates(progress, integration, metric, repo, anchor)
 
 
 async def _best_of_its_own(
@@ -581,7 +586,16 @@ class FinalSelector:
 
     async def _reproduction(self, candidate: FinalCandidate) -> _Reproduction:
         request = integration_test_request(TestKind.TEST, Purpose.FINAL, candidate.commit)
-        return await self._tests.judged(request, partial(self._judge_reproduction, candidate.root))
+        unheld = candidate.root or self._recorded_elsewhere(candidate)
+        return await self._tests.judged(request, partial(self._judge_reproduction, unheld))
+
+    def _recorded_elsewhere(self, candidate: FinalCandidate) -> bool:
+        """Whether ``candidate``'s recorded value was measured on another node than this FINAL runs on, where both
+        are known: its cold start here says how the commit runs on this node, not whether it reproduces a record of
+        the other one."""
+
+        here = None if self._records is None else self._records.node
+        return here is not None and candidate.node is not None and candidate.node != here
 
     @classmethod
     def of_session(
@@ -595,7 +609,11 @@ class FinalSelector:
         node = None if measured_on is None or layout.runner_source.exists() else measured_on.node
         return cls(checks, settings.workload, settings.caps.max_parallel_tests, FinalRecords(layout.final, node))
 
-    async def _judge_reproduction(self, root: bool, request_id: str) -> _Reproduction:
+    async def _judge_reproduction(self, unheld: bool, request_id: str) -> _Reproduction:
+        """Judge a candidate's cold start against its commit's record. ``unheld`` is the root, the reference every
+        value was measured against, and a commit whose record is another node's: neither is held to the tolerance
+        or to the rule's speed gates, and each is still held to every other refusal."""
+
         judgement = await self._gate.compare(request_id)
         accuracy = await self._gate.accuracy_passes(request_id)
         below = judgement.gain_pct < -MB_REPRODUCTION_TOLERANCE_PCT
@@ -603,7 +621,7 @@ class FinalSelector:
         defects = defects_beyond_gain(judgement)
         refused_by: tuple[str, ...] = (*tolerance, *defects)
         waived: tuple[str, ...] = ()
-        if root:
+        if unheld:
             speed = await self._gate.speed_gates()
             waived = (*tolerance, *(reason for reason in judgement.refused_by if reason in speed))
             refused_by = tuple(reason for reason in defects if reason not in speed)

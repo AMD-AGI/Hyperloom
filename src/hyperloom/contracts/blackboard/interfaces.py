@@ -311,6 +311,10 @@ class CommitQuery(Protocol):
 
     async def baseline(self) -> BaselineRecord: ...
 
+    async def baselines(self) -> tuple[BaselineRecord, ...]:
+        """Every baseline the rule gate wrote, the oldest first: PRELUDE's, and each one a later leg measured again
+        on the node it ran on. The last is :meth:`baseline`."""
+
     async def regression_cases_for(self, commit_id: str) -> tuple[RegressionCase, ...]:
         """The reproduction cases of every fix ``commit_id`` builds on."""
 

@@ -49,6 +49,7 @@ from hyperloom.scheduling.final import (
     pick_final,
     sweep_curve,
 )
+from hyperloom.scheduling.final_nodes import Anchor
 from hyperloom.session.settings import InferenceXShape, Workload, sweep_concs
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request
 from hyperloom.scheduling.tests.peer_fakes import (
@@ -96,7 +97,7 @@ async def test_the_best_single_branch_is_chosen_over_every_branch_whatever_stopp
     )
 
     candidates = await choose_candidates(
-        progress, _row(INTEGRATION_BRANCH, bench.root, 1040.0), METRIC, bench.repo, await bench.baseline()
+        progress, _row(INTEGRATION_BRANCH, bench.root, 1040.0), METRIC, bench.repo, await bench.anchor()
     )
 
     assert candidates.integration == FinalCandidate("integration", INTEGRATION_BRANCH, bench.root, 1040.0, root=True)
@@ -110,7 +111,7 @@ async def test_the_branch_whose_recipe_the_integration_head_already_carries_is_n
     progress = (_row("b02", bench.commits["c7"], 1060.0), _row("b03", twin, 1200.0))
 
     candidates = await choose_candidates(
-        progress, _row(INTEGRATION_BRANCH, bench.commits["i1"], 1040.0), METRIC, bench.repo, await bench.baseline()
+        progress, _row(INTEGRATION_BRANCH, bench.commits["i1"], 1040.0), METRIC, bench.repo, await bench.anchor()
     )
 
     assert twin != bench.commits["i1"]
@@ -122,7 +123,7 @@ async def test_without_a_committed_branch_only_the_integration_head_is_a_candida
     rows = (_row(INTEGRATION_BRANCH, bench.root, 1040.0), _row("b01", "c0", None, commits=0))
 
     candidates = await choose_candidates(
-        rows, _row(INTEGRATION_BRANCH, bench.root, None), METRIC, bench.repo, await bench.baseline()
+        rows, _row(INTEGRATION_BRANCH, bench.root, None), METRIC, bench.repo, await bench.anchor()
     )
 
     assert candidates.best_branch is None
@@ -311,6 +312,10 @@ class Bench:
 
     async def baseline(self) -> BaselineRecord:
         return await self.handle(Role.OBSERVER).baseline()
+
+    async def anchor(self) -> Anchor:
+        """The anchor of a session of one node: its baseline alone."""
+        return Anchor(await self.baseline())
 
     def selector(self, workload: Workload = WORKLOAD) -> FinalSelector:
         return FinalSelector(SessionChecks(self.tests, self.gate, self.regression), workload, 1)
@@ -521,7 +526,7 @@ async def _root_candidates(bench: Bench) -> FinalCandidates:
     """The candidates of a session whose integration merged nothing: its head is the root."""
 
     integration = _row(INTEGRATION_BRANCH, bench.root, BASELINE_VALUE, commits=0)
-    return await choose_candidates((integration,), integration, METRIC, bench.repo, await bench.baseline())
+    return await choose_candidates((integration,), integration, METRIC, bench.repo, await bench.anchor())
 
 
 async def test_a_remeasured_root_is_reproduced_whatever_its_speed_against_its_record(tmp_path: Path) -> None:

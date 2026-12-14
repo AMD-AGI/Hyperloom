@@ -1001,6 +1001,9 @@ class LocalBlackboard(
             raise NotRecorded("the rule gate has not written a baseline yet")
         return baselines[-1]
 
+    async def baselines(self) -> tuple[BaselineRecord, ...]:
+        return tuple(self._state().baselines)
+
     async def regression_cases_for(self, commit_id: str) -> tuple[RegressionCase, ...]:
         state = self._state()
         return views.regression_cases_for(state, views.lineage_view(state), commit_id)
