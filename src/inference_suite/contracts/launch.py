@@ -50,11 +50,10 @@ class LayerSource(str, Enum):
 
     BASE = "base"
     USER = "user"
-    CANDIDATE = "candidate"
     GOLDEN = "golden"
     #: The round's runtime facts: model path, address and GPU mask.
     GUARD = "guard"
-    #: The runner's own layer (D12).
+    #: The framework's metrics flag a round that scrapes ``/metrics`` adds.
     RUNNER = "runner"
     #: The torch profiler of a profile round, last so the trace dir it names is the one the server writes to.
     PROFILE = "profile"

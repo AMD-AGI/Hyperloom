@@ -37,7 +37,7 @@ so they are when both are there but the request names no ``CONC``, ``ISL`` and `
 guessed.
 
 A point that names no ``ISL`` and ``OSL`` (an AgentX replay of a conversation corpus) is weighted by the lengths the
-session's baseline measured, which the request carries with what they are (``hyperloom_multibranch.toolbox.tools.baseline_lengths``); the result's note
+session's baseline measured, which the request carries with what they are (``hyperloom.toolbox.tools.baseline_lengths``); the result's note
 then says which. They are measured, never assumed: a request that carries neither is degraded as above.
 """
 

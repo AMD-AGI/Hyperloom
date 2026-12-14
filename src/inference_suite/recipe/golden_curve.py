@@ -100,9 +100,6 @@ class GoldenLength:
         _FIELDS.optional_text(self.curve, "a golden length's curve")
         _FIELDS.optional_text(self.error, "a golden length's error")
 
-    def to_document(self) -> dict[str, object]:
-        return {"value": self.value, "curve": self.curve, "error": self.error}
-
     @classmethod
     def from_document(cls, document: object) -> GoldenLength:
         fields = _FIELDS.known(document, ("value", "curve", "error"), "a golden length")
@@ -118,21 +115,6 @@ class GoldenTable:
 
     def __post_init__(self) -> None:
         _FIELDS.mapping(self.lengths, "the recorded golden lengths")
-
-    def to_document(self) -> dict[str, object]:
-        return {
-            "bundle": self.bundle.to_document(),
-            "lengths": {key: self.lengths[key].to_document() for key in sorted(self.lengths)},
-        }
-
-    @classmethod
-    def from_document(cls, document: object) -> GoldenTable:
-        fields = _FIELDS.known(document, ("bundle", "lengths"), "a golden table")
-        lengths = _FIELDS.mapping(fields.get("lengths", {}), "the recorded golden lengths")
-        return cls(
-            RepoBundle.from_document(fields.get("bundle")),
-            {key: GoldenLength.from_document(value) for key, value in lengths.items()},
-        )
 
 
 def _model_prefix(bundle: RepoBundle, model_id: str, base_model: str | None) -> str | SourceGolden:

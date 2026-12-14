@@ -3,7 +3,7 @@
 
 """The one driver of native builds: equal keys are coalesced, each key is built at most once, and the service signs.
 
-:func:`ensure_build` holds the key's exclusive ``flock`` (:func:`hyperloom.measure.runner.cache_build.exclusive`, the
+:func:`ensure_build` holds the key's exclusive ``flock`` (:func:`hyperloom.measure.runner.cache_build_lock.exclusive`, the
 runner cache's own) around looking the key up and building it, so a second request of a key waits for the first and
 gets its entry with ``reused`` set: build seconds are charged once, to the request that built.
 
@@ -25,7 +25,7 @@ from hyperloom.measure.jit.native.key import BuildInputs
 from hyperloom.measure.jit.native.record import READY, BuildRecord, OutputFile
 from hyperloom.measure.jit.native.store import BuildInfraError, BuildStore
 from hyperloom.measure.jit.native.trust import Signer
-from hyperloom.measure.runner.cache_build import CacheBuildError, exclusive
+from hyperloom.measure.runner.cache_build_lock import CacheBuildError, exclusive
 
 __all__ = ["DEFAULT_LOCK_TIMEOUT_SEC", "Ensured", "Staged", "ensure_build"]
 

@@ -3,23 +3,19 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from hyperloom_kb import (
+from hyperloom_kb.schema import (
     Experience,
     ExperienceDeclaration,
     ExperienceStatus,
     FieldDeclaration,
     FieldKind,
     FieldRole,
-    InMemoryExperienceStore,
-    InMemoryQueryViewStore,
     ObjectiveDeclaration,
     Provenance,
-    QueryViewBuilder,
-    derive_experience_id,
-    experience_content_hash,
-    repeat_group_key,
 )
-from hyperloom_kb.storage import StoredExperience
+from hyperloom_kb.query_view import InMemoryQueryViewStore, QueryViewBuilder, repeat_group_key
+from hyperloom_kb.identity import derive_experience_id
+from hyperloom_kb.storage import InMemoryExperienceStore, StoredExperience, experience_content_hash
 from hyperloom_kb.tests.view_fixtures import publish_view
 
 NOW = datetime(2026, 9, 17, tzinfo=timezone.utc)

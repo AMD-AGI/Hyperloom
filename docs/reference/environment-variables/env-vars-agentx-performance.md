@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "AgentX performance metric variables for Hyperloom: 2-D interactivity grading, noise band, early-stop mode, and the MLPerf agentic backend for MLCommons inference-endpoint replays."
-        "keywords": "Hyperloom, environment variables, AgentX, HYPERLOOM_PERF_METRIC, HYPERLOOM_AGENTX_EARLY_STOP, HYPERLOOM_AGENTIC_BACKEND, mlperf, interactivity, intvty_v1"
+        "keywords": "Hyperloom, environment variables, AgentX, HYPERLOOM_PERF_NOISE_PCT, HYPERLOOM_AGENTX_EARLY_STOP, HYPERLOOM_AGENTIC_BACKEND, mlperf, interactivity"
 ---
 # Hyperloom AgentX performance metric
 
@@ -12,8 +12,8 @@ output tokens per request, so output-only grading optimises about 1% of the
 token budget, and a variant can lift decode tok/s while degrading user-perceived
 latency with no visible cost.
 
-`HYPERLOOM_AGENTX=1` (workload YAML generated from Hyperloom flags), or an explicit
-AgentX YAML passed with `--benchmark-config`, adopts the 2-D grading shape InferenceX uses. Upstream
+An AgentX workload (`--workload agentx`, the default when `HYPERLOOM_AGENTX=1`; the
+session writes its workload YAML from the flags) adopts the 2-D grading shape InferenceX uses. Upstream
 sweeps a concurrency ladder, keeps TTFT / ITL / TPOT percentiles separately, and
 publishes a Pareto frontier with E2E normalised interactivity as the x-axis
 and token throughput per chip as the y-axis. It never collapses the axes into one
@@ -21,48 +21,77 @@ weighted number, and it has no fixed interactivity target — interactivity is
 a frontier coordinate, not a constraint, so a point that trades interactivity for
 throughput moves along the frontier rather than violating a rule.
 
-Hyperloom's local KEEP rule (fixed concurrency, no ladder) approximates the
-per-concurrency arm selection maintainers apply before submitting:
+The rule gate on an AgentX workload (fixed concurrency, no ladder) approximates
+the per-concurrency arm selection maintainers apply before submitting. A
+candidate's gain is its gain over its parent on the session's objective
+(`--agentx-objective`): E2E normalised interactivity P50 (median) by default, or
+total token throughput. A measurement clears the bar at a gain of at least 2%.
+Read against its parent, a measurement can show these defects:
 
-- **KEEP** — E2E normalised interactivity P50 (median) gain ≥ 2%, and the P90
-  slow tail, total token throughput and the P50 decode speed per user
-  (`1000 / tpot_p50_ms`) each no worse than the noise band below the anchor
-  (`p90_regressed`, `total_regressed`, `decode_speed_regressed`), and the P50
-  decode speed no more than a fixed 5% below the session's baseline
-  measurement (`decode_speed_below_root`, `DECODE_SPEED_FLOOR_PCT` in
-  `hyperloom.common.agentx_objective`; the noise band does not widen it, and
-  one side reporting a positive `tpot_p50_ms` while the other does not fails
-  it), and the pair is comparable: benchmark windows within 5% of each other
-  and no more failed requests than the anchor.
-- **REVERT** — anything short of all of that.
+- a guard broken: an axis below the noise band under the parent's, or missing
+  on either side — under the P50 objective the P90 slow tail
+  (`p90_regressed`), total token throughput (`total_regressed`) and the P50
+  decode speed per user, `1000 / tpot_p50_ms` (`decode_speed_regressed`);
+  under the total-throughput objective the P90 slow tail and P50
+  interactivity (`p50_regressed`);
+- under the P50 objective, a P50 decode speed more than a fixed 5% below the
+  session's baseline measurement (`decode_speed_below_root`,
+  `DECODE_SPEED_FLOOR_PCT` in `hyperloom.common.agentx_objective`; the noise
+  band does not widen it, and a candidate that reports no `tpot_p50_ms` against
+  a baseline that does breaks it);
+- a failure rate more than 0.5 points above the parent's with more requests left
+  unserved (`extra_failed_requests`); more short answers alone are recorded, not
+  refused;
+- the power budget (`--max-power-w`, `--max-per-gpu-power-w`) exceeded, or
+  not measured;
+- the error-rate bar: a request error rate above 10%, or none reported.
+
+The pair is not comparable when the two benchmark windows differ by more than
+5% (`duration_drift`) or a side did not report what that check reads
+(`comparability_inputs_missing`).
+
+One measurement is judged (`compare()` in `hyperloom.rulegate.agentx`):
+
+- **improved**, and committed on that one measurement — it clears the bar, the
+  pair is comparable and it shows no defect.
+- A gain held back by a defect — it clears the bar and the pair is comparable,
+  but it shows at least one defect — goes to a retest, which ends it (`confirm()`)
+  **blocked** when the retest also clears the bar on a comparable pair and
+  shows a defect of any kind, not necessarily the one the first showed, so a
+  defect on both measurements; or **inconclusive** otherwise, a clean retest
+  included. A blocked gain is handed to its specialist to diagnose; an
+  inconclusive one is only recorded.
+- **regressed** — the pair is not comparable, even when the gain clears the
+  bar; or a guard, the root floor, the extra failed requests or the power
+  budget breaks on a gain short of the bar; or the objective falls by the bar or
+  more.
+- **flat** — anything else.
+
+A flat or regressed candidate is only recorded, unless it is a correctness fix
+whose error rate is within the bar: that commits on **flat** as on
+**improved**, and on **regressed** requests a fork, so the branch it was found
+on keeps what it had (`hyperloom.rulegate.decision`).
 
 The median bar is the P50 objective's fixed `bar_pct` in
-`hyperloom.common.agentx_objective` (2%, the same bar and guards
-`hyperloom-multibranch` applies), not `keep_threshold_pct`: it is a property of
-the objective rather than of how far into the session a round lands, so the
-decaying session threshold does not apply to it. Output throughput is recorded
+`hyperloom.common.agentx_objective` (2%), a property of the objective, the
+same however far into the session a test lands. Output throughput is recorded
 but guards nothing: it follows the replayed window's output-length mix, not the
 server.
 
-Hyperloom reads `e2e_norm_intvty_p90` from the accepted `current_best` for
-grading. This is aiperf's summary P10 of the
+The P90 slow tail is `e2e_norm_intvty_p90`, aiperf's summary P10 of the
 per-request rate `OSL / E2EL_s`, representing the slow tail for a
 `LARGER_IS_BETTER` metric.
 
 TTFT is included in E2EL, unlike per-user `1/ITL`; on a ~114k-prompt replay TTFT
 is most of what a user waits for so grading on `1/ITL` would miss it.
 
-Default-on for AgentX runs, explicit opt-in via `HYPERLOOM_PERF_METRIC=intvty_v1`
-otherwise. Any AgentX signal turns it on: `HYPERLOOM_AGENTX=1`, the bound AgentX YAML, or
-`benchmark_mode=agentx` stamped at seed — so a round in a subprocess that never
-inherited the env var still grades on the agentic axis. Serving frameworks only;
-scriptable frameworks (xDiT, custom) keep output-throughput grading.
+Serving frameworks only; scriptable frameworks (xDiT, custom) keep
+output-throughput grading.
 
 | Variable                       | Default                       | Description                                                                                                                                                                                       |
 |--------------------------------|-------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `HYPERLOOM_PERF_METRIC`        | `intvty_v1` for AgentX, else output tput | `intvty_v1` grades E2E normalised interactivity P50 (median) as the primary objective, with the P90 slow tail, total token throughput and the P50 decode speed (`1000 / tpot_p50_ms`) each held as a guard. Reported in the final summary as `grading mode`. |
 | `HYPERLOOM_PERF_NOISE_PCT`     | `5.0`                         | Noise band in percent applied to the guards. A candidate whose slow tail, total token throughput or decode speed sits within this band of the anchor is not considered worse on that axis; the median has its own fixed bar and is not subject to the band. The default is the top of the 1–5% run-to-run noise upstream records for this workload. An unparseable value raises `EnvValueError` naming the variable, rather than grading against a band nobody chose. |
-| `HYPERLOOM_AGENTX_EARLY_STOP`  | `enforce`                     | AgentX checkpoint after 1800 s of profiling: the round's median interactivity over the requests finished by then, against the reference's own first 1800 s. The ruling is written to `agentx_checkpoint.json` in the round's slot. `enforce` stops an explore decision round that trails by more than 2% and records it as REVERT; `shadow` only writes the ruling; `off` skips the checkpoint. Any other value raises `EnvValueError`. A reference measured without a checkpoint median is never compared. `hyperloom-multibranch run` reads it once at session start with `shadow` as its default, keeps the mode in `MB-manifest.json`, and judges only explore tests under `p50_interactivity`; see [Run a multi-branch session](../../how-to/run-multibranch.md#environment). |
+| `HYPERLOOM_AGENTX_EARLY_STOP`  | `shadow`                      | AgentX checkpoint after 1800 s of profiling: the round's median interactivity over the requests finished by then, against the reference's own first 1800 s. The ruling is written to `agentx_checkpoint.json` in the round's slot. `enforce` stops an explore test that trails by more than 2%; `shadow` only writes the ruling; `off` skips the checkpoint. Any other value raises `EnvValueError`. A reference measured without a checkpoint median is never compared. A session reads it once at start, keeps the mode in `MB-manifest.json`, and judges only explore tests under `p50_interactivity`; see [Run a multi-branch session](../../how-to/run-multibranch.md#environment). |
 
 ## MLPerf agentic backend
 
@@ -78,8 +107,8 @@ at preflight. The backend is recorded at seed; resuming a session under the
 other backend is refused.
 
 The harness publishes no per-request OSL/E2EL series, so MLPerf sessions grade
-on output throughput (`HYPERLOOM_PERF_METRIC` is not honoured here) and gate
-every KEEP on the harness's inline accuracy (`scores.json` `score`) against the
+on output throughput and hold
+every candidate to the harness's inline accuracy (`scores.json` `score`) against the
 baseline's smoke score, within the usual accuracy tolerance. A round with
 unscored turns, or over the 10% error-rate ceiling, fails that gate. A baseline
 without a fully scored inline accuracy stops the session
@@ -142,5 +171,5 @@ captures one window, so a YAML whose `num_profiles` is not 1 is refused when the
 starts. A profile round adds the profiler layer to the round's launch, preserving the server's runtime paths, and opens its
 capture window once the replay reaches measurement. InferenceSuite owns the profiler
 flags and the capture and flush; the trace digest reads each window's trace.
-Profile reports are diagnostic only and cannot supply KEEP evidence.
+Profile reports are diagnostic only: the rule gate judges no profile test.
 See [An AgentX session](../../how-to/run-multibranch.md#an-agentx-session).

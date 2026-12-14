@@ -10,11 +10,11 @@
 #     pip install "import-linter==2.15"
 #     PYTHONPATH=src lint-imports --no-cache
 #
-# Two contracts carry a baseline of existing violations as exact
-# `importer -> imported` lines under ignore_imports (acyclic and
-# optimizer-not-imported). Each sets unmatched_ignore_imports_alerting =
-# error: an import that is removed must also be deleted from its list here, or
-# the check fails with "No matches for ignored import".
+# One contract carries a baseline of existing violations as exact
+# `importer -> imported` lines under ignore_imports (acyclic). It sets
+# unmatched_ignore_imports_alerting = error: an import that is removed must
+# also be deleted from its list here, or the check fails with "No matches for
+# ignored import".
 # Never add a line to a baseline to get a new import through; fix the
 # direction instead (move the code down a layer, or invert the dependency).
 #
@@ -30,44 +30,39 @@ root_packages =
     hyperloom_common
     hyperloom_kb
     kernelforge
-    hyperloom_multibranch
     inference_suite
 include_external_packages = False
 exclude_type_checking_imports = True
 
 
 [importlinter:contract:hl-top-layers]
-name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > roofline, trace_analysis, recipe_kb, experience_kb_service, agent_runtime, specialist_prompts > launch > frameworks, model_facts > common)
+name = hyperloom top-level packages depend downward only, and packages of one layer not on each other
 type = layers
 layers =
     hyperloom.cli
-    hyperloom.orchestrator
+    hyperloom.inspector
+    hyperloom.enablement
+    hyperloom.scheduling
+    hyperloom.session
+    hyperloom.specialist
+    hyperloom.repo
+    hyperloom.toolbox
+    hyperloom.blackboard
+    hyperloom.measure | hyperloom.rulegate
+    hyperloom.build_runtime | hyperloom.hosted
+    hyperloom.host_setup | hyperloom.sandbox
     hyperloom.rounds
     hyperloom.agents
     hyperloom.contracts
-    hyperloom.inference_optimizer
-    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service | hyperloom.agent_runtime | hyperloom.specialist_prompts
+    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service | hyperloom.agent_runtime
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = error
-
-
-[importlinter:contract:rounds-below-measure]
-name = the round library does not import the packages that drive it beside the Coordinator
-type = forbidden
-# hyperloom.measure, the sandbox and the hosted runner build on hyperloom.rounds;
-# none of them is a layer of hl-top-layers, so that contract cannot state it.
-source_modules = hyperloom.rounds
-forbidden_modules =
-    hyperloom.measure
-    hyperloom.sandbox
-    hyperloom.hosted
-ignore_imports =
-    hyperloom.**.tests.** -> **
 
 
 [importlinter:contract:kf-no-hyperloom]
@@ -80,6 +75,7 @@ forbidden_modules = hyperloom
 allow_indirect_imports = True
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = none
 
@@ -92,12 +88,12 @@ forbidden_modules =
     hyperloom
     hyperloom_kb
     kernelforge
-    hyperloom_multibranch
     inference_suite
 ignore_imports =
     hyperloom_common.tests.** -> **
     hyperloom_common.llm.tests.** -> **
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = none
 
@@ -115,6 +111,7 @@ forbidden_modules =
     kernelforge.workflows
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = none
 
@@ -134,6 +131,7 @@ forbidden_modules =
     kernelforge.workflows
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = none
 
@@ -162,6 +160,7 @@ forbidden_modules =
     kernelforge.workflows.forge_loop.roles.prompt_view
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = none
 
@@ -176,6 +175,7 @@ forbidden_modules =
     kernelforge
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = none
 
@@ -189,6 +189,7 @@ modules =
     hyperloom.agents.quantization
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = none
 
@@ -210,24 +211,37 @@ modules =
     kernelforge.kernel_backends.triton
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = none
 
 
 [importlinter:contract:kf-entry-protected]
-name = hyperloom.agents, inference_optimizer, the packages below it and common do not import kernelforge directly
+name = only hyperloom.cli and hyperloom.hosted import kernelforge
 type = forbidden
-# kernelforge is reached from hyperloom only through hyperloom.cli and the
-# orchestrator (kernel, measurement).
+# Every other hyperloom package, listed: a new top-level package is added here.
 source_modules =
+    hyperloom.__main__
+    hyperloom.enablement
+    hyperloom.scheduling
+    hyperloom.session
+    hyperloom.specialist
+    hyperloom.repo
+    hyperloom.toolbox
+    hyperloom.blackboard
+    hyperloom.measure
+    hyperloom.rulegate
+    hyperloom.build_runtime
+    hyperloom.host_setup
+    hyperloom.sandbox
+    hyperloom.rounds
     hyperloom.agents
-    hyperloom.inference_optimizer
+    hyperloom.contracts
     hyperloom.roofline
     hyperloom.trace_analysis
     hyperloom.recipe_kb
     hyperloom.experience_kb_service
     hyperloom.agent_runtime
-    hyperloom.specialist_prompts
     hyperloom.launch
     hyperloom.frameworks
     hyperloom.model_facts
@@ -236,34 +250,9 @@ forbidden_modules = kernelforge
 allow_indirect_imports = True
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = none
-
-
-[importlinter:contract:mb-not-imported]
-name = hyperloom and kernelforge do not import hyperloom_multibranch
-type = forbidden
-# The multi-branch package builds on hyperloom as its toolbox; the dependency points one way.
-source_modules =
-    hyperloom
-    kernelforge
-forbidden_modules = hyperloom_multibranch
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    kernelforge.tests.** -> **
-    kernelforge.**.tests.** -> **
-unmatched_ignore_imports_alerting = none
-
-
-[importlinter:contract:mb-layers]
-name = the multi-branch modules build on its contracts, never the reverse
-type = layers
-# Each module implements the protocols contracts declares for its peers, so the contracts sit below all of them.
-# A parenthesised layer is optional: it is not on main yet.
-layers =
-    hyperloom_multibranch.cli : hyperloom_multibranch.inspector : hyperloom_multibranch.enablement : hyperloom_multibranch.scheduling : (hyperloom_multibranch.specialist) : (hyperloom_multibranch.blackboard) : (hyperloom_multibranch.rulegate) : (hyperloom_multibranch.repo) : (hyperloom_multibranch.toolbox)
-    hyperloom_multibranch.frameworks
-    hyperloom_multibranch.contracts
 
 
 [importlinter:contract:kf-public-interfaces]
@@ -290,6 +279,7 @@ forbidden_modules =
 allow_indirect_imports = True
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     hyperloom.** -> kernelforge.workflows.forge_loop.api
 unmatched_ignore_imports_alerting = none
 
@@ -302,7 +292,6 @@ forbidden_modules =
     hyperloom
     hyperloom_kb
     kernelforge
-    hyperloom_multibranch
 ignore_imports =
     inference_suite.tests.** -> **
     inference_suite.**.tests.** -> **
@@ -315,9 +304,7 @@ type = forbidden
 # The public surface is the package root, contracts, argv, golden, server_log and frameworks.
 # Every other module can move without breaking an importer. Plain names, not `.**`: a forbidden
 # module covers its descendants, and `.**` would leave the package module itself importable.
-source_modules =
-    hyperloom
-    hyperloom_multibranch
+source_modules = hyperloom
 forbidden_modules =
     inference_suite.__main__
     inference_suite.aiperf_patch
@@ -340,8 +327,7 @@ forbidden_modules =
 allow_indirect_imports = True
 ignore_imports =
     hyperloom.**.tests.** -> **
-    hyperloom_multibranch.tests.** -> **
-    hyperloom_multibranch.**.tests.** -> **
+    hyperloom.tests.** -> **
     # The AgentX checkpoint reads aiperf's per-request export with the parser the suite's timeline owns.
     hyperloom.rounds.workload.agentx_checkpoint -> inference_suite.telemetry.agentx_timeline
 unmatched_ignore_imports_alerting = none
@@ -375,66 +361,15 @@ ancestors =
     hyperloom
     hyperloom_common
     kernelforge
-    hyperloom_multibranch
     inference_suite
 # Baseline: the exact imports import-linter nominates as cycle breakers on
 # main today. Removing one of these imports means deleting its line here.
 ignore_imports =
     hyperloom.**.tests.** -> **
+    hyperloom.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom_multibranch.**.tests.** -> **
     hyperloom_common.llm.llm_config -> hyperloom_common.llm.claude_oneshot
     kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate
-unmatched_ignore_imports_alerting = error
-
-
-[importlinter:contract:optimizer-not-imported]
-name = the packages that outlive the optimizer do not import it (baseline may only shrink)
-type = forbidden
-# hyperloom.orchestrator and hyperloom.inference_optimizer are being removed; the packages listed
-# here stay. A new package that stays is added to source_modules in the PR that creates it.
-#
-# Baseline: the exact direct imports on the day the contract landed, one per line, sorted. It may
-# only shrink. A PR that moves a module out of the two packages deletes the lines it clears; no PR
-# adds one. Both packages can be deleted when only the tests globs are left.
-source_modules =
-    hyperloom.__main__
-    hyperloom.agent_runtime
-    hyperloom.agents
-    hyperloom.bringup
-    hyperloom.build_runtime
-    hyperloom.cli
-    hyperloom.common
-    hyperloom.contracts
-    hyperloom.experience_kb_service
-    hyperloom.frameworks
-    hyperloom.host_setup
-    hyperloom.hosted
-    hyperloom.launch
-    hyperloom.measure
-    hyperloom.model_facts
-    hyperloom.multibranch_entry
-    hyperloom.recipe_kb
-    hyperloom.roofline
-    hyperloom.rounds
-    hyperloom.sandbox
-    hyperloom.specialist_prompts
-    hyperloom.trace_analysis
-    hyperloom_common
-    hyperloom_kb
-    hyperloom_multibranch
-    inference_suite
-    kernelforge
-forbidden_modules =
-    hyperloom.orchestrator
-    hyperloom.inference_optimizer
-allow_indirect_imports = True
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom_kb.tests.** -> **
-    hyperloom_multibranch.tests.** -> **
-    hyperloom_multibranch.**.tests.** -> **
-    kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = error

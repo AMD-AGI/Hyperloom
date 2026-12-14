@@ -58,7 +58,6 @@ def clean_process_env(monkeypatch, tmp_path):
         "HYPERLOOM_EVAL_TOKENIZED_REQUESTS",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_SERVER_ARGS", raising=False)
     monkeypatch.setenv("FRAMEWORK", "sglang")
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "userdata"))
 

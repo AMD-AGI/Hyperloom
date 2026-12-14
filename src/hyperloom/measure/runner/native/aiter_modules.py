@@ -49,13 +49,13 @@ from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_DIR
 from hyperloom.contracts.recipe import DIGEST_PREFIX
 from hyperloom.measure import aiter_merge_hook
-from hyperloom.measure.compile import BlobStore, EnvRoot
+from hyperloom.measure.compile import BlobStore
 from hyperloom.measure.docs import canonical_json
 from hyperloom.measure.farm import FarmError, build_farm, locate_package
 from hyperloom.measure.jit.key import AITER_PACKAGE, build_surface
 from hyperloom.measure.jit.modules import build_env_names, module_build_seconds
 from hyperloom.measure.jit.native.key import BuildInputs
-from hyperloom.measure.jit.native.needs import ModuleBuild
+from hyperloom.measure.jit.native.needs import EnvRoot, ModuleBuild
 from hyperloom.measure.jit.native.record import READY, BuildRecord
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.runner.native.builder import BuildMachine, LaidTree, tree_dir
@@ -132,7 +132,7 @@ for name in plan["modules"]:
 
 
 def aiter_module_recipe() -> NativeRecipe:
-    """The compile of aiter's modules: the single-lineage aiter recipe's preflight, ``MAX_JOBS`` and budget."""
+    """The compile of aiter's modules: :class:`AiterBuild`'s preflight, ``MAX_JOBS`` and budget."""
     return NativeRecipe(
         component=AITER_COMPONENT,
         import_name=AITER_PACKAGE,

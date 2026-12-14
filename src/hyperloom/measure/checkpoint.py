@@ -4,9 +4,8 @@
 """The AgentX checkpoint a test's measured round is held to, as the sheet carries it, and the ruling it leaves.
 
 The caller decides whether a test is judged and in which mode; the sandbox only follows the sheet. The local backend
-judges with the single-lineage :class:`~hyperloom.rounds.workload.agentx_checkpoint.AgentxCheckpoint`, so both flows
-compute the same median against the same allowed drop and write the same ``agentx_checkpoint.json`` into the round's
-slot.
+judges with the round library's :class:`~hyperloom.rounds.workload.agentx_checkpoint.AgentxCheckpoint`, which
+computes the median against the allowed drop and writes ``agentx_checkpoint.json`` into the round's slot.
 """
 
 from __future__ import annotations
@@ -71,7 +70,7 @@ def read_ruling(output_dir: Path) -> AgentxCheckpointRuling | None:
     Raises:
         ValueError: The test left more than one ruling, or one that is not a ruling.
     """
-    # Here, not at the top: the sheet's readers, which the scheduler imports, must not load the single-lineage flow.
+    # Here, not at the top: the sheet's readers, which the scheduler imports, must not load the round library.
     from hyperloom.rounds.workload.agentx_checkpoint import CHECKPOINT_ARTIFACT_NAME
 
     found = sorted(Path(output_dir).glob(f"*/{CHECKPOINT_ARTIFACT_NAME}"))

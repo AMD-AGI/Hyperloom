@@ -17,10 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_common.tests._bwrap_host import usable_bwrap
+from hyperloom.common.tests._bwrap_host import usable_bwrap
 
-from hyperloom.common.agent_isolation import BwrapIsolation
-from hyperloom.common.confinement import Confinement, credential_paths, toolchain_paths
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation
+from hyperloom.common.isolation.confinement import Confinement, credential_paths, toolchain_paths
 
 pytestmark = pytest.mark.agent_isolation
 

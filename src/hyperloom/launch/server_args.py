@@ -14,7 +14,6 @@ from typing import Any
 
 from hyperloom_common.coerce import optional_positive_int
 from inference_suite import argv as _argv
-from inference_suite.contracts import RunnerOwned
 from hyperloom.common.failure_signature import SERVE_FLAG
 from hyperloom.frameworks.framework_registry import server_args_env_name
 
@@ -95,32 +94,8 @@ def merge_server_args(*parts: str | None) -> str:
     return " ".join(str(p).strip() for p in parts if str(p or "").strip())
 
 
-def removals_absent_from_args(server_args: str | None, remove_args: Any) -> list[str]:
-    """The removal specs that delete nothing from ``server_args``, one spec per entry, in the order they are written.
-
-    A removal that still matches a composed snapshot is not a delta against it: a consumer that applies it to that
-    snapshot deletes an option the snapshot asserts. What is left here removes nothing from ``server_args`` and so
-    keeps suppressing, in whatever base a consumer applies it to, only the options that base carries.
-    """
-    args = normalize_server_args(server_args)
-    kept: list[str] = []
-    # Per parsed spec rather than per written entry: one entry may name several options ("--a --b"), and an entry is
-    # dropped only for the options that collide.
-    for flag, value in _argv.parse_removal_specs(remove_args):
-        spec = flag if value is None else f"{flag} {value}"
-        if spec not in kept and _argv.remove_server_args(args, [spec]) == args:
-            kept.append(spec)
-    return kept
-
-
-# Serving-ineligible harness flags: legal to benchmark with, wrong to hand back as a serving recipe. Stripped where a
-# recipe is persisted, never on the launch path: the baseline keeps the operator's flags, so a variant must too.
+# Serving-ineligible harness flags: legal to benchmark with, wrong to hand back as a serving recipe.
 _BENCHMARK_HARNESS_FLAG_DENYLIST: tuple[str, ...] = ("--no-enable-prefix-caching",)
-
-
-def strip_benchmark_harness_flags(server_args: str | None) -> str:
-    """Drop every :data:`_BENCHMARK_HARNESS_FLAG_DENYLIST` entry from ``server_args``."""
-    return _argv.remove_server_args(server_args, _BENCHMARK_HARNESS_FLAG_DENYLIST)
 
 
 class HarnessFlagChangeError(ValueError):
@@ -171,20 +146,6 @@ def refuse_harness_flag_change(reference_args: str | None, candidate_args: str |
     reason = harness_flag_change_reason(reference_args, candidate_args)
     if reason:
         raise HarnessFlagChangeError(reason)
-
-
-def without_runner_owned(server_args: str | None, owned: RunnerOwned) -> str:
-    """``server_args`` without the flags ``owned`` names, in any spelling, and their values.
-
-    A round's launch spells what its runner sets, and a layer that sets it is refused; a layer replayed from a measured
-    launch leaves it to the runner, which sets it again.
-    """
-    names = owned.flags()
-    tokens = _argv.split_args_preserving_json(_argv.reserialize_json_blobs(str(server_args or "").strip())) or []
-    spellings = {token.partition("=")[0] for token in tokens if token.startswith("--")}
-    return _argv.remove_server_args(
-        server_args, sorted(flag for flag in spellings if _argv.canonical_flag_name(flag) in names)
-    )
 
 
 def _argv_tokens(server_args: str | None) -> list[str]:
@@ -335,20 +296,6 @@ _VLLM_SINGLE_VALUE_FLAGS = frozenset(
 )
 
 
-def server_arg_value(args: str | None, flag: str) -> str:
-    """Value of the last ``flag`` occurrence (space or ``=`` form), else ``""``.
-
-    Whitespace-split, so a quoted or malformed token elsewhere in ``args`` does not void the lookup the way it voids
-    :func:`~inference_suite.argv.tokenize_server_args_preserving_json`.
-    """
-    toks = str(args or "").replace("=", " ").split()
-    value = ""
-    for i, tok in enumerate(toks):
-        if tok == flag and i + 1 < len(toks):
-            value = toks[i + 1]
-    return value
-
-
 def dedup_vllm_server_args(
     server_args: str | None,
     framework: str | None,
@@ -449,67 +396,6 @@ def resolve_sglang_context_cap(isl: int, osl: int) -> int:
     return max(int(isl) + int(osl) + DEFAULT_SGLANG_CONTEXT_HEADROOM_TOKENS, DEFAULT_SGLANG_CONTEXT_FLOOR_TOKENS)
 
 
-def validate_warm_replay_context_length(
-    server_args: str | None,
-    framework: str | None,
-    isl: int,
-    osl: int,
-    max_model_len: int | str | None = None,
-) -> dict[str, Any]:
-    """Validate a replayed SGLang context window and return its compatibility evidence."""
-    args = str(server_args or "")
-    if server_args_env_name(framework) != "EXTRA_SGLANG_ARGS":
-        return {"status": "not_sglang"}
-    required = max(0, int(isl or 0)) + max(0, int(osl or 0))
-    if required <= 0:
-        return {"status": "target_shape_unknown"}
-    max_len = optional_positive_int(max_model_len)
-    if max_len is not None and max_len < required:
-        raise ValueError(f"target workload exceeds MAX_MODEL_LEN: isl+osl={required} > max_model_len={max_len}")
-    parsed = _argv.tokenize_server_args_preserving_json(args)
-    if parsed is None:
-        raise ValueError("warm replay server args are not safely tokenizable")
-    _normalized, tokens = parsed
-    values: list[int] = []
-    index = 0
-    while index < len(tokens):
-        token = tokens[index]
-        if token == _SGLANG_CONTEXT_LENGTH_FLAG:
-            if index + 1 >= len(tokens):
-                raise ValueError("--context-length is missing its value")
-            raw_value = tokens[index + 1]
-            index += 2
-        elif token.startswith(f"{_SGLANG_CONTEXT_LENGTH_FLAG}="):
-            raw_value = token.split("=", 1)[1]
-            index += 1
-        else:
-            index += 1
-            continue
-        try:
-            value = int(raw_value)
-        except ValueError as exc:
-            raise ValueError(f"--context-length must be an integer, got {raw_value!r}") from exc
-        if value <= 0:
-            raise ValueError("--context-length must be positive")
-        values.append(value)
-    if not values:
-        return {
-            "status": "context_length_absent",
-            "required_context_length": required,
-        }
-    effective = values[-1]
-    if effective >= required:
-        return {
-            "status": "compatible",
-            "effective_context_length": effective,
-            "required_context_length": required,
-        }
-    raise ValueError(
-        "warm replay context length is incompatible with target workload: "
-        f"context_length={effective} < isl+osl={required}"
-    )
-
-
 @dataclass(frozen=True)
 class WorkloadTokenWindow:
     """Tokens a workload needs from the server: ISL, OSL and the run's MAX_MODEL_LEN."""
@@ -541,7 +427,7 @@ def inject_sglang_context_length(
     # trace corpus, so ISL/OSL are placeholders there and the ISL+OSL+headroom ceiling (8192 at the 1024/1024 defaults)
     # would pin sglang's window two orders of magnitude below what the corpus needs -- every oversized trace then 4xxs.
     # A prompt dataset is the same case.
-    from hyperloom.common.perf_metric import request_lengths_from_data
+    from hyperloom.common.benchmark_config import request_lengths_from_data
 
     max_model_len = optional_positive_int(window.max_model_len)
     if max_model_len is not None:
@@ -685,24 +571,3 @@ def dedupe_extra_server_args(args_str: str) -> str:
         out.extend(pair_by_flag[k])
     rendered = " ".join(out)
     return rendered if rendered != normalized else normalized
-
-
-def merge_cumulative_extra_server_args(
-    base_args: str,
-    candidate_args: str,
-    full_args: str,
-) -> str:
-    """Build cumulative launch args for a KEEP without double-stacking."""
-    base = str(base_args or "").strip()
-    candidate = str(candidate_args or "").strip()
-    full = str(full_args or "").strip()
-    if full and full != candidate:
-        merged = full
-    elif candidate and base:
-        if candidate == base or candidate.startswith(f"{base} ") or base in candidate.split():
-            merged = candidate
-        else:
-            merged = f"{base} {candidate}".strip()
-    else:
-        merged = candidate or full or base
-    return dedupe_extra_server_args(merged)

@@ -29,7 +29,7 @@ from hyperloom.measure.runner.hardware import (
     ecc_counts,
     read_gpu_facts,
 )
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
+from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom.sandbox.tests.kernel_tree import KernelTree
 
 MI300X_CARD = dataclasses.replace(MI325X_CARD, name="AMD Instinct MI300X", device_id="74a1", memory_mib=196592)

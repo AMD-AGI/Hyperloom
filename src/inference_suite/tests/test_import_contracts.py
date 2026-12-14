@@ -41,7 +41,7 @@ INTERNAL = (
     "pins",
     "aiperf_patch",
 )
-HOST_IMPORTERS = ("hyperloom.consumer", "hyperloom_multibranch.consumer")
+HOST_IMPORTERS = ("hyperloom.consumer",)
 #: The cross-module imports the package design relies on.
 PLANNED_IMPORTS: dict[str, tuple[str, ...]] = {
     SUITE: (f"{SUITE}.run", f"{SUITE}.recipe"),
@@ -56,7 +56,6 @@ PLANNED_IMPORTS: dict[str, tuple[str, ...]] = {
     f"{SUITE}.contracts": (f"{SUITE}.argv", f"{SUITE}.golden", f"{SUITE}.frameworks"),
     f"{SUITE}.golden": (f"{SUITE}.argv",),
     "hyperloom.consumer": (SUITE, *(f"{SUITE}.{name}" for name in PUBLIC)),
-    "hyperloom_multibranch.consumer": (SUITE, f"{SUITE}.contracts"),
 }
 
 
@@ -123,7 +122,7 @@ def test_planned_imports_keep_every_suite_contract(tmp_path: Path) -> None:
     assert f"Contracts: {len(SUITE_CONTRACTS)} kept, 0 broken." in output, output
 
 
-@pytest.mark.parametrize("project_package", ["hyperloom", "hyperloom_kb", "kernelforge", "hyperloom_multibranch"])
+@pytest.mark.parametrize("project_package", ["hyperloom", "hyperloom_kb", "kernelforge"])
 def test_suite_importing_another_project_package_breaks(tmp_path: Path, project_package: str) -> None:
     output = _lint(tmp_path, {f"{SUITE}.compose": (project_package,)}, ONLY_COMMON)
 

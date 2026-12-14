@@ -161,13 +161,15 @@ def test_other_base_image_is_refused(blobs, base):
 def test_only_the_base_image_is_compared_a_runtime_snapshot_names_no_image(blobs, base):
     recipe = Recipe(base_image_digest=IMAGE, runtime_snapshot="sha256:" + "d" * 64)
 
-    assert compile_with(recipe, RecipeDelta(), blobs, base).is_base
+    compiled = compile_with(recipe, RecipeDelta(), blobs, base)
+    assert not compiled.roots and not compiled.attachments
 
 
 def test_digest_with_repository_name_matches_the_active_image(blobs, base):
     recipe = Recipe(base_image_digest=f"registry.example/fw@{IMAGE}", runtime_snapshot=IMAGE)
 
-    assert compile_with(recipe, RecipeDelta(), blobs, base).is_base
+    compiled = compile_with(recipe, RecipeDelta(), blobs, base)
+    assert not compiled.roots and not compiled.attachments
 
 
 def test_delta_that_does_not_fit_is_a_recipe_error_from_the_contract(blobs, base):

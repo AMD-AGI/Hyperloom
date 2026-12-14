@@ -56,7 +56,7 @@ from hyperloom.rounds.workload.workload_envs import (
     default_baseline_config,
     WorkloadShape,
 )
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
+from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD
 from inference_suite import staging_key
 from inference_suite.telemetry.kv_poll import server_metrics_exports
 

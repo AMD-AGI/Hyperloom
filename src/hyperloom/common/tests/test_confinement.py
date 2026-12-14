@@ -14,10 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom_common.bwrap import SYSTEM_ROOTS, BwrapPolicyError, BwrapProbe, Scratch, interpreter_roots
+from hyperloom.common.isolation.bwrap import SYSTEM_ROOTS, BwrapPolicyError, BwrapProbe, Scratch, interpreter_roots
 
-from hyperloom.common import confinement
-from hyperloom.common.confinement import (
+from hyperloom.common.isolation import confinement
+from hyperloom.common.isolation.confinement import (
     Confinement,
     PrivatePaths,
     credential_paths,

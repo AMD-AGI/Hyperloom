@@ -26,8 +26,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 import e2b
 import pytest
 
-from hyperloom.sandbox import CreateOptions, OutputSinks, RunSettings
-from hyperloom.sandbox.e2b import E2BSandboxProvider, RetryPolicy, _E2BSandbox, _LineSink
+from hyperloom.sandbox import CreateOptions, RunSettings
+from hyperloom.sandbox.e2b import E2BSandboxProvider, RetryPolicy, _E2BSandbox
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,
     PENDING_TIMEOUT_KEY,
@@ -760,7 +760,7 @@ def test_a_sandbox_that_is_not_running_is_gone_and_a_bad_argument_is_not_hidden(
 def test_a_command_timeout_is_unavailable_and_its_settings_reach_the_sdk(provider: E2BSandboxProvider) -> None:
     with pytest.raises(SandboxUnavailable):
         _sandbox_failing_with(provider, e2b.TimeoutException("deadline")).run(
-            "sleep 9", settings=RunSettings(timeout_sec=1), sinks=OutputSinks()
+            "sleep 9", settings=RunSettings(timeout_sec=1)
         )
 
 
@@ -769,16 +769,6 @@ def test_a_retry_policy_must_make_sense() -> None:
         RetryPolicy(first_delay_sec=0)
     with pytest.raises(ValueError):
         RetryPolicy(first_delay_sec=2, max_delay_sec=1)
-
-
-def test_chunks_reach_the_callback_as_whole_lines() -> None:
-    lines: list[str] = []
-    sink = _LineSink(lines.append)
-    for chunk in ("he", "llo\nwor", "ld\n\nlast"):
-        sink.feed(chunk)
-    sink.flush()
-    assert lines == ["hello\n", "world\n", "\n", "last"]
-    _LineSink(None).feed("ignored")
 
 
 def test_list_entries_reads_a_link_as_a_link_whatever_the_service_says_it_points_at() -> None:

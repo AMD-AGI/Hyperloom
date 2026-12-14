@@ -10,9 +10,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol, TypeVar
 
 from hyperloom.measure.docs import DocumentError, canonical_json, parse_json_object
 
@@ -22,7 +21,6 @@ __all__ = [
     "TASKS",
     "Prompt",
     "PromptSetError",
-    "parse_lines",
     "parse_prompts",
     "prompts_bytes",
 ]
@@ -86,24 +84,11 @@ def _read_prompt(line: bytes, number: int) -> Prompt:
     return Prompt(document["id"], document["task"], document["input"], tuple(refs), document["tokens"])
 
 
-class _Identified(Protocol):
-    @property
-    def id(self) -> str:
-        """The id the prompt has in its set; no two prompts of a set share one."""
-
-
-_P = TypeVar("_P", bound=_Identified)
-
-
-def parse_lines(raw: bytes, parse: Callable[[bytes, int], _P], where: str) -> tuple[_P, ...]:
-    """The prompts of a staged file's bytes, one for each line ``parse`` reads; no prompt, or an id twice, is refused."""
-    prompts = tuple(parse(line, number) for number, line in enumerate(raw.splitlines(), 1))
+def parse_prompts(raw: bytes, where: str) -> tuple[Prompt, ...]:
+    """The prompts of a staged file's bytes, one for each line; bytes that are not a prompt set, no prompt, or an id
+    twice, are refused."""
+    prompts = tuple(_read_prompt(line, number) for number, line in enumerate(raw.splitlines(), 1))
     ids = [prompt.id for prompt in prompts]
     if not prompts or len(set(ids)) != len(ids):
         raise PromptSetError(f"{where} holds no prompt, or an id twice")
     return prompts
-
-
-def parse_prompts(raw: bytes, where: str) -> tuple[Prompt, ...]:
-    """The prompts of a staged file's bytes; bytes that are not a prompt set, or repeat an id, are refused."""
-    return parse_lines(raw, _read_prompt, where)

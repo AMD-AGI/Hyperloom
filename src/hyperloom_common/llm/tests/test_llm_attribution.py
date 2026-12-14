@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 
 import pytest
@@ -20,12 +19,6 @@ _ANTHROPIC = llm_attribution.ANTHROPIC_CUSTOM_HEADERS_ENV
 _OPENAI = llm_attribution.OPENAI_CUSTOM_HEADERS_ENV
 
 
-@pytest.fixture(autouse=True)
-def _reset_published_phase() -> None:
-    """Keep the process-wide phase from leaking between tests."""
-    llm_attribution.set_current_phase("")
-
-
 @pytest.fixture
 def shapes(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """Register a preset exercising every value shape; return its environment."""
@@ -33,7 +26,7 @@ def shapes(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         llm_attribution.PRESETS,
         "shapes",
         (
-            AttributionHeader("x-combined", "combined", ("session", "component", "phase")),
+            AttributionHeader("x-combined", "combined", ("session", "component", "task")),
             AttributionHeader("x-raw", "raw", ("session", "component")),
         ),
     )
@@ -42,7 +35,7 @@ def shapes(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
 
 @pytest.fixture
 def every_field(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    """Register a preset selecting all six fields; return its environment."""
+    """Register a preset selecting every field; return its environment."""
     monkeypatch.setitem(
         llm_attribution.PRESETS,
         "every-field",
@@ -50,7 +43,7 @@ def every_field(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
             AttributionHeader(
                 "x-all",
                 "combined",
-                ("application", "session", "component", "phase", "type", "operation"),
+                ("application", "session", "component", "operation", "task"),
             ),
         ),
     )
@@ -81,9 +74,8 @@ class TestValueShapes:
     """Gateways disagree about the shape of a value, not about its content."""
 
     def test_combined_renders_field_value_pairs(self, shapes: dict[str, str]) -> None:
-        llm_attribution.set_current_phase("KERNEL_AGENT")
-        headers = llm_attribution.call_headers(component="tuner", env=shapes)
-        assert headers["x-combined"] == "session=claw-abc,component=tuner,phase=KERNEL_AGENT"
+        headers = llm_attribution.call_headers(component="tuner", task="t-1", env=shapes)
+        assert headers["x-combined"] == "session=claw-abc,component=tuner,task=t-1"
 
     def test_raw_omits_the_field_prefix(self, shapes: dict[str, str]) -> None:
         # An identifier slot wants the value itself, not "session=<id>".
@@ -94,12 +86,12 @@ class TestValueShapes:
         assert llm_attribution.call_headers(component="tuner", env=shapes)["x-raw"] == "tuner"
 
     def test_empty_fields_are_dropped(self, shapes: dict[str, str]) -> None:
-        headers = llm_attribution.call_headers(component="tuner", phase="", env=shapes)
+        headers = llm_attribution.call_headers(component="tuner", task="", env=shapes)
         assert headers["x-combined"] == "session=claw-abc,component=tuner"
 
     def test_a_header_with_no_values_is_not_emitted(self, shapes: dict[str, str]) -> None:
         shapes[_CLAW] = ""
-        assert llm_attribution.call_headers(component="", phase="", env=shapes) == {}
+        assert llm_attribution.call_headers(component="", env=shapes) == {}
 
     def test_extra_fields_keep_the_vocabulary_open(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setitem(
@@ -141,9 +133,8 @@ class TestPresets:
     """Presets are the whole configuration surface, so they are checked here."""
 
     def test_litellm_emits_tags_and_a_trace_id(self) -> None:
-        llm_attribution.set_current_phase("KERNEL_AGENT")
-        assert llm_attribution.call_headers(component="tuner", env=_env()) == {
-            "x-litellm-tags": ("application=hyperloom,session=claw-abc,component=tuner,phase=KERNEL_AGENT"),
+        assert llm_attribution.call_headers(component="tuner", task="t-1", env=_env()) == {
+            "x-litellm-tags": "application=hyperloom,session=claw-abc,component=tuner,task=t-1",
             "x-litellm-trace-id": "claw-abc",
         }
 
@@ -194,10 +185,10 @@ class TestMergePreservesExistingSetting:
     def test_reinjection_replaces_instead_of_stacking(self) -> None:
         # The env hooks run once per turn, so this happens on every retry.
         env = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
-        llm_attribution.inject_env(env, component="tuner", phase="A", source=_env())
-        llm_attribution.inject_env(env, component="tuner", phase="B", source=_env())
+        llm_attribution.inject_env(env, component="tuner", operation="a", source=_env())
+        llm_attribution.inject_env(env, component="tuner", operation="b", source=_env())
         assert env[_ANTHROPIC].count("x-litellm-tags") == 1
-        assert parse_custom_headers(env[_ANTHROPIC], env={})["x-litellm-tags"].endswith("phase=B")
+        assert parse_custom_headers(env[_ANTHROPIC], env={})["x-litellm-tags"].endswith("operation=b")
 
 
 class TestBothSidesCarryAttribution:
@@ -222,73 +213,38 @@ class TestBothSidesCarryAttribution:
         assert "x-litellm-tags" in parse_custom_headers(env[_OPENAI], env={})
 
 
-class TestPublishedPhase:
-    """Spawn sites far from SharedState pick the phase up from the module."""
-
-    def test_published_phase_is_used_when_the_call_site_omits_it(self) -> None:
-        llm_attribution.set_current_phase("KERNEL_AGENT")
-        headers = llm_attribution.call_headers(component="tuner", env=_env())
-        assert headers["x-litellm-tags"].endswith("phase=KERNEL_AGENT")
-
-    def test_explicit_phase_overrides_the_published_one(self) -> None:
-        llm_attribution.set_current_phase("KERNEL_AGENT")
-        headers = llm_attribution.call_headers(component="critic", phase="COMMIT", env=_env())
-        assert headers["x-litellm-tags"].endswith("phase=COMMIT")
-
-    def test_explicit_empty_phase_suppresses_the_published_one(self) -> None:
-        llm_attribution.set_current_phase("KERNEL_AGENT")
-        headers = llm_attribution.call_headers(component="critic", phase="", env=_env())
-        assert "phase=" not in headers["x-litellm-tags"]
-
-    def test_published_phase_reaches_a_spawned_child(self) -> None:
-        llm_attribution.set_current_phase("KERNEL_AGENT")
-        child: dict[str, str] = {}
-        llm_attribution.inject_env(child, component="tuner", source=_env())
-        tags = parse_custom_headers(child[_ANTHROPIC], env={})["x-litellm-tags"]
-        assert tags.endswith("phase=KERNEL_AGENT")
-
-
 class TestNestedInjectionRefines:
-    """A child names itself and keeps the ambient fields it cannot restate."""
+    """A child names itself and keeps the run fields it cannot restate."""
 
     #: A child environment as it reaches the second process: gateway auth the
     #: operator set, plus the tag its parent wrote on the way out.
     def _spawned(self, **parent: str) -> dict[str, str]:
         """Return a child env carrying a parent's tag, with this process reset."""
         child = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
-        llm_attribution.set_current_phase("KERNEL_AGENT")
         llm_attribution.inject_env(
             child,
             component="forge",
             operation="forge_loop",
             source=_env(),
-            **parent,
+            **{"task": "t-42", **parent},
         )
-        # The child is a new interpreter: no published phase, no session id, and CLAW_SESSION_ID is on no env_safety
-        # allowlist so it does not travel.
-        llm_attribution.set_current_phase("")
+        # The child is a new interpreter: no session id, and CLAW_SESSION_ID is on no env_safety allowlist so it does
+        # not travel.
         return child
 
     def _tags(self, child: dict[str, str]) -> str:
         """The tag value the child would send."""
         return parse_custom_headers(child[_ANTHROPIC], env={})["x-litellm-tags"]
 
-    def test_child_keeps_the_phase_it_could_not_restate(self) -> None:
+    def test_child_keeps_the_task_it_could_not_restate(self) -> None:
         child = self._spawned()
         llm_attribution.inject_env(child, component="fusion", source={_ATTR: "litellm"})
-        assert "phase=KERNEL_AGENT" in self._tags(child)
+        assert "task=t-42" in self._tags(child)
 
     def test_child_keeps_the_session_its_environment_never_carried(self) -> None:
         child = self._spawned()
         llm_attribution.inject_env(child, component="fusion", source={_ATTR: "litellm"})
         assert "session=claw-abc" in self._tags(child)
-
-    def test_child_keeps_the_action_it_was_spawned_under(self) -> None:
-        child = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
-        with llm_attribution.current_action_scope("kernel_opt"):
-            llm_attribution.inject_env(child, component="forge", source=_env())
-        llm_attribution.inject_env(child, component="fusion", source={_ATTR: "litellm"})
-        assert "type=kernel_opt" in self._tags(child)
 
     def test_the_child_names_itself(self) -> None:
         child = self._spawned()
@@ -309,16 +265,11 @@ class TestNestedInjectionRefines:
         llm_attribution.inject_env(child, component="fusion", operation="discover", source={_ATTR: "litellm"})
         assert "operation=discover" in self._tags(child)
 
-    def test_explicit_empty_phase_suppresses_an_inherited_one(self) -> None:
-        child = self._spawned()
-        llm_attribution.inject_env(child, component="fusion", phase="", source={_ATTR: "litellm"})
-        assert "phase=" not in self._tags(child)
-
-    def test_an_explicit_phase_replaces_the_inherited_one_and_an_empty_one_removes_it(self) -> None:
+    def test_an_explicit_task_replaces_the_inherited_one_and_an_empty_one_removes_it(self) -> None:
         replaced, removed = self._spawned(), self._spawned()
-        llm_attribution.inject_env(replaced, component="fusion", phase="CLOSE", source={_ATTR: "litellm"})
-        llm_attribution.inject_env(removed, component="fusion", phase="", source={_ATTR: "litellm"})
-        assert self._tags(replaced) == "application=hyperloom,session=claw-abc,component=fusion,phase=CLOSE"
+        llm_attribution.inject_env(replaced, component="fusion", task="t-7", source={_ATTR: "litellm"})
+        llm_attribution.inject_env(removed, component="fusion", task="", source={_ATTR: "litellm"})
+        assert self._tags(replaced) == "application=hyperloom,session=claw-abc,component=fusion,task=t-7"
         assert self._tags(removed) == "application=hyperloom,session=claw-abc,component=fusion"
 
     def test_gateway_auth_and_tag_count_survive_the_nesting(self) -> None:
@@ -329,13 +280,11 @@ class TestNestedInjectionRefines:
 
     def test_json_form_is_read_back_without_expanding_its_reference(self) -> None:
         child = {_ANTHROPIC: json.dumps({"Ocp-Apim-Subscription-Key": "${GATEWAY_KEY}"})}
-        llm_attribution.set_current_phase("KERNEL_AGENT")
-        llm_attribution.inject_env(child, component="forge", source=_env())
-        llm_attribution.set_current_phase("")
+        llm_attribution.inject_env(child, component="forge", task="t-42", source=_env())
         llm_attribution.inject_env(child, component="fusion", source={_ATTR: "litellm"})
         decoded = json.loads(child[_ANTHROPIC])
         assert decoded["Ocp-Apim-Subscription-Key"] == "${GATEWAY_KEY}"
-        assert "phase=KERNEL_AGENT" in decoded["x-litellm-tags"]
+        assert "task=t-42" in decoded["x-litellm-tags"]
 
     def test_nothing_is_inherited_when_no_parent_wrote_a_tag(self) -> None:
         env = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
@@ -343,9 +292,9 @@ class TestNestedInjectionRefines:
         assert self._tags(env) == "application=hyperloom,component=fusion"
 
     def test_an_operator_header_is_not_mistaken_for_a_tag(self) -> None:
-        env = {_ANTHROPIC: "X-Other: application=theirs,phase=THEIRS"}
+        env = {_ANTHROPIC: "X-Other: application=theirs,task=THEIRS"}
         llm_attribution.inject_env(env, component="fusion", source={_ATTR: "litellm"})
-        assert "phase=" not in self._tags(env)
+        assert "task=" not in self._tags(env)
 
     def test_a_bare_trace_id_alone_is_not_taken_for_a_session(self) -> None:
         # Nothing is lost by declining it: a tag this module wrote always carries the combined header, because
@@ -371,42 +320,19 @@ class TestNestedInjectionRefines:
         assert "operator-trace" not in self._tags(env)
 
     def test_an_explicitly_empty_field_suppresses_an_inherited_one(self) -> None:
-        child = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
-        with llm_attribution.current_action_scope("kernel_opt"):
-            llm_attribution.inject_env(child, component="forge", source=_env())
-        assert "type=kernel_opt" in self._tags(child)
+        child = self._spawned()
+        assert "task=t-42" in self._tags(child)
 
         # Overriding an inherited field is not the same as saying there is none.
-        llm_attribution.inject_env(child, component="fusion", type="", source={_ATTR: "litellm"})
-        assert "type=" not in self._tags(child)
+        llm_attribution.inject_env(child, component="fusion", task="", source={_ATTR: "litellm"})
+        assert "task=" not in self._tags(child)
 
 
-class TestSelfInjectionDoesNotAccumulate:
-    """Writing the tag into our own environment must not pin ambient state."""
+class TestSelfInjection:
+    """Writing the tag into our own environment keeps the run's identity."""
 
     def _tags(self, env: dict[str, str]) -> str:
         return parse_custom_headers(env[_ANTHROPIC], env={})["x-litellm-tags"]
-
-    def test_a_stale_action_does_not_survive_its_scope(self) -> None:
-        own = dict(_env())
-        with llm_attribution.current_action_scope("kernel_opt"):
-            llm_attribution.inject_env(own, component="forge", source=own)
-        assert "type=kernel_opt" in self._tags(own)
-
-        llm_attribution.inject_env(own, component="forge", source=own)
-        assert "type=" not in self._tags(own)
-
-    def test_a_stale_phase_does_not_survive_the_transition(self) -> None:
-        own = dict(_env())
-        llm_attribution.set_current_phase("KERNEL_AGENT")
-        llm_attribution.inject_env(own, component="forge", source=own)
-        assert "phase=KERNEL_AGENT" in self._tags(own)
-
-        llm_attribution.set_current_phase("VALIDATE")
-        llm_attribution.inject_env(own, component="forge", source=own)
-        tags = self._tags(own)
-        assert "phase=VALIDATE" in tags
-        assert "KERNEL_AGENT" not in tags
 
     def test_the_run_identity_still_survives(self) -> None:
         # session identifies the run, not this process's state, so it is kept.
@@ -422,16 +348,13 @@ class TestInheritanceReadsBothVariables:
         return parse_custom_headers(env[_ANTHROPIC], env={})["x-litellm-tags"]
 
     def test_a_partly_written_variable_does_not_hide_the_other(self) -> None:
-        # Reading only the first variable that parses would drop exactly the ambient fields inheritance exists to
-        # carry.
+        # Reading only the first variable that parses would drop exactly the fields inheritance exists to carry.
         env = {
             _ANTHROPIC: "x-litellm-tags: application=hyperloom,session=sess-1",
-            _OPENAI: "x-litellm-tags: application=hyperloom,session=sess-1,phase=KERNEL_AGENT,type=kernel_opt",
+            _OPENAI: "x-litellm-tags: application=hyperloom,session=sess-1,task=t-42",
         }
         llm_attribution.inject_env(env, component="fusion", source={_ATTR: "litellm"})
-        tags = self._tags(env)
-        assert "phase=KERNEL_AGENT" in tags
-        assert "type=kernel_opt" in tags
+        assert "task=t-42" in self._tags(env)
 
 
 class TestNoGatewaySelected:
@@ -469,14 +392,14 @@ class TestSdkEnvOverlay:
         assert parsed["Ocp-Apim-Subscription-Key"] == "secret"
         assert parsed["x-litellm-tags"] == "application=hyperloom,session=claw-abc,component=framework"
 
-    def test_overlay_keeps_the_phase_its_environment_inherited(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_overlay_keeps_the_task_its_environment_inherited(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(_ATTR, "litellm")
         monkeypatch.delenv(_CLAW, raising=False)
-        monkeypatch.setenv(_ANTHROPIC, "x-litellm-tags: application=hyperloom,session=claw-abc,phase=KERNEL_AGENT")
+        monkeypatch.setenv(_ANTHROPIC, "x-litellm-tags: application=hyperloom,session=claw-abc,task=t-42")
         overlay = llm_attribution.sdk_env_overlay(component="framework", operation="optimize")
         assert (
             parse_custom_headers(overlay[_ANTHROPIC], env={})["x-litellm-tags"]
-            == "application=hyperloom,session=claw-abc,component=framework,phase=KERNEL_AGENT,operation=optimize"
+            == "application=hyperloom,session=claw-abc,component=framework,operation=optimize,task=t-42"
         )
 
     def test_overlay_reports_only_variables_it_changes(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -513,55 +436,6 @@ class TestConfigurationIsReadFromTheParent:
         assert "task=t-42" in tags
 
 
-class TestActionScope:
-    """``type`` names the action executing, which is a concurrent scope."""
-
-    def test_the_action_labels_calls_made_inside_it(self, every_field: dict[str, str]) -> None:
-        with llm_attribution.current_action_scope("kernel_opt"):
-            headers = llm_attribution.call_headers(component="tuner", env=every_field)
-        assert "type=kernel_opt" in headers["x-all"]
-
-    def test_no_action_label_outside_an_action(self, every_field: dict[str, str]) -> None:
-        # The orchestration call that *chooses* the action runs here, and claiming it belonged to the previous action
-        # would misreport it.
-        assert "type=" not in llm_attribution.call_headers(component="orchestration", env=every_field)["x-all"]
-
-    def test_the_label_is_dropped_once_the_action_returns(self, every_field: dict[str, str]) -> None:
-        with llm_attribution.current_action_scope("baseline"):
-            pass
-        assert "type=" not in llm_attribution.call_headers(component="tuner", env=every_field)["x-all"]
-
-    def test_a_nested_action_restores_the_enclosing_one(self, every_field: dict[str, str]) -> None:
-        with llm_attribution.current_action_scope("kernel_opt"):
-            with llm_attribution.current_action_scope("integrate"):
-                pass
-            headers = llm_attribution.call_headers(component="tuner", env=every_field)
-        assert "type=kernel_opt" in headers["x-all"]
-
-    async def test_concurrent_actions_never_see_each_others_label(self, every_field: dict[str, str]) -> None:
-        """The reason this is a context variable and not a module global."""
-        seen: dict[str, str] = {}
-        entered = {"baseline": asyncio.Event(), "kernel_opt": asyncio.Event()}
-
-        async def act(action: str, sibling: str) -> None:
-            with llm_attribution.current_action_scope(action):
-                entered[action].set()
-                await entered[sibling].wait()
-                seen[action] = llm_attribution.call_headers(component="specialist", env=every_field)["x-all"]
-
-        await asyncio.gather(act("baseline", "kernel_opt"), act("kernel_opt", "baseline"))
-        assert "type=baseline" in seen["baseline"]
-        assert "type=kernel_opt" in seen["kernel_opt"]
-
-    async def test_a_child_environment_carries_the_running_action(self, every_field: dict[str, str]) -> None:
-        # The specialists are spawned as children, so the label has to survive the env hand-off rather than
-        # only the in-process path.
-        child: dict[str, str] = {}
-        with llm_attribution.current_action_scope("kernel_opt"):
-            llm_attribution.inject_env(child, component="tuner", source=every_field)
-        assert "type=kernel_opt" in parse_custom_headers(child[_ANTHROPIC], env={})["x-all"]
-
-
 class TestOperation:
     """``operation`` is the one field only the call site can supply."""
 
@@ -572,25 +446,19 @@ class TestOperation:
     def test_it_is_dropped_when_the_call_site_names_none(self, every_field: dict[str, str]) -> None:
         assert "operation=" not in llm_attribution.call_headers(component="critic", env=every_field)["x-all"]
 
-    def test_all_six_fields_narrow_from_the_product_to_the_call(self, every_field: dict[str, str]) -> None:
-        llm_attribution.set_current_phase("KERNEL_AGENT")
-        with llm_attribution.current_action_scope("kernel_opt"):
-            headers = llm_attribution.call_headers(
-                component="tuner",
-                operation="optimize_kernel",
-                env=every_field,
-            )
-        assert headers["x-all"] == (
-            "application=hyperloom,session=claw-abc,component=tuner,"
-            "phase=KERNEL_AGENT,type=kernel_opt,operation=optimize_kernel"
+    def test_every_field_narrows_from_the_product_to_the_call(self, every_field: dict[str, str]) -> None:
+        headers = llm_attribution.call_headers(
+            component="tuner", operation="optimize_kernel", task="t-1", env=every_field
+        )
+        assert (
+            headers["x-all"]
+            == "application=hyperloom,session=claw-abc,component=tuner,operation=optimize_kernel,task=t-1"
         )
 
     def test_the_litellm_preset_carries_application(self) -> None:
         headers = llm_attribution.call_headers(component="tuner", env=_env())
         assert headers["x-litellm-tags"].startswith("application=hyperloom,")
 
-    def test_the_litellm_preset_carries_both_new_fields(self) -> None:
-        llm_attribution.set_current_phase("SWEEP")
-        with llm_attribution.current_action_scope("conc_sweep"):
-            headers = llm_attribution.call_headers(component="orchestration", operation="rank_candidates", env=_env())
-        assert headers["x-litellm-tags"].endswith("type=conc_sweep,operation=rank_candidates")
+    def test_the_litellm_preset_carries_the_operation(self) -> None:
+        headers = llm_attribution.call_headers(component="judge", operation="rank_candidates", env=_env())
+        assert headers["x-litellm-tags"].endswith("operation=rank_candidates")

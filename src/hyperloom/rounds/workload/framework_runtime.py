@@ -85,7 +85,7 @@ def _publish_scriptable_repo_root(framework: str, repo_path: str) -> None:
         if not os.environ.get(var, "").strip():
             os.environ[var] = path
             log.info(
-                "%s: published %s=%s so the framework source root reaches PolicyGate",
+                "%s: published %s=%s so patch application finds the framework source root",
                 framework,
                 var,
                 path,

@@ -176,7 +176,7 @@ def test_the_multi_branch_process_imports_nothing_that_rewrites_its_launch_envir
     pytest.importorskip("setproctitle")
     script = (
         "import sys\n"
-        "import hyperloom_multibranch.cli, hyperloom_multibranch.toolbox.local_hosted\n"
+        "import hyperloom.cli.session, hyperloom.toolbox.local_hosted\n"
         "print('setproctitle' in sys.modules)\n"
     )
     done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)

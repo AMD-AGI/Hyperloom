@@ -4,7 +4,7 @@
 """A session's option list: what the server it built takes, kept once for its specialists.
 
 When a session starts, the build first on ``PATH`` is its base
-(:func:`~hyperloom.measure.runner.native.session_builds.start_native_builds`), so that is when the server's ``--help``
+(:func:`~hyperloom.toolbox.native_builds.base_executables`), so that is when the server's ``--help``
 is read against the frozen base launch and kept in the directory the base is frozen in: the session directory, or a
 multi-branch session's toolbox directory (:mod:`~hyperloom.measure.runner.native.server_options`). A later leg keeps
 the file it finds: by then the build first on ``PATH`` may be a candidate's.
@@ -12,11 +12,10 @@ the file it finds: by then the build first on ``PATH`` may be a candidate's.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.frameworks.native_builds import OptionCoverage
 from hyperloom.measure.runner.native.server_options import (
     OptionInventory,
     inventory_path,
@@ -24,7 +23,7 @@ from hyperloom.measure.runner.native.server_options import (
     server_inventory,
     write_inventory,
 )
-from hyperloom.launch.session_base import ServerBase, frozen_base, server_base
+from hyperloom.launch.frozen_base import ServerBase, frozen_base, server_base
 from inference_suite import runner_owned
 
 __all__ = ["SessionServerOptions", "record_session_options", "session_options"]
@@ -32,22 +31,10 @@ __all__ = ["SessionServerOptions", "record_session_options", "session_options"]
 
 @dataclass(frozen=True)
 class SessionServerOptions:
-    """The option list a session keeps, in ``file``; the entry point's
-    :class:`~hyperloom.frameworks.native_builds.ServerOptions`."""
+    """The option list a session keeps, in ``file``."""
 
     file: Path
     inventory: OptionInventory
-
-    def coverage(self, reviewed: Iterable[str]) -> OptionCoverage:
-        """How far ``reviewed``, the spellings a review gives a verdict on, covers the options the base leaves unset."""
-        named = {spelling: self.inventory.option(spelling) for spelling in dict.fromkeys(reviewed)}
-        covered = [option for option in named.values() if option is not None]
-        unset = self.inventory.unset
-        return OptionCoverage(
-            unset=len(unset),
-            missing=tuple(option.name for option in unset if option not in covered),
-            unknown=tuple(spelling for spelling, option in named.items() if option is None),
-        )
 
 
 def record_session_options(session_dir: Path, framework: str, environ: Mapping[str, str]) -> Path | None:
@@ -60,7 +47,7 @@ def record_session_options(session_dir: Path, framework: str, environ: Mapping[s
 
     Raises:
         FrameworkProbeError: The program is not on ``environ``'s ``PATH``, or cannot print its ``--help``.
-        BaseLaunchMismatch: As :func:`~hyperloom.launch.session_base.frozen_base`.
+        BaseLaunchMismatch: As :func:`~hyperloom.launch.frozen_base.frozen_base`.
     """
     kept = inventory_path(session_dir)
     if kept is not None:

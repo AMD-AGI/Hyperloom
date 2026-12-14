@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: MIT
 """Reject commands in agent-facing docs that name a module, subcommand or script that does not exist.
 
-SKILL.md files, agent action docs under ``src/hyperloom/**/actions/``, orchestrator prompts and the
-optimizer references are read by LLM agents, which run the commands in them verbatim. A renamed module
-there fails only at runtime, inside an agent turn. Every ``<python> -m <module>`` must be a
-hyperloom/kernelforge/hyperloom_kb/hyperloom_multibranch module in the source tree with a ``__main__``
-entry (``hyperloom`` itself with a known command) or an allowed external/framework module prefix, and every
-``src/<package>/...py`` script path must exist. General ``docs/`` pages and ``*.sh`` comments are out
+SKILL.md files and agent action docs under ``src/hyperloom/**/actions/`` are read by LLM agents, which
+run the commands in them verbatim. A renamed module there fails only at runtime, inside an agent turn.
+Every ``<python> -m <module>`` must be a hyperloom/kernelforge/hyperloom_kb module in the source tree
+with a ``__main__`` entry (``hyperloom`` itself with a known command) or an allowed external/framework module
+prefix, and every ``src/<package>/...py`` script path must exist. General ``docs/`` pages and ``*.sh`` comments are out
 of scope; see ``docs/reference/upgrade.md`` for launchers and second-tier entry points.
 
 Usage:
@@ -26,7 +25,7 @@ from pathlib import Path
 _THIS_REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_THIS_REPO / "src"))
 
-from hyperloom import cli as hyperloom_cli  # noqa: E402
+from hyperloom.cli import main as hyperloom_cli  # noqa: E402
 
 _DOC_GLOBS = ("**/SKILL.md",)
 # ``-m`` after an interpreter token (python3, /venv/bin/python, "$PYTHON", ${PYTHON}); ``git commit -m`` is not.
@@ -36,7 +35,7 @@ _MAIN_GUARD_RE = re.compile(r"^if __name__ == ['\"]__main__['\"]:", re.MULTILINE
 _EXTERNAL_MODULES = frozenset({"pip"})
 # Framework entrypoints installed outside the Hyperloom tree (e.g. ATOM in setup).
 _EXTERNAL_MODULE_PREFIXES = ("atom.entrypoints.",)
-_RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "kernelforge", "hyperloom_kb", "hyperloom_multibranch"})
+_RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "kernelforge", "hyperloom_kb"})
 _SKIPPED_TOP_DIRS = frozenset({".git", ".venv", "build", "node_modules"})
 
 

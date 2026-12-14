@@ -729,7 +729,7 @@ import hyperloom.host_setup  # noqa: F401
 PY
     if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
       # The bare wheel ships with empty base deps, so the runtime set is
-      # installed here: `llm` (Coordinator backends; openai-codex is the agent
+      # installed here: `llm` (the agents' LLM backends; openai-codex is the agent
       # runtime an OpenAI-only deployment needs to run at all) and `forge` (the
       # built-in kernel-opt agent, which ships in this wheel and used to be
       # installed separately from a KernelForge checkout, and which pulls
@@ -750,7 +750,7 @@ PY
     if "$PYTHON" -c "import claude_agent_sdk" >/dev/null 2>&1; then
       log "claude_agent_sdk OK"
     else
-      warn "claude_agent_sdk not importable after runtime dep install (Coordinator will fail)"
+      warn "claude_agent_sdk not importable after runtime dep install (sessions will fail)"
       [ "$CHECK_ONLY" -eq 1 ] || die "claude_agent_sdk missing"
     fi
     _check_kernelforge_ready
@@ -766,7 +766,7 @@ PY
   if "$PYTHON" -c "import claude_agent_sdk" >/dev/null 2>&1; then
     log "claude_agent_sdk OK"
   else
-    warn "claude_agent_sdk not importable after install (Coordinator will fail)"
+    warn "claude_agent_sdk not importable after install (sessions will fail)"
     [ "$CHECK_ONLY" -eq 1 ] || die "claude_agent_sdk missing"
   fi
   _check_kernelforge_ready
@@ -1657,7 +1657,7 @@ PY
   else
     {
       echo ""
-      echo "# Framework source roots for PolicyGate + flag discovery (auto-probed)"
+      echo "# Framework source roots for patch application + flag discovery (auto-probed)"
       echo "export INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=${roots}"
     } >> "$KERNEL_AGENT_ENV"
   fi

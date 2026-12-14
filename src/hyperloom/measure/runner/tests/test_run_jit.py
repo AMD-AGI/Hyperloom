@@ -44,7 +44,7 @@ from hyperloom.measure.runner import run as run_module
 from hyperloom.measure.runner.hardware import GpuFacts
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
 from hyperloom.measure.spec import MeasurementSpec
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
+from hyperloom.tests.session_fixtures import MI355X_CARD
 from hyperloom.measure.runner.tests.test_run import (  # noqa: F401 - fixtures
     POINT,
     _blob,

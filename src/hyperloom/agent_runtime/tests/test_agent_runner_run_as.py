@@ -7,6 +7,7 @@ wraps the CLI, and a launch that must be isolated and cannot be is refused."""
 from __future__ import annotations
 
 import errno
+import logging
 import os
 import stat
 from pathlib import Path
@@ -15,23 +16,21 @@ from typing import Any
 
 import pytest
 
-from hyperloom_common.bwrap import BwrapProbe
-from hyperloom.common.agent_isolation import AccountIsolation, BwrapIsolation, NoIsolation
+from hyperloom.common.isolation.bwrap import BwrapProbe
+from hyperloom.common.isolation.agent_isolation import AccountIsolation, BwrapIsolation, NoIsolation
 from hyperloom.common.env_safety import RunAs
 from hyperloom.common.tests.test_run_as import _account_exists
-from hyperloom.common import agent_isolation
+from hyperloom.common.isolation import agent_isolation
 from hyperloom_common.proctree import REAP_MARK_ENV
 from hyperloom.agent_runtime import agent_runner
-from hyperloom.agent_runtime.agent_runner import AgentConfigError
+from hyperloom.agent_runtime.agent_backend import AgentConfigError, McpEndpoint
 from hyperloom.agent_runtime.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
     CLAUDE_LOGIN_UNCONFINED,
-    CODEX_BYPASS_FLAG,
     LaunchPlace,
     LaunchStatus,
     SandboxedProcess,
 )
-from hyperloom.agent_runtime.agent_runner import McpEndpoint
 from hyperloom.agent_runtime.tests._agent_fixtures import TOKEN_ENV, make_runner, make_spec, wait_finished
 
 _USER_ENV = "HYPERLOOM_SPECIALIST_USER"
@@ -198,17 +197,20 @@ async def test_a_sandboxed_sessions_liveness_looks_below_the_agents_own_process(
 
 
 async def test_a_claude_without_a_login_a_sandbox_can_show_starts_unconfined_where_it_need_not_be_isolated(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(agent_runner, "_launch_isolation", lambda: _tier("bwrap"))
 
-    _workspace, calls = await _launch(tmp_path)
+    with caplog.at_level(logging.WARNING, logger=agent_isolation.__name__):
+        _workspace, calls = await _launch(tmp_path)
 
     [(argv, kwargs)] = calls
     assert _FAKE_BWRAP not in argv and "pass_fds" not in kwargs  # the CLI itself, not a sandbox
-    assert agent_isolation.session_isolation_lines() == (
-        f"agent isolation: 1 agent launch ran unconfined: {CLAUDE_LOGIN_UNCONFINED}",
-    )
+    said = [r.getMessage() for r in caplog.records if r.name == agent_isolation.__name__]
+    assert said == [
+        f"agents run unconfined on this host, as before: they can read this account's files and credentials "
+        f"({CLAUDE_LOGIN_UNCONFINED})"
+    ]
 
 
 async def test_a_claude_without_a_login_a_sandbox_can_show_is_refused_before_anything_starts_where_it_must_be_isolated(
@@ -223,16 +225,6 @@ async def test_a_claude_without_a_login_a_sandbox_can_show_is_refused_before_any
         await runner.launch(make_spec(tmp_path / "w"))
 
     assert str(refused.value) == CLAUDE_LOGIN_REFUSAL and calls == []
-
-
-async def test_a_sandboxed_codex_runs_with_its_own_sandbox_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(agent_runner, "_launch_isolation", lambda: _tier("bwrap"))
-    codex = ("codex", "exec", "--json", "--sandbox", "workspace-write", "-")
-
-    _workspace, calls = await _launch(tmp_path, argv=codex, backend="codex", mcp=False)
-
-    [(argv, _kwargs)] = calls
-    assert argv[argv.index("--") + 1 :][-5:] == ["codex", "exec", CODEX_BYPASS_FLAG, "--json", "-"]
 
 
 @pytest.mark.parametrize("backend", ["codex", "claude"])

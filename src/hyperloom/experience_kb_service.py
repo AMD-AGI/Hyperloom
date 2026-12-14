@@ -133,7 +133,7 @@ def _workspace_client(command: str) -> RemoteClient:
     if service is not None and service.stale:
         log.warning(
             "The Experience KB service runs with other settings than this environment's (%s); %s uses it as it "
-            "runs, and the next optimize launch or `ensure` applies them",
+            "runs, and the next `ensure` applies them",
             service.stale,
             command,
         )

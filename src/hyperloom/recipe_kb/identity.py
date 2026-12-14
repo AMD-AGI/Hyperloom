@@ -97,18 +97,6 @@ class KbTopology:
     partition_mode: str = ""
 
 
-def resolve_kb_topology(*, session_ep: int) -> KbTopology:
-    """This run's KB topology: the session's EP and the published compute-partition mode."""
-    from hyperloom.common.gpu_partition import published_shape
-
-    try:
-        ep = int(session_ep)
-    except (TypeError, ValueError):
-        ep = 0
-    mode = str((published_shape() or {}).get("mode") or "").strip().upper()
-    return KbTopology(ep=ep, partition_mode=mode)
-
-
 def kb_hardware_slug(gpu_type: str, topology: KbTopology = KbTopology()) -> str:
     """Topology-aware hardware dimension for the recipe ``canonical_id``.
 
@@ -186,7 +174,6 @@ __all__ = [
     "architectures_slug",
     "recipe_canonical_id",
     "KbTopology",
-    "resolve_kb_topology",
     "kb_hardware_slug",
     "detect_framework_version",
 ]

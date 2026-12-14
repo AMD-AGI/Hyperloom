@@ -9,7 +9,7 @@
 # This is NOT a CPU-vs-GPU comparison -- the baseline is the GPU path at its
 # default configuration, and the objective is to configure it better.
 #
-# Env the adapter reads (all optional, all overridable by a lever variant):
+# Env the adapter reads (all optional, all overridable by a change a specialist tests):
 #   MINIMAP2_BIN            path to the built binary
 #   MINIMAP2_REF            reference FASTA
 #   MINIMAP2_READS          reads FASTQ

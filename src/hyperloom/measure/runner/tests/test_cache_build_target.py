@@ -22,12 +22,12 @@ from hyperloom.measure.runner import cache_build
 from hyperloom.measure.runner.cache_build import (
     RUNNER_TARGET_ENV,
     BuildOptions,
-    CacheBuildError,
     CacheConflict,
     WheelSource,
     ensure_runner_cache,
     runner_wheel_target,
 )
+from hyperloom.measure.runner.cache_build_lock import CacheBuildError
 from hyperloom.measure.runner.cache_layout import (
     LOCAL_SOURCE_DIR,
     LOCK_FILE,

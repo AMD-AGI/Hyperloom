@@ -33,7 +33,6 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.gpu_card import GpuCard
-from hyperloom_common.jsonio import read_json
 
 from .._capture_shapes import discover_capture_folder, is_capture_fragment
 from .._trace_inputs import discover_trace_inputs
@@ -57,8 +56,6 @@ DIGEST_JSON, OPS_CSV, DIGEST_MD = "trace_digest.json", "ops.csv", "digest.md"
 WHOLE = "whole"
 #: The share of kernel time below which a coverage measure is warned about.
 COVERAGE_FLOORS = {"stepped": 0.9, "graph_labelled": 0.9, "with_shapes": 0.5, "with_module": 0.5}
-#: The warnings that leave the digest's phase split and shares in doubt, not just some labels.
-DEGRADING_WARNINGS = frozenset({"no_step_annotations", "low_stepped"})
 _PROBE_LIMIT = 8
 _TOP_ROWS = 20
 _US_PER_MS = 1000.0
@@ -440,58 +437,6 @@ class DigestFiles:
     kernel_shares: Path | None
 
 
-def _ops_rows(ops: Path) -> list[dict[str, str]]:
-    try:
-        with ops.open(encoding="utf-8", newline="") as handle:
-            return list(csv.DictReader(handle))
-    except OSError:
-        return []
-
-
-def _top_category(rows: list[dict[str, str]]) -> str | None:
-    by_category: Counter[str] = Counter()
-    for row in rows:
-        by_category[row["category"]] += float(row["time_ms"])
-    return max(by_category, key=by_category.__getitem__) if by_category else None
-
-
-def _top_op(rows: list[dict[str, str]]) -> dict[str, Any] | None:
-    total = math.fsum(float(row["time_ms"]) for row in rows)
-    if total <= 0:
-        return None
-    top = max(rows, key=lambda row: float(row["time_ms"]))
-    return {
-        "name": top["label"],
-        "gpu_pct": round(100.0 * float(top["time_ms"]) / total, 2),
-        "efficiency_pct": float(top["efficiency_percent"]) if top["efficiency_percent"] else None,
-        "bound_type": top["bound"],
-        "category": top["category"],
-    }
-
-
-def workload_summary(markdown: Path) -> dict[str, Any]:
-    """The shares of the GPU span of the digest whose ``digest.md`` is ``markdown`` (compute, idle, exposed
-    communication and copies, in percent), the category with the most kernel time and its largest op, over every phase;
-    ``None`` for each the files beside it do not give (a report of a session recorded before the digest has none beside
-    it)."""
-    line = read_json(markdown.with_name(DIGEST_JSON), {}, require_dict=True).get("timeline") or {}
-    span = float(line.get("span_ms") or 0.0)
-    rows = _ops_rows(markdown.with_name(OPS_CSV))
-    top = _top_op(rows)
-
-    def share(key: str) -> float | None:
-        return round(100.0 * float(line[key]) / span, 2) if span > 0 and key in line else None
-
-    return {
-        "compute_pct": share("compute_ms"),
-        "idle_pct": share("idle_ms"),
-        "comm_pct": share("exposed_comm_ms"),
-        "memcpy_pct": share("exposed_memcpy_ms"),
-        "top_bottleneck": _top_category(rows) if top else None,
-        "top_kernel": top,
-    }
-
-
 def write_digest(digest: TraceDigest, out_dir: Path) -> DigestFiles:
     """Write the digest's files into ``out_dir``."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -514,7 +459,6 @@ def write_digest(digest: TraceDigest, out_dir: Path) -> DigestFiles:
 
 __all__ = [
     "COVERAGE_FLOORS",
-    "DEGRADING_WARNINGS",
     "DIGEST_JSON",
     "DIGEST_MD",
     "OPS_CSV",
@@ -530,6 +474,5 @@ __all__ = [
     "read_rank_trace",
     "graph_launches",
     "timeline",
-    "workload_summary",
     "write_digest",
 ]

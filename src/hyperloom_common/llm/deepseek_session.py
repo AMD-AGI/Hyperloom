@@ -488,14 +488,6 @@ class DeepSeekSession:
             ),
         )
 
-    def reset_conversation(self) -> None:
-        """Drop the held conversation so the next turn opens a fresh one.
-
-        Re-scoping instructions needs this: they ride the first message of a
-        conversation, so a running one cannot be told about a new set.
-        """
-        self._session_id = ""
-
     async def turn(self, prompt: str, *, timeout_sec: float) -> DeepSeekSessionResult:
         """Run one turn on the held conversation and normalize its outcome.
 

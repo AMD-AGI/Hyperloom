@@ -63,37 +63,30 @@ cat /tmp/mm2-baseline/inferencex_result.json
 
 Then under Hyperloom.
 
-> **Point `--framework-path` somewhere disposable, never at your Hyperloom clone.**
-> It is the tree Hyperloom patches: integrating a patch candidate runs
-> `git stash push -u`, `git reset --hard` and `git clean -fd` against it, and commits
-> KEEPs into it. Aimed at the clone you are reading this in, that discards your own
-> uncommitted work — and `stash -u` takes untracked files too, including any dataset
-> you generated there.
-
 Here the workload *has* a checkout of its own — the `minimap2` tree you cloned above — so that is
-what `--framework-path` names. Keep the generated dataset outside it, or the `stash -u` on the first
-patch candidate will take `ref.fa` and `reads.fq` with it:
+what `--framework-path` names. The session snapshots it at start and measures the snapshot; keep
+the generated dataset and the adapter outside it:
 
 ```bash
 # layout: $WORK/minimap2 (the clone), $WORK/data (ref.fa + reads.fq), $WORK/adapter (these files)
 export WORK=~/minimap2-run
 
-export HYPERLOOM_BYPASS_SCRIPTS_DIR="$WORK/adapter"
 export MINIMAP2_BIN="$WORK/minimap2/build/bin/minimap2"
 export MINIMAP2_REF="$WORK/data/ref.fa"
 export MINIMAP2_READS="$WORK/data/reads.fq"
 
-python3 -m hyperloom optimize \
+python3 -m hyperloom run \
+    --workload scriptable \
     --framework custom \
     --framework-path "$WORK/minimap2" \
     --benchmark-scripts-dir "$WORK/adapter" \
-    --model minimap2 --gpu-type mi355x --max-hours 1
+    --model minimap2 --precision bf16 --gpu-type mi355x --max-hours 1
 ```
 
 ## What the sweep is actually optimizing
 
 `--gpu-chain` is **always on**. The baseline is the GPU path at its *auto-detected* configuration,
-and the levers reconfigure it. This is not a CPU-vs-GPU comparison and the adapter makes no such
+and the variants reconfigure it. This is not a CPU-vs-GPU comparison and the adapter makes no such
 claim.
 
 Measured on one MI350X (gfx950), ROCm 7.14, 60 Mbp / 60k synthetic reads, 2 timed iterations:
@@ -121,9 +114,4 @@ trust a speedup**: a configuration that drops alignments will otherwise look lik
 |---|---|
 | `custom_mi355x.sh` | Hyperloom entrypoint; dispatches to the adapter |
 | `_minimap2_bench.sh` | Runs the benchmark, writes `inferencex_result.json` |
-| `levers.json` | Six declared variants over GPU workers, host threads, flush threshold |
 | `gen_reads.py` | Deterministic synthetic reference + reads |
-
-`levers.json` is read by the declared-lever grid in
-[#1546](https://github.com/AMD-AGI/Hyperloom/pull/1546); until that lands the adapter still runs,
-but the variants are not swept.

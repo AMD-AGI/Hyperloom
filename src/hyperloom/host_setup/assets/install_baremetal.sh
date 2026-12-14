@@ -14,9 +14,9 @@
 # Phase 4  credentials     — resolve Anthropic/DeepSeek LLM creds into .env
 # Phase 5  runtime env     — persist bare-metal runtime vars into .env
 #
-# Scope: bare-metal base setup only. Open-source deps and the optimizer runtime
+# Scope: bare-metal base setup only. Open-source deps and the session runtime
 # (io pkg, InferenceX, fa) are installed
-# by the inference_optimizer skill, not here. It STOPS before launching.
+# by install.sh, not here. It STOPS before launching.
 
 set -euo pipefail
 
@@ -296,10 +296,8 @@ export_virtualenv_for_python() {
 # TheRock's pip-packaged ROCm splits libraries across up to three namespace
 # packages (_rocm_sdk_core, _rocm_sdk_libraries, _rocm_sdk_devel; which ones
 # are installed depends on the wheel's build profile), with some libraries
-# nested under subdirs the dynamic loader does not search by default. Mirrors
-# _rocm_sdk_wheel_lib_dirs() in common/preflight/preflight_env.py, which applies this at
-# actual launch; done here too so this check does not false-negative on a
-# stack that will resolve correctly at runtime. No-ops (prints nothing) on a
+# nested under subdirs the dynamic loader does not search by default. Searched
+# here so this check does not false-negative on such a stack. No-ops (prints nothing) on a
 # standard /opt/rocm image, where none of these packages exist.
 rocm_sdk_wheel_lib_dirs() {
   local py="$1"
@@ -973,7 +971,7 @@ PY
 
 # Editable, as in the rocm/atom-dev image, so framework-agent patches land in
 # the tree the server imports. The Rust atomesh build stays off (ATOM_MESH_BUILD
-# unset): the optimizer launches atom.entrypoints.openai_server, not atomesh.
+# unset): a session launches atom.entrypoints.openai_server, not atomesh.
 install_atom_from_source() {
   local py="$1" deps_root="$2" atom_root constraint_file
   atom_root="${ATOM_ROOT:-${deps_root}/atom}"
@@ -2524,7 +2522,7 @@ resolve_credentials() {
   fi
 
   # Export resolved credentials and persist them to .env for the downstream
-  # inference_optimizer skill install and CLI preflight.
+  # install.sh and the session's preflight.
   [ -n "$anthropic_key" ] && export ANTHROPIC_API_KEY="$anthropic_key"
   [ -n "$anthropic_token" ] && export ANTHROPIC_AUTH_TOKEN="$anthropic_token"
   # Subscription token stays in its own variable; mirroring it into an API-key
@@ -2620,8 +2618,7 @@ enable_vllm_aiter_when_available() {
 }
 
 # Persist bare-metal runtime env to .env (single source of truth). PATH-class
-# values are NOT written here; preflight derives them from ROCM_PATH /
-# VIRTUAL_ENV / VLLM_VENV_ROOT at launch (derive_runtime_paths).
+# values are NOT written here.
 write_runtime_dotenv() {
   if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then log "would update runtime env: ${DOTENV}"; return 0; fi
   # FRAMEWORK for downstream demo skills; empty when none is importable. A stale

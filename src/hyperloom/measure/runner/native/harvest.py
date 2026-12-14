@@ -20,7 +20,7 @@ from pathlib import Path
 from hyperloom.measure import fsafe
 from hyperloom.measure.jit.native.record import EXECUTABLE, PLAIN, OutputFile
 from hyperloom.measure.jit.store import BLOBS_DIR
-from hyperloom.measure.runner.cache_layout import file_sha256
+from hyperloom_common.fs_utils import file_sha256
 
 __all__ = ["ELF_MAGIC", "HarvestError", "harvest", "require_executables"]
 

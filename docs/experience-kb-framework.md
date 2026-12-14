@@ -1,124 +1,100 @@
 ---
 myst:
     html_meta:
-        "description": "Learn how Hyperloom records and publishes Framework Experience data, including attempt facts, session breakdowns, and Knowledge Base integration."
-        "keywords": "Hyperloom, Framework Experience, Knowledge Base, session breakdown, SBD V6, experience publication"
+        "description": "Learn how a Hyperloom session publishes what its tests and specialists learnt to the Experience KB at CLOSE, and how later sessions read it back."
+        "keywords": "Hyperloom, Framework Experience, Knowledge Base, Experience KB, experience publication, specialist learnings, recall"
 ---
 
 # Hyperloom framework experience publication
 
-Framework Experience publication is a side effect of SBD V6 export.
-It is separate from Recipe KB reads and writes.
+A session publishes what its tests and its specialists learnt to the
+workspace's Experience KB at CLOSE, and its specialists read what earlier
+sessions published in their startup brief. This is separate from Recipe KB
+reads and writes.
 
-The optimizer owns two ends of it: recording each Framework attempt's facts on
-the SBD V6 timeline, and handing the written `session_breakdown.json` to the
-`hyperloom_kb` package. The projection from attempts to Experiences -- which
-fields become identity, baseline, change, and outcome, and which attempts are
-fit to publish -- is the `hyperloom-sbd-v6` mapping packaged in `hyperloom_kb`
-(see [Experience collection](reference/experience-kb-collect.md)).
+The session owns two ends of it: the export of its blackboard
+(`blackboard/knowledge/experience.py`, `blackboard/knowledge/learnings.py`)
+and the read of each branch (`blackboard/knowledge/recall.py`,
+`blackboard/knowledge/learning_recall.py`). The projection from the export to
+Experiences -- which fields become identity, baseline, change and outcome, and
+which tests are fit to publish -- is the packaged mappings under
+`blackboard/knowledge/mappings/` (see
+[Experience collection](reference/experience-kb-collect.md)).
 
-## What Hyperloom records
+## What a session publishes
 
-Every Experience comes from one row of:
+CLOSE runs three writes, each through its own mapping:
 
-```text
-session_breakdown.timeline[type=framework_agent].ext
-  ├── proposals   reasoning, kb_read_id, rendered_refs
-  └── attempts    measured_against, measurement, config_delta, gates, accuracy,
-                  failure.attribution, reasoning, reasoning_origin,
-                  experience_citations, log_files,
-                  patch_path, patches_applied, patches_reverted, patch_material
-```
+| Mapping | Schema | What it holds |
+|---|---|---|
+| `multibranch-notebook-v1` | `inference-recipe-v1` | The tests of a session graded on output throughput whose change the shared declaration holds: a configuration or a source patch. |
+| `multibranch-recipe-v1` | `multibranch-recipe-v1` | What the shared declaration cannot hold: a change that ships a kernel artifact, and every change of an AgentX session, on the objective it is graded on. Each of the two mappings refuses the other's tests, so no test is recorded twice. |
+| `multibranch-learning-v1` | `multibranch-learning-v1` | Every learning a specialist wrote and did not later supersede, with the tests it cites and how they came out: `measured` when a cited test measured what it says, else `unmeasured`. |
 
-plus the workload identity in `metadata.task_config`. These fields are
-declared in `breakdown/schema_framework.py` (`V6FrameworkAttempt`, `V6FrameworkProposal`).
+A test becomes an Experience when it is a specialist's test of kind `test`
+that the rule gate judged, or that failed by the candidate's own fault. Not
+published: a merge, a profile, accuracy, repro or sweep test (each examines a
+state rather than trying a change), a test still in flight or not measured, a
+judgement waiting on its split, and a landed retraction. A test whose change
+a retraction later undid is still published, its reflection naming the
+retraction.
 
-- **Measured-against stack.** Both arms record the exact configuration an
-  attempt was judged on, not the session's current configuration.
-- **Failure attribution.** Unmeasured attempts are classified as
-  `candidate_caused`, `environment`, `harness`, or `unknown`; only
-  `candidate_caused` failures become Experiences.
-- **Raw logs.** An attempt that records `log_files`, a list of local file paths
-  for the logs that produced it, publishes each file on the Experience's
-  top-level `raw_logs` field; one that records none publishes without raw logs.
-  A directory path is not a file and is not uploaded.
-- **Patch material.** Source attempts record each session-local patch they
-  applied or reverted as `{path, sha256, content}`, in the order `patch_path`,
-  `patches_applied`, `patches_reverted`, whatever their size. A patch outside
-  the session, not UTF-8, or carrying a credential is left out, and an attempt
-  with no recorded patch is not published unless it changed configuration.
-  The published Experience carries the change inline as text, so an attempt
-  whose change content exceeds 32 KiB is recorded but not published.
-- **Configuration from a specialist.** A source attempt records the server args
-  and environment variables its specialist delivered as its `config_delta`.
-  One that delivered no patch is published as a `config_variant` Experience;
-  its `provenance.extra.arm` still says `source`.
+- **Measured-against state.** The parent commit, the experiment repository
+  commit that pins the exact recipe, and the parent's recorded value as the
+  baseline.
+- **Identity.** The session profile under the names `inference-recipe-v1`
+  gives them, plus the intent's target (as `bottleneck`), mechanism and layer,
+  the compute-partition mode of the cards and the prompt dataset.
+- **Reasoning and reflection.** The reasoning is the hypothesis or attempt the
+  specialist logged citing the test; the reflection is its latest learning
+  citing the test, else the result it logged, else the hypothesis it settled.
+- **Refusals.** A mapping refuses a test without a request id, a recorded
+  parent value, a supported decision (`keep`, `revert` or `failed`), a valid
+  outcome value, or specific reasoning (at least 20 characters, and not a
+  generic phrase such as `optimize`); a configuration change that changes
+  nothing; a patch with no fingerprint; a kept test whose required accuracy
+  check did not pass; and, under `multibranch-recipe-v1`, a kernel change that
+  ships no kernel artifact.
 
-## Reasoning provenance
+A judged test changes only while its split is pending, so pending splits wait;
+everything else is published once and reads `unchanged` afterwards.
 
-Configuration variants preserve their authored action-time `reasoning` (and
-record which payload field supplied it in `reasoning_origin`) on the measured
-attempt. Every explore grid the orchestration agent delegates records one
-proposal, and its task carries that proposal's id so its attempts join it. Source candidates preserve discovery reasoning. Gap
-context and post-action result text are recorded when present but are not
-accepted as original decision reasoning, and a provenance label such as
-`llm_direct` is not a substitute for reasoning.
+## Receipts
 
-`rendered_refs` records the Experiences the service injected into the decision
-that produced the proposal; it is exposure, not reliance. A read that matched
-nothing still records its `kb_read_id`, with no `rendered_refs`. What the deciding
-agent says it relied on is `experience_citations`: per variant for the
-orchestration agent, per proposal or per written patch for a specialist, each
-`{id, stance, claim}` with `stance` one of `adopt`, `adapt`, `avoid`, or
-`contrast`. A citation of an Experience that agent was not shown, or with
-another stance, is dropped where the agent's output enters the loop. A grid
-variant that asks for exactly the change a specialist proposed in the same
-macro-cycle also carries that specialist's proposal citations; one that changes
-the proposal carries only the orchestration agent's own. When the Coordinator
-benches untested specialist proposals itself, each grid row carries its
-proposal's whole reasoning and citations, and the grid's one proposal row holds
-every Experience the proposing specialists' reads showed, naming the read when
-a single one fed the grid. Proposal citations do not yet reach an attempt from
-an upstream PR candidate. The
-Experience carries its citations in `provenance.extra.experience_citations`;
-how often a cited Experience worked out is not stored on any record but
-derived by the KB that holds both. Citations, `kb_read_id`, and
-`rendered_refs` are record metadata: they are stored and synced with the
-Experience but never rendered into a prompt.
+Each write leaves its receipt in the session's `MB-reports/`:
+`experience_kb_experiences.json`, `experience_kb_multibranch_experiences.json`
+and `experience_kb_learnings.json`. A receipt lists each test or learning as
+collected (with its Experience id and write status), skipped (with the
+mapping's reason), or errored. The outcome of each write is also under
+`exports.knowledge` in `MB-report.json` and `close.knowledge` in
+[`session_breakdown.json`](reference/session-breakdown.md).
 
-## Publication
+## What a session reads
 
-When `HYPERLOOM_KB_URL` is set, every SBD V6 export calls:
+Each branch's startup brief reads the Experience KB once per focus and branch,
+from every schema the session's tests are published under: an AgentX or
+scriptable session reads `multibranch-recipe-v1`, an InferenceX session both
+`inference-recipe-v1` and `multibranch-recipe-v1`. A recalled Experience
+measured under every condition the session queried with (model, GPU,
+framework, TP, concurrency, bottleneck, sequence lengths, prompt dataset,
+compute-partition mode) is a `prior`; one measured under another condition is
+a lead `to re-verify`, and the brief names the conditions that differ. One
+recorded on another objective than the session's is one to re-verify too.
 
-```python
-collect("hyperloom-sbd-v6", breakdown, receipt=session_dir / "reports" / "experience_collect.json")
-```
+Past sessions' learnings are read from `multibranch-learning-v1` with the
+session's conditions, after this session's own; each says whether it was
+learnt under every one of them, whether tests backed it, and whether it was
+learnt in the other kind of session (AgentX or InferenceX).
 
-The receipt lists each attempt as collected (with its Experience id and write
-status), skipped (with the mapping's reason), or errored. Export failures never
-replace or invalidate `session_breakdown.json`; a network failure spools the
-write for retry. Re-exporting a session is idempotent.
-
-An existing session can be reviewed without writing anything:
-
-```bash
-hyperloom-kb-collect --mapping hyperloom-sbd-v6 \
-  --document /path/to/session/session_breakdown.json --dry-run
-```
-
-AgentX sessions are skipped until the Experience declaration can represent
-their benchmark mode and workload identity. For the same reason an AgentX run
-reads no Experience: every one it could be shown was measured on the synthetic
-workload. A session graded on anything but output throughput is skipped and
-reads nothing too: every Experience records `e2e_throughput@v1`, and its
-KEEP/REVERT decisions answer another objective.
+A read records the Experiences the service rendered into it as
+`rendered_refs`; it is exposure, not reliance.
 
 ## Configuration
 
-Publications go to the workspace's local Experience KB service, which every
-optimize launch starts when it is not serving; while it cannot start,
-publications wait in the workspace's spool. Its configuration and its HTTP
-API are in [Experience KB service](reference/experience-kb.md).
+Publications go to the workspace's local Experience KB service, which the
+session starts when it is not serving; while it cannot start, reads come back
+empty and CLOSE's writes wait in the workspace's spool, which the next launch
+delivers. Its configuration and its HTTP API are in
+[Experience KB service](reference/experience-kb.md).
 
-Publication is disabled only when `HYPERLOOM_KB_URL` is unset. An optimize
-launch warns and continues when the packaged mapping cannot load.
+Publication and reads are disabled only when `HYPERLOOM_KB_URL` is unset.

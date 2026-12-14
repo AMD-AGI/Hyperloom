@@ -8,26 +8,27 @@ from datetime import datetime, timezone
 
 import pytest
 
-from hyperloom_kb import (
+from hyperloom_kb.retrieval_policy import (
     LEXICAL_FUZZY_PROVIDER_REF,
+    LexicalFuzzyProvider,
+    RepresentativePolicy,
+    ResultShape,
+    RetrievalConfiguration,
+    RetrievalPolicyError,
+)
+from hyperloom_kb.schema import (
     Experience,
     ExperienceDeclaration,
     ExperienceStatus,
     FieldDeclaration,
     FieldKind,
     FieldRole,
-    InMemoryExperienceStore,
-    InMemoryQueryViewStore,
-    LexicalFuzzyProvider,
     ObjectiveDeclaration,
     Provenance,
-    RepresentativePolicy,
-    ResultShape,
-    RetrievalCapability,
-    RetrievalConfiguration,
-    RetrievalPolicyError,
-    derive_experience_id,
 )
+from hyperloom_kb.storage import InMemoryExperienceStore
+from hyperloom_kb.query_view import InMemoryQueryViewStore, RetrievalCapability
+from hyperloom_kb.identity import derive_experience_id
 from hyperloom_kb.tests.view_fixtures import publish_view, submit_complete
 
 NOW = datetime(2026, 9, 21, tzinfo=timezone.utc)

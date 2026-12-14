@@ -7,16 +7,8 @@ import json
 
 import pytest
 
-from hyperloom_kb import (
-    ExperienceDeclaration,
-    FieldDeclaration,
-    FieldRole,
-    LLMQueryPlanner,
-    ObjectiveDeclaration,
-    PlannerConfiguration,
-    PlannerExecutionError,
-    ReadRequest,
-)
+from hyperloom_kb.schema import ExperienceDeclaration, FieldDeclaration, FieldRole, ObjectiveDeclaration
+from hyperloom_kb.knowledge_read import LLMQueryPlanner, PlannerConfiguration, PlannerExecutionError, ReadRequest
 
 
 def _declaration() -> ExperienceDeclaration:

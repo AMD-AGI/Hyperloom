@@ -6,11 +6,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from hyperloom_kb import (
+from hyperloom_kb.schema import (
     KNOWLEDGE_FIELDS,
+    MAX_FILE_BYTES,
     METADATA_FIELDS,
     RATIONALE_DEFAULTS,
-    MAX_FILE_BYTES,
     TEXT_MAX_BYTES,
     Experience,
     ExperienceDeclaration,
@@ -25,8 +25,8 @@ from hyperloom_kb import (
     RenderedRef,
     SchemaValidationError,
     UnsupportedSchemaVersion,
-    derive_experience_id,
 )
+from hyperloom_kb.identity import derive_experience_id
 from hyperloom_kb.tests.logs import LOG
 
 NOW = datetime(2026, 9, 4, 20, 0, tzinfo=timezone.utc)

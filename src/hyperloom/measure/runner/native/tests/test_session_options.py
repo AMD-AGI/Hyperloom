@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A single-branch session keeps the option list of the server it built, read once against its frozen base launch."""
+"""A session keeps the option list of the server it built, read once against its frozen base launch."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 from hyperloom.measure.runner.native.server_options import SERVER_OPTIONS_FILE
 from hyperloom.measure.runner.native.session_options import record_session_options, session_options
 from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.launch.session_base import freeze_base
+from hyperloom.launch.frozen_base import freeze_base
 from inference_suite import FrameworkProbeError
 
 _HELP = """\

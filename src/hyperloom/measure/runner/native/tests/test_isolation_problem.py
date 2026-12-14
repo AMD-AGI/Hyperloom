@@ -16,10 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_common.bwrap import BwrapProbe
-from hyperloom_common.tests._bwrap_host import usable_bwrap
+from hyperloom.common.isolation.bwrap import BwrapProbe
+from hyperloom.common.tests._bwrap_host import usable_bwrap
 
-from hyperloom.common.agent_isolation import BwrapIsolation, NoIsolation
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation, NoIsolation
 from hyperloom.common.tests._id_map_helpers import HOST_MAP, ONE_ID_MAP, use_id_maps
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.runner.native import isolated
@@ -42,7 +42,7 @@ WORKING_BWRAP = BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 9, 0), ()))
 
 
 class Bwrap:
-    """Stands in for :func:`~hyperloom.common.agent_isolation.bwrap_isolation`: gives ``found``, counting the asks."""
+    """Stands in for :func:`~hyperloom.common.isolation.agent_isolation.bwrap_isolation`: gives ``found``, counting the asks."""
 
     def __init__(self, found: BwrapIsolation | NoIsolation) -> None:
         self.found, self.asked = found, 0
@@ -316,7 +316,7 @@ def test_a_build_given_a_hosts_refusal_names_its_reasons(root_with_setpriv: None
 
 _ISOLATION_IN_NAMESPACE = """
 import json
-from hyperloom.common.agent_isolation import BwrapIsolation
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.measure.runner.native.isolated import Isolation, account_problem, compile_bwrap, local_isolation
 found, bwrap = local_isolation(lambda unshare: False), compile_bwrap()
 level = found.level if isinstance(found, Isolation) else None

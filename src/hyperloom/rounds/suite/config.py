@@ -20,8 +20,8 @@ A scriptable point (xDiT, or a custom session's own benchmark and eval scripts) 
 with the point's environment (:func:`scriptable_workload`); the quality gate the script writes is its eval, so it
 runs no GSM8K.
 
-:func:`accuracy_config` builds the D9 accuracy round of an AgentX point, and :func:`agentx_client_config` its replay
-against a server that serves a launch of its own (an agent's). :mod:`.rounds` runs the configs built here.
+:func:`agentx_client_config` builds an AgentX point's replay against a server that serves a launch of its own (an
+agent's). :mod:`.rounds` runs the configs built here.
 """
 
 from __future__ import annotations
@@ -43,9 +43,8 @@ from hyperloom.common.agentx_workload import (
     is_agentx_client_key,
     is_agentx_client_script,
 )
-from hyperloom.common.benchmark_config import AgentxLaunch, BenchmarkPoint, is_agentx
+from hyperloom.common.benchmark_config import DATASET_PATH_ENV, AgentxLaunch, BenchmarkPoint, is_agentx
 from hyperloom.common.gain_math import AGENTX_ERROR_RATE_THRESHOLD_PCT
-from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.outside_facts import (
     ENV_CONC,
     ENV_EP,
@@ -69,9 +68,7 @@ from inference_suite.argv import (
     argv_flag_occurrences,
     canonical_flag_name,
     is_flag,
-    json_object,
     normalize_argv,
-    parse_removal_specs,
     remove_server_args,
 )
 from inference_suite.contracts import (
@@ -88,7 +85,6 @@ from inference_suite.contracts import (
     EvalProbe,
     EvalTask,
     FixedWorkload,
-    GoldenUse,
     LaunchDelta,
     Lifecycle,
     LifecycleMode,
@@ -104,7 +100,6 @@ from inference_suite.contracts import (
     WorkloadKind,
 )
 from inference_suite.frameworks import Framework, FrameworkKind, ModelFileError, framework_facts
-from inference_suite.golden import real_acceptance
 
 from ..gpu.gpu_pin import ROCR_AUTOFILL_ENV
 from ..workload.workload_envs import QUALITY_REF_ENV
@@ -893,79 +888,10 @@ def _layer_over_base(launch: AgentxLaunch, base: BaseLaunch, point_env: Mapping[
     )
 
 
-def _real_acceptance_layer(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:
-    """``user`` with every acceptance simulation the composed launch would run taken out: its own, and what it would
-    inherit from ``base``'s args and env, which it removes and, for a speculative config, restates without the
-    simulation. The draft stays."""
-    args, env = real_acceptance(user.args_add, user.env_set)
-    real_args, real_env = real_acceptance(base.args, base.env)
-    inherited = dict(argv_flag_occurrences(base.args))
-    real = dict(argv_flag_occurrences(real_args))
-    layered = {name for name, _ in argv_flag_occurrences(args)}
-    layered |= {canonical_flag_name(flag) for flag, _ in parse_removal_specs(list(user.args_remove))}
-    removed = sorted(f"--{name}" for name in inherited.keys() - real.keys() - layered)
-    restated = [
-        token
-        for name, value in real.items()
-        if name not in layered and (json_object(value) or value) != (json_object(inherited[name]) or inherited[name])
-        for token in (f"--{name}", value)
-    ]
-    unset = sorted(base.env.keys() - real_env.keys() - env.keys() - set(user.env_unset))
-    return replace(
-        user,
-        args_add=(*args, *restated),
-        args_remove=(*user.args_remove, *removed),
-        env_set=env,
-        env_unset=(*user.env_unset, *unset),
-    )
-
-
-def accuracy_config(
-    document: Mapping[str, object], base: BaseLaunch, settings: RoundSettings, timeout_sec: float
-) -> SuiteConfig:
-    """The accuracy round of the point ``document``: its launch on ``base`` with every acceptance simulation taken
-    out, eval only. The base's golden layer is left out (D9), and a forced acceptance the point's own layer sets or
-    inherits from the base's args and env is removed (:func:`~inference_suite.golden.real_acceptance`), so the eval
-    scores the target model's own text; an AgentX point's launch is its AgentX server's, any other point's the fixed
-    round's.
-
-    The round owns its server, so a client-only session, whose server is someone else's, has no accuracy round.
-    ``timeout_sec`` bounds the server's boot and the eval each.
-
-    Raises:
-        ConfigError: When the point does not run the session base, names another framework or topology than ``base``,
-            or the session's rounds measure an external server.
-    """
-    bench = _bench(document)
-    if settings.server_url is not None:
-        raise ConfigError("an accuracy round owns its server, and a client-only session's server is external")
-    point = _point_of(bench, timeout_sec, timeout_sec)
-    point = replace(point, model=point.text(_MODEL_PATH_ENV) or point.model)
-    _check_base(point, base)
-    if is_agentx(bench):
-        server = _agentx_server(point, bench, base, settings)
-    else:
-        server = _server(point, base, settings, None, _user_layer(point, base))
-    return SuiteConfig(
-        server=replace(
-            server,
-            user=_real_acceptance_layer(server.user, base),
-            golden=GoldenUse.APPLY if base.golden_al is None else GoldenUse.EXCLUDE,
-        ),
-        workload=WorkloadKind.NONE,
-        eval=_eval(point, enabled=True),
-        telemetry=settings.telemetry,
-        lifecycle=Lifecycle(LifecycleMode.OWN),
-        deadlines=_deadlines(point, settings),
-        paths=settings.paths,
-    )
-
-
 __all__ = [
     "MEASURED_SEED",
     "SERVER_HOST",
     "WARMUP_SEED",
-    "accuracy_config",
     "agentx_client_config",
     "RoundSettings",
     "fixed_workload",

@@ -12,7 +12,7 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import Any, NamedTuple, NoReturn
 
-from hyperloom.common.env_safety import redact_secret_values
+from hyperloom_common.secret_values import redact_secret_values
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT, TPOT_P50_MS, constraint_fields
 from inference_suite.contracts import RunLayout
 

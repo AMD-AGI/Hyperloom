@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.measure.compile import EnvEntry
+from hyperloom.measure.jit.native.needs import EnvEntry
 from hyperloom.measure.docs import DocumentError
 from hyperloom.measure.jit.native.key import BuildInputs, native_digest
 from hyperloom.measure.runner.native.tests._native import BUILDER_IMAGE, OTHER_IMAGE

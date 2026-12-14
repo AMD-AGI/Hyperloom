@@ -3,6 +3,6 @@
 
 """``python -m hyperloom <command>``."""
 
-from hyperloom.cli import main
+from hyperloom.cli.main import main
 
 raise SystemExit(main())

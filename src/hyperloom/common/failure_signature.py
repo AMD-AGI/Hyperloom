@@ -55,7 +55,7 @@ RESOURCE_CONSTRAINT = "resource_constraint"
 # is a kernel's own launch configuration, and the tool that reports it names the
 # fix ("reducing block sizes or num_stages may help").
 KERNEL_RESOURCE_LIMIT = "kernel_resource_limit"
-# Accuracy-eval triggers (values match hyperloom.rounds.accuracy_gate EVAL_KIND_*): a booting baseline whose accuracy is below the
+# Accuracy-eval triggers: a booting baseline whose accuracy is below the
 # floor, an eval cut short because generation never terminated, and a crashed eval run.
 ACCURACY_BELOW_FLOOR = "accuracy_below_floor"
 EVAL_GENERATION_PATHOLOGY = "eval_generation_pathology"
@@ -74,9 +74,6 @@ ENGINE_CAPACITY_LINE = re.compile(
     r"|No available memory for the cache blocks"
     r"|is larger than the maximum number of tokens that can be stored in KV cache"
 )
-#: vLLM refusing to start on a card with less free memory than the launch's utilization asks for. Another process holding
-#: the card reads the same as the launch's own utilization, so the line names neither as the cause.
-DEVICE_MEMORY_SHORTFALL_LINE = re.compile(r"Free memory on device .* is less than desired GPU memory utilization")
 
 # --- Result model ----------------------------------------------------------
 
@@ -468,64 +465,6 @@ def is_engine_capacity_error(text: str) -> bool:
     return ENGINE_CAPACITY_LINE.search(text) is not None
 
 
-# --- Request model ---------------------------------------------------------
-
-
-# --- Runnable gate ---------------------------------------------------------
-
-
-def runnable_decision(
-    *,
-    served: bool,
-    correctness_ok: bool | None,
-) -> tuple[bool, str]:
-    """Decide whether an enablement patch made the combo *run*.
-
-    ``served`` is the workload's own measurement: a benchmark only reports one
-    after the client completed requests against the server, so it observes the
-    serving directly rather than inferring it. A log scan cannot: it answers
-    how far a boot climbed and where it stopped, which is the separate question
-    ladder arithmetic over two observations exists for.
-
-    Args:
-        served: Whether the attempt produced a usable measurement.
-        correctness_ok: Minimal-correctness result; ``None`` if not evaluated.
-
-    Returns:
-        tuple[bool, str]: ``(runs, reason)``.
-    """
-    if not served:
-        return False, "the workload measured nothing, so the server never served"
-    if correctness_ok is False:
-        return False, "the server served but the minimal correctness check failed"
-    return True, "the server serves" + ("" if correctness_ok is None else " and passes minimal correctness")
-
-
-# Evidence that a dtype/capability miss is backed by a *compiled* op rather than pure-Python guard logic: a native
-# symbol, an .so/kernel/op reference, or a named compiled backend.
-_NATIVE_EVIDENCE_RE = re.compile(
-    HIP_UNDEFINED_SYMBOL + r"|\.so\b|_C\b|aiter|sgl[_-]?kernel|hip[a-z]*kernel|"
-    r"\bkernel\b|custom[_ ]?op|torch\.ops|extension module|"
-    r"\bfp4\b|\bfp8\b|marlin|cutlass",
-    re.IGNORECASE,
-)
-
-
-def is_targeted_build_candidate(
-    signature: FailureSignature,
-    launch_log: str = "",
-) -> bool:
-    """Whether a residual gap is a *compiled* component miss."""
-    if signature.bridge_layer in ("build", "rocm_hip"):
-        return True
-    if signature.kind == HIP_KERNEL_MISSING:
-        return True
-    if signature.kind == UNSUPPORTED_DTYPE:
-        evidence = f"{signature.offending_symbol or ''}\n{signature.raw_excerpt or ''}\n{launch_log or ''}"
-        return bool(_NATIVE_EVIDENCE_RE.search(evidence))
-    return False
-
-
 #: The exception a failed import raised, ``ImportError: message`` or ``ModuleNotFoundError: message`` after an optional
 #: log prefix. A server that skips a model whose imports fail logs ``Ignore import error when loading <module>: ...``
 #: and carries on; that line is not an exception and does not match.
@@ -555,7 +494,6 @@ __all__ = [
     "ACCURACY_BELOW_FLOOR",
     "ARGV_INVALID",
     "CAPABILITY_DISABLED",
-    "DEVICE_MEMORY_SHORTFALL_LINE",
     "EVAL_GENERATION_PATHOLOGY",
     "ENGINE_CAPACITY_LINE",
     "EVAL_RUNTIME_FAILURE",
@@ -580,6 +518,4 @@ __all__ = [
     "classify_failure",
     "framework_unimportable_line",
     "is_engine_capacity_error",
-    "is_targeted_build_candidate",
-    "runnable_decision",
 ]

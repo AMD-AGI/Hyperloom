@@ -20,38 +20,29 @@ from typing import Any
 
 import pytest
 
-from hyperloom_kb import (
+from hyperloom_kb import RemoteClient, RemoteClientError, RemoteConfig, RemoteExperienceKB, load_declaration
+from hyperloom_kb.schema import (
     Experience,
     ExperienceDeclaration,
-    ExperienceHTTPService,
-    ExperienceStart,
     ExperienceStatus,
     FieldDeclaration,
     FieldKind,
     FieldRole,
     FileRef,
-    HTTPServiceConfig,
-    HTTPServiceError,
-    LLMQueryPlanner,
     ObjectiveDeclaration,
-    PlannerConfiguration,
     Provenance,
-    ReadQuery,
-    RemoteClient,
-    RemoteClientError,
-    RemoteConfig,
-    RemoteExperienceKB,
     RenderedRef,
-    create_http_server,
-    derive_experience_id,
-    experience_kb_from_env,
-    file_ref,
-    load_declaration,
 )
+from hyperloom_kb.remote import ExperienceStart, ReadQuery
+from hyperloom_kb.knowledge_read import LLMQueryPlanner, PlannerConfiguration
+from hyperloom_kb.http_service import create_http_server
+from hyperloom_kb.identity import derive_experience_id
+from hyperloom_kb.runtime import experience_kb_from_env
+from hyperloom_kb.files import file_ref
 from hyperloom_kb.config import PACKAGED_DECLARATION
 from hyperloom_kb import database as database_module
 from hyperloom_kb.database import Database, open_database
-from hyperloom_kb.experience_service import code_digest
+from hyperloom_kb.experience_service import ExperienceHTTPService, HTTPServiceConfig, HTTPServiceError, code_digest
 from hyperloom_kb.tests.conftest import fresh_database
 
 NOW = datetime(2026, 9, 28, tzinfo=timezone.utc)

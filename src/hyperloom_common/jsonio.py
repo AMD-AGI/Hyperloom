@@ -14,7 +14,6 @@ from typing import Any, Callable, Iterable, Iterator
 
 # Matches a ```json or ``` fenced block, capturing its content as group 1.
 _FENCED_BLOCK_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```")
-_EMPTY_UNSET = object()
 
 
 def _iter_json_objects(text: str) -> Iterator[dict[str, Any]]:
@@ -60,18 +59,10 @@ def read_json_strict(
     path: Path,
     *,
     require_dict: bool = False,
-    empty_value: Any = _EMPTY_UNSET,
     errors: str = "strict",
 ) -> Any:
-    """Parse JSON from *path*, raising ``OSError`` / ``ValueError`` on any failure.
-
-    ``empty_value``, when given, is returned for a blank file instead of a decode error.
-    """
-    text = path.read_text(encoding="utf-8", errors=errors)
-    if empty_value is not _EMPTY_UNSET and not text.strip():
-        data = empty_value
-    else:
-        data = json.loads(text)
+    """Parse JSON from *path*, raising ``OSError`` / ``ValueError`` on any failure."""
+    data = json.loads(path.read_text(encoding="utf-8", errors=errors))
     if require_dict and not isinstance(data, dict):
         raise _not_object(path, data)
     return data

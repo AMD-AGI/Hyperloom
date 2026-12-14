@@ -191,7 +191,7 @@ facts:
       tuning: PYTORCH_TUNABLEOP_TUNING
       table: PYTORCH_TUNABLEOP_FILENAME
     examples:
-      - "hyperloom_multibranch.toolbox.acceptance: a launch with ENABLED=1 and TUNING not 0 is refused as online tuning"
+      - "hyperloom.toolbox.acceptance: a launch with ENABLED=1 and TUNING not 0 is refused as online tuning"
       - "hyperloom.measure.compile: PER_DEVICE_TABLE_ENVS lists FILENAME, the table that is placed once per device ordinal"
 
   inferencex_benchmark_envs:
@@ -385,8 +385,8 @@ facts:
     names:
       env: AITER_LOG_TUNED_CONFIG
     examples:
-      - "hyperloom_multibranch.toolbox.table_hits: a table is called not exercised only when a server with this variable set logged no hit in its rows"
-      - "hyperloom_multibranch.toolbox.planner: every point it plans launches its server with this variable at 1, a baseline's and a candidate's alike"
+      - "hyperloom.toolbox.table_hits: a table is called not exercised only when a server with this variable set logged no hit in its rows"
+      - "hyperloom.toolbox.planner: every point it plans launches its server with this variable at 1, a baseline's and a candidate's alike"
 
   aiter_tuned_hit:
     kind: log_regex
@@ -501,7 +501,7 @@ facts:
       error_class: InvalidInferenceResultError
     examples:
       - "hyperloom.measure.agentx_requests: a failed request whose error class is this one is a no-content failure, every other failed request a transport failure"
-      - "hyperloom_multibranch.toolbox.hosted_executor: the classes a result carries for each measured round of an AgentX test are read from the export with this"
+      - "hyperloom.toolbox.hosted_executor: the classes a result carries for each measured round of an AgentX test are read from the export with this"
 
   hub_rate_limited:
     kind: log_regex
@@ -560,7 +560,7 @@ facts:
     names:
       always_purposes: "baseline final"
     examples:
-      - "hyperloom_multibranch.toolbox.check_triggers: a test whose purpose is one of always_purposes runs the long-context check, with the purpose as the reason"
+      - "hyperloom.toolbox.check_triggers: a test whose purpose is one of always_purposes runs the long-context check, with the purpose as the reason"
 
   short_prompt_touch:
     kind: log_regex
@@ -731,7 +731,7 @@ facts:
       llamacpp: ggml-org/llama.cpp
       atom: ROCm/ATOM
     examples:
-      - "hyperloom_multibranch.toolbox.tools.upstream_pr: a search names a repository by its GitHub URL, and is refused unless the owner/name of that URL is one of these"
+      - "hyperloom.toolbox.tools.upstream_pr: a search names a repository by its GitHub URL, and is refused unless the owner/name of that URL is one of these"
 
   component_layout_sglang:
     kind: component_layout
@@ -1494,7 +1494,7 @@ facts:
       speculative_stats: "draft acceptance ="
       host_loop: "tools/server/server-context.cpp, common/sampling.cpp, common/speculative.cpp"
     examples:
-      - "hyperloom.specialist_prompts.native_discovery: the section that tells a specialist of a checkout-built server where to read its options, its auxiliary model flag and a round's timing lines"
+      - "hyperloom.specialist.native_discovery: the section that tells a specialist of a checkout-built server where to read its options, its auxiliary model flag and a round's timing lines"
       - "hyperloom.agent_runtime.model_dirs: a launch that spells one of aux_model_flags names an auxiliary model file, whose directory the specialist lists"
       - "slot print_timing: id  0 | task 6888 |        eval time =   15449.58 ms /   512 tokens (   30.23 ms per token,    33.08 tokens per second)"
       - "slot print_timing: id  0 | task 6888 | draft acceptance = 0.30000 (  306 accepted /  1020 generated), mean len =  2.49"

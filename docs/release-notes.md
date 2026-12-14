@@ -22,6 +22,63 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **The multi-branch modules are part of `hyperloom`; module paths changed.** **Breaking:** the
+  `hyperloom_multibranch` package is gone and its modules are `hyperloom`'s (`hyperloom_multibranch.scheduling` is
+  `hyperloom.scheduling`, but the modules a session is built from are `hyperloom.session`'s, `hyperloom_multibranch.cli` is `hyperloom.cli.session`, the former `hyperloom.cli` module
+  is `hyperloom.cli.main`, and `hyperloom.launch.session_base` is `hyperloom.launch.frozen_base`); `hyperloom.inference_optimizer`, `hyperloom.orchestrator` and
+  `hyperloom.multibranch_entry` are deleted, and the bubblewrap probe is
+  `python -I -m hyperloom.common.isolation.bwrap probe`. No old module path is forwarded:
+  `python -m hyperloom_multibranch` prints `No module named hyperloom_multibranch`, and a `rebuild.sh` an earlier
+  `hyperloom enablement` wrote fails at its last line. The `hyperloom` and `hyperloom-multibranch` commands, their
+  options and output, the files a session writes and the `hyperloom_multibranch.component_agents` entry-point group
+  are unchanged, except that three outputs say `hyperloom` where they said `hyperloom-multibranch`, under either command: the usage and usage errors (`usage: hyperloom run ...`, `hyperloom: error: ...`), the prefix of the session's own messages (`hyperloom: cannot run a session, ...`), and the `component` tag of the session's judge and authoring LLM calls under `HYPERLOOM_LLM_ATTRIBUTION`. A hosted campaign spec that says `"flow": "single"` is refused as any unknown flow is, and one with neither `flow` nor `multibranch` passes the entry's check and is refused after the installer, naming `multibranch.workload`. `hyperloom run`, `final-only`, `review`, `enablement` and `conc-sweep` run the session in their own
+  process, so its command line stays `hyperloom run …`; a hosted leg runs `python -m hyperloom.cli.session hosted
+  run`. Reinstall (`pip install -e .` or the new wheel) to regenerate the `hyperloom` and `hyperloom-multibranch`
+  commands: one an earlier editable install generated fails with `TypeError: 'module' object is not callable`. See [Upgrade](reference/upgrade.md#required-the-multi-branch-modules-moved-into-hyperloom).
+  The round-library code only `hyperloom optimize` reached is deleted with it (`hyperloom.rounds.accuracy_gate`,
+  `.task_progress`, `.benchmark_config`, `.aiter_shape_lookups`, `.workload.agentx_preflight`,
+  `.workload.agentx_report`, the subprocess watchdog, the GEAK handoff resolvers and the session reap); see
+  [Upgrade](reference/upgrade.md#required-the-modules-only-hyperloom-optimize-ran-are-removed).
+  The detached targeted-build driver (`python -m hyperloom.build_runtime.targeted_build`) and the single-branch
+  native-build entry (`hyperloom.frameworks.native_builds`, `hyperloom.measure.runner.native.session_engine`,
+  `hyperloom.rounds.candidate_builds`) are deleted too; `hyperloom enablement` builds and installs as before.
+
+- **Dead helpers in `hyperloom.common` are removed.** `hyperloom.common.subprocess_bridge` and
+  `.agent_runtime_requirements` are deleted, with about fifty names nothing but their tests called;
+  `HYPERLOOM_CLAUDE_CLI_PATH`, which nothing read, is no longer documented; an unconfined agent sandbox logs the same
+  one WARNING an unconfined specialist launch does. See
+  [Upgrade](reference/upgrade.md#required-the-modules-only-hyperloom-optimize-ran-are-removed).
+
+- **Python names nothing in Hyperloom called are removed.** No command, flag, setting or session file changes;
+  out-of-tree Python that imports one of them fails. Among them: the one-shot `dsh` headless launch of
+  `hyperloom.agent_runtime.dsh_launch`, the codex argv rewrite of `launch_env` (`CODEX_BYPASS_FLAG` is in
+  `hyperloom.specialist.backends.codex`; the one-time `codex runs with its own sandbox off` log line is gone), the
+  bring-up observation read-back, the framework source-tree resolvers and display accessors, `sandbox.OutputSinks`, and
+  the roofline's baseline-config, server-args and diffusion code
+  (`compute_roofline_breakdown_from_state` is `compute_roofline_breakdown` with explicit arguments). See
+  [Upgrade](reference/upgrade.md#required-python-names-nothing-in-hyperloom-called-are-removed).
+
+- **Each Python name is imported from the module that defines it.** No command, flag, setting or session file
+  changes. `hyperloom.contracts.blackboard.peers` and `hyperloom.contracts.build` are deleted, `hyperloom_kb` keeps
+  thirteen names at its top level, `hyperloom.toolbox.tools` exports nothing, and the AgentX workload readers are in
+  `hyperloom.common.benchmark_config`; out-of-tree Python that imported a name through a module that only passed it on
+  fails. See [Upgrade](reference/upgrade.md#required-each-python-name-is-imported-from-the-module-that-defines-it).
+
+- **The native build check, the D9 accuracy round and the candidate and runner launch layers are removed.**
+  **Breaking:** `python -m hyperloom.measure.runner.native.build_check` and the single-lineage native session path
+  behind it, the unused D9 AgentX accuracy round (`run_accuracy_suite_round`, `accuracy_config`), the
+  inference-suite candidate and runner launch layers (`RunnerLayer`, `server.candidate`, `server.runner`) and the
+  `CLIENT_SCRIPT` file client with `INFERENCE_SUITE_CLIENT_ROOT` had no caller and are gone. A round's launch is base,
+  user, golden, guard, metrics flag and profiler, as before for every real config; a `config.yaml` an earlier release
+  wrote is refused for its empty `server.candidate` and `server.runner` keys, and a round's `config_sha256` changes.
+  `SECONDS_PER_HOUR` is defined once, in `hyperloom_common.timeutil`, and `hyperloom.hosted.toolbox_inputs` is folded
+  into `hyperloom.scheduling.hosted_peers`. See
+  [Upgrade](reference/upgrade.md#required-the-native-build-check-the-accuracy-round-and-the-candidate-and-runner-launch-layers-are-removed).
+
+- **A local runner's repository named by a `file://` URL with `%` escapes is bound at the decoded path.** A
+  repository such as `file:///data/my%20mirrors/inferencex.git` was bound at `my%20mirrors`, not at `my mirrors`,
+  the directory its runner fetches from; both sides now decode the URL the same way.
+
 - **A multi-branch command can set the power cap and the performance level its session declares, and puts them
   back.** `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` take
   `--apply-gpu-power-settings`, the option `hyperloom optimize` had. On the cards of the command's integer

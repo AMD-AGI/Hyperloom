@@ -5,12 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hyperloom.rounds.runtime_findings import (
-    correctness_fix_refusal,
-    persist_runtime_findings,
-    render_runtime_findings,
-    scan_server_log,
-)
+from hyperloom.rounds.runtime_findings import persist_runtime_findings, scan_server_log
 
 
 def _write(tmp_path: Path, text: str, name: str = "server.log") -> str:
@@ -55,6 +50,18 @@ def test_vllm_log_reports_each_rule_once_per_subject(tmp_path):
         "engine_adjusted": "not_detected",
         "runtime.traceback": "not_detected",
     }
+
+
+def test_an_aiter_miss_counts_each_shape_it_names_and_a_hit_counts_none(tmp_path):
+    log = (
+        "[aiter] shape is M:512, N:5120, K:17408, q_dtype_w:torch.float8_e4m3fn, "
+        "not found tuned config in /x/candidate.csv, will use default config!\n"
+        "(Worker_TP7 pid=380239) [aiter] shape is M:16384, N:4608, K:8192 dtype='torch.bfloat16' "
+        "found padded_M: 8192, N:4608, K:8192 is tuned on cu_num = 256 in /x/merged_tuned_dense_bf16.csv,\n"
+        "[aiter] shape is M:8192, N:7168, K:5120, not found tuned config in /x/candidate.csv, will use default!\n"
+    )
+
+    assert _detected(scan_server_log(_write(tmp_path, log), "vllm")) == [("aiter.tuned_miss", "aiter_tuned_config", 2)]
 
 
 def test_unknown_env_reports_only_declared_names(tmp_path):
@@ -198,10 +205,11 @@ def test_clearing_the_gate_resolves_it_while_another_path_stays_disabled(tmp_pat
     )
     after = scan_server_log(_write(tmp_path, fused, "after.log"), "sglang")
 
-    assert correctness_fix_refusal(before, after, "feature_disabled:HIP shared experts fusion") == ""
-    assert correctness_fix_refusal(before, after, "feature_disabled:Shared experts fusion") == (
-        "feature_disabled:Shared experts fusion is still detected on the candidate run"
-    )
+    assert ("feature_disabled", "HIP shared experts fusion", 1) in _detected(before)
+    assert [(rule, subject) for rule, subject, _ in _detected(after) if rule == "feature_disabled"] == [
+        ("feature_disabled", "DSA KPool metadata fusion"),
+        ("feature_disabled", "Shared experts fusion"),
+    ]
 
 
 def test_disabled_patterns_ignore_lowercase_and_plural_mentions(tmp_path):
@@ -318,106 +326,6 @@ def test_evidence_is_flattened_and_defanged(tmp_path):
     assert finding["evidence"] == "WARNING Disabling cascade attention \u2039script\u203a`\u200b``"
 
 
-def test_render_lists_detected_then_clear_then_unknown(tmp_path):
-    log = _write(tmp_path, VLLM_LOG)
-    slot = tmp_path / "slot"
-    persist_runtime_findings(scan_server_log(log, "vllm", declared_env=("VLLM_MOE_N_SPLIT_SCHEDULE",)), slot=slot)
-
-    out = render_runtime_findings({"launch_evidence_path": str(slot / "launch_evidence.json")})
-
-    assert out.splitlines() == [
-        f"runtime findings for {log} [vllm]",
-        "- detected [perf_path] aiter.tuned_miss:aiter_tuned_config x2: [aiter] shape is M:64, N:7168, K:2048, "
-        "not found tuned config in /tmp/bf16_tuned_gemm.csv, will use default",
-        "- detected [perf_path] feature_disabled:fuse_rope_kvcache x2: (EngineCore_DP0 pid=12) WARNING 10-09 "
-        "12:00:01 [compilation.py:1183] fuse_rope_kvcache is enabled, but splitting_ops is None and Inductor "
-        "graph partition is not enabled.Disabling fuse_rope_kvcache.Please either set splitting_ops to an empty "
-        "list []or set use_inductor_graph_partition to True to enabl",
-        "- detected [correctness] vllm.unknown_env:VLLM_MOE_N_SPLIT_SCHEDULE x1: (APIServer pid=11) WARNING "
-        "10-09 12:00:00 [interface.py:1461] Unknown vLLM environment variable detected: VLLM_MOE_N_SPLIT_SCHEDULE",
-        "- not_detected: capability_disabled, engine_adjusted, runtime.traceback",
-    ]
-
-
-def test_render_reports_missing_slot_and_file(tmp_path):
-    assert render_runtime_findings({}) == "(no measurement slot recorded for the current best)"
-    missing = tmp_path / "slot" / "launch_evidence.json"
-    assert render_runtime_findings({"launch_evidence_path": str(missing)}) == (
-        f"(no runtime findings written at {tmp_path / 'slot' / 'runtime_findings.json'})"
-    )
-
-
-def test_render_lists_unknown_reason(tmp_path):
-    persist_runtime_findings(scan_server_log(None, "custom"), slot=tmp_path)
-
-    out = render_runtime_findings({"launch_evidence_path": str(tmp_path / "launch_evidence.json")})
-
-    assert out.splitlines() == [
-        "runtime findings for (no server log) [custom]",
-        "- unknown: feature_disabled (no_server_log)",
-        "- unknown: capability_disabled (no_server_log)",
-        "- unknown: aiter.tuned_miss (no_server_log)",
-        "- unknown: runtime.traceback (no_server_log)",
-    ]
-
-
-def _report(*findings: tuple[str, str, str, str]) -> dict:
-    return {
-        "findings": [
-            {"rule_id": r, "category": c, "status": s, "subject": subj, "count": 1, "evidence": "", "reason": ""}
-            for r, c, s, subj in findings
-        ]
-    }
-
-
-def test_correctness_fix_refusal_cases():
-    env = "vllm.unknown_env"
-    before = _report(
-        (env, "correctness", "detected", "VLLM_FOO"),
-        ("runtime.traceback", "correctness", "detected", "RuntimeError"),
-        ("feature_disabled", "perf_path", "detected", "fuse_rope_kvcache"),
-    )
-    resolved = _report((env, "correctness", "not_detected", ""))
-    other_env = _report((env, "correctness", "detected", "VLLM_BAR"))
-    still = _report((env, "correctness", "detected", "VLLM_FOO"))
-    blind = _report((env, "correctness", "unknown", ""))
-
-    assert correctness_fix_refusal(before, resolved, f"{env}:VLLM_FOO") == ""
-    assert correctness_fix_refusal(before, other_env, f"{env}:VLLM_FOO") == ""
-    assert correctness_fix_refusal(before, still, f"{env}:VLLM_FOO") == (
-        f"{env}:VLLM_FOO is still detected on the candidate run"
-    )
-    assert correctness_fix_refusal(before, blind, f"{env}:VLLM_FOO") == (
-        f"{env} was not observable on the candidate run"
-    )
-    assert correctness_fix_refusal(before, resolved, f"{env}") == f"resolves_finding {env!r} is not rule_id:subject"
-    assert correctness_fix_refusal(None, resolved, f"{env}:VLLM_FOO") == "no runtime findings for the current best"
-    assert correctness_fix_refusal(before, None, f"{env}:VLLM_FOO") == "no runtime findings for the candidate run"
-    assert correctness_fix_refusal(before, resolved, f"{env}:VLLM_ABSENT") == (
-        f"{env}:VLLM_ABSENT is not detected on the current best"
-    )
-
-
-def test_fallback_rules_can_justify_a_correctness_fix():
-    rules = ("feature_disabled", "capability_disabled", "comm.custom_ar_disabled", "comm.multimem_allgather_disabled")
-    before = _report(*((rule, "perf_path", "detected", "x") for rule in rules))
-    resolved = _report(*((rule, "perf_path", "not_detected", "") for rule in rules))
-
-    assert [correctness_fix_refusal(before, resolved, f"{rule}:x") for rule in rules] == ["", "", "", ""]
-
-
-def test_unlisted_rules_cannot_justify_a_correctness_fix():
-    rules = ("runtime.traceback", "aiter.tuned_miss", "engine_adjusted")
-    before = _report(*((rule, "correctness", "detected", "x") for rule in rules))
-    resolved = _report(*((rule, "correctness", "not_detected", "") for rule in rules))
-
-    assert [correctness_fix_refusal(before, resolved, f"{rule}:x") for rule in rules] == [
-        "runtime.traceback cannot justify a correctness fix",
-        "aiter.tuned_miss cannot justify a correctness fix",
-        "engine_adjusted cannot justify a correctness fix",
-    ]
-
-
 def test_persist_writes_slot_file(tmp_path):
     report = scan_server_log(None, "custom")
     persist_runtime_findings(report, slot=tmp_path / "variant_00_x")
@@ -462,12 +370,3 @@ def test_the_report_of_any_other_server_has_the_keys_and_the_version_it_had(tmp_
             report = scan_server_log(path, framework)
             assert sorted(report) == ["findings", "framework", "log_path", "schema_version"]
             assert report["schema_version"] == 1
-
-
-def test_render_ends_with_the_timing_lines_of_the_log(tmp_path):
-    log = _write(tmp_path, LLAMA_SERVER_LOG)
-    persist_runtime_findings(scan_server_log(log, "llamacpp"), slot=tmp_path / "slot")
-
-    out = render_runtime_findings({"launch_evidence_path": str(tmp_path / "slot" / "launch_evidence.json")})
-
-    assert [line.strip() for line in out.splitlines()[-2:]] == _TIMING_LINES

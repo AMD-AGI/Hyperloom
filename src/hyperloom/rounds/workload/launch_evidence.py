@@ -102,7 +102,7 @@ def _observed_launch_from_log(actual_server_log: str | None, framework: str) -> 
         adjusted = engine_adjusted_settings_from_log(actual_server_log, framework)
         flags = launch_argv_from_log(actual_server_log, framework)
         # Read from the raw launch line, which still carries the operands
-        # ``split_launch_flags`` strips: without it the evidence records only
+        # ``launch_argv_from_log`` drops: without it the evidence records only
         # the *requested* model and cannot detect a server that resolved a
         # different one.
         binding = observed_model_binding_from_log(actual_server_log, framework)

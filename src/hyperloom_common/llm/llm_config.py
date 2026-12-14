@@ -13,7 +13,7 @@ import sys
 import time
 from contextlib import AsyncExitStack, ExitStack
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence, cast
 from urllib.parse import urlsplit
 
 from hyperloom_common.env import is_truthy
@@ -226,7 +226,7 @@ def openai_agent_credentialed(env: Mapping[str, str] | None = None) -> bool:
 
     ``OPENAI_API_KEY`` is the only name that authenticates one, which is the
     same name :mod:`hyperloom.common.codex_session` resolves and the same one
-    ``validate_credentials`` admits a run on. A bare ``OPENAI_BASE_URL`` with
+    ``check_credentials`` admits a run on. A bare ``OPENAI_BASE_URL`` with
     it unset is an endpoint hint, not a credential, and treating the URL alone
     as configured is what sends an unauthenticated Codex run.
     """
@@ -488,6 +488,11 @@ def _openai_sdk_client_class(class_name: str) -> object:
     except ImportError as exc:
         raise LLMConfigError(_OPENAI_SDK_MISSING) from exc
     return getattr(openai, class_name)
+
+
+def openai_sdk_error() -> type[Exception]:
+    """The OpenAI SDK's base error, which a failed call through its client raises; imports the SDK on demand."""
+    return cast(type[Exception], _openai_sdk_client_class("OpenAIError"))
 
 
 def _openai_sdk_kwargs(*, env: dict[str, str] | None, timeout: object | None) -> dict[str, object]:
@@ -963,21 +968,6 @@ def anthropic_transport(env: Mapping[str, str] | None = None) -> str:
     return ""
 
 
-def anthropic_transport_ready(env: Mapping[str, str] | None = None) -> bool:
-    """Whether a single-shot Anthropic call could actually be issued right now."""
-    transport = anthropic_transport(env)
-    if not transport:
-        return False
-    if transport == ANTHROPIC_TRANSPORT_SDK:
-        from .claude_oneshot import ensure_available
-
-        try:
-            ensure_available()
-        except RuntimeError:
-            return False
-    return True
-
-
 def _one_shot_client(
     timeout_s: float | None,
     env: Mapping[str, str] | None,
@@ -997,38 +987,6 @@ def _one_shot_client(
     )
 
 
-def anthropic_completion(
-    *,
-    request: AnthropicCompletionRequest,
-    env: Mapping[str, str] | None = None,
-    component: str = "",
-    operation: str = "",
-) -> AnthropicMessageResult:
-    """Issue one single-shot Anthropic completion over whichever transport works."""
-    transport = anthropic_transport(env)
-    if transport == ANTHROPIC_TRANSPORT_SDK:
-        client = _one_shot_client(request.timeout_s, env, component, operation)
-        return client.messages(  # type: ignore[attr-defined]
-            model=request.model,
-            messages=request.messages,
-            system=request.system,
-            max_tokens=request.max_tokens,
-        )
-    if not transport:
-        raise LLMConfigError(_ANTHROPIC_NO_CREDENTIAL)
-    http_client = get_anthropic_client(
-        env=dict(env) if env is not None else None, timeout=request.timeout or request.timeout_s
-    )
-    with http_client:  # type: ignore[attr-defined]
-        return anthropic_messages(
-            http_client,
-            component=component,
-            operation=operation,
-            timeout_s=request.timeout_s,
-            **request.http_params(),
-        )
-
-
 async def aanthropic_completion(
     *,
     request: AnthropicCompletionRequest,
@@ -1036,7 +994,7 @@ async def aanthropic_completion(
     component: str = "",
     operation: str = "",
 ) -> AnthropicMessageResult:
-    """Async twin of :func:`anthropic_completion`; see it for the full contract."""
+    """Issue one single-shot Anthropic completion over whichever transport works."""
     transport = anthropic_transport(env)
     if transport == ANTHROPIC_TRANSPORT_SDK:
         client = _one_shot_client(request.timeout_s, env, component, operation)
@@ -1091,12 +1049,10 @@ __all__ = [
     "aanthropic_messages",
     "achat_completion",
     "agent_backend_rank",
-    "anthropic_completion",
     "anthropic_messages",
     "anthropic_agent_credentialed",
     "anthropic_synthesizable_key",
     "anthropic_transport",
-    "anthropic_transport_ready",
     "apply_reasoning_effort",
     "build_http_timeout",
     "chat_completion",
@@ -1120,6 +1076,7 @@ __all__ = [
     "is_openai_only",
     "normalize_anthropic_base_url",
     "openai_agent_credentialed",
+    "openai_sdk_error",
     "preferred_agent_backend",
     "provider_model_defaults",
     "explicit_agent_backend",

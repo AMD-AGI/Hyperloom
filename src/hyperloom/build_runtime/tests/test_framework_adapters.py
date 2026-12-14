@@ -12,7 +12,6 @@ import pytest
 
 from hyperloom.build_runtime import adapters as ad
 from hyperloom.build_runtime.adapters import (
-    AtomAdapter,
     NullAdapter,
     SglangAdapter,
     VllmRocmAdapter,
@@ -73,9 +72,10 @@ def test_a_request_parses_its_fields():
 
 def test_frameworks_without_a_venv_runtime_acquire_nothing():
     request = RuntimeRequest(ref="v0.5.0", packages=("x==1",))
-    for adapter in (AtomAdapter(), get_adapter("totally_unknown_fw")):
+    for framework in ("atom", "llamacpp", "loom", "totally_unknown_fw"):
+        adapter = get_adapter(framework)
+        assert isinstance(adapter, NullAdapter)
         assert adapter.build_stack_action(request) is None
-    assert isinstance(get_adapter("totally_unknown_fw"), NullAdapter)
 
 
 def test_get_adapter_case_insensitive():
@@ -129,7 +129,7 @@ def test_vllm_refuses_a_checkout_because_it_compiles():
 
 
 def test_every_install_is_held_to_the_rocm_pins(tmp_path):
-    run = _FakeRun(rules=[("sysconfig", 0, f"{tmp_path}\n", "")])
+    run = _FakeRun()
     action = SglangAdapter().build_stack_action(RuntimeRequest(packages=("transformers==4.57.1",)))
     assert SglangAdapter(run=run).provision(action, tmp_path / "attempt").ok
     (pip,) = run.pip_calls()
@@ -160,16 +160,10 @@ def _wheel_action() -> EnablementStackAction:
     )
 
 
-_PURELIB = "/attempt/venv/lib/python3.12/site-packages"
-
-
 def test_vllm_provision_ok(tmp_path):
-    run = _FakeRun(rules=[("m.version(", 0, "0.21.0", ""), ("sysconfig", 0, f"{_PURELIB}\n", "")])
-    result = VllmRocmAdapter(run=run).provision(_wheel_action(), tmp_path / "attempt")
+    result = VllmRocmAdapter(run=_FakeRun()).provision(_wheel_action(), tmp_path / "attempt")
     assert result.ok is True, result.error
-    assert result.runtime.venv_root.endswith("venv")
-    assert result.runtime.bin_path.endswith("bin")
-    assert result.installed_versions.get("vllm") == "0.21.0"
+    assert result.python_path == str(tmp_path / "attempt" / "venv" / "bin" / "python")
 
 
 def test_vllm_provision_pip_fail(tmp_path):
@@ -193,38 +187,6 @@ def test_vllm_provision_rejects_non_rocm_vllm(tmp_path):
     assert "ROCm platform" in result.error
 
 
-# the tree an acquired runtime imports, which is the tree its patches apply to
-
-
-@pytest.mark.parametrize("adapter, package", [(VllmRocmAdapter, "vllm"), (SglangAdapter, "sglang")])
-def test_a_framework_installed_into_the_venv_is_the_tree_patches_land_in(tmp_path, adapter, package):
-    (tmp_path / "purelib" / package).mkdir(parents=True)
-    run = _FakeRun(rules=[("sysconfig", 0, f"{tmp_path / 'purelib'}\n", "")])
-    action = adapter().build_stack_action(RuntimeRequest(packages=(f"{package}==9.9",)))
-    result = adapter(run=run).provision(action, tmp_path / "attempt")
-    assert result.ok is True, result.error
-    assert result.runtime.source_root == str(tmp_path / "purelib")
-
-
-def test_a_dependency_only_runtime_leaves_patches_on_the_shared_tree(tmp_path):
-    """The framework is still imported from the shared tree, so the venv's site-packages is not its source."""
-    (tmp_path / "purelib").mkdir()
-    run = _FakeRun(rules=[("sysconfig", 0, f"{tmp_path / 'purelib'}\n", "")])
-    action = SglangAdapter().build_stack_action(RuntimeRequest(packages=("transformers==4.57.1",)))
-    result = SglangAdapter(run=run).provision(action, tmp_path / "attempt")
-    assert result.ok is True, result.error
-    assert result.runtime.source_root == ""
-
-
-@pytest.mark.parametrize("adapter", [VllmRocmAdapter, SglangAdapter])
-def test_a_wheel_runtime_with_no_site_packages_fails_to_provision(tmp_path, adapter):
-    run = _FakeRun(rules=[("sysconfig", 1, "", "")])
-    action = adapter().build_stack_action(RuntimeRequest(packages=("x==1",)))
-    result = adapter(run=run).provision(action, tmp_path / "attempt")
-    assert result.ok is False
-    assert "site-packages" in result.error
-
-
 _TORCH_PROBE = ("m.version('torch')", 0, "2.11.0+rocm7.2", "")
 
 
@@ -237,8 +199,7 @@ def _sglang_checkout(attempt: Path) -> None:
     )
 
 
-def test_sglang_editable_provision_fetches_the_pr_head_and_records_the_clone_it_imports(tmp_path):
-    """An editable install executes the clone, and its diffs are cut against the repo root."""
+def test_sglang_editable_provision_fetches_the_pr_head_and_installs_the_clone(tmp_path):
     _sglang_checkout(tmp_path / "attempt")
     run = _FakeRun(rules=[_TORCH_PROBE])
     action = SglangAdapter().build_stack_action(RuntimeRequest(ref="PR:123", packages=("transformers==4.57.1",)))
@@ -256,8 +217,7 @@ def test_sglang_editable_provision_fetches_the_pr_head_and_records_the_clone_it_
         action.repo_url,
         "refs/pull/123/head",
     ] in run.calls
-    assert result.runtime.source_root == str(checkout)
-    assert result.runtime.pythonpath_prefix == str(checkout / "python")
+    assert result.python_path == str(tmp_path / "attempt" / "venv" / "bin" / "python")
     (pip,) = run.pip_calls()
     assert pip[-3:] == ["-e", f"{checkout / 'python'}[srt_hip]", "transformers==4.57.1"]
 
@@ -329,21 +289,6 @@ def test_an_expected_probe_or_venv_failure_is_absorbed(tmp_path, monkeypatch, si
 def test_an_unexpected_probe_or_venv_failure_propagates(tmp_path, monkeypatch, site):
     with pytest.raises(TypeError, match="unexpected failure"):
         _outcome(site, TypeError("unexpected failure"), tmp_path, monkeypatch)
-
-
-@pytest.mark.parametrize(
-    ("framework", "layout", "import_root"),
-    [
-        ("sglang", "python/sglang", "python"),
-        ("vllm", "vllm", ""),
-        ("atom", "atom", ""),
-    ],
-)
-def test_the_import_root_is_the_directory_above_the_package(tmp_path, framework, layout, import_root):
-    adapter = get_adapter(framework)
-    assert adapter.source_import_root(str(tmp_path)) == ""
-    (tmp_path / layout).mkdir(parents=True)
-    assert adapter.source_import_root(str(tmp_path)) == import_root
 
 
 # an attempt's result installed into the interpreter the server runs

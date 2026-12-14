@@ -9,13 +9,11 @@ import os
 import sys
 from pathlib import Path
 
-from hyperloom.common.preflight import PreflightRefused, exit_on_refusal
+from hyperloom.common.preflight import PreflightRefused
 from hyperloom_common.llm.llm_config import (
     ANTHROPIC_SYNTHESIZABLE_KEY_ENVS,
     CLAUDE_OAUTH_TOKEN_ENV,
     DEFAULT_ANTHROPIC_BASE_URL,
-    DEFAULT_CLAUDE_MODEL,
-    DEFAULT_CODEX_MODEL,
     DEFAULT_OPENAI_BASE_URL,
     anthropic_synthesizable_key,
     credential_shape_conflict,
@@ -25,24 +23,6 @@ from hyperloom_common.llm.llm_config import (
 )
 
 from .preflight_env import _resolve_dotenv_file
-
-# AMD Claude allowlist, ordered best-first: on a catalog miss preflight walks this tuple and takes the first id the
-# gateway actually serves, so the order is the fallback ladder.
-_CLAUDE_ALLOWED_MODELS = (
-    DEFAULT_CLAUDE_MODEL,
-    "claude-opus-5",
-    "claude-opus-4-8",
-    "claude-opus-4-7",
-    "claude-opus-4-6",
-)
-
-# Codex-side counterpart, also ordered best-first.
-_CODEX_FALLBACK_MODELS = (
-    DEFAULT_CODEX_MODEL,
-    "gpt-5.6-sol",
-    "gpt-5.5",
-    "gpt-5.4",
-)
 
 # Catalog probe retry delays: sleep N seconds before attempt i+1; the length is the retry count after the initial
 # attempt.
@@ -195,12 +175,6 @@ def _warn_on_oauth_widened_provider_shape() -> None:
         "OpenAI-only run.",
         file=sys.stderr,
     )
-
-
-def validate_credentials() -> None:
-    """:func:`check_credentials`, exiting 2 with why when it refuses, as ``hyperloom optimize``'s preflight does."""
-    with exit_on_refusal():
-        check_credentials()
 
 
 def check_credentials() -> None:

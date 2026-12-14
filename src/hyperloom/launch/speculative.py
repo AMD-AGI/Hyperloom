@@ -210,13 +210,6 @@ class DraftLimits:
             )
         return None
 
-    def prompt_line(self) -> str | None:
-        """The same bounds as one bullet for the proposal prompt, or ``None`` when the recipe declares none."""
-        if not self.bounds:
-            return None
-        bounds = "; ".join(f"{_LIMITED_SETTINGS[s]} {_within(low, high)}" for s, (low, high) in self.bounds.items())
-        return f"- This recipe's deployment runs only drafts with {bounds}."
-
 
 def _declared_bound(value: Any, where: str) -> int | None:
     if value is None:
@@ -263,17 +256,6 @@ class DraftKernelCoverage:
             f"{self.draft_backend} has no {descriptor.kv_cache_dtype} kernel for a "
             f"{descriptor.draft_length}-token draft at {heads} query heads per rank "
             f"(the pinned {self.framework} stack ships {_head_counts(covered)}); {self.remedy}"
-        )
-
-    def prompt_line(self) -> str:
-        """The same coverage as one bullet for the proposal prompt."""
-        shapes = ", ".join(
-            f"draft length {length} only at {_head_counts(covered)}"
-            for length, covered in sorted(self.query_heads_by_draft_length.items())
-        )
-        return (
-            f"- On {self.framework}, a `{self.draft_backend}` draft with a `{'/'.join(sorted(self.kv_cache_dtypes))}` "
-            f"KV cache has kernels for {shapes} query heads per rank: {self.remedy} Other draft lengths are unaffected."
         )
 
 
@@ -332,11 +314,3 @@ def refuse_unrunnable_speculative_stack(
     )
     if reason:
         raise SpeculativeCapabilityUnsupportedError(reason)
-
-
-def speculative_capability_lines(benchmark: Mapping[str, Any] | None = None) -> list[str]:
-    """The pinned stack's draft-kernel coverage and the draft bounds ``benchmark``'s recipe declares, for the prompt
-    that asks an agent for a speculative proposal."""
-    declared = DraftLimits.declared(benchmark or {}).prompt_line()
-    coverage = [coverage.prompt_line() for coverage in PINNED_DRAFT_KERNELS]
-    return [*coverage, declared] if declared else coverage

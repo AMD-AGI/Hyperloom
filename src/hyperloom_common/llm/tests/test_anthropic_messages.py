@@ -198,14 +198,11 @@ def test_a_transport_error_propagates() -> None:
             anthropic_messages(client, model="claude")
 
 
-def test_timeout_s_bounds_the_whole_reply_on_the_http_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_timeout_s_bounds_the_whole_reply_on_the_http_transport() -> None:
     """Events that keep coming do not outlast the budget, as the Claude CLI transport's deadline does not."""
 
-    monkeypatch.setattr(llm_config, "get_anthropic_client", lambda **_: _client(_pings(3.0)))
-    request = AnthropicCompletionRequest(model="claude", messages=MESSAGES, max_tokens=8, timeout_s=0.2)
-
-    with pytest.raises(TimeoutError):
-        llm_config.anthropic_completion(request=request, env={"ANTHROPIC_API_KEY": "k"})
+    with _client(_pings(3.0)) as client, pytest.raises(TimeoutError):
+        anthropic_messages(client, model="claude", messages=MESSAGES, max_tokens=8, timeout_s=0.2)
 
 
 @pytest.mark.asyncio

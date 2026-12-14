@@ -49,7 +49,6 @@ __all__ = [
     "manifest_length",
     "recorded_sha256",
     "stage_entry",
-    "stage_file",
     "verified_prompts",
 ]
 
@@ -90,16 +89,16 @@ def cache_root(environ: Mapping[str, str]) -> Path:
     return Path(environ.get(CACHE_ENV) or DEFAULT_CACHE_DIR)
 
 
-def entry_key(inputs: Mapping[str, Any], *, generator: str = GENERATOR, prefix: str = KEY_PREFIX) -> str:
-    """The key of the entry ``generator`` makes from ``inputs`` (the seed, the length and the tokenizer's file hashes)."""
-    digest = hashlib.sha256(canonical_json({"generator": generator, "inputs": inputs}).encode(_UTF8)).hexdigest()
-    return f"{prefix}{digest[:_KEY_DIGITS]}"
+def entry_key(inputs: Mapping[str, Any]) -> str:
+    """The key of the entry made from ``inputs`` (the seed, the length and the tokenizer's file hashes)."""
+    digest = hashlib.sha256(canonical_json({"generator": GENERATOR, "inputs": inputs}).encode(_UTF8)).hexdigest()
+    return f"{KEY_PREFIX}{digest[:_KEY_DIGITS]}"
 
 
-def _manifest(inputs: Mapping[str, Any], count: int, raw: bytes, generator: str) -> bytes:
+def _manifest(inputs: Mapping[str, Any], count: int, raw: bytes) -> bytes:
     document = {
         "schema": _SCHEMA,
-        "generator": generator,
+        "generator": GENERATOR,
         "inputs": inputs,
         "prompts": {
             "file": _PROMPTS_PATH,
@@ -112,13 +111,8 @@ def _manifest(inputs: Mapping[str, Any], count: int, raw: bytes, generator: str)
 
 
 def stage_entry(root: Path, prompts: Sequence[Prompt], inputs: Mapping[str, Any]) -> StagedEntry:
-    """Write the entry for ``prompts`` below ``root`` (``inputs`` holds the seed, the length and the tokenizer hashes)."""
-    return stage_file(root, prompts_bytes(prompts), inputs, generator=GENERATOR, prefix=KEY_PREFIX)
-
-
-def stage_file(root: Path, raw: bytes, inputs: Mapping[str, Any], *, generator: str, prefix: str) -> StagedEntry:
-    """Write the entry whose prompts file is ``raw`` (one prompt on each line) below ``root``; an entry already there that is the
-    same one is left as it is.
+    """Write the entry for ``prompts`` below ``root`` (``inputs`` holds the seed, the length and the tokenizer hashes);
+    an entry already there that is the same one is left as it is.
 
     The data and then the manifest are written into a directory of their own, which becomes the entry in one rename, so
     a reader never sees half an entry. ``evalsets`` is made as
@@ -133,8 +127,9 @@ def stage_file(root: Path, raw: bytes, inputs: Mapping[str, Any], *, generator: 
     Raises:
         PromptSetError: An entry with this key exists and differs from what would be written.
     """
-    manifest = _manifest(inputs, raw.count(b"\n"), raw, generator)
-    key = entry_key(inputs, generator=generator, prefix=prefix)
+    raw = prompts_bytes(prompts)
+    manifest = _manifest(inputs, raw.count(b"\n"), raw)
+    key = entry_key(inputs)
     final = Path(root) / EVALSETS_DIR / key
     staged = StagedEntry(key, final, hashlib.sha256(raw).hexdigest())
     if final.exists():

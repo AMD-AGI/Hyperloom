@@ -5,10 +5,8 @@
 
 from __future__ import annotations
 
-import time
 from typing import NamedTuple
 
-from hyperloom.common.deadline import Deadline
 
 __all__ = [
     "ORCHESTRATOR_CANCELLED_CLASS",
@@ -16,8 +14,6 @@ __all__ = [
     "SESSION_TIME_EXHAUSTED_CLASS",
     "STOPPED_BY_THE_RUN",
     "StoppedByTheRun",
-    "stopped_by_the_run_class",
-    "variant_budget_stop",
 ]
 
 # Labels work that never ran, or did not finish, because the session wall-clock budget was spent.
@@ -60,32 +56,3 @@ STOPPED_BY_THE_RUN: dict[str, StoppedByTheRun] = {
         ends_the_batch=True,
     ),
 }
-
-
-def stopped_by_the_run_class(error_class: str | None) -> StoppedByTheRun | None:
-    """Return how to record work the run itself stopped, if it did."""
-    if not error_class:
-        return None
-    return STOPPED_BY_THE_RUN.get(str(error_class))
-
-
-def variant_budget_stop(
-    session_deadline_sec: float | None,
-    phase_deadline: Deadline | None,
-    needed_sec: float,
-) -> StoppedByTheRun | None:
-    """Which wall-clock budget, if any, cannot fit the next variant of a grid.
-
-    Args:
-        session_deadline_sec: Monotonic instant the session's grid work must end by, or ``None`` when unbounded.
-        phase_deadline: Instant the current phase's budget runs out, or ``None`` when no phase budget bounds the work.
-        needed_sec: What the next variant is expected to take.
-
-    Returns:
-        How to record the variants that will not start, or ``None`` when the next one fits.
-    """
-    if session_deadline_sec is not None and session_deadline_sec - time.monotonic() < needed_sec:
-        return STOPPED_BY_THE_RUN[SESSION_TIME_EXHAUSTED_CLASS]
-    if phase_deadline is not None and phase_deadline.remaining() < needed_sec:
-        return STOPPED_BY_THE_RUN[PHASE_TIME_EXHAUSTED_CLASS]
-    return None
