@@ -22,6 +22,8 @@ _COMMANDS: dict[str, tuple[str, str]] = {
     "optimize": ("hyperloom.frontdoor.optimize", "Run an optimization campaign on the engine"),
     "recover": ("hyperloom.frontdoor.recover", "Write a session's reports again after a run that ended badly"),
     "conc-sweep": ("hyperloom.frontdoor.sweep", "Sweep a finished session's two launches over concurrencies"),
+    # Not a command of 1.x: the engine's own command line, with the engine found and set up as a campaign's is.
+    "arbor": ("hyperloom.frontdoor.passthrough", "Run a command of the engine's own (its check, status, pause, ...)"),
 }
 
 # Carried from 1.x, and not built in this tree yet: command -> one-line help. None is left.
