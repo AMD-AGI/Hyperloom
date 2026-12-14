@@ -6,6 +6,9 @@
 ``python -m hyperloom_multibranch.training.funnel`` runs one campaign in a session directory, tier by tier; a tier
 whose record exists is not run again, so a stopped funnel resumes where it was:
 
+- **Prior art** (``prior.json``). How far the checkout and the image are behind upstream, and what upstream changed
+  or is changing in the recipe's files (:mod:`.prior`): reported first, so a campaign does not optimize a recipe
+  upstream already tuned.
 - **T0, the layout** (``t0/``). With ``--search-layouts``, the target's parallel layout is chosen
   (:mod:`.layouts`): every legal layout projected, the best measured as proxies in a window, the fastest that fits at
   the target kept. Without it, the recipe's layout as given.
@@ -45,6 +48,7 @@ import json
 import logging
 import math
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -56,6 +60,8 @@ from typing import Any
 
 from hyperloom_multibranch.training.arbor import detach
 from hyperloom_multibranch.training.layouts import LayoutSearch, LayoutSpace, WindowRun, layout_of, search_layouts
+from hyperloom_multibranch.training.prior import PriorArt, prior_art
+from hyperloom_multibranch.training.prior import render as render_prior
 from hyperloom_multibranch.training.projection import read_projection
 from hyperloom_multibranch.training.proxy import Layout, Proxy, build_proxy, gain_at_target, layout_args
 from hyperloom_multibranch.training.runner import RunnerConfig
@@ -517,6 +523,23 @@ def _layout_search(options: argparse.Namespace, recipe: Layout) -> LayoutSearch:
     )  # fmt: skip
 
 
+def _prior_art(options: argparse.Namespace, session: Path) -> PriorArt:
+    """What upstream has beyond the checkout for the recipe (:mod:`.prior`), read once and kept in ``prior.json``."""
+
+    path = session / "prior.json"
+    if path.is_file():
+        return PriorArt(**{k: tuple(v) if isinstance(v, list) else v for k, v in json.loads(path.read_text()).items()
+                           if k != "stale"})  # fmt: skip
+    recipe = dict(env.split("=", 1) for env in options.env).get("HL_CONFIG", "")
+    rgpu_project = options.checkout / ".rgpu.yaml"
+    image = re.search(r"^image:\s*(\S+)", rgpu_project.read_text(), re.MULTILINE) if rgpu_project.is_file() else None
+    prior = prior_art(options.checkout.resolve(), recipe, image[1] if image else "")
+    path.write_text(json.dumps(prior.to_document(), indent=1) + "\n")
+    for line in render_prior(prior):
+        logger.info("%s", line)
+    return prior
+
+
 def _target(options: argparse.Namespace) -> Layout:
     return Layout(
         options.target_nodes,
@@ -615,6 +638,7 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
         options.budget_gpu_hours,
     )
     target = _target(options)
+    prior = _prior_art(options, session)
     chosen = None
     if options.search_layouts:
         chosen = search_layouts(_layout_search(options, target), session / "t0", windows.book)
@@ -633,6 +657,7 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     promoted = promotion(final, root, share, calibration(calibration_file, "T1->T2")["paused"])
     report = _base_report(options, target, search, window, final, root, share, promoted)
     report["layout"] = chosen
+    report["prior_art"] = prior.to_document()
     arms = (Arm("root", t1 / "root-tree"), Arm("kept", t1 / "workspace"))
     records: dict[str, dict[str, Any] | None] = {"t2": None, "sweep": None, "convergence": None, "t3": None}
     if promoted["promote"]:
@@ -712,6 +737,12 @@ def render(report: dict[str, Any]) -> str:
         f"cost {report['hold_target_gpu_hours']:.1f}. Agents' spend: ${t1['llm_usd'] or 0:.2f}.",
         f"Calibration (T1->T2): {report['calibration']['pairs']} pairs, rank correlation "
         f"{report['calibration']['rank_correlation']}.",
+        "",
+        *render_prior(
+            PriorArt(
+                **{k: tuple(v) if isinstance(v, list) else v for k, v in report["prior_art"].items() if k != "stale"}
+            )
+        ),
         "",
         "What the proxy does not show:",
         *(f"- {deviation}" for deviation in report["deviations"]),

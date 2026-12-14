@@ -148,8 +148,15 @@ def test_the_search_runs_the_arbor_launcher_at_the_search_proxy_s_scale_with_the
 
     seen = {}
     monkeypatch.setattr(arbor, "run_campaign", lambda options: seen.setdefault("options", options) and 0)
+    real_run = subprocess.run
     monkeypatch.setattr(
-        funnel.subprocess, "run", lambda command, **_: arbor.main(command[command.index("--foreground") :])
+        funnel.subprocess,
+        "run",
+        lambda command, **kw: (
+            arbor.main(command[command.index("--foreground") :])
+            if "--foreground" in command
+            else real_run(command, **kw)
+        ),
     )
     with pytest.raises(FileNotFoundError):
         main(_argv(tmp_path / "funnel", tmp_path / "state", "--env", "HL_CONFIG=r.yaml"))

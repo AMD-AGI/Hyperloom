@@ -59,3 +59,11 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
         "state": WindowState.at(tmp_path / "state"),
         "home": tmp_path / "rgpu",
     }
+
+
+@pytest.fixture(autouse=True)
+def no_registries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests read no image registry and no pull requests: the prior-art report asks neither."""
+
+    monkeypatch.setattr("hyperloom_multibranch.training.prior.newest_tag", lambda image: "")
+    monkeypatch.setattr("hyperloom_multibranch.training.prior.open_prs", lambda repository, files: [])
