@@ -110,6 +110,7 @@ from hyperloom.session.layout import SessionLayout
 from hyperloom.sandbox.node import node_name
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request, together
 from hyperloom.session.settings import RunSettings, Workload
+from hyperloom.toolbox.resume_guard import MeasuredOn
 from hyperloom.workflow.steps import HANDED_OVER
 
 if TYPE_CHECKING:
@@ -581,6 +582,18 @@ class FinalSelector:
     async def _reproduction(self, candidate: FinalCandidate) -> _Reproduction:
         request = integration_test_request(TestKind.TEST, Purpose.FINAL, candidate.commit)
         return await self._tests.judged(request, partial(self._judge_reproduction, candidate.root))
+
+    @classmethod
+    def of_session(
+        cls, checks: SessionChecks, settings: RunSettings, layout: SessionLayout, measured_on: MeasuredOn | None
+    ) -> FinalSelector:
+        """The selector of the session in ``layout``, as many tests at once as FINAL's quota admits, keeping the
+        steps of its validation in the session's FINAL directory. ``measured_on`` is what the session's toolbox
+        knows of where its tests run: its node is the one a kept step must have been measured on, unless the
+        session is measured in a grant's sandboxes or its toolbox says nothing of it."""
+
+        node = None if measured_on is None or layout.runner_source.exists() else measured_on.node
+        return cls(checks, settings.workload, settings.caps.max_parallel_tests, FinalRecords(layout.final, node))
 
     async def _judge_reproduction(self, root: bool, request_id: str) -> _Reproduction:
         judgement = await self._gate.compare(request_id)
