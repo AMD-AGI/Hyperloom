@@ -68,6 +68,7 @@ a host that has none, and keeps no credential.
    | --- | --- |
    | imports none of vllm, sglang | run setup with the serving Python (step 2); when the host has no framework at all, install one (below) |
    | the installer did not finish | its own lines above say why: a missing compiler or ROCm header, a Python version its wheel does not have, a directory this account cannot write. Show them to the user |
+   | tensorizer is installed and fails at import | vLLM serves without that package, and its server may not start with it broken. Tell the user, then run the `pip uninstall` the line gives and run setup again |
    | lacks a package, or pip could not install it | show the user pip's output; a host with no network needs the packages installed another way |
    | the engine is not found | the wheel was built without the engine: ask the user where the engine's checkout is, and `export HYPERLOOM_ENGINE_ROOT=<it>` |
    | KernelForge does not start | run the command the line names and show the user its error; a campaign still runs without it unless it asks for KernelForge |

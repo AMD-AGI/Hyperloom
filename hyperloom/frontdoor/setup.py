@@ -37,6 +37,7 @@ frameworks 2.0 serves, and refuses any other by name.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import shlex
 import shutil
@@ -183,6 +184,35 @@ def _kernel_forge(setup: Setup) -> None:
         setup.say("KernelForge starts under this Python (a campaign uses it with KERNEL_OPT_BACKEND_ORDER=forge)")
     else:
         setup.missing("KernelForge does not start under this Python; to see why: " + shlex.join(command))
+
+
+def fails_at_import(module: str, environ: Mapping[str, str]) -> bool:
+    """Whether ``module`` is installed in this Python and its import fails, asked of a process of its own: an
+    import that fails can leave this one in a state nothing else should run in. ``False`` for a module that is not
+    installed, and when the question cannot be asked. It changes nothing, so it is asked in every mode."""
+    try:
+        if importlib.util.find_spec(module) is None:
+            return False
+    except (ImportError, ValueError):
+        return False
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", f"import {module}"], env=dict(environ), capture_output=True, check=False, timeout=300
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode != 0
+
+
+def _tensorizer(setup: Setup) -> None:
+    """A package vLLM's requirements install and vLLM itself takes as optional. One that is installed and fails at
+    import is worse than none: a vLLM server may end at its start on it, and a campaign then has nothing to
+    measure. Seen with tensorizer 2.10.1 under Python 3.14. Setup says it, with the command that takes it out."""
+    if check._has("vllm") and fails_at_import("tensorizer", setup.environ):
+        setup.missing(
+            f"tensorizer is installed in {sys.executable} and fails at import; a vLLM server may end at its start on "
+            f"that, and vLLM serves without the package: {sys.executable} -m pip uninstall -y tensorizer"
+        )
 
 
 def _engine_and_git(setup: Setup) -> None:
@@ -671,6 +701,7 @@ def _own_steps(
     else:
         given = Path(args.user_data_path).expanduser() if args.user_data_path else session.workspace_root(setup.environ)
         _framework(setup, frameworks_named(args), args.require_frameworks, hostfile.serving_python(given))
+        _tensorizer(setup)
     _packages(setup)
     _kernel_forge(setup)
     _engine_and_git(setup)

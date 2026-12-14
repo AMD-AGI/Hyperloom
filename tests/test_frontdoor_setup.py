@@ -198,6 +198,43 @@ def test_setup_says_why_a_credential_is_missing_a_backend_a_campaign_refuses_and
     assert "gateway.example" not in out
 
 
+def test_a_tensorizer_that_fails_at_import_beside_vllm_is_not_ready_and_the_command_is_said(host, monkeypatch, capsys):
+    """vLLM's requirements install it, vLLM serves without it, and a vLLM server may end at its start on one that
+    fails at import: seen after a build from source under Python 3.14."""
+    environ = {**host.environ, bench.ENV_BENCH: "engine"}
+    asked = []
+    monkeypatch.setattr(setup, "fails_at_import", lambda module, env: asked.append(module) or True)
+    assert setup.run(["--check-only"], environ) == 1
+    out = _lines(capsys)
+    assert f"NOT READY: tensorizer is installed in {sys.executable} and fails at import" in out
+    assert f"{sys.executable} -m pip uninstall -y tensorizer" in out
+    assert asked == ["tensorizer"]
+    # Nothing is asked where vLLM is not: SGLang does not take the package.
+    host.lacking = {"vllm"}
+    assert setup.run(["--check-only"], environ) == 0
+    assert "tensorizer is installed" not in _lines(capsys) and asked == ["tensorizer"]
+    # One that imports, or is not installed, is not a line at all.
+    host.lacking = set()
+    monkeypatch.setattr(setup, "fails_at_import", lambda module, env: False)
+    assert setup.run(["--check-only"], environ) == 0
+    assert "tensorizer is installed" not in _lines(capsys)
+
+
+def test_a_module_fails_at_import_only_when_it_is_installed_and_its_import_fails(tmp_path, monkeypatch):
+    """The question is asked of a process of this Python's own, with the modules this one finds."""
+    import importlib
+
+    for name, body in (("a_made_up_broken", "raise KeyError('a name its library lacks')\n"), ("a_made_up_whole", "")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "__init__.py").write_text(body)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    environ = {"PYTHONPATH": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    assert setup.fails_at_import("a_made_up_broken", environ)
+    assert not setup.fails_at_import("a_made_up_whole", environ)
+    assert not setup.fails_at_import("a_made_up_module_that_is_nowhere", environ)
+
+
 def test_a_workspace_given_by_flag_is_made_and_the_export_is_said(host, tmp_path, capsys):
     other = tmp_path / "another workspace"
     assert setup.run(["--user-data-path", str(other)], host.environ) == 0

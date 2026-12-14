@@ -149,7 +149,8 @@ campaign commits what it finds uncommitted there before it starts, so that its o
 them.
 
 **Known on Python 3.14:** vLLM's requirements install the `tensorizer` package, and its version 2.10.1 fails at
-import there, after which a vLLM server does not start. vLLM serves without the package:
+import there, after which a vLLM server does not start. Setup looks for it wherever vLLM and the package are both
+installed, and says so in a `NOT READY` line that gives the command. vLLM serves without the package:
 
 ```bash
 /opt/hyperloom/vllm-venv/bin/python -m pip uninstall -y tensorizer
