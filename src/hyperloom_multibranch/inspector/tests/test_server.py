@@ -282,7 +282,7 @@ def test_a_scheduler_that_ends_reaches_the_page_though_no_file_of_the_session_ch
     record_scheduler(session_dir, scheduler.pid, time.time())
     httpd = _start(session_dir)
     try:
-        assert json.loads(_get(httpd, "/api/snapshot")[1])["run"]["ended_at"] is None
+        assert json.loads(_get(httpd, "/api/snapshot")[1])["run"]["end"] is None
         conn, next_event = _subscribe(httpd)
         assert next_event()[0] == "hello"
         scheduler.kill()
@@ -293,7 +293,7 @@ def test_a_scheduler_that_ends_reaches_the_page_though_no_file_of_the_session_ch
     finally:
         scheduler.kill()
         _stop(httpd)
-    assert name == "view" and view["run"]["scheduler"]["state"] == "ended" and view["run"]["ended_at"] is not None
+    assert name == "view" and view["run"]["scheduler"]["state"] == "ended" and view["run"]["end"]["recorded"] is False
 
 
 @pytest.mark.parametrize("route", ["/", "/index.html"])

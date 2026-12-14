@@ -435,8 +435,17 @@ class AgentResources:
         return AgentResources(tuple(row for row in self.specialists if row["ts_unix"] <= clock), container)
 
 
-def run_ended_at(scheduler: SchedulerStatus | None, decisions: Sequence[Mapping], report: dict | None) -> float | None:
-    """When the run ended, live, or ``None`` while it runs or nobody can tell.
+@dataclass(frozen=True)
+class RunEnd:
+    """How the run ended: at the time a stop decision or the report recorded (``recorded``), or, for a scheduler that
+    exited without either, at no recorded time; ``at`` is then its last activity, its last decision or its start."""
+
+    at: float
+    recorded: bool
+
+
+def run_end(scheduler: SchedulerStatus | None, decisions: Sequence[Mapping], report: dict | None) -> RunEnd | None:
+    """How the run ended, live, or ``None`` while it runs or nobody can tell.
 
     A stop or a report of an earlier leg stays on disk while a resumed leg runs, so only those after the newest
     scheduler's start end the run, as that scheduler's end does; a scheduler that cannot be answered from here ends
@@ -444,16 +453,16 @@ def run_ended_at(scheduler: SchedulerStatus | None, decisions: Sequence[Mapping]
     """
     closed = float(report["closed_at"]) if report is not None else None
     if scheduler is None:
-        return closed
+        return RunEnd(closed, recorded=True) if closed is not None else None
     if scheduler.state not in (SchedulerState.RUNNING, SchedulerState.ENDED):
         return None
     started = scheduler.started_at
     assert started is not None  # nosec B101 - only a damaged pid file gives no start, and its state is unknown
     after = [t for t in (stopped_at(decisions), closed) if t is not None and t > started]
     if after:
-        return max(after)
+        return RunEnd(max(after), recorded=True)
     if scheduler.state is SchedulerState.ENDED:
-        return max([started, *(float(row["at"]) for row in decisions[-1:])])
+        return RunEnd(max([started, *(float(row["at"]) for row in decisions[-1:])]), recorded=False)
     return None
 
 
@@ -589,11 +598,12 @@ __all__ = [
     "PhaseBand",
     "RequestState",
     "RoundPoint",
+    "RunEnd",
     "RunSession",
     "TestBar",
     "TestEntry",
     "TestHealth",
     "UsageTotal",
     "branch_edges",
-    "run_ended_at",
+    "run_end",
 ]

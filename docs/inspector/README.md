@@ -85,9 +85,9 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     another environment (another container or host), this machine cannot tell which environment it is in, or the pid
     file is damaged. An unknown state is never shown as ended. A session that records no scheduler shows
     `none recorded`.
-  - **Run end**: the time the run ended (the newest scheduler's stop decision or report, or, when that scheduler
-    exited without either, its last decision), `still running`, or `cannot tell` while the scheduler's state is
-    unknown.
+  - **Run end**: the time the run ended (the newest scheduler's stop decision or report); when that scheduler exited
+    without either, `ended, time not recorded (last activity <time>)`, its last decision or its start; `still
+    running`; or `cannot tell` while the scheduler's state is unknown. The timeline marks only a recorded end.
   - **Agent resources**: what the agent runner sampled: a row per specialist run (backend, GPUs, wall time, peak
     memory, CPU seconds, how it ended), and the container's last reading (memory peak and limit, OOM kills, the most
     specialists that ran at once).
@@ -128,6 +128,9 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 - **Run facts**: the manifest as the session wrote it (the build it ran on, its settings, metric, start and deadline),
   and the report once CLOSE has written it. While a decision or judge call is later than the report's `closed_at`, the
   report is that of an earlier leg of a session resumed since, and `run.report` is `null` until the resumed leg closes.
+  Live, `run.end` is `{at, recorded}` once the run ended: `recorded` is `false` when its scheduler exited without a
+  stop decision or report, and `at` is then its last activity; `run.end` is `null` while the run runs, when that
+  cannot be told, and in replay.
 - **Tests**: one entry per test on the blackboard, with its branch, kind, purpose, parent commit and state:
   `in_flight` (requested, not yet measured), `measured`, `judged` (with the gate's conclusion and the commit it made)
   or `withdrawn`; the times it was requested, measured, judged or withdrawn; and its validity and failure reason once

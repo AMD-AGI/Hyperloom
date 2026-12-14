@@ -28,7 +28,7 @@ function view(extra: Record<string, unknown> = {}) {
   return {
     version: 1,
     clock: { mode: "live", now: 0 },
-    run: { session_id: "s1", scheduler: { started_at: 1, state: "running" }, ended_at: null },
+    run: { session_id: "s1", scheduler: { started_at: 1, state: "running" }, end: null },
     summary: { phase: "prelude" },
     tests: [],
     artifact_count: 1,
@@ -98,10 +98,10 @@ describe("InspectorStore", () => {
     const h = harness();
     await h.store.start();
     h.sources[0].emit("hello", { released: { decision: 0 } });
-    const ended = { session_id: "s1", scheduler: { started_at: 1, state: "ended" }, ended_at: 50 };
+    const ended = { session_id: "s1", scheduler: { started_at: 1, state: "ended" }, end: { at: 50, recorded: true } };
     h.sources[0].emit("view", view({ version: 2, run: ended }));
     h.flush();
-    expect(h.store.view?.run.ended_at).toBe(50);
+    expect(h.store.view?.run.end).toEqual({ at: 50, recorded: true });
     expect(h.store.view?.run.scheduler?.state).toBe("ended");
     expect(h.server.hits["api/snapshot"]).toBe(1);
   });

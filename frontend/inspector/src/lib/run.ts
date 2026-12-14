@@ -26,7 +26,8 @@ export function schedulerStatus(run: RunInfo, replay: boolean): Status {
 
 /** When the run ended, or why that is not shown. */
 export function runEnd(run: RunInfo, replay: boolean): Status {
-  if (run.ended_at != null) return { text: fmtTime(run.ended_at), cls: "" };
+  if (run.end?.recorded) return { text: fmtTime(run.end.at), cls: "" };
+  if (run.end) return { text: `ended, time not recorded (last activity ${fmtTime(run.end.at)})`, cls: "muted" };
   if (replay)
     return run.report
       ? { text: `report closed ${fmtTime(run.report.closed_at)}`, cls: "" }

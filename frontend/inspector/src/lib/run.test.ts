@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
+import { fmtTime } from "./format";
 import { runEnd, schedulerStatus } from "./run";
-import type { RunInfo, SchedulerState } from "./types";
+import type { RunEnd, RunInfo, SchedulerState } from "./types";
 
-const run = (state: SchedulerState | null, ended_at: number | null = null): RunInfo => ({
+const run = (state: SchedulerState | null, end: RunEnd | null = null): RunInfo => ({
   session_dir: "/s",
   session_id: "s",
   manifest: null,
   report: null,
   scheduler: state == null ? null : { started_at: state === "unknown: damaged pid file" ? null : 100, state },
-  ended_at,
+  end,
   watcher_error: null,
 });
 
@@ -27,8 +28,13 @@ describe("scheduler status and run end", () => {
   it("tells a running run from an ended one", () => {
     expect(schedulerStatus(run("running"), false).text).toMatch(/^running since /);
     expect(runEnd(run("running"), false).text).toBe("still running");
-    expect(schedulerStatus(run("ended", 200), false).text).toBe("ended");
-    expect(runEnd(run("ended", 200), false).text).not.toBe("still running");
+    expect(schedulerStatus(run("ended", { at: 200, recorded: true }), false).text).toBe("ended");
+    expect(runEnd(run("ended", { at: 200, recorded: true }), false).text).toBe(fmtTime(200));
+  });
+  it("says a scheduler that exited without a stop or report ended at no recorded time", () => {
+    expect(runEnd(run("ended", { at: 200, recorded: false }), false).text).toBe(
+      `ended, time not recorded (last activity ${fmtTime(200)})`,
+    );
   });
   it("says a replay reads no scheduler, and shows the report's close once the clock passed it", () => {
     expect(schedulerStatus(run(null), true).text).toBe("not read in a replay");

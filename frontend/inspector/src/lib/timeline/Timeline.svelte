@@ -56,7 +56,7 @@
   // The range springs to its target: the user's zoom and pan, or the whole run.
   const user = $derived(ui.zoom?.range ?? null);
   let gapsOn = $state(true);
-  const fit = $derived(fitRange(view.clock, view.timeline, view.run.ended_at, tick));
+  const fit = $derived(fitRange(view.clock, view.timeline, view.run.end?.at ?? null, tick));
   const target = $derived(user ?? fit);
   const range = new Spring<Range>(
     untrack(() => target),
@@ -97,7 +97,8 @@
   const barTitle = (b: TestBar) =>
     `test ${b.request_id} on ${b.branch}\n${b.health}\n${fmtTime(b.start)} → ${running(b) ? "…" : fmtTime(b.end)}` +
     ` (${fmtDur((running(b) ? now : b.end) - b.start)})`;
-  const ended = $derived(view.run.ended_at);
+  // The line marks only a recorded end; an end at no recorded time still bounds the range at its last activity.
+  const ended = $derived(view.run.end?.recorded ? view.run.end.at : null);
 
   // Unset while the panel is folded.
   let svg = $state<SVGSVGElement>();
@@ -305,7 +306,7 @@
           X={sc.X}
           y0={bottom + 8}
           {W}
-          context={{ replay, scheduler: view.run.scheduler?.state ?? null, ended: ended != null }}
+          context={{ replay, scheduler: view.run.scheduler?.state ?? null, ended: view.run.end != null }}
         />
         {#if inRange(now)}
           <line class="now" x1={sc.X(now)} x2={sc.X(now)} y1="0" y2={H} data-testid="tl-now">
