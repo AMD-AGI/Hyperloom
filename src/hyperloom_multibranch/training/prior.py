@@ -27,10 +27,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-#: The files of a recipe's family beside the recipe: its model config (``model: name.yaml`` or
-#: ``model: ${ENV:name}.yaml``) and what each extends.
-_MODEL = re.compile(r"^\s*model:\s*(?:\$\{[A-Z_]+:([\w.\-]+)\}|([\w.\-]+?))(?:\.yaml)?\s*$", re.MULTILINE)
-_EXTENDS = re.compile(r"^\s*-\s*([\w.\-]+\.yaml)\s*$", re.MULTILINE)
+import yaml
+
+from hyperloom_multibranch.training.workload import config_files
+
 _GITHUB = re.compile(r"github\.com[:/]([\w.\-]+/[\w.\-]+?)(?:\.git)?$")
 _HUB = "https://hub.docker.com/v2/repositories/{repo}/tags?page_size=10&ordering=last_updated"
 
@@ -65,25 +65,6 @@ class PriorArt:
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()
-
-
-def recipe_files(checkout: Path, recipe: str) -> list[str]:
-    """The recipe and the configs that define it: its model's config (``primus/configs/models/<framework>/<model>``)
-    and, from each, every file it extends that the checkout holds."""
-
-    models = sorted(checkout.glob("primus/configs/models/*"))
-    files, queue = [recipe], [recipe]
-    while queue:
-        current = queue.pop()
-        text = (checkout / current).read_text()
-        names = [f"{a or b}.yaml" for a, b in _MODEL.findall(text)] + _EXTENDS.findall(text)
-        for name in names:
-            for path in [(checkout / current).parent / name, *(directory / name for directory in models)]:
-                found = str(path.resolve().relative_to(checkout.resolve())) if path.is_file() else ""
-                if found and found not in files:
-                    files.append(found)
-                    queue.append(found)
-    return files
 
 
 def newest_tag(image: str) -> str:
@@ -131,7 +112,7 @@ def prior_art(checkout: Path, recipe: str, image: str, upstream: str = "origin/m
 
     try:
         return _prior_art(checkout, recipe, image, upstream)
-    except (OSError, subprocess.CalledProcessError) as unread:
+    except (OSError, KeyError, yaml.YAMLError, subprocess.CalledProcessError) as unread:
         detail = getattr(unread, "stderr", "") or str(unread)
         return PriorArt("", "", 0, (recipe,), (), image=image, notes=(f"upstream not read: {detail.strip()[-200:]}",))
 
@@ -144,7 +125,7 @@ def _prior_art(checkout: Path, recipe: str, image: str, upstream: str) -> PriorA
         notes.append(f"could not fetch {upstream}: {failed.stderr.strip()[-200:]}")
     base = _git(checkout, "rev-parse", "HEAD")
     head = _git(checkout, "rev-parse", upstream)
-    files = recipe_files(checkout, recipe)
+    files = config_files(checkout, recipe)
     behind = int(_git(checkout, "rev-list", "--count", f"HEAD..{upstream}"))
     touching = _git(checkout, "log", "--format=%h %s", f"HEAD..{upstream}", "--", *files).splitlines()
     remote = _GITHUB.search(_git(checkout, "remote", "get-url", upstream.split("/", 1)[0]))
@@ -185,4 +166,4 @@ def render(prior: PriorArt) -> list[str]:
     return lines
 
 
-__all__ = ["PriorArt", "newest_tag", "open_prs", "prior_art", "recipe_files", "render"]
+__all__ = ["PriorArt", "newest_tag", "open_prs", "prior_art", "render"]

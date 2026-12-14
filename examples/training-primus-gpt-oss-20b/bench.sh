@@ -61,6 +61,9 @@
 #   "$@"            candidate Primus overrides, e.g. --micro_batch_size 2 --recompute_granularity full; in the
 #                   kernel_check mode, the tests to run
 set -euo pipefail
+# An override list (HL_SCALE_ARGS, ...) is split into words, never globbed: a pipeline layout (Et*3|t*3) or a MoE
+# pattern ([0]*2+[1]*64) is one literal word.
+words() { local -n into=$1; read -r -a into <<< "${2:-}"; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE/.."
 # A checkout on a network file system is read slowly by many ranks at once (one cluster's NFS home: 64 ranks took 14 minutes
@@ -222,21 +225,21 @@ if [ "$MODE" = projection ]; then
   while IFS='|' read -r name nodes overrides; do
     [ -n "$name" ] || continue
     mkdir -p "$OUT/projections/$name"
-    # shellcheck disable=SC2086
-    project memory "$nodes" "$OUT/projections/$name/memory.log" --memory-mode simulate $overrides || true
-    # shellcheck disable=SC2086
+    words layout "$overrides"
+    words projection "${HL_PROJECTION_ARGS:-}"
+    project memory "$nodes" "$OUT/projections/$name/memory.log" --memory-mode simulate "${layout[@]}" || true
     project performance "$nodes" "$OUT/projections/$name/performance.log" --profiling-mode simulate \
-      --target-nodes "$nodes" ${HL_PROJECTION_ARGS:-} $overrides || true
+      --target-nodes "$nodes" "${projection[@]}" "${layout[@]}" || true
   done < "${HL_PROJECTIONS:?the projection mode projects the layouts HL_PROJECTIONS lists}"
   echo '{"completed": true}' > "$OUT/result.json"
   exit 0
 fi
 if [ "$MODE" = memory ]; then
-  # shellcheck disable=SC2086
-  project memory "${NNODES:-1}" "$OUT/memory-run.log" --memory-mode simulate ${HL_SCALE_ARGS:-} "$@"
-  # shellcheck disable=SC2086
+  words scale "${HL_SCALE_ARGS:-}"
+  words target "${HL_TARGET_ARGS:-}"
+  project memory "${NNODES:-1}" "$OUT/memory-run.log" --memory-mode simulate "${scale[@]}" "$@"
   project memory "${HL_TARGET_NODES:?the memory mode projects to HL_TARGET_NODES}" "$OUT/memory-target.log" \
-    --memory-mode simulate ${HL_TARGET_ARGS:-} "$@"
+    --memory-mode simulate "${target[@]}" "$@"
   grep -q "Projected Total Memory" "$OUT/memory-run.log" && grep -q "Projected Total Memory" "$OUT/memory-target.log" \
     || { tail -20 "$OUT/memory-run.log" "$OUT/memory-target.log" >&2; exit 1; }
   echo '{"completed": true}' > "$OUT/result.json"
@@ -307,8 +310,8 @@ case "$MODE" in
                --moe_router_force_load_balancing false --mock_data false
                --train_data_path "$DATA"
                --tokenizer_type HuggingFaceTokenizer --tokenizer_model "${HL_TOKENIZER:-$HL_ROOT/tokenizer/gpt-oss-20b}")
-    # shellcheck disable=SC2206
-    MODE_ARGS+=(${HL_LOSS_ARGS:-})
+    words loss "${HL_LOSS_ARGS:-}"
+    MODE_ARGS+=("${loss[@]}")
     ;;
   profile)
     ITERS=${HL_ITERS:-8}
@@ -330,11 +333,11 @@ case "$MODE" in
     ;;
   *) echo "HL_MODE must be perf, loss, profile, kernel_check, run, gemm_tune, memory, projection, smoke or netcheck, got $MODE" >&2; exit 2 ;;
 esac
-# shellcheck disable=SC2206
 # The profiler runs only in the profile mode: a recipe that profiles some steps (the MI355X GPT-OSS-120B one does)
 # would otherwise slow the steps it measures and write a trace on every run.
 if [ "$MODE" != profile ]; then MODE_ARGS+=(--profile false); fi
-MODE_ARGS=(${HL_SCALE_ARGS:-} "${MODE_ARGS[@]}")
+words scale "${HL_SCALE_ARGS:-}"
+MODE_ARGS=("${scale[@]}" "${MODE_ARGS[@]}")
 
 # A run whose log stays silent for HL_STALL_SECONDS (default 20 minutes) is hung: every rank is sent SIGABRT, on
 # which Python's fault handler writes each thread's stack to the log, and the run exits 124, as a timeout does.

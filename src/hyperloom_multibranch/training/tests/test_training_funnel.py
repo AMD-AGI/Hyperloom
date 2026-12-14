@@ -82,17 +82,30 @@ def _searched(c: dict, session: Path) -> None:
     (session / "t0" / "canary.json").write_text(json.dumps(PASSED_CANARY))
 
 
+def _recipe(checkout: Path) -> Path:
+    """Qwen3-235B's recipe at the target's layout: EP 8, micro batch 1, global batch 1024, 94 layers."""
+
+    model = checkout / "primus/configs/models/megatron/qwen3_235B.yaml"
+    model.parent.mkdir(parents=True, exist_ok=True)
+    model.write_text("num_layers: 94\n")
+    (checkout / "r.yaml").write_text(
+        "modules:\n  pre_trainer:\n    model: qwen3_235B.yaml\n    overrides:\n"
+        "      expert_model_parallel_size: 8\n      micro_batch_size: 1\n      global_batch_size: 1024\n"
+    )
+    return checkout
+
+
 def _argv(session: Path, state: Path, *extra: str) -> list[str]:
     return [
         "--foreground",
         "--session", str(session),
         "--state", str(state),
         "--recipe", "qwen3-235b",
-        "--checkout", "unused", "--bench", "unused", "--arbor", "unused",
+        "--checkout", str(_recipe(session.parent / "checkout")), "--bench", "unused", "--arbor", "unused",
         "--cluster", "cluster-b",
+        "--env", "HL_CONFIG=r.yaml",
         "--net-env", "NCCL_IB_HCA=mlx5",
-        "--target-nodes", "8", "--ep", "8", "--micro-batch", "1", "--global-batch", "1024",
-        "--num-layers", "94", "--proxy-layers", "12", "--memory-gb", "256",
+        "--target-nodes", "8", "--proxy-layers", "12", "--memory-gb", "256",
         *extra,
     ]  # fmt: skip
 
@@ -165,7 +178,7 @@ def test_the_search_runs_the_arbor_launcher_at_the_search_proxy_s_scale_with_the
         ),
     )
     with pytest.raises(FileNotFoundError):
-        main(_argv(tmp_path / "funnel", tmp_path / "state", "--env", "HL_CONFIG=r.yaml"))
+        main(_argv(tmp_path / "funnel", tmp_path / "state"))
     options = seen["options"]
     assert options.memory_gb == 256.0 and options.session == tmp_path / "funnel" / "t1"
     assert options.rgpu_hours == 7.0
@@ -184,8 +197,7 @@ def test_a_chosen_layout_is_the_target_every_tier_runs_and_its_search_proxy_hold
 
     chosen = Layout(8, 8, 1, 2, 8, 1, 1, 1024, 94)
     record = {"chosen": "tp1-pp2-ep8-cp1-mb1", "layout": dataclasses.asdict(chosen), "projected": [], "window": None}
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
+    checkout = _recipe(tmp_path / "checkout")
     for args in (
         ["init", "-q"],
         ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "r"],

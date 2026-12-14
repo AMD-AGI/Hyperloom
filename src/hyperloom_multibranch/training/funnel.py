@@ -68,6 +68,7 @@ from hyperloom_multibranch.training.prior import render as render_prior
 from hyperloom_multibranch.training.projection import read_projection
 from hyperloom_multibranch.training.proxy import Layout, Proxy, build_proxy, gain_at_target, layout_args
 from hyperloom_multibranch.training.runner import Runner, RunnerConfig, transport_of
+from hyperloom_multibranch.training.workload import recipe_layout, recipe_settings
 from hyperloom_multibranch.training.windows import (
     FASTER,
     MEASURED,
@@ -552,7 +553,7 @@ def _canary(options: argparse.Namespace, session: Path, recipe: Layout) -> dict[
     if (out / "canary.json").is_file():
         return json.loads((out / "canary.json").read_text())
     out.mkdir(parents=True, exist_ok=True)
-    proxy = build_proxy(recipe, 1, num_layers=options.proxy_layers).proxy
+    proxy = build_proxy(recipe, 1, num_layers=options.proxy_layers, microbatches=options.proxy_microbatches).proxy
     base = _layout_search(options, recipe).config
     envs = {**base.envs, "HL_SCALE_ARGS": layout_args(proxy)}
     config = dataclasses.replace(base, nodes=1, record=str(out / "rgpu_session"), memory_gb=0.0, envs=envs)
@@ -568,19 +569,19 @@ def _canary(options: argparse.Namespace, session: Path, recipe: Layout) -> dict[
     return record
 
 
+#: The target's sizes an option may change from the recipe's.
+_SIZES = ("tp", "pp", "ep", "cp", "vpp", "micro_batch", "global_batch", "num_layers")
+
+
 def _target(options: argparse.Namespace) -> Layout:
-    return Layout(
-        options.target_nodes,
-        options.gpus_per_node,
-        options.tp,
-        options.pp,
-        options.ep,
-        options.cp,
-        options.micro_batch,
-        options.global_batch,
-        options.num_layers,
-        options.vpp,
-    )
+    """The recipe's layout at the target's nodes (:mod:`.workload`), with the sizes the options change."""
+
+    env = dict(item.split("=", 1) for item in options.env)
+    settings = recipe_settings(options.checkout, env["HL_CONFIG"], env)
+    target = recipe_layout(settings, options.target_nodes, options.gpus_per_node)
+    target = target.reshaped(**{size: getattr(options, size) for size in _SIZES if getattr(options, size) is not None})
+    target.check()
+    return target
 
 
 def _base_report(
@@ -681,7 +682,7 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
         chosen = search_layouts(_layout_search(options, target), session / "t0", windows.book)
         if chosen.get("chosen"):
             target = layout_of(chosen)
-    search = build_proxy(target, 1, num_layers=options.proxy_layers)
+    search = build_proxy(target, 1, num_layers=options.proxy_layers, microbatches=options.proxy_microbatches)
     window = build_proxy(target, options.window_nodes, num_layers=options.window_layers or options.proxy_layers)
     (session / "proxy.json").write_text(
         json.dumps({"search": search.to_document(), "window": window.to_document()}, indent=1) + "\n"
@@ -810,15 +811,23 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--net-env", action="append", default=[], help="NAME=VALUE every multi-node run is given")
     parser.add_argument("--target-nodes", type=int, required=True)
     parser.add_argument("--gpus-per-node", type=int, default=8)
-    parser.add_argument("--tp", type=int, default=1)
-    parser.add_argument("--pp", type=int, default=1)
-    parser.add_argument("--ep", type=int, default=1)
-    parser.add_argument("--cp", type=int, default=1)
-    parser.add_argument("--vpp", type=int, default=1, help="virtual pipeline stages per pipeline rank (1: none)")
-    parser.add_argument("--micro-batch", type=int, required=True)
-    parser.add_argument("--global-batch", type=int, required=True)
-    parser.add_argument("--num-layers", type=int, required=True, help="the target model's layers")
+    target = parser.add_argument_group(
+        "target", "the target's sizes where they differ from the recipe's (HL_CONFIG, read from --checkout)"
+    )
+    target.add_argument("--tp", type=int)
+    target.add_argument("--pp", type=int)
+    target.add_argument("--ep", type=int)
+    target.add_argument("--cp", type=int)
+    target.add_argument("--vpp", type=int, help="virtual pipeline stages per pipeline rank (1: none)")
+    target.add_argument("--micro-batch", type=int)
+    target.add_argument("--global-batch", type=int)
+    target.add_argument("--num-layers", type=int, help="the target model's layers")
     parser.add_argument("--proxy-layers", type=int, required=True, help="the search proxy's layers")
+    parser.add_argument(
+        "--proxy-microbatches",
+        type=int,
+        help="the search proxy's micro-batches per rank (default: the target's); fewer make each search run cheaper",
+    )
     parser.add_argument(
         "--window-layers", type=int, help="the window proxy's layers (default --proxy-layers; the target's: full depth)"
     )

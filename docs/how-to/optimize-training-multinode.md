@@ -62,7 +62,14 @@ wherever the cluster allows it.
 Every later tier runs the chosen layout. The search's 1-node proxy runs one stage of a pipeline it cannot hold; the
 windows keep the pipeline where their nodes hold it; the target window runs the layout itself.
 
-## The proxy
+## The target and its proxy
+
+The target is the recipe's layout at `--target-nodes`, read from the recipe (`HL_CONFIG` in `--checkout`, with its
+model config and the files that extends, and `${NAME:default}` values from the funnel's `--env`) by
+`training/workload.py`: its parallel sizes, micro-batch, global batch and depth, an explicit
+`pipeline_model_parallel_layout`, and the model's per-layer `moe_layer_freq`. `--tp`, `--pp`, `--ep`, `--cp`,
+`--vpp`, `--micro-batch`, `--global-batch` and `--num-layers` change a size from the recipe's; a change of the stages
+or the depth drops the recipe's explicit pipeline layout.
 
 `training/proxy.py` builds the proxy from the target layout:
 
@@ -70,8 +77,14 @@ windows keep the pipeline where their nodes hold it; the target window runs the 
 |---|---|
 | Hidden, FFN and expert sizes, heads, sequence length, micro-batch, precision; TP, EP and CP when their groups fit in a node; the micro-batches each rank runs per step | The data-parallel width (and so the global batch); the depth, to the layers that fit |
 
+A shallower proxy cuts the model's MoE pattern to its last layers (a model's dense layers come first, so the proxy
+runs the layers of the fullest stages), and runs an even split of its layers. `--proxy-microbatches` runs the search
+proxy at fewer micro-batches per rank than the target: the same work per micro-batch in a shorter step, so each search
+run costs less, while the optimizer step and the gradient sync weigh more in it.
+
 What the proxy cannot show is recorded in `proxy.json` and told to the agents: the cross-node data-parallel gradient
-sync, any group that spans nodes at the target, the optimizer state per GPU, and the pipeline bubble.
+sync, any group that spans nodes at the target, the optimizer state per GPU, the pipeline bubble and split, and a
+micro-batch fraction.
 
 The proxy's layout and scale reach the bench script as `HL_SCALE_ARGS` (its parallel sizes, micro-batch, global batch
 and depth), which every training mode adds before the candidate's overrides. A candidate may not override what
@@ -144,8 +157,8 @@ sweep runs on the target's nodes with `--layouts-at-target`, and on the window's
 
 ## Run the funnel: Qwen3-235B-A22B FP8 on 8 MI325X nodes
 
-The target is the MI325X recipe at sequence 4096, EP 8 inside each node, global batch 1024 (16 micro-batches per
-rank). The search proxy is 12 of the 94 layers at global batch 128 on one node, and the window proxy is the same at
+The target is the MI325X recipe (EP 8 inside each node, micro-batch 1) at sequence 4096 and global batch 1024 (16
+micro-batches per rank). The search proxy is 12 of the 94 layers at global batch 128 on one node, and the window proxy is the same at
 global batch 256 on two nodes.
 
 ```bash
@@ -158,7 +171,7 @@ python -m hyperloom_multibranch.training.funnel \
   --env HL_DATA=/shared/<you>/hyperloom/data/c4_qwen3 --env HL_TOKENIZER=/shared/<you>/hyperloom/tokenizer/qwen3 \
   --net-env NCCL_SOCKET_IFNAME=eth1 --net-env GLOO_SOCKET_IFNAME=eth1 --net-env NCCL_IB_HCA=mlx5 \
   --net-env NCCL_IB_GID_INDEX=3 --net-env NCCL_IB_TC=104 --net-env NCCL_CROSS_NIC=0 --net-env NCCL_PXN_DISABLE=0 \
-  --target-nodes 8 --ep 8 --micro-batch 1 --global-batch 1024 --num-layers 94 --proxy-layers 12 --memory-gb 256 \
+  --target-nodes 8 --global-batch 1024 --proxy-layers 12 --memory-gb 256 \
   --search-layouts --projection-args "--gpu-arch mi325x --enable-deepep --sync-free-stage 2" \
   --t1-hours 5 --window-nodes 2 --budget-gpu-hours 48
 ```

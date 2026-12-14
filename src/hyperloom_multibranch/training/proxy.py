@@ -20,7 +20,8 @@ Those come from projection and from multi-node windows, not from the proxy.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+import re
+from dataclasses import asdict, dataclass, replace
 
 #: Settings a proxy never overrides: what each GPU computes.
 SHAPE_KEYS = frozenset(
@@ -44,10 +45,50 @@ SHAPE_KEYS = frozenset(
 )
 
 
+_REPEAT_GROUP = re.compile(r"\(([^()]*)\)\*(\d+)")
+_REPEAT_ONE = re.compile(r"([A-Za-z])\*(\d+)")
+_PATTERN = re.compile(r"\[([01])\](?:\*(\d+))?")
+
+
+def pipeline_stages(pipeline_layout: str) -> tuple[int, int]:
+    """The pipeline stages and the transformer layers of a Megatron pipeline layout (``"Et*3|t*3|...|t*5,L"``)."""
+
+    expanded = pipeline_layout.replace(" ", "")
+    while _REPEAT_GROUP.search(expanded):
+        expanded = _REPEAT_GROUP.sub(lambda m: m[1] * int(m[2]), expanded)
+    expanded = _REPEAT_ONE.sub(lambda m: m[1] * int(m[2]), expanded)
+    return len(expanded.split("|")), expanded.count("t")
+
+
+def moe_layers(pattern: str, num_layers: int) -> str:
+    """A model's per-layer MoE pattern (``"([0]*2+[1]*64)"``: 0 dense, 1 MoE) cut to its last ``num_layers`` layers,
+    in the same form: a model's dense layers come first, so a shallower proxy keeps the layers of its fullest
+    stages."""
+
+    terms = [_PATTERN.fullmatch(term) for term in pattern.replace(" ", "").strip("()").split("+")]
+    if not all(terms):
+        raise ValueError(f"not a per-layer MoE pattern of the form ([0]*a+[1]*b): {pattern}")
+    kinds = [term[1] for term in terms if term for _ in range(int(term[2] or 1))]
+    if num_layers > len(kinds):
+        raise ValueError(f"{num_layers} layers from a pattern of {len(kinds)}")
+    runs: list[list] = []
+    for kind in kinds[len(kinds) - num_layers :]:
+        if runs and runs[-1][0] == kind:
+            runs[-1][1] += 1
+        else:
+            runs.append([kind, 1])
+    return "(" + "+".join(f"[{kind}]*{count}" for kind, count in runs) + ")"
+
+
 @dataclass(frozen=True)
 class Layout:
     """A training layout: its nodes and GPUs, its parallel sizes, its batch and its depth, and the virtual pipeline
-    stages each pipeline rank holds (1: no interleaving)."""
+    stages each pipeline rank holds (1: no interleaving).
+
+    Two facts of the recipe's model ride with the depth: ``pipeline_layout``, an explicit split of the layers into
+    stages (Megatron's ``pipeline_model_parallel_layout``; empty: an even split), which holds only for its own
+    stages and depth, and ``moe_pattern``, the model's per-layer MoE pattern, which a shallower layout cuts to its
+    depth (:func:`moe_layers`)."""
 
     nodes: int
     gpus_per_node: int
@@ -59,6 +100,8 @@ class Layout:
     global_batch: int
     num_layers: int
     vpp: int = 1
+    pipeline_layout: str = ""
+    moe_pattern: str = ""
 
     @property
     def gpus(self) -> int:
@@ -94,6 +137,18 @@ class Layout:
             raise ValueError(
                 f"global batch {self.global_batch} is not a multiple of micro batch {self.micro_batch} x DP {self.dp}"
             )
+        if self.pipeline_layout and pipeline_stages(self.pipeline_layout) != (self.pp, self.num_layers):
+            raise ValueError(
+                f"the pipeline layout {self.pipeline_layout} is not {self.pp} stages of {self.num_layers} layers"
+            )
+
+    def reshaped(self, **changes: int) -> Layout:
+        """This layout with ``changes`` to its sizes; an explicit pipeline layout that no longer holds is dropped."""
+
+        changed = replace(self, **changes)
+        if (changed.pp, changed.num_layers) != (self.pp, self.num_layers):
+            changed = replace(changed, pipeline_layout="")
+        return changed
 
 
 def stage_layers(num_layers: int, pp: int) -> tuple[int, int] | None:
@@ -114,7 +169,8 @@ def stage_layers(num_layers: int, pp: int) -> tuple[int, int] | None:
 
 def layout_args(layout: Layout) -> str:
     """The overrides that make a recipe train in ``layout``: its parallel sizes (the experts' tensor-parallel size 1),
-    its micro-batch, its global batch and depth, and an uneven pipeline's first and last stages."""
+    its micro-batch, its global batch and depth, its pipeline's split (the explicit one, or an uneven pipeline's first
+    and last stages), and its depth's MoE pattern."""
 
     args = [
         f"--tensor_model_parallel_size {layout.tp}",
@@ -128,9 +184,12 @@ def layout_args(layout: Layout) -> str:
         f"--global_batch_size {layout.global_batch}",
         f"--num_layers {layout.num_layers}",
     ]
-    ends = stage_layers(layout.num_layers, layout.pp)
+    args.append(f"--pipeline_model_parallel_layout {layout.pipeline_layout or None}")
+    ends = None if layout.pipeline_layout else stage_layers(layout.num_layers, layout.pp)
     if ends is not None:
         args += [f"--decoder_first_pipeline_num_layers {ends[0]}", f"--decoder_last_pipeline_num_layers {ends[1]}"]
+    if layout.moe_pattern:
+        args.append(f"--moe_layer_freq {moe_layers(layout.moe_pattern, layout.num_layers)}")
     return " ".join(args)
 
 
@@ -162,32 +221,28 @@ def layers_that_fit(fixed_gb: float, per_layer_gb: float, budget_gb: float, *, m
     return layers
 
 
-def build_proxy(target: Layout, proxy_nodes: int, *, num_layers: int | None = None) -> Proxy:
-    """The proxy of ``target`` on ``proxy_nodes``: the same micro-batches per rank and every per-GPU setting, the
-    data-parallel width ``proxy_nodes`` hold, and ``num_layers`` (default: the target's). Raises ``ValueError`` for a
-    proxy whose parallel groups do not fit on ``proxy_nodes``."""
+def build_proxy(
+    target: Layout, proxy_nodes: int, *, num_layers: int | None = None, microbatches: int | None = None
+) -> Proxy:
+    """The proxy of ``target`` on ``proxy_nodes``: every per-GPU setting, the data-parallel width ``proxy_nodes``
+    hold, ``num_layers`` (default: the target's) and ``microbatches`` per rank (default: the target's; fewer make a
+    cheaper step of the same per-micro-batch work). Raises ``ValueError`` for a proxy whose parallel groups do not fit
+    on ``proxy_nodes``."""
 
     target.check()
     if proxy_nodes > target.nodes:
         raise ValueError(f"a proxy of {proxy_nodes} nodes is no smaller than its target's {target.nodes}")
     layers = target.num_layers if num_layers is None else num_layers
+    per_rank = target.microbatches if microbatches is None else microbatches
     proxy_gpus = proxy_nodes * target.gpus_per_node
     # A pipeline the proxy's GPUs cannot hold with the target's expert group in every stage runs as one stage: the
     # same per-GPU work, without the pipeline.
-    pp = target.pp if (proxy_gpus // target.pp) % target.ep == 0 and layers >= target.pp else 1
+    holds = proxy_gpus % target.pp == 0 and (proxy_gpus // target.pp) % target.ep == 0
+    pp = target.pp if holds and layers >= target.pp else 1
     proxy_dp = proxy_gpus // (target.tp * pp * target.cp)
     vpp = target.vpp if pp == target.pp and layers % (pp * target.vpp) == 0 else 1
-    proxy = Layout(
-        proxy_nodes,
-        target.gpus_per_node,
-        target.tp,
-        pp,
-        target.ep,
-        target.cp,
-        target.micro_batch,
-        target.micro_batch * target.microbatches * proxy_dp,
-        layers,
-        vpp,
+    proxy = target.reshaped(
+        nodes=proxy_nodes, pp=pp, global_batch=target.micro_batch * per_rank * proxy_dp, num_layers=layers, vpp=vpp
     )
     proxy.check()
     deviations = []
@@ -209,6 +264,13 @@ def build_proxy(target: Layout, proxy_nodes: int, *, num_layers: int | None = No
         )
     elif target.pp > 1 and target.nodes * target.gpus_per_node // target.pp > proxy_gpus // pp:
         deviations.append("pipeline stages span nodes at the target: their sends cross nodes")
+    if target.pipeline_layout and not proxy.pipeline_layout:
+        deviations.append(f"an even split of the layers, not the target's pipeline layout {target.pipeline_layout}")
+    if per_rank != target.microbatches:
+        deviations.append(
+            f"{per_rank} of the target's {target.microbatches} micro-batches per rank: the optimizer step and the "
+            f"gradient sync weigh {target.microbatches / per_rank:g}x more in a step"
+        )
     overrides = {"num_layers": layers, "global_batch_size": proxy.global_batch}
     return Proxy(target, proxy, overrides, tuple(deviations))
 
@@ -232,5 +294,7 @@ __all__ = [
     "gain_at_target",
     "layers_that_fit",
     "layout_args",
+    "moe_layers",
+    "pipeline_stages",
     "stage_layers",
 ]

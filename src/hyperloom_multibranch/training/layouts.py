@@ -73,7 +73,8 @@ def name_of(layout: Layout) -> str:
 def _legal(layout: Layout) -> bool:
     try:
         layout.check()
-        stage_layers(layout.num_layers, layout.pp)
+        if not layout.pipeline_layout:
+            stage_layers(layout.num_layers, layout.pp)
     except ValueError:
         return False
     return True
@@ -84,7 +85,7 @@ def candidates(target: Layout, space: LayoutSpace) -> list[Layout]:
 
     out = [target]
     for tp, pp, ep, mb, vpp in itertools.product(space.tp, space.pp, space.ep, space.micro_batch, space.vpp):
-        layout = dataclasses.replace(target, tp=tp, pp=pp, ep=ep, micro_batch=mb, vpp=vpp)
+        layout = target.reshaped(tp=tp, pp=pp, ep=ep, micro_batch=mb, vpp=vpp)
         if layout not in out and _legal(layout):
             out.append(layout)
     return out

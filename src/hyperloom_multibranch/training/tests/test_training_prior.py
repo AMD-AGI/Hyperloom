@@ -9,7 +9,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from hyperloom_multibranch.training.prior import prior_art, recipe_files, render
+from hyperloom_multibranch.training.prior import prior_art, render
 
 RECIPE = "examples/megatron/configs/MI355X/inkling_large-FP8-pretrain.yaml"
 
@@ -37,15 +37,6 @@ def _upstream_and_checkout(tmp_path: Path) -> tuple[Path, Path]:
     checkout = tmp_path / "checkout"
     subprocess.run(["git", "clone", "-q", str(upstream), str(checkout)], check=True)
     return upstream, checkout
-
-
-def test_a_recipe_s_files_are_its_model_and_what_each_extends(tmp_path):
-    _, checkout = _upstream_and_checkout(tmp_path)
-    assert recipe_files(checkout, RECIPE) == [
-        RECIPE,
-        "primus/configs/models/megatron/inkling_large.yaml",
-        "primus/configs/models/megatron/inkling_base.yaml",
-    ]
 
 
 def test_upstream_s_changes_to_the_recipe_s_files_make_the_checkout_stale(tmp_path):
