@@ -33,6 +33,7 @@ MAPPED = {
     "--target-roofline", "--enable-roofline", "--no-enable-roofline", "--target-gain", "--no-source-changes",
     "--compute-partition-mode", "--gpu-power-cap-w", "--gpu-perf-level", "--gpu-sclk-max-mhz",
     "--node-power-management", "--node-power-limit-w", "--allow-shared-npm-node",
+    "--max-power-w", "--max-per-gpu-power-w",
 }  # fmt: skip
 
 
@@ -154,7 +155,7 @@ def test_several_refusals_are_all_said_at_once():
             [
                 "--quantize",
                 "q",
-                "--max-power-w",
+                "--max-latency-ms",
                 "100",
                 "--framework",
                 "atom",

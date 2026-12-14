@@ -36,6 +36,7 @@ from hyperloom.frontdoor import launch as launch_module
 from hyperloom.frontdoor.flags import masked
 from hyperloom.frontdoor.session import BASE_LAUNCH as BASE_LAUNCH_FILE
 from hyperloom.frontdoor.session import BENCH_ENV, ENGINE_CONFIG, ENGINE_DIR, MANIFEST
+from hyperloom.power import budget as power_budget
 from hyperloom.power import watts
 from hyperloom.roofline import ceiling as roofline
 
@@ -425,12 +426,34 @@ def no_result(records: Records) -> str:
       of such a campaign failed (a bench that cannot start, an eval that is not found), and it ends as any
       other, with nothing to report. A session with no engine record at all says nothing either way.
     - **The kept launch failed the accuracy check:** the session's accuracy report says the launch the campaign
-      kept scores below the tolerance. Hyperloom 1.x never delivers such a launch."""
+      kept scores below the tolerance. Hyperloom 1.x never delivers such a launch.
+    - **The baseline does not hold the campaign's power budget:** it drew more than the budget, or its power
+      was not measured. No change can clear a budget the launch it is measured against already breaks.
+      Hyperloom 1.x stops such a run at its baseline; here the engine holds only a kept change to the budget,
+      so it is learned when the campaign has ended."""
     if records.session and not _number(records.session.get("baseline")):
         return "the campaign measured nothing: its baseline was not counted"
+    if baseline_over_budget(records):
+        return baseline_over_budget(records)
     if accuracy_check(records.session_dir).get("passed") is False:
         return "the launch the campaign kept failed the accuracy check"
     return ""
+
+
+def baseline_over_budget(records: Records) -> str:
+    """Why the session's baseline does not hold its campaign's power budget, or ``""``: also ``""`` for a
+    campaign with no budget, and for a session that measured no baseline (which says so itself)."""
+    budget = power_budget.of(records.campaign)
+    if not budget or not _number(records.session.get("baseline")):
+        return ""
+    power = records.baseline().get("power")
+    by_gpu = power.get(watts.BY_GPU_W) if isinstance(power, Mapping) else None
+    why = power_budget.veto(by_gpu, budget)
+    if not why:
+        return ""
+    if why == power_budget.UNMEASURED:
+        return "the baseline does not hold the power budget: " + power_budget.said(by_gpu, budget)
+    return "the baseline is over the power budget: " + power_budget.said(by_gpu, budget)
 
 
 def _status(records: Records) -> str:
@@ -446,7 +469,10 @@ def _outcome(records: Records) -> dict[str, Any]:
     gain = records.gain_pct()
     kept = records.keeps()
     return {
-        "stop_reason": str(records.exit.get("reason") or "no_exit_record"),
+        # A baseline that does not hold the campaign's power budget ends the session under 1.x's name for it.
+        "stop_reason": power_budget.BASELINE_OVER
+        if baseline_over_budget(records)
+        else str(records.exit.get("reason") or "no_exit_record"),
         "status": _status(records),
         "stage_reached": "optimize"
         if any(r.get("decision") in _ITERATION_DECISIONS for r in records.rows)
@@ -862,10 +888,12 @@ def _per_watt(reading: Mapping[str, Any]) -> float | None:
     return round(throughput / total, 4) if throughput and total else None
 
 
-def power_report(document: Mapping[str, Any]) -> dict[str, Any] | None:
+def power_report(document: Mapping[str, Any], budget: power_budget.Budget | None = None) -> dict[str, Any] | None:
     """The session's watts beside its throughput: the baseline's and the kept launch's, each with its throughput
     for each watt, and the change of that from one to the other. ``None`` when neither reading has watts: a
-    session whose rounds recorded no power says nothing of it."""
+    session whose rounds recorded no power says nothing of it. With a power ``budget`` the report is there
+    with or without watts: it holds the budget (``budget``), and for each reading why it does not hold it
+    (``""`` when it does), in Hyperloom 1.x's words."""
     outcome = document["outcome"]
     sides = {}
     for name, reading in (("baseline", outcome["baseline"]), ("final", outcome["final"])):
@@ -873,20 +901,31 @@ def power_report(document: Mapping[str, Any]) -> dict[str, Any] | None:
         sides[name] = (
             {**power, "output_throughput_per_watt": _per_watt(reading)} if isinstance(power, Mapping) else None
         )
-    if not any(sides.values()):
+    if not any(sides.values()) and not budget:
         return None
+    held = (
+        {
+            "budget": {
+                **budget.document(),
+                **{name: power_budget.veto((sides[name] or {}).get(watts.BY_GPU_W), budget) for name in sides},
+            }
+        }
+        if budget
+        else {}
+    )
     before = (sides["baseline"] or {}).get("output_throughput_per_watt")
     after = (sides["final"] or {}).get("output_throughput_per_watt")
     return {
         **sides,
         "output_throughput_per_watt_gain_pct": round((after / before - 1.0) * 100.0, 3) if before and after else None,
         "basis": "the mean power of the server's cards over each measured window, summed over the cards",
+        **held,
     }
 
 
-def _power_lines(document: Mapping[str, Any]) -> list[str]:
-    """The watts for a person: a small table, when a reading has them."""
-    report = power_report(document)
+def _power_lines(document: Mapping[str, Any], budget: power_budget.Budget | None = None) -> list[str]:
+    """The watts for a person: a small table, when a reading has them, and the campaign's power budget."""
+    report = power_report(document, budget)
     if not report:
         return []
     lines = ["", "## Power", "", "| | GPU power, W | Output tokens per joule |", "| --- | --- | --- |"]
@@ -902,6 +941,14 @@ def _power_lines(document: Mapping[str, Any]) -> list[str]:
         "joule is the output throughput for each of those watts."
         + (f" The kept launch serves {gain:+.1f}% tokens for each joule." if gain is not None else ""),
     ]
+    if budget:
+        each = ", ".join(f"GPU {card} at most {limit:g} W" for card, limit in sorted(budget.per_gpu_w.items()))
+        total = f"the server's cards together at most {budget.total_w:g} W" if budget.total_w else ""
+        lines += [
+            "",
+            f"The campaign's power budget: {'; '.join(part for part in (total, each) if part)}. A change over it "
+            "was not kept, nor one whose round reported no power.",
+        ]
     return lines
 
 
@@ -945,7 +992,11 @@ def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
         # What the session's start read of the machine: the partition shape, and the power settings.
         **machine_record(records),
         # The watts beside the throughput, at both ends; left out when no round recorded any.
-        **({"power": power_report(document)} if power_report(document) else {}),
+        **(
+            {"power": power_report(document, power_budget.of(records.campaign))}
+            if power_report(document, power_budget.of(records.campaign))
+            else {}
+        ),
         # The session against its roofline ceiling; left out with no ceiling, as 1.x leaves it out with no snapshot.
         **({"roofline_comparison": roofline_comparison(records)} if roofline_comparison(records) else {}),
         # The whole stack measured again by the sweep's pair at the campaign's concurrency, when there is one.
@@ -1038,7 +1089,7 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
             f"Measured again as a pair, the launch the campaign began with and then the one it kept: {again:+.1f}%.",
             "",
         ]
-    lines += _power_lines(document)
+    lines += _power_lines(document, power_budget.of(records.campaign))
     lines += _across(records.session_dir)
     if roofline_comparison(records):
         lines += roofline.comparison_lines(roofline_comparison(records))

@@ -230,7 +230,7 @@ package.
 
 | Class | What happens | Examples |
 | --- | --- | --- |
-| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy`, `--max-rounds`, `--no-source-changes`, the machine's settings (below) |
+| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy`, `--max-rounds`, `--no-source-changes`, the machine's settings (below), `--max-power-w`, `--max-per-gpu-power-w` |
 | Recorded | kept in the manifest, with no effect yet | `--gpu-type`, `--precision`, `--ep`, `--framework-version`, `--docker-image` |
 | Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay` |
 | Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, the power and latency budgets, 1.x's loop tuning |
@@ -312,8 +312,8 @@ flags of 1.x declare them, and none sets anything (`machine.py`, on `hyperloom/p
   left out are then recorded (`shared_npm_node`). The permission is not kept: give it again at a resume.
 - **A split card is recorded, and no more.** 2.0 places no work on single partitions, so it checks no memory
   against one and says so in a line; `--streams-per-partition` is refused.
-- **Not carried:** `--apply-gpu-power-settings` (2.0 sets nothing), the power budgets `--max-power-w` and
-  `--max-per-gpu-power-w`, and `--max-latency-ms`, which 1.x takes for a scriptable framework only.
+- **Not carried:** `--apply-gpu-power-settings` (2.0 sets nothing), and `--max-latency-ms`, which 1.x takes
+  for a scriptable framework only.
 
 ### The watts
 
@@ -343,8 +343,45 @@ fixed load and AgentX alike (`bench.measure`, on `hyperloom/power/watts.py`).
   with both and each one's output throughput for each watt (`output_throughput_per_watt`, which is tokens for
   each joule) and the change between them; `reports/final.md` has a table. A session whose rounds recorded no
   power has none of it.
-- **The engine reads the same keys as before.** The watts are in the file for the reports; no kept change is
-  held to them yet, and the power budgets stay refused.
+- **The engine reads the same keys as before,** unless the campaign has a power budget (below). The watts
+  are in the file for the reports.
+- **Not run through the front door on a GPU yet:** the figures in the tests are stand-ins.
+
+### A power budget
+
+`--max-power-w W` and `--max-per-gpu-power-w GPU_ID W` (repeated, a card each) are limits a kept change
+must hold, as in 1.x: the server's cards together draw at most W watts, and card GPU_ID (its `amd-smi`
+index) at most its own, each as the mean over a measured round (`hyperloom/power/budget.py`). A serving card
+with no limit of its own is bound only by the total.
+
+- **Refused before anything is made:** where no round's power can be measured (no `amd-smi`, the sampler
+  turned off, or `HYPERLOOM_BENCH=engine`, whose bench reports no power); when a listed card is not one
+  the session can use; when the cards' limits add up to more than `--max-power-w`; and under a
+  visible-device mask that puts the server on other cards than the first ones, since a round's recorder
+  names the server's cards by their place and would read the wrong ones.
+- **How a kept change is held to it.** The budget goes into the engine's objective as caps, absolute and in
+  watts: on `gpu_power_total_w`, and on `gpu_power_gpu<N>_w` for each serving card with a limit. A change
+  over a cap is reverted. The engine also reads those figures of every measurement (the total, and each
+  serving card's), so a round that reported no power is not a measurement: a limit nobody measured is not
+  one anybody held.
+- **The second metric becomes a guard.** An objective's guards stand in place of the pack's second axis, so
+  the front door says that axis again beside the caps, as a band guard with the pack's own metric and band
+  (read from the pack's file, `config.pack_objective`). It is stricter than the axis it replaces: with a
+  budget, a change that buys throughput by spending the second metric beyond its band is reverted, where a
+  campaign with no budget keeps it as a point of both. An AgentX campaign's objective has its guards
+  already, and only gains the caps.
+- **A campaign with no budget gets the config it always got:** no objective of the front door's for a fixed
+  load, and the same keys read.
+- **The baseline is judged when the campaign has ended,** where 1.x stops at the baseline: the engine holds
+  only a change to a cap. A baseline over the budget, or with a card unread, leaves the session with no
+  result to deliver: `hyperloom optimize` exits 1, the reports' status is `failed` and their stop reason is
+  1.x's, `baseline_over_power_budget`.
+- **The budget says which campaign a session is.** The manifest keeps it (`campaign.max_power_w`,
+  `campaign.max_per_gpu_power_w`, and `power_budget` with the cards it is held to); a resume that gives
+  another value is refused, and one that gives none keeps the session's. A resume is refused where power
+  can no longer be measured.
+- **In the reports:** `reports/final.json`'s `power.budget` (the two limits, and for the baseline and the
+  kept launch why each does not hold them, empty when it does), and a line under final.md's table.
 - **Not run through the front door on a GPU yet:** the figures in the tests are stand-ins.
 
 ### The agent's credential and model

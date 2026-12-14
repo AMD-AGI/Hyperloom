@@ -58,13 +58,11 @@ def test_a_value_a_flag_cannot_take_is_the_parser_s_error(served, words):
     ("words", "why"),
     [
         (("--streams-per-partition", "2"), "2.0 places no work on a card's partitions"),
-        (("--max-power-w", "4000"), "2.0 holds a campaign to no power budget yet"),
-        (("--max-per-gpu-power-w", "0", "700"), "2.0 holds a campaign to no power budget yet"),
         (("--max-latency-ms", "50"), "a latency budget is for a scriptable framework"),
         (("--apply-gpu-power-settings",), "2.0 sets nothing on a card"),
     ],
 )
-def test_the_five_that_are_no_checks_stay_refused_each_with_its_own_reason(served, words, why):
+def test_the_three_that_are_no_checks_and_no_budgets_stay_refused_each_with_its_own_reason(served, words, why):
     with pytest.raises(Refused) as refused:
         flags.parse(_argv(served, *words))
     reasons = {flag: reason for reason, group in flags.REFUSED for flag, _ in group}

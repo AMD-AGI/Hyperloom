@@ -12,15 +12,16 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import agentx, forge
+from hyperloom.frontdoor import Refused, agentx, forge
 from hyperloom.frontdoor.bench import prompts
 from hyperloom.frontdoor.flags import Campaign
 from hyperloom.frontdoor.launch import Launch
 from hyperloom.frontdoor.session import DOSSIER_DIR, ENGINE_CONFIG, ENGINE_DIR
+from hyperloom.power import budget as power_budget
 
 #: The engine's pack for a served text model on a synthetic workload.
 PACK = "serving"
@@ -77,6 +78,7 @@ def build(
     target_tput: float | None = None,
     root: str | None = None,
     max_rounds: int | None = None,
+    power_cards: Sequence[int] = (),
 ) -> dict[str, Any]:
     """The config of ``campaign`` on ``launch``. ``bench`` is the bench the front door gives the engine (its
     ``component`` keys); without it the engine's pack measures with its own. ``target_tput`` is the campaign's
@@ -84,7 +86,9 @@ def build(
     server's, as ``--target-tput`` is. ``root`` is the commit the campaign begins on, given when it is not the
     first commit of the tree's history: the engine measures a campaign's changes against a repository's first
     commit unless it is told another, and a tree with a history of its own would have every patch, every
-    checkpoint and every revert measured against that history's start."""
+    checkpoint and every revert measured against that history's start. ``power_cards``: the cards the server
+    runs on, by their amd-smi index, for a campaign with a power budget (``hyperloom.power.budget``): the
+    budget goes into the engine's objective as caps on those cards' figures."""
     environ = os.environ if environ is None else environ
     name, framework, tp = campaign.model_name, campaign.framework, launch.tp
     validator = engine_root / "packs" / PACK / "validator"
@@ -157,6 +161,16 @@ def build(
     elif campaign.target_gain is not None:
         # The engine raises its own baseline by this share once it has measured it.
         config["target"] = {"gain_pct": campaign.target_gain}
+    budget = power_budget.Budget(total_w=campaign.max_power_w, per_gpu_w=campaign.max_per_gpu_power_w or {})
+    if budget:
+        # The engine holds a kept change to the budget by caps of its objective. An objective's guards stand
+        # in place of the pack's second axis, so that axis is given again beside them, as a guard.
+        caps = power_budget.guards(budget, tuple(power_cards))
+        if of_agentx:
+            config["opt_objective"] = {**agentx.OBJECTIVE, "guards": [*agentx.OBJECTIVE["guards"], *caps]}
+        else:
+            own = pack_objective(engine_root)
+            config["opt_objective"] = {"metric": own["metric"], "guards": [*own["guards"], *caps]}
     if campaign.claude_model:
         config["agent_model"] = campaign.claude_model
     if campaign.no_kernel:
@@ -175,6 +189,45 @@ def build(
         held["phase_minutes"] = {**held.get("phase_minutes", {}), **keys["phase_minutes"]}
         config["component"] = held
     return config
+
+
+def pack_objective(engine_root: Path) -> dict[str, Any]:
+    """The objective the engine's pack states for itself, as the engine's ``opt_objective`` takes it: its
+    ``metric``, and its second axis as a band guard with the pack's own band (``guards``; empty when the pack
+    has no second axis). For a campaign that adds guards of its own: an objective's guards stand in place of
+    the pack's second axis, so that axis must be said again. Refuses when the pack's file does not say.
+
+    The pack holds its second axis as a second coordinate: a change that buys the first by spending the second
+    is kept as a point of both. A guard is stricter: such a change is reverted. That is what a campaign with
+    guards of its own is held to."""
+    path = engine_root / "packs" / PACK / "pack.yaml"
+    try:
+        import yaml  # the engine needs it too: where a campaign can run, it is there
+
+        stated = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except ImportError:
+        raise Refused(f"the engine's pack cannot be read without PyYAML: {path}") from None
+    except (OSError, ValueError) as error:
+        raise Refused(f"the engine's pack cannot be read ({path}): {error}") from None
+    objective = stated.get("objective") if isinstance(stated, dict) else None
+    metric = objective.get("metric") if isinstance(objective, dict) else None
+    if not isinstance(metric, str) or not metric:
+        raise Refused(f"the engine's pack states no objective of its own to add a guard to: {path}")
+    measurement = objective.get("measurement") if isinstance(objective.get("measurement"), dict) else {}
+    second = measurement.get("secondary_metric")
+    guards: list[dict[str, Any]] = []
+    if isinstance(second, str) and second:
+        band = measurement.get("secondary_noise_band_pct")
+        if isinstance(band, bool) or not isinstance(band, (int, float)):
+            raise Refused(f"the engine's pack states no band for its second metric, {second}: {path}")
+        guards.append(
+            {
+                "metric": second,
+                "direction": str(measurement.get("secondary_direction") or "max"),
+                "band_pct": float(band),
+            }
+        )
+    return {"metric": metric, "guards": guards}
 
 
 def write(config: Mapping[str, Any], session_dir: Path) -> Path:

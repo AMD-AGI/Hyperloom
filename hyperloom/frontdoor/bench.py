@@ -199,16 +199,20 @@ def write_round_config(config: Mapping[str, Any], session_dir: Path) -> Path:
     return path
 
 
-def component(round_config_path: Path, campaign: Campaign | None = None) -> dict[str, Any]:
+def component(
+    round_config_path: Path, campaign: Campaign | None = None, *, power_keys: Sequence[str] = ()
+) -> dict[str, Any]:
     """What the engine's config says of the bench: the command it runs for every measurement, with the engine's
     ``{port}`` and ``{out}`` to fill, and the file and keys it reads the result from. For an AgentX campaign the keys
-    are the graded ones, and the engine is told how long a bench may take: a replay is far longer than its default."""
+    are the graded ones, and the engine is told how long a bench may take: a replay is far longer than its default.
+    ``power_keys``: the figures of the cards' power the engine also reads, for a campaign with a power budget
+    (``hyperloom.power.budget``); a round that does not report one of them is then no measurement."""
     of_agentx = campaign is not None and campaign.workload == agentx.AGENTX
     command = " ".join(
         [shlex.quote(sys.executable), shlex.quote(str(Path(__file__).resolve())), "--config",
          shlex.quote(str(round_config_path)), "--port", "{port}", "--out", "{out}"]
     )  # fmt: skip
-    keys = agentx.READ_KEYS if of_agentx else READ_KEYS
+    keys = (*(agentx.READ_KEYS if of_agentx else READ_KEYS), *power_keys)
     given: dict[str, Any] = {
         "bench_command": command,
         "bench_read": {"file": BENCH_FILE, "keys": {key: key for key in keys}, "require": {"status": "ok"}},

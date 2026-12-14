@@ -60,9 +60,9 @@ def test_whether_a_directory_holds_a_session(tmp_path, served, environ):
 
 
 def test_a_refused_run_is_a_result_with_its_lines_and_no_session(tmp_path, served, environ):
-    run = api.campaign(_argv(served, "--quantize", "int8", "--max-power-w", "100"))
+    run = api.campaign(_argv(served, "--quantize", "int8", "--max-latency-ms", "100"))
     assert (run.exit_code, run.session_dir, run.finished) == (2, None, False)
-    assert [line.split()[0] for line in run.refused] == ["--quantize", "--max-power-w"]
+    assert [line.split()[0] for line in run.refused] == ["--quantize", "--max-latency-ms"]
     assert run.result() is None and run.breakdown() is None
     assert not (tmp_path / "workspace").exists()
 

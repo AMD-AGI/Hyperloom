@@ -12,4 +12,5 @@ to start when its command line declared one of them and the machine is at anothe
 - ``checks``: 2.0's entry, ``read``: what a start reads, records and refuses.
 - ``gpu_power_settings`` and ``gpu_partition``: Hyperloom 1.x's two readers, carried.
 - ``watts``: the power a measured round records of the server's cards, as ``bench.json`` and the reports carry it.
+- ``budget``: a campaign's power budgets, the limits on those watts that a kept change must hold.
 """

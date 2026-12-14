@@ -25,6 +25,7 @@ from typing import Any
 
 from hyperloom.frontdoor import Refused, agentx, forge
 from hyperloom.host_setup import hostfile
+from hyperloom.power import budget as power_budget
 from hyperloom.power import gpu_partition
 from hyperloom.power.gpu_power_settings import PERF_LEVELS
 from hyperloom_common.amd_smi import NPM_STATES
@@ -92,10 +93,6 @@ _NO_STREAMS = (
     "2.0 places no work on a card's partitions: it serves a model on the devices it is given "
     "(--compute-partition-mode still declares the mode the card is in)"
 )
-_NO_POWER_BUDGET = (
-    "2.0 holds a campaign to no power budget yet: it checks and records the cards' power settings "
-    "(--gpu-power-cap-w, --gpu-perf-level, --gpu-sclk-max-mhz)"
-)
 _NO_LATENCY_BUDGET = "a latency budget is for a scriptable framework, as in Hyperloom 1.x, and 2.0 serves a model"
 _NO_APPLY = (
     "2.0 sets nothing on a card: set the power cap and the performance level with amd-smi before the run, "
@@ -114,7 +111,6 @@ REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
         (("--target-baseline-dir", 1),),
     ),
     (_NO_STREAMS, (("--streams-per-partition", 1),)),
-    (_NO_POWER_BUDGET, (("--max-power-w", 1), ("--max-per-gpu-power-w", 2))),
     (_NO_LATENCY_BUDGET, (("--max-latency-ms", 1),)),
     (_NO_APPLY, (("--apply-gpu-power-settings", 0),)),
     (
@@ -181,6 +177,8 @@ CAMPAIGN_FIELDS: tuple[str, ...] = (
     "max_model_len",
     "no_kernel",
     "no_source_changes",
+    "max_power_w",
+    "max_per_gpu_power_w",
     "claude_model",
     "benchmark_config",
 )
@@ -235,6 +233,10 @@ class Settings:
     node_power_limit_w: float | None = None
     #: Measure on a node whose power management is on though the session's mask leaves some of its cards out.
     allow_shared_npm_node: bool = False
+    #: The power budgets a kept change must hold: the server's cards together, in watts, and a card each (by
+    #: its amd-smi index). They say which campaign a session is (``hyperloom.power.budget``).
+    max_power_w: float | None = None
+    max_per_gpu_power_w: dict[str, float] | None = None
     launch_info_file: str | None = None
     benchmark_config: str | None = None
     verbose: int = 0
@@ -301,6 +303,29 @@ def _watts(text: str) -> float:
     if not value > 0 or value == float("inf"):
         raise argparse.ArgumentTypeError(f"expected a positive number of watts, got {text!r}")
     return value
+
+
+class _PerGpuPower(argparse.Action):
+    """Collect ``--max-per-gpu-power-w GPU_ID W`` pairs into ``{GPU id: watts}``, as Hyperloom 1.x does: an id
+    that is no whole number of 0 or more, a card given twice and a limit that is no positive number of watts
+    are the parser's errors."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        limits = dict(getattr(namespace, self.dest, None) or {})
+        raw_id, raw_w = values
+        try:
+            card = int(str(raw_id).strip())
+        except ValueError:
+            parser.error(f"{option_string}: expected an integer GPU id, got {raw_id!r}")
+        if card < 0:
+            parser.error(f"{option_string}: expected a non-negative GPU id, got {raw_id!r}")
+        if str(card) in limits:
+            parser.error(f"{option_string}: GPU {card} is given more than once")
+        try:
+            limits[str(card)] = _watts(raw_w)
+        except argparse.ArgumentTypeError as error:
+            parser.error(f"{option_string}: {error}")
+        setattr(namespace, self.dest, limits)
 
 
 def _megahertz(text: str) -> int:
@@ -460,6 +485,22 @@ def build_parser() -> argparse.ArgumentParser:
         "of its cards out. Without it such a run is refused: firmware shares one power budget across the "
         "cards. Not kept by the session: give it again at a resume",
     )  # fmt: skip
+    limits = parser.add_argument_group(
+        "limits a kept change must hold: they say which changes may be kept, and belong to the campaign"
+    )
+    limits.add_argument(
+        "--max-power-w", type=_watts, default=None, metavar="W",
+        help="Keep no change whose serving GPUs together draw more than W watts, summed over their mean power "
+        "across the measured round. A change whose round reported no power is not kept either, and the run "
+        "refuses to start where GPU power cannot be measured",
+    )  # fmt: skip
+    limits.add_argument(
+        "--max-per-gpu-power-w", nargs=2, action=_PerGpuPower, default=None, metavar=("GPU_ID", "W"),
+        help="Keep no change in which GPU_ID (its amd-smi index) draws more than W watts, as its mean power "
+        "over the measured round. Repeat it for each card; a serving card with none is bound only by "
+        "--max-power-w. Refused when a listed card is not one the session can use, or when the limits add "
+        "up to more than --max-power-w",
+    )  # fmt: skip
     recorded = parser.add_argument_group("recorded in the session, with no effect yet")
     recorded.add_argument("--gpu-type", type=str.lower, default=None, help=f"The GPU's label (or ${ENV_GPU_TYPE})")
     recorded.add_argument("--precision", default=None)
@@ -532,6 +573,9 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         lines.append("--extend-hours gives a resumed campaign more time: give it with --resume-from")
     if namespace.session_dir and namespace.resume_from:
         lines.append("--session-dir cannot be combined with --resume-from, which names the directory it resumes")
+    asked = power_budget.Budget(total_w=namespace.max_power_w, per_gpu_w=namespace.max_per_gpu_power_w or {})
+    if power_budget.over_the_total(asked):
+        lines.append(power_budget.over_the_total(asked))
     framework = namespace.framework
     if framework is not None and framework not in FRAMEWORKS:
         lines.append(f"--framework {framework} is refused: 2.0 serves {' and '.join(FRAMEWORKS)} only")
@@ -572,6 +616,8 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         node_power_management=namespace.node_power_management,
         node_power_limit_w=namespace.node_power_limit_w,
         allow_shared_npm_node=bool(namespace.allow_shared_npm_node),
+        max_power_w=namespace.max_power_w,
+        max_per_gpu_power_w=namespace.max_per_gpu_power_w,
         launch_info_file=namespace.launch_info_file,
         benchmark_config=namespace.benchmark_config,
         verbose=namespace.verbose,
@@ -620,6 +666,10 @@ class Campaign:
     forge_minutes: int = 0
     #: The campaign keeps to settings: server arguments and environment variables, and no kernel work.
     no_source_changes: bool = False
+    #: The power budgets a kept change must hold (``hyperloom.power.budget``): the server's cards together,
+    #: and a card each by its amd-smi index. ``None`` and no cards: no budget.
+    max_power_w: float | None = None
+    max_per_gpu_power_w: dict[str, float] | None = None
 
     @property
     def model_name(self) -> str:
@@ -641,6 +691,10 @@ def campaign(settings: Settings, environ: Mapping[str, str] | None = None) -> Ca
     made = _campaign(settings, environ)
     if settings.no_source_changes:
         made = dataclasses.replace(made, no_source_changes=True)
+    if settings.max_power_w is not None or settings.max_per_gpu_power_w:
+        made = dataclasses.replace(
+            made, max_power_w=settings.max_power_w, max_per_gpu_power_w=settings.max_per_gpu_power_w or None
+        )
     if not forge.asked(environ):
         return made
     if made.no_source_changes:

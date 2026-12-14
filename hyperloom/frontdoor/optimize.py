@@ -47,6 +47,7 @@ from hyperloom.frontdoor import (
     session,
     tree,
 )
+from hyperloom.power import budget as power_budget
 from hyperloom.power import watts
 from hyperloom.roofline import ceiling as roofline
 
@@ -112,11 +113,23 @@ def _new(
         raise Refused(
             f"${bench.ENV_BENCH}={measured_by} is refused with {how}: only a round of inference_suite replays AgentX"
         )
+    # A power budget is held to every round's power: refused before anything is made where no round gives it.
+    budget = power_budget.of(dataclasses.asdict(campaign))
+    unmeasurable = power_budget.unmeasurable(budget, by_suite=measured_by == bench.SUITE)
+    if unmeasurable:
+        raise Refused(unmeasurable)
     if campaign.benchmark_config:
         # What the file says and the command line left out is recorded as if a flag had said it.
         of_file = agentx.recorded(agentx.bound(agentx.read(campaign.benchmark_config)))
         settings = dataclasses.replace(settings, recorded={**of_file, **settings.recorded})
     base = launch.resolve(campaign, environ, recorded=settings.recorded, card=seen)
+    # The cards the budget is held to: the ones the server runs on, as a round's recorder names them.
+    power_cards: tuple[int, ...] = ()
+    if budget:
+        power_cards, usable, unheld = power_budget.serving(base.tp, environ)
+        unheld = unheld or power_budget.not_usable(budget, usable)
+        if unheld:
+            raise Refused(unheld)
     # The roofline's ceiling, worked out once, here, where the card can be read: a report written later, or on
     # another machine, reads it from the manifest. A target that is a share of it becomes a throughput now.
     ceiling = _ceiling(settings, campaign, base, seen)
@@ -177,6 +190,15 @@ def _new(
     )
     document[ROOFLINE] = ceiling
     document.update(measured_under)
+    if budget:
+        document[POWER_BUDGET] = {**budget.document(), "cards": list(power_cards)}
+        each = ", ".join(f"GPU {card} at most {limit:g} W" for card, limit in sorted(budget.per_gpu_w.items()))
+        total = f"the server's cards together at most {budget.total_w:g} W" if budget.total_w else ""
+        _say(
+            f"a power budget: {'; '.join(part for part in (total, each) if part)}, as the mean over a measured "
+            "round. A change over it is not kept, nor one whose round reported no power; the baseline is judged "
+            "when the campaign has ended"
+        )
     session.write_manifest(session_dir, document)
     for flag in settings.noted:
         _say(f"{flag}: taken; Hyperloom 2.0 does not run what it turns off")
@@ -249,7 +271,11 @@ def _new(
             campaign, base, session_dir=session_dir, cache=staged[0], manifest_sha256=staged[1], digest=str(digest),
             port=config.port(environ),
         )  # fmt: skip
-        given = bench.component(bench.write_round_config(round_config, session_dir), campaign)
+        given = bench.component(
+            bench.write_round_config(round_config, session_dir),
+            campaign,
+            power_keys=power_budget.read_keys(power_cards) if budget else (),
+        )
     else:
         _say(f"${bench.ENV_BENCH}={bench.ENGINE}: the engine's own bench measures this campaign, not inference_suite")
     config.write(
@@ -264,6 +290,7 @@ def _new(
             target_tput=target,
             root=root,
             max_rounds=_rounds_asked(document, settings),
+            power_cards=power_cards,
         ),  # fmt: skip
         session_dir,
     )
@@ -327,6 +354,8 @@ def _sweep_asked(document: dict, settings: flags.Settings) -> None:
     document[SWEEP] = {**held, "asked": bool(asked), "concs": concs}
 
 
+#: The manifest's key for a campaign's power budgets and the cards they are held to.
+POWER_BUDGET = "power_budget"
 ROUNDS = "rounds"
 #: The engine's policy key for it, and what its stop says in the engine's own words.
 ROUNDS_KEY = "map_max_rounds"
@@ -609,6 +638,13 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         _accuracy_asked(document, settings)  # may refuse: before anything is made or laid in
         # The machine is held again to what the session was measured under, and to what this command line says.
         document.update(machine.check(settings, environ, held=document, say=_say))
+        # A session with a power budget is carried on only where a round's power can still be measured.
+        unmeasurable = power_budget.unmeasurable(
+            power_budget.of(document.get("campaign")),
+            by_suite=(document.get("bench") or {}).get("by") != bench.ENGINE,
+        )
+        if unmeasurable:
+            raise Refused(unmeasurable)
         _sweep_asked(document, settings)
         _rounds_asked(document, settings)
         _tree_of_a_resume(

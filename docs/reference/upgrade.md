@@ -67,7 +67,14 @@ Hyperloom 2.0 is in development. This page says what holds today.
 - **It serves `vllm` and `sglang`.** Another framework is refused.
 - **A measured round records the power of the server's cards,** wherever `amd-smi` is, and the reports give
   the watts beside the throughput, with the tokens for each joule (`HYPERLOOM_GPU_POWER_SAMPLING=0` turns it
-  off). The power budgets `--max-power-w` and `--max-per-gpu-power-w` are still refused.
+  off).
+- **A power budget holds what is kept, and the baseline is judged at the end.** `--max-power-w` and
+  `--max-per-gpu-power-w` do what they did in Hyperloom 1.x: no change is kept whose serving cards draw more,
+  or whose round reported no power, and the run refuses to start where power cannot be measured. Two things
+  differ. A baseline that is over the budget does not stop the run at once: the campaign runs, and its end
+  has no result to deliver (`baseline_over_power_budget`, exit code 1). And with a budget a change that buys
+  throughput by spending the second metric is reverted, where a campaign with no budget keeps it as a point
+  of both.
 - **A machine's settings are checked and recorded, and never set.** `--compute-partition-mode`,
   `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--node-power-management`,
   `--node-power-limit-w` and `--allow-shared-npm-node` do what they did in Hyperloom 1.x: the run refuses to
@@ -118,7 +125,6 @@ A command line that gives one of these ends with exit code 2 and one line for ea
 | `--quantize`, `--quantize-scheme` | A campaign does not quantize. Quantize the model first with `hyperloom quantize`, then pass it as `--model`. |
 | `--target-baseline-dir` | 2.0's targets are a throughput (`--target-tput`), a gain over the baseline (`--target-gain`) and a share of the roofline's ceiling (`--target-roofline`). |
 | `--streams-per-partition` | 2.0 places no work on a card's partitions: it serves a model on the devices it is given. `--compute-partition-mode` still declares the mode the card is in. |
-| `--max-power-w`, `--max-per-gpu-power-w` | 2.0 holds a campaign to no power budget yet. It checks and records the cards' power settings (`--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`). |
 | `--max-latency-ms` | A latency budget is for a scriptable framework, as in Hyperloom 1.x, and 2.0 serves a model. |
 | `--apply-gpu-power-settings` | 2.0 sets nothing on a card. Set the power cap and the performance level with `amd-smi` before the run, and declare them with `--gpu-power-cap-w` and `--gpu-perf-level`. |
 | `--benchmark-scripts-dir`, `--xdit-model-name`, `--allow-mm-text-fallback`, `--no-allow-mm-text-fallback`, `--codex-model` | 2.0 runs a served text model on its own client, and its agent on Claude. |
