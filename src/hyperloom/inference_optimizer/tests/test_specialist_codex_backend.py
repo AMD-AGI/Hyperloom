@@ -34,7 +34,6 @@ _PROVIDER_ENV_KEYS: tuple[str, ...] = (
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
     "OPENAI_CUSTOM_HEADERS",
-    "HYPERLOOM_CODEX_SANDBOX_MODE",
 )
 
 _OPENAI_ONLY_ENV: dict[str, str] = {

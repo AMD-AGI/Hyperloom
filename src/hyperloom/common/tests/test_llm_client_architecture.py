@@ -27,8 +27,8 @@ _GUIDANCE = (
     "  * single-shot inference -> hyperloom_common.llm.llm_config: build the client with\n"
     "    get_openai_client() / get_async_openai_client() and issue the call with\n"
     "    chat_completion() / achat_completion().\n"
-    "  * agentic work -> an agent runtime: hyperloom.common.codex_session (Codex SDK)\n"
-    "    or the Claude Agent SDK (claude_agent_sdk).\n"
+    "  * agentic work -> an agent runtime: the Codex SDK (openai_codex) or the Claude Agent SDK\n"
+    "    (claude_agent_sdk).\n"
     "Provider client construction lives in hyperloom_common/llm/llm_config.py and nowhere else."
 )
 
@@ -91,8 +91,6 @@ _ALLOWLISTED_OWNERS = frozenset(
     {
         # Single-shot inference + the sole home of client construction.
         "src/hyperloom_common/llm/llm_config.py",
-        # Codex agent runtime session wrapper.
-        "src/hyperloom/common/codex_session.py",
     }
 )
 
