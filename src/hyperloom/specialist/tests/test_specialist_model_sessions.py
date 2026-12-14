@@ -24,6 +24,7 @@ from hyperloom.specialist.dossier_pass import DossierOutcome, DossierSetup, Doss
 from hyperloom.specialist.agent_sessions import (
     AgentSessions,
     LocalAgentSandboxes,
+    NodeAgentSandboxes,
     RemoteAgentSandboxes,
     with_agents,
 )
@@ -37,6 +38,7 @@ from hyperloom.specialist.runtime import SessionStart
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.worktree import SourceBase
 from hyperloom.toolbox.hosted_leases import HostedBranchLease
+from hyperloom.toolbox.node_leases import NodeBranchLease
 
 
 def test_a_branch_s_sessions_and_its_worktree_tools_share_one_worktree_on_one_source_base(tmp_path, monkeypatch):
@@ -296,6 +298,64 @@ def test_a_hosted_agent_runs_in_its_lease_s_sandbox_found_again_by_the_lease_alo
     assert sandboxes.claude_config(place) == place.workspace / "sandbox" / "home" / ".claude"
     with pytest.raises(SandboxGone):
         sandboxes.sandbox("a1", place, tmp_path / "src", BranchLease("lease-2", "a1", (0,), tmp_path, {}, 6))
+
+
+class _Home:
+    """The sandboxes of the home node, as far as a session with other nodes asks them."""
+
+    def __init__(self, config: Path) -> None:
+        self.config, self.made = config, []
+
+    def sandbox(self, branch, place, source, lease):
+        self.made.append((branch, lease.lease_id))
+        return "a sandbox at home"
+
+    def claude_config(self, place):
+        return self.config
+
+
+def test_a_branch_placed_on_another_node_runs_in_that_nodes_container_pinned_to_its_lease_s_cards(tmp_path):
+    home = _Home(tmp_path / "home-claude")
+    sandboxes = NodeAgentSandboxes(home, {"node-b": ("ssh", "node-b", "enter")})
+    one, other = (BranchPlace(SimpleNamespace(), object(), tmp_path / name / "session") for name in ("a1", "a2"))
+    lease = NodeBranchLease("lease-1", "a1", (4, 6), tmp_path / "lease", {}, 8, node="node-b")
+
+    first = sandboxes.sandbox("a1", one, tmp_path / "src", lease)
+    second = sandboxes.sandbox(
+        "a2", other, tmp_path / "src", NodeBranchLease("l2", "a2", (5,), tmp_path, {}, 8, "node-b")
+    )
+
+    assert (first.sandbox.node, first.sandbox.launch) == ("node-b", ("ssh", "node-b", "enter"))
+    assert first.sandbox is second.sandbox, "the branches of one node share its handle"
+    assert (first.root, first.cards, first.node_cards) == (one.workspace / "sandbox", 2, (4, 6))
+    assert first.python_path == (tmp_path / "src",) and first.tmp != second.tmp
+    assert sandboxes.claude_config(one) == one.workspace / "sandbox" / "home" / ".claude"
+    assert home.made == []
+
+
+def test_a_branch_at_home_in_a_session_with_other_nodes_runs_as_the_home_node_runs_it(tmp_path):
+    home = _Home(tmp_path / "home-claude")
+    sandboxes = NodeAgentSandboxes(home, {"node-b": ("enter",)})
+    place = BranchPlace(SimpleNamespace(), object(), tmp_path / "a1" / "session")
+
+    made = sandboxes.sandbox("a1", place, tmp_path / "src", BranchLease("lease-1", "a1", (0,), tmp_path, {}, 7))
+
+    assert made == "a sandbox at home" and home.made == [("a1", "lease-1")]
+    assert sandboxes.claude_config(place) == tmp_path / "home-claude"
+
+
+def test_a_lease_read_back_after_a_crash_finds_its_node_s_sandbox_and_one_of_a_node_not_given_is_gone(tmp_path):
+    """The handle is the node's name and its line, which the leg has again; nothing of it was this process's alone."""
+    sandboxes = NodeAgentSandboxes(_Home(tmp_path), {"node-b": ("enter",)})
+    place = BranchPlace(SimpleNamespace(), object(), tmp_path / "a1" / "session")
+
+    again = sandboxes.sandbox(
+        "a1", place, tmp_path / "src", NodeBranchLease("l1", "a1", (3,), tmp_path, {}, 8, "node-b")
+    )
+
+    assert again.sandbox.sandbox_id == "node:node-b" and again.node_cards == (3,)
+    with pytest.raises(SandboxGone, match="node-c, which this session was not given"):
+        sandboxes.sandbox("a1", place, tmp_path / "src", NodeBranchLease("l2", "a1", (0,), tmp_path, {}, 8, "node-c"))
 
 
 def test_where_bubblewrap_sandboxes_an_agent_its_sandbox_writes_its_branch_s_trees_and_keeps_its_own_claude_dir(
