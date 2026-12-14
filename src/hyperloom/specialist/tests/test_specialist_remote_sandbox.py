@@ -69,6 +69,45 @@ async def test_a_command_runs_on_the_sandboxs_environment_with_only_what_is_forw
     assert not any(line.startswith("HL_") for line in lines)
 
 
+async def test_a_branch_in_a_nodes_container_is_pinned_to_the_cards_it_was_given_there(tmp_path):
+    """A node's container shows every card of the node, and may hold another branch on the cards this one has not."""
+    remote = RemoteAgentSandbox(
+        SubprocessSandbox(),
+        tmp_path / "sandbox",
+        (),
+        cards=2,
+        node_cards=(4, 6),
+        grace_seconds=1.0,
+        poll_seconds=0.05,
+        probe_seconds=0.0,
+    )
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+
+    done = await remote.run("env | sort", cwd, {"ROCR_VISIBLE_DEVICES": "0", "HIP_VISIBLE_DEVICES": "5"}, timeout=10)
+
+    lines = done.output.splitlines()
+    assert done.returncode == 0
+    assert "ROCR_VISIBLE_DEVICES=4,6" in lines and "HIP_VISIBLE_DEVICES=0,1" in lines
+    assert f"TMPDIR={remote.tmp}" in lines
+
+
+def test_two_branches_in_one_nodes_container_have_a_temporary_directory_each(tmp_path):
+    one, other = (
+        RemoteAgentSandbox(SubprocessSandbox(), tmp_path / name, (), cards=1, node_cards=(card,))
+        for name, card in (("b01", 0), ("b02", 1))
+    )
+
+    assert one.tmp != other.tmp and one.tmp.startswith(f"{SANDBOX_TMP}-")
+    assert one.env({})["TMPDIR"] == one.tmp and one.env({})[SGLANG_JIT_CACHE_ENV] == f"{one.tmp}/sglang-jit"
+    assert _remote(tmp_path).tmp == SANDBOX_TMP
+
+
+def test_a_nodes_cards_that_are_not_as_many_as_the_sandboxs_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="2 cards"):
+        RemoteAgentSandbox(SubprocessSandbox(), tmp_path / "sandbox", (), cards=2, node_cards=(4,))
+
+
 def test_sglangs_jit_cache_is_on_the_sandboxs_own_disk_not_the_shared_storage(tmp_path):
     """The shared storage refuses SGLang's rename of a staging directory that holds an open file."""
     remote = _remote(tmp_path)

@@ -34,11 +34,16 @@ at the same path the app container's ``start.sh`` does) and the
 sandbox's own home, Claude config, caches and a temporary directory on the sandbox's local disk, where HIP unbundles
 its code objects. Commands run as root there, as the Claude CLI accepts only in a sandbox it is told of. The platform
 sets the device mask; a mask the caller passes is dropped.
+
+A node's container is the other kind of remote sandbox (:attr:`RemoteAgentSandbox.node_cards`): it shows every card of
+its node and may hold several branches, so a branch's commands are pinned to the cards the branch was given there
+(:func:`~hyperloom_common.visible_devices.pin_cards`), and each sandbox has a temporary directory of its own.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
 import logging
 import math
@@ -49,7 +54,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, pin_cards
 from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_SECRET_ENV_NAMES, agent_cli_inherits_secrets
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.shared_storage import child_umask, create_shared_file, make_shared_dirs, write_shared_text
@@ -240,7 +245,9 @@ class RemoteAgentSandbox:
     """Commands in the remote ``sandbox``, its ``cards`` the platform's, importing ``python_path`` first; ``root``,
     on the shared storage, is the sandbox's own directory, for its logs, scripts, home and caches. ``forwarded`` is
     what its commands take from this host's environment (:func:`forwarded_env`); ``lifetime_s``, how long the sandbox
-    lives from its lease."""
+    lives from its lease. ``node_cards`` names the cards of a sandbox that shows more than its own, a node's container:
+    the cards the branch was given there, as the node numbers them, ``cards`` of them; empty for a platform's sandbox,
+    which shows only its own."""
 
     sandbox: Sandbox
     root: Path
@@ -248,6 +255,7 @@ class RemoteAgentSandbox:
     cards: int
     forwarded: Mapping[str, str] = field(default_factory=dict)
     lifetime_s: float = math.inf
+    node_cards: tuple[int, ...] = ()
     grace_seconds: float = GRACE_SECONDS
     poll_seconds: float = 1.0
     probe_seconds: float = PROBE_SECONDS
@@ -263,7 +271,17 @@ class RemoteAgentSandbox:
         host share."""
         return self.root / "cache"
 
+    @property
+    def tmp(self) -> str:
+        """The sandbox's temporary directory, on its local disk: :data:`SANDBOX_TMP`, and one of this sandbox's own
+        beside it in a node's container, which other branches' sandboxes share."""
+        if not self.node_cards:
+            return SANDBOX_TMP
+        return f"{SANDBOX_TMP}-{hashlib.sha256(str(self.root).encode()).hexdigest()[:16]}"
+
     def __post_init__(self) -> None:
+        if self.node_cards and len(self.node_cards) != self.cards:
+            raise ValueError(f"a sandbox of {self.cards} cards was given the cards {self.node_cards} of its node")
         for name in (BIN_DIR, LOG_DIR, RUN_DIR, HOME_DIR, CACHE_DIR):
             make_shared_dirs(self.root / name)
         make_shared_dirs(claude_config_dir(self.root))
@@ -282,10 +300,10 @@ class RemoteAgentSandbox:
             "HOME": str(home),
             "CLAUDE_CONFIG_DIR": str(claude_config_dir(self.root)),
             "XDG_CACHE_HOME": str(self.root / CACHE_DIR),
-            "TMPDIR": SANDBOX_TMP,
+            "TMPDIR": self.tmp,
             # On the sandbox's own disk, not :attr:`cache_root`: the shared storage refuses the directory renames a
             # framework's JIT cache makes (SGLang's, :mod:`hyperloom.frameworks.traits.sglang`).
-            **sandbox_env(PurePosixPath(SANDBOX_TMP)),
+            **sandbox_env(PurePosixPath(self.tmp)),
             "PYTHONDONTWRITEBYTECODE": "1",
             # Commands run as root, which the Claude CLI's --dangerously-skip-permissions refuses outside a sandbox.
             "IS_SANDBOX": "1",
@@ -298,8 +316,12 @@ class RemoteAgentSandbox:
         }
         merged.update({name: value for name, value in env.items() if name != "PATH"})
         merged = {name: value for name, value in merged.items() if name not in GPU_MASK_ENV_NAMES}
-        # Every card of the sandbox, numbered from 0 as HIP numbers them: the docker shim indexes a mask into it.
-        merged["HIP_VISIBLE_DEVICES"] = ",".join(map(str, range(self.cards)))
+        if self.node_cards:
+            # A node's container shows every card of the node: the branch's own are named, numbered from 0 inside.
+            pin_cards(merged, self.node_cards)
+        else:
+            # Every card of the sandbox, numbered from 0 as HIP numbers them: the docker shim indexes a mask into it.
+            merged["HIP_VISIBLE_DEVICES"] = ",".join(map(str, range(self.cards)))
         merged["HL_PATH_PREFIX"] = os.pathsep.join(_added_path(env.get("PATH", "")))
         merged["HL_PYTHONPATH"] = os.pathsep.join(map(str, self.python_path))
         merged["HL_ROOT"] = str(self.root)
