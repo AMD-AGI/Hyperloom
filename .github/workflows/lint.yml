@@ -6,7 +6,9 @@ name: Lint
 # Static analysis on push and pull_request for all branches, every time: ``ruff``
 # is required on main, so it must report even for a documentation-only change,
 # and it runs on every event. The other jobs run only when the ``changes`` job
-# (code-changes.yml) finds a changed file outside the documentation-only list.
+# (code-changes.yml) finds a changed file outside the documentation-only list,
+# except the Inspector frontend job, which runs only when it finds a change to
+# the Inspector.
 #
 # Ruff reads ``[tool.ruff]`` / ``[tool.ruff.lint]`` in ``pyproject.toml``. Ruff
 # check and format are hard gates. Bandit and Pylint remain advisory until their
@@ -120,7 +122,7 @@ jobs:
   frontend:
     name: inspector frontend (format, check, test, build)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.inspector == 'true'
     runs-on: ubuntu-latest
     # The Inspector's modern UI (frontend/inspector, Svelte + Vite). Every dependency is pinned exactly in
     # package.json and the lockfile, so `npm ci` is reproducible.

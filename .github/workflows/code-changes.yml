@@ -6,13 +6,17 @@ name: Code changes
 # Called by tests-coverage.yml and lint.yml. Those workflows start on every push and pull request, so the checks the
 # main ruleset requires always report; this job tells them whether the event changed anything beyond the
 # documentation-only list in CONTRIBUTING.md (scripts/ci_code_changed.py), and their expensive jobs run only when it
-# did. A pull request is measured as its merge commit against the base it merges into; a push as its before..after.
+# did. It also tells whether the event changed the Inspector, which lint.yml's frontend job runs on. A pull request is
+# measured as its merge commit against the base it merges into; a push as its before..after.
 on:
   workflow_call:
     outputs:
       code:
         description: "'true' unless every changed path is documentation-only"
         value: ${{ jobs.classify.outputs.code }}
+      inspector:
+        description: "'true' when a changed path is the Inspector's page, its server package or .editorconfig"
+        value: ${{ jobs.classify.outputs.inspector }}
 
 permissions:
   contents: read
@@ -23,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      inspector: ${{ steps.classify.outputs.inspector }}
     steps:
       - uses: actions/checkout@v7
         with:
