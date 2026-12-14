@@ -1216,22 +1216,22 @@ def test_dev_leases_lend_specialists_dev_sandboxes_and_default_to_none() -> None
 
 
 def test_each_reference_is_a_named_directory_pinned_at_the_commit_it_was_taken_from(tmp_path: Path) -> None:
-    commit = knowledge_checkout(tmp_path / "GEAK", "gemm.md")
+    commit = knowledge_checkout(tmp_path / "notes-repo", "gemm.md")
 
-    settings = _settings("--reference", f"geak-tuning={tmp_path / 'GEAK'}")
+    settings = _settings("--reference", f"kernel-notes={tmp_path / 'notes-repo'}")
 
-    assert settings.references == (ReferenceSource("geak-tuning", str(tmp_path / "GEAK"), commit),)
+    assert settings.references == (ReferenceSource("kernel-notes", str(tmp_path / "notes-repo"), commit),)
     assert _settings().references == ()
 
 
 def test_the_same_reference_name_twice_exits_two_before_creating_anything(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    knowledge_checkout(tmp_path / "GEAK", "gemm.md")
+    knowledge_checkout(tmp_path / "notes-repo", "gemm.md")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
-    spec = f"geak-tuning={tmp_path / 'GEAK'}"
+    spec = f"kernel-notes={tmp_path / 'notes-repo'}"
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["run", *WORKLOAD_ARGS, "--reference", spec, "--reference", spec])

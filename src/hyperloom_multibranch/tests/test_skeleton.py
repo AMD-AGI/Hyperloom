@@ -1046,10 +1046,10 @@ async def test_a_manifest_written_with_a_setting_the_session_no_longer_has_still
 
 
 async def test_a_session_copies_the_reference_material_it_was_given_and_its_manifest_pins_it(tmp_path: Path) -> None:
-    knowledge = tmp_path / "GEAK" / "tuning"
+    knowledge = tmp_path / "notes-repo" / "tuning"
     knowledge.mkdir(parents=True)
     (knowledge / "gemm.md").write_text("pad M to the next multiple of 64", encoding="utf-8")
-    source = ReferenceSource("geak-tuning", str(knowledge), "c" * 40)
+    source = ReferenceSource("kernel-notes", str(knowledge), "c" * 40)
     stage = _stage(tmp_path)
     stage.settings = replace(stage.settings, references=(source,))
     _script(stage)
@@ -1057,12 +1057,12 @@ async def test_a_session_copies_the_reference_material_it_was_given_and_its_mani
     outcome = await stage.run()
 
     assert outcome.exit_code == 0
-    copied = stage.layout.reference / "geak-tuning" / "gemm.md"
+    copied = stage.layout.reference / "kernel-notes" / "gemm.md"
     assert copied.read_text(encoding="utf-8") == "pad M to the next multiple of 64"
     assert json.loads(stage.layout.manifest.read_text())["settings"]["references"] == [
-        {"name": "geak-tuning", "path": str(knowledge), "revision": "c" * 40}
+        {"name": "kernel-notes", "path": str(knowledge), "revision": "c" * 40}
     ]
-    assert stage.setup.references == {"geak-tuning": stage.layout.reference / "geak-tuning"}
+    assert stage.setup.references == {"kernel-notes": stage.layout.reference / "kernel-notes"}
 
 
 async def test_a_run_given_the_inferencex_checkout_briefs_its_launches_for_the_session_model_and_one_without_none(
