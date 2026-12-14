@@ -223,12 +223,12 @@ def test_a_file_written_inside_the_index_window_is_listed_by_the_first_poll_afte
         handle.write(last + "\n")
     (session / "late.json").write_text("{}", encoding="utf-8")
     watcher.poll()
-    assert "late.json" not in [a["path"] for a in watcher.artifacts_at()]
+    assert "late.json" not in [a["path"] for a in watcher.artifacts_at(watcher.clock.now())]
 
     monkeypatch.setattr(watcher_mod, "_INDEX_EVERY_SEC", 0.0)
     watcher.poll()
 
-    assert "late.json" in [a["path"] for a in watcher.artifacts_at()]
+    assert "late.json" in [a["path"] for a in watcher.artifacts_at(watcher.clock.now())]
 
 
 def test_a_file_written_just_after_a_rebuild_on_a_change_is_listed_by_the_next_rebuild(
@@ -246,7 +246,7 @@ def test_a_file_written_just_after_a_rebuild_on_a_change_is_listed_by_the_next_r
 
     watcher.poll()
 
-    assert "late.md" in [a["path"] for a in watcher.artifacts_at()]
+    assert "late.md" in [a["path"] for a in watcher.artifacts_at(watcher.clock.now())]
 
 
 def test_a_poll_that_fails_is_logged_once_and_shown_until_one_succeeds(ran_session, caplog, monkeypatch):
