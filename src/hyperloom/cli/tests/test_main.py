@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import os
+import re
 import subprocess
 import sys
 import types
@@ -41,6 +43,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
         (["quantize", "--workspace", "w"], ("hyperloom.agents.quantization.cli", ["--workspace", "w"])),
         (["hosted", "run"], ("hyperloom.hosted.entry", ["run"])),
         (["engine", "status", "--session", "s"], ("hyperloom.cli.engine", ["status", "--session", "s"])),
+        (["workflow", "status", "flow.json"], ("hyperloom.workflow.command", ["status", "flow.json"])),
     ],
 )
 def test_forwards_remaining_argv(
@@ -73,7 +76,22 @@ def test_unknown_or_missing_subcommand_prints_usage(
 def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["--help"]) == 0
     listed = {line.split()[0] for line in capsys.readouterr().out.splitlines() if line.startswith("  ")}
-    assert listed == set("setup check run final-only review enablement conc-sweep quantize hosted engine".split())
+    assert listed == set(
+        "setup check run final-only review enablement conc-sweep quantize hosted engine workflow".split()
+    )
+
+
+@pytest.mark.parametrize("command", sorted(cli.COMMANDS))
+def test_every_command_names_a_module_of_the_tree_that_has_a_main(command: str) -> None:
+    """The table names a command's module by a string and imports it when the command is run, so a module that was
+    renamed or lost its ``main`` is found by the first user who runs the command, and by nothing before."""
+    module, _, _ = cli.COMMANDS[command]
+
+    spec = importlib.util.find_spec(module)
+
+    assert spec is not None and spec.origin is not None, f"{command}: no module {module}"
+    source = Path(spec.origin).read_text(encoding="utf-8")
+    assert re.search(r"^def main\(", source, re.MULTILINE), f"{command}: {module} has no main"
 
 
 SESSION = "hyperloom.cli.session"
