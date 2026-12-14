@@ -628,6 +628,7 @@ def _toolbox(
         golden=_golden_lookup(layout.toolbox, workload),
         source_changes=setup.source_changes,
         session_dir=setup.layout.root,
+        served_base=canonical.served_base(),
     )
     return host.backend.toolbox(setup, blackboard, acceptance, spec)
 

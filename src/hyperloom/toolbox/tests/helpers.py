@@ -33,7 +33,7 @@ from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.tests.bundle_factory import base_launch, lm_eval_at_its_pin, stage_into
 from hyperloom.measure.tests.gpu_free_host import IDLE_CARDS_PYTHON
 from hyperloom.launch import frozen_base
-from hyperloom.launch.frozen_base import freeze_base
+from hyperloom.launch.frozen_base import ServerBase, freeze_base
 from hyperloom.rounds.spec_decode_golden import GoldenLookup
 from hyperloom.contracts.recipe import ConfigDelta, Recipe, RecipeDelta, RecipeError
 from hyperloom.contracts.gate import ResultUnverified
@@ -230,6 +230,7 @@ def build(
     kind: type[RealToolbox] = RealToolbox,
     golden: GoldenLookup | None = None,
     source_changes: bool = True,
+    served_base: ServerBase | None = None,
 ) -> Rig:
     """A toolbox of class ``kind`` over a blackboard directory and a submit log under ``tmp_path``; building again over
     the same ``tmp_path`` is a restart. ``builds`` drives the native builds a test waits for. Infrastructure retries wait
@@ -262,6 +263,7 @@ def build(
             aiter_builds_missing=aiter_builds_missing,
             golden=golden,
             source_changes=source_changes,
+            served_base=served_base or ServerBase(),
         ),
         tools=tools(blackboard) if tools else None,  # type: ignore[arg-type]
         tuning=ToolboxTuning(
