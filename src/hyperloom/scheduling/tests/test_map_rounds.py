@@ -11,29 +11,18 @@ import asyncio
 import json
 import math
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.fork import ShareRequest
 from hyperloom.scheduling.branches import BatchStart
-from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.explore import Explorer, ExploreWindow
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.map_rounds import ROUND_OPENED, ROUND_TOO_LATE, MapRounds
-from hyperloom.scheduling.roster import (
-    BranchEntry,
-    BranchOrigin,
-    BranchStatus,
-    BranchStop,
-    Roster,
-    RoundSlots,
-    StopCause,
-)
-from hyperloom.session.settings import RosterCaps
+from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster, RoundSlots, StopCause
 from hyperloom.scheduling.stops import SessionStopReason
-from hyperloom.scheduling.tests.peer_fakes import VirtualClock
+from hyperloom.scheduling.tests.loop_doubles import HEAD, doubled_loop
 from hyperloom.scheduling.tests.test_branches import (
     BASELINE,
     NOW,
@@ -54,7 +43,6 @@ TWO_ROUNDS = MapRounds(rounds=2, agents=AGENTS, dossier_seconds=600.0, share_sec
 THREE_ROUNDS = MapRounds(rounds=3, agents=AGENTS, dossier_seconds=600.0, share_seconds=3600.0)
 NEEDS = 600.0 + 3600.0 + TEST_SECONDS
 END = NOW + 4 * 3600.0
-HEAD = "the integration head"
 
 
 class DeskMaps:
@@ -308,100 +296,17 @@ async def test_the_start_of_explore_gives_back_the_slots_an_earlier_run_of_the_s
     assert bench.roster.rounds == RoundSlots() and bench.roster.free_slots() == 3
 
 
-class _Quiet:
-    """The session's events in these tests: no card is short and nothing happened."""
-
-    async def record_card_shortage(self) -> bool:
-        return False
-
-    async def detect(self) -> bool:
-        return False
-
-
-class _NotedDesk(ForkDesk):
-    """The fork desk, noting in ``noted`` each time the loop fills the free slots."""
-
-    noted: list[str]
-
-    def fill_free_slots(self) -> None:
-        self.noted.append("fill")
-        super().fill_free_slots()
-
-
-class _NotedControl:
-    """The branch control of an explore loop in these tests: it notes in ``noted`` what the loop asks of it, and opens
-    a mapping branch as an entry on the roster, holding its shares' slots and starting nothing."""
-
-    def __init__(self, roster: Roster, noted: list[str]) -> None:
-        self._roster = roster
-        self._noted = noted
-
-    async def push_quota(self) -> None:
-        self._noted.append("quota")
-
-    async def stop_overrun_repairs(self) -> tuple[str, ...]:
-        return ()
-
-    async def integration_head(self) -> str:
-        return HEAD
-
-    async def open_map_branch(
-        self, map_for: tuple[str, ...], start_commit: str, _deadline: float
-    ) -> tuple[BranchEntry, ...]:
-        self._noted.append(f"map round for {len(map_for)} from {start_commit}")
-        branch = self._roster.next_branch_id()
-        entry = self._roster.open(branch, origin=BranchOrigin.AGENT, start_commit=start_commit, k=1)
-        self._roster.hold(branch, len(map_for) - 1)
-        return (entry,)
-
-
-class _NotedSpecialists:
-    """The specialist lifecycle of these tests: it notes each branch the loop asks the state of, and knows none."""
-
-    def __init__(self, noted: list[str]) -> None:
-        self._noted = noted
-
-    async def status(self, branch: str) -> None:
-        self._noted.append(f"state of {branch}")
-
-
 async def _steered(tmp_path: Path, rounds: MapRounds) -> tuple[Roster, list[str]]:
-    """The roster and what was noted after the explore loop ran two minutes of EXPLORE, asked for ``rounds``, over a
-    roster of three slots with one specialist's branch, ``b01``; too short a time for the judge to be asked. Every
-    peer of the loop is a double that does no work the virtual clock cannot see."""
+    """The roster and what was noted after the explore loop ran two minutes of EXPLORE, asked for ``rounds``, over
+    doubles of its peers (:func:`doubled_loop`); too short a time for the judge to be asked."""
 
-    time = VirtualClock(NOW)
-    noted: list[str] = []
-    roster = Roster(RosterCaps(3, 2, 8), tmp_path / "MB-roster.json", time.clock)
-    roster.add_integration("root", k=1)
-    roster.open(roster.next_branch_id(), origin=BranchOrigin.FIRST_BATCH, start_commit="root", k=2)
-    decisions = DecisionLog(tmp_path / "MB-decisions.jsonl", time.clock)
-    desk = _NotedDesk(roster, decisions, time.clock)
-    desk.noted = noted
-    context = SimpleNamespace(
-        roster=roster, desk=desk, reserved=None, blackboard=None, decisions=decisions, clock=time.clock
-    )
-    steering = SimpleNamespace(
-        judge=None,
-        interval_seconds=60.0,
-        progress=SimpleNamespace(policy=SimpleNamespace(metric="output_throughput")),
-        widening=None,
-        similarity=None,
-        events=_Quiet(),
-        specialists=_NotedSpecialists(noted),
-        toolbox=None,
-        dev_leases=None,
-        play=None,
-        manifest=tmp_path / "manifest.json",
-        workload=None,
-    )
-    explorer = Explorer(context, _NotedControl(roster, noted), None, steering, None)  # type: ignore[arg-type]
+    loop = doubled_loop(tmp_path)
     end = NOW + 120.0
     window = ExploreWindow("root", "root", end, end, 5.0, math.inf, math.inf, (), (), rounds=rounds)
     merging: asyncio.Future[None] = asyncio.get_running_loop().create_future()
 
-    assert await explorer._steer(window, merging) is SessionStopReason.TIME_EXHAUSTED
-    return roster, noted
+    assert await loop.explorer._steer(window, merging) is SessionStopReason.TIME_EXHAUSTED
+    return loop.roster, loop.noted
 
 
 async def test_the_explore_loop_keeps_the_rounds_each_tick_after_its_stops_and_before_it_fills_the_free_slots(
