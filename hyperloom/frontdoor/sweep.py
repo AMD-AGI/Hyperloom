@@ -542,6 +542,28 @@ def end(session_dir: Path | str, *, environ: Mapping[str, str] | None = None) ->
     return _locked(session_dir, lambda: _ended(session_dir, found[0], environ))
 
 
+def step(
+    session_dir: Path | str,
+    which: Sequence[Any],
+    *,
+    concs: Sequence[int] = (),
+    environ: Mapping[str, str] | None = None,
+    cancelled: Callable[[], str] | None = None,
+) -> Sweep:
+    """One step of a sweep, as ``steps`` names it: ``("begin",)`` with the sweep's ``concs``, ``("point", arm,
+    conc)`` with ``cancelled``, ``("stop", arm)`` or ``("end",)``. For a caller that runs each step as a job."""
+    which = list(which)
+    if which == ["begin"]:
+        return begin(session_dir, concs=concs, environ=environ)
+    if len(which) == 3 and which[0] == "point" and isinstance(which[2], int) and not isinstance(which[2], bool):
+        return point(session_dir, str(which[1]), which[2], environ=environ, cancelled=cancelled)
+    if len(which) == 2 and which[0] == "stop":
+        return arm_stop(session_dir, str(which[1]), environ=environ)
+    if which == ["end"]:
+        return end(session_dir, environ=environ)
+    return Sweep(exit_code=REFUSED, refused=(f"{which!r} is no step of a sweep",))
+
+
 def _skipped(
     session_dir: Path, header: dict[str, Any], reason: str, arms: Mapping[str, Mapping[str, Any]] | None,
     detail: Sequence[str] = (),
@@ -788,8 +810,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ValueError:
         print(f"--conc-sweep-concs {args.conc_sweep_concs}: whole numbers, separated by commas", file=sys.stderr)
         return REFUSED
-    # The sweep runs as a step of the flow that follows a campaign (``hyperloom/workflow/after.py``): the
-    # session keeps the run's record, and the same command carries on a run that was cut.
+    # The sweep runs as steps of the flow that follows a campaign (``hyperloom/workflow/after.py``), a job a
+    # point: the session keeps the run's record, and the same command carries on a run that was cut. The last
+    # step, ``sweep``, leaves the sweep's result.
     from hyperloom.workflow import after
 
     followed = after.after(args.session_dir, after.steps_of(args.session_dir, sweep=True, concs=concs))
@@ -824,6 +847,7 @@ __all__ = [
     "ladder",
     "main",
     "point",
+    "step",
     "steps",
     "sweep",
 ]

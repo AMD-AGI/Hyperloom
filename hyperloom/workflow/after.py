@@ -10,6 +10,11 @@ and one rule carries the work on after a stop.
 
 - **A run of the flow** is a folder in the session, ``<session>/flows/after-<n>/``: its spec, the runner's record,
   and a folder for each step with the step's output (``job.log``) and what it left (``result.json``).
+- **A sweep is steps of its own** (``steps_of``): ``sweep-begin``, a step for each point (``sweep-baseline-c64``),
+  a step that stops each arm's server (``sweep-baseline-stop``), and a last one, ``sweep``, whose result is the
+  sweep's. What one leaves for the next is in the session, and each needs the first: a sweep that is refused
+  there ends every step with that refusal. A session that cannot be read gets the sweep as one step, which
+  says why.
 - **Carried on.** A call with the same steps as the session's latest run, when that run is not over, carries that
   run on: a step that ended is not run again, and a step that was cut is launched again and goes on from what it
   left in the session. Any other call begins a new run.
@@ -17,7 +22,10 @@ and one rule carries the work on after a stop.
 - **A stop.** SIGINT or SIGTERM is passed on to the step that runs, which ends in its own way (a sweep between two
   of its points), and no later step is started.
 - **This job's hand-off time.** A step that hands itself over (exit 75) ends the call with 75. It is not
-  launched again here, where it would run past the job's end: the next job's call carries the run on.
+  launched again here, where it would run past the job's end: the next job's call carries the run on. Every
+  step is given the same time: minutes in the environment (``HYPERLOOM_JOB_MINUTES``) count from this call, not
+  from each step's start. A caller that has run for a while before it calls gives the time itself
+  (``HYPERLOOM_JOB_UNTIL``).
 """
 
 from __future__ import annotations
@@ -34,7 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import api
+from hyperloom.frontdoor import Refused, api, jobs
 from hyperloom.workflow import driver, fixed
 from hyperloom.workflow import steps as runner
 
@@ -74,15 +82,42 @@ def steps_of(
     concs: Sequence[int] = (),
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
-    """The steps that follow a session's campaign, in their order: its accuracy check, then its sweep."""
+    """The steps that follow a session's campaign, in their order: its accuracy check, then its sweep, which is
+    steps of its own. The list is of the session's records and the request alone: the same at every call."""
     session = str(Path(session_dir))
     listed: list[dict[str, Any]] = []
     if accuracy:
         listed.append({"id": "accuracy", "kind": "accuracy", "config": {"session_dir": session, "limit": limit}})
     if sweep:
-        listed.append(
-            {"id": "sweep", "kind": "sweep", "config": {"session_dir": session, "concs": [int(c) for c in concs]}}
-        )
+        listed.extend(_sweep_steps(session, [int(c) for c in concs]))
+    return listed
+
+
+#: The sweep's first step, which every other step of it needs, and its last, whose result is the sweep's.
+SWEEP_BEGIN, SWEEP = "sweep-begin", "sweep"
+
+
+def _sweep_steps(session: str, concs: list[int]) -> list[dict[str, Any]]:
+    """A sweep as the flow's steps: the front door's list of them (``api.sweep_steps``), each a job. For a session
+    that cannot be read, or concurrencies that are none, the sweep is one step, whose job says why."""
+    whole = {"id": SWEEP, "kind": "sweep", "config": {"session_dir": session, "concs": concs}}
+    try:
+        order = api.sweep_steps(session, concs)
+    except (Refused, OSError, ValueError):
+        return [whole]
+    listed = []
+    for step in order:
+        config: dict[str, Any] = {"session_dir": session, "step": list(step)}
+        if step[0] == "begin":
+            listed.append({"id": SWEEP_BEGIN, "kind": "sweep", "config": {**config, "concs": concs}})
+            continue
+        if step[0] == "point":
+            name = f"sweep-{step[1]}-c{step[2]}"
+        elif step[0] == "stop":
+            name = f"sweep-{step[1]}-stop"
+        else:
+            name = SWEEP
+        listed.append({"id": name, "kind": "sweep", "config": config, "needs": SWEEP_BEGIN})
     return listed
 
 
@@ -185,6 +220,20 @@ def _echo(run_dir: Path, over: threading.Event) -> None:
         over.wait(0.5)
 
 
+def _one_hand_off_time(environ: Mapping[str, str], now: float) -> dict[str, str]:
+    """The steps' environment. A hand-off time given in minutes becomes the time itself, counted from ``now``:
+    each step is a process of its own, and minutes would count from each one's start."""
+    given = dict(environ)
+    if given.get(jobs.ENV_MINUTES, "").strip() and not given.get(jobs.ENV_UNTIL, "").strip():
+        try:
+            flags = jobs.flags(given, now)
+        except Refused:
+            return given  # not a number of minutes: the step that reads it says so
+        given[jobs.ENV_UNTIL] = flags[flags.index("--until") + 1]
+        del given[jobs.ENV_MINUTES]
+    return given
+
+
 def after(
     session_dir: Path | str,
     listed: Sequence[Mapping[str, Any]],
@@ -204,11 +253,12 @@ def after(
         return Followed(exit_code=REFUSED, refused=(f"{session_dir} holds no Hyperloom 2.0 session",))
     run_dir = run_dir_for(session_dir, listed)
     flow = runner.load(run_dir / SPEC, fixed)
+    given = _one_hand_off_time(environ, time.time())
 
     def launch(spec: dict, node: str, command: str):
         return subprocess.Popen(
             ["bash", "-c", runner.launch_line(spec, node, command)],
-            stdin=subprocess.DEVNULL, start_new_session=True, env=dict(environ),
+            stdin=subprocess.DEVNULL, start_new_session=True, env=given,
         )  # fmt: skip
 
     stopped: list[str] = []
@@ -225,8 +275,12 @@ def after(
     over = threading.Event()
     echo = threading.Thread(target=_echo, args=(run_dir, over), daemon=True)
     echo.start()
+    inline = spawn or SPAWN
     try:
-        code = driver.run(flow, poll, spawn_fn=spawn or SPAWN or launch, stop=lambda: bool(stopped))
+        # A step that ran in this process is over when it is launched: there is nothing to wait for between two.
+        code = driver.run(
+            flow, min(poll, 0.01) if inline else poll, spawn_fn=inline or launch, stop=lambda: bool(stopped)
+        )
     finally:
         over.set()
         echo.join(timeout=10.0)

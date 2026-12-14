@@ -136,11 +136,47 @@ def test_a_step_that_has_started_is_not_changed(tmp_path, session_dir, capsys):
     assert "block sweep (number 2) has started, and the spec changed it" in capsys.readouterr().err
 
 
+def test_a_step_that_needs_another_does_not_run_when_that_one_did_not_end_well(tmp_path, session_dir):
+    """The parts of one piece of work, listed as steps: a first part that is refused ends the ones that need it,
+    each with the first one's result and code, and a step that needs nothing still runs."""
+    refused = {"session_dir": str(session_dir), "concs": [0]}  # a concurrency that is none: the sweep is refused
+    listed = [
+        {"id": "first", "kind": "sweep", "config": refused},
+        {"id": "second", "kind": "sweep", "config": {"session_dir": str(session_dir), "concs": [4]}, "needs": "first"},
+        {"id": "apart", "kind": "accuracy", "config": {"session_dir": str(session_dir), "limit": 100}},
+    ]
+    flow = steps.load(_spec(tmp_path, listed), fixed)
+    assert driver.run(flow, 0.01, spawn_fn=fixed.inline) == 0
+    state = steps.latest_state(flow)[1]["steps"]
+    assert (state["first"]["rc"], state["second"]["rc"], state["apart"]["rc"]) == (2, 2, 0)
+    second = tmp_path / "flow" / "run" / "run" / "s1-second"
+    # the step's config names the folder of the step it needs, and its job left that one's result as its own
+    assert json.loads((second / "config.json").read_text())["_needs"] == str(second.parent / "s0-first")
+    left = json.loads((second / "result.json").read_text())
+    assert left["exit_code"] == 2 and "whole numbers of 1 or more" in left["refused"][0]
+    assert left["not_run"] == "the step it needs (s0-first) ended with 2"
+    assert not (session_dir / "reports" / "conc_sweep_summary.json").exists()  # the second sweep never ran
+
+
+def test_a_step_whose_need_ended_well_runs_as_any_other(tmp_path, session_dir):
+    listed = [
+        {"id": "first", "kind": "accuracy", "config": {"session_dir": str(session_dir), "limit": 100}},
+        {"id": "second", "kind": "sweep", "config": {"session_dir": str(session_dir), "concs": [4]}, "needs": "first"},
+    ]
+    flow = steps.load(_spec(tmp_path, listed), fixed)
+    assert driver.run(flow, 0.01, spawn_fn=fixed.inline) == 0
+    state = steps.latest_state(flow)[1]["steps"]
+    assert (state["first"]["status"], state["second"]["status"]) == ("passed", "succeeded")
+    assert "not_run" not in json.loads((tmp_path / "flow" / "run" / "run" / "s1-second" / "result.json").read_text())
+
+
 @pytest.mark.parametrize("listed,words", [
     ([], "lists them"),
     ([{"id": "a", "kind": "sweep", "config": {}}, {"id": "a", "kind": "sweep", "config": {}}], "an `id` of its own"),
     ([{"id": "a", "kind": "merge", "config": {}}], "a step is one of campaign, reading, sweep, accuracy"),
     ([{"id": "a", "kind": "sweep"}], "has no `config`"),
+    ([{"id": "a", "kind": "sweep", "config": {}, "needs": "b"}, {"id": "b", "kind": "sweep", "config": {}}],
+     "needs 'b', which is no step before it"),
 ])  # fmt: skip
 def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, listed, words):
     with pytest.raises(SystemExit, match=words):

@@ -24,6 +24,7 @@ session itself.
 | ``launch``, ``tree``, ``server_args``, ``extra_env``, ``conc``, ``isl``, ``osl`` | a reading | which launch of the session, on which tree, with what added, at which point; all optional |
 | ``metrics`` | a reading | which of the reading's figures are its ``total`` and its ``intvty`` |
 | ``concs`` | a sweep | the concurrencies to sweep beside the campaign's own; none for the recipe's |
+| ``step`` | a sweep | one step of the sweep, as the front door names them (``["begin"]``, ``["point", arm, conc]``, ``["stop", arm]``, ``["end"]``); without it the job is the whole sweep |
 | ``limit`` | an accuracy check | how many of the task's questions each round scores; none for all |
 
 A campaign's config is also a reading's: with nothing more said, the reading is of the launch the campaign kept,
@@ -51,6 +52,15 @@ wrote in the session and that report's content, and for a check its verdict (``p
 whose campaign has ended, change nothing, and may be cut at the job's hand-off time as a campaign is: exit 75
 with ``handed_over``, and the job launched again runs what is missing.
 
+**A sweep's step** is a job of its own: what one step leaves for the next is in the session, so the steps of one
+sweep may be different processes, in different jobs of a scheduler. A step's ``result.json`` is the sweep's as
+that step left it; the last step's (``["end"]``) is the sweep's result. A point's job that is sent SIGINT or
+SIGTERM reads its point to the end, cuts the sweep there, and exits 1.
+
+**A job that needs another** (``_needs`` in its config: the other job's folder, which the planner of fixed steps
+writes) does not run when that one did not end with 0. It leaves that job's result as its own, with ``not_run``
+saying why, and exits with that job's code.
+
 **The exit code** is the front door's: 0 finished, measured or settled, 1 failed or not, 2 refused, 3 the
 session is held by another reader, 75 handed over.
 """
@@ -58,8 +68,10 @@ session is held by another reader, 75 handed over.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -188,9 +200,39 @@ def _left(out: Path, got: Any, **more: Any) -> int:
     return got.exit_code
 
 
+@contextlib.contextmanager
+def _stop_asked():
+    """For the length of a step: SIGINT and SIGTERM are noted, and the caller's own handlers still hear them. Gives
+    what the step asks between two parts of its work: the name of the signal that came, or ""."""
+    seen: list[str] = []
+    before: dict[int, Any] = {}
+
+    def on(number, frame):
+        seen.append(signal.Signals(number).name)
+        if callable(before.get(number)):
+            before[number](number, frame)
+
+    try:
+        for number in (signal.SIGINT, signal.SIGTERM):
+            before[number] = signal.signal(number, on)
+    except ValueError:  # not the main thread: the caller owns the signals
+        pass
+    try:
+        yield lambda: seen[0] if seen else ""
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
 def sweep(config: dict[str, Any], out: Path, environ=None) -> int:
-    """Sweep the config's session over concurrencies; leave how the sweep ended and its summary."""
-    got = api.sweep(_session_of(config, "a sweep"), concs=[int(c) for c in config.get("concs") or []], environ=environ)
+    """Sweep the config's session over concurrencies, or run the one step of a sweep the config names; leave how
+    the sweep stands and its summary."""
+    session_dir, concs = _session_of(config, "a sweep"), [int(c) for c in config.get("concs") or []]
+    if config.get("step"):
+        with _stop_asked() as asked:
+            got = api.sweep_step(session_dir, config["step"], concs=concs, environ=environ, cancelled=asked)
+    else:
+        got = api.sweep(session_dir, concs=concs, environ=environ)
     return _left(out, got, curve=str(got.curve) if got.curve is not None else None)
 
 
@@ -198,6 +240,26 @@ def accuracy(config: dict[str, Any], out: Path, environ=None) -> int:
     """Score what the config's session kept against what it began with; leave the verdict."""
     got = api.accuracy(_session_of(config, "an accuracy check"), limit=config.get("limit"), environ=environ)
     return _left(out, got, passed=got.passed)
+
+
+def unmet(needs: Path, out: Path) -> int | None:
+    """For a job that needs another: ``None`` when that one ended with 0. Else this job does not run: that one's
+    result is left as this one's, and its exit code is returned."""
+    try:
+        code = int((needs / "rc").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        code = 1  # it has not ended, or left no code
+    if code == 0:
+        return None
+    try:
+        result = json.loads((needs / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        result = {}
+    result = result if isinstance(result, dict) else {}
+    why = f"the step it needs ({needs.name}) ended with {code}"
+    _write(out / "result.json", {**result, "exit_code": result.get("exit_code", code), "not_run": why})
+    print(f"not run: {why}", file=sys.stderr)
+    return code
 
 
 def main(argv=None) -> int:
@@ -214,6 +276,11 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     config, out = _read(a.config), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    needs = config.pop("_needs", None)
+    if needs is not None:
+        code = unmet(Path(str(needs)), out)
+        if code is not None:
+            return code
     if a.kind == "campaign":
         return campaign(config, out, a.objective)
     if a.kind == "sweep":

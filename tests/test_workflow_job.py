@@ -10,6 +10,8 @@ GPU or anything staged.
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 
 import pytest
@@ -220,6 +222,74 @@ def test_a_sweep_job_sweeps_the_session_and_leaves_how_it_ended(tmp_path, served
     monkeypatch.delenv("HYPERLOOM_JOB_UNTIL")
     assert job.main(["sweep", "--config", str(config), "--out", str(out)]) == 0
     assert _result(out)["document"]["concs"] == [8, 4, 16]
+
+
+def test_a_sweep_s_step_is_a_job_and_the_last_one_leaves_the_sweep_s_result(tmp_path, served, kept, monkeypatch):
+    monkeypatch.setattr("hyperloom.frontdoor.reading.stop_held", lambda pid_dir, environ: 0)
+    session = str(tmp_path / "workspace" / "sessions" / "c8")
+    result = None
+    for number, step in enumerate(api.sweep_steps(session, [4])):
+        config = tmp_path / f"step-{number}.json"
+        config.write_text(json.dumps({"session_dir": session, "concs": [4], "step": list(step)}))
+        out = tmp_path / f"step-{number}"
+        assert job.main(["sweep", "--config", str(config), "--out", str(out)]) == 0, step
+        result = _result(out)
+        assert result["status"] == ("succeeded" if step == ("end",) else "in_progress")
+    assert result["document"]["concs"] == [8, 4] and result["document"]["summary"]["successful_pairs"] == 2
+    assert result["report"].endswith("reports/conc_sweep_summary.json") and result["handed_over"] is False
+    # what is no step of a sweep is refused, with why
+    config.write_text(json.dumps({"session_dir": session, "step": ["middle"]}))
+    assert job.main(["sweep", "--config", str(config), "--out", str(out)]) == 2
+    assert "is no step of a sweep" in _result(out)["refused"][0]
+
+
+def test_a_point_s_job_that_is_sent_a_signal_reads_its_point_and_cuts_the_sweep_there(
+    tmp_path, served, kept, monkeypatch
+):
+    monkeypatch.setattr("hyperloom.frontdoor.reading.stop_held", lambda pid_dir, environ: 0)
+    session = str(tmp_path / "workspace" / "sessions" / "c8")
+    heard = []
+    before = signal.signal(signal.SIGTERM, lambda number, frame: heard.append(number))  # the caller's own handler
+    try:
+        mine = signal.getsignal(signal.SIGTERM)
+        for number, step in enumerate([["begin"], ["point", "baseline", 8]]):
+            if step[0] == "point":
+                real = bench.run_round
+
+                def run_round(round_config, run_dir, log, environ, real=real):
+                    os.kill(os.getpid(), signal.SIGTERM)  # while the point is read
+                    return real(round_config, run_dir, log, environ)
+
+                monkeypatch.setattr(bench, "run_round", run_round)
+            config = tmp_path / f"step-{number}.json"
+            config.write_text(json.dumps({"session_dir": session, "concs": [4], "step": step}))
+            code = job.main(["sweep", "--config", str(config), "--out", str(tmp_path / f"step-{number}")])
+        result = _result(tmp_path / "step-1")
+        assert code == 1 and (result["status"], result["document"]["cancel_reason"]) == ("cancelled", "SIGTERM")
+        assert [p["status"] for p in result["document"]["baseline"]["points"]] == ["succeeded"]
+        # the caller's handler heard the signal too, and is the handler again
+        assert heard == [signal.SIGTERM] and signal.getsignal(signal.SIGTERM) is mine
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+def test_a_job_that_needs_another_runs_only_when_that_one_ended_with_0(tmp_path):
+    needs, out = tmp_path / "s0-first", tmp_path / "s1-second"
+    needs.mkdir()
+    out.mkdir()
+    # it has not ended: this job does not run, and fails
+    assert job.unmet(needs, out) == 1 and _result(out)["not_run"] == "the step it needs (s0-first) ended with 1"
+    (needs / "rc").write_text("3\n")
+    (needs / "result.json").write_text(json.dumps({"exit_code": 3, "status": "", "refused": ["held by another"]}))
+    assert job.unmet(needs, out) == 3
+    assert _result(out) == {
+        "exit_code": 3,
+        "status": "",
+        "refused": ["held by another"],
+        "not_run": "the step it needs (s0-first) ended with 3",
+    }
+    (needs / "rc").write_text("0\n")
+    assert job.unmet(needs, out) is None
 
 
 def test_an_accuracy_job_scores_the_session_s_two_launches_and_leaves_the_verdict(tmp_path, served, kept, monkeypatch):

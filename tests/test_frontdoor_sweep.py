@@ -627,8 +627,11 @@ def test_the_command_takes_a_session_and_concurrencies_and_ends_with_the_sweep_s
     from hyperloom import cli
 
     assert cli.main(["conc-sweep", str(session_dir), "--conc-sweep-concs", "4, 16"]) == 0
-    # the command ran the sweep as a step of the flow that follows a campaign: the session has the run's record
-    left = json.loads((session_dir / "flows" / "after-1" / "run" / "s0-sweep" / "result.json").read_text())
+    # the command ran the sweep as steps of the flow that follows a campaign: the session has the run's record,
+    # and the last step's result is the sweep's
+    steps = sorted(p.name for p in (session_dir / "flows" / "after-1" / "run").iterdir())
+    assert len(steps) == 10 and "s0-sweep-begin" in steps and "s3-sweep-baseline-c16" in steps
+    left = json.loads((session_dir / "flows" / "after-1" / "run" / "s9-sweep" / "result.json").read_text())
     assert left["status"] == "succeeded" and left["document"]["concs"] == [8, 4, 16]
     # the session's reports are written again, with the sweep in them
     final = json.loads((session_dir / "reports" / "final.json").read_text())

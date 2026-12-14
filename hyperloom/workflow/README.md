@@ -26,7 +26,7 @@ is not built.
 | --- | --- |
 | `planner.py` | what a planner is, and how the runner finds one |
 | `fixed.py` | the planner of the tree's own: a flow is the steps its spec lists, each one job of `job.py`, in their order |
-| `after.py` | what follows a campaign, as such a flow on the machine the call is made on: the session's accuracy check and its sweep, each a step |
+| `after.py` | what follows a campaign, as such a flow on the machine the call is made on: the session's accuracy check, and its sweep as steps of its own, a job a point |
 | `steps.py` | the steps of a run: `init`, `gate`, `plan`, `job`, `book`, `status` |
 | `driver.py` | the built-in driver: one process that goes through the blocks and, in passes, looks at every running job and starts every job that can start |
 | `__main__.py` | `python -m hyperloom.workflow run`, `status`, `go` |
@@ -140,13 +140,22 @@ python -m hyperloom.workflow.after <session> --accuracy --sweep --concs 16,128
 
 - **A run** is a folder in the session, `<session>/flows/after-<n>/`: its spec, the runner's record, and a
   folder for each step with the step's output and what it left.
+- **A sweep is steps of its own,** each a job: `sweep-begin` (which arms can be read here, the summary begun),
+  a step for each point (`sweep-baseline-c64`), a step that stops each arm's server (`sweep-baseline-stop`),
+  and a last one, `sweep`, which settles the sweep and whose result is the sweep's. What one leaves for the
+  next is in the session: the summary, and the arm's server with the tree it serves. So the runner's record
+  says which points are read, a stop comes between two points, and a point is the least that is read again.
+- **A step may need an earlier one** (`needs` in the spec; `fixed.py`). Every step of a sweep needs its first:
+  a sweep that is refused there ends every one of its steps with that refusal, and none of them runs.
 - **Carried on:** a call with the steps of the session's latest run, when that run is not over, carries it on.
   A step that ended is not run again; one that was cut is launched again and goes on from what it left in the
   session. Any other call begins a new run.
 - **A stop:** SIGINT or SIGTERM is passed on to the step that runs, which ends in its own way, and no later
   step is started.
 - **A job's hand-off time:** a step that hands itself over ends the call with exit code 75 (the spec's
-  `handover: stop`). It is not launched again in the same job, where it would run past the job's end.
+  `handover: stop`). It is not launched again in the same job, where it would run past the job's end. A point
+  of a sweep that would not end before that time stops its arm's server first. Every step counts to the same
+  time: minutes in the environment count from the call, not from each step's start.
 - **Its exit code:** the runner's when the run did not end (75, 4 another call drives the same run, 7 stopped
   before a step), 2 for what is no session, else the highest of its steps' own.
 
@@ -174,6 +183,10 @@ python -m hyperloom.workflow.job accuracy --config c32.json --out <the job's fol
   one it kept, over concurrencies, or scored by the bench's eval with a verdict. Each leaves its report in the
   session and how it ended in `result.json`. Cut at the job's hand-off time, the job exits 75 and, launched
   again, does what is missing.
+- **A sweep's job is the whole sweep, or one step of it** (`step` in its config): the steps of one sweep may be
+  different processes, since what one leaves for the next is in the session.
+- **A job that needs another** (`_needs` in its config, written by `fixed.py`) does not run when that one did
+  not end with 0: it leaves that job's result as its own and ends with its code.
 - **A campaign can go from job to job.** With a hand-off time in the job's environment, the campaign ends its
   part there and the job exits 75; the runner launches it again and the campaign is carried on from its session.
 

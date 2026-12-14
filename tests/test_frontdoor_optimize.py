@@ -676,8 +676,14 @@ def swept(monkeypatch):
         report.write_text(json.dumps(document))
         return sweep.Sweep(exit_code=held["exit_code"], status=held["status"], report=report, document=document)
 
+    def one_step(session_dir, concs=()):
+        raise optimize.Refused("this stand-in is the whole sweep")
+
     monkeypatch.setattr(sweep, "sweep", fake)
     monkeypatch.setattr(api, "sweep", fake)  # what a flow's job calls
+    # The flow lists a sweep as steps of its own, each a job, and as one step where it cannot list them: the
+    # stand-in is that one step.
+    monkeypatch.setattr(api, "sweep_steps", one_step)
     monkeypatch.setattr(after, "SPAWN", fixed.inline)  # the step runs here, where this stand-in is
     return SimpleNamespace(calls=calls, held=held)
 

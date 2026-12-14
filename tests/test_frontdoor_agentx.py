@@ -512,8 +512,14 @@ def test_a_check_that_is_handed_over_is_carried_on_by_the_next_job_and_the_sweep
         swept.append(list(concs))
         return sweep.Sweep(exit_code=0, status="succeeded")
 
+    def one_step(session_dir, concs=()):
+        raise Refused("this stand-in is the whole sweep")
+
     monkeypatch.setattr(sweep, "sweep", fake)
     monkeypatch.setattr(api, "sweep", fake)  # what a flow's job calls
+    # The flow lists a sweep as steps of its own, and as one step where it cannot list them: the stand-in is
+    # that one step.
+    monkeypatch.setattr(api, "sweep_steps", one_step)
     scored.held.update(exit_code=75, status="cancelled")
     code, session_dir = _run(tmp_path, served, "--conc-sweep-concs", "4")
     assert code == 75 and swept == []  # the sweep waits for the check

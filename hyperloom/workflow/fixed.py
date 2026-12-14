@@ -19,6 +19,9 @@ The spec is a JSON file:
   campaign, a reading, a sweep, an accuracy check), and its ``config`` is that job's config.
 - **The steps run in their order,** one after the other, each a block of one job. A step that failed does not
   stop the ones after it: each stands for itself, and the run's state says how each ended (``steps``).
+- **A step may need an earlier one** (``needs``, that step's ``id``): when that one did not end with 0, the step
+  does not run. Its job leaves the needed step's result as its own, and ends with that step's exit code. So
+  the parts of one piece of work, listed as steps, end together when the first of them is refused.
 - **A step that was started is not changed:** the runner refuses a spec whose started step has another kind or
   config. Start a new workdir for another request.
 - **A step may hand itself over** (exit 75), as any job of the runner may: it is launched again and goes on.
@@ -58,8 +61,19 @@ def load_spec(path) -> dict:
             )
         if not isinstance(step.get("config"), dict):
             raise SystemExit(f"{path}: step {step['id']} has no `config`, the config of its job")
+        if "needs" in step and step["needs"] not in ids[: ids.index(step["id"])]:
+            raise SystemExit(f"{path}: step {step['id']} needs {step['needs']!r}, which is no step before it")
     spec["_workdir"] = str((path.parent / spec.get("workdir", "run")).resolve())
-    spec["_flow"] = [{"id": step["id"], "block": step["kind"], "round": 1, "config": step["config"]} for step in listed]
+    spec["_flow"] = [
+        {
+            "id": step["id"],
+            "block": step["kind"],
+            "round": 1,
+            "config": step["config"],
+            **({"needs": step["needs"]} if "needs" in step else {}),
+        }
+        for step in listed
+    ]
     return spec
 
 
@@ -83,10 +97,15 @@ def job_dir(spec: dict, job: dict) -> Path:
 
 
 def note_file(spec: dict, job: dict) -> None:
-    """What a step is handed before it starts: its job's config, as a file in its folder."""
+    """What a step is handed before it starts: its job's config, as a file in its folder. For a step that needs
+    another, the config also names that one's folder (``_needs``), where its job finds how it ended."""
     out = job_dir(spec, job)
     out.mkdir(parents=True, exist_ok=True)
-    config = next(block["config"] for block in spec["_flow"] if block["id"] == job["point"])
+    ids = [block["id"] for block in spec["_flow"]]
+    block = spec["_flow"][ids.index(job["point"])]
+    config = dict(block["config"])
+    if "needs" in block:
+        config["_needs"] = str(Path(spec["_workdir"]) / "run" / f"s{ids.index(block['needs'])}-{block['needs']}")
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
 

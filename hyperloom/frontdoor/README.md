@@ -632,8 +632,9 @@ A campaign works at one concurrency. A sweep changes nothing and reads two arms 
 the launch the campaign began with on the tree it began on, and the launch it kept on the tree it kept
 (`sweep.py`). `hyperloom optimize` runs it after a campaign that asks for it; it is also a function,
 `api.sweep(session_dir, concs=[...])`, and a command for a session whose campaign has ended. Both commands run
-the sweep as a step of the flow that follows a campaign (`hyperloom/workflow/after.py`): a job of its own that
-the workflow's runner starts once, behind the accuracy check when the session asks for both. The session keeps
+the sweep as steps of the flow that follows a campaign (`hyperloom/workflow/after.py`): its first step, a step
+for each point, a step that stops each arm's server and a last one that settles it, each a job that the
+workflow's runner starts once, behind the accuracy check when the session asks for both. The session keeps
 that run's record under `flows/`:
 
 ```bash
