@@ -93,6 +93,16 @@ def standing(flow: steps.Flow) -> Standing:
     return Standing(block["block"], explore.get("explored"))
 
 
+def explore_folder(flow: steps.Flow) -> Path | None:
+    """The folder of the job EXPLORE last ran as, in whichever round; ``None`` while EXPLORE never started. What
+    EXPLORE opened as it ran is recorded there (:mod:`hyperloom.workflow.subjobs`)."""
+    for k in range(len(flow.blocks) - 1, -1, -1):
+        folder = job_dir(flow.spec, {"id": _job_id(k, flow.blocks[k])})
+        if flow.blocks[k]["block"] == EXPLORE and folder.is_dir():
+            return folder
+    return None
+
+
 def leave_ending(out: Path, reason: str, error: str = "") -> None:
     """Leave in a phase's folder that the phase ended the session, for ``reason`` (a stop reason's value)."""
     (out / RESULT).write_text(json.dumps({"ending": reason, "error": error}) + "\n", encoding=_UTF8)
@@ -106,6 +116,11 @@ def leave_explored(out: Path, reason: str) -> None:
 
 def _block_id(name: str, number: int) -> str:
     return name if number == 1 else f"{name}-{number}"
+
+
+def _job_id(k: int, block: dict) -> str:
+    """The one job of block number ``k``."""
+    return f"s{k}-{block['id']}"
 
 
 def _ends(how: dict | None) -> bool:
@@ -141,7 +156,7 @@ def plan_block(spec: dict, state: dict, k: int) -> list[dict]:
         return []
     return [
         {
-            "id": f"s{k}-{block['id']}",
+            "id": _job_id(k, block),
             "kind": block["block"],
             "point": block["id"],
             "name": block["id"],
@@ -233,6 +248,7 @@ __all__ = [
     "PRELUDE",
     "Standing",
     "add_round",
+    "explore_folder",
     "leave_ending",
     "leave_explored",
     "open_flow",

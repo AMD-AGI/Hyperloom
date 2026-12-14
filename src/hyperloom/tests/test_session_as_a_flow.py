@@ -31,7 +31,7 @@ from hyperloom.tests.test_skeleton import (
     _slow_final,
     _stage,
 )
-from hyperloom.workflow import awaited, steps
+from hyperloom.workflow import awaited, steps, subjobs
 
 PRELUDE, MAP, EXPLORE, FINAL = session_flow.PHASES
 CLOSE, RESUME = "close", "resume"
@@ -198,3 +198,29 @@ async def test_a_session_whose_final_chose_nothing_and_is_taken_up_again_runs_a_
     assert booked == len(flow.blocks) and list(state["phases"]) == [block["id"] for block in flow.blocks]
     assert _ending(flow) == {"phase": "final-2", "rc": 0, "ending": outcome.stop_reason.value, "error": ""}
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, EXPLORE, FINAL, CLOSE]
+
+
+async def test_explore_s_branches_are_jobs_of_the_job_it_runs_as_and_a_take_up_ends_those_a_run_left_open(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    await stage.run()
+    flow = _flow(stage)
+    explore = session_flow.explore_folder(flow)
+    assert explore == _folder(flow, 2), "the folder of the job EXPLORE ran as"
+    first = subjobs.jobs_of(explore)
+    assert "integrator-1" in first and {"b01", "b02"} <= set(first), "what the first run of EXPLORE opened"
+    assert all(subjobs.read_job(subjobs.folder_of(explore, name))["ended"] for name in first), "the stop ended each"
+    # As a run that was killed before its stop was recorded leaves a branch: opened, and not ended.
+    (subjobs.folder_of(explore, "b02") / subjobs.ENDED).unlink()
+
+    await _taken_up(stage)
+
+    left = subjobs.read_job(subjobs.folder_of(explore, "b02"))["ended"]
+    assert left is not None and left["found"] == "left open by an earlier run of the session"
+    after = subjobs.jobs_of(explore)
+    # Not by their order: jobs opened in one second are listed by name, and both runs may fall into one.
+    assert set(first) < set(after) and "integrator-2" in after, "the same folder: the round went on"
+    assert set(after) - set(first) - {"integrator-2"}, "the run that took the session up opened branches of its own"
+    assert all(subjobs.read_job(subjobs.folder_of(explore, name))["ended"] for name in after)

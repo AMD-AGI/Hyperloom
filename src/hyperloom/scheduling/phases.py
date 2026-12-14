@@ -30,6 +30,7 @@ from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import LineageEvent
 from hyperloom.contracts.blackboard.vocab import LineageKind
 from hyperloom.scheduling import session_flow
+from hyperloom.scheduling.branch_jobs import BranchJobs
 from hyperloom.scheduling.budget import explore_gpu_seconds
 from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.explore import ExploreWindow
@@ -67,11 +68,13 @@ Entry = Callable[[], Awaitable["SessionOutcome | None"]]
 
 class TakenUp(NamedTuple):
     """How a session is taken up again: the reason its earlier run ended for; why its EXPLORE had ended, when this
-    run enters at FINAL (else ``None``); and whether its baseline was measured on the node this run is on."""
+    run enters at FINAL (else ``None``); whether its baseline was measured on the node this run is on; and the
+    folder of the job EXPLORE last ran as, where the branches it opened are recorded (``None`` when it never ran)."""
 
     ended: SessionStopReason
     explored: str | None
     here: bool
+    record: Path | None = None
 
 
 class SessionPhases:
@@ -84,6 +87,8 @@ class SessionPhases:
     _explored: SessionStopReason
     #: Whether EXPLORE runs: at the end of the leg's time it ends itself, and is not cut.
     _exploring = False
+    #: The folder of the flow's job that the phase in flight runs as.
+    _phase_folder: Path | None = None
 
     async def _phases(self, budget: SessionBudget) -> SessionOutcome:
         """The phases of a session's first run, from PRELUDE on."""
@@ -106,7 +111,8 @@ class SessionPhases:
             flow = session_flow.add_round(flow)
         explored = standing.explored if standing.next == session_flow.FINAL else None
         self._in_final = explored is not None
-        return self._resumed_phases(flow, budget, TakenUp(ended, explored, here))
+        taken = TakenUp(ended, explored, here, session_flow.explore_folder(flow))
+        return self._resumed_phases(flow, budget, taken)
 
     async def _resumed_phases(self, flow: Flow, budget: SessionBudget, taken: TakenUp) -> SessionOutcome:
         """Take the session up, then drive its flow on. The earlier run's unfinished tests are withdrawn. Before
@@ -131,10 +137,11 @@ class SessionPhases:
         return None
 
     async def _on_this_node(self, taken: TakenUp) -> SessionOutcome | None:
-        """The earlier run's open branches are stopped, in every record of them; the integration branch opens
-        again, with its quota; and a baseline that another node measured is measured on this one, which takes tests
-        of the integration branch."""
+        """The earlier run's open branches are stopped, in every record of them, the flow's among them; the
+        integration branch opens again, with its quota; and a baseline that another node measured is measured on
+        this one, which takes tests of the integration branch."""
 
+        self._branches.record_in(BranchJobs(taken.record))
         await self._stopper.end_exploration(taken.ended)
         if self._roster.reopen():
             reopen = LineageEvent(LineageKind.REOPEN, INTEGRATION_BRANCH, reason=f"resumed after {taken.ended.value}")
@@ -179,6 +186,7 @@ class SessionPhases:
         that the end of the leg's time ended has not ended: its job hands itself over, the drive ends there, and
         the session's next run goes on with it."""
 
+        self._phase_folder = out
         outcome = await entry()
         if outcome is None:
             if name == session_flow.EXPLORE:
@@ -266,6 +274,7 @@ class SessionPhases:
             source_changes=self._settings.source_changes,
             rounds=await self._map_rounds(),
             hand_off=hand_off,
+            record=self._phase_folder,
         )
         self._exploring = True
         try:
