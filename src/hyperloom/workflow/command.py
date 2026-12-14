@@ -75,17 +75,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="hyperloom workflow", description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Run the flow's steps in their order; start it again to carry it on.")
-    run.add_argument("flow", help="the flow, a JSON file")
     run.add_argument("--poll", type=float, default=steps.POLL_S, help="seconds between two looks at a running step")
-    run.add_argument(_PLANNER, default=None, help="another planner than the one of fixed steps")
     run.set_defaults(handler=_run)
     for name, said in (("status", "How far the flow is, and what runs now."), ("go", "Give a round its go-ahead.")):
-        one = commands.add_parser(name, help=said)
+        commands.add_parser(name, help=said + " The runner's own options follow the flow.").set_defaults(
+            handler=_passed_on
+        )
+    for one in commands.choices.values():
         one.add_argument("flow", help="the flow, a JSON file")
         one.add_argument(_PLANNER, default=None, help="another planner than the one of fixed steps")
-        one.add_argument("rest", nargs=argparse.REMAINDER, help="what the runner's own command takes")
-        one.set_defaults(handler=_passed_on)
-    args = parser.parse_args(argv)
+    # What this command does not know goes to the runner's own command, in its order: the planner is taken out
+    # wherever it stands, before the flow or after it.
+    args, rest = parser.parse_known_args(argv)
+    if rest and args.handler is _run:
+        parser.error(f"unrecognized arguments: {' '.join(rest)}")
+    args.rest = rest
     return args.handler(args)
 
 

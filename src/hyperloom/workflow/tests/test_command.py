@@ -106,3 +106,36 @@ def test_another_planner_may_be_named_and_a_bad_command_line_is_refused(tmp_path
     with pytest.raises(SystemExit) as shown:
         command.main(["--help"])
     assert shown.value.code == 0 and "usage: hyperloom workflow" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as unknown:
+        command.main(["run", flow, "--json"])
+    assert unknown.value.code == 2 and "unrecognized arguments: --json" in capsys.readouterr().err
+
+
+PLANNER = "some.planner"
+
+
+@pytest.mark.parametrize(
+    ("words", "passed"),
+    [
+        (["status", "FLOW"], ["status", "FLOW", "--planner", fixed.MODULE]),
+        (["status", "FLOW", "--planner", PLANNER], ["status", "FLOW", "--planner", PLANNER]),
+        (["status", "--planner", PLANNER, "FLOW", "--json"], ["status", "FLOW", "--json", "--planner", PLANNER]),
+        (["status", "FLOW", "--json", f"--planner={PLANNER}"], ["status", "FLOW", "--json", "--planner", PLANNER]),
+        (
+            ["go", "FLOW", "2", "who", "why", "--planner", PLANNER],
+            ["go", "FLOW", "2", "who", "why", "--planner", PLANNER],
+        ),
+        (["go", "--planner", PLANNER, "FLOW", "2", "who"], ["go", "FLOW", "2", "who", "--planner", PLANNER]),
+    ],
+)
+def test_the_planner_is_taken_wherever_it_stands_and_reaches_the_runner_once(monkeypatch, words, passed):
+    """Before the flow or after it: the runner's own command is given the planner the user named, and no other."""
+    seen: list[list[str]] = []
+
+    def stand_in(argv):
+        seen.append(list(argv))
+        return 0
+
+    monkeypatch.setattr(command.runner, "main", stand_in)
+    assert command.main(words) == 0
+    assert seen == [passed]
