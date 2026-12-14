@@ -41,7 +41,7 @@ def _first_job(tmp_path, served, monkeypatch, code="75", outcome="handed_off") -
     monkeypatch.setenv("STAND_IN_OUTCOME", "finished")
     shutil.rmtree(served / ".git")
     session_dir = session_of(tmp_path)
-    (session_dir / "engine" / "session.json").write_text('{"lessons": []}')  # its campaign has run
+    (session_dir / "engine" / "session.json").write_text('{"baseline": 1000.0, "lessons": []}')  # its campaign has run
     return session_dir
 
 
@@ -264,7 +264,7 @@ def test_a_resume_where_the_campaign_s_commits_are_changes_nothing_in_the_tree(t
     monkeypatch.setenv("STAND_IN_OUTCOME", "handed_off")
     assert optimize.main(_argv(served)) == 75
     session_dir = session_of(tmp_path)
-    (session_dir / "engine" / "session.json").write_text('{"lessons": []}')
+    (session_dir / "engine" / "session.json").write_text('{"baseline": 1000.0, "lessons": []}')
     engine_session = _record(session_dir, ended=True)
     monkeypatch.setenv("STAND_IN_CODE", "0")
     monkeypatch.setenv("STAND_IN_OUTCOME", "finished")
@@ -315,7 +315,7 @@ def test_a_reader_has_the_campaign_s_tree_laid_into_a_tree_as_installed(tmp_path
     assert jobs.lay_in(session_dir, say=said.append) == jobs.AS_INSTALLED  # its campaign never ran
     assert not (served / ".git").exists() and said == []
 
-    (session_dir / "engine" / "session.json").write_text('{"lessons": []}')
+    (session_dir / "engine" / "session.json").write_text('{"baseline": 1000.0, "lessons": []}')
     engine_session = _record(session_dir, ended=True, handed_over=True)
     (engine_session / "launcher" / "handover.json").write_text("{}")
     assert jobs.lay_in(session_dir, say=said.append) == jobs.LAID_IN

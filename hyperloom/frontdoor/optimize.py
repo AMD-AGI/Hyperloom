@@ -342,8 +342,8 @@ def _accuracy_asked(document: dict, settings: flags.Settings) -> None:
 def _scored(session_dir: Path, document: dict, environ: Mapping[str, str]) -> int:
     """Score a campaign that has finished: the launch it kept against the one it began with, and its reports written
     again with the scores in them. Returns the command's exit code: the campaign's own, or 75 when the check was
-    handed over at this job's hand-off time. A check that fails, is refused or finds a drop takes nothing from
-    the campaign's exit code: the verdict is in the reports."""
+    handed over at this job's hand-off time. A check that fails or is refused takes nothing from the campaign's
+    exit code. One that finds a drop does, by its report: the session then has no result (``deliver.no_result``)."""
     held = document[ACCURACY]
     _say("the campaign has finished: scoring the launch it kept against the one it began with")
     try:
@@ -385,13 +385,26 @@ def _owed(document: dict) -> list[str]:
 
 def _followed(session_dir: Path, document: dict, environ: Mapping[str, str]) -> int:
     """Run what follows a finished campaign: each step the session asks for that has not ended. Returns the
-    campaign's exit code, or 75 as soon as a step is handed over; the next job's resume runs the rest."""
+    campaign's exit code, or 75 as soon as a step is handed over; the next job's resume runs the rest. Then the
+    session is asked whether it has a result to deliver (``deliver.no_result``): a campaign whose kept launch
+    failed the accuracy check has none, and the command fails. Hyperloom 1.x never delivers such a launch, and a
+    launcher that reads the exit code must not take one for a result. The sweep still runs: its figures are the
+    session's."""
     for key, _, step in AFTER:
         if not document[key]["asked"] or document[key].get("state") == "ended":
             continue
         if step(session_dir, document, environ) == engine.HANDED_OVER:
             return engine.HANDED_OVER
-    return engine.COMPLETED
+    return engine.FAILED if _no_result(session_dir) else engine.COMPLETED
+
+
+def _no_result(session_dir: Path) -> str:
+    """Why the session has no result to deliver, as its reports say it (``deliver.no_result``); "" when it has
+    one, and when its records cannot be read: that is no proof of anything."""
+    try:
+        return deliver.no_result(deliver.Records(session_dir))
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _time_of_a_resume(session_dir: Path, document: dict, settings: flags.Settings) -> list[str]:
@@ -530,6 +543,8 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         owed = " and its ".join(_owed(document))
         _say(f"the campaign finished in an earlier job: carrying its {owed} on")
         result = _followed(session_dir, document, environ)
+        if result == engine.FAILED:
+            _say(f"{_no_result(session_dir)}: the campaign has no result to deliver; the reports say why")
         _say(f"session: {session_dir}")
         if result == engine.HANDED_OVER:
             _say(f"what follows the campaign is handed over, not ended: the next job carries it on with: "
@@ -559,11 +574,18 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     except Exception as error:  # noqa: BLE001 - the campaign's result stands whatever the report's writing does
         _say(f"the session's reports were not written ({type(error).__name__}: {error}); "
              f"write them with: hyperloom session breakdown {session_dir}")  # fmt: skip
-    what = "the campaign"
-    if result == engine.COMPLETED:
+    what, why = "the campaign", ""
+    if result == engine.COMPLETED and _no_result(session_dir):
+        # A campaign that ended in its own way and counted no baseline has nothing to score or to sweep.
+        result, why = engine.FAILED, _no_result(session_dir)
+        _say(f"{why}: the campaign has no result to deliver; the engine's own words are in {log}")
+    elif result == engine.COMPLETED:
         result, what = _followed(session_dir, document, environ), "what follows the campaign"
+        if result == engine.FAILED:
+            why = _no_result(session_dir)
+            _say(f"{why}: the campaign has no result to deliver; the reports say why")
     _say(f"session: {session_dir}")
-    if result == engine.FAILED:
+    if result == engine.FAILED and not why:
         _say(f"to carry it on: hyperloom optimize --resume-from {session_dir}")
     if result == engine.HANDED_OVER:
         _say(f"{what} is handed over, not ended: the next job carries it on with: "

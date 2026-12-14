@@ -703,3 +703,24 @@ def test_a_target_given_as_a_gain_goes_to_the_engine_as_a_share_of_its_own_basel
     assert optimize.main(["--resume-from", str(session_dir), "--target-gain", "30"]) == 2
     assert "--target-gain differs from the session's (15.0)" in capfd.readouterr().err
     assert optimize.main(["--resume-from", str(session_dir), "--target-gain", "15"]) == 0
+
+
+def test_a_campaign_that_measured_nothing_fails_the_command_and_the_reports_say_failed(tmp_path, served, environ, monkeypatch, capfd):
+    """An engine that ends in its own way with no baseline counted: every measurement failed (a bench that cannot
+    start, an eval that is not found). It has nothing to deliver, and a launcher must not take exit 0 for a result."""
+    monkeypatch.setenv("STAND_IN_NOTHING", "1")
+    assert optimize.main(_argv(served, "--enable-conc-sweep")) == 1
+    out = capfd.readouterr().out
+    assert "the campaign measured nothing: its baseline was not counted: the campaign has no result to deliver" in out
+    assert "the campaign has finished: sweeping" not in out  # nothing to sweep either
+    session_dir = _session(tmp_path)
+    final = json.loads((session_dir / "reports" / "final.json").read_text())
+    assert final["status"] == "failed" and final["baseline_tput"] is None
+    assert json.loads((session_dir / "session_breakdown.json").read_text())["close"]["status"] == "failed"
+    report = (session_dir / "reports" / "final.md").read_text()
+    assert "**It has no result to deliver: the campaign measured nothing: its baseline was not counted.**" in report
+
+
+def test_a_session_with_no_engine_record_says_nothing_of_what_was_measured(tmp_path, served, environ):
+    assert optimize.main(_argv(served)) == 0  # the stand-in leaves no session record: no proof of anything
+    assert json.loads((_session(tmp_path) / "reports" / "final.json").read_text())["status"] == "completed"

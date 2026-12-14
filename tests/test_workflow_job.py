@@ -88,7 +88,7 @@ def test_a_campaign_whose_session_is_there_is_carried_on_and_what_it_learned_is_
     config, out = _config(tmp_path, served), tmp_path / "job"
     assert job.main(["campaign", "--config", str(config), "--out", str(out)]) == 0
     engine = tmp_path / "workspace" / "sessions" / "c8" / "engine"
-    (engine / "session.json").write_text(json.dumps({"lessons": [
+    (engine / "session.json").write_text(json.dumps({"baseline": 10.0, "lessons": [
         {"iteration": "1", "decision": "KEEP", "metric": "10.5", "change": "m-x: a change", "tier": "config"},
         {"iteration": "2", "decision": "REVERT", "change": "m-y: another", "reason": "slower"}]}))  # fmt: skip
     (engine / "directions.json").write_text(json.dumps({"directions": [

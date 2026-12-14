@@ -127,7 +127,7 @@ def environ(tmp_path, stand_in, suite, monkeypatch):
         "ANTHROPIC_API_KEY": "not-a-real-key",
     }
     for name in ("STAND_IN_CODE", "STAND_IN_OUTCOME", "HYPERLOOM_TOOL_CACHE", "MODEL_PATH", "FRAMEWORK", "GPU_TYPE", "PORT",
-                 "HYPERLOOM_AGENTX", "STAND_IN_KEPT", "STAND_IN_RESTORE_CODE", "STAND_IN_LAYS_IN",
+                 "HYPERLOOM_AGENTX", "STAND_IN_KEPT", "STAND_IN_RESTORE_CODE", "STAND_IN_LAYS_IN", "STAND_IN_NOTHING",
                  "INFERENCE_OPTIMIZER_AGENT_BACKEND", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
                  "GIT_COMMITTER_EMAIL", "PYTHONPATH"):  # fmt: skip
         monkeypatch.delenv(name, raising=False)

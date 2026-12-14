@@ -7,6 +7,7 @@ run's session is.
 The stand-in is a package named as the engine's, whose ``launch`` records what it was given, writes what the test
 asks of its end (``STAND_IN_OUTCOME``), and exits with the code the test asks (``STAND_IN_CODE``). Its ``restore``
 records what it was given and whether the served tree was a repository then, and exits with ``STAND_IN_RESTORE_CODE``.
+With ``STAND_IN_NOTHING`` its campaign measures nothing: its session record holds no baseline.
 With ``STAND_IN_LAYS_IN`` its ``launch`` lays a tree in at its start, as the engine does for a campaign that was
 handed over. With ``STAND_IN_KEPT`` its campaign keeps a launch: the flags it began with and those words, as the engine
 records a kept launch, with a baseline and one kept change in its session record.
@@ -63,7 +64,10 @@ if os.environ.get("STAND_IN_KEPT"):
     rows = [{"iteration": "0", "decision": "BASELINE", "metric": "1000.0", "change": "baseline measurement"},
             {"iteration": "1", "decision": "KEEP", "metric": "1100.0", "change": "m-kept — added " + os.environ["STAND_IN_KEPT"]}]
     (session / "session.json").write_text(json.dumps({"baseline": 1000.0, "best_metric": 1100.0, "iteration": 1, "lessons": rows}))
-outcome =os.environ.get("STAND_IN_OUTCOME", "finished")
+# A campaign whose every measurement failed: the engine's record of its session holds no baseline.
+if os.environ.get("STAND_IN_NOTHING"):
+    (session / "session.json").write_text(json.dumps({"lessons": []}))
+outcome = os.environ.get("STAND_IN_OUTCOME", "finished")
 if outcome != "none":
     (session / "exit.json").write_text(json.dumps({"schema": "arbor.exit/1", "outcome": outcome, "reason": "test"}))
 print("stand-in engine: ended", file=sys.stderr, flush=True)

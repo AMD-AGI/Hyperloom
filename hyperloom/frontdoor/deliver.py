@@ -403,6 +403,28 @@ def _variants(records: Records) -> dict[str, Any]:
     }
 
 
+def no_result(records: Records) -> str:
+    """Why the session has no result to deliver though its campaign ended in its own way; "" when it has one.
+
+    - **Nothing was measured:** the engine's session record is there and holds no baseline. Every measurement
+      of such a campaign failed (a bench that cannot start, an eval that is not found), and it ends as any
+      other, with nothing to report. A session with no engine record at all says nothing either way.
+    - **The kept launch failed the accuracy check:** the session's accuracy report says the launch the campaign
+      kept scores below the tolerance. Hyperloom 1.x never delivers such a launch."""
+    if records.session and not _number(records.session.get("baseline")):
+        return "the campaign measured nothing: its baseline was not counted"
+    if accuracy_check(records.session_dir).get("passed") is False:
+        return "the launch the campaign kept failed the accuracy check"
+    return ""
+
+
+def _status(records: Records) -> str:
+    """The session's status in 1.x's words. A campaign that completed with no result to deliver has failed: a
+    reader of the reports (a launcher, a test leg) takes the status for whether there is something to use."""
+    status = _STATUS.get(str(records.exit.get("outcome") or ""), "aborted")
+    return "failed" if status == "completed" and no_result(records) else status
+
+
 def _outcome(records: Records) -> dict[str, Any]:
     final = records.final()
     added_flags, added_env = records.added()
@@ -410,7 +432,7 @@ def _outcome(records: Records) -> dict[str, Any]:
     kept = records.keeps()
     return {
         "stop_reason": str(records.exit.get("reason") or "no_exit_record"),
-        "status": _STATUS.get(str(records.exit.get("outcome") or ""), "aborted"),
+        "status": _status(records),
         "stage_reached": "optimize" if any(r.get("decision") in _ITERATION_DECISIONS for r in records.rows) else (
             "baseline" if records.session.get("baseline") else "start"
         ),
@@ -490,7 +512,7 @@ def breakdown(records: Records) -> dict[str, Any]:
     exported = _now()
     final = records.final()
     added_flags, added_env = records.added()
-    finished = records.exit.get("outcome") == "finished"
+    finished = records.exit.get("outcome") == "finished" and not no_result(records)
     return {
         "schema_version": SCHEMA_VERSION,
         "exported_at_utc": exported,
@@ -840,8 +862,9 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
     lines = [
         f"# {task['model_name']} on {task['framework_name']}: {gain}",
         "",
-        f"The campaign {outcome['status']} ({outcome['stop_reason']}). "
-        f"It benched {variants['bench_runs']} changes and kept {variants['kept']}.",
+        f"The campaign {_STATUS.get(str(records.exit.get('outcome') or ''), 'aborted')} ({outcome['stop_reason']}). "
+        f"It benched {variants['bench_runs']} changes and kept {variants['kept']}."
+        + (f" **It has no result to deliver: {no_result(records)}.**" if no_result(records) else ""),
         "",
         "| | Output throughput, tok/s | Accuracy |",
         "| --- | --- | --- |",

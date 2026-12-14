@@ -684,8 +684,10 @@ python -m hyperloom.frontdoor.accuracy <session> [--limit 400]
   75 handed over.
 - **After a campaign:** `hyperloom optimize` runs the check for an AgentX campaign that has finished, before
   the sweep when one is asked for, apart from the campaign's hours; `--no-agentx-accuracy` says no. A campaign
-  that did not finish is not checked. A check that fails, is refused or finds a drop takes nothing from the
-  command's exit code, which is the campaign's: the run says the verdict, and the reports hold it.
+  that did not finish is not checked. A check that fails or is refused takes nothing from the command's exit
+  code. **A check that finds a drop fails the command** (exit 1): Hyperloom 1.x never delivers a launch that lost
+  accuracy, and 2.0, which scores once after the campaign, says so then. The reports' status is `failed`, and
+  the sweep, when one was asked for, still runs.
 - **In the reports:** `reports/final.json` points at the report and gives the verdict (`accuracy_check`), and
   its `baseline_accuracy` and `current_best.accuracy` are the check's two scores when the campaign scored none
   of its own; `session_breakdown.json` has the same two scores and the verdict as a note of its validation
@@ -754,12 +756,12 @@ that process serves, and acts on the exit code. It can rely on three things, whi
 
 | Code | Meaning |
 | --- | --- |
-| 0 | the campaign finished |
-| 1 | it failed, or was stopped before its end |
+| 0 | the campaign finished, and has a result |
+| 1 | it failed, or was stopped before its end; or it finished with no result to deliver: nothing was measured (the engine counted no baseline), or the launch it kept failed the accuracy check. The reports' status is `failed`, and `final.md` says which |
 | 2 | the command line was refused, or the engine refused to start |
 | 3 | another process holds the session |
 | 75 | the campaign was handed over at this job's hand-off time (`HYPERLOOM_JOB_MINUTES`): not ended, the next job carries it on with `--resume-from` |
 
 ## Not here yet
 
-A target given as a gain, and a GSM8K round for an AgentX session.
+A GSM8K round at each change of an AgentX campaign: its accuracy is scored once, when the campaign has finished.

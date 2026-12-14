@@ -389,16 +389,27 @@ def test_a_finished_agentx_campaign_is_scored_and_its_reports_say_so(tmp_path, s
     assert breakdown["outcome"]["validation"]["notes"][0].startswith("The accuracy check passed")
 
 
-def test_a_drop_is_said_plainly_and_takes_nothing_from_the_campaign_s_exit_code(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
+def test_a_kept_launch_that_fails_the_accuracy_check_fails_the_command_and_the_reports_say_failed(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
+    """Hyperloom 1.x never delivers a launch that lost accuracy. 2.0 scores once, after the campaign, so a drop is
+    found when the campaign is over: the command exits 1, and a reader of the reports sees ``failed``."""
     _staged(tmp_path, monkeypatch)
     scored.held.update(status="dropped", optimized=0.8)
-    code, session_dir = _run(tmp_path, served)
-    assert code == 0
-    assert "its speed is not a result to use as it stands" in capfd.readouterr().out
+    code, session_dir = _run(tmp_path, served, "--conc-sweep-concs", "4")
+    assert code == 1
+    out = capfd.readouterr().out
+    assert "its speed is not a result to use as it stands" in out
+    assert "the launch the campaign kept failed the accuracy check: the campaign has no result to deliver" in out
+    assert "to carry it on:" not in out  # a resume would not mend it
     final = json.loads((session_dir / "reports" / "final.json").read_text())
+    assert final["status"] == "failed" and final["stop_reason"] == "test"
+    breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
+    assert breakdown["outcome"]["status"] == "failed" and breakdown["close"]["status"] == "failed"
     assert final["accuracy_check"]["passed"] is False and final["accuracy_check"]["drop"] == 0.11
     report = (session_dir / "reports" / "final.md").read_text()
     assert "**The accuracy check failed:**" in report and "a drop of 0.1100, more than the tolerance of 0.05" in report
+    assert "**It has no result to deliver: the launch the campaign kept failed the accuracy check.**" in report
+    # The sweep the session asked for ran all the same: its figures are the session's.
+    assert json.loads((session_dir / "manifest.json").read_text())["conc_sweep"]["state"] == "ended"
 
 
 def test_a_campaign_that_did_not_finish_is_not_scored_and_a_resume_may_turn_the_check_off(tmp_path, served, environ, suite, scored, monkeypatch):
