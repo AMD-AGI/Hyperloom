@@ -202,16 +202,28 @@ def window_hours(root: dict[str, Any], arms: int, repeats: int, loss_check: bool
     return WINDOW_OVERHEAD_HOURS + WINDOW_RUN_FACTOR * seconds / 3600
 
 
-#: The share of a proxy run that is its startup (launch, initialization, compiles), which a deeper model does not
-#: lengthen much; the rest, its iterations, grows with the depth.
+#: The share of a proxy run that is its startup (launch, initialization, compiles), for a root measured before its
+#: startup was (``startup_seconds``).
 STARTUP_SHARE = 0.5
 
 
-def at_depth(root: dict[str, Any], depth: float) -> dict[str, Any]:
-    """The search's root run lengths for a model ``depth`` times as deep: its iterations scaled, its startup not."""
+def work(layout: Layout, search: Layout) -> float:
+    """How many times the search proxy's step each GPU of ``layout`` computes in its step: the layers of its stage
+    times the micro-batch slots of its pipeline (its micro-batches and the pipeline's fill)."""
 
-    scale = STARTUP_SHARE + (1 - STARTUP_SHARE) * depth
-    return {**root, "perf_seconds": root["perf_seconds"] * scale, "loss_seconds": root["loss_seconds"] * scale}
+    def per_gpu(each: Layout) -> float:
+        return each.num_layers / each.pp * (each.microbatches + each.pp - 1)
+
+    return per_gpu(layout) / per_gpu(search)
+
+
+def at_scale(root: dict[str, Any], scale: float) -> dict[str, Any]:
+    """The search's root run lengths for runs whose steps compute ``scale`` times as much (:func:`work`): their steps
+    scaled, their startup not."""
+
+    startup = root.get("startup_seconds", STARTUP_SHARE * root["perf_seconds"])
+    lengths = {mode: startup + max(0.0, root[mode] - startup) * scale for mode in ("perf_seconds", "loss_seconds")}
+    return {**root, **lengths}
 
 
 def _t1_command(options: argparse.Namespace, session: Path, proxy: Proxy, target: Layout) -> list[str]:
@@ -370,7 +382,7 @@ def _sweep(
     windows: _Windows,
     target: Layout,
     proxy: Layout,
-    deep: dict[str, Any],
+    search: Layout,
     root: dict[str, Any],
     kept: Path,
 ) -> tuple[dict[str, Any] | str, dict[str, Any]]:
@@ -385,7 +397,8 @@ def _sweep(
     arms = (Arm("kept", kept, _with_variant(scale, {})),) + tuple(
         Arm(name, kept, _with_variant(scale, variant)) for name, variant in variants.items()
     )
-    hours = window_hours(deep if at_target else root, len(arms), options.repeats, loss_check=False)
+    lengths = at_scale(root, work(target if at_target else proxy, search))
+    hours = window_hours(lengths, len(arms), options.repeats, loss_check=False)
     plan = WindowPlan(
         "sweep", target.nodes if at_target else options.window_nodes, options.cluster, arms, options.account,
         max(1.0, math.ceil(2 * hours)), repeats=options.repeats, loss_check=False,
@@ -424,7 +437,7 @@ def _window_tier(
 ) -> dict[str, Any] | str:
     """The root and the kept tree at the window proxy's scale, its loss checked."""
 
-    hours = window_hours(at_depth(root, proxy.num_layers / search.num_layers), len(arms), options.repeats, True)
+    hours = window_hours(at_scale(root, work(proxy, search)), len(arms), options.repeats, True)
     plan = WindowPlan(
         "t2", options.window_nodes, options.cluster, arms, options.account, max(1.0, math.ceil(2 * hours)),
         repeats=options.repeats, loss_iters=options.window_loss_iters,
@@ -481,7 +494,7 @@ def _target_window(
     """The root and the kept tree on the target's nodes, full depth, its runs timed out at
     :data:`TARGET_RUN_TIMEOUT` times their expected length."""
 
-    deep = at_depth(root, target.num_layers / search.num_layers)
+    deep = at_scale(root, work(target, search))
     hours = window_hours(deep, len(arms), 2, False)
     plan = WindowPlan(
         "t3", target.nodes, options.t3_cluster, arms, options.t3_account, max(1.0, math.ceil(2 * hours)),
@@ -636,8 +649,7 @@ def _confirmed_tiers(
 
     variant: dict[str, Any] = {}
     if options.sweep:
-        deep = at_depth(root, target.num_layers / search.num_layers)
-        booked, variant = _sweep(options, windows, target, proxy, deep, root, t1 / "workspace")
+        booked, variant = _sweep(options, windows, target, proxy, search, root, t1 / "workspace")
         _keep(report, records, "sweep", booked)
         report["host_settings"] = variant or None
     if options.convergence_iters:

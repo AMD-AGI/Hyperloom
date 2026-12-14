@@ -126,6 +126,7 @@ _ROUND_METRICS = {
     "peak_mem_gb": "peak_mem_gb",
     "tps_stdev": "output_throughput_stdev",
     "global_batch": GLOBAL_BATCH,
+    "train_iters": "train_iters",
 }
 
 

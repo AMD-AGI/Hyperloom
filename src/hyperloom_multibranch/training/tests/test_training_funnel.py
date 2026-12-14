@@ -306,3 +306,17 @@ def test_a_canary_that_refuses_stops_the_funnel_before_it_books_anything(cluster
     assert json.loads((session / "funnel.json").read_text())["canary"] == refused
     assert "- HL_ROOT is not shared between runs" in (session / "funnel.md").read_text()
     assert not (cluster["home"] / "calls.jsonl").exists()
+
+
+def test_a_window_s_runs_scale_the_root_s_steps_by_each_gpu_s_work_and_keep_its_startup():
+    from hyperloom_multibranch.training.funnel import at_scale, work
+
+    # Inkling at 16 nodes, PP16 over 66 layers at 128 micro-batches a rank, against a 1-node proxy of 6 layers at 16.
+    target = Layout(16, 8, 1, 16, 8, 1, 1, 1024, 66)
+    search = Layout(1, 8, 1, 1, 8, 1, 1, 128, 6)
+    assert work(target, search) == pytest.approx(66 / 16 * 143 / 96)
+    assert work(search, search) == 1.0
+    root = {"perf_seconds": 400.0, "loss_seconds": 300.0, "startup_seconds": 200.0}
+    assert at_scale(root, 3.0) == {**root, "perf_seconds": 800.0, "loss_seconds": 500.0}
+    # A root recorded before its startup was is taken as half startup.
+    assert at_scale({"perf_seconds": 400.0, "loss_seconds": 300.0}, 3.0)["perf_seconds"] == 800.0

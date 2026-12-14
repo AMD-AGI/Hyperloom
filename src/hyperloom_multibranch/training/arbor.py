@@ -261,10 +261,14 @@ def measure_root(runner: Runner, tree: Path, out: Path) -> tuple[TrainingBaselin
         started = time.time()
         curves.append(loss_curve(runner.run(tree, LOSS, TrainingJob(()), out / f"loss{n}")))
         loss_seconds.append(time.time() - started)
+    perf_seconds_median = statistics.median(perf_seconds)
+    steps = (summaries[-1].get("step_ms_median") or 0.0) / 1000 * (summaries[-1].get("train_iters") or 0)
     measured = {
         **_baseline(runs),
-        "perf_seconds": statistics.median(perf_seconds),
+        "perf_seconds": perf_seconds_median,
         "loss_seconds": statistics.median(loss_seconds),
+        # A run's startup: what its steady steps do not account for (launch, initialization, the first steps' compiles).
+        "startup_seconds": max(0.0, perf_seconds_median - steps),
         **({"target_peak_gb": max(peaks)} if peaks else {}),
     }
     return TrainingBaseline.of_runs(curves, batch), measured
