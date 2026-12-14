@@ -116,5 +116,8 @@ async def test_an_arbor_that_does_not_read_arbor_site_fails_its_install_saying_w
 
     assert [done.returncode for done in installed] == [0, 0, 1], [done.output for done in installed]
     assert (site / "claude_agent_sdk").is_dir() and "No module named 'yaml'" in installed[-1].output
-    said = f"this Arbor does not read ARBOR_SITE, so it cannot import what pip installed in {site}: pin Arbor 545a850"
+    said = (
+        f"this Arbor does not read ARBOR_SITE, so it cannot import what pip installed in {site}:"
+        " it needs Arbor v0.9.2.1 or later"
+    )
     assert said in installed[-1].output, installed[-1].output

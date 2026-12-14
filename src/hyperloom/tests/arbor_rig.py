@@ -43,7 +43,7 @@ CHECKOUT_FILES = {
 }
 
 
-#: Arbor main 1fa2069's arbor/component.py, as far as the adapter reads it: its component keys, "review" among them.
+#: Arbor v0.9.0's arbor/component.py, as far as the adapter reads it: its component keys, "review" among them.
 GATED_COMPONENT = (
     'BLOCK_KEYS = ("host", "deadline", "seconds", "notes", "bench_command", "outbox", "phase_minutes",\n'
     '              "root", "plan", "stop_at", "profile", "review")\n'

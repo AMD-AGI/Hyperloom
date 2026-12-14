@@ -39,7 +39,7 @@ session for a person's approval unless the host says it reviewed (``component.re
 checkout whose component mode has the gate (:func:`has_review_gate`); an older Arbor gets neither and runs as before.
 What MB says of the contract itself is written the same way (:data:`CONTRACT_KEYS`): that a KEEP needs its critic's
 review, and which contract MB speaks. The keys a checkout declares (:func:`declared_keys`) decide the others too: a
-key that changes what Arbor runs, which the pinned Arbor lacks, refuses its start, naming the Arbor commit to pin
+key that changes what Arbor runs, which the pinned Arbor lacks, refuses its start, naming the Arbor release it needs
 (:data:`KEY_SINCE`); an input it can run without (:data:`OPTIONAL_KEYS`) is left out with a note (:func:`fit_keys`).
 """
 
@@ -156,11 +156,11 @@ ARBOR_METRICS = {
 #: objective's band of the kept tree. The total token throughput Arbor reads per GPU ranks a change as MB's per-server
 #: figure does at a session's fixed TP. Another session's metric is its pack's.
 OBJECTIVE_KEY = "opt_objective"
-#: Where an Arbor checkout lists the forms :data:`OBJECTIVE_KEY` takes (``FORMS``), and the commit that added the
+#: Where an Arbor checkout lists the forms :data:`OBJECTIVE_KEY` takes (``FORMS``), and the first release with the
 #: structured one; an Arbor before it ignores or refuses the form.
 OBJECTIVE_MODULE = "arbor/objective.py"
 OBJECTIVE_FORM = "structured"
-OBJECTIVE_SINCE = "29c72f9"
+OBJECTIVE_SINCE = "v0.9.6"
 _AGENTX_OBJECTIVES = {objective.metric: objective for objective in AgentXObjective}
 #: Where the gate's AgentX round report (``report.json``) holds each metric Arbor's harness reads from it
 #: (``component.bench_read``), by Arbor's key: either objective, every guard of either, and the output throughput MB
@@ -195,8 +195,8 @@ PYTHON = "python3"
 #: image's. An Arbor that does not read it runs as before, and its install's last command says why the SDK does not
 #: import for it.
 SITE_ENV = "ARBOR_SITE"
-#: The Arbor commits that read :data:`SITE_ENV`: on main, and the tag on its v0.9.2 line.
-SITE_SINCE = "545a850 (v0.9.2.1)"
+#: The first Arbor release that reads :data:`SITE_ENV`, as every release after it does.
+SITE_SINCE = "v0.9.2.1"
 #: The file Arbor (v0.9.4 on) reads its ``ARBOR_*`` defaults from, ``~/.arbor/settings.env`` when unset or empty.
 #: Pointed at an empty file, so a local run never takes the running user's settings (an ``ARBOR_ROLL``, a review gate,
 #: an agent backend) past the preflight that refuses them in the environment.
@@ -210,9 +210,9 @@ _SITE_UNREAD = (
     f'import os, sys, arbor; site = os.environ.get("{SITE_ENV}", ""); '
     "sys.exit(os.path.isdir(site) and os.path.realpath(site) not in map(os.path.realpath, sys.path) and "
     f'f"this Arbor does not read {SITE_ENV}, so it cannot import what pip installed in {{site}}: '
-    f'pin Arbor {SITE_SINCE} or later")'
+    f'it needs Arbor {SITE_SINCE} or later")'
 )
-#: The oldest Python the checkout runs on: its ``arbor/version.py`` ``PYTHON_MIN`` (3.10 from Arbor ``6126676``), read
+#: The oldest Python the checkout runs on: its ``arbor/version.py`` ``PYTHON_MIN`` (3.10 from Arbor v0.9.5 on), read
 #: without importing Arbor, since nothing is installed yet; 3.11, what Arbor needed before it named one, without it.
 _PYTHON_MIN = (
     'import os, re, sys; p = "arbor/version.py"; t = open(p).read() if os.path.exists(p) else ""; '
@@ -272,20 +272,21 @@ REVIEW_KEY = "review"
 REVIEW_GATE_KEY = "review_gate"
 #: Where an Arbor checkout declares its component block's keys, which says whether it has the review gate.
 COMPONENT_MODULE = "arbor/component.py"
-#: The Arbor commit that added each key MB writes, a key of a key's object dotted, which a refusal names; the rest came
-#: with component mode (32bf0c7).
+#: The first Arbor release, which has component mode and the keys of its block that no later release added.
+COMPONENT_SINCE = "v0.9.0"
+#: The first Arbor release that has each key MB writes, a key of a key's object dotted, which a refusal names; the
+#: rest came with component mode (:data:`COMPONENT_SINCE`).
 KEY_SINCE = {
-    "root": "4249384",
-    "plan": "0a17a7b",
-    "stop_at": "15a46e6",
-    "profile": "15a46e6",
-    "review": "e28249f",
-    "base_launch": "ba2f5a8",
-    "entrypoint": "ba2f5a8",
-    "bench_read": "6a62def",
-    "bench_read.require": "1c6eef1",
+    "root": COMPONENT_SINCE,
+    "plan": COMPONENT_SINCE,
+    "stop_at": COMPONENT_SINCE,
+    "profile": COMPONENT_SINCE,
+    "review": COMPONENT_SINCE,
+    "base_launch": "v0.9.3",
+    "entrypoint": "v0.9.3",
+    "bench_read": "v0.9.5",
+    "bench_read.require": "v0.9.6",
 }
-COMPONENT_SINCE = "32bf0c7"
 #: The keys an Arbor that lacks them runs without, losing only an input or a check: left out, with a note, rather than
 #: refused. An older Arbor runs the record's launch without checking it.
 OPTIONAL_KEYS = ("profile", "base_launch")
@@ -319,7 +320,7 @@ def is_arbor(checkout: Path) -> bool:
 
 def has_review_gate(checkout: Path) -> bool:
     """Whether the Arbor in ``checkout`` has the human review gate: its component block takes :data:`REVIEW_KEY`
-    (Arbor ``1fa2069`` and later); ``False`` when its keys cannot be read (:func:`declared_keys`)."""
+    (Arbor v0.9.0 and later); ``False`` when its keys cannot be read (:func:`declared_keys`)."""
 
     return REVIEW_KEY in (declared_keys(checkout) or ())
 
@@ -381,7 +382,8 @@ def fit_keys(config: Mapping[str, Any], checkout: Path) -> tuple[dict[str, Any],
     for key in lacking:
         del component[key]
     notes = tuple(
-        f"the pinned Arbor has no component.{key} (Arbor {KEY_SINCE[key]}): started without it" for key in lacking
+        f"the pinned Arbor has no component.{key} (from Arbor {KEY_SINCE[key]} on): started without it"
+        for key in lacking
     )
     return {**config, "component": component}, notes
 
@@ -887,8 +889,8 @@ def _block_refusals(component: Mapping[str, Any]) -> list[str]:
 
 
 def _pin_refusals(component: Mapping[str, Any], declared: frozenset[str] | None) -> list[str]:
-    """A key MB writes that the pinned Arbor lacks, naming the Arbor commit that added it: Arbor would refuse it too.
-    An optional key is not refused: :func:`fit_keys` leaves it out, with a note, before Arbor starts."""
+    """A key MB writes that the pinned Arbor lacks, naming the first Arbor release that has it: Arbor would refuse it
+    too. An optional key is not refused: :func:`fit_keys` leaves it out, with a note, before Arbor starts."""
 
     pinned = {*BLOCK_KEYS, *KEY_SINCE}
     known = declared if declared is not None else pinned
@@ -898,7 +900,7 @@ def _pin_refusals(component: Mapping[str, Any], declared: frozenset[str] | None)
     }
     lacking = sorted(written & pinned - set(OPTIONAL_KEYS) - known)
     return [
-        f"the pinned Arbor has no component.{key}: pin Arbor {KEY_SINCE.get(key, COMPONENT_SINCE)} or later"
+        f"the pinned Arbor has no component.{key}: it needs Arbor {KEY_SINCE.get(key, COMPONENT_SINCE)} or later"
         for key in lacking
     ]
 
@@ -910,7 +912,7 @@ def _objective_refusals(config: Mapping[str, Any], checkout: Path) -> list[str]:
 
     if config.get(OBJECTIVE_KEY) is None or OBJECTIVE_FORM in _objective_forms(checkout):
         return []
-    return [f"the pinned Arbor has no structured {OBJECTIVE_KEY}: pin Arbor {OBJECTIVE_SINCE} or later"]
+    return [f"the pinned Arbor has no structured {OBJECTIVE_KEY}: it needs Arbor {OBJECTIVE_SINCE} or later"]
 
 
 def _objective_forms(checkout: Path) -> frozenset[str]:

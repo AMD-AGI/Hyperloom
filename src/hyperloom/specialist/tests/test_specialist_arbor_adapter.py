@@ -522,10 +522,10 @@ def test_arbor_runs_the_pack_the_spec_names_and_one_its_checkout_lacks_is_refuse
     assert arbor_config(spec, checkout, BRANCH_RUN)["pack"] == "serving"
 
 
-#: Arbor's arbor/objective.py as far as the adapter reads it: the forms opt_objective takes. 29c72f9 added the
-#: structured one; df9b55a knew both AgentX metrics by name only.
-OBJECTIVE_29C72F9 = 'FORMS = ("text", "structured")\n'
-OBJECTIVE_DF9B55A = 'KNOWN = {"e2e_norm_intvty_p50": ("max", ""), "total_token_throughput": ("max", "")}\n'
+#: Arbor's arbor/objective.py as far as the adapter reads it: the forms opt_objective takes. v0.9.6 added the
+#: structured one; v0.9.5 knew both AgentX metrics by name only.
+OBJECTIVE_STRUCTURED = 'FORMS = ("text", "structured")\n'
+OBJECTIVE_NAMED = 'KNOWN = {"e2e_norm_intvty_p50": ("max", ""), "total_token_throughput": ("max", "")}\n'
 
 
 #: Each objective's guards as Arbor is asked to hold them at a noise band of 4 %: MB's name of a metric is Arbor's key,
@@ -588,11 +588,11 @@ def test_a_session_on_output_throughput_keeps_its_pack_s_objective(tmp_path: Pat
 
 @pytest.mark.parametrize(
     ("objective", "refused"),
-    [(OBJECTIVE_29C72F9, False), (OBJECTIVE_DF9B55A, True), (None, True)],
-    ids=["29c72f9", "df9b55a", "older"],
+    [(OBJECTIVE_STRUCTURED, False), (OBJECTIVE_NAMED, True), (None, True)],
+    ids=["v0.9.6", "v0.9.5", "older"],
 )
 @pytest.mark.parametrize("metric", [GRADED_INTVTY_P50, TOTAL_TOKEN_THROUGHPUT])
-def test_an_arbor_without_the_structured_objective_is_refused_naming_29c72f9(
+def test_an_arbor_without_the_structured_objective_is_refused_naming_the_release_it_needs(
     tmp_path: Path, objective: str | None, refused: bool, metric: str
 ) -> None:
     files = {**CHECKOUT_FILES, **({OBJECTIVE_MODULE: objective} if objective else {})}
@@ -606,7 +606,7 @@ def test_an_arbor_without_the_structured_objective_is_refused_naming_29c72f9(
     )
 
     if refused:
-        with pytest.raises(AgentRefused, match="has no structured opt_objective: pin Arbor 29c72f9 or later"):
+        with pytest.raises(AgentRefused, match="has no structured opt_objective: it needs Arbor v0.9.6 or later"):
             run()
     else:
         assert run().config[OBJECTIVE_KEY]["metric"] == metric
@@ -633,7 +633,7 @@ def test_arbor_runs_the_validator_scripts_its_pack_names(tmp_path: Path) -> None
 
 
 def test_the_python_arbor_needs_is_the_one_its_checkout_names(tmp_path: Path) -> None:
-    """A checkout from Arbor 6126676 names 3.10 (serving images ship it); one without the name needs 3.11."""
+    """A checkout from Arbor v0.9.5 on names 3.10 (serving images ship it); one without the name needs 3.11."""
     check = next(command for command in arbor_adapter.INSTALL if "PYTHON_MIN" in command)
     code = check.split(" -c ", 1)[1].strip("'")
     named = _write(tmp_path / "named", {"arbor/version.py": "PYTHON_MIN: tuple[int, int] = (3, 10)\n"})
@@ -646,6 +646,25 @@ def test_the_python_arbor_needs_is_the_one_its_checkout_names(tmp_path: Path) ->
     assert run(named).returncode == 0
     assert "Arbor needs Python 9.0 or newer" in run(later).stderr
     assert (run(older).returncode == 0) == (sys.version_info[:2] >= (3, 11))
+
+
+def test_an_arbor_that_does_not_read_arbor_site_is_told_the_release_it_needs(tmp_path: Path) -> None:
+    """What the install's last command runs once Arbor's imports failed: it says why for an Arbor that leaves the
+    directory pip installed into off its import path, and nothing for one that put it there."""
+    site = tmp_path / "site-packages"
+    site.mkdir()
+    reads = 'import os, sys\nsys.path.insert(0, os.environ["ARBOR_SITE"])\n'
+    unread = _write(tmp_path / "unread", {"arbor/__init__.py": ""})
+    read = _write(tmp_path / "read", {"arbor/__init__.py": reads})
+
+    def explained(checkout: Path) -> subprocess.CompletedProcess:
+        env = {**os.environ, arbor_adapter.SITE_ENV: str(site)}
+        check = [sys.executable, "-c", arbor_adapter._SITE_UNREAD]
+        return subprocess.run(check, cwd=checkout, env=env, capture_output=True, text=True)
+
+    assert (explained(read).returncode, explained(unread).returncode) == (0, 1)
+    said = f"so it cannot import what pip installed in {site}: it needs Arbor v0.9.2.1 or later"
+    assert said in explained(unread).stderr
 
 
 #: A launch resolved from an InferenceX AgentX recipe, as a launch file.
@@ -856,7 +875,7 @@ def test_arbor_s_accuracy_tolerance_is_the_drop_mb_s_rule_allows(tmp_path: Path)
 
 
 def test_an_agentx_branch_served_no_launch_is_refused_before_arbor_starts(tmp_path: Path) -> None:
-    checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, OBJECTIVE_MODULE: OBJECTIVE_29C72F9})
+    checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, OBJECTIVE_MODULE: OBJECTIVE_STRUCTURED})
     spec = _spec(tmp_path, framework="sglang", server_args="", workload=AGENTX_WORKLOAD, metric=GRADED_INTVTY_P50)
 
     with pytest.raises(AgentRefused, match="served no launch to add it to"):
@@ -875,7 +894,7 @@ def agentx_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FrozenBas
 def test_an_agentx_arbor_given_no_launch_is_served_the_session_s_frozen_base_and_its_start_check_passes(
     tmp_path: Path, agentx_session: FrozenBase
 ) -> None:
-    checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, OBJECTIVE_MODULE: OBJECTIVE_29C72F9})
+    checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, OBJECTIVE_MODULE: OBJECTIVE_STRUCTURED})
     served = served_launch(agentx_session, "")
     spec = replace(
         _spec(tmp_path, launch=served, workload=AGENTX_WORKLOAD, metric=GRADED_INTVTY_P50), server_args="", envs={}
@@ -928,7 +947,7 @@ def test_a_frozen_base_s_credential_the_host_does_not_hold_is_refused_before_arb
 def test_an_agentx_arbor_given_a_launch_file_is_served_it_over_the_frozen_base(
     tmp_path: Path, agentx_session: FrozenBase
 ) -> None:
-    checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, OBJECTIVE_MODULE: OBJECTIVE_29C72F9})
+    checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, OBJECTIVE_MODULE: OBJECTIVE_STRUCTURED})
     served = served_launch(agentx_session, _launch_file(tmp_path, RESOLVED))
     spec = _spec(
         tmp_path, framework="sglang", server_args="", launch=served, workload=AGENTX_WORKLOAD, metric=GRADED_INTVTY_P50
@@ -1091,7 +1110,7 @@ def test_what_arbor_refuses_at_its_start_is_refused_before_it_starts(
     assert len(reasons) == len(expected) and all(said in reason for said, reason in zip(expected, reasons))
 
 
-#: Arbor 05d04d5's: no review gate.
+#: An Arbor older than its first release, v0.9.0: no review gate.
 UNGATED_COMPONENT = (
     'BLOCK_KEYS = ("host", "deadline", "seconds", "notes", "bench_command", "outbox", "phase_minutes",\n'
     '              "root", "plan", "stop_at", "profile")\n'

@@ -4,8 +4,8 @@
 """The component keys an Arbor checkout declares decide what MB writes for it.
 
 A key that changes what Arbor runs, which the pinned Arbor lacks, refuses its start before it runs, naming the Arbor
-commit to pin; an input it can run without is left out, and its branch notes why. What MB says of the contract itself
-is written for a checkout that takes it and left out, without a note, for one that does not.
+release it needs; an input it can run without is left out, and its branch notes why. What MB says of the contract
+itself is written for a checkout that takes it and left out, without a note, for one that does not.
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from hyperloom.specialist.arbor_adapter import (
     BASE_LAUNCH_FILE,
     BLOCK_KEYS,
     CONTRACT_KEYS,
-    KEY_SINCE,
     arbor_config,
     arbor_manifest,
     declared_keys,
@@ -53,7 +52,7 @@ from hyperloom.tests.arbor_rig import (
 )
 from hyperloom.tests.base_records import base_record, write_record
 
-#: An Arbor before the dossier pass and the root's profile (Arbor 15a46e6).
+#: An Arbor older than its first release, v0.9.0: before the dossier pass and the root's profile.
 BEFORE_PROFILE = (
     'BLOCK_KEYS = ("host", "deadline", "seconds", "notes", "bench_command", "outbox", "phase_minutes",\n'
     '              "root", "plan")\n'
@@ -78,17 +77,17 @@ def test_the_keys_are_read_from_the_checkout_s_block_keys_and_none_when_it_decla
     assert declared_keys(_checkout(tmp_path / "c", "# component mode\n")) is None
 
 
-def test_a_dossier_pass_on_an_arbor_without_stop_at_is_refused_naming_the_commit_to_pin(tmp_path: Path) -> None:
+def test_a_dossier_pass_on_an_arbor_without_stop_at_is_refused_naming_the_release_it_needs(tmp_path: Path) -> None:
     checkout = _checkout(tmp_path, BEFORE_PROFILE)
     config = arbor_config(_spec(tmp_path), checkout, DOSSIER_PASS)
 
     said = [reason for reason in refusals(config, declared_keys(checkout)) if PINNED in reason]
 
-    assert said == [f"{PINNED} has no component.stop_at: pin Arbor {KEY_SINCE['stop_at']} or later"]
+    assert said == [f"{PINNED} has no component.stop_at: it needs Arbor v0.9.0 or later"]
 
 
-#: Arbor 6a62def's arbor/component.py, as far as the adapter reads it: component.bench_read without require.
-BENCH_READ_6A62DEF = (
+#: Arbor v0.9.5's arbor/component.py, as far as the adapter reads it: component.bench_read without require.
+BENCH_READ_V0_9_5 = (
     'BLOCK_KEYS = ("host", "deadline", "seconds", "notes", "bench_command", "outbox", "phase_minutes",\n'
     '              "root", "plan", "stop_at", "profile", "review", "base_launch", "entrypoint", "bench_read")\n'
     "def bench_read_errors(raw, command):\n"
@@ -96,22 +95,22 @@ BENCH_READ_6A62DEF = (
 )
 
 
-def test_an_agentx_branch_measured_by_mb_s_round_on_an_arbor_without_bench_read_require_is_refused_naming_the_commit(
+def test_an_agentx_branch_measured_by_mb_s_round_on_an_arbor_without_bench_read_require_is_refused_naming_the_release(
     tmp_path: Path,
 ) -> None:
     client = "python -m inference_suite run --config /s/mb-bench.yaml --run-dir /s/mb-bench"
     spec = _spec(tmp_path, workload={"kind": "agentx", "conc": 8}, metric=GRADED_INTVTY_P50, client=client)
-    gated, read = _checkout(tmp_path / "gated", GATED_COMPONENT), _checkout(tmp_path / "read", BENCH_READ_6A62DEF)
+    gated, read = _checkout(tmp_path / "gated", GATED_COMPONENT), _checkout(tmp_path / "read", BENCH_READ_V0_9_5)
     config = arbor_config(spec, gated, BRANCH_RUN)
 
     said = [reason for reason in refusals(config, declared_keys(gated)) if PINNED in reason]
     unrequired = [reason for reason in refusals(config, declared_keys(read)) if PINNED in reason]
 
     assert said == [
-        f"{PINNED} has no component.bench_read: pin Arbor 6a62def or later",
-        f"{PINNED} has no component.bench_read.require: pin Arbor 1c6eef1 or later",
+        f"{PINNED} has no component.bench_read: it needs Arbor v0.9.5 or later",
+        f"{PINNED} has no component.bench_read.require: it needs Arbor v0.9.6 or later",
     ]
-    assert unrequired == [f"{PINNED} has no component.bench_read.require: pin Arbor 1c6eef1 or later"]
+    assert unrequired == [f"{PINNED} has no component.bench_read.require: it needs Arbor v0.9.6 or later"]
     assert "bench_read" in fit_keys(config, gated)[0]["component"]
     assert {"bench_read", "bench_read.require"} <= declared_keys(real_engine())
 
@@ -133,7 +132,7 @@ def test_the_root_s_profile_is_left_out_with_a_note_for_an_arbor_without_it(tmp_
     unread, unknown = fit_keys(config, _checkout(tmp_path / "c", "# component mode\n"))
 
     assert older == {"pack": "serving", "component": {"host": "hyperloom-mb"}}
-    assert notes == (f"{PINNED} has no component.profile (Arbor {KEY_SINCE['profile']}): started without it",)
+    assert notes == (f"{PINNED} has no component.profile (from Arbor v0.9.0 on): started without it",)
     assert current == unread == config and none == unknown == ()
 
 
@@ -149,7 +148,7 @@ async def test_a_branch_on_an_arbor_without_the_profile_starts_without_it_and_sa
 
     component = json.loads((ready.source_dir / CONFIG_FILE).read_text())["component"]
     assert "profile" not in component and component["plan"]
-    assert ready.notes == (f"{PINNED} has no component.profile (Arbor {KEY_SINCE['profile']}): started without it",)
+    assert ready.notes == (f"{PINNED} has no component.profile (from Arbor v0.9.0 on): started without it",)
 
 
 # -- what MB says of the contract itself -----------------------------------------------------------------------------
@@ -215,6 +214,6 @@ def test_an_arbor_without_the_check_runs_the_record_unchecked_but_not_another_en
     fitted, notes = fit_keys(config, checkout)
 
     assert config["component"]["entrypoint"] == list(entrypoint)
-    assert said == [f"{PINNED} has no component.entrypoint: pin Arbor {KEY_SINCE['entrypoint']} or later"]
+    assert said == [f"{PINNED} has no component.entrypoint: it needs Arbor v0.9.3 or later"]
     assert "base_launch" not in fitted["component"]
-    assert notes == (f"{PINNED} has no component.base_launch (Arbor {KEY_SINCE['base_launch']}): started without it",)
+    assert notes == (f"{PINNED} has no component.base_launch (from Arbor v0.9.3 on): started without it",)
