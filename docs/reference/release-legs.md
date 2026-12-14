@@ -29,8 +29,13 @@ bash .github/pre-release/run-leg.sh --resolve docker-vllm-3h    # print what the
 ## The legs
 
 A leg id is `(baremetal|docker)-(sglang|vllm|atom)[-forge]-(3h|12h)`: where the framework comes from, the
-framework, whether KernelForge takes part, and the demo's hours. `docker` means that the framework's image is
-the container the runner is started in. The runner starts no container.
+framework, whether KernelForge takes part, and the demo's hours.
+
+- **`docker`:** the framework's image is the container the runner is started in. The runner starts no
+  container.
+- **`baremetal`:** a host that has ROCm and a `python3` whose torch is built for ROCm, and no framework. The
+  leg's setup installs the framework with `hyperloom setup --install-framework`, as
+  [Install](../install/install.md) describes.
 
 ### Legs 2.0 runs
 
@@ -40,6 +45,10 @@ the container the runner is started in. The runner starts no container.
 | `docker-sglang-3h` | `hyperloom-qwen3-8b-3h` | `Qwen3-8B` |
 | `docker-vllm-12h` | `hyperloom-qwen3-14b-fp8-12h` | `Qwen3-14B-FP8` |
 | `docker-sglang-12h` | `hyperloom-qwen3-14b-fp8-12h` | `Qwen3-14B-FP8` |
+| `baremetal-vllm-3h` | `hyperloom-qwen3-8b-3h` | `Qwen3-8B` |
+| `baremetal-sglang-3h` | `hyperloom-qwen3-8b-3h` | `Qwen3-8B` |
+| `baremetal-vllm-12h` | `hyperloom-qwen3-14b-fp8-12h` | `Qwen3-14B-FP8` |
+| `baremetal-sglang-12h` | `hyperloom-qwen3-14b-fp8-12h` | `Qwen3-14B-FP8` |
 
 [Run Hyperloom with a coding agent](../how-to/skills.md) has each demo's settings.
 
@@ -54,14 +63,17 @@ Every other id of 1.x's matrix is refused by name, with exit code 2 and one line
 | --- | --- | --- |
 | every `atom` leg | `Hyperloom 2.0 serves sglang and vllm only` | nothing: 2.0 serves these two frameworks |
 | every `-forge` leg | `no demo skill runs KernelForge` | a demo skill whose campaign hands kernel work to KernelForge |
-| every `baremetal` leg | `a bare-metal leg waits for a setup prompt` | a setup prompt that installs the framework with `hyperloom setup --install-framework` |
 
 ## What the runner needs
 
 The runner has no defaults for a place, a model or a credential: the caller gives each.
 
-**The environment it is started in** is the leg's own: one container of the framework's image, with the leg's
-GPU and no other, and a `python3` that serves the model.
+**The environment it is started in** is the leg's own, with the leg's GPU and no other.
+
+- **A `docker` leg:** one container of the framework's image, whose `python3` serves the model.
+- **A `baremetal` leg:** a host with ROCm and no framework, whose `python3` has a torch built for ROCm and is
+  this account's to install into: SGLang is installed into it, and a vLLM install links its command there.
+  The account needs no root: what an install writes elsewhere goes under `LEG_FRAMEWORK_DIR`.
 
 | Variable | What it is |
 | --- | --- |
@@ -80,6 +92,7 @@ The engine must be there too: the checkout's `arbor/` submodule, checked out, or
 | --- | --- |
 | `LEG_WHEEL` | a wheel built before, installed in place of a build of the checkout. It must carry the engine, or `HYPERLOOM_ENGINE_ROOT` must name one |
 | `LEG_SRC_DIR` | the tree to build and install, when it is not the one the runner is in |
+| `LEG_FRAMEWORK_DIR` | a bare-metal leg: where the framework's install may write, as an absolute path this account owns; `framework/` in the leg's workspace without it. vLLM's own environment, the installer's checkouts and a build of vLLM from source go under it. A build is far quicker on the host's own disk |
 | `LEG_PATH_PREFIX` | what is put before `PATH` ahead of everything else: for a scheduler whose container environment replaces the image's own `PATH` |
 | `LEG_PIP` | the pip command; `python3 -m pip` without it |
 | `CLAUDE_CLI_VERSION` | the version of the agent's command to install, used only when no `claude` is on `PATH` |
@@ -95,11 +108,16 @@ The engine must be there too: the checkout's `arbor/` submodule, checked out, or
    `LEG_WHEEL` it builds the checkout, and the build carries the engine.
 4. **Setup.** The agent is given the setup prompt in a session of its own. A turn that ends before setup is done
    is resumed with a reminder, until the agent answers `setup complete:` with the leg's scenario and framework.
+   On a bare-metal leg this is where the framework is installed: the agent starts the install detached and
+   watches it to its end.
 5. **The demo.** The same session is given the demo prompt: follow the leg's demo skill, launch the campaign
    detached, and stop once it is running.
 6. **The wait.** The runner finds the session the campaign made and reads its reports until the campaign has
    ended. A launch that left nothing behind is driven again, a bounded number of times.
 
+- **The demo runs with the Python that serves.** A vLLM install goes into an environment of its own. The
+  runner asks `hyperloom setup --print-env` which Python that is, and puts its directory first on `PATH` for
+  the demo's turns, since the skills take `python3` from `PATH`.
 - **Hyperloom reads no `.env`, and the runner writes none.** The credential stays in the runner's environment
   and reaches the agent's turns through it. Nothing the runner writes holds a credential's value.
 - **Every turn runs with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`.** A turn's background shells end with the
@@ -143,8 +161,8 @@ Each is a number of seconds, but the two counts.
 
 | Variable | Default | What it bounds |
 | --- | --- | --- |
-| `LEG_SETUP_DEADLINE_S` | 2700 | setup as a whole |
-| `LEG_SETUP_STALL_S` | 600 | setup with nothing written in the workspace or under `USER_DATA_PATH` |
+| `LEG_SETUP_DEADLINE_S` | 2700 | setup as a whole; 7200 on a bare-metal leg, whose setup may build the framework from source |
+| `LEG_SETUP_STALL_S` | 600 | setup with nothing written in the workspace, under `USER_DATA_PATH` or under `LEG_FRAMEWORK_DIR`; 1800 on a bare-metal leg |
 | `LEG_SETUP_MAX_TURNS` | 30 | the turns setup may take |
 | `LEG_TURN_GAP_S` | 30 | the pause before a setup turn is resumed |
 | `LEG_WAIT_INTERVAL_S` | 45 | the pause between two looks at the session |

@@ -15,6 +15,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,10 @@ LEGS = {
     "docker-vllm-3h": ("setup-image-vllm.md", "demo-3h.md", "Qwen3-8B"),
     "docker-sglang-12h": ("setup-image-sglang.md", "demo-12h.md", "Qwen3-14B-FP8"),
     "docker-vllm-12h": ("setup-image-vllm.md", "demo-12h.md", "Qwen3-14B-FP8"),
+    "baremetal-sglang-3h": ("setup-baremetal-sglang.md", "demo-3h.md", "Qwen3-8B"),
+    "baremetal-vllm-3h": ("setup-baremetal-vllm.md", "demo-3h.md", "Qwen3-8B"),
+    "baremetal-sglang-12h": ("setup-baremetal-sglang.md", "demo-12h.md", "Qwen3-14B-FP8"),
+    "baremetal-vllm-12h": ("setup-baremetal-vllm.md", "demo-12h.md", "Qwen3-14B-FP8"),
 }
 #: Legs of 1.x's matrix that 2.0 does not run yet, each with words of the one line that refuses it.
 NOT_YET = {
@@ -38,12 +43,12 @@ NOT_YET = {
     "baremetal-atom-forge-12h": "sglang and vllm only",
     "docker-vllm-forge-12h": "no demo skill runs KernelForge",
     "docker-sglang-forge-12h": "no demo skill runs KernelForge",
-    "baremetal-vllm-12h": "hyperloom setup --install-framework",
-    "baremetal-vllm-3h": "hyperloom setup --install-framework",
-    "baremetal-sglang-3h": "hyperloom setup --install-framework",
+    "baremetal-vllm-forge-12h": "no demo skill runs KernelForge",
+    "baremetal-atom-3h": "sglang and vllm only",
 }
 
-# The stand-in agent. A setup prompt gets the completion line for the framework in the environment. The demo
+# The stand-in agent. A setup prompt gets the completion line for its scenario and the framework in the
+# environment. The demo
 # prompt, or the runner's nudge after a launch that left nothing, makes the session a campaign would leave:
 # manifest.json, the engine's end (engine/exit.json) and the reports, with the status STUB_STATUS names.
 #   STUB_SETUP=never    setup never completes
@@ -55,7 +60,7 @@ NOT_YET = {
 STUB_CLAUDE = r"""#!/usr/bin/env bash
 [ "${1:-}" = --version ] && { echo "stand-in claude 0.0.0"; exit 0; }
 prompt="$(cat)"
-echo "bg=${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset} framework=${FRAMEWORK:-unset} model=${MODEL_PATH:-unset} user_data=${USER_DATA_PATH:-unset} agent_model=${ANTHROPIC_MODEL:-unset} engine=${HYPERLOOM_ENGINE_ROOT:-unset} args=$*" >> turns.log
+echo "bg=${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset} framework=${FRAMEWORK:-unset} model=${MODEL_PATH:-unset} user_data=${USER_DATA_PATH:-unset} agent_model=${ANTHROPIC_MODEL:-unset} engine=${HYPERLOOM_ENGINE_ROOT:-unset} python=$(command -v python3) framework_dir=${LEG_FRAMEWORK_DIR:-unset} vllm_root=${VLLM_ROOT:-unset} args=$*" >> turns.log
 printf '%s\n-----\n' "$prompt" >> prompts.log
 case "$(printf '%s\n' "$prompt" | head -n1)" in
   "# Pre-release leg: the "*"-hour demo"|"Your previous turn ended without"*)
@@ -78,7 +83,10 @@ case "$(printf '%s\n' "$prompt" | head -n1)" in
     echo "launched; the session is $d" ;;
   *)
     [ "${STUB_SETUP:-}" = never ] && { echo "still setting up"; exit 0; }
-    echo "setup complete: docker/${FRAMEWORK}" ;;
+    case "$prompt" in
+      *"a host with no framework"*) echo "setup complete: baremetal/${FRAMEWORK}" ;;
+      *) echo "setup complete: docker/${FRAMEWORK}" ;;
+    esac ;;
 esac
 """
 
@@ -142,6 +150,7 @@ def test_every_leg_2_0_runs_resolves_to_prompts_that_are_shipped(leg):
     assert done.returncode == 0, done.stderr
     said = dict(line.split("=", 1) for line in done.stdout.splitlines())
     scenario, backend, hours = leg.split("-")
+    assert setup == f"setup-{'baremetal' if scenario == 'baremetal' else 'image'}-{backend}.md"
     assert said == {
         "leg": leg, "scenario": scenario, "backend": backend, "forge": "0", "hours": hours.rstrip("h"), "model": model,
         "setup_prompt": f".github/pre-release/prompts/pre-release/{setup}",
@@ -312,6 +321,113 @@ def test_a_wheel_built_before_is_installed_as_it_is(leg_env):
     assert asked.startswith("engine=unset engine_root=unset ") and asked.endswith(leg_env["LEG_WHEEL"])
 
 
+# -- a leg on a host with no framework ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("backend", ["sglang", "vllm"])
+def test_a_bare_metal_leg_installs_the_framework_into_a_place_of_the_leg_s_own(leg_env, backend):
+    leg = f"baremetal-{backend}-3h"
+    done = _run([leg], leg_env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"setup_prompt=.github/pre-release/prompts/pre-release/setup-baremetal-{backend}.md" in done.stdout
+    assert "setup reported complete on turn 1" in done.stdout and "PASS: the campaign completed" in done.stdout
+    workspace = _workspace(leg_env, leg)
+    assert (workspace / "framework").is_dir() and f"framework_dir={workspace}/framework" in done.stdout
+    turns = (workspace / "turns.log").read_text().splitlines()
+    assert len(turns) == 2
+    built_in = f"{workspace}/framework/vllm" if backend == "vllm" else "unset"
+    for turn in turns:
+        assert f"framework_dir={workspace}/framework vllm_root={built_in} " in turn
+    prompts = (workspace / "prompts.log").read_text()
+    assert "a host with no framework" in prompts and f"--install-framework {backend}" in prompts
+    # A leg on an image is given no place for an install: it installs none.
+    image = {**leg_env, "CI_VERSION": "attempt-2"}
+    assert _run([f"docker-{backend}-3h"], image).returncode == 0
+    for turn in (_workspace(image, f"docker-{backend}-3h") / "turns.log").read_text().splitlines():
+        assert "framework_dir=unset vllm_root=unset " in turn
+
+
+def test_the_caller_s_place_for_the_install_is_kept_and_must_be_absolute(leg_env, tmp_path):
+    place = tmp_path / "own disk" / "framework"
+    done = _run(["baremetal-vllm-3h"], {**leg_env, "LEG_FRAMEWORK_DIR": str(place), "VLLM_ROOT": str(tmp_path / "src")})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert place.is_dir()
+    for turn in (_workspace(leg_env, "baremetal-vllm-3h") / "turns.log").read_text().splitlines():
+        assert f"framework_dir={place} vllm_root={tmp_path}/src " in turn
+    done = _run(["baremetal-vllm-3h"], {**leg_env, "CI_VERSION": "attempt-2", "LEG_FRAMEWORK_DIR": "framework"})
+    assert done.returncode == 2 and "LEG_FRAMEWORK_DIR must be an absolute path" in done.stderr
+
+
+#: The comment `hyperloom setup --print-env` names the serving Python in, up to the Python itself.
+SERVING_PYTHON = "# the framework is in an environment of its own: run Hyperloom with "
+# A stand-in for the installed package: its `setup --print-env` says what a real one says after a vLLM install.
+STUB_HYPERLOOM = f"""import os, sys
+if sys.argv[1:] == ["setup", "--print-env"]:
+    print("# from the host file: what setup found on this host")
+    print("export FRAMEWORK=vllm")
+    print({SERVING_PYTHON!r} + os.environ["STUB_SERVING"])
+"""
+
+
+def _serving(tmp_path: Path, name: str = "python3") -> Path:
+    """An environment's bin directory with a Python in it, as an install of vLLM leaves one."""
+    bin_dir = tmp_path / "vllm-venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / name).symlink_to(sys.executable)
+    return bin_dir
+
+
+def _installed(env: dict[str, str], leg: str) -> None:
+    package = _workspace(env, leg) / "hyperloom"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "__main__.py").write_text(STUB_HYPERLOOM, encoding="utf-8")
+
+
+def test_the_demo_runs_with_the_python_setup_installed_the_framework_for(leg_env, tmp_path):
+    """A vLLM install goes into an environment of its own, and the skills take python3 from PATH."""
+    bin_dir = _serving(tmp_path)
+    env = {**leg_env, "STUB_SERVING": str(bin_dir / "python")}
+    _installed(env, "baremetal-vllm-3h")
+    done = _run(["baremetal-vllm-3h"], env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"the demo uses the Python setup installed the framework for: {bin_dir}/python3" in done.stdout
+    setup, demo = (_workspace(env, "baremetal-vllm-3h") / "turns.log").read_text().splitlines()
+    assert f"python={bin_dir}/python3 " in demo and f"python={bin_dir}/python3 " not in setup
+    assert "PASS: the campaign completed" in done.stdout  # the runner's own reads still work under that Python
+
+
+def test_a_setup_that_names_no_python_of_its_own_leaves_the_demo_the_leg_s(leg_env, tmp_path):
+    """An image's framework, and SGLang on a bare host, are in the Python setup ran with: nothing is named."""
+    assert _run(["docker-vllm-3h"], leg_env).returncode == 0
+    setup, demo = (_workspace(leg_env, "docker-vllm-3h") / "turns.log").read_text().splitlines()
+    python = re.search(r" python=(\S+) ", setup).group(1)
+    assert python and f" python={python} " in demo
+    # A Python setup names that is not there is said, and the demo keeps the leg's own.
+    env = {**leg_env, "CI_VERSION": "attempt-2", "STUB_SERVING": str(tmp_path / "gone" / "bin" / "python")}
+    _installed(env, "baremetal-vllm-3h")
+    done = _run(["baremetal-vllm-3h"], env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "holds no python3: the demo keeps the leg's own" in done.stdout
+    assert f" python={python} " in (_workspace(env, "baremetal-vllm-3h") / "turns.log").read_text().splitlines()[1]
+
+
+def test_the_comment_the_runner_reads_the_serving_python_from_is_setup_s_own():
+    """The runner cuts the Python out of a comment of `hyperloom setup --print-env`. Reworded there and not here,
+    a vLLM leg on a bare host would run its demo with a Python that has no framework."""
+    assert SERVING_PYTHON in RUN_LEG.read_text(encoding="utf-8")
+    assert SERVING_PYTHON in (ROOT / "hyperloom" / "frontdoor" / "setup.py").read_text(encoding="utf-8")
+
+
+def test_a_bare_metal_leg_s_setup_is_given_the_time_an_install_takes():
+    """An install may be a build from source: two hours, and half an hour with nothing written where the runner
+    looks. A leg on an image keeps the shorter windows."""
+    script = RUN_LEG.read_text(encoding="utf-8")
+    bare = script.split('if [ "$SCENARIO" = baremetal ]; then', 1)[1].split("fi", 1)[0]
+    assert "${LEG_SETUP_DEADLINE_S:-7200}" in bare and "${LEG_SETUP_STALL_S:-1800}" in bare
+    assert "${LEG_SETUP_DEADLINE_S:-2700}" in script and "${LEG_SETUP_STALL_S:-600}" in script
+
+
 # -- the leg's own files ---------------------------------------------------------------------------------------------
 
 # The leg's definition is public and names no site: every host, address and path comes from the caller's
@@ -344,6 +460,14 @@ def test_every_prompt_belongs_to_a_leg_and_says_how_its_turn_ends():
         assert f"`setup complete: docker/{backend}`" in (PROMPTS / f"setup-image-{backend}.md").read_text(
             encoding="utf-8"
         )
+        bare = (PROMPTS / f"setup-baremetal-{backend}.md").read_text(encoding="utf-8")
+        assert f"`setup complete: baremetal/{backend}`" in bare
+        # The install is a command setup takes, started so that it outlives a command and never asked about.
+        assert f"setup --install-framework {backend}" in bare and "--dry-run" in bare
+        assert "`setsid nohup`" in bare and "Do not ask before the install" in bare and "`sudo`" in bare
+        # Everything the install writes outside the workspace goes under the one place the runner gives it.
+        assert '--deps-root "$LEG_FRAMEWORK_DIR/deps"' in bare
+        assert ('--vllm-venv-root "$LEG_FRAMEWORK_DIR/vllm-venv"' in bare) == (backend == "vllm")
     assert "`hyperloom-qwen3-8b-3h`" in (PROMPTS / "demo-3h.md").read_text(encoding="utf-8")
     twelve = (PROMPTS / "demo-12h.md").read_text(encoding="utf-8")
     # The runner carries no campaign over a scheduler's jobs: the prompt keeps the agent off the skill's step for it.

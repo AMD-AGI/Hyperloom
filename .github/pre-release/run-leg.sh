@@ -19,8 +19,10 @@
 #   run-leg.sh --resolve <leg-id>    print what the leg resolves to and exit; needs no environment
 #
 # Leg id: (baremetal|docker)-(sglang|vllm|atom)[-forge]-(3h|12h), as in 1.x. `docker-*` means the framework's
-# image is the container this runs in, not a container the leg starts. 2.0 runs the legs on an image:
-# docker-sglang-3h and docker-vllm-3h (Qwen3-8B, bf16, no kernel work), and docker-sglang-12h and docker-vllm-12h
+# image is the container this runs in, not a container the leg starts. `baremetal-*` means a host that has ROCm
+# and a python3 whose torch is built for ROCm, and no framework: the leg's setup installs it
+# (`hyperloom setup --install-framework`), into LEG_FRAMEWORK_DIR where it needs a place of its own. 2.0 runs
+# the sglang and vllm legs of both: the 3-hour ones (Qwen3-8B, bf16, no kernel work) and the 12-hour ones
 # (Qwen3-14B-FP8, kernel work too). A 12-hour leg needs an environment that lasts the whole demo: the runner
 # carries no campaign from one scheduler's job to the next. Every other id of 1.x's matrix is refused by
 # --resolve, by name, with what it waits for.
@@ -41,6 +43,8 @@
 #   HYPERLOOM_ENGINE_ROOT must name one), LEG_PATH_PREFIX (prepended to PATH before anything runs: what the image's
 #   own PATH puts first, for a scheduler whose container environment replaces it), LEG_PIP (the pip command, default
 #   `python3 -m pip`), CLAUDE_CLI_VERSION (only when no `claude` is on PATH), HF_TOKEN,
+#   LEG_FRAMEWORK_DIR (a bare-metal leg: where the framework's install may write, an absolute path this account
+#   owns; the workspace's framework/ without it. A build from source is far quicker on a host's own disk),
 #   LEG_REHEARSAL_HOURS (run the demo for this many hours in place of the leg's: a rehearsal, which is never the
 #   leg's pass and says so), and the timing knobs LEG_SETUP_DEADLINE_S, LEG_SETUP_STALL_S, LEG_SETUP_MAX_TURNS,
 #   LEG_TURN_GAP_S, LEG_WAIT_INTERVAL_S, LEG_STALL_GRACE_S, LEG_DEMO_REDRIVES, LEG_DEADLINE_S.
@@ -79,13 +83,16 @@ resolve_leg() {
   # What 2.0 cannot run yet, each by name. The order is the order a reader fixes them in.
   [ "$BACKEND" != atom ] || die_usage "leg '$LEG' is not in 2.0: Hyperloom 2.0 serves sglang and vllm only"
   [ "$FORGE" = 0 ] || die_usage "leg '$LEG' is not in 2.0 yet: no demo skill runs KernelForge"
-  [ "$SCENARIO" = docker ] || die_usage "leg '$LEG' is not in 2.0 yet: a bare-metal leg waits for a setup prompt that runs 'hyperloom setup --install-framework'"
   # Each demo has its model, as in 1.x.
   case "$HOURS" in
     3) MODEL_NAME=Qwen3-8B ;;
     12) MODEL_NAME=Qwen3-14B-FP8 ;;
   esac
-  SETUP_PROMPT="$PROMPTS_DIR/setup-image-${BACKEND}.md"
+  # Each scenario has its setup: an image brings its framework, and a host with none has it installed.
+  case "$SCENARIO" in
+    baremetal) SETUP_PROMPT="$PROMPTS_DIR/setup-baremetal-${BACKEND}.md" ;;
+    *) SETUP_PROMPT="$PROMPTS_DIR/setup-image-${BACKEND}.md" ;;
+  esac
   DEMO_PROMPT="$PROMPTS_DIR/demo-${HOURS}h.md"
   [ -f "$SETUP_PROMPT" ] || die_usage "leg '$LEG' has no setup prompt ($SETUP_PROMPT)"
   [ -f "$DEMO_PROMPT" ] || die_usage "leg '$LEG' has no demo prompt ($DEMO_PROMPT)"
@@ -107,8 +114,8 @@ require_env() {
   [ -n "${LEG_MODEL_PATH:-}${LEG_MODELS_DIR:-}" ] || missing+=("LEG_MODEL_PATH or LEG_MODELS_DIR")
   [ "${#missing[@]}" -eq 0 ] || die_usage "missing required env: ${missing[*]}"
   case "$CI_VERSION" in */*|.|..) die_usage "CI_VERSION must be a single path segment" ;; esac
-  for k in LEG_WORK_DIR USER_DATA_PATH; do
-    case "${!k}" in /*) ;; *) die_usage "$k must be an absolute path" ;; esac
+  for k in LEG_WORK_DIR USER_DATA_PATH LEG_FRAMEWORK_DIR; do
+    case "${!k:-/}" in /*) ;; *) die_usage "$k must be an absolute path" ;; esac
   done
   MODEL_PATH="${LEG_MODEL_PATH:-${LEG_MODELS_DIR%/}/$MODEL_NAME}"
   [ -f "$MODEL_PATH/config.json" ] || die_usage "no config.json under the model path $MODEL_PATH"
@@ -145,12 +152,12 @@ leg_session_uuid() {
   printf '%s-%s-4%s-8%s-%s' "${h:0:8}" "${h:8:4}" "${h:12:3}" "${h:15:3}" "${h:18:12}"
 }
 
-# Seconds since the newest file under the workspace or the session root was written, floored at $1 so that a
-# previous attempt's files never count as progress.
+# Seconds since the newest file under the workspace, the session root or the framework's install was written,
+# floored at $1 so that a previous attempt's files never count as progress.
 leg_idle_s() {
   local since="$1" now="$2" last
   # awk reads all input: `sort | head` would SIGPIPE on a large tree and, under pipefail, end the runner.
-  last="$(find "$ROOT" "$USER_DATA_PATH" -type f -printf '%T@\n' 2>/dev/null \
+  last="$(find "$ROOT" "$USER_DATA_PATH" ${LEG_FRAMEWORK_DIR:+"$LEG_FRAMEWORK_DIR"} -type f -printf '%T@\n' 2>/dev/null \
           | awk '$1 > m { m = $1 } END { if (m) printf "%d\n", m }' || true)"
   if [ -n "$last" ] && [ "$last" -ge "$since" ] 2>/dev/null; then since="$last"; fi
   echo $(( now - since ))
@@ -210,10 +217,14 @@ SETUP_RESUME_NUDGE='Your previous turn ended before setup finished. Do NOT resta
 DEMO_RESUME_NUDGE='Your previous turn ended without leaving a running campaign behind, and nothing has been written under the workspace since, so the work is not progressing. Do NOT fabricate a result. Finish the launch in THIS turn: start hyperloom optimize detached with setsid nohup so it survives the end of this turn, then confirm the HYPERLOOM_LAUNCH line is in its log and report the session directory it names.'
 
 # Setup: resume one session until it prints the completion line, bounded by an overall deadline, a no-progress
-# window and a turn count.
+# window and a turn count. A bare-metal leg's setup installs the framework, which may be a build from source: it
+# gets two hours, and half an hour in which a build may write nothing where the runner looks.
 run_setup() {
   local deadline="${LEG_SETUP_DEADLINE_S:-2700}" stall="${LEG_SETUP_STALL_S:-600}"
   local max_turns="${LEG_SETUP_MAX_TURNS:-30}" turn=0 now idle
+  if [ "$SCENARIO" = baremetal ]; then
+    deadline="${LEG_SETUP_DEADLINE_S:-7200}"; stall="${LEG_SETUP_STALL_S:-1800}"
+  fi
   while :; do
     turn=$(( turn + 1 ))
     if [ "$turn" = 1 ]; then
@@ -237,6 +248,22 @@ run_setup() {
     log "WARN: setup turn $turn ended early (idle ${idle}s); resuming"
     sleep "${LEG_TURN_GAP_S:-30}"
   done
+}
+
+# After setup the Python that serves may be an environment's own: a vLLM install goes into one. The skills take
+# `python3` from PATH, so the demo's turns get that environment's directory first, as 1.x's runner gave them the
+# interpreter its setup had made. What setup kept is asked of setup itself, which names such a Python in a comment.
+use_setup_python() {
+  local python dir
+  python="$(python3 -m hyperloom setup --print-env 2>/dev/null \
+            | sed -n 's/^# the framework is in an environment of its own: run Hyperloom with //p' | tail -n 1 || true)"
+  [ -n "$python" ] || return 0
+  dir="$(dirname "$python")"
+  if [ ! -x "$dir/python3" ]; then
+    log "WARN: setup names $python, and $dir holds no python3: the demo keeps the leg's own"; return 0
+  fi
+  export PATH="$dir:$PATH"
+  log "the demo uses the Python setup installed the framework for: $dir/python3"
 }
 
 # The newest session this attempt made: the directory of the newest manifest.json written since the leg began that
@@ -358,9 +385,18 @@ main() {
   # The claude CLI reads ANTHROPIC_MODEL, not Hyperloom's CLAUDE_MODEL.
   export ANTHROPIC_MODEL="$CLAUDE_MODEL" ANTHROPIC_SMALL_FAST_MODEL="$CLAUDE_MODEL"
   export IS_SANDBOX=1 REPO_ROOT="$ROOT" PYTHONPATH="$ROOT:${PYTHONPATH:-}"
+  # A host with no framework: the one place this leg's install may write. The setup prompt puts vLLM's own
+  # environment and the installer's checkouts under it, and a build of vLLM from source is made there.
+  if [ "$SCENARIO" = baremetal ]; then
+    export LEG_FRAMEWORK_DIR="${LEG_FRAMEWORK_DIR:-$ROOT/framework}"
+    mkdir -p "$LEG_FRAMEWORK_DIR"
+    if [ "$BACKEND" = vllm ]; then export VLLM_ROOT="${VLLM_ROOT:-$LEG_FRAMEWORK_DIR/vllm}"; fi
+    log "framework_dir=$LEG_FRAMEWORK_DIR"
+  fi
   cd "$ROOT"
 
   run_setup || exit 1
+  use_setup_python
   run_demo || exit 1
 }
 
