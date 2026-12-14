@@ -179,7 +179,6 @@ def test_switch_on_mlperf_backend_pins_client_and_port(tmp_path, monkeypatch):
     # Settled here once; the client requires them rather than defaulting its own.
     assert bench["envs"]["MLPERF_AGENTIC_FLOW"] == "smoke_test"
     assert bench["envs"]["AGENTIC_NUM_TRAJECTORIES"] == "150"
-    assert "--served-model-name kimi-k3" in bench["envs"]["EXTRA_SGLANG_ARGS"]
 
 
 def test_mlperf_hardware_names_the_session_label(tmp_path, monkeypatch):

@@ -449,6 +449,9 @@ KernelForge is the only one.
   manifest's `config_source` no longer takes `where` or `unparsed`.
 - `--reference geak=DIR` is plain reference material, given with no
   description of what it holds.
+- A rendered MLPerf point no longer carries `--served-model-name kimi-k3` in
+  its server arguments, which only GEAK's handoff launched from; the round
+  still serves the name `MLPERF_AGENTIC_MODEL` gives.
 
 ### Required: unread result-manifest and resource fields and duplicate Python contracts are removed
 

@@ -10,8 +10,6 @@ from typing import Any, Mapping
 
 from hyperloom.common.agentx_workload import is_agentx_client_key, pin_mlperf_round_concurrency
 
-from ..serving.server_argv import add_server_arg_unless_pinned
-
 
 def agentx_env_for_conc(conc: int | None = None) -> "Mapping[str, str]":
     """The environment the AgentX derivations read, carrying a rung's own CONC.
@@ -94,9 +92,3 @@ def apply_agentx_switch(
     # YAML that already carries AGENTIC_CONCURRENCY must not freeze it.
     envs["CONC"] = str(conc or envs.get("CONC") or os.environ.get("CONC") or 16)
     pin_mlperf_round_concurrency(envs)
-    add_server_arg_unless_pinned(
-        envs,
-        framework,
-        f"--served-model-name {MLPERF_SERVED_MODEL}",
-        pinned_by=("--served-model-name", "--served_model_name"),
-    )
