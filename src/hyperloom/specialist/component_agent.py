@@ -14,7 +14,8 @@ and where its dossier is.
 This module is the host's side of that:
 
 * the adapter's record, and the registry of the installed ones (:func:`installed`, :func:`adapter_for`): a
-  package declares its adapter under the entry-point group :data:`ENTRY_POINT_GROUP`, and this one carries none;
+  package declares its adapter under the entry-point group :data:`ENTRY_POINT_GROUP`, as this one declares Arbor's
+  (:mod:`arbor_adapter`);
 * the runs MB starts in an agent's checkout (:data:`BRANCH_RUN`, :data:`DOSSIER_PASS`);
 * the launch a recipe adds to, as a launch file or a base launch record (:func:`read_launch`), the one a test starts
   its server with for a recipe's launch (:func:`served_on`), and a spec of a branch that starts on a recipe's launch
@@ -22,7 +23,7 @@ This module is the host's side of that:
 * how a run ended (:func:`exit_reason`, :func:`refused_reasons`, :func:`mapped`);
 * how a spec hands an agent's review gate over (:data:`REVIEW_HOST`, :data:`REVIEW_OFF`).
 
-With no adapter installed, every agent source takes the onboarding model's path.
+An agent source no installed adapter recognises takes the onboarding model's path.
 """
 
 from __future__ import annotations
@@ -326,8 +327,9 @@ class ComponentAgent:
 
 @functools.cache
 def installed() -> tuple[ComponentAgent, ...]:
-    """The adapters this install has: those other packages declare under :data:`ENTRY_POINT_GROUP`, by name. This
-    package carries none. ``TypeError`` for a declaration that names no :class:`ComponentAgent`."""
+    """The adapters this install has: those packages declare under :data:`ENTRY_POINT_GROUP`, by name, this
+    package's own, Arbor's (:mod:`arbor_adapter`), among them. ``TypeError`` for a declaration that names no
+    :class:`ComponentAgent`."""
 
     declared = sorted((point.name, point.value) for point in metadata.entry_points(group=ENTRY_POINT_GROUP))
     agents = []
