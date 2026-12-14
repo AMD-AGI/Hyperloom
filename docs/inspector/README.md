@@ -188,6 +188,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     included: the failure is logged at WARNING with its traceback once per distinct error and appears as
     `run.watcher_error` until a poll succeeds, and what is shown meanwhile is the last good poll (nothing, before the
     first). The server starts all the same; `inspect` ends with "cannot serve" only when it cannot listen.
+  - the page's own error when it cannot fetch the artifact list, with the server's answer; the next view fetches it
+    again. The page fetches the list only when a view's `artifact_count` differs from the count it last fetched it at.
 
 ### Replay
 

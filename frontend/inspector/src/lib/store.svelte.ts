@@ -8,7 +8,7 @@
 import { fetchArtifacts, fetchSnapshot, postReplay, type Fetcher, type ReplayControl } from "./api";
 import { sessionNow } from "./clock";
 import { claim, emptyItems, fromSnapshot, merge, outOfSync, type StreamState } from "./streams";
-import type { Artifact, Cursors, Snapshot, StreamItems, View } from "./types";
+import type { Artifact, Badge, Cursors, Snapshot, StreamItems, View } from "./types";
 
 export type Connection = "connecting" | "connected" | "reconnecting" | "closed";
 
@@ -35,6 +35,8 @@ export class InspectorStore {
   view = $state.raw<View | null>(null);
   streams = $state.raw<StreamItems>(emptyItems());
   artifacts = $state.raw<Artifact[]>([]);
+  /** Why the artifact list could not be fetched; "" once it was. */
+  artifactsError = $state("");
   connection = $state<Connection>("connecting");
   error = $state("");
   /** Wall time (epoch seconds) when `view.clock` arrived; see `now()`. */
@@ -50,6 +52,9 @@ export class InspectorStore {
   #scheduled = false;
   #syncing: Promise<void> | null = null;
   #es: EventSourceLike | null = null;
+  /** The view's `artifact_count` when the list held was fetched; null before the first fetch. */
+  #artifactsFor: number | null = null;
+  #artifactsFetch: Promise<void> | null = null;
 
   constructor(deps: StoreDeps = {}) {
     this.#fetch = deps.fetcher ?? ((...a) => fetch(...a));
@@ -63,10 +68,18 @@ export class InspectorStore {
     return sessionNow(this.view?.clock, this.clockAt, this.#wall());
   }
 
+  /** The server's badges, and the page's own when the artifact list could not be fetched. */
+  get badges(): Badge[] {
+    const own: Badge[] = this.artifactsError
+      ? [{ level: "error", text: `Could not load the artifact list: ${this.artifactsError}` }]
+      : [];
+    return [...(this.view?.badges ?? []), ...own];
+  }
+
   async start(): Promise<void> {
     try {
       await this.#load();
-      await this.refreshArtifacts();
+      await this.#syncArtifacts();
       this.#connect();
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
@@ -81,8 +94,29 @@ export class InspectorStore {
     this.connection = "closed";
   }
 
-  async refreshArtifacts(): Promise<void> {
-    this.artifacts = await fetchArtifacts(this.#fetch);
+  /**
+   * Fetch the artifact list when the view counts another number of artifacts than when the list held was fetched: the
+   * count is how the server says the list changed. One fetch at a time; once it lands, a view that arrived meanwhile
+   * with another count fetches once more. A failed fetch is an error badge, and the next view tries again.
+   */
+  #syncArtifacts(): Promise<void> {
+    const want = this.view?.artifact_count;
+    if (this.#artifactsFetch || want == null || want === this.#artifactsFor)
+      return this.#artifactsFetch ?? Promise.resolve();
+    this.#artifactsFetch = fetchArtifacts(this.#fetch)
+      .then((list) => {
+        this.artifacts = list;
+        this.#artifactsFor = want;
+        this.artifactsError = "";
+      })
+      .catch((e: unknown) => {
+        this.artifactsError = e instanceof Error ? e.message : String(e);
+      })
+      .finally(() => {
+        this.#artifactsFetch = null;
+        if (!this.artifactsError) void this.#syncArtifacts();
+      });
+    return this.#artifactsFetch;
   }
 
   async replay(ctl: ReplayControl): Promise<void> {
@@ -162,9 +196,8 @@ export class InspectorStore {
       this.streams = state.items;
     }
     if (view) {
-      const artifactsChanged = view.artifact_count !== this.view?.artifact_count;
       this.#setView(view);
-      if (artifactsChanged) void this.refreshArtifacts().catch(() => {});
+      void this.#syncArtifacts();
     }
     if (stale) this.#resync();
   }

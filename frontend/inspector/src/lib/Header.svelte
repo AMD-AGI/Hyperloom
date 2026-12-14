@@ -51,9 +51,9 @@
       onclick={() => theme.cycle()}>theme: {theme.current === "system" ? "auto" : theme.current}</button
     >
   </div>
-  {#if view?.badges.length}
+  {#if store.badges.length}
     <div class="row badges" data-testid="badges">
-      {#each view.badges as b (b.text)}
+      {#each store.badges as b (b.text)}
         <span class="badge {b.level}" in:fly={{ y: -6, duration: ms(250) }} animate:flip={{ duration: ms(250) }}
           >{b.text}</span
         >
