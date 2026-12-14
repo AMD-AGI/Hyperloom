@@ -28,7 +28,7 @@ _GUIDANCE = (
     "    get_openai_client() / get_async_openai_client() and issue the call with\n"
     "    chat_completion() / achat_completion().\n"
     "  * agentic work -> an agent runtime: hyperloom.common.codex_session (Codex SDK)\n"
-    "    or the Claude Agent SDK backends in hyperloom/orchestrator/roles/.\n"
+    "    or the Claude Agent SDK (claude_agent_sdk).\n"
     "Provider client construction lives in hyperloom_common/llm/llm_config.py and nowhere else."
 )
 

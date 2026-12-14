@@ -134,7 +134,8 @@ class Workload:
     long an attempt of the test may run (:func:`~hyperloom_multibranch.scheduling.local_peers.attempt_timeout_sec`); it
     never shortens either; ``None`` for the defaults of both. ``declared`` is what the operator says the session's cards
     run at, their power settings and compute-partition mode: every test's runner holds its cards to it, and nothing sets
-    any of it. ``power_budget`` is the ceilings on what a test's serving cards may draw: the rule gate commits no
+    any of it but a command given ``--apply-gpu-power-settings``, which sets the power cap and the performance level.
+    ``power_budget`` is the ceilings on what a test's serving cards may draw: the rule gate commits no
     candidate whose test breaks it, and a scriptable workload takes none.
 
     ``gpu_type`` is named, not detected: the toolbox writes it into every measurement spec, built before PRELUDE runs.
@@ -218,6 +219,25 @@ class Workload:
         return self.agentx_objective.metric if self.agentx else GRADED_OUTPUT
 
     @property
+    def in_words(self) -> str:
+        """The workload in words, as the specialists' role prompt names it."""
+
+        shape = self.inferencex
+        requests = (
+            f"AgentX trace replay graded on {self.agentx_objective.title} ({self.metric})"
+            if shape is None
+            else f"ISL {shape.isl}, OSL {shape.osl}"
+        )
+        if self.operator is not None:
+            requests = f"the operator's own server-less script graded on its reported throughput ({self.metric})"
+        elif self.scriptable is not None:
+            requests = f"a server-less script graded on images per second ({self.metric}) and image quality"
+        return (
+            f"{self.model_basename} on {self.framework}, {self.precision}, TP {self.tp}, "
+            f"{requests}, concurrency {self.conc}, {self.gpu_type}"
+        )
+
+    @property
     def profiles_moved_head_on_merge(self) -> bool:
         """Whether the integration head a large merge moved is profiled at once, or only once a branch opens on it.
         An AgentX profile replays the trace window, as long as a test, on one of the integration branch's slots, where
@@ -283,7 +303,10 @@ class RunSettings:
     so a resumed session judges as it began. ``conc_sweep`` runs the concurrency sweep of the closed session after CLOSE
     (:class:`~hyperloom_multibranch.scheduling.final.ConcSweep`); ``conc_sweep_concs`` are the operator's points, in
     place of the base's InferenceX arm's; ``conc_sweep_parallel`` is how many of the sweep's tests run at once, within
-    ``caps.max_parallel_tests``."""
+    ``caps.max_parallel_tests``. ``pin_server_args`` names the server flags every test holds at the value the base
+    launch gives them, or unset when it sets none (:mod:`~hyperloom_multibranch.scheduling.session_base`); the
+    manifest keeps them, so a resumed session holds the same.
+    ``source_changes`` off has its toolbox refuse every test whose recipe holds a patch or a kernel artifact."""
 
     workload: Workload
     max_hours: float
@@ -311,6 +334,8 @@ class RunSettings:
     conc_sweep: bool = False
     conc_sweep_concs: tuple[int, ...] = ()
     conc_sweep_parallel: int = DEFAULT_CONC_SWEEP_PARALLEL
+    pin_server_args: tuple[str, ...] = ()
+    source_changes: bool = True
 
 
 def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:

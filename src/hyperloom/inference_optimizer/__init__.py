@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Inference Optimizer — single-mode 4-agent runtime."""
+"""The distribution's version as ``__version__``; :mod:`hyperloom.inference_optimizer.tests` covers modules elsewhere."""
 
 from importlib.metadata import PackageNotFoundError, version as _pkg_version
 

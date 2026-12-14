@@ -20,7 +20,8 @@ by workload, not objective. Its provenance says ``outputs_checked: false``: that
 change to what the model says is kept all the same. When the blackboard recorded the final commit's recipe
 digest, a recipe with another digest is skipped
 (``recipe_digest_mismatch``): CLOSE was handed some other commit's recipe. A recipe that names anything as unexpressed
-does not rebuild what was measured, so it is skipped as well (``incomplete_recipe``).
+does not rebuild what was measured, so it is skipped as well (``incomplete_recipe``), and so is one with a launch env
+the shared-knowledge sanitizer does not publish as the recipe has it (``env_not_publishable``, with the names).
 
 CLOSE copies the session's rule-pack identity (version and digest from the manifest) into provenance as ``rule_pack``;
 the pack itself is not read again at write-back. A patch of the final recipe that a model wrote during a merge
@@ -47,6 +48,7 @@ from hyperloom.measure.pins import ImageSource
 from hyperloom_common.kb_store import KBStoreError
 from hyperloom.recipe_kb.client import RemoteRecipeClient
 from hyperloom.recipe_kb.models import (
+    CONFIG_SECTION,
     Artifact,
     KBSelectionProfile,
     KnowledgeBundle,
@@ -290,6 +292,11 @@ def publish_final_recipe(
     if agentx and final.metric not in AGENTX_COLUMNS:
         return RemoteWriteResult(SKIPPED, "objective_not_partitioned", canonical_id, profile.session_id)
     knowledge = knowledge_document(snapshot, profile, final, scope, rule_pack=rule_pack)
+    published = knowledge["value"][CONFIG_SECTION]["extra_envs"]
+    envs = final.recipe.launch.envs
+    if left_out := sorted(name for name in envs if published.get(name) != envs[name]):
+        reason = f"env_not_publishable: {', '.join(left_out)}"
+        return RemoteWriteResult(SKIPPED, reason, canonical_id, profile.session_id)
     metric, objective = (
         (AGENTX_COLUMNS[final.metric].gain, AGENTX_OBJECTIVE_SCHEMA) if agentx else (KB_METRIC, OBJECTIVE_SCHEMA)
     )

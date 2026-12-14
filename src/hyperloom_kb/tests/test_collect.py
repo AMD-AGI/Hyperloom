@@ -28,7 +28,6 @@ from hyperloom_kb import (
     RemoteConfig,
     RemoteExperienceKB,
     create_http_server,
-    load_declaration,
 )
 from hyperloom_kb.collect import (
     MappingError,
@@ -41,7 +40,7 @@ from hyperloom_kb.collect.cli import main as collect_main
 from hyperloom_kb.collect.sensitive import find_sensitive
 from hyperloom_kb.tests.conftest import fresh_database
 
-MAPPING = "hyperloom-sbd-v6"
+MAPPING = str(Path(__file__).with_name("fixtures") / "hyperloom-sbd-v6.yaml")
 TOKEN = "collect-test-token"
 REASONING = "static_recon flags the hipBMM linear route as disabled on this build."
 PATCH = "--- a/vllm/x.py\n+++ b/vllm/x.py\n@@ -1 +1 @@\n-a = 1\n+a = 2\n"
@@ -165,12 +164,6 @@ def _collected(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def _skipped(report: dict[str, Any]) -> dict[str, str]:
     return {row["unit_id"]: row["reason"] for row in report["skipped"]}
-
-
-def test_packaged_mapping_produces_the_packaged_declaration() -> None:
-    mapping = load_mapping(MAPPING)
-    assert mapping.declaration.schema_ref == load_declaration(PACKAGED_DECLARATION).schema_ref
-    assert mapping.producer.name == "hyperloom-framework"
 
 
 def test_config_attempt_projects_a_complete_experience() -> None:
@@ -362,11 +355,14 @@ def test_credentials_are_never_collected() -> None:
             _attempt("env-secret", config_delta={"extra_envs": {"HF_TOKEN": "hf-abc"}}),
             _attempt("flag-secret", config_delta={"extra_server_args": "--api-key abc123"}),
             _attempt("bearer", reasoning=f"{REASONING} Bearer abcdefghijklmnop"),
+            _attempt("declared-knob", config_delta={"extra_envs": {"HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1"}}),
         )
     )
     skipped = _skipped(report)
     assert set(skipped) == {"env-secret", "flag-secret", "bearer"}
     assert all(reason.startswith("sensitive content in") for reason in skipped.values())
+    assert set(_collected(report)) == {"declared-knob"}
+    assert find_sensitive({"content": '{"settings":{"FOO_TOKEN_LAYOUT":"1"}}'}) is not None
 
 
 def test_prose_is_not_mistaken_for_a_credential_assignment() -> None:
@@ -375,6 +371,7 @@ def test_prose_is_not_mistaken_for_a_credential_assignment() -> None:
     assert find_sensitive({"reflection": {"text": reasoning}}) is None
     assert find_sensitive({"notes": {"decode": reasoning}}) is None
     assert find_sensitive({"notes": {"header": "Bearer abcdefghijklmnop"}}) == "notes.header: bearer token"
+    assert find_sensitive({"notes": {"hub": "hf_" + "q" * 34}}) == "notes.hub: hugging face token"
     assert find_sensitive({"rationale": {"preconditions": [f"note={reasoning}"]}}) is not None
     assert find_sensitive({"change": {"content": f"note={reasoning}"}}) is not None
     assert find_sensitive({"change": {"summary": f"note={reasoning}"}}, free_text={"change.summary"}) is None

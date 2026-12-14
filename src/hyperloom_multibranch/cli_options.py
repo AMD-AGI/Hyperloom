@@ -23,7 +23,7 @@ from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
-from hyperloom_multibranch import cli_power_options
+from hyperloom_multibranch import cli_pin_options, cli_power_options
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.enablement.settings import EnablementSettings
@@ -145,7 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _add_run_options(run: argparse.ArgumentParser) -> None:
     resume = (
         "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option but"
-        " --extend-hours, -v, --launch-info-file and --degraded-kb."
+        " --extend-hours, -v, --launch-info-file, --degraded-kb and --apply-gpu-power-settings."
     )
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
     run.add_argument(
@@ -155,6 +155,7 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
         help="Beside --resume: move the session's deadline N hours later, on top of the time it was down.",
     )
     _add_workload_options(run)
+    cli_pin_options.add_pin_option(run)
     cli_power_options.add_gpu_settings_options(run)
     cli_power_options.add_node_power_options(run)
     cli_power_options.add_power_budget_options(run)
@@ -162,6 +163,17 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
     _add_playbook_option(run)
+    run.add_argument(
+        "--no-source-changes",
+        dest="source_changes",
+        action="store_false",
+        help=(
+            "Keep only server arguments and environment variables: a test whose recipe holds a patch or a kernel"
+            " artifact is refused (launch_config_only), whoever submits it, so no branch, merge or FINAL hands one"
+            " on. Not taken with --autonomous-agent, whose agent works by its own logic, with --dev-leases, lent for"
+            " kernel work, nor by a scriptable workload, which launches no server. Default: source changes are kept."
+        ),
+    )
     _add_leg_options(run)
 
 
@@ -187,11 +199,12 @@ def _add_enablement_options(enablement: argparse.ArgumentParser) -> None:
 
 
 #: The options of this process, not of its session: each run over a session takes its own, beside ``--resume`` too.
-LEG_OPTIONS = ("verbose", "launch_info_file", "degraded_kb")
+LEG_OPTIONS = ("verbose", "launch_info_file", "degraded_kb", "apply_gpu_power_settings")
 
 
 def _add_leg_options(parser: argparse.ArgumentParser) -> None:
     _add_launcher_options(parser)
+    cli_power_options.add_apply_option(parser)
     parser.add_argument(
         "--degraded-kb",
         action=SWITCH,
@@ -985,19 +998,25 @@ def _enablement_errors(args: argparse.Namespace) -> list[str]:
 
 def _run_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the options only ``run`` takes: those a scriptable workload, which launches no server,
-    refuses, the session's limits, the GPU settings it declares and its power budget."""
+    refuses, launch configuration only beside an agent or a dev lease, whose source work it cannot keep, the session's
+    limits, the GPU settings it declares, the permission to set them and its power budget."""
 
     checks = (
         (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
         (not args.agents, "--autonomous-agent is served the session's server; a scriptable workload launches none"),
+        (args.source_changes, "--no-source-changes keeps a server's launch; a scriptable workload launches none"),
+        (not args.pin_server_args, "--pin-server-args holds a server's flags; a scriptable workload launches none"),
     )
     scriptable = WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE
     refused = [message for holds, message in checks if scriptable and not holds]
+    if args.agents and not args.source_changes:
+        refused.append("--no-source-changes is not taken with --autonomous-agent: an agent works by its own logic")
+    if args.dev_leases > 0 and not args.source_changes:
+        refused.append("--no-source-changes is not taken with --dev-leases: a dev sandbox is lent for kernel work")
     return [
         *refused,
         *_limit_errors(args),
-        *cli_power_options.declared_errors(args),
-        *cli_power_options.power_budget_errors(args),
+        *cli_power_options.run_errors(args, hosted=args.measurement == HOSTED_MEASUREMENT),
     ]
 
 
@@ -1052,6 +1071,8 @@ def settings_from(
         conc_sweep=args.enable_conc_sweep,
         conc_sweep_concs=args.conc_sweep_concs,
         conc_sweep_parallel=args.conc_sweep_parallel,
+        pin_server_args=args.pin_server_args or (),
+        source_changes=args.source_changes,
     )
 
 
@@ -1161,7 +1182,7 @@ def refuse_options_beside_resume(args: argparse.Namespace) -> None:
     if given := [name for name, value in unset.items() if name not in beside and getattr(args, name) != value]:
         raise ValueError(
             "--resume takes the session's own settings and no other option but --extend-hours, -v,"
-            f" --launch-info-file and --degraded-kb; given: {', '.join(given)}"
+            f" --launch-info-file, --degraded-kb and --apply-gpu-power-settings; given: {', '.join(given)}"
         )
 
 

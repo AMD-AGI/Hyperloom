@@ -317,21 +317,25 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   - `--benchmark-scripts-dir DIR` (required): the directory holding the script, `custom_<gpu-type>.sh`, else its only
     `.sh`. Refused at start: a directory holding neither.
   - `--extra-env NAME=VALUE` (repeatable): a variable every test gives the script, kept as given. Refused at start: a
-    name the round, the measurement or these options set, one that reads as an acceptance threshold or a credential,
+    name the round, the measurement or these options set, one that reads as an acceptance threshold, a credential
+    (`HF_TOKEN`, one of Hyperloom's own, or a value that is recognisably a token; keep those in the shell or `.env`),
     and a path inside the checkout the snapshot does not hold, or one no confined test can read.
 - **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
   in any case; any name is accepted. Not given, it is the label of this machine's cards (`mi355x` for an AMD Instinct
   MI355X), and a machine whose cards cannot be described is a usage error asking for it; `--measurement hosted` must
-  give it and `--tp`, and `--framework` where no `--reference-script` record names it. The facts come from the card itself: when
-  the session starts it reads the cards it measures on (`amd-smi`, else `rocm-smi`, else torch; in a hosted session,
-  the recording `HYPERLOOM_RUNNER_GPU_CARD` names) and every test's base launch, roofline and measurement sheet follow
-  that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the
+  give it and `--tp`, and `--framework` where no `--reference-script` record names it. A local run reads the card
+  through `amd-smi`, then `rocm-smi`, then PyTorch until one supplies its measurements. If SMI describes the card
+  but gives no usable product name, the probe asks PyTorch for the name only (up to 120 seconds), keeping SMI's
+  measurements. A recovered name supplies the workload label when `--gpu-type` is omitted. A hosted measurement
+  reads the recording named by `HYPERLOOM_RUNNER_GPU_CARD`. Each test's base launch, roofline and measurement sheet
+  follow the card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the
   session before PRELUDE (exit 1), naming each kind. A `--gpu-type` other than the card's own label (`mi355x` for an
   AMD Instinct MI355X) is kept and logged as a warning that names both.
 - **Declared GPU settings:** `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`,
   `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w` and `--allow-shared-npm-node` say
-  what the session's cards run at; every test is held to them and nothing sets them (see
-  [Declared GPU settings](#declared-gpu-settings)).
+  what the session's cards run at; every test is held to them, and nothing sets them but
+  `--apply-gpu-power-settings`, which lets the command set the power cap and the performance level and put them
+  back when it ends (see [Declared GPU settings](#declared-gpu-settings)).
 - **Power budget:** `--max-power-w W` and `--max-per-gpu-power-w W` are ceilings on the mean power a test's serving
   GPUs draw, together and each; a candidate whose test breaks one is never committed, and nothing sets a card (see
   [Power budget](#power-budget)).
@@ -374,6 +378,21 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   the enablement ran in (see [Repairing a combo first](#repairing-a-combo-first-hyperloom-enablement)). When that
   record names something as `unexpressed` (patches, installed files or setup commands the enablement left in place),
   the session's recipes name it too, and CLOSE writes none back to the Recipe KB (`incomplete_recipe`).
+- **Pinned server flags:** `--pin-server-args FLAG[,FLAG...]` names long flags without their dashes, such as
+  `max-model-len,enable-prefix-caching,max-num-seqs`, that every test of the session holds as the base launch has them.
+  A flag the base sets stays at its value; one it does not set stays unset, so the engine keeps choosing it. A test
+  whose launch changes, removes or negates a pinned flag in any spelling the server accepts, or sets one pinned unset,
+  is refused before its server starts (`pinned_arg_changed`), and the specialists are told which flags are pinned. The session freezes the pins
+  beside its base launch in `MB-toolbox/server_pins.json`, and a resumed session keeps them; every test's instruction
+  sheet carries them to its runner, local or hosted, which freezes them in the test's own session. A concurrency sweep
+  level seeded with the source's own launch at its concurrency holds the pinned flags as the base launch has them. A
+  `hosted run` campaign spec names them as a list, `multibranch.pin_server_args`. The option is refused for a
+  scriptable workload. A start is refused when two names are one option, a name
+  abbreviates a flag the base sets, or the session itself serves every test with the flag: the launcher passes the
+  context length on every round on vLLM and ATOM, an InferenceX test's SGLang launch adds `--context-length` and
+  `--watchdog-timeout`, and every test's launch adds the engine seed. Such a flag can be pinned only at a value the
+  base gives, and only where every test serves that value. A name pinned unset that the installed server has no option
+  for, such as a misspelt one, refuses the session's first test before its server starts (`pinned_arg_changed`).
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
   `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
@@ -401,6 +420,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
   say (see [Local Recipe KB](#local-recipe-kb)); `run --resume` and `final-only` take it too, each leg its own, and
   `conc-sweep` accepts it, reading no Recipe KB either way. With `--measurement hosted` it means the same.
+- **What the session keeps:** `--no-source-changes` holds it to launch configuration; see
+  [Launch configuration only](#launch-configuration-only).
 
 ## GEAK on an autonomous branch
 
@@ -572,9 +593,10 @@ restart the container before the next run.
 
 A session can be told what its cards and their node run at (see
 [Compute partitioning](../reference/environment-variables/env-vars-compute-partitioning.md)); what each round records
-of its cards' power is in [Power](../reference/inference-suite.md#power). Each option is an assertion: a session
-sets none of them and takes no `--apply-gpu-power-settings`. Set the cards with `amd-smi set`, and Node Power
-Management on the BMC, before the run.
+of its cards' power is in [Power](../reference/inference-suite.md#power). Each option is an assertion. Set the cards
+with `amd-smi set`, and Node Power Management on the BMC, before the run; or let the command set the power cap and
+the performance level itself, which is all it ever sets (see
+[Letting the command set the cards](#letting-the-command-set-the-cards)).
 
 | Option | What it declares |
 | --- | --- |
@@ -634,12 +656,55 @@ A level, a state or a mode is taken in any case. A value the table does not allo
   never a prior, and such a learning was not learnt under the session's conditions. Whole cards are one mode,
   whether a record names SPX or no mode at all. With SPX or no mode declared, everything is filed as before.
 
+### Letting the command set the cards
+
+With `--apply-gpu-power-settings`, `run`, `run --resume`, `final-only` and `conc-sweep` set the declared power cap
+and performance level themselves, once, before they hold the cards to the declaration, and put back what the cards
+were at when they end. Nothing else is set: the clock limit, the partition mode and Node Power Management stay
+assertions.
+
+- **Which cards:** the ones the command's own visible-device mask names (`ROCR_VISIBLE_DEVICES`, and
+  `HIP_VISIBLE_DEVICES` or `CUDA_VISIBLE_DEVICES` within it), which are the cards the session measures on. The mask
+  must be a plain list of card numbers. With no mask the command is refused, since it would set every card it can
+  see: a privileged container sees every card of its node, whatever it was allocated, so name only its own.
+- **What it needs:** root, as `amd-smi set` does. In a container root is not enough: the cards' power attributes
+  are read-only unless the container is privileged.
+- **Refusals (exit 1, nothing set):** the command is not root or has no such mask; or one of its cards is
+  partitioned (a cap is per socket, and would cap the sibling partitions), holds a resident model (by the rule each
+  test's runner applies: a process the kernel lists with more than 1 GiB resident on it, or, where that list cannot
+  be read, used VRAM above 1% of the card and 1 GiB; a cap is card-wide), is at the `manual` or `determinism`
+  performance level when the level is to change (a restore could not bring its clock limits back), cannot be read,
+  or has its settings held by another running command. Where a set fails, what was set before it is put back.
+- **Nothing to set:** the option sets a power cap that is a whole number of watts, which is all `amd-smi set`
+  takes, and a performance level. A command given it with neither `--gpu-power-cap-w` nor `--gpu-perf-level`, or with
+  a fractional cap, is refused (exit 1).
+- **Not taken:** with `--measurement hosted`, whose tests run on cards the command does not hold (a usage error,
+  exit 2), and by `hyperloom enablement`.
+- **A setting a card is already at** is neither set nor put back.
+- **When the command ends**, the cards are put back however it ends short of SIGKILL: a session that ran its
+  course, a refusal, an error, SIGINT, SIGTERM or SIGHUP. Its log says `GPU power settings restored to the values
+  the session found`, or warns of each card that does not read back as recorded; its exit code is the session's
+  either way.
+- **Each command takes the option again:** it is not kept with the session. A command that set its cards put them
+  back when it ended, so a `run --resume`, a `final-only` or a `conc-sweep` over that session needs the option, or
+  cards set by hand: without either it is refused like any command whose cards differ from the declaration.
+- **A command killed outright** (SIGKILL, or a container deleted under it) puts nothing back. Before it sets
+  anything it records what each card is at under `/var/tmp/hyperloom/gpu_power_settings/` and logs the `amd-smi
+  set` commands that put the cards back by hand. The next command given the option with those cards in its mask
+  puts back first what still reads as the killed one set it; a command without the option logs a warning naming
+  each such card. The records are the host's and do not outlive a reboot, which resets the cards. In a container
+  mount that directory from the host: otherwise the records go with the container, and only its launch log says
+  what the cards were at.
+- **What is recorded:** what a session without the option records, each test's runner's reading of its cards. The
+  command's log says what it set and put back; the session's records do not say who set the cards.
+
 ## Power budget
 
 A session can be held to a power budget: ceilings on the mean power the GPUs a test serves on draw over its measured
 rounds, as each round's power recording gives it (see [Power](../reference/inference-suite.md#power)). A budget is
 held to what was measured and sets no card. To measure at a lower hardware cap instead, set the cap with `amd-smi
-set` and declare it with `--gpu-power-cap-w` (see [Declared GPU settings](#declared-gpu-settings)).
+set`, or let the command set it with `--apply-gpu-power-settings`, and declare it with `--gpu-power-cap-w` (see
+[Declared GPU settings](#declared-gpu-settings)).
 
 | Option | What it bounds |
 | --- | --- |
@@ -699,6 +764,54 @@ times.
   FINAL's candidates.
 - **Averages, not peaks:** a reading is a mean over the measured window, so a budget bounds what the cards draw on
   average at the cap they are deployed with, not a card's instantaneous peak.
+
+## Launch configuration only
+
+`hyperloom run --no-source-changes` (`hyperloom-multibranch run --no-source-changes`) gives a result that holds only
+server arguments and environment variables: one that fits where no patch and no kernel file can be carried along.
+
+- **What is refused:** the toolbox's acceptance refuses, as `launch_config_only`, every test whose recipe holds a
+  patch or a kernel artifact (a tuned table included), or a component its parent's recipe lacks. Every test of a
+  session passes acceptance and every commit is the recipe of a test it accepted, so no branch, merge, replay or FINAL
+  hands such a recipe on, whoever submits the test. A refused test queues nothing and holds no card.
+- **A file carried in by name:** a server argument or an environment variable whose value names a path under the
+  session's directory (a table a specialist wrote, an entry on `PYTHONPATH`, a template) is refused the same way:
+  the file is what such a setting would keep, and the recipe cannot hold it.
+- **Tuners:** `knob_tune` is not offered. What it returns is a patch, and it holds a card while it runs.
+- **Warm start:** a Recipe KB champion whose recipe holds patches or kernel artifacts replays its launch configuration
+  alone, on the root and for the specialists, without the variables only its patches read; its lead names the files
+  left out. A champion whose launch configuration, so reduced, the root carries already has nothing to replay: its
+  lead offers no replay and lists no files, and PRELUDE replays the best lead that has one.
+- **Specialists:** their role ends by saying that only server arguments and environment variables are kept and that
+  this overrides its guidance on source work, and their brief has no "Source and kernel changes" list. They still read
+  the framework's source, the logs and the profiles to find the settings an operator's path reads.
+- **A session that runs out of settings** is meant to end early. A specialist records a direction with no setting left
+  as exhausted, and its branch stops once it finds nothing to test. The judge is told that such a branch is replaced
+  only for an op or a direction no branch worked on, and to stop the session when none is left, whatever time
+  remains; that stop is `judge_stopped`, as any early stop of the judge's. FINAL then validates the integration head,
+  or the root when nothing was kept, and the session counts as one that ran its course (exit 0). There is no stop
+  reason of its own: nothing in a session needs a source change to go on.
+- **Autonomous agents:** not taken with the option (a usage error): an agent works by its own logic on cards of its
+  own, and nothing keeps it from spending them on source work that cannot land.
+- **Dev leases:** `--dev-leases` is not taken with the option either (a usage error): a dev sandbox takes cards from
+  the tests for kernel work, and no test of the session carries what that work makes.
+- **Scriptable workloads:** not taken with the option either (a usage error): it keeps a server's launch, and a
+  scriptable workload launches none.
+- **A base launch that names something unexpressed** (patches, files, setup commands or installs that
+  [`hyperloom enablement`](#repairing-a-combo-first-hyperloom-enablement) left in place, see
+  [Base launch](../reference/inference-suite.md#base-launch)) is refused: PRELUDE fails before any test, naming
+  the entries, since the environment would hold what no recipe of the session carries.
+- **Resume:** the manifest records the setting, so `run --resume` continues the session held to it; `--resume` takes no
+  `--no-source-changes` beside it.
+- **RSI archive:** the session reads the archive as any other, and CLOSE leaves nothing of it there: no search tree,
+  playbook trial, lesson, judge decision or playbook proposal, each step reported `skipped` with the reason
+  `started_with_no_source_changes`. The archive's readers pool sessions by workload kind, and such a session's gains,
+  stalls and stops are those of settings alone, so sessions that keep source changes would read it as a peer and a
+  playbook on trial would be scored on it. The Experience KB and the Recipe KB are written as for any session.
+- **Not covered:** the file rule asks about this session's directory alone. A setting that names a file anywhere
+  else passes as launch configuration: the image's own files are such, and so is a file a specialist wrote elsewhere
+  that a test can read (on a host that cannot confine its specialists or its tests, or in a store its tests share),
+  and a file of another session's directory that the launch of a replayed Recipe KB champion names.
 
 ## Resuming a stopped session
 
@@ -767,7 +880,8 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
   `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
   positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v`,
-  `--launch-info-file` and `--degraded-kb` is given beside `--resume`.
+  `--launch-info-file`, `--degraded-kb` and `--apply-gpu-power-settings` is given beside `--resume`,
+  `--no-source-changes` included: the session keeps the setting it started with.
 - **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
   [Launcher contract](#launcher-contract).
 

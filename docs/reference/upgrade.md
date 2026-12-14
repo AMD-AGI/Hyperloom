@@ -65,7 +65,7 @@ environment are in [Run a Hyperloom session](../how-to/run-multibranch.md).
 | Before | Now |
 |---|---|
 | `hyperloom optimize --model M ...` | `hyperloom run --model M ...`. It opens one branch; `hyperloom-multibranch run` is the same command with four (`--max-branches`). |
-| `hyperloom optimize --resume-from DIR` | `hyperloom run --resume DIR`, for a session that stopped before FINAL. Beside `--resume` it takes only `--extend-hours`, `-v`, `--launch-info-file` and `--degraded-kb`; the session keeps the settings its manifest holds. |
+| `hyperloom optimize --resume-from DIR` | `hyperloom run --resume DIR`, for a session that stopped before FINAL. Beside `--resume` it takes only `--extend-hours`, `-v`, `--launch-info-file`, `--degraded-kb` and `--apply-gpu-power-settings`; the session keeps the settings its manifest holds. |
 | `hyperloom recover --session-dir DIR` | Removed. `hyperloom final-only DIR` runs FINAL and CLOSE over a session that ended before FINAL, a killed one included, and writes its report and breakdown. |
 | `hyperloom recover --confirm-scope-gone`, `--confirm-stopped` | Removed. A run over a session that another process holds exits 3 and names the lock file `MB-final-only.lock` or the processes; a lock file whose pid is gone is deleted by hand. |
 | `hyperloom session breakdown` | Removed. CLOSE writes `MB-reports/session_breakdown.json`, and `final-only` writes it again. |
@@ -80,7 +80,7 @@ Each of the 87 flags `hyperloom optimize` took is in exactly one of the three
 tables below. Given to `hyperloom run`, a flag of the last table, or one of the
 second in its old form, is a usage error (exit 2).
 
-**Kept under the same name (31).** Only `--model` is required: every other
+**Kept under the same name (33).** Only `--model` is required: every other
 workload option `run` is not given takes its default or is detected from the
 checkpoint and the machine's cards, and the session logs each value with where it
 came from.
@@ -110,7 +110,9 @@ came from.
 | `--benchmark-scripts-dir` | `--framework custom` only, which requires it: the directory of the operator's script, `custom_<gpu-type>.sh`, else its only `.sh`. Refused for any other framework. |
 | `--extra-env` | `--framework custom` only: a variable every test gives the operator's script, repeatable. Refused for any other framework, where the server's environment is fixed in a launch script given as `--reference-script`. |
 | `--max-power-w` | The serving cards' mean power, summed over the GPUs one test serves on, not the machine: a test over it, or that reports no power, is refused. Not taken by a `scriptable` workload. See [Power budget](../how-to/run-multibranch.md#power-budget). |
-| `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w`, `--allow-shared-npm-node` | Declarations only: a session sets none of them, and every test's runner refuses to measure on cards that differ. Set the cards with `amd-smi set`, and Node Power Management on the BMC, before the run. See [Declared GPU settings](../how-to/run-multibranch.md#declared-gpu-settings). |
+| `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w`, `--allow-shared-npm-node` | Declarations: every test's runner refuses to measure on cards that differ, and a session sets none of them but the power cap and the performance level under `--apply-gpu-power-settings`. Set the cards with `amd-smi set`, and Node Power Management on the BMC, before the run. See [Declared GPU settings](../how-to/run-multibranch.md#declared-gpu-settings). |
+| `--apply-gpu-power-settings` | Sets the declared power cap and performance level on the cards of the command's integer visible-device mask, and puts back what they were at when the command ends. It is the command's, not the session's: `run --resume`, `final-only` and `conc-sweep` each take it again. Not taken with `--measurement hosted` or by `hyperloom enablement`. See [Letting the command set the cards](../how-to/run-multibranch.md#letting-the-command-set-the-cards). |
+| `--no-source-changes` | Holds the session to server arguments and environment variables: every test whose recipe holds a patch or a kernel artifact is refused (`launch_config_only`). Not taken with `--autonomous-agent` or `--dev-leases`, or by a `scriptable` workload; `--resume` continues the session held to it and takes no such option. See [Launch configuration only](../how-to/run-multibranch.md#launch-configuration-only). |
 
 **Renamed, or given another way (9).**
 
@@ -126,7 +128,7 @@ came from.
 | `--custom-specialist-prompt-file FILE` | `--specialist-prompt FILE`, repeatable. Each file is the direction of one branch, which opens where EXPLORE starts, within `--max-branches`; the judge does not stop it before its first judged tests. It registers no specialist type and takes no `--custom-specialist-description`. |
 | `--enablement {off,launch,eval,all}` | `hyperloom enablement` before the session (see the table above). It repairs boot and accuracy failures alike; `off` is what a session does by itself. |
 
-**Removed (47).** Nothing in `hyperloom run` takes their place unless the table
+**Removed (45).** Nothing in `hyperloom run` takes their place unless the table
 says so.
 
 | Flag | What to do instead |
@@ -134,7 +136,7 @@ says so.
 | `--target-gain`, `--target-tput`, `--target-baseline-dir`, `--target-roofline` | Nothing: a session runs until its budget is spent or the judge stops it (`judge_stopped`). |
 | `--quantize`, `--quantize-scheme` | Run `hyperloom quantize` first; see *Quantization* below. |
 | `--no-kernel` | Nothing: there is no kernel phase (see *Kernel optimization* below). |
-| `--no-framework-agent`, `--no-framework-local-explore`, `--no-source-changes` | Nothing: specialists change server arguments, environment variables and source alike. |
+| `--no-framework-agent`, `--no-framework-local-explore` | Nothing: specialists change server arguments, environment variables and source alike, unless the session is started with `--no-source-changes`. |
 | `--allow-mm-text-fallback` | Nothing. |
 | `--phase-budget-prelude-pct`, `--phase-budget-framework-pct`, `--phase-budget-kernel-pct`, `--phase-budget-close-pct` | Nothing: EXPLORE runs until the time FINAL and CLOSE need is all that is left. |
 | `--plateau-explore-keep-gain`, `--plateau-explore-empty-streak`, `--plateau-explore-lookback` | Nothing: the judge stops branches that stall. |
@@ -155,7 +157,6 @@ says so.
 | `--benchmark-config` | `--workload agentx` with `--agentx-duration-sec` and `--agentx-objective`. |
 | `--docker-image` | Name the image the session runs on in `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST`. |
 | `--no-agentx-accuracy` | Nothing. |
-| `--apply-gpu-power-settings` | Nothing: a session sets no GPU setting. Set the cards with `amd-smi set` before the run and declare what they run at (see the table above). |
 | `--streams-per-partition` | Nothing. |
 
 #### Quantization
@@ -248,6 +249,42 @@ Nothing else is compared, so these are not refused:
   [the accuracy eval runs after the measured bench](#required-the-accuracy-eval-runs-after-the-measured-bench).
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
+
+### Required: the modules only `hyperloom optimize` ran are removed
+
+With `hyperloom optimize` gone, so are the modules only it ran: the Coordinator
+loop with its phases, roles, policies, message bus, state and prompts
+(`hyperloom.orchestrator.loop`, `phases`, `roles`, `policy`, `bus`, `state`,
+`prompts`), its kernel, enablement, executor, knowledge and specialist modules,
+the optimize session's breakdown exporter, workflow contract, session layout and
+SQLite store, LLM-call ledger and action surfaces
+(`hyperloom.inference_optimizer.breakdown`, `session`, `trace`, `protocol`), the
+host fingerprint probe (`hyperloom.common.platform_probe`), which was the last
+reader of `HYPERLOOM_GPU_POWER_SETTINGS`, and the helpers only those modules
+called (`hyperloom.common.framework_arm`, `profile_args`, `url_safety`,
+`hyperloom.rounds.git`, `hyperloom.trace_analysis.trace_selfcert`,
+`hyperloom_common.patch_apply`). No `hyperloom` command, flag, operator setting
+or multi-branch artifact changes; out-of-tree Python that imports one of these
+modules fails with `ModuleNotFoundError`.
+
+* `python -m hyperloom.measure.runner.native.knob_tune`, the knob sweep the
+  Coordinator's agents ran, is removed; a multi-branch specialist sweeps a
+  compile-time kernel knob through the `knob_tune` analysis tool.
+
+* `hyperloom-kb-collect --mapping hyperloom-sbd-v6` exits 2 with
+  `hyperloom-kb-collect: cannot read collection mapping hyperloom-sbd-v6: ...`:
+  the mapping read an optimize session's `session_breakdown.json` and is no
+  longer shipped. A multi-branch session publishes its Experiences itself,
+  through a mapping that fingerprints a config change exactly as
+  `hyperloom-sbd-v6` did, so a change an optimize session already measured
+  lands in the same Repeat Group.
+* `workload_signature` moved from
+  `hyperloom.inference_optimizer.breakdown.session_facts` to
+  `hyperloom_multibranch.blackboard.knowledge.breakdown`.
+* The wheel no longer ships the breakdown skill
+  (`hyperloom/inference_optimizer/breakdown/SKILL.md`) and its JSON contracts,
+  the Coordinator's prompt fragments (`hyperloom/orchestrator/prompts/`), or the
+  host-side evidence probe (`hyperloom/inference_optimizer/assets/host_probe/`).
 
 ### Required: agents load the `hyperloom-run` skill; the optimize skill, the forge demo and optimize's variables are removed
 
@@ -692,7 +729,7 @@ hyperloom.inference_optimizer.experience_kb_service`. Its subcommands
 packaged declaration instead of by loading the `hyperloom-sbd-v6` mapping. The setup skill
 generates the new command; replace the old module path in any script or `.env`
 tooling of your own. `mapping_schema_ref` is now `declaration_schema_ref`, and
-`MAPPING` moved to `hyperloom.inference_optimizer.experience_collect`.
+`MAPPING` is removed.
 
 The Recipe KB client is now the `hyperloom.recipe_kb` package:
 `hyperloom.orchestrator.knowledge.remote_recipe.client`, `.models` and
@@ -702,9 +739,8 @@ The Recipe KB client is now the `hyperloom.recipe_kb` package:
 `remote_recipe.values` to `hyperloom.recipe_kb.document`; and
 `hyperloom.inference_optimizer.recipe_snapshot_constants` is
 `hyperloom.recipe_kb.identity`. `RecipeScope.from_state` and
-`KBSelectionProfile.from_state` are now `recipe_scope_from_state` and
-`selection_profile_from_state` in `hyperloom.orchestrator.knowledge.remote_recipe`,
-which no longer re-exports the client's names; import `KBStoreError` from
+`KBSelectionProfile.from_state` are removed with
+`hyperloom.orchestrator.knowledge.remote_recipe`; import `KBStoreError` from
 `hyperloom_common.kb_store`. The old paths fail with `ImportError`. What is
 written to and read from the KB Store is unchanged. Their log records now come
 from the `hyperloom.recipe_kb.client` and `hyperloom.recipe_kb.identity`
@@ -1023,7 +1059,7 @@ variable, artifact, persisted key or log message changes.
   | `executors._server_argv`, `_server_lifecycle` | `serving.server_argv`, `serving.server_lifecycle` |
   | `executors._agentx_checkpoint`, `_agentx_prefix_cache`, `_benchmark_runtime`, `_launch_evidence`, `_workload_envs` | `workload.` and the same names without the underscore |
   | `executors._suite.config`, `executors._suite.rounds` | `suite.config`, `suite.rounds` |
-  | `executors.explore_prefilter.spec_decode_golden` | `spec_decode_golden`; its `session_golden_lookup` is in `hyperloom.orchestrator.state.golden_lookup` |
+  | `executors.explore_prefilter.spec_decode_golden` | `spec_decode_golden`; its `session_golden_lookup` is in `golden_lookup` |
   | `failure_evidence` (was under `hyperloom.orchestrator.state`) | same name |
   | `runtime_findings` (was under `hyperloom.orchestrator.measurement`) | same name |
   | `parse_aiter_shape_lookups`, `parse_aiter_shape_lookups_for_tables`, `parse_aiter_consulted_tables` (were in `hyperloom.orchestrator.kernel.gemm_shape_coverage`) | `aiter_shape_lookups` |
@@ -1032,8 +1068,7 @@ variable, artifact, persisted key or log message changes.
   | `trace.task_progress` (was under `hyperloom.inference_optimizer`) | `task_progress` |
 
 * `ARGV_INVALID` and `HOST_GPUS_UNAVAILABLE` are defined in
-  `hyperloom.common.failure_signature`;
-  `hyperloom.inference_optimizer.breakdown.stop_reasons` still exports both.
+  `hyperloom.common.failure_signature`.
 * The build runtime `hyperloom.orchestrator.enablement.runtime` (`adapters`,
   `build_actions`, `build_utils`, `stack_actions`, `targeted_build`) is
   `hyperloom.build_runtime`, with the same module names. Its log lines name
@@ -1092,7 +1127,7 @@ message changes.
   | `BASH_KILL_SAFETY_PREAMBLE` in `hyperloom.orchestrator.prompts.specialist_prompt_builder` | `hyperloom.specialist_prompts.prompt_rules` |
   | `ReapKillUnconfirmed` in `hyperloom.orchestrator.specialists.subprocess_`, `ExecutionCleanupUnconfirmed` in `hyperloom.orchestrator.loop.sub_agent_runner`, `UNBOUNDED_REAP_CAP_SEC` in `hyperloom.orchestrator.specialists.subprocess_types` | `hyperloom.agent_runtime.reap` |
   | `RESOURCES_RELATIVE_PATH`, `SPECIALIST_RECORD_KIND`, `CONTAINER_RECORD_KIND` in `hyperloom.inference_optimizer.session.session_paths` | `hyperloom.agent_runtime.resources` |
-  | `session_reads` in `hyperloom.orchestrator.specialists.model_dirs` | `hyperloom.orchestrator.specialists.session_reads` |
+  | `session_reads` in `hyperloom.orchestrator.specialists.model_dirs` | None: removed |
 
 * The names other packages used lost their leading underscore:
   `build_specialist_env` (no longer re-exported by `agent_runner`),
@@ -1824,9 +1859,8 @@ them from your launchers. `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC` and
   `aligns-with-latency-gap`; it lists only the research hints a variant matches.
 * `hyperloom.inference_optimizer.baseline_comparison` and
   `hyperloom.orchestrator.actions.executors.TargetAnalysisExecutor` are
-  removed. The research scout's hints, still written to `research_hints.md` and
-  `research_hints.json`, moved to
-  `hyperloom.inference_optimizer.session.research_hints`.
+  removed, and so is the research scout that wrote `research_hints.md` and
+  `research_hints.json`.
 
 ### Required: the session package is removed
 
@@ -1972,7 +2006,8 @@ for, is not checked, and neither is a test that holds every card of its node.
 `--gpu-sclk-max-mhz`, `--compute-partition-mode`, `--node-power-management`,
 `--node-power-limit-w` and `--allow-shared-npm-node`, and a hosted campaign
 spec the `multibranch` fields of those names. Every test is held to what is
-declared and nothing sets a card; see
+declared, and nothing sets a card but `--apply-gpu-power-settings`, which lets
+the command it is given to set the power cap and the performance level; see
 [Declared GPU settings](../how-to/run-multibranch.md#declared-gpu-settings).
 A session that declares nothing measures as before, but for the two refusals
 above. Its command line must spell `--gpu-type` out, or no shorter than

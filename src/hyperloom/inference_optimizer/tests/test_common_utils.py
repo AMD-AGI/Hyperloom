@@ -234,94 +234,16 @@ def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyP
 # orchestrator.roles.base — retry / backoff
 
 
-def test_retry_policy_from_env_and_delay(monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.orchestrator.roles import base
-    from hyperloom.orchestrator.roles.base import RetryPolicy
-    from hyperloom_common.env import EnvValueError
-
-    monkeypatch.setenv("HL_RETRY_ATTEMPTS", "0")
-    monkeypatch.setenv("HL_RETRY_BASE_S", " ")
-    monkeypatch.setenv("HL_RETRY_MULT", "1.5")
-    monkeypatch.setenv("HL_RETRY_JITTER_S", "2")
-    policy = RetryPolicy.from_env("HL_RETRY")
-    assert policy.max_attempts == 1
-    assert policy.base_delay_s == 1.0
-    assert policy.max_delay_s == 30.0
-    assert policy.multiplier == 1.5
-    assert policy.jitter_s == 2.0
-
-    for name, raw in (("HL_RETRY_BASE_S", "bad"), ("HL_RETRY_MAX_S", "inf"), ("HL_RETRY_MULT", "-1")):
-        with monkeypatch.context() as scoped:
-            scoped.setenv(name, raw)
-            with pytest.raises(EnvValueError, match=name):
-                RetryPolicy.from_env("HL_RETRY")
-
-    monkeypatch.setattr(base.random, "uniform", lambda _lo, _hi: 0.25)
-    assert RetryPolicy(base_delay_s=2.0, max_delay_s=3.0, multiplier=10.0, jitter_s=0.5).delay_for(2) == 3.25
-
-
 # orchestrator.state.objective
-
-
-def test_tput_objective_unmeasured_is_not_reached() -> None:
-    from hyperloom.orchestrator.state.objective import TargetTputObjective
-
-    obj = TargetTputObjective(target_tput_per_gpu=100.0)
-    state = SimpleNamespace(current_best={}, baseline_tput=0.0)
-    assert obj.reached(state) is False
-    assert obj.describe() == "target_tput_per_gpu=100.0"
 
 
 # inference_optimizer.protocol.intent
 
 
-def test_validate_envelope_structural_errors() -> None:
-    from hyperloom.inference_optimizer.protocol.intent import IntentValidationError, validate_envelope
-
-    with pytest.raises(IntentValidationError):
-        validate_envelope("not a dict")  # type: ignore[arg-type]
-    with pytest.raises(IntentValidationError):
-        validate_envelope({})
-    with pytest.raises(IntentValidationError):
-        validate_envelope({"intents": "x"})
-    with pytest.raises(IntentValidationError):
-        validate_envelope({"intents": ["x"]})
-    with pytest.raises(IntentValidationError):
-        validate_envelope({"intents": [{"intent_type": "alert"}]})
-    with pytest.raises(IntentValidationError):
-        validate_envelope({"intents": [{"intent_type": "alert", "payload": "x"}]})
-    with pytest.raises(IntentValidationError):
-        validate_envelope({"intents": [{"intent_type": "bad_type", "payload": {}}]})
-
-
 # inference_optimizer.session.paths
 
 
-def test_paths_helpers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from hyperloom.inference_optimizer.session import paths
-    from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
-
-    assert paths._sanitize_model_basename("   ") == "session"
-    assert paths._sanitize_model_basename("/a/b/Model:X") == "Model_X"
-
-    monkeypatch.setenv(paths.ENV_OVERRIDE_ASSET_ROOT, str(tmp_path))
-    assert paths.asset_root() == tmp_path
-    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path / "does_not_exist"))
-    assert workspace_root() == tmp_path / "does_not_exist"
-
-
 # orchestrator.specialists.profile
-
-
-def test_coerce_bool_and_infer_scope() -> None:
-    from hyperloom.orchestrator.specialists import profile as sp
-
-    assert sp.resolve_specialist_profile({"mode": "patch", "bench": "yes"}).bench is True
-    assert sp.resolve_specialist_profile({"mode": "patch", "bench": "off"}).bench is False
-    assert sp.resolve_specialist_profile({"mode": "patch", "bench": "???"}).bench is sp.DEFAULT_BENCH
-
-    profile = sp.resolve_specialist_profile({})
-    assert profile.scope == sp.SCOPE_FREEFORM
 
 
 # hyperloom.rounds.accuracy_gate

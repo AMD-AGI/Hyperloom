@@ -489,6 +489,27 @@ def test_a_recipe_that_leaves_part_of_the_measured_environment_out_is_not_writte
     assert (store.uploads, store.knowledge, store.promoted) == ({}, None, None)
 
 
+def test_a_recipe_env_is_published_as_written_or_the_write_is_skipped_naming_it(
+    snapshot: BlackboardSnapshot, final: FinalRecipe
+) -> None:
+    store = FakeRecipeStore(champion=_champion(1000.0))
+    knob = {"HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1"}
+    kept = dataclasses.replace(final, recipe=dataclasses.replace(final.recipe, launch=LaunchConfig(envs=knob)))
+    unlisted = dataclasses.replace(
+        final,
+        recipe=dataclasses.replace(
+            final.recipe, launch=LaunchConfig(envs={**knob, "VLLM_CACHE": "x=/home/u/cache", "UNKNOWN_TOGGLE": "1"})
+        ),
+    )
+
+    skipped = publish_final_recipe(RemoteRecipeClient(store), snapshot, unlisted)
+
+    assert (skipped.status, skipped.reason) == ("skipped", "env_not_publishable: UNKNOWN_TOGGLE, VLLM_CACHE")
+    assert (store.uploads, store.knowledge, store.promoted) == ({}, None, None)
+    assert publish_final_recipe(RemoteRecipeClient(store), snapshot, kept).status == "written"
+    assert store.knowledge["value"]["config"]["extra_envs"] == knob
+
+
 def test_the_identity_follows_the_profile_and_agentx_has_its_own_scheme() -> None:
     inference_id, scope = recipe_identity(profile())
     agentx_id, agentx_scope = recipe_identity(profile(isl=None, osl=None))

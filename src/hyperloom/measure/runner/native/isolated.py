@@ -61,7 +61,7 @@ from hyperloom_common.cpu_list import cpu_list, runnable_cpus
 
 import hyperloom
 from hyperloom.common.agent_isolation import BwrapIsolation, NoIsolation, bwrap_isolation
-from hyperloom.common.confinement import Confinement, credential_paths, toolchain_paths
+from hyperloom.common.confinement import Confinement, credential_paths, is_credential_location, toolchain_paths
 from hyperloom.common.id_map import unmapped_ids
 from hyperloom.measure import fsafe
 from hyperloom.measure.compile import BlobStore
@@ -302,7 +302,8 @@ def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ:
     interpreter's prefixes (the child's by default), the import path of the first ``python3`` on ``PATH``, every
     ``PATH`` entry, and each interpreter's own directory), the tree the child imports the builder from, the image's
     packages and the upstream build directory where they are not laid in ``work`` (:func:`_laid_in`: a farm's are,
-    and the bind of ``work`` shows them), and the image's directories the laid tree links into (``laid.linked``).
+    and the bind of ``work`` shows them), the image's directories the laid tree links into (``laid.linked``), and the
+    operator's directories the recipe names (``laid.recipe.reads``).
     ``/sys`` is only the CPU tree, ``/dev`` only the base nodes (``/dev/null`` and the like, no GPU), and the network is
     its own (loopback only). Every credential location of this process and the files it registers (the signing key
     among them) is absent: where a bound tree holds it, a directory is masked and a file left out of the tree, bound
@@ -313,8 +314,12 @@ def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ:
 
     Raises:
         BwrapPolicyError: A path the compile reads is reached through ``work``, which the compile writes (one named
-            below ``work`` that a link there points elsewhere is such a path).
+            below ``work`` that a link there points elsewhere is such a path), or a directory the recipe names is a
+            credential location itself (a home, ``~/.ssh``), which no mask could hide.
     """
+    logins = [path for path in laid.recipe.reads if is_credential_location(path, environ)]
+    if logins:
+        raise BwrapPolicyError([f"{path} is a credential location, which its bind would show whole" for path in logins])
     writable = (work,)
     readable = (
         *toolchain_paths(environ, child.python, writable=writable),
@@ -322,6 +327,7 @@ def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ:
         child.source,
         *(path for path in (laid.image_root, laid.tracked) if not _laid_in(work, path)),
         *laid.linked,
+        *laid.recipe.reads,
     )
     masked = credential_paths(environ, allowed=(*readable, *writable), writable=writable)
     confinement = Confinement(
@@ -340,10 +346,12 @@ def _laid_in(work: Path, path: Path) -> bool:
 
 
 def job_document(laid: LaidTree, factory: str) -> dict[str, Any]:
-    """What the child needs to compile ``laid``: the recipe by the factory that makes it, and the laid tree's facts."""
+    """What the child needs to compile ``laid``: the recipe by the factory that makes it and the operator's configure arguments
+    it carries, and the laid tree's facts."""
     machine = laid.machine
     return {
         "factory": factory,
+        "configure_args": list(laid.recipe.configure_args),
         "machine": {
             "image_digest": machine.image_digest,
             "builder_image_digest": machine.builder_image_digest,

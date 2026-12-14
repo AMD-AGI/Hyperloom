@@ -74,3 +74,10 @@ path = "src/inference_suite/tests/fixtures/llamacpp/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2023-2026 The ggml authors"
 SPDX-License-Identifier = "MIT"
+
+# The --help=all text of loom-serve 0.3.0 (hrx-system e2c41a72), which the native server flag check is tested against.
+[[annotations]]
+path = "src/inference_suite/tests/fixtures/loom/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

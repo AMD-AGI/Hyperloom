@@ -1,0 +1,345 @@
+# ============================================================================
+# 👻 IREE: loom-serve
+# ============================================================================
+
+loom-serve 0.3.0 (commit e2c41a720363911c04606ce0f4417e2d55630352)
+
+Serves source-defined models over HTTP with shared devices and workers.
+
+Usage:
+  loom-serve --device=URI [--model=path ...] [options]
+  loom-serve --devices=devices.json [--model=path/deployment.json ...]
+  loom-serve --device=task --pool_backing=fixed --listen=127.0.0.1:8080
+  loom-serve --flagfile=serve.flags
+  loom-serve --version
+  loom-serve --agents_md
+
+Use one --device URI or --devices JSON containing named devices and pools.
+Omit --model to start empty and register models over HTTP. Startup and
+HTTP registration use the same JSON model document; .loom and .loombc
+programs are loaded at runtime. No model implementation is built in.
+Repeated --listen bindings share one server. /v1/status reports model
+readiness; /v1/models lists prepared deployments and capabilities.
+HTTP and model loading assume trusted clients and source packages.
+
+# ===----------------------------------------------------------------------===
+# Flags in loom/src/loom/tools/loom-serve/main.c
+# ===----------------------------------------------------------------------===
+
+# Model card, serving deployment JSON, or directory containing model.json; repeat to register multiple models. Omit to start empty. Relative arguments use the working directory; paths within each document use its directory.
+# --model=...
+
+# Named preset for a single --model card. Fetched cards retain their selected preset. Deployment documents select their own presets.
+--preset=""
+
+# Maximum registered models, including drained, failed and removing entries.
+--model_capacity=32
+
+# HTTP binding: IPv4 host:port, [IPv6]:port, or unix:path. Repeat for multiple listeners; default 127.0.0.1:8080.
+# --listen=...
+
+# Additional exact browser origin allowed for HTTP upgrades. Local same-origin dashboards and trusted Unix relays work without this flag. Repeat for named or cross-origin clients; this is not authentication or a CORS policy.
+# --http_allowed_origin=...
+
+# Maximum simultaneous HTTP connections across all listeners.
+--connections=64
+
+# Requests held behind drained model gates; -1 uses half the connection capacity. Must be below connection capacity.
+--held_requests=-1
+
+# Maximum HTTP request body bytes per connection.
+--request_body_bytes=8388608
+
+# Per-model JSONL heartbeat interval; zero disables reporting.
+--heartbeat_ms=1000
+
+# ===----------------------------------------------------------------------===
+# Flags in loom/src/loom/tools/loom-serve/options.c
+# ===----------------------------------------------------------------------===
+
+# Shared CPU workers for compilation, scheduling and media jobs.
+--workers=8
+
+# Machine JSON with named devices and explicit storage pools. Mutually exclusive with --device and single-device memory/idle options.
+--devices=""
+
+# Device completion policy for all devices: active favors latency; blocking disables optional polling. Requests remain asynchronous. Overrides wait_mode in --devices; default active.
+--wait_mode=""
+
+# elastic shares demand-committed parameter/state/workspace slabs; fixed backs retained storage eagerly and supports device address sanitization. Single-device option; default elastic.
+--pool_backing=""
+
+# Reusable physical slab size for elastic parameters and shared workspace (default 1 GiB). Coarse slabs reduce native allocation and mapping work; loading streams through independent bounded read windows. Zero selects the allocator recommendation. Accepts byte counts or size strings such as 1gib. Ignored for fixed backing.
+--weight_slab_bytes=""
+
+# Physical commitment/reclamation granularity for elastic mutable state (default 64 MiB). Logical tensor and KV block sizes are unchanged. Zero selects the allocator recommendation. Ignored for fixed backing. Accepts byte counts or size strings such as 64mib.
+--state_slab_bytes=""
+
+# Shared elastic physical-backing budget; a nonzero limit requires elastic backing. Single-device shortcut; use --devices for named shared pools. Zero selects physical source capacity; a nonzero budget can tighten it. Ordinary native buffers, host snapshots, other host allocations, and driver overhead are outside this budget. Accepts byte counts or size strings such as 64gib.
+--memory_bytes=""
+
+# Acquire reusable elastic state-page backing before serving, e.g. 1gib. Rounded up to whole physical slabs within --memory_bytes. Pressure or explicit trim can release idle slabs. Default zero.
+--memory_prewarm_bytes=""
+
+# Single-device workspace idle expiry in milliseconds; default zero disables automatic release.
+--workspace_idle_ms=""
+
+# Single-device unpinned parameter idle expiry in milliseconds; default zero disables automatic deactivation. Sessions and history remain resident.
+--parameter_idle_ms=""
+
+# ===----------------------------------------------------------------------===
+# Flags in runtime/src/iree/base/tooling/flags.c
+# ===----------------------------------------------------------------------===
+
+# Displays command line usage information.
+# --help[=all]
+
+# Parses a newline-separated list of flags from a file.
+# Flags are parsed at the point where the flagfile is specified
+# and following flags may override the parsed values.
+# NOTE: this --help output is a flagfile! Pipe this to a file, tweak the
+# options from their defaults, and pass it back in using --flagfile=.
+# --flagfile=[path]
+
+# ===----------------------------------------------------------------------===
+# Flags in runtime/src/iree/hal/driver/task/registration/driver_module.c
+# ===----------------------------------------------------------------------===
+
+# Aborts the program on the first failure within a task system queue.
+--task_abort_on_failure=false
+
+# ===----------------------------------------------------------------------===
+# Flags in runtime/src/iree/hal/driver/vulkan/registration/driver_module.c
+# ===----------------------------------------------------------------------===
+
+# Search path (directory or file) for the Vulkan loader library (`libvulkan.so`, `vulkan-1.dll`, etc).
+# --vulkan_libvulkan_search_path=...
+
+# Requests Vulkan validation layers.
+--vulkan_validation_layers=false
+
+# Requests Vulkan debug utils.
+--vulkan_debug_utils=false
+
+# Cutoff for debug output; 0=none, 1=errors, 2=warnings, 3=info, 4=debug.
+--vulkan_debug_verbosity=2
+
+# Requests Vulkan events in HAL profiling streams.
+--vulkan_tracing=true
+
+# Requests robust buffer access.
+--vulkan_robust_buffer_access=false
+
+# Requests sparse binding for large virtual buffers.
+--vulkan_sparse_binding=true
+
+# Requests sparse residency and aliased sparse buffer mappings.
+--vulkan_sparse_residency=true
+
+# Maximum cached native BDA command-buffer replay instances per queue lane; 0 disables replay caching.
+--vulkan_cached_bda_replay_instances=16
+
+# Maximum cached native BDA replay publication bytes per queue lane.
+--vulkan_cached_bda_replay_publication_bytes=67108864
+
+# Idle cached native BDA replay instances retained per command buffer after device trim.
+--vulkan_retained_cached_bda_replay_instances=1
+
+# Requests a dedicated queue with VK_QUEUE_COMPUTE_BIT for dispatch work.
+--vulkan_dedicated_compute_queue=true
+
+# ===----------------------------------------------------------------------===
+# Flags in runtime/src/iree/task/api.c
+# ===----------------------------------------------------------------------===
+
+# Maximum duration in microseconds each worker should spin waiting for
+# additional work. In almost all cases this should be 0 as spinning is
+# often extremely harmful to system health. Only set to non-zero values
+# when latency is the #1 priority (vs. thermals, system-wide scheduling,
+# etc).
+--task_worker_spin_us=0
+
+# Minimum size in bytes of each worker thread stack.
+# The underlying platform may allocate more stack space but _should_
+# guarantee that the available stack space is near this amount. Note that
+# the task system will take some stack space and not all bytes should be
+# assumed usable. Note that as much as possible users should not rely on
+# the stack for storage over ~16-32KB and instead use local workgroup
+# memory.
+--task_worker_stack_size=131072
+
+# Overrides the bytes of per-worker local memory allocated for use by
+# dispatched tiles. Tiles may use less than this but will fail to dispatch
+# if they require more. Conceptually it is like a stack reservation and
+# should be treated the same way: the source programs must be built to
+# only use a specific maximum amount of local memory and the runtime must
+# be configured to make at least that amount of local memory available.
+# By default the CPU L2 cache size is used if such queries are supported.
+--task_worker_local_memory=0
+
+# Available modes:
+#  --task_topology_group_count=non-zero:
+#    Uses whatever the specified group count is and ignores the set mode.
+#    All threads will be unpinned and run on system-determined processors.
+#  --task_topology_cpu_ids=0,1,2 [+ --task_topology_cpu_ids=3,4,5]:
+#    Creates one executor per set of logical CPU IDs.
+#  'physical_cores':
+#    Creates one executor per placement node in --task_topology_nodes= and one
+#    group per physical core in each placement node up to the value specified
+#    by --task_topology_max_group_count=.
+--task_topology_mode="physical_cores"
+
+# Defines the total number of task system workers that will be created.
+# Workers will be distributed across cores. Specifying 0 will use a
+# heuristic defined by --task_topology_mode= to automatically select the
+# worker count and distribution.
+# WARNING: setting this flag directly is not recommended; use
+# --task_topology_max_group_count= instead.
+--task_topology_group_count=0
+
+# A list of absolute logical CPU IDs to use for a single topology. One
+# topology will be created for each repetition of the flag. CPU IDs match
+# the Linux logical CPU ID scheme (as used by lscpu/lstopo) or a flattened
+# [0, total_processor_count) range on Windows.
+# --task_topology_cpu_ids=...
+
+# Comma-separated worker placement nodes (CPU clusters/packages on Linux,
+# NUMA nodes on Windows) that topologies will be defined for.
+# Each node specified will be configured based on the other topology
+# flags. 'all' can be used to indicate all available placement nodes and
+# 'current' will inherit the node of the calling thread.
+--task_topology_nodes="current"
+
+# Sets a maximum value on the worker count that can be automatically
+# detected and used when --task_topology_group_count=0 and is ignored
+# otherwise.
+--task_topology_max_group_count=64
+
+# Selects only cores that match the specified performance level from
+# [`any`, `low` (or `efficiency`), `high` (or `performance`)].
+--task_topology_performance_level="any"
+
+# Strategy for distributing cores across cache domains (CCXs) within the
+# selected placement node(s) (use --task_topology_nodes to select locality):
+#   `compact` - Fill cache domains sequentially (better for compute).
+#   `scatter` - Round-robin across domains (better for memory bandwidth).
+--task_topology_distribution="scatter"
+
+# High-level preset for common deployment scenarios (overrides distribution and performance_level if specified):
+#   `latency`    - Minimize single-request latency (compact + high-perf).
+#   `throughput` - Maximize batch throughput (scatter + any-perf).
+#   `efficiency` - Minimize power consumption (compact + low-perf).
+--task_topology_favor=""
+
+# ===----------------------------------------------------------------------===
+# Flags in runtime/src/iree/tooling/device_flags.c
+# ===----------------------------------------------------------------------===
+
+# Specifies one or more HAL devices to use for execution. Device URI schemes are determined by the runtime drivers linked into the tool.
+# --device=...
+
+# ===----------------------------------------------------------------------===
+# Flags in runtime/src/iree/tooling/device_profiling.c
+# ===----------------------------------------------------------------------===
+
+# HAL device profiling data families as a comma-separated list drawn from
+# ['queue-events', 'host-execution', 'device-queue-events',
+# 'dispatch-events', 'memory-events', 'device-metrics',
+# 'command-region-events', 'counters', 'counter-ranges',
+# 'executable-metadata',
+# 'executable-traces'] or empty to disable profiling. HAL implementations
+# may require additional flags in order to configure profiling support on
+# their devices. Tooling may force command buffers to retain
+# metadata for modes that need command/dispatch attribution; leave this
+# empty for production timing runs.
+--device_profiling_mode=""
+
+# Path for a raw IREE HAL profiling bundle. Required when
+# --device_profiling_mode is nonempty. The output is written by tooling
+# using a generic profile sink.
+--device_profiling_output=""
+
+# Optional glob pattern selecting executable function names that should emit
+# heavy profiling artifacts such as dispatch timings or hardware counter
+# samples. Cheap session metadata remains available so filtered captures
+# can still be decoded.
+--device_profiling_filter_function=""
+
+# Optional nonzero command buffer id selecting operations that should emit
+# heavy profiling artifacts. Use iree-profile command/queue output from an
+# earlier capture to find command buffer ids.
+--device_profiling_filter_command_buffer=-1
+
+# Optional zero-based command-buffer operation index selecting operations
+# that should emit heavy profiling artifacts.
+--device_profiling_filter_command_index=-1
+
+# Optional physical device ordinal selecting operations that should emit
+# heavy profiling artifacts.
+--device_profiling_filter_physical_device=-1
+
+# Optional queue ordinal selecting operations that should emit heavy
+# profiling artifacts.
+--device_profiling_filter_queue=-1
+
+# Optional implementation-specific hardware counter name to capture. May be
+# specified multiple times; the selected HAL driver decides which counter
+# names and combinations are supported. Use --device_profiling_mode=counters
+# for dispatch-scoped attribution, which may inject packets around selected
+# dispatches and perturb queue timing. Use
+# --device_profiling_mode=counter-ranges for low-disturbance range samples.
+# --device_profiling_counter=...
+
+# Optional interval in milliseconds for a tooling-owned background thread
+# to call iree_hal_device_profiling_flush while HAL-native profiling is
+# active. 0 disables periodic flushing. The selected HAL backend must
+# support safe in-flight profiling snapshots for the requested data.
+# Sink failures are reported when profiling ends.
+--device_profiling_flush_interval_ms=0
+
+# Enables a lightweight HAL profiling session and prints aggregate device
+# statistics at shutdown. This is a command-line convenience path: it does
+# not write a profiling bundle and cannot be combined with
+# --device_profiling_output. When --device_profiling_mode is empty,
+# tooling requests the producer's lightweight execution-statistics mode.
+--print_device_statistics=false
+
+# ===----------------------------------------------------------------------===
+# Flags in runtime/src/iree/tooling/device_util.c
+# ===----------------------------------------------------------------------===
+
+# Lists all available HAL drivers compiled into the binary.
+# --list_drivers
+
+# Lists all available HAL devices from all drivers or a specific driver.
+# Examples:
+#   Show all devices from all drivers: --list_devices
+#   Show all devices from a particular driver: --list_devices=vulkan
+# --list_devices
+
+# Dumps detailed information on all available HAL devices from all drivers
+#  or a specific driver.
+# Examples:
+#   Show all devices from all drivers: --dump_devices
+#   Show all devices from a particular driver: --dump_devices=vulkan
+# --dump_devices
+
+# ===----------------------------------------------------------------------===
+# Flags in runtime/src/iree/tooling/parameter_util.c
+# ===----------------------------------------------------------------------===
+
+# Parameter file access mode, either 'file' or 'direct'.
+#   file (default) reads on demand through buffered platform file APIs.
+#   direct requests native uncached reads. Transfer buffers, offsets, and
+#     lengths must satisfy the filesystem's direct-I/O alignment.
+--parameter_mode="file"
+
+# Specifies a parameter file to make available to programs with either an
+# anonymous global scope (`some_file.gguf`) or a named scope like
+# `my_scope=some_file.gguf`.
+# Supported formats:
+# - .irpa (IREE parameter archive)
+# - .gguf (https://github.com/ggerganov/ggml/blob/master/docs/gguf.md)
+# - .safetensors (https://github.com/huggingface/safetensors)
+# --parameters=...
+

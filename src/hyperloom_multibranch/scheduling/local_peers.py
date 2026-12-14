@@ -81,7 +81,7 @@ from hyperloom_multibranch.scheduling.experience_kb import experience_readers
 from hyperloom_multibranch.scheduling.launch_isolation import announce_launch_isolation, launch_isolation
 from hyperloom_multibranch.scheduling.peers import MeasuredSetup, PeerFactory, Peers, PeerSetup, PeersUnavailable
 from hyperloom_multibranch.scheduling.peers import require_ready_cards
-from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
+from hyperloom_multibranch.scheduling.session_base import freeze_server_pins, freeze_session_base, served_launch
 from hyperloom_multibranch.scheduling.session_image import export_operator, require_image_names_environment
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
 from hyperloom_multibranch.specialist.backends import BACKENDS, AgentBackend, BackendUnavailable
@@ -94,6 +94,7 @@ if TYPE_CHECKING:
     from hyperloom.rounds.spec_decode_golden import GoldenLookup
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
     from hyperloom_multibranch.specialist.gate_client import GateClient
+    from hyperloom_multibranch.specialist.prompts import RoleWorkload
     from pathlib import Path
 
     from hyperloom.hosted.mcp_server import McpServer
@@ -168,7 +169,7 @@ class SessionWiring:
         """The server half of the session's frozen base launch, which every test starts from; empty for a canonical
         measurement on no base."""
 
-        return served_base(self.measurement)
+        return self.measurement.served_base()
 
 
 #: Builds the specialist runtime's session factory, and the worktree of each branch the worktree tools serve, on a
@@ -271,7 +272,7 @@ class LocalCards:
         try:
             return build_local_toolbox(session, blackboard, acceptance, spec, options=options)
         except OperatorReadRefused as exc:
-            raise PeersUnavailable(f"a confined test cannot read a path of the operator's script: {exc}") from exc
+            raise PeersUnavailable(f"a confined test cannot read a path the operator named: {exc}") from exc
 
     def card(self) -> GpuCard:
         """The card ``amd-smi`` describes for :attr:`cards`; raises :class:`PeersUnavailable` when it describes none or
@@ -444,26 +445,20 @@ class MeasuredSession(NamedTuple):
     toolbox: RealToolbox
 
 
-def served_base(measurement: CanonicalMeasurement) -> ServerBase:
-    """The server half of the frozen base launch ``measurement`` was taken on; empty for one taken on no base."""
-    from hyperloom.launch.session_base import ServerBase, server_base
-
-    frozen = measurement.frozen_base
-    return ServerBase() if frozen is None else server_base(frozen)
-
-
 def measured_session(host: MeasurementHost, setup: MeasuredSetup) -> MeasuredSession:
     """What a session on ``host`` measures with. Exports the workload and the card its tests run on into this process
-    and freezes the base launch every test runs on in ``MB-toolbox`` unless it froze one. Raises
-    :class:`PeersUnavailable` when the card cannot be described, no base frozen or the canonical measurement not taken."""
+    and freezes the base launch every test runs on in ``MB-toolbox`` unless it froze one, and the server pins beside
+    it, which the canonical measurement carries. Raises :class:`PeersUnavailable` when the card cannot be described, no
+    base frozen, the canonical measurement not taken or the pins not held on it."""
     layout, workload = setup.layout, setup.workload
     _export_workload(workload, layout.toolbox, host.image)
     card = _publish_session_card(host.backend, workload)
     frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
     require_image_names_environment(host.image, frozen.launch)
+    canonical = _canonical(layout.toolbox / CANONICAL_DIR, workload, host, frozen.launch)
+    canonical = replace(canonical, pins=freeze_server_pins(layout.toolbox, canonical, setup.pin_server_args))
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
-    canonical = _canonical(layout.toolbox / CANONICAL_DIR, workload, host, frozen.launch)
     return MeasuredSession(frozen, native, repo, canonical, _toolbox(host, setup, repo, canonical, card))
 
 
@@ -518,7 +513,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     register_blocked_tools(mcp, blocked=BlockedCandidates(gate_blackboard, gate), home=asyncio.get_running_loop())
     register_fix_tools(mcp, attachments=toolbox)
     runner = ReproRunner(toolbox, gate_blackboard, toolbox)
-    fixes = FixChecking(runner, setup.critic, setup.blobs, _specialist_role(workload))
+    fixes = FixChecking(runner, setup.critic, setup.blobs, workload.in_words)
     judging = Judging(gate, toolbox, rule, setup.blobs, fixes)
     runtime = SpecialistRuntime(runtime_blackboard, judging, built.factory, pacing=_RUNTIME_PACING)
     mcp.start()
@@ -633,6 +628,8 @@ def _toolbox(
         explore_accuracy=False,
         checkpoint=checkpoint,
         golden=_golden_lookup(layout.toolbox, workload),
+        source_changes=setup.source_changes,
+        session_dir=setup.layout.root,
     )
     return host.backend.toolbox(setup, blackboard, acceptance, spec)
 
@@ -642,7 +639,7 @@ def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None
     model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload and for one that sends a
     prompt dataset, whose prompts are real."""
 
-    from hyperloom.orchestrator.state.golden_lookup import session_golden_lookup
+    from hyperloom.rounds.golden_lookup import session_golden_lookup
 
     if workload.inferencex is None or workload.inferencex.dataset:
         return None
@@ -662,7 +659,7 @@ def _specialist_briefs(setup: PeerSetup, repo: GitExperimentRepo) -> SessionBrie
         learnings=learnings,
         repo=repo,
         stack_slot=repo.stack_kernel_slot,
-        menus=session_menus(setup.workload.metric, setup.layout.reports),
+        menus=session_menus(setup.workload.metric, setup.layout.reports, setup.source_changes),
         cases=CasePool.from_env(),
     )
 
@@ -720,8 +717,7 @@ def machine_cards() -> tuple[int, ...]:
     as the runtime numbers them.
 
     The ids are absolute because every sandbox's ``ROCR_VISIBLE_DEVICES`` is set to its leased cards in place of the
-    mask this process runs under; a mask of device UUIDs names no id, so it leaves no card. The main flow resolves its
-    whole-machine pool by the same rule (``hyperloom.orchestrator.bus.gpu_pool``), which the scheduler does not load.
+    mask this process runs under; a mask of device UUIDs names no id, so it leaves no card.
     """
 
     from hyperloom_common.visible_devices import detect_gpu_count, effective_devices, parse_device_list
@@ -818,22 +814,19 @@ def require_framework_package(framework: str) -> None:
         )
 
 
-def _specialist_role(workload: Workload) -> str:
-    """The workload as the specialists' role prompt names it."""
+def _role_workload(workload: Workload, source_changes: bool) -> RoleWorkload:
+    """What the specialists' role is written from for a session of ``workload`` that keeps ``source_changes`` or is
+    held to launch configuration."""
+    from hyperloom_multibranch.specialist.prompts import RoleWorkload
 
-    shape = workload.inferencex
-    requests = (
-        f"AgentX trace replay graded on {workload.agentx_objective.title} ({workload.metric})"
-        if shape is None
-        else f"ISL {shape.isl}, OSL {shape.osl}"
-    )
-    if workload.operator is not None:
-        requests = f"the operator's own server-less script graded on its reported throughput ({workload.metric})"
-    elif workload.scriptable is not None:
-        requests = f"a server-less script graded on images per second ({workload.metric}) and image quality"
-    return (
-        f"{workload.model_basename} on {workload.framework}, {workload.precision}, TP {workload.tp}, "
-        f"{requests}, concurrency {workload.conc}, {workload.gpu_type}"
+    return RoleWorkload(
+        workload.in_words,
+        workload.kind,
+        workload.agentx_objective if workload.agentx else None,
+        workload.latency_budget_ms,
+        workload.operator is not None,
+        workload.power_budget,
+        source_changes=source_changes,
     )
 
 
@@ -877,19 +870,19 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         from hyperloom_multibranch.specialist.agent_sessions import AgentSessions, with_agents
         from hyperloom_multibranch.specialist.component_agent import served_on
         from hyperloom_multibranch.specialist.model_sessions import model_sessions
-        from hyperloom_multibranch.specialist.prompts import RoleServer, RoleWorkload, role_prompt
+        from hyperloom_multibranch.specialist.prompts import RoleServer, role_prompt
         from hyperloom_multibranch.specialist.worktree import SourceBase, with_optional_aiter
 
         layout, workload = wiring.setup.layout, wiring.setup.workload
         profiled = torch_profiled(workload.framework)
-        objective = workload.agentx_objective if workload.agentx else None
-        named, own = _specialist_role(workload), workload.operator is not None
         agent = AgentSetup(
             command=command,
             role=role_prompt(
-                RoleWorkload(named, workload.kind, objective, workload.latency_budget_ms, own, workload.power_budget),
+                _role_workload(workload, wiring.setup.source_changes),
                 references=wiring.setup.references,
-                server=RoleServer(wiring.base, (workload.framework,), layout.toolbox, profiled),
+                server=RoleServer(
+                    wiring.base, (workload.framework,), layout.toolbox, profiled, wiring.measurement.pins
+                ),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
                 native=wiring.native,
             ),
@@ -1158,7 +1151,6 @@ __all__ = [
     "machine_cards",
     "machine_parallel_tests",
     "measured_session",
-    "served_base",
     "measurement_host",
     "model_backed_sessions",
     "peers_on",

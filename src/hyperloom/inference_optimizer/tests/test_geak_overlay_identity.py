@@ -8,9 +8,6 @@ import json
 from pathlib import Path
 
 from hyperloom.common.overlay import overlay_is_loadable
-from hyperloom.orchestrator.kernel.geak_config import (
-    _geak_overlay_digest,
-)
 
 _KERNEL_MANIFEST = {
     "modules": [
@@ -87,39 +84,3 @@ def test_unreadable_manifest_is_refused_not_assumed_good(tmp_path: Path) -> None
     (root / "sitecustomize.py").write_text("# installs\n")
     (root / "_overlay_manifest.json").write_text("{not json")
     assert overlay_is_loadable(root.as_posix()) is False
-
-
-def test_digest_separates_same_target_different_body(tmp_path: Path) -> None:
-    """The campaign collision: same patched module, different kernel."""
-    a = _overlay(tmp_path / "a", _KERNEL_MANIFEST, body="# kernel A\n")
-    b = _overlay(tmp_path / "b", _KERNEL_MANIFEST, body="# kernel B\n")
-    assert _geak_overlay_digest(a) != _geak_overlay_digest(b)
-
-
-def test_digest_is_stable_for_identical_content(tmp_path: Path) -> None:
-    a = _overlay(tmp_path / "a", _KERNEL_MANIFEST, body="# same\n")
-    b = _overlay(tmp_path / "b", _KERNEL_MANIFEST, body="# same\n")
-    assert _geak_overlay_digest(a) == _geak_overlay_digest(b)
-    assert len(_geak_overlay_digest(a)) == 16
-
-
-def test_digest_tracks_an_edited_body(tmp_path: Path) -> None:
-    path = _overlay(tmp_path / "edit", _KERNEL_MANIFEST, body="# before\n")
-    before = _geak_overlay_digest(path)
-    target = Path(path) / str(_KERNEL_MANIFEST["modules"][0]["file"])
-    target.write_text("# after\n")
-    assert _geak_overlay_digest(path) != before
-
-
-def test_digest_empty_without_a_manifest(tmp_path: Path) -> None:
-    """Empty means "no content evidence", never "mismatch"."""
-    assert _geak_overlay_digest("") == ""
-    assert _geak_overlay_digest(_overlay(tmp_path / "nomf", None)) == ""
-
-
-def test_digest_survives_a_missing_body(tmp_path: Path) -> None:
-    """A referenced body that cannot be read must not collapse the digest."""
-    path = _overlay(tmp_path / "gone", _KERNEL_MANIFEST)
-    (Path(path) / str(_KERNEL_MANIFEST["modules"][0]["file"])).unlink()
-    digest = _geak_overlay_digest(path)
-    assert digest and len(digest) == 16

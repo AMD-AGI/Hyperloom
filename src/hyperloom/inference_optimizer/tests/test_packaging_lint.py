@@ -94,7 +94,7 @@ def test_the_experience_kb_runtime_ships_inside_this_distribution() -> None:
     assert project["scripts"]["hyperloom-kb-serve"] == "hyperloom_kb.http_service:main"
     assert project["scripts"]["hyperloom-kb-collect"] == "hyperloom_kb.collect.cli:main"
     shipped = pyproject["tool"]["setuptools"]["package-data"]["hyperloom_kb"]
-    for resource in ("declarations/inference-recipe-v1.yaml", "mappings/hyperloom-sbd-v6.yaml"):
+    for resource in ("declarations/inference-recipe-v1.yaml", "mappings/kernelforge-v1.yaml"):
         assert any(fnmatchcase(resource, pattern) for pattern in shipped), resource
 
 

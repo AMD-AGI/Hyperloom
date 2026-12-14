@@ -180,6 +180,15 @@ trusted, and `reasons` says why when it is not. A run measured on the app contai
 (`placement.measurement: local`) also checks that this container can sample before the session starts, as `run`
 does, and ends for good (exit code 1) where it cannot.
 
+### Launch configuration only
+
+`"options": {"source_changes": false}` in the campaign spec is `run --no-source-changes`: the session hands on a
+recipe that holds only server arguments and environment variables; see
+[Launch configuration only](run-multibranch.md#launch-configuration-only). A restart of the run keeps it, as it keeps
+the session's other settings. A spec that sets it together with `multibranch.autonomous_agents`, a
+`multibranch.dev_leases` above 0 or `multibranch.workload: scriptable` ends the run for good (exit code 2), as `run`
+refuses the option beside `--autonomous-agent` and `--dev-leases` and for a scriptable workload.
+
 ### Starting the runner from the cache
 
 Start the runner with the step that `hyperloom.measure.runner.bootstrap.runner_template_step(...)` returns. It needs

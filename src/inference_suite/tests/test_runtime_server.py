@@ -60,9 +60,17 @@ _FAKE_SERVER = textwrap.dedent(
     if behaviour == "silent":
         time.sleep(600)
 
+    UNPREPARED = {"data": [{"id": "m", "loom": {"registration": "failed", "error": {"message": "unknown mode"}}}]}
+
     class Health(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            self.send_response(200 if self.path == "/health" else 404)
+            if behaviour == "unprepared" and self.path == "/v1/status":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(__import__("json").dumps(UNPREPARED).encode())
+                return
+            healthy = self.path == "/health" and behaviour != "unprepared"
+            self.send_response(200 if healthy else 503 if self.path == "/health" else 404)
             self.end_headers()
 
         def log_message(self, *args):
@@ -96,7 +104,7 @@ def _free_port() -> int:
 class _Rig:
     """One fake framework server's launch, port and the files a test reads back."""
 
-    def __init__(self, tmp_path: Path, behaviour: str = "serve") -> None:
+    def __init__(self, tmp_path: Path, behaviour: str = "serve", framework: Framework = Framework.SGLANG) -> None:
         self.tmp = tmp_path
         self.port = _free_port()
         script = tmp_path / "fake_server.py"
@@ -105,7 +113,7 @@ class _Rig:
         self.launch = ServerLaunch(
             argv=(sys.executable, str(script), str(self.port), behaviour, str(self.worker_file)),
             env={"PATH": os.environ.get("PATH", "")},
-            framework=Framework.SGLANG,
+            framework=framework,
             digest=_DIGEST,
         )
 
@@ -162,6 +170,42 @@ def test_own_round_tears_its_server_down_and_deletes_its_pidfile(tmp_path):
     assert _gone(record.pid) and _gone(rig.worker_pid())
     assert _READY_LINE in layout.server_log.read_text()
     assert [mark.phase for mark in clock.marks] == [Phase.SPAWN, Phase.READY, Phase.TEARDOWN]
+
+
+@pytest.mark.parametrize("framework", [Framework.LOOM, Framework.SGLANG])
+def test_inherited_hrx_masks_cannot_narrow_the_loom_cards_at_spawn(tmp_path, monkeypatch, framework):
+    masks = ("HAL_VISIBLE_AMDGPU_DEVICES", "HAL_VISIBLE_RDNA_DEVICES", "HAL_VISIBLE_CDNA_DEVICES")
+    for name in masks:
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("SOME_SERVER_SETTING", "keep")
+    monkeypatch.setenv("HAL_AMD_GPU_ASSIGNMENT", "linux_device:226:129")
+
+    rig = _Rig(tmp_path, framework=framework)
+    config = rig.config("r1")
+    config = replace(
+        config, server=replace(config.server, env_inherit=(*masks, "SOME_SERVER_SETTING", "HAL_AMD_GPU_ASSIGNMENT"))
+    )
+    env = dict(rig.launch.env)
+    if framework is Framework.LOOM:
+        env["HAL_AMD_GPU_ASSIGNMENT"] = "linux_device:226:128"
+    lifecycle = rig.lifecycle(config, launch=replace(rig.launch, env=env))
+
+    try:
+        assert isinstance(lifecycle.acquire(), Server)
+        record = ServerPidfile.read(RunLayout(tmp_path / "r1").server_pid)
+        assert record is not None
+        spawned = dict(
+            item.split("=", 1) for item in Path(f"/proc/{record.pid}/environ").read_text().split("\0") if item
+        )
+        assert spawned["SOME_SERVER_SETTING"] == "keep"
+        if framework is Framework.LOOM:
+            assert spawned["HAL_AMD_GPU_ASSIGNMENT"] == "linux_device:226:128"
+            assert not (spawned.keys() & set(masks))
+        else:
+            assert spawned["HAL_AMD_GPU_ASSIGNMENT"] == "linux_device:226:129"
+            assert {spawned[name] for name in masks} == {"1"}
+    finally:
+        lifecycle.release()
 
 
 def test_the_server_starts_in_the_run_dir_not_the_callers_directory(tmp_path, monkeypatch):
@@ -233,6 +277,22 @@ def _reuse_refusal(rig: _Rig, run: str, launch: ServerLaunch | None = None) -> S
     assert released.log_range is not None and released.log_range.start == released.log_range.end
     assert (rig.tmp / run / "server.log").read_bytes() == b""
     return refused
+
+
+def test_a_loom_reuse_requires_a_server_started_with_the_mask_exclusions(tmp_path):
+    rig = _Rig(tmp_path, framework=Framework.LOOM)
+    boot = rig.lifecycle(rig.config("boot", LifecycleMode.BOOT))
+    try:
+        assert isinstance(boot.acquire(), Server)
+        boot.release()
+        reuse = rig.lifecycle(rig.config("reuse", LifecycleMode.REUSE))
+        acquired = reuse.acquire()
+        assert isinstance(acquired, Server) and acquired.reused
+        reuse.release()
+        _rewrite_pidfile(rig, launch_digest=_DIGEST)
+        assert "this round's is" in _reuse_refusal(rig, "pre-filter-server").detail
+    finally:
+        stop(rig.pid_dir)
 
 
 def test_reuse_needs_the_pidfile(booted):
@@ -335,6 +395,25 @@ def test_a_server_that_exits_before_ready_names_why(tmp_path):
     assert isinstance(stopped, Stop) and stopped.step is FailedStep.SERVER_EXITED_BEFORE_READY
     assert "Engine core initialization failed" in stopped.detail
     assert _gone(rig.worker_pid())
+
+
+def test_a_server_that_stays_up_without_its_model_names_the_server_s_error_before_its_boot_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "_PREPARE_STATUS_SEC", 0.1)
+    rig = _Rig(tmp_path, "unprepared", Framework.LOOM)
+    started = time.monotonic()
+    stopped = rig.lifecycle(rig.config("r1")).acquire()
+
+    assert isinstance(stopped, Stop) and stopped.step is FailedStep.SERVER_MODEL_FAILED
+    assert "m: unknown mode" in stopped.detail and time.monotonic() - started < 30
+    assert _gone(rig.worker_pid())
+
+
+def test_a_server_whose_framework_reports_no_preparation_waits_for_its_health(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "_PREPARE_STATUS_SEC", 0.1)
+    rig = _Rig(tmp_path, "unprepared")
+    stopped = rig.lifecycle(rig.config("r1", boot_sec=2)).acquire()
+
+    assert isinstance(stopped, Stop) and stopped.step is FailedStep.SERVER_BOOT_TIMEOUT
 
 
 def test_a_taken_port_is_refused_before_spawning(tmp_path):

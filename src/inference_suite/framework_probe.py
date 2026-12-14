@@ -21,15 +21,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from inference_suite.frameworks import Framework, framework_facts
+from inference_suite.frameworks import Framework, ServerCommand, framework_facts
 
 #: Starting an interpreter on a shared filesystem can take seconds; the install probe imports nothing.
 PROBE_TIMEOUT_S = 60.0
 _DETAIL_CHARS = 600
-#: llama.cpp's ``--version`` line: ``version: 1.0.0-dev (build 12439, commit 8bfd64b5a)``, ``version: 6789 (8bfd64b5a)``
-#: before it numbered releases.
-_NATIVE_VERSION = re.compile(r"^version: (\S+)", re.MULTILINE)
-
 _INSTALL_PROGRAM = """\
 import importlib.metadata, importlib.util, json, os, sys
 name = sys.argv[1]
@@ -138,34 +134,37 @@ def native_executable(program: str, env: Mapping[str, str]) -> str:
     return os.path.realpath(_native_executable(program, env))
 
 
-#: ``--help`` text by the binary's real path and mtime, so a rebuilt server is read again.
-_NATIVE_HELP: dict[tuple[str, int], str] = {}
+#: Help text by the binary's real path, its mtime and the option that printed it, so a rebuilt server is read again.
+_NATIVE_HELP: dict[tuple[str, int, str], str] = {}
 
 
-def native_help(program: str, env: Mapping[str, str], *, cwd: Path) -> str:
-    """What the native server ``program``, as ``env``'s ``PATH`` resolves it, prints for ``--help``.
+def native_help(program: str, env: Mapping[str, str], *, cwd: Path, option: str = "--help") -> str:
+    """What the native server ``program``, as ``env``'s ``PATH`` resolves it, prints for ``option``.
 
     Raises:
-        FrameworkProbeError: When ``program`` is not on the launch ``PATH``, or its ``--help`` fails or prints nothing.
+        FrameworkProbeError: When ``program`` is not on the launch ``PATH``, or ``option`` fails or prints nothing.
     """
     executable = native_executable(program, env)
-    key = (executable, os.stat(executable).st_mtime_ns)
+    key = (executable, os.stat(executable).st_mtime_ns, option)
     if key not in _NATIVE_HELP:
-        completed = _run_native(executable, "--help", env, cwd=cwd)
+        completed = _run_native(executable, option, env, cwd=cwd)
         printed = completed.stdout + completed.stderr
         if completed.returncode != 0 or not printed.strip():
             tail = printed.strip()[-_DETAIL_CHARS:]
-            raise FrameworkProbeError(f"{executable} --help exited {completed.returncode}: {tail}")
+            raise FrameworkProbeError(f"{executable} {option} exited {completed.returncode}: {tail}")
         _NATIVE_HELP[key] = printed
     return _NATIVE_HELP[key]
 
 
-def _probe_native(program: str, env: Mapping[str, str], *, cwd: Path) -> FrameworkInstall:
-    """The native server ``program`` as ``env``'s ``PATH`` resolves it, and the version its ``--version`` prints."""
-    executable = _native_executable(program, env)
+def _probe_native(command: ServerCommand, env: Mapping[str, str], *, cwd: Path) -> FrameworkInstall:
+    """The native server ``command`` runs as ``env``'s ``PATH`` resolves it, and the version its ``--version``
+    prints, read by its cli's pattern."""
+    if command.cli is None:
+        raise FrameworkProbeError(f"{command.entrypoint[0]} is not a native server")
+    executable = _native_executable(command.entrypoint[0], env)
     completed = _run_native(executable, "--version", env, cwd=cwd)
     printed = completed.stdout + completed.stderr
-    found = _NATIVE_VERSION.search(printed)
+    found = re.search(command.cli.version, printed, re.MULTILINE)
     if completed.returncode != 0 or found is None:
         tail = printed.strip()[-_DETAIL_CHARS:]
         raise FrameworkProbeError(f"{executable} --version exited {completed.returncode} with no version: {tail}")
@@ -186,7 +185,7 @@ def probe_install(
     whatever ``python`` is, with no import roots."""
     facts = framework_facts(framework)
     if facts.server_command is not None and facts.server_command.native:
-        return _probe_native(facts.server_command.entrypoint[0], env, cwd=cwd)
+        return _probe_native(facts.server_command, env, cwd=cwd)
     package = facts.python_package
     if package is None:
         raise FrameworkProbeError(f"{framework.value} ships no package to probe")

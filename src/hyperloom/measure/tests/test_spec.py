@@ -27,6 +27,7 @@ from hyperloom_common.amd_smi import NPM_STATES
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.gpu_partition import MODE_PARTITION_COUNTS
 from hyperloom.common.gpu_power_settings import PERF_LEVELS, DeclaredPowerSettings
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure import spec as spec_module
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.docs import DocumentError
@@ -643,6 +644,26 @@ def test_a_sheet_that_gives_the_boot_a_budget_carries_it_and_the_schema_allows_i
     assert spec.procedure.boot_budget_sec == 5400
     assert list(VALIDATOR.iter_errors(document)) == []
     assert MeasurementSpec.from_bytes(spec.to_bytes()) == spec
+
+
+def test_a_sheet_carrying_the_sessions_server_pins_parses_them_and_they_are_part_of_its_identity() -> None:
+    pins = {"args": ["--max-num-seqs", "128"], "unset": ["--max-model-len"]}
+    document = _edit(lambda d: d["procedure"].update(server_pins=pins))
+
+    spec = MeasurementSpec.from_document(document)
+
+    assert spec.procedure.server_pins == ServerPins(("--max-num-seqs", "128"), ("--max-model-len",))
+    assert list(VALIDATOR.iter_errors(document)) == []
+    assert MeasurementSpec.from_bytes(spec.to_bytes()) == spec
+    assert _fp(document) != _fp(spec_document())
+    assert MeasurementSpec.from_document(spec_document()).procedure.server_pins == ServerPins()
+
+
+def test_a_sheet_whose_server_pins_are_no_pins_document_is_refused_naming_where() -> None:
+    document = _edit(lambda d: d["procedure"].update(server_pins={"args": "--max-num-seqs"}))
+
+    with pytest.raises(DocumentError, match="spec.procedure.server_pins"):
+        MeasurementSpec.from_document(document)
 
 
 CARD = GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, 8000.0, 2400)

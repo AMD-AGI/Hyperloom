@@ -22,6 +22,7 @@ from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.phases import PhaseRecorder
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.common.deadline import CancelScope
+from hyperloom.launch.server_pins import ServerPins
 from inference_suite.contracts import BaseLaunch, NormalisedManifest
 
 __all__ = [
@@ -94,13 +95,16 @@ class EnvironmentRef:
 class SessionFacts:
     """Session-level facts the old flow keeps in its state and a runner takes from the instruction sheet.
 
-    ``staging`` is the normalised manifest of the inference_suite staging the test's rounds run, and ``base_launch`` the
-    session's frozen base, which the test's own session directory is given so its rounds run on inference_suite.
+    ``staging`` is the normalised manifest of the inference_suite staging the test's rounds run, ``base_launch`` the
+    session's frozen base, which the test's own session directory is given so its rounds run on inference_suite, and
+    ``server_pins`` the server flags the session holds, frozen beside the base there so its rounds refuse a launch that
+    changes one.
     """
 
     inferencex_path: str | None = None
     staging: NormalisedManifest | None = None
     base_launch: BaseLaunch | None = None
+    server_pins: ServerPins = ServerPins()
 
 
 @dataclass(frozen=True)

@@ -8,10 +8,11 @@ sha256 of the exact bytes written (:meth:`MeasurementSpec.sha256`, recorded in t
 *fingerprint* of the measurement content that is stable across sessions (:func:`fingerprint`), so the same measurement
 deduplicates inside a campaign and compares across campaigns.
 
-A v2 sheet carries the session's frozen base launch whole (``procedure.base_launch``) and the application's
-inference_suite staging as its normalised manifest (``tools.inference_suite.normalised``) and that manifest's sha256
-(``tools.inference_suite.staging``); a hosted runner refuses a test whose own published staging differs from it and
-its result manifest names its own normalised sha256. A sheet of any other schema is refused.
+A v2 sheet carries the session's frozen base launch whole (``procedure.base_launch``), the server flags the session
+holds when it holds any (``procedure.server_pins``), and the application's inference_suite staging as its normalised
+manifest (``tools.inference_suite.normalised``) and that manifest's sha256 (``tools.inference_suite.staging``); a hosted
+runner refuses a test whose own published staging differs from it and its result manifest names its own normalised
+sha256. A sheet of any other schema is refused.
 
 The result manifest lives in :mod:`hyperloom.measure.manifest`.
 """
@@ -28,6 +29,7 @@ from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
 from hyperloom.common.launch_credentials import credentials_in_the_clear
 from hyperloom.contracts.measurement import Purpose
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.jit.native.needs import (
@@ -58,6 +60,7 @@ SPEC_SCHEMA = "hyperloom.measurement-spec/v2"
 #: written whole into a sandbox and journalled with every attempt.
 MAX_BASE_LAUNCH_BYTES = 64 * 1024
 _BASE_LAUNCH = "base_launch"
+_SERVER_PINS = "server_pins"
 _INFERENCEX = "inferencex"
 _INFERENCE_SUITE = "inference_suite"
 _NORMALISED = "normalised"
@@ -468,9 +471,20 @@ def _base_launch(value: Any, path: str) -> BaseLaunch:
     return base
 
 
+def _server_pins(value: Any, path: str) -> ServerPins:
+    """The server flags the session holds, none for a sheet that carries none."""
+    if value is None:
+        return ServerPins()
+    try:
+        return ServerPins.from_document(value)
+    except ValueError as exc:
+        raise DocumentError(f"{path}: {exc}") from None
+
+
 @dataclass(frozen=True)
 class Procedure:
-    """How the test runs, and the session's frozen base launch it runs on (``base_launch``)."""
+    """How the test runs, the session's frozen base launch it runs on (``base_launch``) and the server flags the session
+    holds (``server_pins``), which a round that changes one is refused for."""
 
     prep: str
     warmup_rounds: int
@@ -480,6 +494,7 @@ class Procedure:
     silence_timeout_sec: float
     deadline_unix: float
     base_launch: BaseLaunch | None = None
+    server_pins: ServerPins = ServerPins()
     long_context: LongContextPlan | None = None
     checkpoint: CheckpointPlan | None = None
     #: How long, at least, each round's server may take to be ready (``TestCall.boot_budget_sec``); ``None``: the default
@@ -501,6 +516,7 @@ class Procedure:
             silence_timeout_sec=r.number("silence_timeout_sec", minimum=1) or 1.0,
             deadline_unix=r.number("deadline_unix", minimum=0) or 0.0,
             base_launch=_base_launch(r.optional(_BASE_LAUNCH), r.at(_BASE_LAUNCH)),
+            server_pins=_server_pins(r.optional(_SERVER_PINS), r.at(_SERVER_PINS)),
             long_context=_long_context(r.optional(_LONG_CONTEXT), r.at(_LONG_CONTEXT)),
             checkpoint=_checkpoint(r.optional(_CHECKPOINT), r.at(_CHECKPOINT)),
             boot_budget_sec=r.number(_BOOT_BUDGET, minimum=1, optional=True),
@@ -519,6 +535,8 @@ class Procedure:
         }
         if self.base_launch is not None:
             document[_BASE_LAUNCH] = self.base_launch.to_document()
+        if self.server_pins:
+            document[_SERVER_PINS] = self.server_pins.to_document()
         if self.long_context is not None:
             document[_LONG_CONTEXT] = self.long_context.to_document()
         if self.checkpoint is not None:

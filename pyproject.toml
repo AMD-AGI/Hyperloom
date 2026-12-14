@@ -144,7 +144,7 @@ dev = [
 
 [project.scripts]
 hyperloom = "hyperloom.cli:main"
-# Built-in kernel-opt agent. The orchestrator dispatches
+# Built-in kernel-opt agent. Multi-branch specialists run
 # ``python -m kernelforge.cli`` directly; this is for interactive use.
 kernelforge = "kernelforge.cli:main"
 hyperloom-kb = "hyperloom_kb.cli:main"
@@ -194,12 +194,12 @@ exclude = [
     "kernelforge.examples.*",
     "kernelforge.knowledge.local_wiki.resources",
     "kernelforge.knowledge.local_wiki.resources.*",
-    # Scripted launch backends and a virtual clock: scaffolding a
-    # test drives, not a runtime component. Nothing in the shipped tree imports
-    # it, and the production launch boundary it substitutes
-    # (``actions/executors/launch_backend.py``) ships as normal.
-    "hyperloom.orchestrator.rehearsal",
-    "hyperloom.orchestrator.rehearsal.*",
+    # Scripted rounds and a virtual clock: scaffolding a test drives, not a
+    # runtime component. Nothing in the shipped tree imports it, and the
+    # production boundary it substitutes (``inference_suite.run_round``) ships
+    # as normal.
+    "hyperloom.rounds.rehearsal",
+    "hyperloom.rounds.rehearsal.*",
 ]
 
 [tool.setuptools.data-files]
@@ -239,8 +239,6 @@ hyperloom = [
     "hosted/*.sh",
     # The baseline and profile point configurations, resolved by hyperloom.rounds.shipped_configs.
     "rounds/configs/*.yaml",
-    "orchestrator/prompts/*.md",
-    "orchestrator/prompts/references/*.md",
     # The reference rule pack a session reads when HYPERLOOM_RULE_PACK names no other; importing outside_facts fails without it.
     "common/outside_facts/packs/*.yaml",
 ]
@@ -249,20 +247,9 @@ hyperloom = [
     "assets/*.sh",
     "assets/*.example",
 ]
-"hyperloom.inference_optimizer" = [
-    # Host-side evidence probe, injected into the benchmark process via a
-    # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
-    # installs can arm it.
-    "assets/host_probe/*.py",
-]
 "hyperloom.agents.quantization" = [
     "SKILL.md",
     "README.md",
-]
-# Breakdown skill assets; the only SKILL.md under src/ that did not ship.
-"hyperloom.inference_optimizer.breakdown" = [
-    "*.md",
-    "contracts/*.json",
 ]
 # KernelForge's read-only resources live with their owning features and are
 # resolved through ``kernelforge.config.resources.resource_path``. The globs are
@@ -351,26 +338,12 @@ omit = [
     # Kernel tools that need real traces or a live framework install.
     "src/hyperloom/trace_analysis/tracelens/tracelens_analysis.py",
     "src/hyperloom/trace_analysis/tracelens/tracelens_skill_runner.py",
-    "src/hyperloom/orchestrator/kernel/apply_kernel_patch.py",
-    "src/hyperloom/orchestrator/kernel/patch_restore.py",
-    "src/hyperloom/orchestrator/kernel/patch_snapshot.py",
-    "src/hyperloom/orchestrator/kernel/patch_source_check.py",
-    "src/hyperloom/orchestrator/kernel/patch_jit_cache.py",
-    "src/hyperloom/orchestrator/kernel/patch_rebuild.py",
-    # GEAK runner (subprocess submit).
-    "src/hyperloom/orchestrator/kernel/geak_runner.py",
     # quantization_agent CLI driver (argparse entrypoint).
     "src/hyperloom/agents/quantization/cli.py",
     # lm-eval model class, imported only inside the eval process; CI does not install lm-eval.
     "src/inference_suite/eval/model.py",
-    # Breakdown collectors — exercised end-to-end by the breakdown export tests.
-    "src/hyperloom/inference_optimizer/breakdown/collectors/*",
     # Operator CLIs, not library code.
     "src/hyperloom/host_setup/check.py",
-    # Subprocess-heavy benchmark drivers.
-    "src/hyperloom/orchestrator/actions/executors/profile.py",
-    "src/hyperloom/orchestrator/actions/executors/baseline.py",
-    "src/hyperloom/orchestrator/actions/executors/benchmark_run/*",
     # --- kernelforge (ported verbatim from KernelForge's own omit list) ---
     "*/test_*.py",
     # Shipped sample drivers, reference kernels, and local-wiki assets.
@@ -619,11 +592,7 @@ ignorelist = ["aiter"]
 "**/tests/**/*.py" = ["F811", "E402", "F841", "C408", "A002", "A006"]
 # Modules whose imports sit below the module-level constants / helpers they
 # close over (cycle-safe or lazy ordering).
-"src/hyperloom/orchestrator/loop/coordinator.py" = ["E402"]
-"src/hyperloom/orchestrator/state/shared_state.py" = ["E402"]
-"src/hyperloom/orchestrator/specialists/runner.py" = ["E402"]
 "src/hyperloom/roofline/roofline_ceiling.py" = ["E402"]
-"src/hyperloom/orchestrator/prompts/specialist_prompt_builder.py" = ["E402"]
 # The import sits under the comment block explaining why the attribute name is
 # shared with kernelforge.agent_backends rather than redeclared here.
 "src/kernelforge/workflows/forge_fusion/llm_failure.py" = ["E402"]
@@ -632,7 +601,6 @@ ignorelist = ["aiter"]
 # Keyword names that mirror a stdlib signature callers already use:
 # ``subprocess.run(input=...)`` and ``BaseHTTPRequestHandler.log_message(format, ...)``.
 # Renaming them would break keyword callers / the override.
-"src/hyperloom/rounds/git.py" = ["A002"]
 "src/kernelforge/utils/git.py" = ["A002"]
 "src/hyperloom_kb/http_service.py" = ["A002"]
 # Naive local-time timestamps are part of these files' on-disk / directory-name
@@ -641,8 +609,7 @@ ignorelist = ["aiter"]
 "src/kernelforge/workflows/forge_loop/campaign/experiment.py" = ["DTZ005"]
 "src/kernelforge/workflows/forge_loop/campaign/schema.py" = ["DTZ005"]
 "src/kernelforge/agent_backends/usage_ledger.py" = ["DTZ005"]
-"src/hyperloom/orchestrator/actions/executors/benchmark_run/bringup.py" = ["DTZ001"]
-"src/hyperloom/orchestrator/rehearsal/scenario.py" = ["DTZ001"]
+"src/hyperloom/rounds/rehearsal/scenario.py" = ["DTZ001"]
 # These call the root logger directly; a root-level call configures logging on
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.

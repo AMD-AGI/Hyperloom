@@ -62,6 +62,10 @@
     "options": {
       "type": "object",
       "properties": {
+        "source_changes": {
+          "type": "boolean",
+          "description": "false holds the multi-branch session to server arguments and environment variables (run --no-source-changes): its toolbox refuses every test whose recipe holds a patch or a kernel artifact. Not taken with multibranch.autonomous_agents, a multibranch.dev_leases above 0, nor multibranch.workload scriptable."
+        },
         "eval": {"const": true, "description": "The accuracy eval cannot be turned off; false is refused."}
       }
     },
