@@ -40,7 +40,6 @@ def test_reads_every_field_of_a_fixed_point(tmp_path: Path) -> None:
                     "quant_scheme": "fp8",
                     "inferencex_path": "/ix ",
                     "envs": {"TP": 8, "EXTRA_VLLM_ARGS": "--x"},
-                    "workload_spec": {"kind": "trace"},
                     "profiler": {"torch_profiler": {"enabled": True}},
                     "server_lifecycle": {"server_ready_timeout_s": 900},
                 }
@@ -59,7 +58,6 @@ def test_reads_every_field_of_a_fixed_point(tmp_path: Path) -> None:
         quant_scheme="fp8",
         inferencex_path="/ix",
         envs={"TP": 8, "EXTRA_VLLM_ARGS": "--x"},
-        workload_spec={"kind": "trace"},
         agentx=False,
         agentx_launch=point.agentx_launch,
         torch_profiler=True,
@@ -83,7 +81,6 @@ def test_absent_fields_read_empty() -> None:
         point.quant_scheme,
         point.inferencex_path,
         dict(point.envs),
-        dict(point.workload_spec),
     ) == (
         "",
         "",
@@ -92,7 +89,6 @@ def test_absent_fields_read_empty() -> None:
         "",
         "",
         "",
-        {},
         {},
     )
     assert (point.agentx, point.torch_profiler, point.server_ready_timeout_s) == (False, False, None)
@@ -185,7 +181,6 @@ def test_the_point_is_a_copy_the_reader_cannot_change() -> None:
         {"benchmark": None},
         {"benchmark": "x"},
         {"benchmark": {"envs": "x"}},
-        {"benchmark": {"workload_spec": "x"}},
         {"benchmark": {"agentx": {"launch_overrides": []}}},
         {"benchmark": {"agentx": {"launch_overrides": {"append_args": "--a"}}}},
         {"benchmark": {"agentx": {"launch_overrides": {"unset_env": "B"}}}},

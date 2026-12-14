@@ -12,10 +12,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .kernel_tools_harness import sourceable_kernel_tools
+from .agent_tools_harness import sourceable_agent_tools
 
 
-INSTALL_SCRIPT = Path(__file__).resolve().parents[1] / "assets" / "install_kernel_tools.sh"
+INSTALL_SCRIPT = Path(__file__).resolve().parents[1] / "assets" / "install_agent_tools.sh"
 
 # The env file's whole subject is "was this name already exported at launch", so every name these tests reason about
 # has to start out unset regardless of what the operator's shell carries.
@@ -49,10 +49,8 @@ class KernelAgentEnvCredentialPrecedenceTest(unittest.TestCase):
 
     def _write_env_file(self, workdir: Path, repo_root: Path) -> Path:
         """Generate ``kernel-agent.env.sh`` with the install-time credentials."""
-        sourceable = sourceable_kernel_tools(workdir)
+        sourceable = sourceable_agent_tools(workdir)
         kernel_agent_env = workdir / "runtime" / "kernel-agent.env.sh"
-        # GEAK_ROOT preset: an unset one makes the installer resolve GEAK_REF through ``git ls-remote``, which would
-        # put this test on the network.
         script = f"""
 set -euo pipefail
 export ANTHROPIC_API_KEY={_INSTALL_KEY}
@@ -63,7 +61,6 @@ export USER_DATA_PATH={workdir!s}
 export HYPERLOOM_RUNTIME_DIR={workdir / "runtime"!s}
 export KERNEL_AGENT_ENV={kernel_agent_env!s}
 export INFERENCEX_PATH=/data/.cache/InferenceX@abc1234
-export GEAK_ROOT={workdir / "geak"!s}
 CHECK_ONLY=0
 DRY_RUN=0
 source {sourceable!s}

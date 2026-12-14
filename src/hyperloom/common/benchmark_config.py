@@ -52,8 +52,7 @@ class BenchmarkPoint:
     Text fields absent from the block are ``""``; ``envs`` keeps each value as the YAML gave it. ``agentx_launch`` is
     read whenever the block's ``agentx`` is a mapping, whether or not it is ``enabled``. ``torch_profiler`` is whether
     ``profiler.torch_profiler.enabled`` is ``true``; ``server_ready_timeout_s`` is the number
-    ``server_lifecycle.server_ready_timeout_s`` carries, ``None`` when it carries none. ``workload_spec`` is the replay
-    shape only AgentX materializations carry.
+    ``server_lifecycle.server_ready_timeout_s`` carries, ``None`` when it carries none.
     """
 
     framework: str
@@ -66,7 +65,6 @@ class BenchmarkPoint:
     quant_scheme: str
     inferencex_path: str
     envs: Mapping[str, Any]
-    workload_spec: Mapping[str, Any]
     agentx: bool
     agentx_launch: AgentxLaunch
     torch_profiler: bool
@@ -98,7 +96,6 @@ class BenchmarkPoint:
             quant_scheme=_text(block, "quant_scheme"),
             inferencex_path=_text(block, "inferencex_path").strip(),
             envs=_mapping(block.get("envs"), source),
-            workload_spec=_mapping(block.get("workload_spec"), source),
             agentx=is_agentx(block),
             agentx_launch=AgentxLaunch(
                 env=_mapping(launch.get("env"), source),

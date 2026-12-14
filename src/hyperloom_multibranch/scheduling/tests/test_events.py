@@ -50,7 +50,7 @@ from hyperloom_multibranch.scheduling.events import (
 )
 from hyperloom_multibranch.scheduling.integrator import MergeReport
 from hyperloom_multibranch.scheduling.requests import SessionTests, integration_test_request
-from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
+from hyperloom_multibranch.scheduling.settings import InferenceXShape, Workload
 from hyperloom_multibranch.toolbox.analysis import CODE_NO_EXECUTOR, CODE_PROFILE_UNVERIFIED
 from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom_multibranch.toolbox.tests import fake_model
@@ -59,7 +59,7 @@ from hyperloom_multibranch.toolbox.tools.base import JobStatus
 
 METRIC = "output_throughput"
 BAR = 2.0
-INFERENCEX = Workload("org/model", "vllm", 1, 16, "fp8", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 1024))
+INFERENCEX = Workload("org/model", "vllm", 1, 16, "fp8", "mi355x", InferenceXShape(1024, 1024))
 AGENTX = replace(INFERENCEX, inferencex=None)
 
 

@@ -18,9 +18,7 @@ _COMPONENTS = frozenset(
         "orchestration",
         "kernel_agent",
         "specialist",
-        "geak",
         "forge",
-        "tracelens",
         "breakdown",
         # Framework-side reasoning (agent ranker, audit refinement, KB synthesis) and the quantization agent.
         "framework",
@@ -42,9 +40,7 @@ _TAGGED_ENTRY_POINTS = frozenset(
         "anthropic_messages",
         "chat_completion",
         "claude_sdk_env_options",
-        "CodexSession",
         "inject_env",
-        "run_codex_turn",
     }
 )
 
@@ -109,7 +105,7 @@ def test_every_llm_entry_point_call_names_its_attribution(field: str) -> None:
     assert not offenders, f"LLM call sites with no {field}:\n" + "\n".join(offenders)
     # Guard the guard: a rename that emptied _TAGGED_ENTRY_POINTS would otherwise turn this into a test that always
     # passes.
-    assert seen >= 14, f"only {seen} LLM call sites found; the scan is no longer finding them"
+    assert seen >= 11, f"only {seen} LLM call sites found; the scan is no longer finding them"
 
 
 def test_component_labels_come_from_the_closed_vocabulary() -> None:
@@ -124,4 +120,4 @@ def test_component_labels_come_from_the_closed_vocabulary() -> None:
             if keyword.value.value not in _COMPONENTS:
                 offenders.append(f"{relative}:{node.lineno}: {name}(component={keyword.value.value!r})")
     assert not offenders, "LLM call sites naming an unknown component:\n" + "\n".join(offenders)
-    assert checked >= 2, f"only {checked} literal components found; the scan is no longer finding them"
+    assert checked >= 1, f"only {checked} literal components found; the scan is no longer finding them"

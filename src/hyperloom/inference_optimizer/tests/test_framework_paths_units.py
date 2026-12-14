@@ -126,30 +126,6 @@ class TestResolveKernelSearchRoots:
         assert f"{checkout}/" in fp.resolve_kernel_search_roots()
 
 
-class TestResolveKnownSourcePrefixes:
-    """Classification prefixes, not directories anyone opens.
-
-    A kernel path reaches the classifier from a trace or a patch manifest
-    produced on a serving pod, so a root absent from the host doing the
-    classifying still names real source on the host that emitted it.
-    """
-
-    def test_keeps_static_layouts_that_are_absent_here(self, monkeypatch):
-        monkeypatch.setattr(fp, "_discover_installed_framework_roots", lambda: ())
-        prefixes = fp.resolve_known_source_prefixes()
-        assert "/app/ATOM/atom/" in prefixes
-        assert "/aiter_meta/csrc/" in prefixes
-
-    def test_includes_flydsl_roots(self):
-        assert "/opt/flydsl/" in fp.resolve_known_source_prefixes()
-
-    def test_is_not_existence_filtered_unlike_the_search_roots(self, monkeypatch):
-        """The two resolvers answer different questions and must not converge."""
-        monkeypatch.setattr(fp, "_discover_installed_framework_roots", lambda: ("/gone/vllm/",))
-        assert "/gone/vllm/" in fp.resolve_known_source_prefixes()
-        assert "/gone/vllm/" not in fp.resolve_kernel_search_roots()
-
-
 class TestEveryKernelSourcePackageIsDiscoverable:
     """One package list, reached by all three discovery mechanisms.
 

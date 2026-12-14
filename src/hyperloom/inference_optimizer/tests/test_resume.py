@@ -32,7 +32,7 @@ class TestN24KernelAgentEnvHardFail:
         for var in (
             "KERNEL_AGENT_ENV",
             "USER_DATA_PATH",
-            "GEAK_CLAUDE_MODEL",
+            "INFERENCEX_PATH",
         ):
             monkeypatch.delenv(var, raising=False)
 
@@ -75,27 +75,27 @@ class TestN24KernelAgentEnvHardFail:
 
     def test_sources_vars_on_success(self, tmp_path, monkeypatch, capsys):
         _installed_env_file(tmp_path, monkeypatch).write_text(
-            "# valid env file\nexport GEAK_CLAUDE_MODEL=file-model\n",
+            "# valid env file\nexport INFERENCEX_PATH=/file/InferenceX\n",
             encoding="utf-8",
         )
         cli_preflight_env.load_kernel_agent_env_fallback()
         import os as _os
 
-        assert _os.environ["GEAK_CLAUDE_MODEL"] == "file-model"
+        assert _os.environ["INFERENCEX_PATH"] == "/file/InferenceX"
         out = capsys.readouterr().out
         assert "loaded" in out
         assert "kernel-agent" in out
 
     def test_env_wins_over_file(self, tmp_path, monkeypatch, capsys):
         _installed_env_file(tmp_path, monkeypatch).write_text(
-            "export GEAK_CLAUDE_MODEL=file-model\n",
+            "export INFERENCEX_PATH=/file/InferenceX\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("GEAK_CLAUDE_MODEL", "shell-model")
+        monkeypatch.setenv("INFERENCEX_PATH", "/shell/InferenceX")
         cli_preflight_env.load_kernel_agent_env_fallback()
         import os as _os
 
-        assert _os.environ["GEAK_CLAUDE_MODEL"] == "shell-model"
+        assert _os.environ["INFERENCEX_PATH"] == "/shell/InferenceX"
 
     def test_credential_fallback_block_parses_without_warnings(
         self,
@@ -134,7 +134,7 @@ class TestN24KernelAgentEnvHardFail:
     ):
         custom = tmp_path / "custom-loc.sh"
         custom.write_text(
-            "export GEAK_CLAUDE_MODEL=file-model\n",
+            "export INFERENCEX_PATH=/file/InferenceX\n",
             encoding="utf-8",
         )
         monkeypatch.setenv("KERNEL_AGENT_ENV", str(custom))

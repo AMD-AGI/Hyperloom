@@ -29,10 +29,8 @@ Each group of variables has its own reference page:
 | [Experience KB](environment-variables/env-vars-experience-kb.md) | Knowledge-base storage, retrieval, and publishing settings |
 | [Multi-branch RSI archive](environment-variables/env-vars-rsi-archive.md) | RSI snapshot archive location and retention |
 | [Multi-branch prompt-cache TTL](environment-variables/env-vars-prompt-cache-ttl.md) | Per-branch prompt-cache time-to-live settings |
-| [Kernel-opt backend selection](environment-variables/env-vars-kernel-backend.md) | GEAK, Forge, and kernel agent backend switches |
+| [Kernel optimization](environment-variables/env-vars-kernel-backend.md) | aiter tuned-config hit logging and KernelForge settings |
 | [Fusion lane](environment-variables/env-vars-fusion-lane.md) | Calibration of forge-fuse's predicted fusion gain |
-| [KERNEL lane behaviour](environment-variables/env-vars-kernel-lane.md) | Tick cadence, idle policy, and lane scheduling |
-| [Codex (OpenAI) agent sandbox](environment-variables/env-vars-codex-sandbox.md) | OpenAI Codex agent execution environment |
 | [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode, hand-off variables, and sweep script |
 | [Quantization](environment-variables/env-vars-quantization.md) | The Quark checkout `hyperloom quantize` uses |
 | [Enablement admission](environment-variables/env-vars-enablement.md) | Phase and feature enablement gates |
@@ -41,9 +39,6 @@ Each group of variables has its own reference page:
 | [CPU placement on a shared host](environment-variables/env-vars-cpu-placement.md) | Pinning benchmark servers and native builds to specific CPU ranges |
 | [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md) | Reading model weights into the page cache while the server boots |
 | [Reactor budgets](environment-variables/env-vars-reactor-budgets.md) | Token and time budgets for reactor phases |
-| [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md) | TraceLens's report of a profile's trace beside the trace digest, as reference material |
-| [TraceLens analysis route](environment-variables/env-vars-tracelens-route.md) | The optional TraceLens report's route: agent or non-llm |
-| [TraceLens analysis budgets](environment-variables/env-vars-tracelens-budgets.md) | Idle timeouts of the optional TraceLens report's agent route |
 | [Framework / source-tree discovery](environment-variables/env-vars-framework-discovery.md) | Framework detection and source-tree search settings |
 | [Targeted builds (Rung 5)](environment-variables/env-vars-targeted-builds.md) | Rung 5 targeted-build controls and overrides |
 | [Security compatibility switches](environment-variables/env-vars-security.md) | Agent isolation, bubblewrap, and security policy switches |

@@ -6,26 +6,17 @@
 from __future__ import annotations
 
 import logging
-import time
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPointError, read_benchmark_point
-from hyperloom.common.kfd_topology import KfdUnreadable, card_vram, vram_busy
 from hyperloom.common.ports import pick_server_port
 from hyperloom.frameworks import framework_registry
-from inference_suite import PidfileError, stop
-from inference_suite.contracts.layout import SERVER_PID
 
 
 log = logging.getLogger(__name__)
-
-#: How often a hand-off re-reads VRAM while it waits for the GPUs to drain.
-_GPU_FREE_POLL_SECONDS = 5.0
-
 
 # The port ``resolve_lifecycle_params`` reports for a point it does not hold a server for. No round boots on it: a
 # point naming no ``PORT`` gets a free one where its round reads it (``suite.rounds._round_point``).
@@ -99,92 +90,3 @@ def inject_lifecycle_settings(bench: dict[str, Any], settings: dict[str, Any]) -
         pid_dir=settings["pid_dir"],
         port=int(settings["port"]),
     )
-
-
-def reap_orphaned_servers(session_dir: Path | str) -> list[int]:
-    """Stop every server a pidfile under this session's ``runs/`` still records; return the pids signalled.
-
-    Each ``server.pid`` directory goes through :func:`inference_suite.stop`: the recorded pid is signalled only while
-    its start time still matches, and once that leader is gone its workers are found by the pidfile's run mark, so a
-    co-located session's server and a recycled pid are never touched. A pidfile whose server outlives SIGKILL is kept.
-    A ``server.pid`` the suite did not write -- an agent that started a server by hand in its worktree records a bare
-    pid under the same name -- is logged and left alone: it names no run mark to reap by, and one stray file must not
-    abort the reap of every other server, nor the phase that asked for it.
-    """
-    runs = Path(session_dir) / "runs"
-    reaped: list[int] = []
-    for pid_dir in _suite_pid_dirs(runs):
-        try:
-            outcome = stop(pid_dir)
-        except PidfileError as exc:
-            log.warning("orphan-reaper: skipping %s, not a server.pid inference_suite wrote: %s", pid_dir, exc)
-            continue
-        reaped.extend(outcome.reaped)
-        if outcome.survivors:
-            log.error("orphan-reaper: pids %s from %s outlived SIGKILL", list(outcome.survivors), pid_dir)
-    return reaped
-
-
-def _suite_pid_dirs(root: Path) -> list[Path]:
-    """Every pid_dir under ``root`` holding an inference_suite ``server.pid``."""
-    return [pidfile.parent for pidfile in sorted(root.rglob(SERVER_PID))] if root.is_dir() else []
-
-
-class GpuHandoff(NamedTuple):
-    """Whether the GPUs a hand-off names are free, and what freeing them took."""
-
-    #: This session's leftover servers that were stopped first.
-    reaped: list[int]
-    #: ``(card, used_mib, total_mib)`` for every named card still busy at the deadline.
-    busy: list[tuple[int, float, float]]
-    #: The directories whose ``server.pid`` outlived the reap, when ``busy`` is non-empty.
-    holders: list[str]
-    #: Why the cards could not be checked at all; empty when they were.
-    unverified: str
-
-
-def free_gpus_for_handoff(
-    session_dir: Path | str,
-    cards: Sequence[int] | None,
-    *,
-    timeout_sec: float,
-    poll_sec: float = _GPU_FREE_POLL_SECONDS,
-) -> GpuHandoff:
-    """Stop this session's leftover servers, then wait up to ``timeout_sec`` for ``cards`` to be free.
-
-    A card is free when :func:`hyperloom.common.kfd_topology.vram_busy` says so: no process the kernel lists holds more
-    than 1 GiB on it, or, where that list cannot be read, its used VRAM is at most the larger of 1% of the card and
-    1 GiB.
-
-    For a caller holding every serving lane: no round of this session can be serving then, so a server its pidfiles
-    still name was left behind by a teardown that never reached it. The reap runs whatever VRAM reads, since a
-    leftover still loading weights holds none yet.
-
-    Args:
-        session_dir: The session whose ``runs/`` pidfiles name the leftovers.
-        cards: The cards, numbered the way ``ROCR_VISIBLE_DEVICES`` numbers them; ``None`` when the caller could not
-            resolve them, which still reaps but verifies nothing.
-        timeout_sec: How long the cards are given to drain.
-        poll_sec: How often VRAM is re-read meanwhile.
-
-    Returns:
-        What was reaped, and either which cards were still busy at the deadline and who holds them, or why the cards
-        could not be checked.
-    """
-    reaped = reap_orphaned_servers(session_dir)
-    if cards is None:
-        return GpuHandoff(reaped, [], [], "the cards could not be resolved to physical GPU indices")
-    deadline = time.monotonic() + max(0.0, timeout_sec)
-    while True:
-        try:
-            usage = card_vram(cards)
-        except KfdUnreadable as exc:
-            return GpuHandoff(reaped, [], [], str(exc))
-        busy = [(card, gpu.used_mib, gpu.total_mib) for card, gpu in sorted(usage.items()) if vram_busy(gpu)]
-        if not busy:
-            return GpuHandoff(reaped, [], [], "")
-        if time.monotonic() >= deadline:
-            return GpuHandoff(
-                reaped, busy, [str(pid_dir) for pid_dir in _suite_pid_dirs(Path(session_dir) / "runs")], ""
-            )
-        time.sleep(poll_sec)

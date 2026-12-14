@@ -41,7 +41,6 @@ from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom_common.gpu_card import GpuCard, session_card
-from hyperloom_common.env import forge_explicitly_enabled
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
 from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings
@@ -151,7 +150,6 @@ from hyperloom_multibranch.scheduling.settings import (
     AGENT_PORT,
     SHARE_MINUTES,
     InferenceXShape,
-    KernelOptimizer,
     OperatorScript,
     ScriptableShape,
     Workload,
@@ -210,9 +208,7 @@ from hyperloom_multibranch.toolbox.mcp_tools import McpSpecialistTokens
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.tests.test_option_reviews import HELP
 
-WORKLOAD = Workload(
-    "/models/Llama-3-8B", "sglang", 2, 16, "bf16", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 512)
-)
+WORKLOAD = Workload("/models/Llama-3-8B", "sglang", 2, 16, "bf16", "mi355x", InferenceXShape(1024, 512))
 AGENTX = replace(WORKLOAD, inferencex=None)
 DATASET = "/data/prompts.jsonl"
 ON_A_DATASET = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, DATASET))
@@ -275,7 +271,6 @@ def test_the_workload_reaches_the_renderer_as_hyperloom_optimize_exports_it(monk
         "FRAMEWORK": "sglang",
         "MODEL_PATH": "/models/Llama-3-8B",
         "GPU_TYPE": "mi355x",
-        "KERNEL_OPT_BACKEND_ORDER": "forge",
     }
 
 
@@ -527,23 +522,12 @@ def test_the_agents_spec_hands_their_review_gate_over_as_the_session_says() -> N
     assert _agent_spec(WORKLOAD).review == ""
 
 
-@pytest.mark.parametrize("optimizer", list(KernelOptimizer))
-def test_the_kernel_optimizer_flag_picks_the_backend_kernel_tuning_runs(
-    optimizer: KernelOptimizer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    for name, value in workload_environment(replace(WORKLOAD, kernel_optimizer=optimizer)).items():
-        monkeypatch.setenv(name, value)
-    assert forge_explicitly_enabled() is (optimizer is KernelOptimizer.FORGE)
-
-
 def test_the_model_is_exported_as_the_directory_a_server_loads_it_from(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "Llama-3-8B").mkdir()
     monkeypatch.setenv("HL_MODEL_BASE", str(tmp_path))
-    hub_id = Workload(
-        "meta-llama/Llama-3-8B", "vllm", 1, 1, "fp8", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1, 1)
-    )
+    hub_id = Workload("meta-llama/Llama-3-8B", "vllm", 1, 1, "fp8", "mi355x", InferenceXShape(1, 1))
     assert workload_environment(hub_id)["MODEL_PATH"] == str(tmp_path / "Llama-3-8B")
 
 
@@ -1090,7 +1074,7 @@ async def _peers(
         ProcessRegistry(layout.pids, clock),
         blobs,
         RefusingCritic(),
-        {"geak": layout.reference / "geak"},
+        {"notes": layout.reference / "notes"},
         dev_leases,
         (),
         reference_script,
@@ -2310,13 +2294,13 @@ def test_the_specialists_read_the_session_s_references_and_the_model_directory_i
 ) -> None:
     (tmp_path / "models" / "Llama-3-8B").mkdir(parents=True)
     monkeypatch.setenv("HL_MODEL_BASE", str(tmp_path / "models"))
-    references = {"geak": tmp_path / "MB-reference" / "geak"}
+    references = {"notes": tmp_path / "MB-reference" / "notes"}
     served = replace(WORKLOAD, model="meta-llama/Llama-3-8B")
     unknown = replace(WORKLOAD, model="meta-llama/Not-Here")
 
     session = tmp_path / "session"
     assert specialist_readable(references, served, BASE, session) == (
-        references["geak"],
+        references["notes"],
         tmp_path / "models" / "Llama-3-8B",
     )
     assert specialist_readable({}, unknown, BASE, session) == ()
@@ -2346,8 +2330,8 @@ def test_a_confined_specialist_is_shown_the_model_files_and_no_test_output_of_an
     workspace = layout.branch_dir("s1") / "workspace"
     (workspace / "worktree").mkdir(parents=True)
     layout.branch_dir("s2").mkdir()
-    references = {"geak": layout.reference / "geak"}
-    references["geak"].mkdir(parents=True)
+    references = {"notes": layout.reference / "notes"}
+    references["notes"].mkdir(parents=True)
     workload = replace(WORKLOAD, model=str(served), framework="llamacpp")
 
     readable = specialist_readable(references, workload, ServerBase(args=f"-ngl 99 -md {draft}"), layout.root)
@@ -2355,7 +2339,7 @@ def test_a_confined_specialist_is_shown_the_model_files_and_no_test_output_of_an
     policy = specialist_confinement(place, sys.executable, {"PATH": "/usr/bin:/bin", REAP_MARK_ENV: "mark-1"}).policy()
 
     assert readable[1:] == ((served, weights, draft) if loose else (served, store, drafts))
-    for reached in (workspace, served / "t.gguf", weights, draft, references["geak"]):
+    for reached in (workspace, served / "t.gguf", weights, draft, references["notes"]):
         assert shown(policy, reached), reached
     for hidden in (*logs, layout.toolbox, layout.blackboard, layout.branch_dir("s2"), tmp_path / "models" / "other"):
         assert not shown(policy, hidden), hidden

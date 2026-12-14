@@ -49,7 +49,7 @@ from hyperloom_multibranch.scheduling.final import (
     pick_final,
     sweep_curve,
 )
-from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload, sweep_concs
+from hyperloom_multibranch.scheduling.settings import InferenceXShape, Workload, sweep_concs
 from hyperloom_multibranch.scheduling.requests import SessionChecks, SessionTests, integration_test_request
 from hyperloom_multibranch.scheduling.tests.peer_fakes import (
     BASE_IMAGE_DIGEST,
@@ -70,7 +70,7 @@ from hyperloom_multibranch.toolbox.tests.fake_model import Fate
 
 METRIC = "output_throughput"
 CONC = 64
-WORKLOAD = Workload("org/model", "vllm", 8, CONC, "fp8", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 1024))
+WORKLOAD = Workload("org/model", "vllm", 8, CONC, "fp8", "mi355x", InferenceXShape(1024, 1024))
 START = 100.0
 #: Far longer than FINAL's reserve of any budget the tests set.
 VALIDATION_SECONDS = 24 * 3600.0

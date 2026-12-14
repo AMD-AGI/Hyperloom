@@ -79,12 +79,6 @@ The largest contributors are:
 If you only need long-term observability, the files you must preserve
 are `MB-reports/session_breakdown.json` and `MB-reports/MB-report.json`.
 
-When `USER_DATA_PATH` must stay on a cluster-wide shared mount, keep session
-directories there but, for Codex SDK turns, set `HYPERLOOM_RUNTIME_DIR` to a
-private node-local directory outside source checkouts (installers often default
-it to `$USER_DATA_PATH/runtime`, which follows the shared mount). See
-[Codex SDK turns stall](troubleshooting.md#codex-sdk-turns-stall).
-
 ---
 
 ## Kubernetes layout
@@ -110,9 +104,6 @@ Notes:
   GPU labels; the session measures on the cards visible in the pod.
 * Mount `USER_DATA_PATH` on a fast local SSD or NVMe (RWO). Network
   storage (NFS, WekaFS) works but adds latency to the blackboard's reads and writes.
-  If session outputs must use shared storage and Codex SDK turns are enabled,
-  also provide node-local disk for `HYPERLOOM_RUNTIME_DIR` (see
-  [Storage for `USER_DATA_PATH`](#storage-for-user_data_path)).
   (`RWO` = ReadWriteOnce, a persistent volume (PV) access mode.)
 * LLM calls go directly to the configured upstream gateway; no in-pod
   auth-proxy Service or NetworkPolicy is required.

@@ -20,7 +20,7 @@ BASE = "https://kb.example"
 CID = "inference:m:h:f"
 SID = "session-1"
 SESSION = f"{BASE}/v1/kb/{CID}/sessions/{SID}"
-SCOPE = {"kernel_optimizer": "forge", "tp": 8}
+SCOPE = {"tp": 8, "conc": 64}
 
 
 class _Reply(BytesIO):
@@ -122,10 +122,10 @@ def test_every_control_call_sends_its_method_route_and_body(service: _Service, c
             },
         ),
         ("POST", f"{BASE}/v1/kb/search", {"scheme": "kernel", "match": {}, "offset": 0, "limit": 50}),
-        ("GET", f"{BASE}/v1/kb/{CID}/sessions?kernel_optimizer=forge&tp=8", None),
+        ("GET", f"{BASE}/v1/kb/{CID}/sessions?tp=8&conc=64", None),
         ("GET", f"{BASE}/v1/kb/{CID}/sessions", None),
         ("GET", f"{BASE}/v1/kb/{CID}/sessions/top?metric=speedup&limit=4&offset=8", None),
-        ("GET", f"{BASE}/v1/kb/{CID}/views/hyperloom-recipe?kernel_optimizer=forge&tp=8", None),
+        ("GET", f"{BASE}/v1/kb/{CID}/views/hyperloom-recipe?tp=8&conc=64", None),
         (
             "POST",
             f"{BASE}/v1/kb/{CID}/champion",

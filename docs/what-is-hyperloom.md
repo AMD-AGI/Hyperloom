@@ -2,7 +2,7 @@
 myst:
   html_meta:
     "description": "Learn what Hyperloom is: an autonomous agentic system that optimizes LLM inference workloads on AMD GPUs through profiling, kernel optimization, and iterative benchmarking."
-    "keywords": "Hyperloom, what is Hyperloom, LLM inference, AMD GPU, ROCm, agentic optimization, GEAK, InferenceSuite, kernel optimization, optimization loop"
+    "keywords": "Hyperloom, what is Hyperloom, LLM inference, AMD GPU, ROCm, agentic optimization, InferenceSuite, kernel optimization, optimization loop"
 ---
 
 # What is Hyperloom?
@@ -18,7 +18,7 @@ and derives the roofline targets that seed the optimization search tree.
 
 Next, Hyperloom employs a self-evolving code optimization engine following an iterative agentic loop (Think
 → Decide → Implement → Benchmark). Arbor intelligently explores the optimization space using a Dynamic
-Specialist Agent and Knowledge Base. In parallel to Arbor, GEAK, a multi-agent GPU performance optimizer,
+Specialist Agent and Knowledge Base. In parallel to Arbor, KernelForge, the built-in kernel-optimization agent,
 optimizes "hot" kernels (kernels that have been identified as good candidates for optimization). Once optimizations are identified and validated, Hyperloom prepares
 the optimized code and generates a report with all proposed changes and expected performance improvements.
 This end-to-end automation enables developers to achieve significant performance improvements while
@@ -74,8 +74,8 @@ Hyperloom combines:
 - Trace analysis, identifying kernel bottlenecks through Hyperloom's own
   trace digest, over traces from
   [InferenceSuite](reference/inference-suite.md) profile rounds.
-- Kernel optimization through the
-  [GEAK](https://github.com/AMD-AGI/GEAK) backend.
+- Kernel optimization through
+  [KernelForge](components/kernelforge/what-is-kernelforge.md).
 - Agentic search space exploration through
   [Arbor](https://arxiv.org/abs/2606.12563), a tree-based cognition layer
   with dynamic agents, long-horizon campaigns, and self-evolving optimization
