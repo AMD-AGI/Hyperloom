@@ -297,6 +297,17 @@ def test_the_upgrade_page_names_every_command_2_0_leaves_out_and_the_way_to_1_x(
     assert not_carried.ONE_X in section, "the line a command answers with names this install; the page gives it too"
 
 
+def test_the_upgrade_page_names_every_command_2_0_does_not_have_yet():
+    """A command 2.0 will have answers "not yet". Once it is built it leaves the code's table, and the page must
+    stop saying it is not there; a command that joins the table must be said."""
+    text = UPGRADE.read_text(encoding="utf-8")
+    heading = "## A command 2.0 does not have yet"
+    if not cli._LATER:
+        assert heading not in text.splitlines(), "every command 2.0 was to have is built: the section goes"
+        return
+    assert set(re.findall(r"`hyperloom ([a-z][a-z-]*)`", _section(text, heading))) == set(cli._LATER)
+
+
 def test_a_command_the_upgrade_page_says_2_0_adds_is_one_the_front_door_has():
     section = _section(UPGRADE.read_text(encoding="utf-8"), "## A command 2.0 adds")
     added = set(re.findall(r"`hyperloom ([a-z][a-z-]*)", section))
