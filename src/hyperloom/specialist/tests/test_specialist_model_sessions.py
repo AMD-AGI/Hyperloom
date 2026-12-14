@@ -354,7 +354,7 @@ def test_a_lease_read_back_after_a_crash_finds_its_node_s_sandbox_and_one_of_a_n
     )
 
     assert again.sandbox.sandbox_id == "node:node-b" and again.node_cards == (3,)
-    with pytest.raises(SandboxGone, match="node-c, which this session was not given"):
+    with pytest.raises(SandboxGone, match="node-c is no node this session was given"):
         sandboxes.sandbox("a1", place, tmp_path / "src", NodeBranchLease("l2", "a1", (0,), tmp_path, {}, 8, "node-c"))
 
 
@@ -442,3 +442,15 @@ def test_an_agent_whose_sandbox_falls_back_to_unconfined_has_its_spend_read_from
         finally:
             asyncio.run(sandbox.stop())
             claude.rmdir()
+
+
+def test_the_branches_of_a_node_share_one_handle_which_says_when_the_node_is_gone(tmp_path):
+    told: list[str] = []
+    sandboxes = NodeAgentSandboxes(_Home(tmp_path), {"node-b": ("enter",)}, on_gone=lambda node, why: told.append(node))
+
+    handle = sandboxes.handle("node-b")
+    handle.on_gone("node-b", "no call reached it")
+
+    assert handle is sandboxes.handle("node-b") and told == ["node-b"]
+    with pytest.raises(SandboxGone, match="node-z is no node this session was given"):
+        sandboxes.handle("node-z")

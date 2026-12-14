@@ -190,12 +190,14 @@ class NodeAgentSandboxes:
     to enter (:class:`~hyperloom.sandbox.launch_line.LaunchLineSandbox`), rooted in the branch's session directory,
     which the node sees at the same path, and pinned to the lease's cards. Every other branch runs as ``home`` runs it.
 
-    The branches placed on one node share its handle, so a node no call reaches for long is gone for all of them. A
-    handle holds nothing but the node's name and its line: a run after a crash, which reads its lease from the lease
-    file, is given its sandbox again, as a lease this process did not grant is not refused here."""
+    The branches placed on one node share its handle (:meth:`handle`), so a node no call reaches for long is gone
+    for all of them, and ``on_gone`` is told so once, with the node and why. A handle holds nothing but the node's
+    name and its line: a run after a crash, which reads its lease from the lease file, is given its sandbox again,
+    as a lease this process did not grant is not refused here."""
 
     home: AgentSandboxes
     lines: Mapping[str, tuple[str, ...]]
+    on_gone: Callable[[str, str], None] | None = None
     _handles: dict[str, LaunchLineSandbox] = field(default_factory=dict, init=False)
     _placed: dict[Path, str] = field(default_factory=dict, init=False)
 
@@ -205,19 +207,29 @@ class NodeAgentSandboxes:
         if not isinstance(lease, NodeBranchLease):
             self._placed.pop(place.workspace, None)
             return self.home.sandbox(branch, place, source, lease)
-        if lease.node not in self.lines:
-            raise SandboxGone(f"lease {lease.lease_id} holds cards of {lease.node}, which this session was not given")
-        if lease.node not in self._handles:
-            self._handles[lease.node] = LaunchLineSandbox(lease.node, tuple(self.lines[lease.node]))
+        handle = self.handle(lease.node)
         self._placed[place.workspace] = lease.node
         return RemoteAgentSandbox(
-            self._handles[lease.node],
+            handle,
             place.workspace / SANDBOX_DIR,
             (source,),
             len(lease.gpu_ids),
             forwarded_env(os.environ),
             node_cards=lease.gpu_ids,
         )
+
+    def handle(self, node: str) -> LaunchLineSandbox:
+        """The one handle on ``node``'s container, made at its first use.
+
+        Raises:
+            SandboxGone: When this leg was not given ``node``.
+        """
+
+        if node not in self.lines:
+            raise SandboxGone(f"{node} is no node this session was given")
+        if node not in self._handles:
+            self._handles[node] = LaunchLineSandbox(node, tuple(self.lines[node]), on_gone=self.on_gone)
+        return self._handles[node]
 
     def claude_config(self, place: BranchPlace) -> Path:
         """Where the latest sandbox of ``place`` keeps its agent's transcripts: in the branch's session directory for
