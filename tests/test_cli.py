@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -80,7 +81,7 @@ def test_no_command_and_an_unknown_command_print_the_usage_and_exit_2(capsys):
         assert out.out == "" and out.err.startswith("usage: hyperloom <command>")
 
 
-@pytest.mark.parametrize("command", ["run", "final-only", "review", "quantize", "hosted"])
+@pytest.mark.parametrize("command", ["run", "final-only", "review", "hosted"])
 def test_a_command_2_0_leaves_out_says_so_and_exits_2(command, capsys):
     assert cli.main([command, "--session-dir", "/x"]) == 2
     err = capsys.readouterr().err
@@ -96,6 +97,34 @@ def test_conc_sweep_is_a_command_of_2_0_and_takes_a_session(tmp_path, capsys):
     with pytest.raises(SystemExit) as shown:
         cli.main(["conc-sweep", "--help"])
     assert shown.value.code == 0 and "75 handed over" in capsys.readouterr().out
+
+
+def test_quantize_is_a_command_of_2_0_with_1_x_s_flags(tmp_path, monkeypatch, capsys):
+    """Hyperloom 1.x's quantizer, carried: the same flags, and a JSON summary whose status sets the exit code."""
+    assert "quantize" in cli._usage().split("Commands of Hyperloom 1.x")[0]
+    with pytest.raises(SystemExit) as shown:
+        cli.main(["quantize", "--help"])
+    out = capsys.readouterr().out
+    assert shown.value.code == 0 and "usage: hyperloom quantize" in out
+    for flag in (
+        "--prompt",
+        "--workspace",
+        "--quark-root",
+        "--interactive",
+        "--acceptable-eval-gap",
+        "--max-requantize-attempts",
+        "--verbose",
+    ):
+        assert flag in out
+    # With no Quark checkout named, no agent is started: the summary says failed, and the exit code is 1.
+    monkeypatch.delenv("QUARK_ROOT", raising=False)
+    assert cli.main(["quantize", "--prompt", "fp8", "--workspace", str(tmp_path / "w")]) == 1
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["status"] == "failed" and summary["quantized_model_dir"] is None
+    assert summary["assessment"]["final"] == "quark_root_missing"
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["quantize", "--workspace", str(tmp_path / "w")])
+    assert refused.value.code == 2
 
 
 def test_a_command_2_0_will_carry_says_not_yet_and_exits_2(monkeypatch, capsys):
@@ -136,7 +165,7 @@ def test_the_version_is_2(capsys):
 
 def test_python_m_hyperloom_is_the_command():
     done = subprocess.run(
-        [sys.executable, "-m", "hyperloom", "quantize"], cwd=ROOT, capture_output=True, text=True, check=False
+        [sys.executable, "-m", "hyperloom", "hosted"], cwd=ROOT, capture_output=True, text=True, check=False
     )
     assert done.returncode == 2
-    assert done.stderr.strip() == not_carried.line("hyperloom quantize")
+    assert done.stderr.strip() == not_carried.line("hyperloom hosted")

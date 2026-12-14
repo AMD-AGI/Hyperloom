@@ -171,6 +171,8 @@ def test_the_package_s_data_files_are_files_of_the_tree():
     assert sorted(path.name for path in (ROOT / "hyperloom" / "host_setup" / "assets").glob("*.sh")) == [
         "install_baremetal.sh", "runtime_env.sh",
     ]  # fmt: skip
+    assert package_data["hyperloom.quantization"] == ["SKILL.md"]
+    assert (ROOT / "hyperloom" / "quantization" / "SKILL.md").is_file()
     for name in package_data["hyperloom.workflow"]:
         assert (ROOT / "hyperloom" / "workflow" / name).is_file()
 

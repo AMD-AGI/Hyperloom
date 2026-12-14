@@ -22,6 +22,7 @@ _COMMANDS: dict[str, tuple[str, str]] = {
     "optimize": ("hyperloom.frontdoor.optimize", "Run an optimization campaign on the engine"),
     "recover": ("hyperloom.frontdoor.recover", "Write a session's reports again after a run that ended badly"),
     "conc-sweep": ("hyperloom.frontdoor.sweep", "Sweep a finished session's two launches over concurrencies"),
+    "quantize": ("hyperloom.quantization.cli", "Quantize a model with AMD Quark, from a request in plain words"),
     # Not a command of 1.x: the engine's own command line, with the engine found and set up as a campaign's is.
     "arbor": ("hyperloom.frontdoor.passthrough", "Run a command of the engine's own (its check, status, pause, ...)"),
 }
@@ -30,7 +31,7 @@ _COMMANDS: dict[str, tuple[str, str]] = {
 _LATER: dict[str, str] = {}
 
 # Commands of 1.x that 2.0 leaves out.
-_NOT_CARRIED: tuple[str, ...] = ("run", "final-only", "review", "quantize", "hosted")
+_NOT_CARRIED: tuple[str, ...] = ("run", "final-only", "review", "hosted")
 
 # ``hyperloom session <command>``: the same three cases.
 _SESSION_COMMANDS: dict[str, tuple[str, str]] = {

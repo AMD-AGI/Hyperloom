@@ -111,6 +111,16 @@ keeps what it fetched. These say where that cache is, in this order.
 | --- | --- | --- |
 | `INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR` | `hyperloom/frontdoor/deliver.py` | The session `hyperloom session breakdown` and `hyperloom session state` read, when `--session-dir` is not given. Hyperloom 1.x's launcher set it, and a script that still does is served. |
 
+## Quantizing a model
+
+Read by `hyperloom quantize`, beside the agent's credential above.
+
+| Variable | Read in | What it does |
+| --- | --- | --- |
+| `QUARK_ROOT` | `hyperloom/quantization/driver/retry.py` | The AMD Quark checkout whose skills the quantizer drives, when `--quark-root` is not given. Without both, the command ends as failed before its agent starts. |
+| `HYPERLOOM_QUANT_STRICT_VALIDATION` | `hyperloom/quantization/driver/result_collector.py` | `0` lets a run whose validation was skipped end as partial. Without it, such a run fails. |
+| `PIP_IGNORE_REQUIRES_PYTHON` | `hyperloom/quantization/driver/runner.py` | Not read from the shell: the quantizer sets it to `1` for the tools its agent starts, so that Quark installs on Python 3.10. |
+
 ## Setup
 
 Read by `hyperloom setup`, beside `USER_DATA_PATH`, `HYPERLOOM_BENCH` and `HYPERLOOM_TOOL_CACHE` above.

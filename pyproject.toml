@@ -128,6 +128,8 @@ exclude = [
 hyperloom = ["skills/*/SKILL.md"]
 # Hyperloom 1.x's installer for a bare host, which `hyperloom setup` runs when asked.
 "hyperloom.host_setup" = ["assets/*.sh"]
+# The page `hyperloom quantize` gives its agent to follow.
+"hyperloom.quantization" = ["SKILL.md"]
 "hyperloom.workflow" = ["snakemake/Snakefile", "snakemake/flow.sh"]
 # install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client's lock; the runner's locks.
 inference_suite = ["install.sh", "agentx-client.lock", "runner*.lock"]

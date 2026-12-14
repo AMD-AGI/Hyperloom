@@ -94,11 +94,12 @@ check_imports() {
   "$py" -c "from importlinter.cli import lint_imports_command; lint_imports_command()" --no-cache
 }
 
-# The tree's own tests, the carried installer's, the contract tests of the carried suite, and every test of the
-# carried knowledge base: its three commands are part of what a user installs, and its tests need no network.
+# The tree's own tests, the carried installer's and the carried quantizer's, the contract tests of the carried
+# suite, and every test of the carried knowledge base: its three commands are part of what a user installs, and
+# its tests need no network.
 check_tests() {
-  "$py" -B -m pytest tests hyperloom/host_setup inference_suite/tests/test_import_contracts.py \
-    inference_suite/tests/test_staging.py hyperloom_kb/tests \
+  "$py" -B -m pytest tests hyperloom/host_setup hyperloom/quantization \
+    inference_suite/tests/test_import_contracts.py inference_suite/tests/test_staging.py hyperloom_kb/tests \
     -n "${CHECKS_WORKERS:-4}" -q -p no:cacheprovider
 }
 

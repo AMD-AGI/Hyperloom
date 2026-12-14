@@ -25,6 +25,9 @@ Hyperloom 2.0 is in development. This page says what holds today.
 - **`hyperloom conc-sweep SESSION`,** with a new meaning: in Hyperloom 1.x it swept a session of several
   branches, and in 2.0 it sweeps a finished campaign's session over concurrencies, or carries on a sweep
   that was cut.
+- **`hyperloom quantize`,** carried as it was: a request in plain words, an AMD Quark checkout named by
+  `QUARK_ROOT`, and a JSON summary whose status sets the exit code. A campaign does not quantize: `--quantize`
+  and `--quantize-scheme` are refused (below).
 - **The base launch,** resolved from your own launch file, else from the recipe sources for the model, the
   framework and the card.
 - **Every measurement is a round of InferenceSuite,** and an AgentX workload is asked for with the same
@@ -121,7 +124,6 @@ the Hyperloom that has the command: `pip install "hyperloom-inference-optimizer<
 | `hyperloom run` | runs several branches of work at once |
 | `hyperloom final-only` | the last step of such a run |
 | `hyperloom review` | the review between a run's map and its branches |
-| `hyperloom quantize` | quantizes a model |
 | `hyperloom hosted` | the hosted entry |
 | `hyperloom-multibranch` | the console script of the runs with several branches |
 
