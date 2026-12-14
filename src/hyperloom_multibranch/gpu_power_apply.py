@@ -5,7 +5,7 @@
 them back.
 
 The cards are set once, before anything runs, and restored when the session ends. The restore is
-:func:`restore_applied_settings`, which the command that applied calls on its way out, with ``atexit`` as a backstop.
+:func:`restore_applied_settings`, which the command that applied calls on its way out.
 From the moment the cards are set until they are restored, SIGTERM and SIGHUP end the process through that call
 instead of killing it: a session's own stop handling takes them over while its loop runs and hands them back when it
 closes, so the startup and close windows are covered too. A SIGKILL cannot be caught; the record it leaves behind is
@@ -17,7 +17,6 @@ directory alone.
 
 from __future__ import annotations
 
-import atexit
 import logging
 import os
 import signal
@@ -274,7 +273,7 @@ class AppliedPowerSettings:
 
     gpus: tuple[int, ...]
     originals: Mapping[int, Mapping[str, Any]]
-    recovered: tuple[int, ...] = ()
+    recovered: tuple[int, ...]
 
 
 def apply_declared_gpu_power_settings(declared: DeclaredPowerSettings, *, owner: str) -> AppliedPowerSettings:
@@ -427,11 +426,11 @@ class _RestoreGuard:
         raise SystemExit(128 + signum)
 
     def arm(self, restore: Callable[[], list[str]]) -> None:
-        """Take ownership of ``restore``: run it on the way out, however the process leaves short of SIGKILL."""
+        """Take ownership of ``restore``, which :meth:`run` calls; until then SIGTERM and SIGHUP exit through
+        ``SystemExit``."""
         self._restore = restore
         for sig in _RESTORE_SIGNALS:
             self._previous.setdefault(sig, signal.signal(sig, self._exit_on_signal))
-        atexit.register(self.run)
 
     def disarm(self) -> None:
         """Drop a restore that already ran, and give the stop signals back."""

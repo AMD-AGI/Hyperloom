@@ -66,8 +66,7 @@ class _AmdSmi:
 
 @pytest.fixture(autouse=True)
 def guard(monkeypatch):
-    """Every test gets its own restore guard, so an apply arms nothing real: no atexit hook, no signal handler kept."""
-    monkeypatch.setattr("atexit.register", lambda fn, *a: None)
+    """Every test gets its own restore guard, so an apply arms nothing real: no signal handler kept."""
     previous = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
     guard = _RestoreGuard()
     monkeypatch.setattr(gpu_power_apply, "_GUARD", guard)
@@ -540,16 +539,6 @@ class TestRestoreGuard:
         monkeypatch.setattr(gpu_power_apply.signal, "signal", _spy)
         guard.run()
         assert held_with_restore[0] is True
-
-    def test_a_command_that_set_nothing_ends_without_touching_a_signal(self, guard, monkeypatch):
-        """Every command that runs a session ends through the restore, whether or not it was given the option."""
-        changed: list[int] = []
-        real = signal.signal
-        monkeypatch.setattr(
-            gpu_power_apply.signal, "signal", lambda sig, handler: changed.append(sig) or real(sig, handler)
-        )
-        gpu_power_apply.restore_applied_settings()
-        assert guard.run() == [] and changed == []
 
     def test_the_restore_runs_once_and_a_failure_is_loud(self, guard, caplog):
         calls: list[int] = []

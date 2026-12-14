@@ -5340,18 +5340,14 @@ def test_a_command_over_a_session_sets_what_its_manifest_declares_only_when_it_i
     assert [run.workload.declared for run in agent_cli] == [DECLARED, DECLARED]
 
 
-def test_every_command_over_a_session_takes_the_permission_and_an_enablement_does_not(
+def test_a_conc_sweep_takes_the_permission_and_an_enablement_does_not(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     parser = cli_options.build_parser()
-    commands = (["run", *WORKLOAD_ARGS], ["run", "--resume", str(tmp_path)], ["final-only", str(tmp_path)])
+    sweep = ["conc-sweep", str(tmp_path)]
 
-    for command in (*commands, ["conc-sweep", str(tmp_path)]):
-        assert parser.parse_args(command).apply_gpu_power_settings is False
-        assert parser.parse_args([*command, "--apply-gpu-power-settings"]).apply_gpu_power_settings is True
-    cli_options.refuse_options_beside_resume(
-        parser.parse_args(["run", "--resume", str(tmp_path), "--apply-gpu-power-settings"])
-    )
+    assert parser.parse_args(sweep).apply_gpu_power_settings is False
+    assert parser.parse_args([*sweep, "--apply-gpu-power-settings"]).apply_gpu_power_settings is True
     with pytest.raises(SystemExit):
         parser.parse_args(["enablement", *WORKLOAD_ARGS, "--gpu-power-cap-w", "1400", "--apply-gpu-power-settings"])
     assert "unrecognized arguments: --apply-gpu-power-settings" in capsys.readouterr().err

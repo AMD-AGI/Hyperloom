@@ -138,17 +138,13 @@ def add_apply_option(parser: argparse.ArgumentParser) -> None:
 
 def apply_errors(args: argparse.Namespace, *, hosted: bool) -> list[str]:
     """What is wrong with ``--apply-gpu-power-settings`` as ``run`` is given it: the session's tests run in hosted
-    sandboxes (``hosted``), on cards this process does not hold. Whether the session declares a cap or level, and
-    whether a cap is a whole number of watts, is refused when the command comes to set the cards
-    (:func:`~hyperloom_multibranch.gpu_power_apply.apply_declared_gpu_power_settings`)."""
+    sandboxes (``hosted``), on cards this process does not hold."""
 
-    if not args.apply_gpu_power_settings:
-        return []
-    if hosted:
-        return [
-            "--apply-gpu-power-settings is not taken with --measurement hosted, whose tests run on cards it does not hold"
-        ]
-    return []
+    return (
+        ["--apply-gpu-power-settings is not taken with --measurement hosted, whose tests run on cards it does not hold"]
+        if args.apply_gpu_power_settings and hosted
+        else []
+    )
 
 
 def establish_declared_power(args: argparse.Namespace, declared: DeclaredPowerSettings) -> None:
