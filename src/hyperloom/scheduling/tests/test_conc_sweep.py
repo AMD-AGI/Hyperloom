@@ -407,8 +407,10 @@ def test_the_raw_csv_has_a_row_per_point_with_the_columns_its_readers_pivot_on(t
     ]
 
 
-def test_a_stop_signal_takes_the_tests_back_and_keeps_what_landed(tmp_path: Path, inferencex_base: None):
-    layout, tests = _layout(tmp_path), _Tests()
+def _stopped_after_its_first_test(layout: SessionLayout) -> _Tests:
+    """A sweep of ``layout``, one test at a time, stopped by a signal once its first test has landed in the report
+    and ended cancelled; the tests it was asked for."""
+    tests = _Tests()
     tests.held = True
 
     async def stop_after_first() -> int:
@@ -417,8 +419,15 @@ def test_a_stop_signal_takes_the_tests_back_and_keeps_what_landed(tmp_path: Path
         return 15
 
     payload = asyncio.run(_sweep(layout, _settings(AGENTX, parallel=1), tests).run(stop_after_first()))
-
     assert (payload["status"], payload["cancel_reason"]) == ("cancelled", "signal 15")
+    return tests
+
+
+def test_a_stop_signal_takes_the_tests_back_and_keeps_what_landed(tmp_path: Path, inferencex_base: None):
+    layout = _layout(tmp_path)
+
+    tests = _stopped_after_its_first_test(layout)
+
     assert tests.withdrawn == ["signal 15"]
     assert len(tests.requests) == 2, "a test still queued for a slot is not submitted once the stop came"
     measured = [p["conc"] for arm in ("baseline", "optimized") for p in _summary(layout)[arm]["points"]]

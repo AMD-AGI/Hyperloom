@@ -39,6 +39,15 @@ dataset, on a server per point, which the executor scales the attempt timeout by
 (``MB-reports/conc_sweep_summary.json``) is rewritten after every test, and carried each time as ``conc_sweep_summary``
 in ``MB-reports/session_breakdown.json``; a later run measures only the points not yet measured. These tests are
 session measurements with no accuracy and no checks.
+
+A run's tests are the jobs of a flow of its own (:mod:`~hyperloom.scheduling.conc_sweep.flow`), kept in
+``MB-scheduling/conc-sweep/run-<n>``: the workflow runner starts each test once, in the sweep's order and as many at
+once as the session allows, and its record says how each ended. A stop cuts the tests that run, which the runner
+books nothing for, and ends the run there.
+
+A point's row names the node its test ran on. A session whose tests run on this machine's cards may be swept on
+another node than an earlier run of its sweep, and one launch does not read the same on two nodes: a later run there
+keeps of a concurrency only what it can pair on one node (:func:`kept_arms`), and measures the rest again.
 """
 
 from __future__ import annotations
@@ -66,6 +75,7 @@ from hyperloom.contracts.toolbox import RequestRejected, TestWithdrawn
 from hyperloom.blackboard.changes import same_recipe
 from hyperloom.blackboard.codec import decode
 from hyperloom.scheduling.budget import FinalWork
+from hyperloom.scheduling.conc_sweep.flow import SweepTest, new_flow, run_tests
 from hyperloom.scheduling.conc_sweep.plot import ConcCurveOptions
 from hyperloom.scheduling.conc_sweep.points import (
     SCHEMA_VERSION,
@@ -86,8 +96,10 @@ from hyperloom.scheduling.conc_sweep.report import (
 from hyperloom.scheduling.explore import integration_row
 from hyperloom.scheduling.integrator import defects_beyond_gain
 from hyperloom.session.layout import SessionLayout
+from hyperloom.sandbox.node import node_name
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request, together
 from hyperloom.session.settings import RunSettings, Workload
+from hyperloom.workflow.steps import HANDED_OVER
 
 if TYPE_CHECKING:
     from inference_suite.contracts import BaseLaunch
@@ -483,6 +495,8 @@ class FinalSelector:
 
 
 BASELINE, OPTIMIZED = "baseline", "optimized"
+#: Where each run of a sweep keeps its flow, in the session's scheduling directory: a folder ``run-<n>`` a run.
+SWEEP_RUNS_DIR = "conc-sweep"
 NO_OPTIMIZATION = "no_optimization"
 NO_SWEEP_POINTS = "no_sweep_points"
 SKIPPED_BUDGET = "skipped_budget"
@@ -637,21 +651,38 @@ def write_skipped(layout: SessionLayout, workload: Workload, reason: str) -> dic
 
 
 def points_of(arm: str, concs: Sequence[int], result: TestResult) -> list[dict[str, Any]]:
-    """One report row per concurrency of ``concs``: the mean of every metric over the test's measure rounds there."""
+    """One report row per concurrency of ``concs``: the mean of every metric over the test's measure rounds there,
+    and the node the test ran on, ``None`` when its result names none."""
     measured: defaultdict[int, defaultdict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     for row in result.rounds:
         if row.phase == MEASURE_PHASE and row.concurrency in concs:
             for key, value in row.metrics.items():
                 measured[row.concurrency][key].append(value)
+    node = None if result.sandbox is None else result.sandbox.node_name
     rows = []
     for conc in concs:
         metrics = {key: statistics.fmean(values) for key, values in measured[conc].items()}
         ok = result.validity is Validity.SUCCEEDED and bool(metrics)
         error = None if ok else result.failure_reason or "the test measured nothing at this concurrency"
         status = _SUCCEEDED if ok else "failed"
-        rows.append({"arm": arm, "conc": conc, "status": status, "request_id": result.request_id, "error": error})
-        rows[-1].update(metrics)
+        row = {"arm": arm, "conc": conc, "status": status, "request_id": result.request_id, "error": error}
+        rows.append({**row, "node": node, **metrics})
     return rows
+
+
+def kept_arms(points: Mapping[str, Mapping[str, Any]], arms: int, here: str) -> set[str]:
+    """The arms of one concurrency whose earlier points a run on the node ``here`` keeps; ``points`` is each arm's
+    measured point there, ``arms`` how many arms the sweep runs.
+
+    A point measured on this node is kept: what its concurrency still lacks is measured here, beside it. So is one
+    whose row names no node, as a result without sandbox facts leaves it: nothing says it was measured elsewhere. A
+    point measured on another node is kept only where the concurrency is whole, every arm measured on that one
+    node: half a pair from elsewhere would be compared with a half measured here, and the two nodes' difference
+    would read as the change's.
+    """
+    elsewhere = {arm for arm, point in points.items() if point.get("node") not in (None, here)}
+    whole = len(points) == arms and len({point.get("node") for point in points.values()}) == 1
+    return set(points) if whole else set(points) - elsewhere
 
 
 @dataclass
@@ -689,14 +720,18 @@ class ConcSweep:
 
     async def run(self, stop: Awaitable[int]) -> dict[str, Any]:
         """Run the arms' tests, ``parallel`` at a time, until they end or ``stop`` returns a signal, which takes their
-        tests back."""
+        tests back.
+
+        The tests left to run are the jobs of a flow of this run's own
+        (:mod:`~hyperloom.scheduling.conc_sweep.flow`), in the session's scheduling directory: the workflow runner
+        starts each once, in their order, and its record says how each ended. A test a stop took back is a job that
+        was cut, which the runner books nothing for; the report is what a later run carries on from."""
         self._resume()
-        tests = self._tests()
-        points = sum(len(concs) for _, _, concs in tests)
+        tests = [SweepTest(arm, commit, concs) for arm, commit, concs in self._tests()]
+        points = sum(len(test.concs) for test in tests)
         self.estimated_sec = self.per_point_sec * points / max(1, min(self.parallel, len(tests)))
         self._log_plan()
-        slots = asyncio.Semaphore(self.parallel)
-        arms = asyncio.gather(*(self._test(arm, commit, concs, slots) for arm, commit, concs in tests))
+        arms = asyncio.ensure_future(self._run_tests(tests))
         stopped = asyncio.ensure_future(stop)
         await asyncio.wait({arms, stopped}, return_when=asyncio.FIRST_COMPLETED)
         if stopped.done():
@@ -705,6 +740,7 @@ class ConcSweep:
             await arms
         else:
             stopped.cancel()
+            arms.result()
         payload = self.payload(final=True)
         write_report(payload, self.layout.reports)
         shape = self.workload.inferencex
@@ -740,29 +776,48 @@ class ConcSweep:
             ]
         return [(arm, commit, (conc,)) for conc in order for arm, commit in arms if conc in self.pending(arm)]
 
-    async def _test(self, arm: str, commit: str, concs: tuple[int, ...], slots: asyncio.Semaphore) -> None:
-        async with slots:
-            if self.cancel_reason:
-                return
-            concs = tuple(ladder(concs, self.workload.conc))
-            fit = self._points_that_fit(len(concs))
-            if fit < len(concs):
-                self._record([{"arm": arm, "conc": conc, "status": SKIPPED_BUDGET} for conc in concs[fit:]])
-                logger.warning(
-                    "conc_sweep: arm=%s concs %s skipped: they would end past the deadline", arm, concs[fit:]
-                )
-                concs = concs[:fit]
-            if not concs:
-                return
-            request = integration_test_request(TestKind.SWEEP, Purpose.HEALTH, commit, concurrency=concs)
-            try:
-                result = await self.tests.result(request)
-            except TestWithdrawn:
-                return
-            except RequestRejected as exc:
-                self._record([{"arm": arm, "conc": conc, "status": "failed", "error": str(exc)} for conc in concs])
-                return
-            self._record(points_of(arm, concs, result))
+    async def _run_tests(self, tests: Sequence[SweepTest]) -> None:
+        """Run ``tests`` as the jobs of a new flow, ``parallel`` at a time; a run with no test left has none."""
+        if not tests:
+            return
+        flow = new_flow(self.layout.scheduling / SWEEP_RUNS_DIR, tests, self.parallel)
+        logger.info("conc_sweep: the run's tests are the jobs of the flow in %s", flow.workdir.parent)
+        code = await run_tests(flow, self._job)
+        if code not in (0, HANDED_OVER):
+            logger.warning("conc_sweep: the flow in %s ended with exit code %d", flow.workdir.parent, code)
+
+    async def _job(self, test: SweepTest) -> dict[str, Any] | None:
+        """One test as a job of the run's flow: how each of its points stands once it has ended, with the job's
+        ``rc``, 0 when every point was measured; ``None`` for a test a stop cut before it ended."""
+        if not await self._test(test.arm, test.commit, test.concs):
+            return None
+        rows = self.measured[test.arm]
+        points = {str(conc): rows.get(conc, {}).get("status", "not_measured") for conc in test.concs}
+        return {"rc": 0 if set(points.values()) == {_SUCCEEDED} else 1, "points": points}
+
+    async def _test(self, arm: str, commit: str, concs: tuple[int, ...]) -> bool:
+        """Measure ``arm`` at ``concs`` and record each point; ``False`` when a stop of the sweep cut the test, or
+        came before it started, so that it measured nothing and is still to run."""
+        if self.cancel_reason:
+            return False
+        concs = tuple(ladder(concs, self.workload.conc))
+        fit = self._points_that_fit(len(concs))
+        if fit < len(concs):
+            self._record([{"arm": arm, "conc": conc, "status": SKIPPED_BUDGET} for conc in concs[fit:]])
+            logger.warning("conc_sweep: arm=%s concs %s skipped: they would end past the deadline", arm, concs[fit:])
+            concs = concs[:fit]
+        if not concs:
+            return True
+        request = integration_test_request(TestKind.SWEEP, Purpose.HEALTH, commit, concurrency=concs)
+        try:
+            result = await self.tests.result(request)
+        except TestWithdrawn:
+            return not self.cancel_reason  # withdrawn by something else than this sweep's stop: it ended, unmeasured
+        except RequestRejected as exc:
+            self._record([{"arm": arm, "conc": conc, "status": "failed", "error": str(exc)} for conc in concs])
+            return True
+        self._record(points_of(arm, concs, result))
+        return True
 
     def _points_that_fit(self, wanted: int) -> int:
         """How many of ``wanted`` points, each priced at the session's longest root test, end before the deadline."""
@@ -777,16 +832,31 @@ class ConcSweep:
 
     def _resume(self) -> None:
         """Keep the points an earlier run of the same sweep measured on the same commit of each arm it runs, so only
-        the rest are run."""
+        the rest are run. Where the session's tests run on this machine's cards, an earlier run may have been on
+        another node: a concurrency then keeps only what this run can pair on one node (:func:`kept_arms`). A session
+        measured in a grant's sandboxes keeps every point: its tests run where the grant puts them."""
         earlier = take_earlier_summary(self.layout.reports)
         if not earlier:
             return
+        measured: defaultdict[int, dict[str, dict[str, Any]]] = defaultdict(dict)
         for arm, commit in self.arms:
             if earlier[arm].get("commit") != commit:
                 continue
             for point in earlier[arm]["points"]:
                 if point["status"] == _SUCCEEDED and point["conc"] in self.plan.points.concs:
-                    self.measured[arm][point["conc"]] = point
+                    measured[point["conc"]][arm] = point
+        here = None if self.layout.runner_source.exists() else node_name()
+        for conc, points in measured.items():
+            kept = set(points) if here is None else kept_arms(points, len(self.arms), here)
+            for arm in kept:
+                self.measured[arm][conc] = points[arm]
+            if kept != set(points):
+                logger.info(
+                    "conc_sweep: conc %d: %s measured on another node, measured again here (%s)",
+                    conc,
+                    sorted(set(points) - kept),
+                    here,
+                )
 
     def _arm_names(self) -> str:
         return ",".join(arm for arm, _ in self.arms)
