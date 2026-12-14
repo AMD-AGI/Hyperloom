@@ -2657,6 +2657,24 @@ def test_a_session_that_still_runs_is_busy_not_a_usage_error_and_changes_nothing
     assert agent_cli == [] and _tree(layout.root) == before
 
 
+@pytest.mark.parametrize(
+    "command", [["final-only"], ["run", "--resume"], ["conc-sweep"]], ids=["final-only", "run --resume", "conc-sweep"]
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_a_session_another_run_holds_is_busy_before_the_command_sets_its_cards(
+    command: list[str], setting_cards: CardsSet, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    layout.final_only_lock.write_text("4242\n", encoding="utf-8")
+    before = _tree(layout.root)
+
+    assert cli.main([*command, str(layout.root), "--apply-gpu-power-settings"]) == cli.EXIT_BUSY
+
+    assert setting_cards == [], "a busy session answers 3 having changed nothing, its cards included"
+    assert f"{layout.final_only_lock} is held, by the pid it names" in capsys.readouterr().err
+    assert _tree(layout.root) == before
+
+
 def _launch_line(out: str) -> dict[str, str]:
     """The keys of the one ``HYPERLOOM_LAUNCH`` line in ``out``, as a shell reads them."""
 

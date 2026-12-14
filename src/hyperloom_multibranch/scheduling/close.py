@@ -86,7 +86,8 @@ def report_document(
 
 
 class SessionBusy(ValueError):
-    """A process the session recorded still runs here, so nothing else may run over its directory until it ends."""
+    """A process the session recorded still runs here, or another run over its directory holds its lock file, so
+    nothing else may run over it until that ends."""
 
 
 def ended_before_final(layout: SessionLayout) -> SessionStopReason:

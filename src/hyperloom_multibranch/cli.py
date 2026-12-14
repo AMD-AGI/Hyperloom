@@ -250,6 +250,7 @@ from hyperloom_multibranch.scheduling.processes import ProcessRegistry, adopting
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
     ResumeDeadline,
+    held_lock,
     manifest_of_run,
     persisted_run,
     resumable_run,
@@ -499,7 +500,7 @@ def _lock_file(lock: Path) -> Iterator[bool]:
     try:
         holder = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
-        print(f"{PROG}: {lock} is held, by the pid it names; delete it if that run is gone", file=sys.stderr)
+        print(f"{PROG}: {held_lock(lock)}", file=sys.stderr)
         yield False
         return
     os.write(holder, f"{os.getpid()}\n".encode())
