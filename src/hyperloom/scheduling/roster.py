@@ -160,6 +160,22 @@ def specialist_open(entries: Iterable[BranchEntry]) -> bool:
     return open_specialists(entries) > 0
 
 
+@dataclass(frozen=True)
+class RoundSlots:
+    """A session's further map rounds as its roster keeps them: ``held``, the slots kept free for the next round's
+    branches, which only an agent's branch may take, and ``opened``, how many further rounds were opened."""
+
+    held: int = 0
+    opened: int = 0
+
+
+def _agents(origin: BranchOrigin | None) -> bool:
+    """Whether a branch of ``origin`` is an agent's, which may take a slot kept for the next map round; ``None``
+    stands for a branch that may not."""
+
+    return origin is not None and origin.driver is BranchDriver.AUTONOMOUS
+
+
 class RosterFull(RuntimeError):
     """No branch may be opened: every slot is taken, or the session is stopping."""
 
@@ -185,6 +201,7 @@ class Roster:
         self._issued = snapshot.issued_branch_ids
         self._closed = snapshot.closed
         self._held = dict(snapshot.held_slots)
+        self._rounds = snapshot.rounds
         self._persist()
 
     @property
@@ -197,11 +214,14 @@ class Roster:
     def entry(self, branch: str) -> BranchEntry:
         return self._entries[branch]
 
-    def free_slots(self) -> int:
+    def free_slots(self, origin: BranchOrigin | None = None) -> int:
+        """The slots a branch may still be opened in; a branch of ``origin`` an agent drives may also take the ones
+        kept for the next map round (:meth:`hold_round`), which are free to no other branch."""
+
         if self._closed:
             return 0
         taken = sum(1 for entry in self._entries.values() if entry.counts_toward_cap) + sum(self._held.values())
-        return max(self.caps.max_branches - taken, 0)
+        return max(self.caps.max_branches - taken - (0 if _agents(origin) else self._rounds.held), 0)
 
     def hold(self, branch: str, slots: int) -> None:
         """Keep ``slots`` free for the share branches the mapping branch ``branch`` will ask for, beside its own slot,
@@ -223,14 +243,42 @@ class Roster:
                 del self._held[branch]
             self._persist()
 
-    def open_refusal(self) -> str:
-        """Why no branch may be opened now, or ``""`` when one may; :meth:`open` raises :class:`RosterFull` with it."""
+    def held_for_shares(self) -> int:
+        """The slots the mapping branches hold for the shares they will ask for (:meth:`hold`)."""
+
+        return sum(self._held.values())
+
+    @property
+    def rounds(self) -> RoundSlots:
+        return self._rounds
+
+    def hold_round(self, slots: int) -> None:
+        """Keep ``slots`` free for the branches of the session's next map round: no branch a specialist drives is
+        opened or admitted into them, so that the judge does not fill, with a branch of its own, a slot an agent's
+        branch left for the round to come. None gives them back."""
+
+        if max(slots, 0) != self._rounds.held:
+            self._rounds = replace(self._rounds, held=max(slots, 0))
+            self._persist()
+
+    def round_opened(self) -> int:
+        """A further map round opened: its slots are its branches' now, so the hold ends. How many further rounds the
+        session has opened, this one counted."""
+
+        self._rounds = RoundSlots(0, self._rounds.opened + 1)
+        self._persist()
+        return self._rounds.opened
+
+    def open_refusal(self, origin: BranchOrigin | None = None) -> str:
+        """Why no branch of ``origin`` may be opened now, or ``""`` when one may (:meth:`free_slots`); :meth:`open`
+        raises :class:`RosterFull` with it."""
 
         if self._closed:
             return "the session is stopping"
-        if self.free_slots() == 0:
-            return f"all {self.caps.max_branches} branch slots are taken"
-        return ""
+        if self.free_slots(origin):
+            return ""
+        kept = " or kept for the next map round" if self._rounds.held and not _agents(origin) else ""
+        return f"all {self.caps.max_branches} branch slots are taken{kept}"
 
     def next_branch_id(self) -> str:
         self._issued += 1
@@ -271,7 +319,7 @@ class Roster:
     ) -> BranchEntry:
         """A specialist branch; an admitted branch passes an empty ``start_commit`` and is started by :meth:`started`."""
 
-        refusal = self.open_refusal()
+        refusal = self.open_refusal(origin)
         if refusal:
             raise RosterFull(f"cannot open {branch}: {refusal}")
         entry = BranchEntry(
@@ -353,17 +401,19 @@ class Roster:
         return updated
 
     def _persist(self) -> None:
-        atomic_write_json(
-            self._snapshot_file,
-            {
-                "caps": asdict(self.caps),
-                "closed": self._closed,
-                "issued_branch_ids": self._issued,
-                "held_slots": self._held,
-                "entries": [_entry_record(entry) for entry in self._entries.values()],
-            },
-            options=SHARED,
-        )
+        """Write the roster. ``map_rounds`` is there only once a further round was held for or opened, so the roster of a
+        session of one map round reads as it always did."""
+
+        document: dict[str, object] = {
+            "caps": asdict(self.caps),
+            "closed": self._closed,
+            "issued_branch_ids": self._issued,
+            "held_slots": self._held,
+            "entries": [_entry_record(entry) for entry in self._entries.values()],
+        }
+        if self._rounds != RoundSlots():
+            document["map_rounds"] = asdict(self._rounds)
+        atomic_write_json(self._snapshot_file, document, options=SHARED)
 
 
 def final_quota(caps: RosterCaps) -> QueuePolicy:
@@ -383,6 +433,7 @@ class _Snapshot:
     issued_branch_ids: int = 0
     closed: bool = False
     held_slots: Mapping[str, int] = field(default_factory=dict)
+    rounds: RoundSlots = RoundSlots()
 
 
 def _read_snapshot(snapshot_file: Path) -> _Snapshot:
@@ -391,7 +442,9 @@ def _read_snapshot(snapshot_file: Path) -> _Snapshot:
     document = read_json_strict(snapshot_file, require_dict=True)
     entries = tuple(_entry_from_record(record) for record in document["entries"])
     held = {str(branch): int(slots) for branch, slots in document.get("held_slots", {}).items()}
-    return _Snapshot(entries, int(document["issued_branch_ids"]), bool(document["closed"]), held)
+    kept = document.get("map_rounds", {})
+    rounds = RoundSlots(int(kept.get("held", 0)), int(kept.get("opened", 0)))
+    return _Snapshot(entries, int(document["issued_branch_ids"]), bool(document["closed"]), held, rounds)
 
 
 def _entry_from_record(record: dict[str, Any]) -> BranchEntry:
@@ -439,6 +492,7 @@ __all__ = [
     "BranchStopped",
     "Roster",
     "RosterFull",
+    "RoundSlots",
     "StopCause",
     "final_quota",
 ]

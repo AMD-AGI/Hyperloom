@@ -16,7 +16,8 @@ or stopped, the session is stopping, or the queue is full; a repair is also refu
 on any head, or of the same intent on the same commit is open or queued, and the refusal names that repair's branch,
 whose result is the one the change waits for: one blocked change replayed onto two heads is repaired once. A queued
 request is voided when its branch stops or the session stops; a voided request takes no slot and frees its change and
-intent for another repair.
+intent for another repair. In a session of several map rounds (:mod:`~hyperloom.scheduling.map_rounds`) the slots
+kept for the next round are taken, to a fork or a repair, and free to a share.
 
 A request that enters the roster takes a slot of the branch cap, with the K of the branch that asked, admitted but not
 started, and waits on the desk until the explore loop starts it: a repair at the commit the blocked candidate was
@@ -167,7 +168,7 @@ class ForkDesk:
             self._record(pending, refusal, AdmissionStatus.REJECTED.value)
             return ForkAdmission(AdmissionStatus.REJECTED, refusal)
         ahead = self._ahead(pending)
-        waits = bool(ahead) or bool(self._roster.open_refusal())
+        waits = bool(ahead) or bool(self._roster.open_refusal(pending.origin))
         pending = replace(pending, branch=self._roster.next_branch_id())
         if waits:
             self._queue.insert(ahead, pending)
@@ -215,7 +216,7 @@ class ForkDesk:
         holding a slot at the highest K the caps allow, and on the desk until the explore loop starts it at
         ``start_commit``. ``None``, and no branch id taken, when the roster refuses a branch."""
 
-        if self._roster.open_refusal():
+        if self._roster.open_refusal(BranchOrigin.AGENT):
             return None
         branch = self._roster.next_branch_id()
         k = self._roster.caps.max_k_per_branch
@@ -232,9 +233,10 @@ class ForkDesk:
 
     def fill_free_slots(self) -> None:
         """Move the queued requests onto the roster's free slots, shares first and then forks and repairs oldest
-        first; each waits on the desk to start."""
+        first; each waits on the desk to start. A slot the session keeps for its next map round is free to a share
+        and to no fork or repair, which wait behind it as they wait behind a taken one."""
 
-        while self._queue and not self._roster.open_refusal():
+        while self._queue and not self._roster.open_refusal(self._queue[0].origin):
             pending = self._queue.popleft()
             self._enter(pending)
             self._record(pending, f"dequeued after {self._clock.now() - pending.queued_at:.0f}s", "dequeued")

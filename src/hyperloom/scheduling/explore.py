@@ -11,7 +11,8 @@ root, which the window names apart.
 The loop wakes every :data:`EXPLORE_TICK_SECONDS`: it ends EXPLORE sooner when the window's ``final_cap`` now says so,
 hands the toolbox the quota again, which takes a stopped branch
 out once the tests it was left to finish have ended, stops the repair branches that used up their time and the branches
-whose specialist gave up, once no candidate of theirs waits for its confirm, moves the forks and repairs queued on the
+whose specialist gave up, once no candidate of theirs waits for its confirm, in a session of several map rounds keeps
+the next round's slots or opens that round (:mod:`~hyperloom.scheduling.map_rounds`), moves the forks and repairs queued on the
 fork desk onto the free slots, has the rule gate land each admitted fork and starts the admitted forks and repairs, and
 every judge interval asks the judge and applies what it decided. A slot the judge's stops free
 goes to the queued requests first and only then to the branches the judge opens. The judge is asked at once, not at its
@@ -95,6 +96,7 @@ from hyperloom.scheduling.judge import (
     queued_intents,
     session_grace,
 )
+from hyperloom.scheduling.map_rounds import MapRounds, RoundKeeper
 from hyperloom.session.manifest import read_manifest
 from hyperloom.scheduling.placement import HOME
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, StopCause, specialist_open
@@ -156,7 +158,9 @@ class ExploreWindow:
     workload takes, the longest root test of the baseline. ``final_cap`` says, asked every tick, the
     latest EXPLORE may now end at for FINAL to end inside a limit of the session's caller, which comes sooner as the
     validation FINAL would run grows; ``explore_end`` moves to it when it is sooner. ``source_changes`` is the
-    session's ``RunSettings.source_changes``, which the judge is shown (``JudgeView.source_changes``).
+    session's ``RunSettings.source_changes``, which the judge is shown (``JudgeView.source_changes``). ``rounds`` is
+    how many map rounds the session's component agents run and what a further one takes
+    (:mod:`~hyperloom.scheduling.map_rounds`): one, unless the session is given more.
     """
 
     root_commit: str
@@ -172,6 +176,7 @@ class ExploreWindow:
     map_for: tuple[str, ...] = ()
     final_cap: Callable[[], Awaitable[float]] = _uncapped
     source_changes: bool = True
+    rounds: MapRounds = MapRounds()
 
 
 @dataclass(frozen=True)
@@ -238,6 +243,7 @@ class Explorer:
         self._cap = math.inf
         self._roster = context.roster
         self._branches = branches
+        self._rounds = RoundKeeper(context, branches)
         self._desk = context.desk
         self._reserved = context.reserved
         self._judge = steering.judge
@@ -335,6 +341,7 @@ class Explorer:
         return SessionStopReason.TIME_EXHAUSTED if self._clock.now() >= window.explore_end else None
 
     async def _open_named(self, window: ExploreWindow) -> None:
+        self._rounds.begin()
         if self._clock.now() < window.explore_end:
             await self._branches.open_user_branches(window.user_directions, window.start_commit, window.explore_end)
             await self._branches.open_agent_branches(
@@ -358,6 +365,7 @@ class Explorer:
             await self._branches.push_quota()
             overrun = await self._branches.stop_overrun_repairs()
             given_up = await self._stop_given_up()
+            await self._rounds.tick(window.rounds, window.explore_end, window.test_seconds)
             self._desk.fill_free_slots()
             freed = await self._start_admitted(window.explore_end) or overrun or given_up
             if await self._events.detect() or freed:

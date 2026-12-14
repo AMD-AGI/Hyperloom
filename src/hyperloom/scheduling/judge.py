@@ -116,7 +116,7 @@ class JudgeView:
     ``free_slots`` while EXPLORE has time for a new branch (:func:`cap_decision`).
 
     ``free_slots`` is the roster's own count of branches that may still be opened, the slots a mapping branch holds
-    for its shares left out; ``pending`` are the shares, forks
+    for its shares and those the session keeps for its next map round left out; ``pending`` are the shares, forks
     and repairs the fork desk queued for a slot: shares first, then forks and repairs oldest first; ``history`` is
     the blackboard's
     digest of similar archived sessions, empty when the archive holds none. ``widening`` says whether a branch

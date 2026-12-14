@@ -270,9 +270,10 @@ class BranchControl:
         """A new branch on the roster as ``start`` says, to run on ``node``, or ``None`` when the roster refuses one; a
         refused branch takes no id. Every branch opens at the highest K the caps allow, and the judge lowers a
         specialist's from there. An agent tests one keep at a time whatever its K; its K gives that test the queue
-        turns a specialist's get."""
+        turns a specialist's get. The roster is asked as the branch's origin: an agent's branch may take a slot kept
+        for the next map round, no other may."""
 
-        if self._roster.open_refusal():
+        if self._roster.open_refusal(start.origin):
             return None
         branch = self._roster.next_branch_id()
         k = self._roster.caps.max_k_per_branch
