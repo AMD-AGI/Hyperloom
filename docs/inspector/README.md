@@ -84,8 +84,9 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     file is damaged. An unknown state is never shown as ended. A session that records no scheduler shows
     `none recorded`.
   - **Run end**: the time the run ended (the newest scheduler's stop decision or report); when that scheduler exited
-    without either, `ended, time not recorded (last activity <time>)`, its last decision or its start; `still
-    running`; or `cannot tell` while the scheduler's state is unknown. The timeline marks only a recorded end.
+    without either, `ended, time not recorded (last activity <time>)`: the session's latest decision, judge call or
+    blackboard entry, or the scheduler's start if that is later; `still running`; or `cannot tell` while the
+    scheduler's state is unknown. The timeline marks only a recorded end.
   - **Agent resources**: what the agent runner sampled: a row per specialist run (backend, GPUs, wall time, peak
     memory, CPU seconds, how it ended), and the container's last reading (memory peak and limit, OOM kills, the most
     specialists that ran at once).

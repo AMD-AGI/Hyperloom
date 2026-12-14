@@ -252,7 +252,11 @@ class Watcher:
         board = self.session.board_at(at) if replay else self.session.board_now()
         skipped = self.session.skipped_rows
         with self.lock:
-            end = None if replay else run_end(scheduler, self.streams[DECISION].items, files.report)
+            end = (
+                None
+                if replay
+                else run_end(scheduler, self.streams[DECISION].items, files.report, self._last_activity())
+            )
             facts = (board, skipped, scheduler, end, resources)
             changed |= facts != (self.board, self.skipped_rows, self.scheduler, self.run_end, self.agent_resources)
             self.board, self.skipped_rows, self.scheduler, self.run_end, self.agent_resources = facts
@@ -287,15 +291,19 @@ class Watcher:
     def _update_range(self) -> None:
         """The replay runs from the run's start to its last record: a decision, a judge call, a blackboard entry or the
         report's close."""
-        decisions = self.streams[DECISION].times
-        ends = [*decisions[-1:], *(float(c["at"]) for c in self.judge_calls[-1:])]
-        report, manifest, last_entry = self.files.report, self.files.manifest, self.files.board_last_entry_at
-        if report is not None:
-            ends.append(float(report["closed_at"]))
-        if last_entry is not None:
-            ends.append(last_entry)
+        decisions, report, manifest = self.streams[DECISION].times, self.files.report, self.files.manifest
+        ends = [float(report["closed_at"])] if report is not None else []
+        if (last := self._last_activity()) is not None:
+            ends.append(last)
         start = manifest.started_at if manifest is not None else (decisions[0] if decisions else None)
         self.clock.set_range(start, max(ends, default=start))
+
+    def _last_activity(self) -> float | None:
+        """When the session last recorded anything: its latest decision, judge call or blackboard entry."""
+        times = [*self.streams[DECISION].times[-1:], *(float(c["at"]) for c in self.judge_calls[-1:])]
+        if self.files.board_last_entry_at is not None:
+            times.append(self.files.board_last_entry_at)
+        return max(times, default=None)
 
     # ----- views ---------------------------------------------------------------------------------------------
 

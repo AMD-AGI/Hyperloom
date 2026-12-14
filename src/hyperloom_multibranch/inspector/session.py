@@ -438,14 +438,18 @@ class AgentResources:
 @dataclass(frozen=True)
 class RunEnd:
     """How the run ended: at the time a stop decision or the report recorded (``recorded``), or, for a scheduler that
-    exited without either, at no recorded time; ``at`` is then its last activity, its last decision or its start."""
+    exited without either, at no recorded time; ``at`` is then its last activity: the session's latest record, or
+    the scheduler's start if that is later."""
 
     at: float
     recorded: bool
 
 
-def run_end(scheduler: SchedulerStatus | None, decisions: Sequence[Mapping], report: dict | None) -> RunEnd | None:
-    """How the run ended, live, or ``None`` while it runs or nobody can tell.
+def run_end(
+    scheduler: SchedulerStatus | None, decisions: Sequence[Mapping], report: dict | None, last_activity: float | None
+) -> RunEnd | None:
+    """How the run ended, live, or ``None`` while it runs or nobody can tell; *last_activity* is when the session
+    last recorded anything.
 
     A stop or a report of an earlier leg stays on disk while a resumed leg runs, so only those after the newest
     scheduler's start end the run, as that scheduler's end does; a scheduler that cannot be answered from here ends
@@ -462,7 +466,7 @@ def run_end(scheduler: SchedulerStatus | None, decisions: Sequence[Mapping], rep
     if after:
         return RunEnd(max(after), recorded=True)
     if scheduler.state is SchedulerState.ENDED:
-        return RunEnd(max([started, *(float(row["at"]) for row in decisions[-1:])]), recorded=False)
+        return RunEnd(started if last_activity is None else max(started, last_activity), recorded=False)
     return None
 
 
