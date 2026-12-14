@@ -21,6 +21,8 @@ waits until a person approves or rejects that map and its dossier, holding no GP
     branch in EXPLORE. Only that branch waits: the other branches go on, and the deadline stays.
   - A map you gave with `--agent-directions` is reviewed before EXPLORE. The session pauses, and its deadline
     moves by the pause.
+  - **The map of a further round** (`--max-rounds`) is made by a mapping branch in EXPLORE too, from the
+    integration head, and waits for its own decision the same way: a session of N map rounds may ask N times.
 - **Never:** with `--no-review-gate`, or with `--stop-after-map`. The latter's stop is the review point: it keeps
   the map and ends, for a review offline. A second run then takes the reviewed map and dossier with
   `--agent-directions` and `--agent-dossier`, and passes `--no-review-gate`.

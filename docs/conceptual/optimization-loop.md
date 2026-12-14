@@ -70,6 +70,11 @@ judge call fills the slots left under `--max-branches` with an opening batch.
 They all start from the root, or from the Recipe KB champion when its replay beat
 the baseline. Gains are still measured from the root.
 
+Component agents work the directions of one map, a share each, and a session
+given `--max-rounds N` maps for them again, from the integration head, once the
+branches of the round before have ended; see
+[Options of `run`](../how-to/run-multibranch.md#options-of-run).
+
 ### What a specialist does
 
 A specialist reads its branch's brief, the profile, the warm-start leads and what
@@ -184,6 +189,7 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 | `MB-scheduling/MB-decisions.jsonl` | One line per scheduling decision: phases, judge calls, branches opened and stopped. |
 | `MB-scheduling/MB-judge.jsonl` | Every judge call: its prompt, the reply and any error. |
 | `MB-scheduling/MB-roster.json` | The branches, where each started, its K and why it stopped. |
+| `MB-flow/` | The session as a flow of its phases: which phase it is in, and how each one ended. `hyperloom workflow status --planner hyperloom.scheduling.session_flow MB-flow/flow.json` prints it. A session an earlier version wrote has none. |
 | `MB-integration/MB-merges.jsonl` | One line per merge attempt: the candidate, the head, the outcome and the overridden values. |
 | `MB-branches/<branch>/` | Each branch's worktree, its specialist's session and its dev sandboxes. |
 | `MB-toolbox/` | The frozen base launch (`base_launch.json`) and every test's output. |

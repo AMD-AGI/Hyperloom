@@ -59,6 +59,9 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   hands over unless that line gives `--max-branches` or `--resume`, in any
   spelling `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only`, `conc-sweep`,
   `review` and `enablement` are handed over as given.
+- **Several commands as one flow:** `hyperloom workflow run FLOW` runs the steps a JSON file lists, each one
+  Hyperloom command (an enablement, a quantization, a session, a sweep), in their order; see
+  [A flow of steps](#a-flow-of-steps-hyperloom-workflow).
 
 ## Environment
 
@@ -406,7 +409,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.
 - **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
-  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`.
+  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`, `--max-rounds N`.
   An agent's keep imports the server arguments and environment it accepted, the kernel tables that environment loads
   from the agent's own files (`AITER_CONFIG_*`, `PYTORCH_TUNABLEOP_FILENAME`), and any change it left in the branch's
   worktree to the framework or to aiter. An agent that tunes aiter's tables in place tunes the aiter its processes
@@ -426,6 +429,17 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   beside Hyperloom and declared under the entry-point group `hyperloom_multibranch.component_agents`; Hyperloom ships
   none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
   no agent to act on.
+  `--max-rounds N` (default 1) gives the component agents N map rounds. One map round is one map, split into a share
+  for each agent, each share a branch that runs until its agent ends. A further round opens once every agent's
+  branch of the round before has ended: a mapping branch maps again from the integration head, where the merges of
+  the earlier rounds are, and its shares open as branches the way the first round's did. Every round is inside the
+  one EXPLORE. A further round opens only while EXPLORE has time left for a dossier pass
+  (`--agent-dossier-minutes`), a share (`--agent-share-minutes`) and one test of the workload; with less left, the
+  session ends EXPLORE as a session of one round does. While a further round is still to come, a slot an agent's
+  branch leaves is kept for that round and opens to no other branch. With the review on, each round's map waits
+  for a person (see [Review the agent map](multibranch-review-gate.md)), so an unattended session of several rounds
+  takes `--no-review-gate`. A resumed session carries its count of rounds on. A count below 1 is a usage error, and
+  so is more than one round with no `--autonomous-agent`.
 - **Scheduling playbook:** `--playbook auto|champion|challenger` (default `auto`).
 - **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
   say (see [Local Recipe KB](#local-recipe-kb)); `run --resume` and `final-only` take it too, each leg its own, and
@@ -892,6 +906,61 @@ a skipped sweep); a frozen base that no longer loads ends it `final: true` too. 
 sweep, start another such run on the same session, which measures only the points not yet measured; a restart of the
 same run takes over the lock its earlier start left in the session. The runner source is cloned per commit
 (`MB-runner-source/<sha>`), so a run of newer code than the session's measures with its own.
+
+## A flow of steps: `hyperloom workflow`
+
+`hyperloom workflow` runs several Hyperloom commands as one flow. A JSON file lists the steps, each one command;
+`run` runs them in their order and keeps a record of how each ended, and `status` reads that record.
+
+```bash
+hyperloom workflow run FLOW        # run the steps; start it again to carry the flow on
+hyperloom workflow status FLOW     # how far the flow is, and what runs now; --json prints the state
+hyperloom workflow go FLOW ROUND WHO AND WHY...   # a round's go-ahead, for a flow that waits for one
+```
+
+A flow that repairs a combo, runs a session from the base launch the repair left, and sweeps the closed session:
+
+```json
+{"workdir": "run",
+ "nodes": ["here"],
+ "launch": "{command}",
+ "steps": [
+   {"id": "repair", "kind": "enablement",
+    "config": {"argv": ["--model", "/models/m"], "enablement_out": "/data/repair"}},
+   {"id": "session", "kind": "session", "needs": "repair",
+    "config": {"argv": ["--model", "/models/m", "--reference-script", "/data/repair/handover/base_launch.json"]}},
+   {"id": "sweep", "kind": "sweep", "needs": "session", "config": {}}]}
+```
+
+- **A step** is one Hyperloom command, run as that command. Its `kind` is `enablement`, `quantize`, `session` or
+  `sweep`, and its `config` is what the command is given: for an enablement and a session, `argv` holds the
+  arguments of `hyperloom enablement` (without `--out`) and of `hyperloom run` (without `--resume` and
+  `--launch-info-file`); a quantization's config holds its request (`prompt`) and where it writes (`workspace`);
+  a sweep takes the session of the step it needs, or the `session_dir` its config names.
+- **The order:** the steps run one after the other. A step that `needs` an earlier one does not run when that
+  one did not end with 0; a step that needs none runs whatever the steps before it did.
+- **Where a step runs:** on one of the flow's `nodes`, started by the flow's `launch` line, in which `{command}`
+  stands for the step's command and `{node}` for the node's name. `"{command}"` alone runs each step on the
+  machine `run` was started on.
+- **The record** is the folder `workdir` names, beside the flow file. Each step's folder holds its config, its log
+  and what it left (`result.json`).
+- **Carried on, not begun again:** `run` on a flow that was cut finds every step's record. A step that ended is
+  not run again, and a step that was running is looked at. A session step continues its session
+  (`hyperloom run --resume`) and starts no second one; an enablement or a quantization that was cut starts over.
+- **A started step is not changed:** `run` refuses a flow file whose started step has another kind or config.
+  Give another request a new `workdir`.
+
+| Exit code of `run` | Meaning |
+|---|---|
+| 0 | Every step ended with 0 |
+| a step's own | The exit code of the first step that did not end with 0, which is its command's |
+| 2 | A started step was changed in the flow file |
+| 3 | The flow waits for a go-ahead |
+| 4 | Another `run` holds the `workdir` |
+| 6 | No node is left for the steps that wait |
+| 75 | A step handed itself over, and the flow says to stop there |
+
+`status` says which step ended how.
 
 ## Launcher contract
 
