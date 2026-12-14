@@ -19,14 +19,9 @@ from hyperloom_common.env import env_bool, env_float, env_str
 INTVTY_V1 = "intvty_v1"
 
 _AGENTX_ENV = "HYPERLOOM_AGENTX"
-_PROMPT_DATASET_FIELD = "prompt_dataset"
 
-# The value ``SharedState.benchmark_mode`` carries for an AgentX session, stamped at seed so it outlives the shell
-# that started the run.
+# The ``benchmark_mode`` a session records for an AgentX workload, so it outlives the shell that started the run.
 _AGENTX_MODE = "agentx"
-
-# The ``SharedState`` attribute holding the baseline's graded-axis snapshot.
-_BASELINE_PERF_ATTR = "baseline_perf"
 
 # Graded axis names, which are also the snapshot keys they are read from. InferenceX publishes a 2-D Pareto frontier
 # with interactivity on x and per-chip throughput on y, and no fixed interactivity target, so trading one for the
@@ -133,20 +128,6 @@ def prompt_dataset(env: Mapping[str, str] | None = None) -> str:
     return str((os.environ if env is None else env).get(DATASET_PATH_ENV) or bound or "").strip()
 
 
-def recorded_prompt_dataset(state: Any) -> str:
-    """The prompt dataset *state* (a ``SharedState`` or its mapping) records its fixed rounds send; empty when none."""
-    recorded = (
-        state.get(_PROMPT_DATASET_FIELD) if isinstance(state, Mapping) else getattr(state, _PROMPT_DATASET_FIELD, "")
-    )
-    return str(recorded or "").strip()
-
-
-def prompt_dataset_session(state: Any) -> bool:
-    """Whether *state* records a session whose fixed rounds send a prompt dataset. ISL and OSL do not describe its
-    requests, so no store keyed on them files it."""
-    return bool(recorded_prompt_dataset(state))
-
-
 def request_lengths_from_data(env: Mapping[str, str] | None = None) -> bool:
     """Whether a round's requests take their lengths from a corpus (AgentX traces, a prompt dataset), so that ISL and
     OSL do not bound them."""
@@ -156,14 +137,6 @@ def request_lengths_from_data(env: Mapping[str, str] | None = None) -> bool:
 def is_agentx_mode(benchmark_mode: Any) -> bool:
     """Whether a ``benchmark_mode`` names the agentic workload."""
     return str(benchmark_mode or "").strip().lower() == _AGENTX_MODE
-
-
-def agentx_replay_session(state: Any) -> bool:
-    """Whether *state* records an AgentX session whose rounds replay traces, i.e. not one on the MLPerf backend."""
-    from hyperloom.common.agentx_workload import BACKEND_ENV, is_mlperf_backend
-
-    backend = str(getattr(state, "agentx_backend", "") or "")
-    return is_agentx_mode(getattr(state, "benchmark_mode", "")) and not is_mlperf_backend({BACKEND_ENV: backend})
 
 
 def agentx_active(*, benchmark_mode: Any = "") -> bool:
@@ -188,11 +161,6 @@ def intvty_grading_enabled(*, benchmark_mode: str = "") -> bool:
     if agentx_enabled():
         return True
     return is_agentx_mode(benchmark_mode)
-
-
-def intvty_serving_grading_enabled(*, scriptable: bool = False, benchmark_mode: str = "") -> bool:
-    """Interactivity grading, limited to non-scriptable serving runs, which have no interactivity axis."""
-    return intvty_grading_enabled(benchmark_mode=benchmark_mode) and not scriptable
 
 
 def parse_intvty_noise_pct() -> float:
@@ -293,16 +261,6 @@ def total_tput_of(snapshot: Mapping[str, float] | None) -> float:
     return axis_of(snapshot, GRADED_TOTAL)
 
 
-def baseline_on_axis(state: Any, objective: str) -> float | None:
-    """The session baseline read on *objective*'s axis, or None when that axis was not measured."""
-    # A ledger divides by this, so an output baseline must never stand in for an interactivity objective.
-    if objective in INTVTY_OBJECTIVES:
-        value = axis_of(getattr(state, _BASELINE_PERF_ATTR, None), objective)
-    else:
-        value = float(getattr(state, "baseline_tput", 0.0) or 0.0)
-    return value if value > 0 else None
-
-
 def graded_axes_of(source: Mapping[str, Any] | None) -> dict[str, float]:
     """The graded axes *source* carries, for stamping onto a winner record."""
     # A KEEP's ``current_best`` becomes the next candidate's anchor, and an anchor missing an axis degrades the whole
@@ -341,22 +299,6 @@ def graded_axes_of(source: Mapping[str, Any] | None) -> dict[str, float]:
             axes[key] = value
     axes.update({key: source[key] for key in _AGENTX_EVIDENCE if key in source})
     return axes
-
-
-def resolve_grading_anchor_perf(state: Any) -> tuple[dict[str, float] | None, str]:
-    """Grading anchor: the current-best snapshot, falling back to the baseline; ``reason`` names any failure."""
-    # A ``current_best`` that exists but carries no axes must not fall through to ``baseline_perf`` -- that would
-    # anchor a candidate against a recipe it was never measured on.
-    current_best = getattr(state, "current_best", None)
-    if current_best:
-        snap = perf_snapshot_from_mapping(current_best)
-        if snap is not None:
-            return snap, ""
-        return None, "current_best_axes_missing"
-    baseline_snap = perf_snapshot_from_mapping(getattr(state, _BASELINE_PERF_ATTR, None))
-    if baseline_snap is not None:
-        return baseline_snap, ""
-    return None, "baseline_perf_missing"
 
 
 def _within_band(candidate: float, anchor: float, band_pct: float) -> bool:
@@ -489,8 +431,8 @@ def latency_veto_reason(observed_ms: Any, budget_ms: float) -> str:
     return _ceiling_veto(observed_ms, budget_ms, exceeded=LATENCY_BUDGET_EXCEEDED, unmeasured=LATENCY_UNMEASURED)
 
 
-# The session latency budget, ``--max-latency-ms``, as ``hyperloom optimize`` and ``hyperloom-multibranch run`` both
-# take it: the flag, and the stop when the baseline itself breaks it. The veto it puts on a candidate is
+# The session latency budget, ``--max-latency-ms``, as ``hyperloom run`` takes it: the flag, and the stop when the
+# baseline itself breaks it. The veto it puts on a candidate is
 # :func:`latency_veto_reason`.
 
 #: The stop reason when the baseline's own latency breaks the budget.
@@ -576,36 +518,6 @@ def power_veto_reason(
     if total > 0 and sum(readings.values()) > total:
         return _POWER_BUDGET_EXCEEDED
     return ""
-
-
-def native_agentx_veto(source: Mapping[str, Any], state: Any) -> str:
-    """Refuse diagnostic, invalid or differently configured evidence in an AgentX session.
-
-    Validity is the report mapper's verdict (``round_measurement``). An MLPerf session's rounds are not AgentX trace replays and are not judged here.
-    """
-    if not agentx_replay_session(state):
-        return ""
-    if source.get("valid_measurement") is not True or source.get("diagnostic_only") is not False:
-        return "agentx_evidence_invalid"
-    anchor = getattr(state, "current_best", None) or getattr(state, _BASELINE_PERF_ATTR, None) or {}
-    identity = source.get("workload_identity")
-    if not identity or identity != anchor.get("workload_identity"):
-        return "agentx_workload_mismatch"
-    return ""
-
-
-def constraint_veto_reason(measurement: Any, state: Any) -> str:
-    """The first session constraint *measurement* breaks, or ""; the one reader every KEEP decision uses."""
-    source = measurement if isinstance(measurement, Mapping) else {}
-    return (
-        native_agentx_veto(source, state)
-        or latency_veto_reason(source.get(E2EL_MEAN_MS), float(getattr(state, "latency_budget_ms", 0.0) or 0.0))
-        or power_veto_reason(
-            source.get("gpu_power_by_gpu_w"),
-            total_budget_w=float(getattr(state, "power_budget_w", 0.0) or 0.0),
-            per_gpu_budget_w=getattr(state, "power_budget_per_gpu_w", None),
-        )
-    )
 
 
 #: Every measurement field a session constraint reads, with the mean power reported beside the per-card figures. A
@@ -714,27 +626,21 @@ __all__ = [
     "add_latency_budget_argument",
     "agentx_active",
     "axis_of",
-    "baseline_on_axis",
     "decode_speed_of",
     "graded_axes_of",
     "guard_holds",
     "holds_within_band",
     "incomparability_reason",
     "intvty_grading_enabled",
-    "intvty_serving_grading_enabled",
     "is_agentx_mode",
     "constraint_fields",
-    "constraint_veto_reason",
     "latency_veto_reason",
     "power_veto_reason",
     "prompt_dataset",
-    "prompt_dataset_session",
-    "recorded_prompt_dataset",
     "request_lengths_from_data",
     "output_tput_of",
     "parse_intvty_noise_pct",
     "perf_snapshot_from_mapping",
-    "resolve_grading_anchor_perf",
     "snapshot_axis",
     "stamp_output_per_gpu",
     "with_output_per_gpu",

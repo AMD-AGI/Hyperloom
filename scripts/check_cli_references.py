@@ -26,7 +26,7 @@ from pathlib import Path
 _THIS_REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_THIS_REPO / "src"))
 
-from hyperloom import cli as hyperloom_cli  # noqa: E402
+from hyperloom.cli import main as hyperloom_cli  # noqa: E402
 
 _DOC_GLOBS = ("**/SKILL.md",)
 # ``-m`` after an interpreter token (python3, /venv/bin/python, "$PYTHON", ${PYTHON}); ``git commit -m`` is not.

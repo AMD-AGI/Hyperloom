@@ -701,8 +701,8 @@ def place_farm(config_path: Path, farm: Farm, inherited: Mapping[str, str]) -> M
     launches; return the variables it gets. ``inherited`` is what the server's process inherits
     (:func:`inherited_environment`), whose ``PATH`` the farm's goes ahead of when the YAML names none.
 
-    An AgentX server's variables and interpreter are the launch's, so the farm goes where the single-lineage flow puts
-    an overlay: ``apply_native_runtime`` writes it into ``launch_overrides.env`` and binds the rebuilt files as source
+    An AgentX server's variables and interpreter are the launch's, so the farm goes where an overlay goes:
+    ``apply_native_runtime`` writes it into ``launch_overrides.env`` and binds the rebuilt files as source
     evidence, and an interpreter the YAML names becomes the launch executable.
 
     A farm that pins the image's aiter meta directory sets ``AITER_META_DIR`` to it, unless the YAML already names one:

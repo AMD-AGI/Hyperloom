@@ -108,17 +108,6 @@ class TestAccuracyPassed:
         assert accuracy_passed(0.80, 0.68, threshold=0.10) is False
 
 
-class TestRequireKernelAccuracyDefault:
-    def test_required_by_default(self, monkeypatch):
-        monkeypatch.delenv("INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY", raising=False)
-        assert ag.require_kernel_accuracy_default() is True
-
-    @pytest.mark.parametrize("value", ["0", "false", "no", "off", "OFF"])
-    def test_opt_out_spellings(self, monkeypatch, value):
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY", value)
-        assert ag.require_kernel_accuracy_default() is False
-
-
 class TestEnablementReaders:
     def test_floor_default_rejects_a_collapsed_model(self):
         """The default must be strong enough to be the only correctness authority."""

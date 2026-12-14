@@ -82,7 +82,7 @@ def geak_metric_axis(
         benchmark_mode: The session's persisted mode, when the caller holds one.
             Passing it matters for a round driven from a subprocess that did not
             inherit ``HYPERLOOM_AGENTX``.
-        grading: The session's ``SharedState.grading``. Its ``objective`` was
+        grading: The session's ``grading`` block. Its ``objective`` was
             resolved at seed, where the run could still see its own
             configuration, so it wins outright over the mode-based derivation
             below -- which reads this process's environment.
@@ -122,7 +122,7 @@ def geak_acceptance(metric_basis: str, noise_pct: float) -> dict[str, Any] | Non
 
 
 def geak_grading_fields(grading: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The axis, noise band and KEEP rule an AgentX ``workload_spec`` hands GEAK for ``SharedState.grading``."""
+    """The axis, noise band and KEEP rule an AgentX ``workload_spec`` hands GEAK for a session's ``grading`` block."""
     metric_basis = geak_metric_axis(benchmark_mode="agentx", grading=grading)[1]
     noise = grading.get("noise_pct") if isinstance(grading, Mapping) else None
     noise_pct = float(noise) if isinstance(noise, (int, float)) else parse_intvty_noise_pct()
@@ -210,7 +210,7 @@ def apply_agentx_switch(
     the client's warmup grace and the published ``workload_spec.concurrency`` are
     all derived from it (see :func:`agentx_env_for_conc`).
 
-    ``grading`` is the session's own ``SharedState.grading``, resolved once at
+    ``grading`` is the session's own ``grading`` block, resolved once at
     seed. It settles the axis and band the published ``workload_spec`` hands to
     GEAK; callers that cannot reach the live state leave it ``None`` and the
     spec derives both from the environment as before.

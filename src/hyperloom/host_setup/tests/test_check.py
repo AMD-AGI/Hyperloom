@@ -124,16 +124,20 @@ def test_stale_scan_skips_the_launcher_ancestry(preflight: ModuleType, monkeypat
     ("cmdline", "stale"),
     [
         ("/venv/bin/python3 -m hyperloom check /m", False),
+        ("/venv/bin/python3 /venv/bin/hyperloom check /m", False),
         ("/venv/bin/python3 /venv/bin/hyperloom-multibranch run --model /m", True),
-        ("/venv/bin/python3 -m hyperloom_multibranch run --model /m", True),
-        ("/venv/bin/python3 -m hyperloom_multibranch.specialist.agent_watch", True),
+        ("/venv/bin/python3 /venv/bin/hyperloom run --model /m", True),
+        ("/venv/bin/python3 -m hyperloom run --model /m", True),
+        ("/venv/bin/python3 -m hyperloom.cli.session hosted run", True),
+        ("/venv/bin/python3 -m hyperloom.specialist.agent_watch", True),
+        ("/venv/bin/python3 /venv/bin/hyperloom review --session /sessions/s show", True),
         ("/venv/bin/python3 /venv/bin/hyperloom-multibranch review --session /sessions/s show", True),
     ],
 )
 def test_stale_scan_matches_an_optimizer_session(
     preflight: ModuleType, monkeypatch: pytest.MonkeyPatch, cmdline: str, stale: bool
 ) -> None:
-    """Multi-branch is matched on the package, so ``review``, which starts no server, is reported too."""
+    """A session is matched on every command line it runs as, so ``review``, which starts no server, is reported too."""
     monkeypatch.setattr(preflight.os, "getpid", lambda: 11)
     monkeypatch.setattr(preflight, "_parent_pid", lambda pid: 1)
     monkeypatch.setattr(preflight.os, "listdir", lambda path: ["12"])

@@ -1356,7 +1356,7 @@ def test_codex_session_keeps_codex_home_alive_until_close(tmp_path, monkeypatch)
 
 
 def test_codex_session_close_is_idempotent(tmp_path, monkeypatch):
-    """The Coordinator closes backends in a ``finally``; a double close is normal."""
+    """A caller closes backends in a ``finally``; a double close is normal."""
     _install_fake_sdk(monkeypatch)
 
     async def _run() -> None:

@@ -314,8 +314,7 @@ def _record_gate_suppression(gates: _ReportGates, warnings: list[dict[str, Any]]
             log_path,
             f"TraceLens Executive Summary reports Idle % = {gates.idle_pct:.2f}% (threshold "
             f"{gates.idle_threshold:.2f}%); suppressing hot_kernels[] — kernel rewriting cannot move "
-            "end-to-end latency in the high-idle regime. Coordinator will see this in "
-            "trace_health_warnings[] and route to parameter optimization.",
+            "end-to-end latency in the high-idle regime; trace_health_warnings[] says so.",
         )
     if gates.low_compute is not None:
         assert gates.compute_pct is not None
@@ -324,8 +323,7 @@ def _record_gate_suppression(gates: _ReportGates, warnings: list[dict[str, Any]]
             log_path,
             f"TraceLens Executive Summary reports Compute % = {gates.compute_pct:.2f}% "
             f"(threshold {gates.compute_threshold:.2f}%); suppressing hot_kernels[] — a kernel rewrite "
-            "is bounded by the compute share and cannot move end-to-end latency here. Coordinator "
-            "will see this in trace_health_warnings[] and route to comm/parameter optimization.",
+            "is bounded by the compute share and cannot move end-to-end latency here; trace_health_warnings[] says so.",
         )
 
 
@@ -888,7 +886,7 @@ def _hot_kernel_candidates(run: AnalysisRun, route_candidates: list[dict[str, An
     if route_candidates:
         append_log(run.log_path, f"hot kernels from the {run.route.value} route ({len(route_candidates)})")
     else:
-        # Routing signal (high idle / TraceLens failure) or a dry run: keep candidates empty so the Coordinator pivots
+        # Routing signal (high idle / TraceLens failure) or a dry run: keep candidates empty so the reader turns
         # to params/backends.
         append_log(
             run.log_path,

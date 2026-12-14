@@ -3,7 +3,7 @@
 
 """What a specialist launch decides before it spawns: the child's environment, GPU visibility and isolation.
 
-Every launch is isolated as :func:`resolve_launch_isolation` chooses (:mod:`hyperloom.common.agent_isolation`): as
+Every launch is isolated as :func:`resolve_launch_isolation` chooses (:mod:`hyperloom.common.isolation.agent_isolation`): as
 another account (``HYPERLOOM_SPECIALIST_USER``), in a bubblewrap sandbox, or unconfined as before where neither works
 and the run does not require isolation. :func:`prepare_launch` readies the chosen tier and returns the
 :class:`PreparedLaunch` that gives the spawn's arguments, finds the launch's marked processes, and is released once
@@ -38,11 +38,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
 
-from hyperloom_common.bwrap import NESTED_SAFE, BwrapPolicy, BwrapPolicyError, BwrapStatus, Scratch
+from hyperloom.common.isolation.bwrap import NESTED_SAFE, BwrapPolicy, BwrapPolicyError, BwrapStatus, Scratch
 from hyperloom_common.env import is_truthy
-from hyperloom_common.hf_cache import default_hf_home
+from hyperloom.common.hf_cache import default_hf_home
 from hyperloom_common.fs_utils import read_bytes_nofollow, read_text_nofollow, write_text_nofollow
-from hyperloom.common.agent_isolation import (
+from hyperloom.common.isolation.agent_isolation import (
     AccountIsolation,
     AgentIsolation,
     BwrapIsolation,
@@ -52,7 +52,7 @@ from hyperloom.common.agent_isolation import (
     isolation_required,
     unconfined_launch,
 )
-from hyperloom.common.confinement import Confinement, credential_paths, toolchain_paths
+from hyperloom.common.isolation.confinement import Confinement, credential_paths, toolchain_paths
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.proctree import (
     REAP_MARK_ENV,
@@ -548,7 +548,7 @@ def prepare_launch(
     the trees it writes, and the temporary directory, are pointed inside it (:data:`SANDBOX_DIRECTORIES`), its
     confinement is derived (:func:`specialist_confinement`), and what it reaches from its own network is served
     (:func:`_network`). Unconfined: nothing is changed, and the launch is said and
-    counted for the session report (:func:`~hyperloom.common.agent_isolation.unconfined_launch`).
+    counted for the session report (:func:`~hyperloom.common.isolation.agent_isolation.unconfined_launch`).
 
     Raises:
         IsolationRefused: The sandbox's confinement cannot be built: a path it reads is reached through a tree it
@@ -652,7 +652,7 @@ def _default_hf_home(env: Mapping[str, str]) -> Path | None:
 
 def _scratch_where_free(policy: BwrapPolicy, version: tuple[int, int, int] | None) -> BwrapPolicy:
     """``policy`` with a fresh tmpfs at ``/tmp`` or ``/dev/shm`` instead of its bound scratch where something is
-    mounted below it and this bubblewrap is older than :data:`~hyperloom_common.bwrap.NESTED_SAFE` (there a mount
+    mounted below it and this bubblewrap is older than :data:`~hyperloom.common.isolation.bwrap.NESTED_SAFE` (there a mount
     below a directory an agent wrote may follow a link it left): a workspace under the host's ``/tmp``, say."""
     if version is not None and version >= NESTED_SAFE:
         return policy
@@ -667,7 +667,7 @@ def _scratch_where_free(policy: BwrapPolicy, version: tuple[int, int, int] | Non
 def specialist_confinement(place: LaunchPlace, argv0: str, env: Mapping[str, str]) -> Confinement:
     """What a specialist running ``argv0`` with ``env`` in ``place`` reaches in its sandbox.
 
-    It writes its workspace and worktree. It reads its toolchain (:func:`~hyperloom.common.confinement.toolchain_paths`,
+    It writes its workspace and worktree. It reads its toolchain (:func:`~hyperloom.common.isolation.confinement.toolchain_paths`,
     which names its model and benchmark trees too), the git metadata of its worktree, ``place.readable`` (a local
     model, references), the framework source roots, the programs of the stdio MCP servers it starts, and the AWS files
     a Bedrock login names. The credential locations those show are hidden, and so are the build store and its trust

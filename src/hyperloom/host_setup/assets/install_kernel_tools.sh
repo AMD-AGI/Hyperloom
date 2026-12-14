@@ -290,16 +290,15 @@ ensure_patch_tools() {
 
 # Pin `ts` (from the `moreutils` Debian/Ubuntu package) so timestamp-prefixed
 # logging in downstream benchmark wrappers (any
-# `cmd 2>&1 | ts '[%H:%M:%S]'` shim the optimizer fork-execs) doesn't blow
+# `cmd 2>&1 | ts '[%H:%M:%S]'` shim a session fork-execs) doesn't blow
 # up with `ts: command not found`.
 #
 # Background: stripped upstream runtime images (minimal SGLang/vLLM serving
 # images, as opposed to the `rocm/hyperloom` ones) ship without moreutils.
 # When a wrapper pipes its stdout/stderr through `ts` for per-line timestamps
 # and `ts` is missing, bash propagates exit code 127 up through the pipeline.
-# The driving inference_optimizer validate_stack executor sees
-# `subprocess_nonzero`, classifies the run as a baseline failure, and loops —
-# burning minutes per iteration on a one-line apt fix. moreutils itself is a
+# The session sees `subprocess_nonzero` and classifies the run as a baseline
+# failure, over a one-line apt fix. moreutils itself is a
 # tiny perl-only package (<1 MB with deps), so this is a strict win over the
 # retry cost.
 #

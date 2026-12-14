@@ -10,19 +10,16 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_common.env import EnvValueError
 from hyperloom.common.perf_metric import (
     GRADED_INTVTY_P50_CHECKPOINT,
     graded_axes_of,
     perf_snapshot_from_mapping,
 )
-from hyperloom.common.agentx_early_stop import EARLY_STOP_ENV
 from hyperloom.rounds.grid import grid_runner as gr
 from hyperloom.rounds.workload.agentx_checkpoint import (
     CHECKPOINT_ARTIFACT_NAME,
     AgentxCheckpoint,
     CheckpointJudge,
-    round_checkpoint,
     workspace_checkpoint_p50,
 )
 from hyperloom.rounds.grid.grid_base import SuiteRoundExit
@@ -114,34 +111,6 @@ def test_reference_snapshots_carry_the_checkpoint_median():
     }
     assert perf_snapshot_from_mapping(measured)[GRADED_INTVTY_P50_CHECKPOINT] == 19.0
     assert graded_axes_of(measured)[GRADED_INTVTY_P50_CHECKPOINT] == 19.0
-
-
-@pytest.mark.parametrize(
-    "mode,expected",
-    [
-        (None, AgentxCheckpoint(25.0, enforce=True)),
-        ("Shadow", AgentxCheckpoint(25.0, enforce=False)),
-        ("off", None),
-    ],
-)
-def test_round_checkpoint_follows_the_mode(monkeypatch, mode, expected):
-    if mode is None:
-        monkeypatch.delenv(EARLY_STOP_ENV, raising=False)
-    else:
-        monkeypatch.setenv(EARLY_STOP_ENV, mode)
-    assert round_checkpoint({GRADED_INTVTY_P50_CHECKPOINT: 25.0}) == expected
-
-
-def test_round_checkpoint_refuses_an_unknown_mode(monkeypatch):
-    monkeypatch.setenv(EARLY_STOP_ENV, "shdow")
-    with pytest.raises(EnvValueError, match="HYPERLOOM_AGENTX_EARLY_STOP='shdow' is not one of enforce, shadow, off"):
-        round_checkpoint({GRADED_INTVTY_P50_CHECKPOINT: 25.0})
-
-
-def test_round_checkpoint_needs_a_reference_median(monkeypatch):
-    monkeypatch.setenv(EARLY_STOP_ENV, "enforce")
-    assert round_checkpoint({"e2e_norm_intvty_p50": 25.0}) is None
-    assert round_checkpoint(None) is None
 
 
 def test_judge_rules_once_the_checkpoint_is_due(tmp_path):

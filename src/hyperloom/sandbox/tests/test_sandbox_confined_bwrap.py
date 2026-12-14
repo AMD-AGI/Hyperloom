@@ -26,16 +26,16 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common import agent_isolation
+from hyperloom.common.isolation import agent_isolation
 from hyperloom_common import proctree
-from hyperloom.common.agent_isolation import require_agent_isolation
+from hyperloom.common.isolation.agent_isolation import require_agent_isolation
 from hyperloom.sandbox import confined, local_sandbox
 from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate, ProcessUsers, RunnerPlan
 from hyperloom.sandbox.reaper import tag_in_use
 from hyperloom.sandbox.socket import RunSettings, SandboxUnavailable
-from hyperloom_common.bwrap import BwrapProbe
-from hyperloom_common.tests._bwrap_host import unavailable, usable_bwrap
+from hyperloom.common.isolation.bwrap import BwrapProbe
+from hyperloom.common.tests._bwrap_host import unavailable, usable_bwrap
 from hyperloom_common.tests.host_processes import named, pids_where, read_when_present, wait_until
 
 pytestmark = pytest.mark.agent_isolation

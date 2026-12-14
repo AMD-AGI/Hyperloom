@@ -260,8 +260,7 @@ def _validate_profile(call: TestCall) -> None:
     """A profile test is one profiled round of one point: no accuracy, no sweep, and the point must turn the profiler on.
 
     A point that does not would run a plain round and leave no trace, which the result would then be refused for. An
-    AgentX point turns it on in its YAML alone, as the single-lineage AgentX profile does; the InferenceX client also
-    needs ``PROFILE=1``.
+    AgentX point turns it on in its YAML alone; the InferenceX client also needs ``PROFILE=1``.
     """
     if call.prep != _GRID:
         raise TestCallRefused("a profile test profiles one point; it is not a sweep")

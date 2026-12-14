@@ -19,7 +19,7 @@ from hyperloom.agent_runtime.agent_runner import (
     RunnerHost,
     McpEndpoint,
 )
-from hyperloom_multibranch.specialist.backends import BACKENDS
+from hyperloom.specialist.backends import BACKENDS
 
 TOKEN = "tok-" + secrets.token_hex(12)  # built at run time: no key-shaped literal in the repo
 TOKEN_ENV = "HYPERLOOM_SPECIALIST_MCP_TOKEN"

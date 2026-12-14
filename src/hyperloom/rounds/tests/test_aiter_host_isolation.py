@@ -3,7 +3,7 @@
 
 """Every test resolves aiter to a sandbox, never to the host install.
 
-The baseline executor's serving-.so preflight and the kernel lane's cache invalidation move ``module_*.so`` files and
+The serving-.so preflight and the aiter JIT cache invalidation move ``module_*.so`` files and
 the whole ``jit/build`` aside. Run inside an image that ships aiter, a test that reaches them would rebuild the host's
 compiled kernels for whatever runs there next.
 """

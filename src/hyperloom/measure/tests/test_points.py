@@ -98,7 +98,7 @@ def blobs(tmp_path):
 
 
 def agentx_source(path: Path, conc: int) -> Path:
-    """The benchmark YAML an AgentX session at ``conc`` binds, written as ``hyperloom optimize`` writes it."""
+    """The benchmark YAML an AgentX session at ``conc`` binds, written as the session writes it."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
     write_agentx_benchmark(

@@ -25,7 +25,7 @@ from hyperloom.agent_runtime.agent_runner import Liveness
 from hyperloom.agent_runtime import reap as reap_module
 from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed
 from hyperloom.agent_runtime import launch_env
-from hyperloom.common.agent_isolation import AccountIsolation
+from hyperloom.common.isolation.agent_isolation import AccountIsolation
 from hyperloom.agent_runtime.tests._agent_fixtures import make_runner, make_spec, wait_finished
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="procfs and sessions are POSIX-only")

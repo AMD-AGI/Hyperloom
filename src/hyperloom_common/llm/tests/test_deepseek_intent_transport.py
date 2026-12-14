@@ -259,7 +259,7 @@ async def test_a_cancelled_turn_stops_its_runtime_instead_of_leaving_it_spending
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The coordinator cancels a turn with ``wait_for``; the abandoned thread would otherwise keep running and billing."""
+    """A caller cancels a turn with ``wait_for``; the abandoned thread would otherwise keep running and billing."""
     import asyncio
     import threading
 

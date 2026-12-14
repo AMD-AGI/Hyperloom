@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, Mapping, Protocol
 
 from hyperloom.common.deadline import Deadline
-from hyperloom.common.agent_isolation import AgentIsolation
+from hyperloom.common.isolation.agent_isolation import AgentIsolation
 from hyperloom.common.env_safety import RunAsError, redact_secret_values
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom_common.fs_utils import (

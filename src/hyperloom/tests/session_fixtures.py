@@ -38,7 +38,7 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     Sampling follows ``amd-smi``, so on a GPU host every watchdog-driven test would otherwise query the real cards.
     Tests of the sampler turn it back on themselves.
 
-    The serving-.so preflight and the kernel lane's cache invalidation move aiter's compiled modules aside, so inside
+    The serving-.so preflight and the aiter JIT cache invalidation move aiter's compiled modules aside, so inside
     an image that ships aiter they would strip the host install. Every discovery route (``find_spec``, the env
     overrides, the probe paths) is pointed at a sandbox; tests that model an install plant their own on top of it.
     """

@@ -49,12 +49,13 @@ __all__ = [
 ]
 
 # Publishing the phase here rather than threading it through every signature is deliberate: the sites that spawn an
-# LLM child are spread across orchestration, specialists and kernel tools, and most have no route to ``SharedState``.
+# LLM child are spread across orchestration, specialists and kernel tools, and most have no route to the session's
+# state.
 _current_phase = ""
 
 
 def set_current_phase(phase: str) -> None:
-    """Publish the phase the orchestrator just entered."""
+    """Publish the phase the caller just entered."""
     global _current_phase
     _current_phase = _sanitize(phase)
 

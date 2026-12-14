@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The ``C1,C2,...`` concurrency list the single-lineage and multi-branch commands take, parsed one way. Stdlib-only."""
+"""The ``C1,C2,...`` concurrency list the session commands take. Stdlib-only."""
 
 from __future__ import annotations
 

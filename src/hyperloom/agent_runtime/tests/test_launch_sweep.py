@@ -17,7 +17,7 @@ import time
 import pytest
 
 from hyperloom_common.proctree import REAP_MARK_ENV, running
-from hyperloom.common.agent_isolation import AccountIsolation, NoIsolation
+from hyperloom.common.isolation.agent_isolation import AccountIsolation, NoIsolation
 from hyperloom.agent_runtime import launch_env
 from hyperloom.agent_runtime.launch_env import LaunchPlace, PreparedLaunch, compose_launch_env, prepare_launch
 

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_multibranch.cli_options import build_parser
+from hyperloom.cli.options import build_parser
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"

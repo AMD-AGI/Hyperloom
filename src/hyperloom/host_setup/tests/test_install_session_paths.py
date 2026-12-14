@@ -225,7 +225,8 @@ def _caller_env(checkout: Path, shell: dict[str, str]) -> dict[str, str]:
 
 
 def _preflight_env_file(checkout: Path, shell: dict[str, str]) -> str:
-    """Run preflight's two env fallbacks as `hyperloom optimize` does and return the env file it loaded."""
+    """Run preflight's two env fallbacks, the ``.env`` and then the kernel-agent env file, and return the env file it
+    loaded."""
     with mock.patch.dict(os.environ, _caller_env(checkout, shell), clear=True):
         preflight_env.load_dotenv_fallback()
         outcome = preflight_env.load_kernel_agent_env_fallback()

@@ -223,7 +223,7 @@ class TestBothSidesCarryAttribution:
 
 
 class TestPublishedPhase:
-    """Spawn sites far from SharedState pick the phase up from the module."""
+    """Spawn sites far from the session's state pick the phase up from the module."""
 
     def test_published_phase_is_used_when_the_call_site_omits_it(self) -> None:
         llm_attribution.set_current_phase("KERNEL_AGENT")

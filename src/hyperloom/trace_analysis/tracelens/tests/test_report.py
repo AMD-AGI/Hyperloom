@@ -26,7 +26,7 @@ def test_the_report_is_off_by_default(monkeypatch) -> None:
 
 def test_the_report_runs_a_module_python_can_find(tmp_path) -> None:
     """The analysis module is named, not imported, so a move of the package must still leave ``python -m`` a module."""
-    command = tl._command(tl.ReportRequest(tmp_path / "trace.json.gz", None, None), tmp_path, "MI300X", "non-llm")
+    command = tl._command(tl.ReportRequest(tmp_path / "trace.json.gz", None, None), tmp_path, "MI300X")
 
     assert importlib.util.find_spec(command[command.index("-m") + 1]) is not None
 
@@ -46,8 +46,7 @@ def test_a_missing_checkout_is_recorded_as_failed_with_the_fix(tmp_path, monkeyp
 
     status = json.loads(
         (
-            tl.start_report(tl.ReportRequest(tmp_path / "trace.json.gz", None, None), tmp_path, "agent")
-            / tl.STATUS_FILE
+            tl.start_report(tl.ReportRequest(tmp_path / "trace.json.gz", None, None), tmp_path) / tl.STATUS_FILE
         ).read_text()
     )
 

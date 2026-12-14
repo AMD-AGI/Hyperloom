@@ -49,11 +49,10 @@ def start_run(args: argparse.Namespace, route: AnalysisRoute) -> AnalysisRun:
     status_path = run_dir / "status" / "tracelens_analysis" / f"{run_id}.json"
     artifacts: dict[str, str] = {}
     run_status = RunStatus(status_path, log_path, artifacts, run_id, started_at)
-    # Structured trace-health findings surfaced to the Coordinator.
+    # Structured trace-health findings surfaced to the caller.
     trace_health_warnings: list[dict[str, Any]] = []
     # What this run saw and decided, returned to the caller instead of only
-    # reaching the CLI log. The caller records it on the SBD V6 roofline event as
-    # the run happens, so "which file was analysed, how was the steady-state
+    # reaching the CLI log, so "which file was analysed, how was the steady-state
     # window picked, which gate refused" survives without re-reading the log.
     run_meta = new_run_meta()
     return AnalysisRun(
@@ -92,9 +91,9 @@ def finish_run(
         "status_path": str(run.status_path),
         "artifact_paths": artifacts,
         "orchestrator_mode": orchestrator_mode,
-        # Trace-quality findings surfaced to the Coordinator (empty = nothing wrong).
+        # Trace-quality findings surfaced to the caller (empty = nothing wrong).
         "trace_health_warnings": run.trace_health_warnings,
-        # What this run saw and decided, for the caller's timeline event.
+        # What this run saw and decided.
         "run_meta": run.run_meta,
     }
     note_step(

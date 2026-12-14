@@ -9,8 +9,8 @@ import logging
 
 import pytest
 
-from hyperloom.common import agent_isolation
-from hyperloom.common.agent_isolation import NoIsolation, unconfined_launch
+from hyperloom.common.isolation import agent_isolation
+from hyperloom.common.isolation.agent_isolation import NoIsolation, unconfined_launch
 from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
     _isolate_session_layout_env,
     _kfd_nodes_in_pci_order,

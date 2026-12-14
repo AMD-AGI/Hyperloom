@@ -14,7 +14,7 @@ import pytest
 from unittest import mock
 
 from hyperloom.common.env_safety import resolve_run_as
-from hyperloom.common.agent_isolation import AccountIsolation
+from hyperloom.common.isolation.agent_isolation import AccountIsolation
 from hyperloom.agent_runtime.launch_env import LaunchPlace, prepare_launch
 from hyperloom.agent_runtime.agent_cli_config import build_specialist_env
 

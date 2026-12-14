@@ -35,7 +35,7 @@ sys.path.insert(0, leg["src"])
 from pathlib import Path
 from hyperloom.hosted import entry
 from hyperloom_common.shared_storage import make_shared_dirs
-from hyperloom_multibranch.scheduling.hosted_run import HostedExit, record_session, recorded_session, write_final_exit
+from hyperloom.scheduling.hosted_run import HostedExit, record_session, recorded_session, write_final_exit
 
 entry.INSTALL_SCRIPT = Path(leg["installer"])
 
@@ -79,7 +79,7 @@ def _leg(accounts: Accounts, uid: int, name: str, env: dict[str, str], installer
 def _reaches_the_checkout(accounts: Accounts) -> bool:
     probe = (
         f"import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, {_SRC!r})\n"
-        "import hyperloom.hosted.entry, hyperloom_multibranch.scheduling.hosted_run\n"
+        "import hyperloom.hosted.entry, hyperloom.scheduling.hosted_run\n"
     )
     try:
         accounts.run(accounts.second, probe)

@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import argparse
 
 import pytest
 
@@ -295,21 +294,6 @@ def _record_probed_urls(monkeypatch, catalog: set[str]) -> list[str]:
     return probed
 
 
-def test_catalog_probe_skips_keyless_anthropic_side_and_uses_the_gateway(clean_creds_env):
-    """A stray subscription token must not cost the gateway its verification."""
-    clean_creds_env.setenv(_OAUTH_ENV, "sk-ant-oat01-fake")
-    clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
-    clean_creds_env.setenv("OPENAI_BASE_URL", "https://gw.example.com/v1")
-    probed = _record_probed_urls(clean_creds_env, {"claude-opus-5"})
-    args = argparse.Namespace(claude_model="claude-opus-5")
-
-    model_catalog._validate_and_resolve_claude_model(
-        args, ("https://api.anthropic.com", "https://gw.example.com/v1"), claude_follows_codex=False
-    )
-
-    assert probed == ["https://gw.example.com/v1"]
-
-
 def test_catalog_probe_keeps_anthropic_side_when_it_has_its_own_key(clean_creds_env):
     """A keyed Anthropic side still owns the Claude catalog, gateway untouched."""
     clean_creds_env.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-ant-api")
@@ -317,11 +301,8 @@ def test_catalog_probe_keeps_anthropic_side_when_it_has_its_own_key(clean_creds_
     clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
     clean_creds_env.setenv("OPENAI_BASE_URL", "https://gw.example.com/v1")
     probed = _record_probed_urls(clean_creds_env, {"claude-opus-5"})
-    args = argparse.Namespace(claude_model="claude-opus-5")
 
-    model_catalog._validate_and_resolve_claude_model(
-        args, ("https://api.anthropic.com", "https://gw.example.com/v1"), claude_follows_codex=False
-    )
+    model_catalog.require_model_in_catalog("claude-opus-5")
 
     assert probed == ["https://api.anthropic.com"]
 

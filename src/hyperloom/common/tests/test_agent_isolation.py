@@ -16,10 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_common.bwrap import NO_JOIN, BwrapPolicy, BwrapProbe
+from hyperloom.common.isolation.bwrap import NO_JOIN, BwrapPolicy, BwrapProbe
 
-from hyperloom.common import agent_isolation
-from hyperloom.common.agent_isolation import (
+from hyperloom.common.isolation import agent_isolation
+from hyperloom.common.isolation.agent_isolation import (
     HOST_LAYER_ENV,
     NO_LAYER_BWRAP,
     SANDBOX_ACCOUNT,

@@ -17,11 +17,11 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_common.bwrap import BwrapPolicyError, BwrapProbe, interpreter_roots
+from hyperloom.common.isolation.bwrap import BwrapPolicyError, BwrapProbe, interpreter_roots
 
-from hyperloom.common import confinement
-from hyperloom.common.agent_isolation import BwrapIsolation
-from hyperloom.common.confinement import PrivatePaths
+from hyperloom.common.isolation import confinement
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation
+from hyperloom.common.isolation.confinement import PrivatePaths
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.runner.native import isolated
 from hyperloom.measure.runner.native.builder import BuildMachine, LaidTree

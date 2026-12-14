@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A single-branch session keeps the option list of the server it built, read once against its frozen base launch."""
+"""A session keeps the option list of the server it built, read once against its frozen base launch."""
 
 from __future__ import annotations
 

@@ -24,9 +24,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
-from hyperloom_common.bwrap import BwrapSetupError
+from hyperloom.common.isolation.bwrap import BwrapSetupError
 
-from hyperloom.common.agent_isolation import IsolationRefused
+from hyperloom.common.isolation.agent_isolation import IsolationRefused
 from hyperloom.sandbox.confined import SandboxConfinement, SandboxConfiner, SandboxShape
 from hyperloom.sandbox.launcher import StatusPipe, launcher_argv
 from hyperloom.sandbox.reaper import Leftovers, kill_launchers, reap_sandbox_processes, wait_exited

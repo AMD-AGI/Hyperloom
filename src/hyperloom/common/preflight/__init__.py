@@ -4,7 +4,8 @@
 """What a run checks of its operator environment before it starts: the checkout's ``.env`` and the kernel-agent env
 file loaded under the shell's own variables, the LLM credentials and endpoints, and the gateway's model catalog.
 
-``hyperloom optimize`` and ``hyperloom-multibranch`` both run these, so they live below either entry point.
+The session (:mod:`hyperloom.session.environment`) and ``hyperloom setup`` both read these, so they live
+below either.
 """
 
 from __future__ import annotations
@@ -20,8 +21,7 @@ class PreflightRefused(Exception):
 
 @contextlib.contextmanager
 def exit_on_refusal() -> Iterator[None]:
-    """Turn a :class:`PreflightRefused` raised in the block into its message on stderr and exit code 2, which is how
-    ``hyperloom optimize``'s preflight stops a launch."""
+    """Turn a :class:`PreflightRefused` raised in the block into its message on stderr and exit code 2."""
     try:
         yield
     except PreflightRefused as exc:

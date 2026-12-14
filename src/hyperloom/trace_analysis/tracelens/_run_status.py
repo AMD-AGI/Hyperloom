@@ -85,7 +85,7 @@ class RunStatus:
 def new_run_meta() -> dict[str, Any]:
     """The ``run_meta`` block ``tracelens_analysis`` returns: what the run saw and decided, and its step ladder.
 
-    The caller records it on the SBD V6 roofline event.
+    It travels in the analysis result, so what the run did survives without re-reading the log.
     """
     return {"preflight": {}, "split": {}, "selection": {}, "steps": [], "route_ext": {}}
 

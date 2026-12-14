@@ -26,7 +26,6 @@ import pytest
 import yaml
 
 import hyperloom
-import hyperloom_multibranch
 from hyperloom.common import outside_facts
 
 #: Owned names whose value is a bare ``0`` or a shell-level phrase rather than a name: too common to scan for. So are
@@ -58,7 +57,7 @@ _ROOTS = (
     Path(hyperloom.__file__).parent / "measure",
     Path(hyperloom.__file__).parent / "common",
     Path(hyperloom.__file__).parent / "sandbox",
-    Path(hyperloom_multibranch.__file__).parent / "toolbox",
+    Path(hyperloom.__file__).parent / "toolbox",
 )
 _PROFILES = Path(hyperloom.__file__).parent / "rounds" / "configs"
 #: The facts that are sentences or regular-expression source: found inside longer strings, not only as a whole string.
@@ -141,8 +140,8 @@ _PROBE = textwrap.dedent(
     from hyperloom.measure.framework import base as framework_base
     from hyperloom.measure.runner import run
     from hyperloom.sandbox import card_occupancy, templates
-    from hyperloom_multibranch.toolbox import acceptance, hosted_executor, mcp_tools
-    from hyperloom_multibranch.toolbox.tools import trace
+    from hyperloom.toolbox import acceptance, hosted_executor, mcp_tools
+    from hyperloom.toolbox.tools import trace
 
     out = {
         "signature": [pattern.pattern for rule in failure_signature._RULES for pattern in rule.patterns],

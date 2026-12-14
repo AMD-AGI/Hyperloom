@@ -122,7 +122,8 @@ def _point(framework: str, **envs: str) -> dict:
 
 
 def _seeded(point: dict, base: BaseLaunch) -> dict:
-    """``point`` as the main flow writes it: the base's args below its own, the base's variables under its own."""
+    """``point`` as :mod:`hyperloom.measure.points` writes it: the base's args below its own, the base's variables
+    under its own."""
     envs = point["benchmark"]["envs"]
     name = _EXTRA[point["benchmark"]["framework"]][0]
     envs[name] = " ".join((*base.args, envs.get(name, "")))
@@ -609,7 +610,7 @@ def test_a_point_of_a_session_whose_base_occupies_more_cards_than_its_tp_is_pinn
 
 
 def _materialized_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layer: LaunchLayer) -> Launch:
-    """The launch a round composes from a point the main flow materialized on the session's frozen base."""
+    """The launch a round composes from a point materialized on the session's frozen base."""
     session = tmp_path / "session"
     base = freeze_base(session, _base("sglang"))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))

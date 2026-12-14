@@ -112,7 +112,7 @@ def _evaluate_low_compute_gate(
     collective, because that wait is charged as GPU-busy time -- such a trace
     reports ~0% idle alongside a single-digit compute share. Since a kernel
     rewrite is bounded by the compute share, both regimes warrant the same
-    response: suppress the hot-kernel list and let the Coordinator route
+    response: suppress the hot-kernel list and let the reader turn
     elsewhere.
 
     Args:

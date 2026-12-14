@@ -21,10 +21,10 @@ from typing import Any
 
 import pytest
 
-from hyperloom_common.bwrap import BwrapProbe
+from hyperloom.common.isolation.bwrap import BwrapProbe
 from hyperloom_common.git_safety import recorded_admin_dir, trusted_admin_dir
-from hyperloom.common import agent_isolation
-from hyperloom.common.agent_isolation import (
+from hyperloom.common.isolation import agent_isolation
+from hyperloom.common.isolation.agent_isolation import (
     AccountIsolation,
     BwrapIsolation,
     IsolationRefused,
@@ -242,8 +242,8 @@ def test_a_home_the_app_cannot_search_has_no_hugging_face_cache_to_show_and_the_
 _LAUNCH_AS_IT_IS = """
 import json, sys
 from pathlib import Path
-from hyperloom_common.bwrap import BwrapProbe
-from hyperloom.common.agent_isolation import BwrapIsolation
+from hyperloom.common.isolation.bwrap import BwrapProbe
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.agent_runtime.launch_env import LaunchPlace, prepare_launch
 home, ws = sys.argv[1], Path(sys.argv[2])
 env = {"PATH": "/usr/bin:/bin", "HOME": home, "CLAUDE_CODE_OAUTH_TOKEN": "token-value"}
@@ -314,7 +314,7 @@ def test_a_sandbox_launch_with_no_policy_is_refused_never_run_unconfined(tmp_pat
 
 
 def test_an_unconfined_launch_is_counted_for_the_session_report_and_said_once(tmp_path, caplog):
-    with caplog.at_level(logging.WARNING, logger="hyperloom.common.agent_isolation"):
+    with caplog.at_level(logging.WARNING, logger="hyperloom.common.isolation.agent_isolation"):
         for _ in range(2):
             prepare_launch(NoIsolation(("no tier here",)), _place(tmp_path), ["claude"], _env())
 

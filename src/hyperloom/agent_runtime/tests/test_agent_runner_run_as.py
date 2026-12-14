@@ -15,11 +15,11 @@ from typing import Any
 
 import pytest
 
-from hyperloom_common.bwrap import BwrapProbe
-from hyperloom.common.agent_isolation import AccountIsolation, BwrapIsolation, NoIsolation
+from hyperloom.common.isolation.bwrap import BwrapProbe
+from hyperloom.common.isolation.agent_isolation import AccountIsolation, BwrapIsolation, NoIsolation
 from hyperloom.common.env_safety import RunAs
 from hyperloom.common.tests.test_run_as import _account_exists
-from hyperloom.common import agent_isolation
+from hyperloom.common.isolation import agent_isolation
 from hyperloom_common.proctree import REAP_MARK_ENV
 from hyperloom.agent_runtime import agent_runner
 from hyperloom.agent_runtime.agent_runner import AgentConfigError

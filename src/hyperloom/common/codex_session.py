@@ -26,7 +26,7 @@ from hyperloom_common.llm.llm_attribution import inject_env as inject_attributio
 from hyperloom_common.llm.codex_provider import CodexProviderConfig, codex_provider_config
 from hyperloom_common.llm.llm_config import LLMConfigError
 from hyperloom_common.llm.reasoning_effort import gateway_reasoning_effort, resolve_reasoning_effort
-from hyperloom_common.llm.token_usage import uncached_input_tokens
+from hyperloom.common.token_usage import uncached_input_tokens
 
 # Name Codex records the gateway under in its own TOML config.
 CODEX_PROVIDER_NAME = "hyperloom"

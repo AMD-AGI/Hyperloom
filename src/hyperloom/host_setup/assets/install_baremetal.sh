@@ -14,9 +14,9 @@
 # Phase 4  credentials     — resolve Anthropic/DeepSeek LLM creds into .env
 # Phase 5  runtime env     — persist bare-metal runtime vars into .env
 #
-# Scope: bare-metal base setup only. Open-source deps and the optimizer runtime
+# Scope: bare-metal base setup only. Open-source deps and the session runtime
 # (io pkg, InferenceX, kernel-agent GEAK, fa) are installed
-# by the inference_optimizer skill, not here. It STOPS before launching.
+# by install.sh, not here. It STOPS before launching.
 
 set -euo pipefail
 
@@ -973,7 +973,7 @@ PY
 
 # Editable, as in the rocm/atom-dev image, so framework-agent patches land in
 # the tree the server imports. The Rust atomesh build stays off (ATOM_MESH_BUILD
-# unset): the optimizer launches atom.entrypoints.openai_server, not atomesh.
+# unset): a session launches atom.entrypoints.openai_server, not atomesh.
 install_atom_from_source() {
   local py="$1" deps_root="$2" atom_root constraint_file
   atom_root="${ATOM_ROOT:-${deps_root}/atom}"
@@ -2524,7 +2524,7 @@ resolve_credentials() {
   fi
 
   # Export resolved credentials and persist them to .env for the downstream
-  # inference_optimizer skill install and CLI preflight.
+  # install.sh and the session's preflight.
   [ -n "$anthropic_key" ] && export ANTHROPIC_API_KEY="$anthropic_key"
   [ -n "$anthropic_token" ] && export ANTHROPIC_AUTH_TOKEN="$anthropic_token"
   # Subscription token stays in its own variable; mirroring it into an API-key

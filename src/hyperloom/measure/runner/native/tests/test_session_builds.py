@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A single-branch session's native builds over the real store, planner and build runner child, with a stand-in
+"""A session's native builds over the real store, planner and build runner child, with a stand-in
 llama.cpp compile: the server every round runs is the build of the checkout's tree, never what ``PATH`` found."""
 
 from __future__ import annotations

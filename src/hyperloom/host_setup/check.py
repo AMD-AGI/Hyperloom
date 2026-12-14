@@ -16,7 +16,7 @@ import sys
 from hyperloom.common import kfd_topology
 
 
-#: Command-line fragments that identify a leftover optimizer or serving
+#: Command-line fragments that identify a leftover session or serving
 #: process. vLLM and SGLang are matched twice over: by the module path an older
 #: launch used, and by the ``setproctitle`` name the current one rewrites argv
 #: to. A server launched as ``vllm serve`` renames its
@@ -27,12 +27,21 @@ from hyperloom.common import kfd_topology
 #: matched on its entrypoint alone: its per-rank workers are
 #: ``multiprocessing.spawn`` children carrying no identifying argv, so only
 #: descent from the wrapper reaches them, which is teardown's job and not this
-#: scan's. A multi-branch session is matched on its console script and package
-#: name, whatever the subcommand: its scheduler holds no VRAM, so between two
-#: benchmark servers the VRAM check reads the session's cards as free.
+#: scan's. A multi-branch session is matched on each command line it runs as,
+#: whatever the subcommand: ``hyperloom <session command>`` (the console script
+#: or ``python -m hyperloom``), the ``hyperloom-multibranch`` console script, the
+#: session module a hosted leg runs, and the specialist modules it starts as
+#: children. Its scheduler holds no VRAM, so between two benchmark servers the
+#: VRAM check reads the session's cards as free. ``hyperloom check`` matches none.
 STALE_PROCESS_PATTERNS = (
     "hyperloom-multibranch",
-    "hyperloom_multibranch",
+    "hyperloom run",
+    "hyperloom final-only",
+    "hyperloom review",
+    "hyperloom enablement",
+    "hyperloom conc-sweep",
+    "hyperloom.cli.session",
+    "hyperloom.specialist.",
     "atom.entrypoints",
     "sglang.launch_server",
     "sglang::",

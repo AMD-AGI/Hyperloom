@@ -160,7 +160,7 @@ def _shell_lines(text: str) -> str:
 
 
 def load_dotenv_fallback() -> dict[str, Any]:
-    """:func:`load_dotenv`, exiting 2 with why when it refuses the run, as ``hyperloom optimize``'s preflight does."""
+    """:func:`load_dotenv`, exiting 2 with why when it refuses the run."""
     with exit_on_refusal():
         return load_dotenv()
 
@@ -647,8 +647,7 @@ def _kernel_agent_env_written() -> bool:
 
 
 def load_kernel_agent_env_fallback() -> dict[str, Any]:
-    """:func:`_load_kernel_agent_env`, exiting 2 with why when the file is missing or refused, as ``hyperloom
-    optimize``'s preflight requires the file install.sh writes."""
+    """:func:`_load_kernel_agent_env`, exiting 2 with why when the file install.sh writes is missing or refused."""
     with exit_on_refusal():
         return _load_kernel_agent_env()
 

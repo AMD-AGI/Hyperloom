@@ -6,7 +6,7 @@
 Only the run_dir of the round that evaluated is read: the evaluation round a graded test runs after its measured bench
 on a held server, which is its one evaluation, or else the measured round.
 
-A scriptable round runs no evaluation: its image-quality gate, judged as the main flow judges it, is its score.
+A scriptable round runs no evaluation: its image-quality gate, judged as the round library judges it, is its score.
 """
 
 from __future__ import annotations

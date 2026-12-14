@@ -13,8 +13,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hyperloom.common import agent_isolation
-from hyperloom.common.agent_isolation import HOST_LAYER_ENV
+from hyperloom.common.isolation import agent_isolation
+from hyperloom.common.isolation.agent_isolation import HOST_LAYER_ENV
 from hyperloom.hosted import entry, host_info
 from hyperloom.hosted.host_info import Var
 from hyperloom.hosted.tests.test_campaign import FULL, MINIMAL
@@ -104,11 +104,11 @@ def _break_spec(run, doc):
 
 
 # -- the hand-over -----------------------------------------------------------------------------------------------
-def test_a_spec_without_a_flow_execs_into_the_multibranch_package_with_the_environment_unchanged_but_for_path(run):
+def test_a_spec_without_a_flow_execs_into_the_session_module_with_the_environment_unchanged_but_for_path(run):
     before = dict(os.environ)
     assert entry.main(["run"]) == 0
     assert [(c[0], c[1]) for c in run.handed.calls] == [
-        (sys.executable, [sys.executable, "-m", "hyperloom_multibranch", "hosted", "run"])
+        (sys.executable, [sys.executable, "-m", "hyperloom.cli.session", "hosted", "run"])
     ]
     environment = run.handed.calls[0][2]
     bin_dir = str(Path(sys.executable).parent)
@@ -151,7 +151,7 @@ def test_a_command_that_cannot_start_is_final_with_return_code_2(run, monkeypatc
 
     monkeypatch.setattr(os, "execv", refuse)
     assert entry.main(["run"]) == 2
-    assert _exit(run)["error"] == f"could not start {sys.executable} -m hyperloom_multibranch: Permission denied"
+    assert _exit(run)["error"] == f"could not start {sys.executable} -m hyperloom.cli.session: Permission denied"
 
 
 # -- refusals ----------------------------------------------------------------------------------------------------

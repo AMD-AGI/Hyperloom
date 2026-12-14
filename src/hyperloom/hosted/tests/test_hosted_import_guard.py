@@ -10,7 +10,7 @@ from pathlib import Path
 
 _SRC = Path(__file__).resolve().parents[3]
 
-# Hosted implementations, and dev-branch-only packages: nothing on main may reach them except their own owners.
+# Hosted implementations, and the session packages that own their use: nothing else may reach them.
 _HOSTED = (
     "hyperloom.hosted",
     "hyperloom.sandbox",
@@ -25,7 +25,18 @@ _HOSTED = (
     "hyperloom.measure.local_outcome",
     "hyperloom.measure.local_templates",
     "hyperloom.measure.runner",
-    "hyperloom_multibranch",
+    "hyperloom.cli.operator_options",
+    "hyperloom.cli.options",
+    "hyperloom.cli.pin_options",
+    "hyperloom.cli.power_options",
+    "hyperloom.cli.run_defaults",
+    "hyperloom.cli.session",
+    "hyperloom.enablement",
+    "hyperloom.repo",
+    "hyperloom.scheduling",
+    "hyperloom.session",
+    "hyperloom.specialist",
+    "hyperloom.toolbox",
 )
 _E2B_OWNER = "hyperloom/sandbox/e2b.py"
 
@@ -65,8 +76,8 @@ def test_no_module_imports_a_hosted_implementation_outside_its_owners() -> None:
 
 
 def test_the_guard_names_the_hosted_module_imported_even_inside_a_function() -> None:
-    bad = _hosted_import_violations("hyperloom/orchestrator/x.py", "def f():\n    import hyperloom.measure.hosted\n")
-    assert bad == ["hyperloom/orchestrator/x.py:2: imports hosted implementation hyperloom.measure.hosted"]
+    bad = _hosted_import_violations("hyperloom/rounds/x.py", "def f():\n    import hyperloom.measure.hosted\n")
+    assert bad == ["hyperloom/rounds/x.py:2: imports hosted implementation hyperloom.measure.hosted"]
 
 
 def test_the_guard_lets_the_owners_import_hosted_code() -> None:

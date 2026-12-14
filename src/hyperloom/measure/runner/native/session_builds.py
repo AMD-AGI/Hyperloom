@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A single-branch session's native builds: the server of a framework built from its source, never a binary ``PATH``
+"""A session's native builds of its server: the server of a framework built from its source, never a binary ``PATH``
 happens to find.
 
 A framework whose server is built from a checkout (:func:`~hyperloom.frameworks.framework_registry.
@@ -9,7 +9,7 @@ native_component`) is built from ``FRAMEWORK_REPO_PATH`` at the ``HEAD`` it has 
 ``native/base.json`` keeps for every later leg. A checkout whose tracked files differ from its ``HEAD`` is refused when
 the session starts; a later leg takes the checkout as the session left it (a candidate kept, applied only, or left
 pending by a crash) and runs the build the session accepted last. The builds go through the
-:class:`~hyperloom.measure.runner.native.session.NativeBuildSession` the multi-branch toolbox builds through, into a
+:class:`~hyperloom.measure.runner.native.session.NativeBuildSession` the toolbox builds through, into a
 store in the session directory (``native/store``). Each process signs with a key of its own that never leaves it;
 ``native/trust.json`` keeps the public half of every leg's key, so a later leg reads the builds an earlier one made.
 
@@ -87,7 +87,7 @@ _UTF8 = "utf-8"
 
 
 class SessionNativeBuilds:
-    """The native builds of one single-branch session (see the module); integration's
+    """The native builds of one session's server (see the module); integration's
     :class:`~hyperloom.rounds.candidate_builds.CandidateBuilds`."""
 
     def __init__(self, root: Path, component: str, checkout: Path, session: NativeBuildSession) -> None:

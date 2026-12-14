@@ -19,7 +19,7 @@ from hyperloom_common.credential_names import (
     is_credential_env_name,
 )
 from hyperloom_common.env import env_bool
-from hyperloom_common.proxy_names import PROXY_ENV_NAMES
+from hyperloom.common.proxy_names import PROXY_ENV_NAMES
 from hyperloom_common.secret_values import redact_secret_values
 from hyperloom_common.git_safety import trusted_admin_dir
 from hyperloom_common.fs_utils import rewrite_lines_nofollow
@@ -276,7 +276,7 @@ def agent_cli_inherits_secrets() -> bool:
 
 
 # Env names an untrusted external source (reference recipe, framework-switch manifest) may never set: shell-unsafe
-# vars plus the workload/benchmark keys the optimizer's CLI flags own — setting one retargets the benchmark instead of
+# vars plus the workload/benchmark keys ``hyperloom run``'s flags own — setting one retargets the benchmark instead of
 # toggling a knob.
 BLOCKED_EXTERNAL_ENV_NAMES: frozenset[str] = (
     BLOCKED_UNTRUSTED_ENV_NAMES

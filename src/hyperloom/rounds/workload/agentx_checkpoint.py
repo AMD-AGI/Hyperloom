@@ -10,22 +10,18 @@ finished, the candidate while its round is still running.
 from __future__ import annotations
 
 import logging
-import os
 import statistics
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from hyperloom_common.coerce import optional_positive_float
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.jsonio import read_json
-from hyperloom.common.agentx_early_stop import EarlyStopMode, early_stop_mode
 from hyperloom.common.outside_facts import AIPERF_PROFILING_PHASE
 from hyperloom.common.perf_metric import (
     AGENTX_CHECKPOINT_MAX_DROP_PCT,
     AGENTX_CHECKPOINT_SEC,
-    GRADED_INTVTY_P50_CHECKPOINT,
 )
 
 from inference_suite.telemetry.agentx_timeline import RequestRecord, find_profile_export, parse_profile_export
@@ -41,7 +37,6 @@ __all__ = [
     "checkpoint_p50",
     "checkpoint_summary",
     "read_checkpoint",
-    "round_checkpoint",
     "workspace_checkpoint_p50",
 ]
 
@@ -104,15 +99,6 @@ class SuiteRoundCheckpoint:
     def clear(self) -> None:
         """Drop a ruling an earlier round left in the slot, so the slot's ruling is this round's alone."""
         (self.slot / CHECKPOINT_ARTIFACT_NAME).unlink(missing_ok=True)
-
-
-def round_checkpoint(reference: Mapping[str, Any] | None) -> AgentxCheckpoint | None:
-    """The checkpoint for a round graded against ``reference``; None when it is off or the reference has none."""
-    mode = early_stop_mode(os.environ, EarlyStopMode.ENFORCE)
-    reference_p50 = optional_positive_float((reference or {}).get(GRADED_INTVTY_P50_CHECKPOINT))
-    if mode is EarlyStopMode.OFF or reference_p50 is None:
-        return None
-    return AgentxCheckpoint(reference_p50, enforce=mode is EarlyStopMode.ENFORCE)
 
 
 def checkpoint_summary(ruling: Mapping[str, Any]) -> str:

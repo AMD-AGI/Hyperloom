@@ -17,11 +17,9 @@ from hyperloom.common.perf_metric import (
     holds_within_band,
     incomparability_reason,
     intvty_grading_enabled,
-    intvty_serving_grading_enabled,
     output_tput_of,
     parse_intvty_noise_pct,
     perf_snapshot_from_mapping,
-    resolve_grading_anchor_perf,
     total_tput_of,
 )
 
@@ -172,7 +170,7 @@ def test_the_persisted_benchmark_mode_enables_grading_without_the_env_var(monkey
     monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
     assert intvty_grading_enabled(benchmark_mode="agentx") is True
-    assert intvty_serving_grading_enabled(benchmark_mode="AgentX") is True
+    assert intvty_grading_enabled(benchmark_mode="AgentX") is True
 
 
 def test_a_synthetic_benchmark_mode_does_not_enable_grading(monkeypatch):
@@ -186,52 +184,6 @@ def test_an_explicit_metric_still_outranks_the_persisted_marker(monkeypatch):
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
     monkeypatch.setenv("HYPERLOOM_PERF_METRIC", "output_throughput")
     assert intvty_grading_enabled(benchmark_mode="agentx") is False
-
-
-def test_a_scriptable_framework_still_grades_on_output_under_the_marker(monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
-    monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
-    assert intvty_serving_grading_enabled(scriptable=True, benchmark_mode="agentx") is False
-
-
-# --- resolve_grading_anchor_perf ---
-
-
-class _State:
-    def __init__(self, current_best=None, baseline_perf=None):
-        self.current_best = current_best
-        self.baseline_perf = baseline_perf
-
-
-def test_anchor_perf_uses_current_best_when_axes_present():
-    state = _State(current_best=_BASELINE, baseline_perf={})
-    snap, reason = resolve_grading_anchor_perf(state)
-    assert reason == ""
-    assert snap is not None
-    assert snap["total_throughput"] == pytest.approx(_BASELINE["total_throughput"])
-
-
-def test_anchor_perf_does_not_fall_through_to_baseline_when_current_best_lacks_axes():
-    bad_best = {"action": "explore", "tput": 200.0}  # no e2e_norm_intvty_p90 / total_throughput
-    state = _State(current_best=bad_best, baseline_perf=_BASELINE)
-    snap, reason = resolve_grading_anchor_perf(state)
-    assert snap is None
-    assert reason == "current_best_axes_missing"
-
-
-def test_anchor_perf_uses_baseline_when_current_best_empty():
-    state = _State(current_best={}, baseline_perf=_BASELINE)
-    snap, reason = resolve_grading_anchor_perf(state)
-    assert reason == ""
-    assert snap is not None
-    assert snap["total_throughput"] == pytest.approx(_BASELINE["total_throughput"])
-
-
-def test_anchor_perf_returns_missing_reason_when_both_absent():
-    state = _State(current_best={}, baseline_perf=None)
-    snap, reason = resolve_grading_anchor_perf(state)
-    assert snap is None
-    assert reason == "baseline_perf_missing"
 
 
 # --- output_tput_of ---
@@ -321,34 +273,6 @@ def test_the_comparability_inputs_are_published_axes():
     # Zero errors is a measured fact, not a missing one: coalescing it away would publish the clean round and the
     # unreported round as the same thing.
     assert axes[GRADED_ERROR_RATE] == 0.0
-
-
-def test_baseline_on_axis_reads_the_graded_axis_of_the_baseline_snapshot():
-    from types import SimpleNamespace
-
-    from hyperloom.common.perf_metric import GRADED_INTVTY_P50, baseline_on_axis
-
-    state = SimpleNamespace(baseline_tput=183.44, baseline_perf=perf_snapshot_from_mapping(_BASELINE))
-    assert baseline_on_axis(state, GRADED_INTVTY_P50) == 56.55
-    assert baseline_on_axis(state, GRADED_INTVTY) == 22.56
-
-
-def test_baseline_on_axis_reads_the_output_baseline_for_an_output_objective():
-    from types import SimpleNamespace
-
-    from hyperloom.common.perf_metric import GRADED_OUTPUT, baseline_on_axis
-
-    state = SimpleNamespace(baseline_tput=183.44, baseline_perf={})
-    assert baseline_on_axis(state, GRADED_OUTPUT) == 183.44
-
-
-def test_baseline_on_axis_is_none_when_the_axis_was_not_measured():
-    from types import SimpleNamespace
-
-    from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, baseline_on_axis
-
-    assert baseline_on_axis(SimpleNamespace(baseline_tput=183.44, baseline_perf={}), GRADED_INTVTY_P50) is None
-    assert baseline_on_axis(SimpleNamespace(baseline_tput=0.0, baseline_perf={}), GRADED_OUTPUT) is None
 
 
 # --- the extra-failed-requests guard ---

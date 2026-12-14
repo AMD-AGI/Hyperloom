@@ -4,8 +4,8 @@
 """Measurement points: the YAML each test is run from, generated from the canonical configuration.
 
 A point is the canonical measurement configuration with the recipe's launch settings, the concurrency level and the
-``RUN_EVAL`` switch the request names, rendered by the same function the single-lineage flow materializes with. An
-AgentX canonical (``benchmark.agentx`` enabled) is rendered as that flow renders it: the launch goes into
+``RUN_EVAL`` switch the request names, rendered by ``materialize_benchmark_config``. An AgentX canonical
+(``benchmark.agentx`` enabled) is rendered as that function renders one: the launch goes into
 ``agentx.launch_overrides``, the concurrency into ``benchmark.envs.CONC``, and there is no evaluation round. The
 result is read back and held to the request before it is handed out: a launch variable the renderer dropped, a
 ``RUN_EVAL`` or concurrency that is not the requested one, or a surface that differs from the canonical one refuses
@@ -147,13 +147,14 @@ class CanonicalMeasurement:
 
     @property
     def agentx(self) -> bool:
-        """Whether the base configuration is a native AgentX benchmark, the main flow's own test for its workload."""
+        """Whether the base configuration is a native AgentX benchmark, the round library's own test for its
+        workload."""
 
         return native_config(self.config_path)
 
 
 def _render(canonical: CanonicalMeasurement, out_dir: Path, name: str, **overrides: Any) -> dict[str, Any]:
-    """The base configuration rendered as the single-lineage flow renders it, at the ``CONC`` the pins name.
+    """The base configuration rendered by ``materialize_benchmark_config``, at the ``CONC`` the pins name.
 
     An AgentX benchmark carries its concurrency in ``benchmark.envs``, not in the server environment the pins feed, so
     ``CONC`` is taken out of them and written there. The AgentX materializer hands every variable it is given to the
@@ -225,7 +226,7 @@ def default_canonical(
 
     ``materialize`` names the workload ``shape`` the session runs at, with the rest of what the base is rendered with.
     The evaluation settings are part of the surface, so an InferenceX canonical is rendered with ``RUN_EVAL`` on; an
-    AgentX one has no evaluation round, and the main flow refuses it.
+    AgentX one has no evaluation round, and the round library refuses it.
     """
 
     base = config_path or default_baseline_config()
@@ -455,8 +456,9 @@ def _profile_canonical(canonical: CanonicalMeasurement) -> CanonicalMeasurement:
     return CanonicalMeasurement(path, canonical.surface, canonical.primary_concurrency, canonical.materialize)
 
 
-#: The serving steps an AgentX profile captures when its point names no count: half the single-lineage default (256),
-#: because a large multi-GPU MoE point can otherwise write more trace than a result may carry.
+#: The serving steps an AgentX profile captures when its point names no count: half the default (256) that
+#: :func:`~hyperloom.rounds.agentx_point.enable_profile` fills in, because a large multi-GPU MoE point can otherwise
+#: write more trace than a result may carry.
 AGENTX_PROFILE_STEPS = 128
 
 
@@ -476,10 +478,10 @@ def generate_profile_point(
     """The one point of a ``profile`` test: the recipe's launch on the shipped profile configuration.
 
     The profile configuration turns the torch profiler on (``PROFILE=1``, ``PROFILE_EXTRA_BODY``, the framework's
-    capture flags) and the renderer sizes the capture window from the workload, as the single-lineage profile does.
+    capture flags) and the renderer sizes the capture window from the workload.
     The point runs at the primary concurrency without accuracy; apart from the output length the measurement surface
     must still be the canonical one. An AgentX workload profiles the point it measures: the round captures the traces
-    when the point's ``profiler.torch_profiler`` is enabled, as the single-lineage AgentX profile turns it on.
+    when the point's ``profiler.torch_profiler`` is enabled.
     """
 
     if canonical.agentx:

@@ -141,7 +141,7 @@ def test_kill_my_spawned_server_refuses_own_session_group(caplog):
         with caplog.at_level("ERROR"):
             kill_my_spawned_server(proc, grace_seconds=0.5)
         assert proc.poll() is None, (
-            "helper killed a process in the parent's own session — that would take down the Coordinator in production"
+            "helper killed a process in the parent's own session — that would take down the session in production"
         )
         assert any("refusing to killpg own session" in rec.message for rec in caplog.records), (
             "expected an ERROR log line about same-pgid refusal"

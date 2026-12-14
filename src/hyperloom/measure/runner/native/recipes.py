@@ -3,7 +3,7 @@
 
 """What compiling one component's native tree takes: where it builds, with what, within which budget, and what it makes.
 
-The sgl-kernel and vLLM recipes reuse the single-lineage runner's (:class:`~hyperloom.build_runtime.
+The sgl-kernel and vLLM recipes reuse ``targeted_build``'s (:class:`~hyperloom.build_runtime.
 targeted_build.SglKernelBuild` and :class:`~hyperloom.build_runtime.targeted_build.VllmBuild`): their
 disk and toolchain preflight, their ``MAX_JOBS`` default, their wall-clock budget and the variables they name the GPU
 architecture and the ROCm root by. Their front and back are new: the tree is a copy of the pinned upstream checkout with
@@ -70,14 +70,14 @@ _SGL_KERNEL = "sgl_kernel"
 _SGL_KERNEL_RECIPE_VERSION = "sgl_kernel/1"
 _VLLM = "vllm"
 _VLLM_RECIPE_VERSION = "vllm/1"
-#: The single-lineage runner's name of the vLLM build, which its budgets are kept under.
+#: ``targeted_build``'s name of the vLLM build, which its budgets are kept under.
 _VLLM_SOURCE = "vllm_source"
 _CMAKE = "cmake"
 #: The tools vLLM's ``setup.py`` drives the compile with; with no egress in the build they must be in the image.
 _VLLM_BUILD_TOOLS = (_CMAKE, "ninja")
 _MAX_OUTPUT_BYTES = 2 * 1024**3
 _IN_PLACE = ("build_ext", "--inplace")
-#: The variables that name the ROCm root, in the order the single-lineage vLLM build reads them, and where it is when
+#: The variables that name the ROCm root, in the order :class:`VllmBuild` reads them, and where it is when
 #: none is set.
 _ROCM_ROOT_SET = ("CUDA_HOME", "ROCM_HOME", "ROCM_PATH", "HIP_HOME")
 _LLAMACPP = "llamacpp"
@@ -292,7 +292,7 @@ def native_recipes(cmake_args: Sequence[str] = (), reads: Sequence[Path] = ()) -
 
 
 def rocm_variables(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The ROCm root as the single-lineage vLLM build names it: vLLM's ROCm build reads the toolchain root from
+    """The ROCm root as :class:`VllmBuild` names it: vLLM's ROCm build reads the toolchain root from
     ``CUDA_HOME`` as well. The root is :func:`hyperloom_common.rocm.rocm_root`."""
     return dict.fromkeys(_ROCM_ROOT_SET, rocm_root(environ))
 
@@ -315,7 +315,7 @@ def _llamacpp_preflight(scratch: Path, gfx_arch: str) -> Preflight:
 
 
 def _vllm_preflight(scratch: Path, gfx_arch: str) -> Preflight:
-    """The single-lineage vLLM recipe's preflight, then the build tools vLLM's ``setup.py`` runs, which the build cannot
+    """:class:`VllmBuild`'s preflight, then the build tools vLLM's ``setup.py`` runs, which the build cannot
     fetch: a missing one is the machine's, never the candidate's compile error."""
     checked = runner_preflight(VllmBuild, _VLLM, _VLLM_SOURCE, scratch, gfx_arch)
     missing = [tool for tool in _VLLM_BUILD_TOOLS if shutil.which(tool) is None]
@@ -327,7 +327,8 @@ def _vllm_preflight(scratch: Path, gfx_arch: str) -> Preflight:
 def runner_preflight(
     recipe_class: type[SglKernelBuild] | type[VllmBuild], framework: str, component: str, scratch: Path, gfx_arch: str
 ) -> Preflight:
-    """A single-lineage recipe's own preflight: disk for one candidate, the ROCm toolchain, a ROCm torch, the arch."""
+    """A ``targeted_build`` recipe's own preflight: disk for one candidate, the ROCm toolchain, a ROCm torch, the
+    arch."""
     action = TargetedBuildAction(framework=framework, component=component, capability="native", gpu_arch=gfx_arch)
     recipe = recipe_class(action, str(scratch / "preflight"), run=subprocess.run, git=None, disk_preflight_fn=None)
     failed = recipe.preflight()

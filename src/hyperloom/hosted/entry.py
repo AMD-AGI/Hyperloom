@@ -4,7 +4,7 @@
 """``hyperloom hosted run``: the hosted entry, which hands a campaign to the multi-branch package.
 
 The host (the application launcher) injects a campaign spec file and a set of environment variables; this entry checks
-both, runs the packaged installer and then replaces itself with ``python -m hyperloom_multibranch hosted run``, which
+both, runs the packaged installer and then replaces itself with ``python -m hyperloom.cli.session hosted run``, which
 reads the host inputs itself and reports how the run ended in ``$HYPERLOOM_STATE_DIR/exit.json``.  The host decides
 whether to restart the run from that file's ``final`` field and nothing else:
 
@@ -46,7 +46,6 @@ from hyperloom.hosted.campaign import CampaignError, parse_campaign
 from hyperloom.host_setup import INSTALL_SCRIPT
 from hyperloom.hosted.host_info import HOST_ONLY_VARS, HostInfo, HostInfoError, Var, read_host_info
 from hyperloom.common.workspace import ENV_USER_DATA_PATH
-from hyperloom.multibranch_entry import MULTIBRANCH_MODULE
 
 EXIT_FILE = "exit.json"
 INSTALL_LOG = "install.log"
@@ -57,6 +56,8 @@ ENV_RUNTIME_DIR = "HYPERLOOM_RUNTIME_DIR"
 #: ``exit.json``: replaced by rename, readable by the group (the next leg's account).
 _DURABLE = WriteOptions(fsync=True, shared=True)
 _USAGE = "usage: hyperloom hosted run"
+#: The session command, run as a module by a fresh interpreter so that it sees the extra install.sh installed.
+SESSION_MODULE = "hyperloom.cli.session"
 
 
 class Refused(Exception):
@@ -193,7 +194,7 @@ def _check_spec(info: HostInfo) -> None:
 
 def _exec_multibranch() -> None:
     try:
-        exec_python_module(MULTIBRANCH_MODULE, ["hosted", "run"])
+        exec_python_module(SESSION_MODULE, ["hosted", "run"])
     except PythonModuleError as exc:
         raise Refused(str(exc)) from None
 

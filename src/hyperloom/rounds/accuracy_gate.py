@@ -28,7 +28,7 @@ from hyperloom.common.gain_math import (
     finite_score,
 )
 from hyperloom_common.coerce import optional_positive_float, to_float
-from hyperloom_common.env import env_bool, is_truthy
+from hyperloom_common.env import is_truthy
 from hyperloom_common.io import safe_mtime
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.common.perf_metric import is_agentx_mode
@@ -118,11 +118,6 @@ def request_baseline_accuracy_stop(shared_state: Any, *, context: str, cause: st
         cause or "broken baseline setup",
     )
     shared_state.set_stop_reason(BASELINE_ACCURACY_STOP_REASON)
-
-
-def require_kernel_accuracy_default() -> bool:
-    """Default for the kernel-patch accuracy-KEEP gate."""
-    return env_bool("INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY", default=True)
 
 
 def resolve_enablement_mode(shared_state: Any) -> str:
@@ -723,6 +718,5 @@ __all__ = [
     "resolve_enablement_mode",
     "run_eval_definition_digest",
     "resolve_served_context",
-    "require_kernel_accuracy_default",
     "served_context_hosts_eval",
 ]

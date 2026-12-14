@@ -132,7 +132,7 @@ for name in plan["modules"]:
 
 
 def aiter_module_recipe() -> NativeRecipe:
-    """The compile of aiter's modules: the single-lineage aiter recipe's preflight, ``MAX_JOBS`` and budget."""
+    """The compile of aiter's modules: :class:`AiterBuild`'s preflight, ``MAX_JOBS`` and budget."""
     return NativeRecipe(
         component=AITER_COMPONENT,
         import_name=AITER_PACKAGE,

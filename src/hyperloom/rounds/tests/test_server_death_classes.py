@@ -13,7 +13,7 @@ import pytest
 from hyperloom.common.bringup import LadderStage
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.grid.grid_base import failed_step_class
-from hyperloom.bringup import observe_bringup
+from hyperloom.enablement.bringup import observe_bringup
 from hyperloom.rounds.failure_evidence import (
     ENGINE_EXECUTE_TIMEOUT,
     SERVER_DIED,

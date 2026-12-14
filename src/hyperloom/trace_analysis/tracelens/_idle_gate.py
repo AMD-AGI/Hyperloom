@@ -33,8 +33,8 @@ def build_high_idle_warning(
             "latency in this regime — recommend parameter optimization "
             "(batch size, KV-cache shape, prefill/decode split) over "
             "per-kernel rewrites. Hyperloom is suppressing the hot-kernel "
-            "candidate list and surfacing this warning so the Coordinator "
-            "can route to params/backends."
+            "candidate list and surfacing this warning so the reader can "
+            "turn to params/backends."
         ),
     }
 
@@ -68,7 +68,7 @@ def build_low_compute_warning(
         "skew (one collective invocation absorbing the window) before reading "
         "it as a genuine communication bottleneck. Hyperloom is suppressing "
         "the hot-kernel candidate list and surfacing this warning so the "
-        "Coordinator can route to comm/params instead."
+        "reader can turn to comm/params instead."
     )
     return entry
 

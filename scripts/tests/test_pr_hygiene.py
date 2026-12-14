@@ -37,7 +37,7 @@ def _workflow(name: str) -> dict:
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        ("src/hyperloom/cli.py", True),
+        ("src/hyperloom/cli/main.py", True),
         ("scripts/pr_hygiene.py", True),
         ("src/hyperloom/orchestrator/tests/test_x.py", False),
         ("scripts/tests/test_pr_hygiene.py", False),

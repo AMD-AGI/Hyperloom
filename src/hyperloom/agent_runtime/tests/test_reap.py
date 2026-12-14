@@ -309,7 +309,7 @@ async def test_a_cancel_is_noticed_within_the_stop_gate_poll_not_the_reap_poll(t
         reaping = asyncio.create_task(reap(_NeverExits(), watch, policy, deadline=None, started=time.monotonic()))
         await asyncio.sleep(0.2)
         cancelled_at = time.monotonic()
-        scope.cancel(reason="coordinator_stop")
+        scope.cancel(reason="session_stop")
         with pytest.raises(CancelledError):
             await asyncio.wait_for(reaping, timeout=5.0)
     assert time.monotonic() - cancelled_at <= STOP_GATE_POLL_SECONDS + 0.25

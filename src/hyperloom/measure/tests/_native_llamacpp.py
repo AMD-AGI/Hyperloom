@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A stand-in llama.cpp for the single-branch native build tests: a checkout with llama.cpp's layout whose "compile" is
+"""A stand-in llama.cpp for the session native build tests: a checkout with llama.cpp's layout whose "compile" is
 a Python step, so no machine needs CMake or a GPU toolchain.
 
 The step makes ``build/bin/llama-server``: the ELF magic, then the hash of ``ggml/a.c``; the source failing with

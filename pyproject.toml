@@ -143,14 +143,14 @@ dev = [
 ]
 
 [project.scripts]
-hyperloom = "hyperloom.cli:main"
+hyperloom = "hyperloom.cli.main:main"
 # Built-in kernel-opt agent. Multi-branch specialists run
 # ``python -m kernelforge.cli`` directly; this is for interactive use.
 kernelforge = "kernelforge.cli:main"
 hyperloom-kb = "hyperloom_kb.cli:main"
 hyperloom-kb-serve = "hyperloom_kb.http_service:main"
 hyperloom-kb-collect = "hyperloom_kb.collect.cli:main"
-hyperloom-multibranch = "hyperloom_multibranch.cli:main"
+hyperloom-multibranch = "hyperloom.cli.session:main"
 
 [tool.setuptools]
 # setuptools defaults this to true for pyproject-based config, which makes
@@ -236,6 +236,9 @@ exclude = [
 [tool.setuptools.package-data]
 hyperloom = [
     "contracts/*.json",
+    "blackboard/knowledge/declarations/*.yaml",
+    "blackboard/knowledge/mappings/*.yaml",
+    "specialist/backends/*.yml",
     "hosted/*.sh",
     # The baseline and profile point configurations, resolved by hyperloom.rounds.shipped_configs.
     "rounds/configs/*.yaml",
@@ -267,12 +270,6 @@ hyperloom_kb = [
     "py.typed",
     "declarations/*.yaml",
     "mappings/*.yaml",
-]
-hyperloom_multibranch = [
-    "contracts/llm_prices.json",
-    "blackboard/knowledge/declarations/*.yaml",
-    "blackboard/knowledge/mappings/*.yaml",
-    "specialist/backends/*.yml",
 ]
 # The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
 # the sealed runner's locks lm-eval installs from (copies of requirements/'s, held equal by a test).
@@ -317,7 +314,6 @@ source = [
     "src/hyperloom",
     "src/kernelforge",
     "src/hyperloom_kb",
-    "src/hyperloom_multibranch",
     "src/inference_suite",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and

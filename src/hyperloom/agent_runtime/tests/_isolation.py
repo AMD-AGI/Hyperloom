@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Keep a test of an agent launch off the host's bubblewrap, for the agent runtime's tests and the optimizer's."""
+"""Keep a test of an agent launch off the host's bubblewrap, for the agent runtime's tests and the session's."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ def isolate_agent_isolation(monkeypatch) -> None:
     """
     import functools
 
-    from hyperloom_common.bwrap import BwrapProbe
-    from hyperloom.common import agent_isolation
+    from hyperloom.common.isolation.bwrap import BwrapProbe
+    from hyperloom.common.isolation import agent_isolation
     from hyperloom.agent_runtime import launch_env
 
     absent = BwrapProbe(None, None, ("bubblewrap: not found on PATH",))

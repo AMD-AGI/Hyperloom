@@ -122,7 +122,7 @@ def test_a_client_only_session_runs_external_rounds_against_its_server(session, 
 
 
 def _seeded_point(path: Path, **envs: str) -> Path:
-    """A point the way the main flow writes it: the session base's args below its own."""
+    """A point the way :mod:`hyperloom.measure.points` writes it: the session base's args below its own."""
     point = _seeded(_point("sglang", RUN_EVAL="false", **envs), _base("sglang"))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(point), encoding="utf-8")
@@ -413,7 +413,7 @@ def test_the_actions_cancel_scope_cancels_the_round_and_each_poll_is_heard(sessi
     point = _write_point(tmp_path / "slot" / "point.yaml")
     lifecycle = Lifecycle(LifecycleMode.OWN)
     scope = CancelScope()
-    scope.cancel(reason="the coordinator stopped the action")
+    scope.cancel(reason="the session stopped the action")
     polls: list[None] = []
 
     with use_cancel_scope(scope):
@@ -422,7 +422,7 @@ def test_the_actions_cancel_scope_cancels_the_round_and_each_poll_is_heard(sessi
         )
 
     assert result.report.failed_step is FailedStep.CANCELLED
-    assert result.report.failure_detail == "the coordinator stopped the action"
+    assert result.report.failure_detail == "the session stopped the action"
     assert polls
 
 
@@ -507,7 +507,7 @@ def test_an_earlier_rounds_stop_ruling_does_not_turn_a_cancel_into_an_early_stop
     point = _write_point(tmp_path / "slot" / "point.yaml")
     (point.parent / CHECKPOINT_ARTIFACT_NAME).write_text(json.dumps({"stopped": True}), encoding="utf-8")
     scope = CancelScope()
-    scope.cancel(reason="the coordinator stopped the action")
+    scope.cancel(reason="the session stopped the action")
 
     with use_cancel_scope(scope):
         ended = run_grid_suite_round(

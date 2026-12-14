@@ -13,7 +13,7 @@ import sys
 import time
 from contextlib import AsyncExitStack, ExitStack
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence, cast
 from urllib.parse import urlsplit
 
 from hyperloom_common.env import is_truthy
@@ -491,6 +491,11 @@ def _openai_sdk_client_class(class_name: str) -> object:
     except ImportError as exc:
         raise LLMConfigError(_OPENAI_SDK_MISSING) from exc
     return getattr(openai, class_name)
+
+
+def openai_sdk_error() -> type[Exception]:
+    """The OpenAI SDK's base error, which a failed call through its client raises; imports the SDK on demand."""
+    return cast(type[Exception], _openai_sdk_client_class("OpenAIError"))
 
 
 def _openai_sdk_kwargs(*, env: dict[str, str] | None, timeout: object | None) -> dict[str, object]:
@@ -1123,6 +1128,7 @@ __all__ = [
     "is_openai_only",
     "normalize_anthropic_base_url",
     "openai_agent_credentialed",
+    "openai_sdk_error",
     "preferred_agent_backend",
     "provider_model_defaults",
     "explicit_agent_backend",

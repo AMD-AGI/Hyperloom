@@ -7,7 +7,7 @@ aiter, SGLang, vLLM, PyTorch, the HIP runtime, argparse, Transformers and Infere
 Their values are not written here: they are read from the rule pack (``hyperloom.common.outside_facts.rule_pack``),
 where each fact carries the project that owns it, the reason it exists and its examples. This package binds each fact
 to the name the readers import, so a reader in ``hyperloom.measure``, ``hyperloom.common``, ``hyperloom.sandbox`` or
-``hyperloom_multibranch.toolbox`` never holds a copy. The pack is loaded when this package is first imported, because
+``hyperloom.toolbox`` never holds a copy. The pack is loaded when this package is first imported, because
 the readers build module-level patterns from these values; a pack that cannot be used stops that import, naming the
 entry. The package lives in ``hyperloom.common`` because that is the one layer all of those readers may import.
 

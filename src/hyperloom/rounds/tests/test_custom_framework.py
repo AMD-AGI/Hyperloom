@@ -41,8 +41,8 @@ class TestEntrypointAndCheckout:
         self, tmp_path, monkeypatch, gpu_flags, expected
     ):
         from hyperloom_common import gpu_card
-        from hyperloom_multibranch import cli_options, run_defaults
-        from hyperloom_multibranch.scheduling.session_base import freeze_session_base
+        from hyperloom.cli import options as cli_options, run_defaults
+        from hyperloom.session.base import freeze_session_base
 
         row = {"Card Series": "N/A", "Node ID": "0", "GFX Version": "gfx942", "VRAM Total Memory (B)": str(128 << 30)}
         smi = json.dumps({"card0": row})
