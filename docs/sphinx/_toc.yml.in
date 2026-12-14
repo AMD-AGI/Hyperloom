@@ -25,10 +25,6 @@ subtrees:
     title: Components
     subtrees:
     - entries:
-      - url: https://rocm.docs.amd.com/projects/tracelens/en/latest/
-        title: TraceLens
-      - url: https://rocm.docs.amd.com/projects/geak/en/latest/
-        title: GEAK
       - file: components/kernelforge/what-is-kernelforge.md
         title: KernelForge
         entries:
@@ -106,13 +102,9 @@ subtrees:
       - file: reference/environment-variables/env-vars-prompt-cache-ttl.md
         title: Multi-branch prompt-cache TTL
       - file: reference/environment-variables/env-vars-kernel-backend.md
-        title: Kernel-opt backend selection
+        title: Kernel optimization
       - file: reference/environment-variables/env-vars-fusion-lane.md
         title: Fusion lane
-      - file: reference/environment-variables/env-vars-kernel-lane.md
-        title: KERNEL lane behaviour
-      - file: reference/environment-variables/env-vars-codex-sandbox.md
-        title: Codex (OpenAI) agent sandbox
       - file: reference/environment-variables/env-vars-compute-partitioning.md
         title: Compute partitioning
       - file: reference/environment-variables/env-vars-quantization.md
@@ -129,12 +121,6 @@ subtrees:
         title: Checkpoint prefetch
       - file: reference/environment-variables/env-vars-reactor-budgets.md
         title: Reactor budgets
-      - file: reference/environment-variables/env-vars-tracelens-report.md
-        title: Optional TraceLens report
-      - file: reference/environment-variables/env-vars-tracelens-route.md
-        title: TraceLens analysis route
-      - file: reference/environment-variables/env-vars-tracelens-budgets.md
-        title: TraceLens analysis budgets
       - file: reference/environment-variables/env-vars-framework-discovery.md
         title: Framework / source-tree discovery
       - file: reference/environment-variables/env-vars-targeted-builds.md

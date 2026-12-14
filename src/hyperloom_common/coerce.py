@@ -117,13 +117,6 @@ def text_or_none(value: Any) -> str | None:
     return str(value).strip() or None
 
 
-def first_str(*values: Any) -> str:
-    for value in values:
-        if value:
-            return str(value)
-    return ""
-
-
 def to_mapping(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
 
@@ -143,7 +136,6 @@ __all__ = [
     "recorded_float",
     "to_int",
     "first_float",
-    "first_str",
     "optional_positive_int",
     "text_or_none",
     "to_unix",

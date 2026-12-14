@@ -5,7 +5,7 @@
 """Regression tests for the ROCM_PATH written into kernel-agent runtime env.
 
 Covers resolution + persistence in write_env_file; see _resolve_rocm_path's
-own comment in install_kernel_tools.sh for why ROCM_PATH is derived.
+own comment in install_agent_tools.sh for why ROCM_PATH is derived.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .kernel_tools_harness import sourceable_kernel_tools
+from .agent_tools_harness import sourceable_agent_tools
 
 
 class WriteEnvFileRocmPathTest(unittest.TestCase):
@@ -29,7 +29,7 @@ class WriteEnvFileRocmPathTest(unittest.TestCase):
         python_stub: Path,
         preexisting_rocm_path: str | None = None,
     ) -> tuple[str, str]:
-        sourceable = sourceable_kernel_tools(workdir)
+        sourceable = sourceable_agent_tools(workdir)
         runtime_dir = workdir / "runtime"
         kernel_agent_env = runtime_dir / "kernel-agent.env.sh"
         dotenv = repo_root / ".env"

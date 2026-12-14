@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "Understand how Hyperloom dispatches kernel optimization requests. Covers the request dispatch flow, registered request kinds, KERNEL phase entry, backend selection, and artifact layout."
-        "keywords": "Hyperloom, kernel optimization, GEAK, Forge, request dispatch, kernel execution, AMD GPU, ROCm, KERNEL phase, trace digest, rewrite controller"
+        "description": "Understand how Hyperloom dispatches kernel optimization requests. Covers the request dispatch flow, registered request kinds, KERNEL phase entry, and artifact layout."
+        "keywords": "Hyperloom, kernel optimization, Forge, request dispatch, kernel execution, AMD GPU, ROCm, KERNEL phase, trace digest, rewrite controller"
 ---
 
 # Hyperloom kernel optimization execution path
@@ -77,18 +77,11 @@ dispatcher admits it under `server_lifecycle`, `workspace_mutation` and
 `benchmark_lane` without joining it, so ticks keep running while it works. Its
 executor, `run_agent`, calls the handlers directly in Python — not
 through the REQUEST bus — and every step it runs (reprofile, GEMM tuning,
-fusion, the rewrite controller, GEAK and its revalidation) is covered by those
-lanes. Which calls it makes depends on the backend:
+fusion and the rewrite controller) is covered by those lanes. It makes these
+calls:
 
 ```python
-# 1. GEAK branch — the SGLang/vLLM default. One whole-pipeline e2e run, then
-#    the phase winds down to CYCLE_END. Nothing below this line executes.
-if geak_enabled:                      # KernelPhase.geak_enabled(): kernel_optimizer == "geak"
-    await self._run_geak_kernel_phase(from_phase=from_phase)
-    return
-
-# 2. Forge branch — only with KERNEL_OPT_BACKEND_ORDER=forge. Two routes into
-#    one shared tail, chosen by whether GEMM tuning is due.
+# Two routes into one shared tail, chosen by whether GEMM tuning is due.
 if not self._gemm_tuning_required_before_kernel_opt():
     await self._finish_kernel_entry()
     return
@@ -148,8 +141,7 @@ The fusion lane (`_maybe_run_forge_fusion_before_kernel_opt` →
 `_fusion_required_before_kernel_opt()`: `HYPERLOOM_SKIP_FUSION` not truthy, a
 framework in `{sglang, vllm, vllm-aiter}`, a `last_profile_trace` to discover
 from, and no `last_fusion` whose status is already `ok` / `complete` / `kept`
-(idempotent re-entry). It is forge-only — under the default `geak` backend
-`run_agent` returns before the lane is reached.
+(idempotent re-entry).
 
 A fusion result is written to the `last_fusion` SharedState field and posted as
 a `run_fusion_done` response with `source="kernel_entry_auto"`. A result that is
@@ -160,59 +152,21 @@ threshold.
 
 ## Where the former Iron Rules are enforced
 
-The seven rules from the retired `kernel_agent.md` live in executable Python:
+The rules from the retired `kernel_agent.md` that still apply live in executable Python:
 
 | Former rule | Real enforcer |
 |---|---|
 | IR-1 submit all candidates in parallel | None in Hyperloom: #1408 moved kernel selection into KernelForge |
-| IR-2 never modify source before GEAK submission | `_is_runtime_generated_kernel` gate in `request_handlers.py` |
 | IR-3 integration is mandatory after every KEEP | `phases/kernel_stack.py::KernelStackPhase.drain_pending_keep_integrates` (called by `intent_router.py`) |
-| IR-4 kill stale servers before restart | `rounds/serving/server_lifecycle.py::reap_orphaned_servers` |
 | IR-5 safe process management | `rounds/subprocess_kill.py` |
 | IR-6 apply patches through `apply_kernel_patch()` | `actions/executors/_kernel_agent_tool.py::_maybe_apply_kernel_patch` → `orchestrator/kernel/apply_kernel_patch.py::apply_kernel_patch` |
-| IR-7 never modify GEAK config | GEAK invocation wrappers in `request_handlers.py` / `geak_runner.py` |
 
-## Backend selection
-
-GEAK owns the KERNEL phase by default for every framework, ATOM included, and
-decides kernel strategy internally:
-
-- **Framework default**: an unset or blank `KERNEL_OPT_BACKEND_ORDER` resolves
-  to `geak`. No framework overrides it at CLI launch; ATOM's former `forge`
-  fill-in is gone, because GEAK extracts candidates from ATOM's own
-  `prefill`/`decode` annotation spans.
-- **Read once per session**: a fresh launch reads the variable once and records
-  the backend as `kernel_optimizer` in the session state
-  (`cli/bootstrap.py`). Every later decision, including a resumed run, reads
-  that record, so a resume keeps the backend the session started on whatever
-  the variable says in the new process.
-- **Bare-metal setup**: preserves nonempty choices with process env > `.env`
-  precedence, but does not fill or persist a backend default. Existing `.env`
-  assignments, including `KERNEL_OPT_BACKEND_ORDER=geak`, are not automatically
-  migrated. To use the framework default, remove that assignment and unset the
-  shell variable. `.env.template` ships the line commented out.
-- **Explicit selection**: only an exact, case-insensitive `forge` enables
-  per-kernel Forge. Other nonblank values, including `forge,geak`, retain GEAK;
-  `--backends` CLI flags and payload `backends` hints do not override this
-  choice.
-
-`run_gemm_tuning_handler` runs the Forge GEMM tuner only, and only `KernelPhase`
-calls it. Under `geak` the KERNEL-entry GEMM tuning never fires, because
-`run_agent` hands the phase to `_run_geak_kernel_phase` and returns before
-reaching it. An orchestration-issued `run_gemm_tuning` REQUEST is rejected, as
-described above.
-
-FlyDSL kernels (`source_type=flydsl`) are handled by Forge when it is enabled.
-
-### Communication operators
+## Communication operators
 
 Collectives are ordinary rewrite targets. The trace digest lists a collective
-kernel in `kernel_candidates.json` like any other op row, in the
-`Communication` category. A vendor RCCL/NCCL kernel carries
-`reusable_native_kernel: false`, because the library is an opaque binary with no
-rewritable source. The controller's opportunity analysis reads the other rows
-like any candidate, locates their source itself, and decides whether to publish
-a task for them.
+kernel in its op table like any other op row, in the `Communication` category.
+The controller's opportunity analysis reads those rows like any other, locates
+their source itself, and decides whether to publish a task for them.
 
 What separates such a task is only its measurement harness: it declares
 `world_size`, the controller forwards `--nproc-per-node` to forge-loop, and the
@@ -226,9 +180,8 @@ The `roofline` action profiles the server and hands the trace to
 `trace_analyze_handler` (`orchestrator/actions/executors/trace_analyze.py`),
 which digests it in process with no LLM
 (`trace_analysis/hl_trace/digest.py`). The multi-branch `trace` tool runs
-the same digest. `trace_analysis/` holds the trace-file reading
-both analyses share, with `hl_trace/` (the digest) and `tracelens/` (the
-optional TraceLens report) beneath it.
+the same digest. `trace_analysis/` holds the trace-file reading, with
+`hl_trace/` (the digest) beneath it.
 
 - **What it reads.** One rank trace: the first trace of the profile that holds
   GPU kernels, never a graph-capture sidecar. Beside it, the framework's
@@ -246,10 +199,8 @@ optional TraceLens report) beneath it.
   exposed copies; coverage; warnings; GEMM shapes), `ops.csv` (each phase's op
   table: kernel, label, module, host op, shapes, count, time, share, category,
   and a GEMM's roofline against the card's vendor peaks) and `digest.md` (an
-  Executive Summary and the top of each table, for a model to read). The
-  handler adds `kernel_candidates.json`, one row per op row ranked by its share
-  of all stepped kernel time, and `reports/kernel_roofline*.json`. No row names
-  a source file; the agent that rewrites a kernel locates its source.
+  Executive Summary and the top of each table, for a model to read). No row
+  names a source file; the agent that rewrites a kernel locates its source.
 - **Coverage warnings.** The digest measures the share of kernel time it could
   place in a step (`stepped`), of the graph-replayed time it could label from
   a capture or an unambiguous kernel name (`graph_labelled`), give shapes
@@ -262,14 +213,6 @@ optional TraceLens report) beneath it.
 - **Raw-trace fallback.** Every output names the raw trace it read. When the
   digest warns, or lacks what a reader needs, the model reading it
   (orchestration, a specialist or Forge) reads the raw trace itself.
-- **Optional TraceLens report.** With `HYPERLOOM_TRACELENS_REPORT` on, each
-  digest also starts TraceLens's analysis of the same trace in the background,
-  into `tracelens/` beside the digest's files: on its `agent` route for a
-  single-branch session, unless `HYPERLOOM_TRACE_ANALYSIS_ROUTE` says
-  `non-llm`, so GEAK's profiler finds the `analysis.md` it reads. No Hyperloom
-  decision reads the report, and its `status.json` records a timeout or
-  failure without affecting the digest. See
-  [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
 
 ## Toolkit installation
 
@@ -288,7 +231,7 @@ export USER_DATA_PATH="${USER_DATA_PATH:-$REPO_ROOT/session}"
 bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
 ```
 
-`install.sh` is idempotent. It sets up GEAK and writes the
+`install.sh` is idempotent. It writes the
 env file. Optimizer preflight loads that file in process; do not source it over
 the launching shell's selections. Re-run installation after a venv rebuild or
 when the prepared runtime is no longer valid.
@@ -297,11 +240,10 @@ Required env vars:
 
 | Variable | Set by | Purpose |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | operator | Anthropic-side key; GEAK runs Claude Code |
+| `ANTHROPIC_API_KEY` | operator | Anthropic-side key |
 | `ANTHROPIC_BASE_URL` | operator | Anthropic-side endpoint (point it at your gateway) |
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | operator | OpenAI-side key and endpoint; with only this side configured, Forge runs on Codex and GEAK cannot start. The DeepSeek Harness (`INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) authenticates on this side too |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | operator | OpenAI-side key and endpoint; with only this side configured, Forge runs on Codex. The DeepSeek Harness (`INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) authenticates on this side too |
 | `INFERENCE_OPTIMIZER_AGENT_BACKEND` | operator | `claude`, `codex` or `deepseek`: the agent CLI orchestration, specialists and Forge run on, instead of the credential-ranked choice. Quantization honours only `deepseek`. With `deepseek`, specialists run on the `dsh` CLI with `DSH_PERMISSION_MODE=danger-full-access` |
-| `KERNEL_OPT_BACKEND_ORDER` | Unset/blank resolves to `geak` for every framework, ATOM included; the CLI fills in nothing. Setup never writes it; a value already in `.env` stays | Exact, case-insensitive `forge` enables per-kernel Forge; existing `.env` choices are retained |
 
 Forge needs no path variable: it ships inside the Hyperloom wheel. The
 optional dev override is `KERNELFORGE_PROJECT_ROOT` (a writable root whose
@@ -340,17 +282,12 @@ kernel-agent/runs/trace_digest/<timestamp>_<id>/
   digest.md
   ops.csv
   trace_digest.json
-  kernel_candidates.json
   kernel_shares.csv             # only when the graded wave's shares are not degraded
-reports/kernel_roofline*.json
 ```
-
-Cross-task GEAK artifacts keyed by `kernel_id` live at
-`$USER_DATA_PATH/kernel-agent-workspace/<kernel_id>/`.
 
 ### Per-attempt stdout file naming
 
-GEAK and Forge attempt logs land under `runs/<session_id>/optimized/` as
+Forge attempt logs land under `runs/<session_id>/optimized/` as
 `<attempt_id>_stdout.log` (conversation / subprocess stdout). A dry-run may
 instead write `<attempt_id>_optimized<source_suffix>` as a placeholder.
 

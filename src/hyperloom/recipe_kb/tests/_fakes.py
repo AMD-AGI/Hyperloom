@@ -15,7 +15,7 @@ from hyperloom_common.kb_store import KBStoreError
 
 DOWNLOAD_BYTES = b"verified artifact"
 DOWNLOAD_SHA256 = hashlib.sha256(DOWNLOAD_BYTES).hexdigest()
-SCOPE = RecipeScope("forge", 8, 64, 1024, 256)
+SCOPE = RecipeScope(8, 64, 1024, 256)
 
 
 class FakeStore:
@@ -75,7 +75,6 @@ class FakeStore:
                     "isl": 1024,
                     "osl": 256,
                 },
-                "provenance": {"kernel_optimizer": "forge"},
                 "value": {
                     "kernel": {
                         "gemm": {},

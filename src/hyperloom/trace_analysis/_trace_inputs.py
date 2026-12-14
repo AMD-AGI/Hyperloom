@@ -5,12 +5,9 @@
 
 from __future__ import annotations
 
-import gzip
-import json
 import re
-import zlib
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 # Capture-vs-workload trace classification, shared across routes so a sidecar is
 # recognised identically whichever backend reads the profile.
@@ -19,76 +16,6 @@ from ._capture_shapes import is_capture_fragment
 #: The rank in a trace's name: SGLang's ``TP-<n>``, vLLM's ``rank<n>``, ATOM's ``rank_<n>``.
 _RANK = re.compile(r"(?:TP-|rank_?)(\d+)")
 _NO_RANK = 1 << 30
-#: Host runtime calls a mis-tagged trace can record under ``cat == 'kernel'``.
-_RUNTIME_API_NAMES = frozenset(
-    {
-        "hipeventsynchronize",
-        "hipdevicesynchronize",
-        "hipstreamsynchronize",
-        "hipgraphlaunch",
-        "hiplaunchkernel",
-        "hipmodulelaunchkernel",
-        "hipmemcpy",
-        "hipmemset",
-        "cudaeventsynchronize",
-        "cudadevicesynchronize",
-        "cudastreamsynchronize",
-    }
-)
-
-
-def is_kernel_event(event: dict[str, Any]) -> bool:
-    """Whether a trace event is a GPU kernel: ``cat == 'kernel'`` and not a host runtime call recorded as one."""
-    if str(event.get("cat") or event.get("category") or "").lower() != "kernel":
-        return False
-    return str(event.get("name") or event.get("kernel_name") or "").lower() not in _RUNTIME_API_NAMES
-
-
-def open_json(path: Path) -> dict[str, Any]:
-    """Load a JSON file, transparently handling ``.gz`` compression.
-
-    Args:
-        path (Path): JSON or gzipped-JSON file to read.
-
-    Returns:
-        dict[str, Any]: The parsed JSON payload.
-    """
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
-        return json.load(fh)
-
-
-#: What :func:`open_json` raises on a missing, truncated, or corrupt (possibly gzipped) trace.
-UNREADABLE_TRACE_ERRORS: tuple[type[Exception], ...] = (OSError, EOFError, ValueError, zlib.error)
-
-
-def count_gpu_kernel_events(trace_file: Path, max_events: int = 1_000_000) -> int:
-    """Count GPU kernel events in a torch_profiler trace.
-
-    Used as a pre-flight check for CPU-only traces. Counts only real GPU
-    kernels via :func:`is_kernel_event`, not host-side wrappers.
-
-    Args:
-        trace_file: Path to the torch_profiler trace (JSON or ``.gz``).
-        max_events: Early-exit cap on the number of events counted.
-
-    Returns:
-        The GPU kernel event count, or 0 when the trace is unreadable.
-    """
-    try:
-        payload = open_json(trace_file)
-    except UNREADABLE_TRACE_ERRORS:
-        return 0
-    events = payload.get("traceEvents") if isinstance(payload, dict) else None
-    if not isinstance(events, list):
-        return 0
-    count = 0
-    for ev in events:
-        if isinstance(ev, dict) and is_kernel_event(ev):
-            count += 1
-            if count >= max_events:
-                break
-    return count
 
 
 def _trace_file_size(path: Path) -> int:

@@ -34,5 +34,5 @@ async def test_an_agentx_session_plans_points_through_the_agentx_launch_override
         bench = point["benchmark"]
         assert bench["agentx"]["launch_overrides"]["append_args"] == ["--max-running-requests", "77"]
         assert bench["envs"]["RUN_EVAL"] == "false"
-        assert not {"benchmark_script", "workload_spec"} & bench.keys()
+        assert "benchmark_script" not in bench
         assert not {"NUM_PROMPTS", "NUM_WARMUPS", "EXTRA_SGLANG_ARGS"} & bench["envs"].keys()

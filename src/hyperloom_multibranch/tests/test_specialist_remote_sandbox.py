@@ -211,7 +211,6 @@ _AGENT_SETTINGS = {
     "ANTHROPIC_BASE_URL": "u",
     "ANTHROPIC_MODEL": "a",
     "CLAUDE_MODEL": "m",
-    "GEAK_CLAUDE_MODEL": "g",
     "CLAUDE_CODE_USE_BEDROCK": "1",
     "CLAW_SESSION_ID": "session",
     "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h",

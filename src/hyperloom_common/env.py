@@ -163,11 +163,6 @@ def knowledge_local_root(env: Mapping[str, str] | None = None) -> Path:
     return workspace / "knowledge" if workspace else user_cache_root(source) / "hyperloom" / "knowledge"
 
 
-def forge_explicitly_enabled() -> bool:
-    """Whether per-kernel forge is opted in."""
-    return env_str("KERNEL_OPT_BACKEND_ORDER").lower() == "forge"
-
-
 __all__ = [
     "EnvValueError",
     "is_truthy",
@@ -175,7 +170,6 @@ __all__ = [
     "env_int",
     "env_float",
     "env_str",
-    "forge_explicitly_enabled",
     "knowledge_local_root",
     "knowledge_store_mode",
 ]

@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
-from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
+from hyperloom_multibranch.scheduling.settings import InferenceXShape, Workload
 from inference_suite.contracts import BaseLaunch
 
 
@@ -30,7 +30,5 @@ def freeze_gpu_session_base(session: Path, model: str, gpu_type: str, *, tp: int
     from; the board is lowercased as the multibranch command line lowercases ``--gpu-type``."""
 
     shape = InferenceXShape(int(os.environ["ISL"]), int(os.environ["OSL"]))
-    workload = Workload(
-        model, os.environ["FRAMEWORK"], tp, conc, "bf16", gpu_type.lower(), KernelOptimizer.FORGE, shape
-    )
+    workload = Workload(model, os.environ["FRAMEWORK"], tp, conc, "bf16", gpu_type.lower(), shape)
     return freeze_session_base(session, workload, "")

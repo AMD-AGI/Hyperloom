@@ -98,19 +98,52 @@ class DataParallelFlag:
 @dataclass(frozen=True)
 class RequestSlotsFlag:
     """The server option that sets how many requests it runs at once, every argparse spelling of it; a request past
-    that many waits for a slot to free."""
+    that many waits for a slot to free.
+
+    When the server splits its total context across slots unless a unified-KV switch is on (``unified_on`` /
+    ``unified_off``, last switch winning) and optionally caps each slot with ``per_slot_cap``,
+    :meth:`per_request_context` computes the context served to one request."""
 
     aliases: tuple[str, ...]
+    unified_on: tuple[str, ...] = ()
+    unified_off: tuple[str, ...] = ()
+    per_slot_cap: tuple[str, ...] = ()
 
-    def slots(self, args: Sequence[str]) -> int | None:
-        """The slots ``args`` set; ``None`` when they set none or a non-positive count, which leaves it to the
-        server."""
-        value = last_alias_value(argv_flag_occurrences(args), frozenset(map(canonical_flag_name, self.aliases)))
+    @staticmethod
+    def _last_positive_int(occurrences: Sequence[tuple[str, str | None]], aliases: tuple[str, ...]) -> int | None:
+        value = last_alias_value(occurrences, frozenset(map(canonical_flag_name, aliases)))
         try:
             count = int(value or 0)
         except ValueError:
             return None
         return count if count > 0 else None
+
+    def slots(self, args: Sequence[str]) -> int | None:
+        """The slots ``args`` set; ``None`` when they set none or a non-positive count, which leaves it to the
+        server."""
+        return self._last_positive_int(argv_flag_occurrences(args), self.aliases)
+
+    def per_request_context(self, total: int, args: Sequence[str]) -> int:
+        """The context served to one request from ``total`` tokens under ``args``."""
+        occurrences = argv_flag_occurrences(args)
+        on_names = frozenset(map(canonical_flag_name, self.unified_on))
+        off_names = frozenset(map(canonical_flag_name, self.unified_off))
+        unified = False
+        for name, _ in occurrences:
+            if name in on_names:
+                unified = True
+            elif name in off_names:
+                unified = False
+        if unified:
+            context = total
+        else:
+            slots = self._last_positive_int(occurrences, self.aliases)
+            context = total if slots is None else total // slots
+        if self.per_slot_cap:
+            cap = self._last_positive_int(occurrences, self.per_slot_cap)
+            if cap is not None:
+                context = min(context, cap)
+        return context
 
 
 @dataclass(frozen=True)
@@ -668,7 +701,12 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         # releases.
         server_command=ServerCommand(("llama-server",), None, cli=NativeCli(r"^version: (\S+)")),
         model_file=".gguf",
-        request_slots=RequestSlotsFlag(("-np", "--parallel")),
+        request_slots=RequestSlotsFlag(
+            ("-np", "--parallel"),
+            unified_on=("-kvu", "--kv-unified"),
+            unified_off=("-no-kvu", "--no-kv-unified"),
+            per_slot_cap=("--kv-unified-per-slot",),
+        ),
         profiler=ServerProfiler(wrapper="rocprofv3"),
         # No TP size: llama-server spreads one replica's layers over every card it sees, so every launch reads tp 1.
     ),

@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -15,7 +14,7 @@ from hyperloom.common import dep_checkouts
 
 @pytest.fixture(autouse=True)
 def _no_inherited_roots(monkeypatch):
-    for name in ("HYPERLOOM_CACHE_DIR", "REPO_ROOT", "GEAK_ROOT", "GEAK_E2E_RUNNER"):
+    for name in ("HYPERLOOM_CACHE_DIR", "REPO_ROOT", "INFERENCE_SUITE_TOOL_CACHE"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -52,45 +51,16 @@ def test_an_explicit_cache_dir_wins(tmp_path, monkeypatch):
 
 def test_the_exported_checkout_variable_wins(tmp_path, monkeypatch):
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.setenv("GEAK_ROOT", str(tmp_path / "operator-geak"))
-    assert dep_checkouts.resolve_dep_dir("GEAK", "GEAK_ROOT") == tmp_path / "operator-geak"
+    monkeypatch.setenv("INFERENCE_SUITE_TOOL_CACHE", str(tmp_path / "operator-tools"))
+    assert (
+        dep_checkouts.resolve_dep_dir("inference-suite-tools", "INFERENCE_SUITE_TOOL_CACHE")
+        == tmp_path / "operator-tools"
+    )
 
 
-def test_the_pinned_checkout_is_found_without_the_exported_variable(tmp_path, monkeypatch):
-    # install.sh clones <name>@<sha>; a process that did not inherit the exported variable must still find that
-    # checkout, not the bare path the installer never created.
+def test_without_the_exported_variable_it_is_the_name_under_the_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    pinned = tmp_path / "cache" / "GEAK@deadbeef"
-    pinned.mkdir(parents=True)
-    assert dep_checkouts.resolve_dep_dir("GEAK", "GEAK_ROOT") == pinned
-
-
-def test_the_newest_pinned_checkout_wins(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    old = tmp_path / "cache" / "GEAK@1111111"
-    new = tmp_path / "cache" / "GEAK@2222222"
-    old.mkdir(parents=True)
-    new.mkdir(parents=True)
-    os.utime(old, (1_000_000, 1_000_000))
-    os.utime(new, (2_000_000, 2_000_000))
-    assert dep_checkouts.resolve_dep_dir("GEAK", "GEAK_ROOT") == new
-
-
-def test_without_a_pinned_checkout_it_is_the_bare_name(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    assert dep_checkouts.resolve_dep_dir("GEAK", "GEAK_ROOT") == tmp_path / "cache" / "GEAK"
-
-
-def test_the_geak_runner_is_found_under_the_repo_root_cache(tmp_path, monkeypatch):
-    """A process that sourced no kernel-agent env (a hosted entry) still finds the GEAK install.sh cloned."""
-    runner = tmp_path / "repo" / ".cache" / "GEAK@abc1234" / "interface" / "run_e2e.py"
-    runner.parent.mkdir(parents=True)
-    runner.write_text("# fake\n", encoding="utf-8")
-    monkeypatch.setenv("REPO_ROOT", str(tmp_path / "repo"))
-    assert dep_checkouts.resolve_e2e_runner() == str(runner)
-
-
-def test_no_geak_runner_is_a_file_not_found(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    with pytest.raises(FileNotFoundError, match="GEAK_E2E_RUNNER"):
-        dep_checkouts.resolve_e2e_runner()
+    assert (
+        dep_checkouts.resolve_dep_dir("inference-suite-tools", "INFERENCE_SUITE_TOOL_CACHE")
+        == tmp_path / "cache" / "inference-suite-tools"
+    )

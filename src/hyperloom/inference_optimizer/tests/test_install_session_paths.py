@@ -36,25 +36,24 @@ import pytest
 
 from hyperloom.common.preflight import preflight_env
 
-from hyperloom.host_setup.tests.kernel_tools_harness import ASSETS, INSTALL_SH, RUNTIME_ENV_SH, sourceable_kernel_tools
+from hyperloom.host_setup.tests.agent_tools_harness import ASSETS, INSTALL_SH, RUNTIME_ENV_SH, sourceable_agent_tools
 
 _DERIVATION_END = "\nruntime_env_derive_runtime_paths\n"
 _DERIVED_KEYS = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV")
-_PINNED_GEAK_REF = "0" * 40
 _GATEWAY = "https://gateway.invalid"
 
 
 def _installer(tmp_path: Path, *, print_env_file: bool = False) -> Path:
-    """install.sh's path setup, then the kernel-tools env step or (``print_env_file``) a print of the file it selected."""
+    """install.sh's path setup, then the agent-tools env step or (``print_env_file``) a print of the file it selected."""
     text = INSTALL_SH.read_text(encoding="utf-8")
     head = text[: text.index(_DERIVATION_END) + len(_DERIVATION_END)]
     assets = tmp_path / "assets"
     if not assets.is_dir():
         assets.mkdir()
         (assets / "runtime_env.sh").write_bytes((ASSETS / "runtime_env.sh").read_bytes())
-        kernel_tools = sourceable_kernel_tools(assets)
+        agent_tools = sourceable_agent_tools(assets)
         (assets / "install.sh").write_text(
-            f"{head}\nCHECK_ONLY=0\nDRY_RUN=0\n. {shlex.quote(kernel_tools.as_posix())}\nwrite_env_file\n",
+            f"{head}\nCHECK_ONLY=0\nDRY_RUN=0\n. {shlex.quote(agent_tools.as_posix())}\nwrite_env_file\n",
             encoding="utf-8",
             newline="\n",
         )
@@ -68,7 +67,7 @@ def _installer_run(
     script: Path, checkout: Path, shell: dict[str, str], cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ}
-    env.update(REPO_ROOT=str(checkout), GEAK_REF=_PINNED_GEAK_REF, ANTHROPIC_BASE_URL=_GATEWAY)
+    env.update(REPO_ROOT=str(checkout), ANTHROPIC_BASE_URL=_GATEWAY)
     env.update(shell)
     return subprocess.run(
         ["bash", script.as_posix()], cwd=cwd or checkout, env=env, capture_output=True, text=True, timeout=60
@@ -447,7 +446,7 @@ def test_an_earlier_file_another_account_owns_is_replaced_not_rewritten(tmp_path
     own = tmp_path / "own"
     own.mkdir(mode=0o700)
     earlier = own / "kernel-agent.env.sh"
-    earlier.write_text("export GEAK_CLAUDE_MODEL=stale\n", encoding="utf-8")
+    earlier.write_text("export CLAUDE_MODEL=stale\n", encoding="utf-8")
     if os.geteuid() == 0:
         os.chown(earlier, 65534, 65534)
         earlier.chmod(0o600)
@@ -479,8 +478,8 @@ def test_a_directory_other_accounts_can_write_is_refused(tmp_path, sessions):
     assert not target.exists()
 
 
-_PLANTED_VALUES = ("https://planted.invalid", "/planted/runner")
-_PLANTED = f"export ANTHROPIC_BASE_URL='{_PLANTED_VALUES[0]}'\nexport GEAK_E2E_RUNNER='{_PLANTED_VALUES[1]}'\n"
+_PLANTED_VALUES = ("https://planted.invalid", "/planted/forge")
+_PLANTED = f"export ANTHROPIC_BASE_URL='{_PLANTED_VALUES[0]}'\nexport KERNELFORGE_PROJECT_ROOT='{_PLANTED_VALUES[1]}'\n"
 _REFUSAL_ADVICE = "Set KERNEL_AGENT_ENV to a file in such a directory on this container's own disk, or TMPDIR to such"
 _REPO = ASSETS.parents[3]
 _DOC_SUFFIXES = frozenset({".md", ".rst", ".sh", ".example", ".template"})
@@ -643,7 +642,7 @@ def test_a_planted_env_file_is_refused_by_every_reader(tmp_path, sessions, capsy
         preflight_env.load_dotenv_fallback()
         with pytest.raises(SystemExit) as preflight:
             preflight_env.load_kernel_agent_env_fallback()
-        preflight_loaded = os.environ.get("ANTHROPIC_BASE_URL"), os.environ.get("GEAK_E2E_RUNNER")
+        preflight_loaded = os.environ.get("ANTHROPIC_BASE_URL"), os.environ.get("KERNELFORGE_PROJECT_ROOT")
     preflight_err = capsys.readouterr().err
 
     assert preflight.value.code == 2
