@@ -883,11 +883,10 @@ def materialize_benchmark_config(
     if not BenchmarkPoint.from_document(config, source=str(config_path)).agentx:
         return materialize_config_with_envs(config_path, output_dir, launch=launch, target=target, options=options)
     replacing = launch.args_mode == "replace"
-    inherited = "" if replacing else os.environ.get("INFERENCE_OPTIMIZER_SERVER_ARGS", "")
     seed_session_base(
         config["benchmark"], session_server_base() if options.server_base is None else options.server_base
     )
-    apply_launch_changes(config["benchmark"], LaunchChanges(args=inherited), accepted=True)
+    apply_launch_changes(config["benchmark"], LaunchChanges(), accepted=True)
     from hyperloom_common.env import is_truthy
 
     unset_envs = to_str_list(launch.unset_envs)
@@ -943,10 +942,7 @@ def materialize_config_with_envs(
         ValueError: If the point's ROCR mask names a card outside the process's.
     """
     server_args = (launch.extra_server_args or "").strip()
-    operator_server_args = os.environ.get("INFERENCE_OPTIMIZER_SERVER_ARGS", "").strip()
     replace_args = str(launch.args_mode or "append").strip().lower() == "replace"
-    if operator_server_args and not replace_args:
-        server_args = merge_server_args(operator_server_args, server_args)
     with config_path.open(encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     bench = cfg.setdefault("benchmark", {})

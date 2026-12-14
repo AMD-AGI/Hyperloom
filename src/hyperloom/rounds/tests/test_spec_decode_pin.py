@@ -302,7 +302,6 @@ def _base_yaml(tmp_path: Path, framework: str, args: str, envs: dict[str, str]) 
 @pytest.fixture(autouse=True)
 def _no_launcher_checkout(monkeypatch):
     monkeypatch.delenv("INFERENCEX_PATH", raising=False)
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_SERVER_ARGS", raising=False)
 
 
 def _build(tmp_path: Path, base: Path, variant: GridVariant, stack: LaunchLayer = LaunchLayer()) -> dict:

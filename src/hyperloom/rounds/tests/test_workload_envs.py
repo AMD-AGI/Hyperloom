@@ -227,10 +227,8 @@ def test_materialize_hands_sglang_its_expert_parallel_size(monkeypatch, tmp_path
 
 
 @pytest.mark.parametrize("pinned", ["--ep-size 4", "--expert-parallel-size=4"])
-def test_materialize_keeps_an_operator_pinned_expert_parallel_size(monkeypatch, tmp_path, pinned):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SERVER_ARGS", pinned)
-
-    envs = _ep_materialize(monkeypatch, tmp_path, framework="sglang", args="", tp=8, ep=4)
+def test_materialize_keeps_a_pinned_expert_parallel_size(monkeypatch, tmp_path, pinned):
+    envs = _ep_materialize(monkeypatch, tmp_path, framework="sglang", args=pinned, tp=8, ep=4)
 
     flags = [tok.split("=", 1)[0] for tok in envs["EXTRA_SGLANG_ARGS"].split()]
     assert sum(flag in {"--ep-size", "--expert-parallel-size", "--ep"} for flag in flags) == 1

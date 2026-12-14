@@ -98,26 +98,6 @@ def test_a_candidate_that_unsets_hit_logging_runs_without_it(source, tmp_path):
     assert (launch["env"], launch["unset_env"]) == ({}, ["AITER_LOG_TUNED_CONFIG"])
 
 
-@pytest.mark.parametrize("seeded", [False, True], ids=["no-overrides", "cli-generated"])
-def test_pre_baseline_candidate_carries_operator_server_args(source, tmp_path, monkeypatch, seeded):
-    if seeded:
-        config = yaml.safe_load(source.read_text())
-        # The shape write_agentx_benchmark writes for a session driven by workload flags.
-        config["benchmark"]["agentx"]["launch_overrides"] = {"version": 1}
-        source.write_text(yaml.safe_dump(config))
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SERVER_ARGS", "--max-num-seqs 16")
-    base = materialize_benchmark_config(
-        source, tmp_path / "integrate", options=MaterializeOptions(shape=WorkloadShape())
-    )
-    candidate = build_variant_yaml(
-        GridRecipe(base_yaml_path=base),
-        GridVariant("candidate", "--language-model-only", {}),
-        output_subdir=tmp_path / "candidate",
-    )
-    argv = load_benchmark(candidate)["agentx"]["launch_overrides"]["append_args"]
-    assert argv == ["--max-num-seqs", "16", "--language-model-only"]
-
-
 @pytest.mark.parametrize("option", ["--cuda-graph-max-bs", "-tp"])
 @pytest.mark.parametrize("appended", [True, False])
 def test_grid_ablation_removes_the_option_from_its_owning_layer(source, tmp_path, appended, option):

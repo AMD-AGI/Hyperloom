@@ -437,18 +437,10 @@ def test_an_operator_client_trust_outlives_a_reference_remote_code_opt_out(tmp_p
     assert (envs["BENCH_TRUST_REMOTE_CODE"], envs["HF_HUB_TRUST_REMOTE_CODE"]) == ("1", "0")
 
 
-@pytest.mark.parametrize(
-    ("task_server_args", "operator_server_args"),
-    [("--no-trust-remote-code", ""), ("", "--no-trust-remote-code")],
-    ids=["task", "operator"],
-)
-def test_a_remote_code_opt_out_counts_from_every_layer_of_the_server_args(
-    tmp_path, monkeypatch, task_server_args, operator_server_args
-):
-    """The task's args and the operator's ``INFERENCE_OPTIMIZER_SERVER_ARGS`` turn remote code off as a recipe does."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SERVER_ARGS", operator_server_args)
+def test_a_remote_code_opt_out_in_the_task_args_counts(tmp_path, monkeypatch):
+    """The task's args turn remote code off as a recipe does."""
     materialized = _materialize_custom_tokenizer_model(
-        tmp_path, monkeypatch, "--max-model-len 4096", extra_server_args=task_server_args
+        tmp_path, monkeypatch, "--max-model-len 4096", extra_server_args="--no-trust-remote-code"
     )
 
     envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]

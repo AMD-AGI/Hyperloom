@@ -114,41 +114,6 @@ def test_r9700_materialized_config_is_lifecycle_eligible(tmp_path, monkeypatch):
     assert info["framework"] == "vllm"
 
 
-def test_operator_server_args_env_routes_to_vllm_args(tmp_path, monkeypatch):
-    """One server-args injection point must reach vLLM YAML materialization."""
-    monkeypatch.setenv(
-        "INFERENCE_OPTIMIZER_SERVER_ARGS",
-        "--gpu-memory-utilization 0.85 --kv-cache-dtype fp8_e4m3",
-    )
-    src = tmp_path / "cfg.yaml"
-    _write_yaml(src, "vllm")
-
-    out = materialize_config_with_envs(src, tmp_path / "out", options=MaterializeOptions(shape=WorkloadShape()))
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-
-    assert "EXTRA_VLLM_ARGS" in envs
-    assert "--gpu-memory-utilization 0.85" in envs["EXTRA_VLLM_ARGS"]
-    assert "--kv-cache-dtype fp8_e4m3" in envs["EXTRA_VLLM_ARGS"]
-
-
-def test_operator_server_args_dedup_vllm_single_value_flags(tmp_path, monkeypatch):
-    """Operator flags should override YAML defaults without duplicate vLLM keys."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SERVER_ARGS", "--gpu-memory-utilization 0.85")
-    src = tmp_path / "cfg.yaml"
-    _write_yaml_with_envs(
-        src,
-        "vllm",
-        {"EXTRA_VLLM_ARGS": "--gpu-memory-utilization 0.95 --trust-remote-code"},
-    )
-
-    out = materialize_config_with_envs(src, tmp_path / "out", options=MaterializeOptions(shape=WorkloadShape()))
-    args = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
-
-    assert args.count("--gpu-memory-utilization") == 1
-    assert "--gpu-memory-utilization 0.85" in args
-    assert "--trust-remote-code" in args
-
-
 def test_json_serve_arg_survives_append_merge_as_valid_json(tmp_path):
     """JSON-valued flags appended via extra_server_args stay valid JSON."""
     src = tmp_path / "cfg.yaml"

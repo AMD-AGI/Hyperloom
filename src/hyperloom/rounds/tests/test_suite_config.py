@@ -589,8 +589,7 @@ def test_a_point_of_a_session_whose_base_occupies_more_cards_than_its_tp_is_pinn
     base = _base("sglang")
     freeze_base(session, replace(base, args=(*base.args, "--dp-size", "2")))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
-    for name in ("INFERENCE_OPTIMIZER_SERVER_ARGS", "ROCR_VISIBLE_DEVICES"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
     recipe = _point("sglang")
     del recipe["benchmark"]["envs"]["ROCR_VISIBLE_DEVICES"]
     source = tmp_path / "recipe.yaml"
@@ -613,7 +612,6 @@ def _materialized_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layer:
     session = tmp_path / "session"
     base = freeze_base(session, _base("sglang"))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_SERVER_ARGS", raising=False)
     recipe = _point("sglang")
     del recipe["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
     source = tmp_path / "recipe.yaml"
