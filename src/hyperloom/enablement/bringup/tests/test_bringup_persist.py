@@ -1,22 +1,16 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The persisted observation survives the trip to disk, and a missing one is named."""
+"""The persisted observation survives the trip to disk."""
 
 from __future__ import annotations
 
+import json
 import stat
 from pathlib import Path
 
-from hyperloom.common.bringup import LadderStage, failure_digest
-from hyperloom.enablement.bringup import (
-    DEGRADED_NO_PATH,
-    DEGRADED_UNREADABLE,
-    load_boot_observation,
-    observe_bringup,
-    verdict_of,
-    write_boot_observation,
-)
+from hyperloom.common.bringup import BootObservation, LadderStage, failure_digest
+from hyperloom.enablement.bringup import observe_bringup, write_boot_observation
 
 _IMPORT_FAILURE = (
     "Traceback (most recent call last):\n"
@@ -38,28 +32,10 @@ def test_written_observation_reloads_identically(tmp_path) -> None:
     verdict, path = _persist(tmp_path)
     assert path
 
-    loaded = load_boot_observation(path)
-    assert loaded.degraded == ""
-    assert loaded.observation == verdict.observation
-    assert loaded.observation.stage_failed is LadderStage.IMPORT
-    assert failure_digest(loaded.observation) == failure_digest(verdict.observation)
-
-
-def test_reloaded_observation_yields_the_same_signature(tmp_path) -> None:
-    verdict, path = _persist(tmp_path)
-
-    recovered = verdict_of(load_boot_observation(path).observation)
-    assert recovered.signature.kind == verdict.signature.kind
-
-
-def test_absent_path_and_missing_file_degrade_by_name(tmp_path) -> None:
-    empty = load_boot_observation("")
-    assert (empty.observation, empty.degraded) == (None, DEGRADED_NO_PATH)
-
-    gone = load_boot_observation(tmp_path / "nothing.json")
-    assert gone.observation is None
-    assert gone.degraded == DEGRADED_UNREADABLE
-    assert gone.path == str(tmp_path / "nothing.json")
+    loaded = BootObservation.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+    assert loaded == verdict.observation
+    assert loaded.stage_failed is LadderStage.IMPORT
+    assert failure_digest(loaded) == failure_digest(verdict.observation)
 
 
 def test_the_artifact_is_664_for_the_next_account_of_the_group_below_shared_storage(tmp_path) -> None:

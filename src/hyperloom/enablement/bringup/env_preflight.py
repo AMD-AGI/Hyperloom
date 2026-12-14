@@ -8,8 +8,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from hyperloom.common.bringup import ENV_FAULT
-
 OK = "ok"
 
 #: Reserved for a condition no round could change: a checkpoint path that does
@@ -66,7 +64,6 @@ def check_environment(*, model: str) -> EnvVerdict:
 
 __all__ = [
     "CHECKPOINT_UNRESOLVED",
-    "ENV_FAULT",
     "FAULT",
     "OK",
     "EnvVerdict",

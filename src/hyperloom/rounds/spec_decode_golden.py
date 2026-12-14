@@ -29,7 +29,7 @@ from typing import Any
 from inference_suite import GoldenLookupError, SourceGolden
 from inference_suite.argv import tokenize_server_args_preserving_json
 
-from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_method, context_copy_refusal
+from hyperloom.rounds.spec_decode_context_copy import context_copy_method
 from hyperloom.rounds.spec_decode_pin import (
     canonical_value,
     configures_a_draft,
@@ -41,7 +41,6 @@ __all__ = [
     "GOLDEN_ACCEPTANCE_REFUSAL",
     "GoldenLookup",
     "golden_acceptance_refusal",
-    "synthetic_draft_refusal",
 ]
 
 #: Reason a refused candidate is recorded with.
@@ -149,14 +148,3 @@ def golden_acceptance_refusal(
 def _tokens(argv: str) -> list[str]:
     parsed = tokenize_server_args_preserving_json(argv)
     return list(parsed[1]) if parsed is not None else argv.split()
-
-
-def synthetic_draft_refusal(
-    base_argv: str, base_envs: Mapping[str, Any], argv: str, envs: Mapping[str, Any], lookup: GoldenLookup
-) -> tuple[str, str] | None:
-    """The reason code and detail a synthetic benchmark refuses a candidate's speculative decoding with, or ``None``."""
-    copied = context_copy_refusal(base_argv, base_envs, argv, envs)
-    if copied:
-        return CONTEXT_COPY_REFUSAL, copied
-    graded = golden_acceptance_refusal(base_argv, base_envs, argv, envs, lookup)
-    return (GOLDEN_ACCEPTANCE_REFUSAL, graded) if graded else None

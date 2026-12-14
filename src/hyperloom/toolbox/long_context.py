@@ -58,9 +58,9 @@ from hyperloom.measure.long_context.grade import passes
 from hyperloom.measure.long_context.held import served_by
 from hyperloom.measure.long_context.outputs import OutputsError, OutputsFile, PromptEntry, clean_reason, read_outputs
 from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR, OUTPUTS_FILE, LongContextPlan
-from hyperloom.measure.long_context.prompts import GENERATOR, PromptSetError
+from hyperloom.measure.long_context.prompts import PromptSetError
 from hyperloom.measure.long_context.resolve import StagedSet, staged_set
-from hyperloom.measure.long_context.staging import CACHE_ENV, EVALSETS_DIR, KEY_PREFIX, cache_root, entry_key
+from hyperloom.measure.long_context.staging import CACHE_ENV, EVALSETS_DIR, cache_root, entry_key
 from hyperloom.measure.points import launch_carriers
 from hyperloom.toolbox.check_triggers import (
     MODEL_PATH_ENV,
@@ -166,7 +166,7 @@ def default_long_context(
     except (PromptSetError, OSError) as exc:
         _LOG.warning("long-context check off: the model's tokenizer or context limit cannot be read: %s", exc)
         return None
-    key = entry_key(inputs, generator=GENERATOR, prefix=KEY_PREFIX)
+    key = entry_key(inputs)
     if not (cache_root(environ) / EVALSETS_DIR / key).exists():
         if not stage:
             _LOG.warning(_NOT_STAGED, key, "the toolbox does not stage it")

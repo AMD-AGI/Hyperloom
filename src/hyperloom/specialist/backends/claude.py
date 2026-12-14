@@ -90,7 +90,6 @@ class Claude(AgentBackend):
             "--add-dir",
             str(worktree),
             *conversation,
-            *command.extra_args,
         )
 
     def onboard_argv(self, command: AgentCommand) -> tuple[str, ...]:

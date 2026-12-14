@@ -15,8 +15,7 @@ git metadata, its model and references; the credential locations inside what it 
 the GPU devices. Its network is its own (:mod:`.sandbox_network`): it reaches the LLM endpoints and MCP servers its
 launch names, and nothing else listening on this host or beyond. The claude CLI cannot read its own login file there, so it runs in one only with a login in its
 environment; without one it runs unconfined, said and counted, unless it must be isolated, which refuses it
-(:func:`claude_login_isolation`). codex runs with its own sandbox off (:func:`codex_sandbox_off`), since bubblewrap
-already confines it and codex's own, a nested bubblewrap, could not map a user namespace inside.
+(:func:`claude_login_isolation`).
 
 bubblewrap ends its sandbox at once on a SIGTERM of its own, without passing it on, and exits before the agent ran
 when it cannot set the sandbox up. So the process a sandboxed launch gives (:class:`SandboxedProcess`) asks the agent
@@ -26,7 +25,6 @@ wrote on ``--json-status-fd``.
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import logging
 import os
@@ -65,12 +63,10 @@ from hyperloom_common.proctree import (
     process_uids,
     signal_processes,
 )
-from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, pin_cards
 from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
-from hyperloom_common.llm.llm_attribution import inject_env as inject_attribution_env
 from hyperloom_common.llm.llm_config import has_anthropic_credential
 
-from .agent_cli_config import SpecialistAgentUnavailableError, build_specialist_env, load_mcp_servers
+from .agent_cli_config import SpecialistAgentUnavailableError, load_mcp_servers
 from .sandbox_network import SANDBOX_DROPPED, SOCKET_DIR, NetworkBridge, Reach, specialist_reach
 
 log = logging.getLogger(__name__)
@@ -81,9 +77,6 @@ _MCP_FLAG = "--mcp-config"
 SPECIALIST_MCP_CONFIG_FILENAME = "specialist_mcp.json"
 _CACHE_DIR = ".cache"
 _AITER_JIT_DIR = "aiter_jit"
-
-#: How long a reaped specialist's result waits on the sweep for processes its launch left behind.
-STRAGGLER_SWEEP_BOUND_SEC: float = 60.0
 
 #: The device nodes a GPU specialist's sandbox binds, where the host has them.
 GPU_DEVICES = (Path("/dev/kfd"), Path("/dev/dri"))
@@ -134,13 +127,6 @@ CLAUDE_LOGIN_REFUSAL = (
     f"a claude CLI with no login in its environment cannot run here, where it must be isolated: {_CLAUDE_LOGIN_FILE}; "
     f"{_CLAUDE_LOGIN_GIVEN}"
 )
-CODEX_SANDBOX_OFF = (
-    "codex runs with its own sandbox off in the agent's bubblewrap sandbox: bubblewrap confines it, and codex's own "
-    "sandbox, a nested bubblewrap, cannot map a user namespace there"
-)
-_CODEX_SANDBOX_FLAGS = ("--sandbox", "-s")
-_CODEX_SANDBOX_SWITCHES = ("--full-auto",)
-CODEX_BYPASS_FLAG = "--dangerously-bypass-approvals-and-sandbox"
 _BWRAP_LINE = "bwrap:"
 _POLL_SEC = 0.05
 #: Bounds the scan for an account's marked processes; walking a few thousand /proc entries takes well under a second.
@@ -150,21 +136,6 @@ LIST_MARKED_SCRIPT = (
     'grep -qzxF -- x /dev/null; [ "$?" -eq 1 ] || exit 3; '
     'for p in /proc/[0-9]*; do grep -qzxF -- "$1" "$p/environ" 2>/dev/null && echo "${p#/proc/}"; done; exit 0'
 )
-
-
-@dataclass(frozen=True)
-class SpecialistLaunch:
-    """A resolved launch: argv, child env, how it is isolated, backend, the task's prompt and log files, the launch as
-    its tier prepared it, and the reap mark its environment carries."""
-
-    cmd: list[str]
-    env: dict[str, str]
-    isolation: AgentIsolation
-    backend: str
-    prompt_file: Path
-    process_log: Path
-    prepared: PreparedLaunch
-    reap_mark: str
 
 
 def stamp_reap_mark(env: dict[str, str]) -> str:
@@ -177,43 +148,6 @@ def stamp_reap_mark(env: dict[str, str]) -> str:
     reap_mark = uuid.uuid4().hex
     env[REAP_MARK_ENV] = reap_mark
     return reap_mark
-
-
-def compose_launch_env(task_id: str) -> tuple[dict[str, str], str]:
-    """Compose the child env for one launch; return it with the launch's reap mark."""
-    # Compose a minimal env. Provider credentials are inherited by default
-    # for compatibility with deployments that authenticate the agent CLI
-    # via env; set HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0 to disable.
-    env = build_specialist_env()
-    # Keep the spawned CLI off its non-essential traffic and auto-updater.
-    from hyperloom_common.llm.llm_stability_env import apply_llm_stability_env
-
-    apply_llm_stability_env(env)
-    reap_mark = stamp_reap_mark(env)
-    # The child spends against the gateway, so tag it or its spend lands
-    # under no component at all. The task tag is what attributes the
-    # requests of a child that dies before its result row -- the only
-    # place such a child's token usage survives is the gateway's log.
-    inject_attribution_env(env, component="specialist", operation="run_agent", task=task_id)
-    return env, reap_mark
-
-
-def apply_gpu_env(env: dict[str, str], workspace: Path, gpu_ids: Sequence[int]) -> None:
-    """Set the GPU and compiler-cache environment of a specialist, in place.
-
-    Args:
-        env: The child environment.
-        workspace: The task workspace, home of the private compiler caches of a CPU specialist.
-        gpu_ids: Cards pinned for the task.
-    """
-    if gpu_ids:
-        pin_cards(env, gpu_ids)
-    else:
-        # CPU specialists: hide all GPUs and use workspace-local compiler caches.
-        for var in GPU_MASK_ENV_NAMES:
-            env[var] = ""
-        for name in ("TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", *SANDBOX_JIT_CACHES):
-            env[name] = str(workspace.joinpath(*SANDBOX_DIRECTORIES[name]))
 
 
 def resolve_launch_isolation() -> AgentIsolation:
@@ -507,22 +441,6 @@ class PreparedLaunch:
         if pids and not kill_tree(collect_tree(pids)):
             log.warning("specialist reap: marked processes %s outlived SIGKILL", pids)
 
-    async def sweep_marked(self, mark: str, *, task_id: str) -> None:
-        """:meth:`reap_marked` on a thread for up to :data:`STRAGGLER_SWEEP_BOUND_SEC`, then go on without it.
-
-        The sweep reads every process's environment, and a read of ``/proc/<pid>/environ`` waits on that process's
-        memory-map lock, so one process stuck in the kernel stalls it for as long as it stays stuck. A survivor of the
-        sweep is only logged, so the sweep may not keep the specialist's result from being collected.
-        """
-        try:
-            await asyncio.wait_for(asyncio.to_thread(self.reap_marked, mark), STRAGGLER_SWEEP_BOUND_SEC)
-        except asyncio.TimeoutError:
-            log.warning(
-                "specialist %s: the sweep for processes its launch left behind outlasted %.0fs; going on without it",
-                task_id,
-                STRAGGLER_SWEEP_BOUND_SEC,
-            )
-
     def release(self) -> None:
         """Close the status and the sandbox's network, and remove its scratch with what the agent left in it."""
         if self.status is not None:
@@ -772,32 +690,6 @@ def claude_login_isolation(isolation: AgentIsolation, env: Mapping[str, str]) ->
     if isolation_required():
         raise SpecialistAgentUnavailableError(CLAUDE_LOGIN_REFUSAL)
     return NoIsolation((CLAUDE_LOGIN_UNCONFINED,))
-
-
-def codex_sandbox_off(isolation: AgentIsolation) -> bool:
-    """Whether codex must run with its own sandbox off: in a bubblewrap sandbox (:data:`CODEX_SANDBOX_OFF`, said once)."""
-    if isinstance(isolation, BwrapIsolation):
-        _log_once(logging.INFO, CODEX_SANDBOX_OFF)
-        return True
-    return False
-
-
-def without_codex_sandbox(argv: Sequence[str]) -> list[str]:
-    """``argv`` of a codex CLI with its own sandbox off: ``--sandbox``/``-s`` with its mode and ``--full-auto``
-    dropped, and :data:`CODEX_BYPASS_FLAG` after ``exec`` (after the program when there is none)."""
-    out: list[str] = []
-    skip = False
-    for arg in argv:
-        if skip:
-            skip = False
-        elif arg in _CODEX_SANDBOX_FLAGS:
-            skip = True
-        elif not arg.startswith("--sandbox=") and arg not in _CODEX_SANDBOX_SWITCHES:
-            out.append(arg)
-    if CODEX_BYPASS_FLAG not in out:
-        at = out.index("exec") + 1 if "exec" in out else min(1, len(out))
-        out.insert(at, CODEX_BYPASS_FLAG)
-    return out
 
 
 def stage_mcp_config(isolation: AgentIsolation, workspace: Path, cmd: list[str]) -> None:

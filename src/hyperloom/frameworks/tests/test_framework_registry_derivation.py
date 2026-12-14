@@ -52,8 +52,7 @@ def test_an_unknown_framework_reads_as_the_default_serving_one():
         fr.python_package("tensorrt")
 
 
-def test_the_kind_names_keep_their_values():
-    assert fr.SERVING == "serving"
+def test_the_scriptable_kind_name_keeps_its_value():
     assert fr.SCRIPTABLE == "scriptable"
 
 

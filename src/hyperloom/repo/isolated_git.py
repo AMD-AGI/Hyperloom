@@ -28,12 +28,11 @@ an agent's checkout and an agent's workspace.
 from __future__ import annotations
 
 import os
-import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from hyperloom_common import git_safety
-from hyperloom_common.git_safety import git_argv, git_env
+from hyperloom_common.git_safety import git_argv
 
 #: The identity of every commit the session makes, whoever runs the session: the operator's git config never decides
 #: it.
@@ -88,35 +87,11 @@ def blank_driver_programs(cwd: Path, env: Mapping[str, str], *prefix: str) -> li
     return git_safety.blank_driver_programs(git, cwd, dict(env), _CONFIG_TIMEOUT_S)
 
 
-def pinned_git(cwd: Path, *args: str, timeout: float = _CONFIG_TIMEOUT_S) -> subprocess.CompletedProcess[str]:
-    """``git <args>`` in the repository at ``cwd``, which an agent writes and which is no linked worktree (an agent's
-    checkout or workspace), whoever owns it: the pins, no transport, and every driver program its config defines
-    blanked.
-
-    Raises:
-        OSError: The config could not be read to blank its driver programs (nothing was run).
-        subprocess.SubprocessError: As ``subprocess.run``.
-    """
-    env = git_env()
-    trusted = trusting(cwd)
-    blanked = blank_driver_programs(cwd, env, *trusted)
-    return subprocess.run(
-        git_argv(*trusted, *blanked, *args),
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-
-
 __all__ = [
     "AGENT_IDENTITY",
     "INIT",
     "SESSION_IDENTITY",
     "blank_driver_programs",
     "leading_options",
-    "pinned_git",
     "trusting",
 ]

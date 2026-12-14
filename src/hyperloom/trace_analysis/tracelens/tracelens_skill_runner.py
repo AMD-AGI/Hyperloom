@@ -26,8 +26,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable
 
 import yaml
-from TraceLens.Agent.Analysis.utils.config_utils import SCOPE_MULTI_TRACE, SCOPE_STANDALONE, check_config
-from TraceLens.Reporting.aggregate_perf_reports import POLICY_BY_NODE
+from TraceLens.Agent.Analysis.utils.config_utils import SCOPE_STANDALONE, check_config
 
 from hyperloom.common.codex_session import (
     CodexSessionConfig,
@@ -290,30 +289,6 @@ def write_run_config(
         job["capture_folder"] = str(capture_folder.resolve())
     config = {"analysis_mode": analysis_mode, "output_dir": str(output_dir.resolve()), "jobs": [job]}
     check_config(config, "standalone")
-    config_path = output_dir / RUN_CONFIG_NAME
-    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    return config_path
-
-
-def write_multi_trace_run_config(*, output_dir: Path, jobs: list[dict[str, Any]], analysis_mode: str) -> Path:
-    """Write the ``combine_by_node`` multi-trace run config for ``jobs``, the first job being the focus.
-
-    Checked with TraceLens's ``check_config`` under the ``multi_trace`` scope; job paths are made absolute. A rejected
-    config raises ``ConfigError``.
-    """
-    resolved = []
-    for job in jobs:
-        entry = {**job, "trace_path": str(Path(job["trace_path"]).resolve())}
-        if job.get("capture_folder"):
-            entry["capture_folder"] = str(Path(job["capture_folder"]).resolve())
-        resolved.append(entry)
-    config = {
-        "analysis_mode": analysis_mode,
-        "output_dir": str(output_dir.resolve()),
-        "aggregation": {"policy": POLICY_BY_NODE},
-        "jobs": resolved,
-    }
-    check_config(config, SCOPE_MULTI_TRACE)
     config_path = output_dir / RUN_CONFIG_NAME
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     return config_path
@@ -1069,6 +1044,5 @@ __all__ = [
     "extract_idle_pct_from_analysis_md",
     "run_tracelens_skill",
     "write_local_cmd_prefix",
-    "write_multi_trace_run_config",
     "write_run_config",
 ]

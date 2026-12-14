@@ -7,19 +7,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from hyperloom.common.bringup import BootObservation, failure_digest
-from hyperloom.enablement.bringup.persist import LoadedObservation, load_boot_observation
 
 if TYPE_CHECKING:
     from hyperloom.common.failure_signature import FailureSignature
-
-
-def session_root(owner: Any) -> Path | None:
-    """Return the owner's session root, when it has one."""
-    root = getattr(owner, "session_dir", None)
-    return Path(root) if root else None
 
 
 @dataclass(frozen=True)
@@ -79,38 +72,6 @@ def observe_bringup(
     return BringupVerdict(observation=observation, signature=classify_failure(failure_region(evidence)))
 
 
-def verdict_of(observation: "BootObservation") -> BringupVerdict:
-    """Recover a verdict from an observation that was persisted earlier."""
-    from hyperloom.common.failure_signature import classify_failure
-
-    excerpt = observation.excerpt
-    return BringupVerdict(
-        observation=observation,
-        signature=classify_failure(excerpt.text if excerpt is not None else ""),
-    )
-
-
-def recorded_verdict(
-    observation_path: str | Path | None,
-    *,
-    wrapper_text: str = "",
-    session_dir: Path | None = None,
-    records: Path | None = None,
-) -> tuple[BringupVerdict, LoadedObservation]:
-    """Recover a round's verdict from what it recorded, or from wrapper text.
-
-    Args:
-        observation_path: The artifact path the round recorded; may be empty.
-        wrapper_text: Launcher-side text to classify when nothing was recorded.
-        session_dir: Session root, for the second classification.
-        records: The session's bring-up records, for the second classification.
-    """
-    loaded = load_boot_observation(observation_path)
-    if loaded.observation is not None:
-        return verdict_of(loaded.observation), loaded
-    return observe_bringup(wrapper_stderr=wrapper_text, session_dir=session_dir, records=records), loaded
-
-
 def stage_of(observation: BootObservation | None) -> int:
     """Return how far up the ladder ``observation`` got, as a stage value."""
     if observation is None:
@@ -147,33 +108,10 @@ def round_advanced(before: BootObservation | None, after: BootObservation | None
     return bool(digest) and digest != digest_of(before)
 
 
-def round_outcome_unchanged(before: BootObservation | None, after: BootObservation | None) -> bool:
-    """Whether the boot after a patch ended exactly where the one before it did.
-
-    Args:
-        before: The observation the previous round recorded.
-        after: The observation this round recorded.
-
-    Returns:
-        bool: ``True`` only when both rounds were observed, stopped at the same
-        stage and carried the same failure digest -- the one outcome that shows
-        the patch moved the boot nowhere. Anything less observed (a missing
-        half, a boot that hit no wall) is not that outcome and answers ``False``.
-    """
-    if before is None or after is None:
-        return False
-    digest = digest_of(after)
-    return bool(digest) and stage_of(after) == stage_of(before) and digest == digest_of(before)
-
-
 __all__ = [
     "BringupVerdict",
     "digest_of",
     "observe_bringup",
-    "recorded_verdict",
     "round_advanced",
-    "round_outcome_unchanged",
-    "session_root",
     "stage_of",
-    "verdict_of",
 ]

@@ -21,7 +21,7 @@ class SubprocessSandbox:
         self.gone = False
         self.commands: list[tuple[str, dict[str, str]]] = []
 
-    def run(self, cmd: str, *, background: bool = False, settings: RunSettings = RunSettings(), sinks=None):
+    def run(self, cmd: str, *, background: bool = False, settings: RunSettings = RunSettings()):
         if self.gone:
             raise SandboxGone("sandbox sbx-1 ended")
         envs = dict(settings.envs or {})

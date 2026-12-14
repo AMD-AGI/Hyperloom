@@ -108,14 +108,10 @@ def test_mcp_servers_become_dsh_client_rows_without_their_secrets(tmp_path: Path
     assert {header_ref[1], env_ref[1]} == {f"process.env.{name}" for name in private}
 
 
-def _dsh_request(tmp_path: Path) -> dsh_launch.DshLaunchRequest:
-    return dsh_launch.DshLaunchRequest(
-        executable="/usr/bin/dsh",
-        model="claude-opus-5.5",
-        workspace=tmp_path / "workspace",
-        system_prompt="sys",
-        user_prompt="usr",
-    )
+def _session_patch(tmp_path: Path, env: dict[str, str]) -> str:
+    """The patch a conversation's home is written with for ``env``."""
+    boot = dsh_launch.prepare_session_home(dsh_launch.DshSessionHome(tmp_path / ".dsh", "claude-opus-5.5"), env)
+    return boot.patch.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(("raw", "cap"), [("64000", 64000), (None, None)])
@@ -124,14 +120,10 @@ def test_the_output_token_cap_reaches_the_dsh_specialist_patch(
 ) -> None:
     """A routed model whose output limit is below the harness default needs the cap on every request."""
     _pin_provider_env(monkeypatch, _OPENAI_ENV)
-    if raw is None:
-        monkeypatch.delenv("HYPERLOOM_DSH_MAX_TOKENS", raising=False)
-    else:
-        monkeypatch.setenv("HYPERLOOM_DSH_MAX_TOKENS", raw)
+    env = dict(_OPENAI_ENV) if raw is None else {**_OPENAI_ENV, "HYPERLOOM_DSH_MAX_TOKENS": raw}
 
-    launch = dsh_launch.build_dsh_launch(_dsh_request(tmp_path), dict(_OPENAI_ENV))
+    patch = _session_patch(tmp_path, env)
 
-    patch = Path(launch.cmd[launch.cmd.index("--patch") + 1]).read_text(encoding="utf-8")
     assert _gateway_model(patch).get("maxTokens") == cap
 
 
@@ -140,10 +132,8 @@ def test_the_dsh_specialist_reaches_the_gateway_over_the_anthropic_messages_prot
 ) -> None:
     """The gateway answers with ``redacted_thinking`` blocks; only the pi-ai adapter replays them."""
     _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    patch = _session_patch(tmp_path, dict(_OPENAI_ENV))
 
-    launch = dsh_launch.build_dsh_launch(_dsh_request(tmp_path), dict(_OPENAI_ENV))
-
-    patch = Path(launch.cmd[launch.cmd.index("--patch") + 1]).read_text(encoding="utf-8")
     rows = _patch_rows(patch)
     assert rows["agent-default-model"]["config"] == {"provider": "gateway", "model": "claude-opus-5.5"}
     route = rows["llm-pi-ai"]["config"]["providers"]["gateway"]

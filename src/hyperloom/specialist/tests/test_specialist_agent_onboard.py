@@ -14,7 +14,7 @@ from hyperloom.contracts.blackboard.vocab import UsageSource
 from hyperloom.specialist.agent_onboard import cli_onboard
 from hyperloom.specialist.agent_onboarding import AttemptFailed, GatewayDown, ModelRefused
 from hyperloom.specialist.agent_session import AgentCommand
-from hyperloom.agent_runtime.launch_env import CODEX_BYPASS_FLAG
+from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG
 from hyperloom.specialist.backends.claude import ALLOWED_TOOLS, TOOLS
 from hyperloom.specialist.backends.codex import MODULE as CODEX_CLI
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI

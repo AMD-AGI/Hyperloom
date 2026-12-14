@@ -491,6 +491,76 @@ A `rebuild.sh` that `hyperloom enablement` wrote before this release ends with
 `python -m hyperloom_multibranch.enablement.environment` and fails there. Run
 `hyperloom enablement` again under this release for a new one.
 
+### Required: Python names nothing in Hyperloom called are removed
+
+No command, flag, setting or session file changes, and the roofline ceiling a
+session records is the same: these names had no caller left in Hyperloom.
+Out-of-tree Python that imports one fails with `ImportError`, and one that
+passes or reads a removed parameter or attribute fails with `TypeError` or
+`AttributeError`.
+
+- `hyperloom.agent_runtime`: `dsh_launch`'s one-shot headless launch
+  (`DshLaunchRequest`, `DshLaunch`, `build_dsh_launch`,
+  `resolve_dsh_executable`, `prepare_home`, `remove_dsh_profiles`) and
+  `agent_cli_config.codex_provider_resolver_overlay`; a specialist's `DSH_HOME`
+  is written by `prepare_session_home`. `launch_env.SpecialistLaunch`,
+  `compose_launch_env`, `apply_gpu_env`, `STRAGGLER_SWEEP_BOUND_SEC`,
+  `PreparedLaunch.sweep_marked` (`reap_marked` remains), `codex_sandbox_off`,
+  `without_codex_sandbox` and `CODEX_SANDBOX_OFF`. `CODEX_BYPASS_FLAG` is in
+  `hyperloom.specialist.backends.codex`. The codex bridge already runs with its
+  own sandbox off, so a codex launch in a bubblewrap sandbox no longer logs
+  `codex runs with its own sandbox off in the agent's bubblewrap sandbox`.
+- `hyperloom.specialist.agent_session.AgentCommand` takes no `extra_args`.
+- `hyperloom.enablement.bringup`: the module `argv_refusal`, `recorded_verdict`,
+  `verdict_of`, `round_outcome_unchanged`, `session_root`,
+  `load_boot_observation`, `LoadedObservation` and `DEGRADED_NO_PATH`; read a
+  written observation with `hyperloom.common.bringup.BootObservation.from_dict`.
+  `ENV_FAULT` is imported from `hyperloom.common.bringup`, and
+  `DEGRADED_UNREADABLE` is in `bringup.log_reader` (still in the package).
+- `hyperloom.contracts.measurement` no longer re-exports the
+  `hyperloom.contracts.long_context` names; `contracts.toolbox.SCOPE_HOST` is
+  gone.
+- `hyperloom.frameworks.framework_paths`: `resolve_framework_tree`,
+  `resolve_session_framework_root`, `framework_apply_tree`, `FrameworkTree`,
+  `served_source_trees`, `head_import_roots`, `enclosing_checkout` and
+  `resolved_within`. `framework_registry`: `ProfilerBackend`,
+  `profiler_backend`, `is_profiled`, `served_model`, `native_server`,
+  `serves_framework_source`, `throughput_unit`, `SERVING`,
+  `primary_metric_unit`, `primary_metric_value`, `format_primary_metric`, and
+  the `throughput_unit` and `serves_framework_source` fields of
+  `FrameworkSpec`.
+- `hyperloom.launch`: `server_args.strip_benchmark_harness_flags`,
+  `without_runner_owned`, `removals_absent_from_args`,
+  `validate_warm_replay_context_length`, `merge_cumulative_extra_server_args`;
+  `session_base.session_runner_owned`; `speculative.speculative_capability_lines`.
+- `hyperloom.measure`: `accuracy.RESULT_METRICS` (use
+  `hyperloom.common.gain_math.ACCURACY_METRICS`),
+  `compile.CompiledEnvironment.is_base`, `jit_kinds.CacheKind.keyed_by`,
+  `long_context.staging.stage_file` and `long_context.prompts.parse_lines`;
+  `long_context.staging.entry_key` takes the inputs alone.
+- `hyperloom.model_facts.model_config_utils.model_supports_aiter_ck_fused_moe`
+  and `infer_model_class`; `hyperloom.recipe_kb.identity.resolve_kb_topology`
+  and `recipe_kb.client.deactivate_destination`.
+- `hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown_from_state` is
+  `compute_roofline_breakdown(model_path, *, card, precision, tp, shape)`, and
+  the baseline-config and server-args readers (`resolve_runtime_workload`,
+  `read_baseline_server_args`, `RuntimeWorkload`, `RuntimeDtype`,
+  `resolve_runtime_dtype`), the diffusion ceiling
+  (`compute_diffusion_mem_img_per_sec`, `compute_diffusion_compute_img_per_sec`,
+  `DitGeometry`) and `resolve_compute_peak_provenance` are gone;
+  `apply_runtime_dtype` takes the bytes per weight.
+- `hyperloom.sandbox`: `OutputSinks` and the `sinks` parameter of
+  `Sandbox.run`; a command's output is in its `CommandResult`.
+- `hyperloom.trace_analysis`: `_trace_reader.analyze_trace` returns only
+  `truncated`, `stream_errors`, `graph_coverage` (without `busy_fraction`) and
+  `truncation_reason`; `hl_trace.digest.workload_summary` and
+  `DEGRADING_WARNINGS`; `tracelens.tracelens_report.system_finding_summary` and
+  `tracelens.tracelens_skill_runner.write_multi_trace_run_config`.
+- `hyperloom.repo.isolated_git.pinned_git`,
+  `hyperloom.rounds.profile_setup.profile_writes_graph_captures` and
+  `hyperloom.rounds.spec_decode_golden.synthetic_draft_refusal` (the toolbox
+  applies `context_copy_refusal` and `golden_acceptance_refusal`).
+
 ### Required: `hyperloom conc-sweep` sweeps a multi-branch session
 
 `hyperloom conc-sweep SESSION_DIR` is now `hyperloom-multibranch conc-sweep
@@ -1267,9 +1337,8 @@ message changes.
 
 * The names other packages used lost their leading underscore:
   `build_specialist_env` (no longer re-exported by `agent_runner`),
-  `codex_mcp_config`, `write_private_codex_config`,
-  `codex_provider_resolver_overlay`, `launch_env.point_into_sandbox` and
-  `dsh_launch.prepare_home`. The reap loop and the tree kill are
+  `codex_mcp_config`, `write_private_codex_config` and
+  `launch_env.point_into_sandbox`. The reap loop and the tree kill are
   `hyperloom.agent_runtime.reap.reap` and `kill_tree_of`, with the poll
   interval and quiet window in a `ReapPolicy`.
 

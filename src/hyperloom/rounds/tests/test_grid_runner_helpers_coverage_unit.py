@@ -12,10 +12,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.launch.server_args import (
-    compose_server_args,
-    removals_absent_from_args,
-)
+from hyperloom.launch.server_args import compose_server_args
 from hyperloom.rounds.grid import grid_runner as gr
 from hyperloom.rounds.grid import capability_probe as cp
 from hyperloom.rounds import benchmark_interpreter as bi
@@ -329,17 +326,3 @@ def test_compose_server_args_keeps_the_harness_flag_in_replace_mode() -> None:
         args_mode="replace",
     )
     assert out == "--no-enable-prefix-caching --max-num-seqs 256 --kv-cache-dtype fp8"
-
-
-def test_removals_absent_from_args_drops_only_what_the_args_assert() -> None:
-    kept = removals_absent_from_args(
-        "--tp 8 --speculative-num-steps 3",
-        ["--speculative-num-steps --enable-hierarchical-cache", "--hicache-ratio"],
-    )
-    assert kept == ["--enable-hierarchical-cache", "--hicache-ratio"]
-
-
-def test_removals_absent_from_args_keeps_a_removal_scoped_to_another_value() -> None:
-    """``--tp 4`` deletes nothing from args that run ``--tp 8``, so it stays a delta for the recipe."""
-    assert removals_absent_from_args("--tp 8", ["--tp 4"]) == ["--tp 4"]
-    assert removals_absent_from_args("--tp 8", ["--tp=8"]) == []

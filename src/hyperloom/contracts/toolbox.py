@@ -306,8 +306,7 @@ class BranchLease:
     remaining_cards: int
 
 
-#: The scope names of MCP tokens and tools: the host (Claw's front end) and a specialist.
-SCOPE_HOST = "host"
+#: The scope name of a specialist's MCP tokens and tools.
 SCOPE_SPECIALIST = "specialist"
 
 
@@ -391,7 +390,6 @@ class Toolbox(Protocol):
 
 __all__ = [
     "LAUNCH_CONFIG_ONLY_CODE",
-    "SCOPE_HOST",
     "SCOPE_SPECIALIST",
     "REJECTION_CODES",
     "Backpressure",

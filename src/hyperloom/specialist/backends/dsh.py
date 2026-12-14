@@ -85,7 +85,7 @@ class DeepSeekHarness(AgentBackend):
         model = ("--model", command.model) if command.model else ()
         conversation = ("--resume", resume_id) if resume_id else ("--session-id", session_id) if session_id else ()
         role = ("--system-prompt-file", str(role_file))
-        return (command.executable, "-m", MODULE, *role, *model, *conversation, *command.extra_args)
+        return (command.executable, "-m", MODULE, *role, *model, *conversation)
 
     def onboard_argv(self, command: AgentCommand) -> tuple[str, ...]:
         model = ("--model", command.model) if command.model else ()

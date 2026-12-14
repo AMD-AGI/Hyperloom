@@ -27,7 +27,6 @@ from hyperloom.agent_runtime.agent_runner import AgentConfigError
 from hyperloom.agent_runtime.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
     CLAUDE_LOGIN_UNCONFINED,
-    CODEX_BYPASS_FLAG,
     LaunchPlace,
     LaunchStatus,
     SandboxedProcess,
@@ -227,16 +226,6 @@ async def test_a_claude_without_a_login_a_sandbox_can_show_is_refused_before_any
         await runner.launch(make_spec(tmp_path / "w"))
 
     assert str(refused.value) == CLAUDE_LOGIN_REFUSAL and calls == []
-
-
-async def test_a_sandboxed_codex_runs_with_its_own_sandbox_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(agent_runner, "_launch_isolation", lambda: _tier("bwrap"))
-    codex = ("codex", "exec", "--json", "--sandbox", "workspace-write", "-")
-
-    _workspace, calls = await _launch(tmp_path, argv=codex, backend="codex", mcp=False)
-
-    [(argv, _kwargs)] = calls
-    assert argv[argv.index("--") + 1 :][-5:] == ["codex", "exec", CODEX_BYPASS_FLAG, "--json", "-"]
 
 
 @pytest.mark.parametrize("backend", ["codex", "claude"])

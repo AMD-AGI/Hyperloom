@@ -39,7 +39,6 @@ import os
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from hyperloom_common.io import SHARED, atomic_write_json
@@ -50,7 +49,8 @@ from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.contracts.recipe import Recipe
 from hyperloom.model_facts.model_config_utils import summarize_model_config
-from hyperloom.roofline.roofline_ceiling import compute_roofline_breakdown_from_state
+from hyperloom_common.gpu_card import session_card
+from hyperloom.roofline.roofline_ceiling import DecodeShape, compute_roofline_breakdown
 from hyperloom.measure.compile import BlobStore
 from hyperloom.contracts.gate import NotMeasured, SessionGate
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
@@ -410,7 +410,7 @@ def _longest_wall_seconds(results: Iterable[TestResult]) -> float:
 
 def roofline_ceiling(workload: Workload) -> dict[str, float]:
     """The decode ceiling the roofline snapshot records for ``workload``
-    (:func:`~hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown_from_state`), keyed by the output
+    (:func:`~hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown`), keyed by the output
     throughput it bounds. Empty for an AgentX workload, which is graded on interactivity, for a scriptable one, which
     is graded on its script's images per second, and when the model's checkpoint cannot be read on this host or the
     session published no card."""
@@ -418,19 +418,14 @@ def roofline_ceiling(workload: Workload) -> dict[str, float]:
     shape = workload.inferencex
     if shape is None:
         return {}
-    # The roofline reads a run's state by attribute. The root launches with no extra server args, so the checkpoint's
-    # own dtype sets the bytes per weight.
-    run = SimpleNamespace(
-        model_path=workload.model,
-        gpu_type=workload.gpu_type,
+    # The root launches with no extra server args, so the checkpoint's own dtype sets the bytes per weight.
+    peak = compute_roofline_breakdown(
+        workload.model,
+        card=session_card(),
         precision=workload.precision,
-        framework=workload.framework,
         tp=workload.tp,
-        conc=workload.conc,
-        isl=shape.isl,
-        osl=shape.osl,
-    )
-    peak = compute_roofline_breakdown_from_state(run, arm="baseline").peak_tok_per_sec
+        shape=DecodeShape(isl=shape.isl, osl=shape.osl, concurrency=workload.conc),
+    ).peak_tok_per_sec
     return {GRADED_OUTPUT: peak} if peak > 0 else {}
 
 

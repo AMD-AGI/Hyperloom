@@ -584,9 +584,6 @@ ignorelist = ["aiter"]
 # ``dict(key=...)`` (C408), and fakes mirror the keyword names of the APIs they
 # stand in for, builtins included (A002, A006).
 "**/tests/**/*.py" = ["F811", "E402", "F841", "C408", "A002", "A006"]
-# Modules whose imports sit below the module-level constants / helpers they
-# close over (cycle-safe or lazy ordering).
-"src/hyperloom/roofline/roofline_ceiling.py" = ["E402"]
 # The import sits under the comment block explaining why the attribute name is
 # shared with kernelforge.agent_backends rather than redeclared here.
 "src/kernelforge/workflows/forge_fusion/llm_failure.py" = ["E402"]

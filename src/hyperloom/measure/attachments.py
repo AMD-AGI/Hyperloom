@@ -28,7 +28,7 @@ class AttachmentError(Exception):
     """An attachment is missing, does not match its address, or would write outside its directory."""
 
 
-def _safe_members(archive: tarfile.TarFile, attachment_id: str) -> list[tarfile.TarInfo]:
+def safe_members(archive: tarfile.TarFile, attachment_id: str) -> list[tarfile.TarInfo]:
     members = archive.getmembers()
     if len(members) > _MAX_MEMBERS:
         raise AttachmentError(f"attachment {attachment_id}: more than {_MAX_MEMBERS} entries")
@@ -39,13 +39,10 @@ def _safe_members(archive: tarfile.TarFile, attachment_id: str) -> list[tarfile.
     return members
 
 
-safe_members = _safe_members  # public name for callers that vet an archive before it is stored
-
-
 def _unpack_dir(data: bytes, destination: Path, attachment_id: str) -> None:
     try:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
-            members = _safe_members(archive, attachment_id)
+            members = safe_members(archive, attachment_id)
             archive.extractall(destination, members=members, filter="data")
     except tarfile.TarError as exc:
         raise AttachmentError(f"attachment {attachment_id}: not a tar archive ({exc})") from exc

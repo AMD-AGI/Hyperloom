@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.enablement.bringup import load_boot_observation
+from hyperloom.common.bringup import BootObservation
 from hyperloom.enablement.bringup.launch import BASE_LAUNCH_FILE, PATCHES_DIR
 from hyperloom.enablement.bringup.setup_ledger import command_digest
 from hyperloom.enablement.bringup.trees import TreeIdentity, read_trees, trees_path
@@ -126,7 +126,8 @@ def test_a_failed_test_is_recorded_beside_the_trees_the_run_pinned_and_read_agai
 
     assert read_trees(records) == pinned
     (filed,) = set(records.iterdir()) - {trees_path(records)}
-    assert load_boot_observation(filed).observation.terminal_frame.file_rel == "srt/model_loader.py"
+    observation = BootObservation.from_dict(json.loads(filed.read_text(encoding="utf-8")))
+    assert observation.terminal_frame.file_rel == "srt/model_loader.py"
 
 
 def test_a_rounds_task_asks_for_nothing_the_command_does_not_read(tmp_path: Path) -> None:

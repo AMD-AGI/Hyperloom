@@ -9,9 +9,10 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.enablement.bringup.persist import DEGRADED_UNREADABLE
-
 log = logging.getLogger(__name__)
+
+#: A log that exists but could not be read back.
+DEGRADED_UNREADABLE = "observation_unreadable"
 
 
 @dataclass(frozen=True)
@@ -21,9 +22,8 @@ class BringupLog:
     Attributes:
         text: The decoded log; empty when no log was written and empty when
             the log could not be read.
-        degraded: Empty when the read answered for the log's contents;
-            :data:`~hyperloom.enablement.bringup.persist.DEGRADED_UNREADABLE` when a
-            log that exists could not be read back.
+        degraded: Empty when the read answered for the log's contents; :data:`DEGRADED_UNREADABLE` when a log that
+            exists could not be read back.
     """
 
     text: str
@@ -60,4 +60,4 @@ def read_bringup_log(path: Path) -> BringupLog:
     return BringupLog(data.decode("utf-8", "replace"))
 
 
-__all__ = ["BringupLog", "read_bringup_log"]
+__all__ = ["DEGRADED_UNREADABLE", "BringupLog", "read_bringup_log"]

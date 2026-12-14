@@ -117,42 +117,6 @@ def quark_mxfp4_moe_model(tmp_path) -> str:
     )
 
 
-# _model_is_moe detection
-@pytest.mark.parametrize(
-    "config",
-    [
-        {"num_experts": 128},
-        {"num_local_experts": 8},
-        {"n_routed_experts": 64},
-        {"moe_intermediate_size": 768},
-        {"model_type": "qwen3_moe"},
-        {"architectures": ["Qwen3MoeForCausalLM"]},
-        {"text_config": {"num_experts": 16}},
-    ],
-)
-def test_model_is_moe_true(tmp_path, config):
-    path = _write_model_config(tmp_path / "m", config)
-    assert model_config_utils._model_is_moe(path) is True
-
-
-@pytest.mark.parametrize(
-    "config",
-    [
-        {"architectures": ["Qwen3ForCausalLM"], "model_type": "qwen3"},
-        {"num_experts": 1},  # single "expert" is not MoE
-        {"num_experts": True},  # bool must not count as an int expert count
-        {},
-    ],
-)
-def test_model_is_moe_false(tmp_path, config):
-    path = _write_model_config(tmp_path / "m", config)
-    assert model_config_utils._model_is_moe(path) is False
-
-
-def test_model_is_moe_missing_config_is_false(tmp_path):
-    assert model_config_utils._model_is_moe(str(tmp_path / "does-not-exist")) is False
-
-
 # model_moe_runner_requires_aiter detection
 @pytest.mark.parametrize(
     "quant_config",
@@ -293,38 +257,3 @@ def test_materialize_does_not_double_user_backend(tmp_path, moe_model, monkeypat
 )
 def testremove_moe_runner_backend_arg(args, expected):
     assert remove_moe_runner_backend_arg(args) == expected
-
-
-# aiter CK fused-MoE shape support (gates the forge fmoe_ck tuner)
-
-
-@pytest.mark.parametrize(
-    "tp,supported",
-    [(1, True), (2, True), (4, False), (8, False), (16, False)],
-)
-def test_aiter_ck_fused_moe_needs_128_aligned_partition(tmp_path, tp, supported) -> None:
-    """Qwen3-30B-A3B's 768 shards below the CK kernel's 128 alignment past TP 2."""
-    model = _write_model_config(
-        tmp_path / "Qwen-Qwen3-30B-A3B",
-        {
-            "architectures": ["Qwen3MoeForCausalLM"],
-            "model_type": "qwen3_moe",
-            "num_experts": 128,
-            "moe_intermediate_size": 768,
-        },
-    )
-    assert model_config_utils.model_supports_aiter_ck_fused_moe(model, tp) is supported
-
-
-def test_aiter_ck_fused_moe_support_defaults_open(tmp_path, dense_model) -> None:
-    """Dense models and unreadable configs leave the choice to sglang."""
-    # Never reaches the MoE kernel, so nothing to gate.
-    assert model_config_utils.model_supports_aiter_ck_fused_moe(dense_model, 8) is True
-    # No config to judge by: do not skip work on a guess.
-    assert model_config_utils.model_supports_aiter_ck_fused_moe(str(tmp_path / "absent"), 8) is True
-    # MoE without a declared intermediate size is equally undecidable.
-    moe_no_size = _write_model_config(
-        tmp_path / "moe-no-size",
-        {"architectures": ["Qwen3MoeForCausalLM"], "model_type": "qwen3_moe", "num_experts": 128},
-    )
-    assert model_config_utils.model_supports_aiter_ck_fused_moe(moe_no_size, 8) is True

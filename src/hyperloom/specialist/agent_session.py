@@ -219,7 +219,6 @@ class AgentCommand:
     backend: str
     executable: str
     model: str = ""
-    extra_args: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.backend not in BACKENDS:

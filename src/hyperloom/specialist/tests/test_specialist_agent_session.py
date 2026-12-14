@@ -18,7 +18,6 @@ from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.hosted.mcp_server import McpPrincipal, ReplyCall
 from hyperloom.contracts.recipe import ComponentPatches, ConfigDelta, LaunchConfig, Recipe, RecipeDelta, apply
 from hyperloom.agent_runtime.agent_runner import AgentEnded, AgentHandle, AgentStatus, LocalAgentRunner
-from hyperloom.agent_runtime.launch_env import CODEX_BYPASS_FLAG, without_codex_sandbox
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.lifecycle import BranchTask
@@ -42,7 +41,7 @@ from hyperloom.specialist.agent_session import (
 )
 from hyperloom.specialist.dev_sandbox import DevLeases, DevLimits, LeaseTerm
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
-from hyperloom.specialist.backends.codex import MODULE as CODEX_CLI
+from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG, MODULE as CODEX_CLI
 from hyperloom.specialist.backends.dsh import PACKAGES as APP_PACKAGES
 from hyperloom.specialist.judging import NOTICE
 from hyperloom.specialist.runtime import SessionCrashed, SessionIdle, SessionStart, restart_notice
@@ -781,8 +780,6 @@ def test_codex_is_run_as_its_bridge_with_no_approval_or_sandbox_of_its_own(tmp_p
     bridge = (sys.executable, "-m", CODEX_CLI, "--system-prompt-file", str(role), "--model", "gpt-6-astra")
     assert fresh == (*bridge, "--session-id", "a1", CODEX_BYPASS_FLAG)
     assert resumed == (*bridge, "--resume", "a1", CODEX_BYPASS_FLAG)
-    # A launch in a bubblewrap sandbox turns Codex's own sandbox off, which the command line already does.
-    assert without_codex_sandbox(fresh) == list(fresh)
     # Its bridge is a module of this app, which the session's own environment does not say where to import from.
     assert codex.cli.launch_env({"HOME": "/h"}) == {"HOME": "/h", "PYTHONPATH": str(APP_PACKAGES)}
     assert (APP_PACKAGES / CODEX_CLI.replace(".", os.sep)).with_suffix(".py").is_file()

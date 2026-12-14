@@ -28,9 +28,9 @@ from hyperloom.common.workspace import session_dir
 from hyperloom.launch.server_args import server_arg_groups
 from hyperloom.launch.server_pins import ServerPins
 from hyperloom_common.io import atomic_write_json, atomic_write_text
-from inference_suite import INFERENCEX_CLIENT_COMMIT, runner_owned
+from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.argv import canonical_flag_name
-from inference_suite.contracts import BaseLaunch, RunnerOwned, SourceKind
+from inference_suite.contracts import BaseLaunch, SourceKind
 
 BASE_LAUNCH_FILE = "base_launch.json"
 #: Holds the digest of the base the session froze, so a file that is another base, or gone, is told from the frozen one.
@@ -258,16 +258,6 @@ def session_cards(session: Path, tp: int) -> int:
     return tp if frozen is None else frozen.launch.cards
 
 
-def session_runner_owned(session: Path) -> RunnerOwned:
-    """What the runner sets on every round of the session at ``session``, nothing when it froze no base.
-
-    Raises:
-        BaseLaunchMismatch: As :func:`frozen_base`.
-    """
-    frozen = frozen_base(session)
-    return RunnerOwned() if frozen is None else runner_owned(frozen.launch)
-
-
 def session_server_base() -> ServerBase:
     """The current session's server base; raises :class:`BaseLaunchMismatch` as :func:`frozen_base` does."""
     frozen = frozen_session_base()
@@ -292,6 +282,5 @@ __all__ = [
     "server_base",
     "server_base_at",
     "session_cards",
-    "session_runner_owned",
     "session_server_base",
 ]

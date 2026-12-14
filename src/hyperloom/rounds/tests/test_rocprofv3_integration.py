@@ -10,25 +10,19 @@ from pathlib import Path
 import yaml
 
 from hyperloom.frameworks import framework_registry as fr
+from inference_suite.frameworks import Framework, framework_facts
 from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
 from hyperloom.rounds.suite import config as suite_config
 
 
-def test_framework_registry_declares_rocprofv3_for_llamacpp_only() -> None:
-    assert fr.profiler_backend("llamacpp") is fr.ProfilerBackend.ROCPROF_V3
-    assert fr.is_profiled("llamacpp") is True
-    assert fr.torch_profiled("llamacpp") is False
+def test_llamacpp_alone_runs_under_rocprofv3_and_not_the_torch_profiler() -> None:
+    def wrapper(framework: str) -> str | None:
+        profiler = framework_facts(Framework(framework)).profiler
+        return None if profiler is None else profiler.wrapper
 
-    assert fr.profiler_backend("vllm") is fr.ProfilerBackend.TORCH
-    assert fr.is_profiled("vllm") is True
-    assert fr.torch_profiled("vllm") is True
-
-    assert fr.profiler_backend("sglang") is fr.ProfilerBackend.TORCH
-    assert fr.is_profiled("sglang") is True
-    assert fr.torch_profiled("sglang") is True
-
-    assert fr.profiler_backend("xdit") is fr.ProfilerBackend.TORCH
-    assert fr.is_profiled("xdit") is True
+    assert (wrapper("llamacpp"), fr.torch_profiled("llamacpp")) == ("rocprofv3", False)
+    for framework in ("vllm", "sglang", "xdit"):
+        assert (wrapper(framework), fr.torch_profiled(framework)) == (None, True)
 
 
 def test_shipped_profile_llamacpp_yaml_translates_to_enabled_profile() -> None:

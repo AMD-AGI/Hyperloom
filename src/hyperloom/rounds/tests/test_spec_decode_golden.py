@@ -22,16 +22,14 @@ from inference_suite.contracts.base_launch import GoldenCurve
 from hyperloom.rounds import golden_lookup
 from hyperloom.rounds.golden_lookup import session_golden_lookup
 from hyperloom.launch.tests._session_base import freeze_session_base
-from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
+from hyperloom.rounds.spec_decode_context_copy import context_copy_refusal
 from hyperloom.rounds.spec_decode_pin import (
     declared_acceptance_reason,
     speculative_pin_reason,
 )
 from hyperloom.rounds.spec_decode_golden import (
-    GOLDEN_ACCEPTANCE_REFUSAL,
     GoldenLookup,
     golden_acceptance_refusal,
-    synthetic_draft_refusal,
 )
 
 _CURVE = GoldenCurve(
@@ -169,9 +167,7 @@ def test_a_draft_spelled_with_sglangs_algorithm_abbreviation_is_graded_like_the_
 
 
 def test_a_copying_draft_spelled_with_the_abbreviation_keeps_the_context_copy_refusal() -> None:
-    refused = synthetic_draft_refusal("", {}, "--speculative-algo NGRAM", {}, GoldenLookup("sglang", _Lookup()))
-
-    assert refused is not None and refused[0] == CONTEXT_COPY_REFUSAL
+    assert context_copy_refusal("", {}, "--speculative-algo NGRAM", {})
 
 
 def test_a_base_drafting_through_the_abbreviation_still_pins_its_measured_acceptance() -> None:
@@ -235,9 +231,10 @@ def test_a_launch_inferencex_reads_no_draft_from_is_not_refused() -> None:
 
 
 def test_a_context_copying_draft_is_the_copy_checks_and_a_model_draft_the_golden_checks() -> None:
-    assert synthetic_draft_refusal("", {}, _NGRAM, {}, _vllm())[0] == CONTEXT_COPY_REFUSAL
-    assert synthetic_draft_refusal("", {}, _MTP, {}, _vllm())[0] == GOLDEN_ACCEPTANCE_REFUSAL
-    assert synthetic_draft_refusal("", {}, _FORCED % "2.32", {}, _vllm()) is None
+    assert context_copy_refusal("", {}, _NGRAM, {})
+    assert not context_copy_refusal("", {}, _MTP, {}) and golden_acceptance_refusal("", {}, _MTP, {}, _vllm())
+    assert not context_copy_refusal("", {}, _FORCED % "2.32", {})
+    assert golden_acceptance_refusal("", {}, _FORCED % "2.32", {}, _vllm()) == ""
 
 
 def test_a_session_without_a_frozen_base_cannot_look_a_draft_up(tmp_path: Path) -> None:

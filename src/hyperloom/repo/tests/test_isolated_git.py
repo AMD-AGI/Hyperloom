@@ -9,6 +9,7 @@ runs the plant."""
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -18,7 +19,7 @@ import pytest
 
 from hyperloom_common.tests import test_git_safety as cases
 from hyperloom_common.tests.test_git_safety import unauthorized  # noqa: F401  (a fixture)
-from hyperloom.repo import isolated_git
+from hyperloom.specialist import agent_onboarding
 from hyperloom.specialist import worktree as worktree_module
 
 
@@ -75,18 +76,18 @@ def test_an_http_fetch_through_the_worktree_s_git_starts_no_credential_program(
     assert done.returncode != 0
 
 
-def test_pinned_git_runs_no_driver_program_the_repository_s_config_names(tmp_path: Path) -> None:
+def test_an_agent_checkout_s_git_runs_no_driver_program_the_repository_s_config_names(tmp_path: Path) -> None:
     """An agent's checkout or workspace: a command that reads the tree runs no filter its config defines."""
     tree = cases._tree(tmp_path / "t")
     tree.config(("filter.own.clean", str(tree.filter)))
     (tree.base / ".gitattributes").write_text("* filter=own\n", encoding="utf-8")
     (tree.base / "added.py").write_text("fresh = 3\n", encoding="utf-8")
 
-    done = isolated_git.pinned_git(tree.base, "add", "-A")
+    done = asyncio.run(agent_onboarding._checkout_git(["git", "add", "-A"], tree.base))
 
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == 0, done.output
     assert not tree.canary.exists()
-    # The pinned add indexed the file with its stat: once its index lands in a later timestamp tick than the write, the
+    # The checkout's add indexed the file with its stat: once its index lands in a later timestamp tick than the write, the
     # entry is not racy and plain git would trust the stat and read nothing. Another size has git read and clean it.
     (tree.base / "added.py").write_text("fresh = 33\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(tree.base), "add", "-A"], env=cases._plain_env(), capture_output=True, check=False)

@@ -35,7 +35,6 @@ from hyperloom.sandbox.socket import (
     CommandResult,
     DirEntry,
     EntryKind,
-    OutputSinks,
     RunSettings,
     Role,
     SandboxDenied,
@@ -481,7 +480,6 @@ class LocalSandbox:
         *,
         background: bool = False,
         settings: RunSettings = RunSettings(),
-        sinks: OutputSinks = OutputSinks(),
     ) -> CommandResult:
         """Run a shell command inside the sandbox.
 
@@ -502,21 +500,19 @@ class LocalSandbox:
                 self.spawn(argv, env=extra, cwd=workdir, stdout=log_file, stderr=subprocess.STDOUT)
             return CommandResult(0, "", "")
         proc, status = self.spawn_watched(argv, env=extra, cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        return self._collect(proc, status, settings.timeout_sec, sinks.on_stdout, sinks.on_stderr)
+        return self._collect(proc, status, settings.timeout_sec)
 
     def _collect(
         self,
         proc: subprocess.Popen[bytes],
         status: StatusPipe,
         timeout_sec: float | None,
-        on_stdout: Callable[[str], None] | None,
-        on_stderr: Callable[[str], None] | None,
     ) -> CommandResult:
         out: list[str] = []
         err: list[str] = []
         readers = [
-            threading.Thread(target=_drain, args=(proc.stdout, out, on_stdout), daemon=True),
-            threading.Thread(target=_drain, args=(proc.stderr, err, on_stderr), daemon=True),
+            threading.Thread(target=_drain, args=(proc.stdout, out), daemon=True),
+            threading.Thread(target=_drain, args=(proc.stderr, err), daemon=True),
         ]
         for reader in readers:
             reader.start()
@@ -541,15 +537,12 @@ class LocalSandbox:
         return CommandResult(code, "".join(out), "".join(err))
 
 
-def _drain(stream: IO[bytes] | None, sink: list[str], callback: Callable[[str], None] | None) -> None:
-    """Copy a pipe line by line into ``sink`` and the callback until EOF."""
+def _drain(stream: IO[bytes] | None, sink: list[str]) -> None:
+    """Copy a pipe line by line into ``sink`` until EOF."""
     if stream is None:
         return
     for raw in iter(stream.readline, b""):
-        line = raw.decode("utf-8", errors="replace")
-        sink.append(line)
-        if callback is not None:
-            callback(line)
+        sink.append(raw.decode("utf-8", errors="replace"))
 
 
 def _kind(mode: int) -> EntryKind:

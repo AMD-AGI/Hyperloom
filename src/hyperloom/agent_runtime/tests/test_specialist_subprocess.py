@@ -264,14 +264,3 @@ def test_a_worktree_made_under_umask_007_is_readable_to_git_once_prepared(tmp_pa
             assert blocked.returncode != 0, victim
     finally:
         shutil.rmtree(base, ignore_errors=True)
-
-
-def test_dsh_profiles_are_not_removed_through_a_linked_home(tmp_path):
-    from hyperloom.agent_runtime import dsh_launch
-
-    victim_dir = tmp_path / "elsewhere"
-    (victim_dir / "profiles").mkdir(parents=True)
-    (tmp_path / "ws").mkdir()
-    (tmp_path / "ws" / ".dsh").symlink_to(victim_dir)
-    dsh_launch.remove_dsh_profiles(tmp_path / "ws")
-    assert (victim_dir / "profiles").is_dir()

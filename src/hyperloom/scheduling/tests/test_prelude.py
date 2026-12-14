@@ -11,16 +11,14 @@ import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
-import yaml
 
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
-from hyperloom.roofline.roofline_ceiling import compute_roofline_breakdown_from_state
+from hyperloom.roofline.roofline_ceiling import DecodeShape, compute_roofline_breakdown
 from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.launch.tests._session_base import freeze_base, session_base
@@ -437,22 +435,14 @@ async def test_an_agentx_prelude_anchors_its_baseline_on_one_root_test_and_has_n
     assert (profile_record.isl, profile_record.osl, dict(profile_record.roofline_ceiling)) == (None, None, {})
 
 
-def _main_flow_ceiling(tmp_path: Path, workload: Workload) -> float:
-    """The decode ceiling the roofline snapshot records for ``workload``, read from the benchmark config
-    its baseline run materializes."""
+def _main_flow_ceiling(workload: Workload) -> float:
+    """The decode ceiling of ``workload``'s model on the published card, at its own TP and serving shape."""
 
     assert workload.inferencex is not None
-    envs = {"TP": workload.tp, "CONC": workload.conc, "ISL": workload.inferencex.isl, "OSL": workload.inferencex.osl}
-    benchmark = {
-        "model": workload.model,
-        "framework": workload.framework,
-        "precision": workload.precision,
-        "envs": envs,
-    }
-    config = tmp_path / "baseline_config.with_envs.yaml"
-    config.write_text(yaml.safe_dump({"benchmark": benchmark}))
-    state = SimpleNamespace(baseline_config_path=str(config), gpu_type=workload.gpu_type, current_best={})
-    return compute_roofline_breakdown_from_state(state, arm="baseline").peak_tok_per_sec
+    shape = DecodeShape(isl=workload.inferencex.isl, osl=workload.inferencex.osl, concurrency=workload.conc)
+    return compute_roofline_breakdown(
+        workload.model, card=MI355X_CARD, precision=workload.precision, tp=workload.tp, shape=shape
+    ).peak_tok_per_sec
 
 
 async def test_the_session_profile_bounds_output_throughput_by_the_main_flows_decode_ceiling(
@@ -464,7 +454,7 @@ async def test_the_session_profile_bounds_output_throughput_by_the_main_flows_de
 
     result = await _run(_prelude(layout, _peers(layout)), workload)
 
-    ceiling = _main_flow_ceiling(tmp_path, workload)
+    ceiling = _main_flow_ceiling(workload)
     assert ceiling > 0
     assert dict(result.profile.roofline_ceiling) == {GRADED_OUTPUT: pytest.approx(ceiling)}
     assert await _blackboard(layout).session_profile() == result.profile

@@ -6,9 +6,7 @@
 from __future__ import annotations
 
 import importlib.util
-import subprocess
-from pathlib import Path
-from types import SimpleNamespace
+import os
 
 import pytest
 
@@ -21,21 +19,6 @@ from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
     _no_node_power_management,
     _no_readable_cards,
 )
-
-
-def git_repo_tracking(checkout: Path, *files: str) -> Path:
-    """Make ``checkout`` a git repository with one commit tracking ``files``, and return it."""
-    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
-    for rel in files:
-        target = checkout / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("x = 1\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
-    subprocess.run(
-        ["git", "-C", str(checkout), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"],
-        check=True,
-    )
-    return checkout
 
 
 @pytest.fixture(autouse=True)
@@ -483,16 +466,17 @@ class TestSummariseFrameworkRootDiscovery:
         assert f"{bucket}=ok" in fp.summarise_framework_root_discovery(root)
 
     def test_lowercase_xdit_checkout_reads_as_the_tree_it_resolves_to(self, tmp_path, monkeypatch):
-        """The resolver and the summary must agree on an env-named checkout whatever its case."""
+        """The discovery and the summary must agree on an env-named checkout whatever its case."""
         checkout = tmp_path / "xdit"
         checkout.mkdir()
         monkeypatch.setenv("XDIT_REPO_PATH", str(checkout))
 
-        assert fp.resolve_framework_tree("xdit") == f"{checkout}/"
-        assert "xdit=ok" in fp.summarise_framework_root_discovery(fp.probe_framework_source_roots_for_env())
+        roots = fp.probe_framework_source_roots_for_env()
+        assert f"{checkout}/" in roots.split(":")
+        assert "xdit=ok" in fp.summarise_framework_root_discovery(roots)
 
     def test_installed_xfuser_package_counts_as_xdit(self):
-        """xDiT installs as ``xfuser``; the root resolve_framework_tree picks must read as found here too."""
+        """xDiT installs as ``xfuser``; a root discovered under that package must read as found here too."""
         out = fp.summarise_framework_root_discovery("/usr/local/lib/python3.12/dist-packages/xfuser/")
         assert "xdit=ok" in out
 
@@ -529,7 +513,7 @@ def test_probe_framework_source_roots_includes_defaults(tmp_path, monkeypatch):
 
 
 class TestPointSessionFrameworkRoot:
-    def test_every_resolver_names_the_pointed_root_over_a_prior_pin(self, monkeypatch, tmp_path):
+    def test_every_root_name_and_the_search_roots_name_the_pointed_root_over_a_prior_pin(self, monkeypatch, tmp_path):
         prior = tmp_path / "image"
         prior.mkdir()
         checkout = tmp_path / "attempt-src"
@@ -540,123 +524,12 @@ class TestPointSessionFrameworkRoot:
         monkeypatch.setenv("FRAMEWORK_REPO_PATH", "")
 
         fp.point_session_framework_root(str(checkout), "sglang")
-        assert fp.resolve_session_framework_root() == f"{checkout}/"
-        assert fp.resolve_framework_tree("sglang") == f"{checkout}/"
 
-
-class TestResolveFrameworkTree:
-    def test_prefixed_env_wins(self, monkeypatch, tmp_path):
-        tree = tmp_path / "sglang"
-        tree.mkdir()
-        monkeypatch.setenv("SGLANG_REPO_PATH", str(tree))
-        assert fp.resolve_framework_tree("sglang") == f"{tree}/"
-
-    def test_generic_env_is_used_when_no_prefixed_one(self, monkeypatch, tmp_path):
-        tree = tmp_path / "generic"
-        tree.mkdir()
-        monkeypatch.delenv("SGLANG_REPO_PATH", raising=False)
-        monkeypatch.delenv("SGLANG_DIR", raising=False)
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(tree))
-        assert fp.resolve_framework_tree("sglang") == f"{tree}/"
-
-    def test_absent_env_falls_to_package_origin(self, monkeypatch, tmp_path):
-        pkg_dir = tmp_path / "site-packages" / "vllm"
-        pkg_dir.mkdir(parents=True)
-        for key in ("VLLM_REPO_PATH", "VLLM_DIR", "FRAMEWORK_REPO_PATH"):
-            monkeypatch.delenv(key, raising=False)
-        spec = SimpleNamespace(origin=str(pkg_dir / "__init__.py"))
-        monkeypatch.setattr(importlib.util, "find_spec", lambda name: spec if name == "vllm" else None)
-        assert fp.resolve_framework_tree("vllm") == f"{pkg_dir}/"
-
-    @pytest.mark.parametrize("spec", [None, SimpleNamespace(origin=None)], ids=["not-importable", "no-origin"])
-    def test_a_package_importlib_cannot_locate_names_no_tree(self, monkeypatch, spec):
-        for key in ("VLLM_REPO_PATH", "VLLM_DIR", "FRAMEWORK_REPO_PATH"):
-            monkeypatch.delenv(key, raising=False)
-        monkeypatch.setattr(importlib.util, "find_spec", lambda name: spec)
-        monkeypatch.setattr(fp, "_DEFAULT_SOURCE_ROOTS", ())
-        assert fp.resolve_framework_tree("vllm") == ""
-
-    def test_xdit_is_found_under_its_xfuser_package(self, monkeypatch, tmp_path):
-        """xDiT installs as ``xfuser``; there is no importable ``xdit`` package."""
-        pkg_dir = tmp_path / "xfuser"
-        pkg_dir.mkdir()
-        monkeypatch.delenv("FRAMEWORK_REPO_PATH", raising=False)
-        monkeypatch.setattr(fp, "_find_spec_origin", lambda name: pkg_dir if name == "xfuser" else None)
-        assert fp.resolve_framework_tree("xdit") == f"{pkg_dir}/"
-
-    def test_xdit_default_checkout_is_named_after_its_repo(self, monkeypatch, tmp_path):
-        """The shipped default is ``/app/xDiT/``, the repo's directory name, not ``/xdit``."""
-        checkout = tmp_path / "xDiT"
-        checkout.mkdir()
-        monkeypatch.delenv("FRAMEWORK_REPO_PATH", raising=False)
-        monkeypatch.setattr(fp, "_find_spec_origin", lambda name: None)
-        monkeypatch.setattr(fp, "_DEFAULT_SOURCE_ROOTS", (f"{checkout}/",))
-        assert fp.resolve_framework_tree("xdit") == f"{checkout}/"
-
-    def test_a_framework_without_a_tree_resolves_to_nothing(self, monkeypatch):
-        for key in ("CUSTOM_REPO_PATH", "CUSTOM_DIR", "FRAMEWORK_REPO_PATH"):
-            monkeypatch.delenv(key, raising=False)
-        assert fp.resolve_framework_tree("custom") == ""
-
-    @pytest.mark.parametrize("name", ["not-a-framework", ""])
-    def test_unregistered_name_is_rejected(self, name):
-        with pytest.raises(KeyError):
-            fp.resolve_framework_tree(name)
-
-
-class TestFrameworkApplyTree:
-    def test_a_package_in_a_checkout_is_edited_at_the_checkout(self, tmp_path):
-        checkout = git_repo_tracking(tmp_path / "sglang", "python/sglang/__init__.py")
-        tree = fp.framework_apply_tree(f"{checkout}/python/sglang/")
-        assert tree == fp.FrameworkTree(tree=checkout / "python" / "sglang", root=checkout, checkout=True)
-
-    def test_a_pip_installed_package_is_edited_in_place(self, tmp_path):
-        package = tmp_path / "site-packages" / "vllm"
-        package.mkdir(parents=True)
-        (package / "__init__.py").write_text("", encoding="utf-8")
-        assert fp.framework_apply_tree(f"{package}/") == fp.FrameworkTree(tree=package, root=package, checkout=False)
-
-    def test_an_untracked_package_under_some_repository_is_not_that_repository(self, tmp_path):
-        project = git_repo_tracking(tmp_path / "project", "README.md")
-        package = project / ".venv" / "site-packages" / "vllm"
-        package.mkdir(parents=True)
-        (package / "__init__.py").write_text("", encoding="utf-8")
-        assert fp.framework_apply_tree(str(package)) == fp.FrameworkTree(tree=package, root=package, checkout=False)
-
-    def test_nothing_named_is_nothing(self, tmp_path):
-        assert fp.framework_apply_tree("") is None
-        assert fp.framework_apply_tree(str(tmp_path / "absent")) is None
-
-
-class TestServedSourceTrees:
-    @pytest.fixture(autouse=True)
-    def _no_configured_tree(self, monkeypatch):
-        for key in ("VLLM_REPO_PATH", "VLLM_DIR", "SGLANG_REPO_PATH", "SGLANG_DIR", "FRAMEWORK_REPO_PATH"):
-            monkeypatch.delenv(key, raising=False)
-
-    def test_this_process_names_the_framework_and_each_kernel_library_it_imports_without_configuration(
-        self, monkeypatch, tmp_path
-    ):
-        site = tmp_path / "site-packages"
-        origins = {"vllm": site / "vllm", "aiter": site / "aiter"}
-        for directory in origins.values():
-            directory.mkdir(parents=True)
-        monkeypatch.setattr(fp, "_find_spec_origin", origins.get)
-
-        assert fp.served_source_trees(fp.head_import_roots("vllm")) == (
-            fp.FrameworkTree(tree=site / "vllm", root=site / "vllm", checkout=False),
-            fp.FrameworkTree(tree=site / "aiter", root=site / "aiter", checkout=False),
-        )
-
-    def test_one_checkout_serving_two_packages_is_named_once(self, tmp_path):
-        checkout = git_repo_tracking(
-            tmp_path / "sglang", "python/sglang/__init__.py", "sgl-kernel/python/sgl_kernel/__init__.py"
-        )
-        roots = [checkout / "python" / "sglang", checkout / "sgl-kernel" / "python" / "sgl_kernel"]
-
-        (tree,) = fp.served_source_trees([str(root) for root in roots])
-
-        assert (tree.root, tree.checkout) == (checkout, True)
+        names = fp.framework_root_env_names("sglang")
+        assert names == ("SGLANG_REPO_PATH", "SGLANG_DIR", fp.GENERIC_FRAMEWORK_ROOT_ENV)
+        assert {name: os.environ[name] for name in names} == dict.fromkeys(names, str(checkout))
+        roots = fp.resolve_kernel_search_roots()
+        assert f"{checkout}/" in roots and f"{prior}/" not in roots
 
 
 def test_the_operator_script_is_the_framework_and_runner_named_one_then_the_only_one(tmp_path, monkeypatch):

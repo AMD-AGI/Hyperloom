@@ -49,6 +49,15 @@ it.
   one WARNING an unconfined specialist launch does. See
   [Upgrade](reference/upgrade.md#required-the-modules-only-hyperloom-optimize-ran-are-removed).
 
+- **Python names nothing in Hyperloom called are removed.** No command, flag, setting or session file changes;
+  out-of-tree Python that imports one of them fails. Among them: the one-shot `dsh` headless launch of
+  `hyperloom.agent_runtime.dsh_launch`, the codex argv rewrite of `launch_env` (`CODEX_BYPASS_FLAG` is in
+  `hyperloom.specialist.backends.codex`; the one-time `codex runs with its own sandbox off` log line is gone), the
+  bring-up observation read-back, the framework source-tree resolvers and display accessors, `sandbox.OutputSinks`, and
+  the roofline's baseline-config, server-args and diffusion code
+  (`compute_roofline_breakdown_from_state` is `compute_roofline_breakdown` with explicit arguments). See
+  [Upgrade](reference/upgrade.md#required-python-names-nothing-in-hyperloom-called-are-removed).
+
 - **A multi-branch command can set the power cap and the performance level its session declares, and puts them
   back.** `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` take
   `--apply-gpu-power-settings`, the option `hyperloom optimize` had. On the cards of the command's integer

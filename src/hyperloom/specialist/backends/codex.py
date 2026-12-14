@@ -15,7 +15,6 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hyperloom.agent_runtime.launch_env import CODEX_BYPASS_FLAG
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, resolve_forge_llm_model
 from hyperloom_common.llm.reasoning_effort import REASONING_EFFORT_ENV
 from hyperloom.specialist.backends.base import (
@@ -36,6 +35,8 @@ MODULE = "hyperloom.specialist.backends.codex_cli"
 HOME_ENV = "CODEX_HOME"
 #: The home a launch gives the CLI, in the task's workspace, and the suffix of an onboarding run's beside its log.
 HOME_DIRNAME = ".codex"
+#: The flag a launch passes the bridge to say its thread runs with no approval asked and no sandbox of Codex's own.
+CODEX_BYPASS_FLAG = "--dangerously-bypass-approvals-and-sandbox"
 
 
 class Codex(AgentBackend):
@@ -65,7 +66,7 @@ class Codex(AgentBackend):
         conversation = ("--resume", resume_id) if resume_id else ("--session-id", session_id) if session_id else ()
         role = ("--system-prompt-file", str(role_file))
         # The bridge works in the directory it is started in, which the socket makes the worktree.
-        return (command.executable, "-m", MODULE, *role, *model, *conversation, CODEX_BYPASS_FLAG, *command.extra_args)
+        return (command.executable, "-m", MODULE, *role, *model, *conversation, CODEX_BYPASS_FLAG)
 
     def onboard_argv(self, command: AgentCommand) -> tuple[str, ...]:
         model = ("--model", command.model) if command.model else ()
@@ -96,15 +97,12 @@ class Codex(AgentBackend):
 
     def wire(self, wiring: Wiring) -> None:
         """Give the CLI a home private to the task, as the dispatcher does, with the MCP servers as tables of its
-        config, and turn its own sandbox off where the launch's isolation is one."""
+        config."""
         from hyperloom.agent_runtime.agent_runner import wire_codex_mcp
-        from hyperloom.agent_runtime.launch_env import codex_sandbox_off, without_codex_sandbox
 
         wiring.env[HOME_ENV] = str(wiring.spec.workspace / HOME_DIRNAME)
         if wiring.mcp_json is not None:
             wire_codex_mcp(wiring.spec, wiring.env, wiring.mcp_json)
-        if codex_sandbox_off(wiring.isolation):
-            wiring.argv[:] = without_codex_sandbox(wiring.argv)
 
     def version(self, probe: Callable[[], str]) -> str:
         """The installed SDK's: the launch's program is the Python that runs the bridge, and the app-server it starts
@@ -114,4 +112,4 @@ class Codex(AgentBackend):
         return codex_sdk_version()
 
 
-__all__ = ["HOME_ENV", "MODULE", "Codex"]
+__all__ = ["CODEX_BYPASS_FLAG", "HOME_ENV", "MODULE", "Codex"]

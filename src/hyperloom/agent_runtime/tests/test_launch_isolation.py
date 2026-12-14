@@ -39,7 +39,6 @@ from hyperloom.agent_runtime.agent_cli_config import SpecialistAgentUnavailableE
 from hyperloom.agent_runtime.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
     CLAUDE_LOGIN_UNCONFINED,
-    CODEX_BYPASS_FLAG,
     LaunchPlace,
     LaunchStatus,
     PreparedLaunch,
@@ -49,7 +48,6 @@ from hyperloom.agent_runtime.launch_env import (
     prepare_launch,
     specialist_confinement,
     stage_mcp_config,
-    without_codex_sandbox,
 )
 from hyperloom.agent_runtime.sandbox_network import RELAY
 
@@ -143,11 +141,9 @@ def test_a_sandbox_points_cli_state_and_caches_named_elsewhere_into_its_workspac
 
 
 def test_a_sandboxed_gpu_task_gets_its_jit_caches_in_its_workspace_not_in_the_read_only_frameworks(tmp_path):
-    """Unset, AITER builds its JIT modules in its installed tree, which the sandbox shows read-only; only a CPU task
-    had them set (``apply_gpu_env``)."""
+    """Unset, AITER builds its JIT modules in its installed tree, which the sandbox shows read-only."""
     place = _place(tmp_path, gpu=True)
     env = _env()
-    launch_env.apply_gpu_env(env, place.workspace, (0,))
     prepare_launch(_bwrap(), place, ["claude"], env).release()
 
     cache = place.workspace / ".cache"
@@ -505,23 +501,6 @@ def test_the_claude_login_reasons_say_why_and_how_to_run_it_confined():
     assert CLAUDE_LOGIN_UNCONFINED.startswith("a claude CLI with no login in its environment runs unconfined")
     assert CLAUDE_LOGIN_UNCONFINED.endswith("to run it confined")
     assert "must be isolated" in CLAUDE_LOGIN_REFUSAL
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["codex", "exec", "--json", "--sandbox", "workspace-write", "-"],
-        ["codex", "exec", "-s", "read-only", "--full-auto", "-"],
-        ["codex", "exec", "--sandbox=workspace-write", "-"],
-        ["codex", "exec", CODEX_BYPASS_FLAG, "-"],
-    ],
-)
-def test_codex_in_a_sandbox_runs_with_its_own_sandbox_off(argv):
-    out = without_codex_sandbox(argv)
-
-    assert out[:3] == ["codex", "exec", CODEX_BYPASS_FLAG] and out[-1] == "-"
-    assert not {"--sandbox", "-s", "--full-auto"} & set(out) and out.count(CODEX_BYPASS_FLAG) == 1
-    assert not any(arg.startswith("--sandbox=") or arg in ("workspace-write", "read-only") for arg in out)
 
 
 def test_a_sandbox_gets_a_copy_of_the_mcp_config_the_app_keeps_private(tmp_path):

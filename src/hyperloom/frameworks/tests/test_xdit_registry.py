@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""xDiT in the framework registry: registered, scriptable, its metric label and its per-framework assets."""
+"""xDiT in the framework registry: registered, scriptable, and its per-framework assets."""
 
 from __future__ import annotations
 
@@ -21,51 +21,13 @@ class TestFrameworkRegistry:
         for name in ("sglang", "vllm", "atom"):
             assert fr.is_scriptable(name) is False
 
-    def test_extra_args_env_and_unit(self):
+    def test_extra_args_env(self):
         assert fr.extra_args_env("xdit") == "EXTRA_XDIT_ARGS"
         assert fr.extra_args_env("sglang") == "EXTRA_SGLANG_ARGS"
-        assert fr.throughput_unit("xdit") == "img/s"
-        assert fr.throughput_unit("vllm") == "tok/s"
 
     def test_unknown_falls_back_to_default(self):
         assert fr.extra_args_env("rust-burn") == fr.extra_args_env(fr.DEFAULT_FRAMEWORK)
         assert fr.is_scriptable("rust-burn") is False
-
-
-class TestFormatPrimaryMetric:
-    @pytest.mark.parametrize(
-        ("framework", "aggregate", "shown"),
-        [
-            pytest.param("sglang", 123.4, "123.4 tok/s", id="sglang"),
-            pytest.param("vllm", 0.0, "0.0 tok/s", id="vllm-zero"),
-            # 768 requests x 1024 output tokens in 395.75 s on TP=4: the stored value is the server total.
-            pytest.param("sglang", 768 * 1024 / 395.75, "1987.2 tok/s", id="server-total-not-per-gpu"),
-        ],
-    )
-    def test_serving_shows_aggregate_tok_s(self, framework, aggregate, shown):
-        assert fr.format_primary_metric(framework, aggregate) == shown
-
-    def test_xdit_shows_e2el_mean_ms_not_tok_s(self):
-        # xDiT throughput is img/s; display equivalent per-image latency ms.
-        out = fr.format_primary_metric("xdit", 0.15528)
-        assert out == "6440.0 ms"
-        assert "tok/s" not in out
-
-    def test_xdit_non_positive_is_na_ms(self):
-        assert fr.format_primary_metric("xdit", 0.0) == "n/a ms"
-        assert fr.format_primary_metric("xdit", None) == "n/a ms"
-
-    def test_unknown_framework_defaults_to_serving_label(self):
-        assert fr.format_primary_metric("rust-burn", 10.0) == "10.0 tok/s"
-
-    def test_none_or_empty_framework_falls_back_to_serving(self):
-        # A None/empty framework must not crash and defaults to serving unit.
-        assert fr.primary_metric_unit(None) == "tok/s"
-        assert fr.primary_metric_unit("") == "tok/s"
-        assert fr.primary_metric_value(None, 12.0) == 12.0
-        assert fr.format_primary_metric(None, 12.0) == "12.0 tok/s"
-        assert fr.format_primary_metric("", 12.0) == "12.0 tok/s"
-        assert fr.format_primary_metric(None, None) == "0.0 tok/s"
 
 
 class TestServerArgsEnvName:
@@ -87,6 +49,14 @@ def _default_config(kind: str):
     if kind == "baseline":
         return we.default_baseline_config()
     return shipped_config(kind, fr.session_framework())
+
+
+def _profiled(framework: str) -> bool:
+    """Whether a profiler runs under ``framework``'s server: the torch one, or the wrapper its launch facts name."""
+    from inference_suite.frameworks import Framework, framework_facts
+
+    profiler = framework_facts(Framework(framework)).profiler
+    return fr.torch_profiled(framework) or (profiler is not None and profiler.wrapper is not None)
 
 
 def _per_framework_tables() -> dict[str, dict]:
@@ -113,7 +83,7 @@ class TestRegistryOwnsPerFrameworkAssets:
         monkeypatch.setenv("FRAMEWORK", framework)
         config = _default_config(kind)
         assert config.name == f"{kind}_{framework}.yaml"
-        assert config.is_file() is (kind == "baseline" or fr.is_profiled(framework))
+        assert config.is_file() is (kind == "baseline" or _profiled(framework))
 
     @pytest.mark.parametrize("kind", ["baseline", "profile"])
     def test_unset_framework_has_no_config(self, monkeypatch, kind):

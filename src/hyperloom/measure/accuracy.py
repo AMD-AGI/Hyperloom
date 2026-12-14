@@ -26,7 +26,6 @@ __all__ = [
     "QUALITY_GATE_TASK",
     "QUALITY_REFERENCE_FILE",
     "QUALITY_REFERENCE_ID",
-    "RESULT_METRICS",
     "SCRIPTABLE_QUALITY_LIMITS",
     "quality_gate_passed",
     "read_accuracy",
@@ -43,11 +42,9 @@ _QUALITY_CHECKS = (
     ("mse", "mse_max", lambda value, limit: value <= limit),
 )
 
-#: The lm-eval metric keys that are accuracy scores, in the order they are reported; the same tuple the rule gate
-#: picks a score from, so the toolbox never reports a metric it would not read.
-RESULT_METRICS = ACCURACY_METRICS
 _HARNESS = "lm_eval"
-#: The task a scriptable round's quality gate is reported under, and the metric of :data:`RESULT_METRICS` it fills.
+#: The task a scriptable round's quality gate is reported under, and the metric of
+#: :data:`~hyperloom.common.gain_math.ACCURACY_METRICS` it fills.
 QUALITY_GATE_TASK = "quality_gate"
 QUALITY_GATE_METRIC = "acc,none"
 #: What judged the gate: the limits a script's raw scores are held to.
@@ -84,7 +81,7 @@ def _report_values(result: EvalResult) -> tuple[AccuracyValue, ...]:
     if result.task_version:
         version += f";{result.task}={result.task_version}"
     return tuple(
-        AccuracyValue(result.task, key, result.scores[key], version) for key in RESULT_METRICS if key in result.scores
+        AccuracyValue(result.task, key, result.scores[key], version) for key in ACCURACY_METRICS if key in result.scores
     )
 
 

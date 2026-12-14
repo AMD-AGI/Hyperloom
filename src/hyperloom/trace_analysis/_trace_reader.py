@@ -17,23 +17,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from ._trace_rank import trace_rank as _rank_of
 
 # GPU device-side event categories (Kineto ``cat`` values).
 _GPU_KERNEL_CAT = "kernel"
 _GPU_MEMCPY_CATS = ("gpu_memcpy", "gpu_memset")
 _GPU_CATS = frozenset((_GPU_KERNEL_CAT,) + _GPU_MEMCPY_CATS)
-
-#: Per-pair overlap (us) below this is timestamp rounding, not corruption.
-_STREAM_OVERLAP_EPS_US = 1.0
-#: Minimum single overrun (us) before a stream is reported at all.
-_STREAM_OVERLAP_MIN_WORST_US = 1000.0
-#: Minimum total overrun, as a share of the stream's summed device time.
-_STREAM_OVERLAP_MIN_SHARE = 0.05
-#: At or above this share the kernel ranking is materially wrong.
-_STREAM_OVERLAP_SEVERE_SHARE = 0.25
-
-_TRACE_EXTS = (".trace.json.gz", ".pt.trace.json.gz", ".trace.json", ".json.gz", ".json")
 
 _DECODER = json.JSONDecoder()
 # The ``"traceEvents":`` member and, once buffered, the first character of its value.
@@ -44,22 +32,12 @@ _ELEMENT_SEPARATORS = re.compile(r"[ \t\r\n,]*")
 _MAX_TRACE_PREFIX_CHARS = 16 * 1024 * 1024
 _MAX_EVENT_CHARS = 64 * 1024 * 1024
 _MAX_BUFFERED_GPU_EVENTS = 100_000
-_MAX_EVENT_NAME_CHARS = 256
 
 
 # A graph trace is judged under-recorded when fewer than this fraction of its graph-launch correlations actually
 # recorded any kernel: activity-buffer overflow drops whole replays, so recorded-launch coverage collapses toward
 # ~1/launch_count, whereas a fully-recorded (merely idle) workload keeps kernels on essentially every launch.
 _GRAPH_RECORDED_LAUNCH_COVERAGE_MAX = 0.5
-
-
-def _trace_candidates(root: Path) -> list[Path]:
-    """Return all trace-shaped files under ``root`` (recursive)."""
-    out: list[Path] = []
-    for child in root.rglob("*"):
-        if child.is_file() and any(child.name.lower().endswith(ext) for ext in _TRACE_EXTS):
-            out.append(child)
-    return out
 
 
 def _open_trace_binary(path: Path):
@@ -265,93 +243,19 @@ def stream_events(
         stream.errors.append(str(exc))
 
 
-def _stream_overruns(events: list[tuple[float, float, Any]]) -> Iterator[tuple[int, float]]:
-    """``(index, overrun_us)`` of each ``(ts, end, _)`` event of one time-sorted stream that ends past the next event's
-    start by more than the epsilon; identical timestamps cannot contradict each other."""
-    for i in range(len(events) - 1):
-        ts, end, _ = events[i]
-        nxt_ts = events[i + 1][0]
-        if nxt_ts == ts:
-            continue
-        over = end - nxt_ts
-        if over > _STREAM_OVERLAP_EPS_US:
-            yield i, over
-
-
-def _stream_overlap_health(stream_events: dict[Any, list[tuple[float, float, str]]]) -> dict[str, Any]:
-    """Report device streams whose event durations physically cannot hold."""
-    worst: dict[str, Any] = {}
-    for key, events in stream_events.items():
-        if len(events) < 2:
-            continue
-        events.sort()
-        device_us = sum(end - ts for ts, end, _n in events)
-        if device_us <= 0:
-            continue
-        span_us = max(end for _t, end, _n in events) - events[0][0]
-        excess_us = 0.0
-        overlapping = 0
-        worst_name = ""
-        worst_over = 0.0
-        for i, over in _stream_overruns(events):
-            excess_us += over
-            overlapping += 1
-            if over > worst_over:
-                worst_name, worst_over = events[i][2], over
-        if overlapping == 0 or worst_over < _STREAM_OVERLAP_MIN_WORST_US:
-            continue
-        share = excess_us / device_us
-        if share < _STREAM_OVERLAP_MIN_SHARE:
-            continue
-        if not worst or excess_us > worst["excess_ms"] * 1000.0:
-            pid, tid = key
-            worst = {
-                "pid": pid,
-                "tid": tid,
-                "overlapping_events": overlapping,
-                "excess_ms": round(excess_us / 1000.0, 4),
-                "device_ms": round(device_us / 1000.0, 4),
-                "excess_share": round(share, 4),
-                "span_ms": round(span_us / 1000.0, 4),
-                "worst_event": worst_name,
-                "worst_event_excess_ms": round(worst_over / 1000.0, 4),
-                "severity": ("warning" if share >= _STREAM_OVERLAP_SEVERE_SHARE else "info"),
-            }
-    return worst
-
-
-def _union_ms(intervals: list[tuple[float, float]]) -> float:
-    """Return the union length (in ms) of ``[start_us, end_us)`` intervals."""
-    if not intervals:
-        return 0.0
-    intervals.sort(key=lambda iv: iv[0])
-    total_us = 0.0
-    cur_start, cur_end = intervals[0]
-    for start, end in intervals[1:]:
-        if start > cur_end:
-            total_us += cur_end - cur_start
-            cur_start, cur_end = start, end
-        elif end > cur_end:
-            cur_end = end
-    total_us += cur_end - cur_start
-    return total_us / 1000.0
-
-
 @dataclass
 class _TraceBuffers:
-    """Device events and attribution maps buffered in one pass over a trace."""
+    """Kernel launch correlations and attribution maps buffered in one pass over a trace."""
 
-    # (duration, correlation, start, end) per GPU kernel; (start, end) per memcpy/memset.
-    k_events: list[tuple[float, Any, float, float]] = field(default_factory=list)
-    m_events: list[tuple[float, float]] = field(default_factory=list)
+    # The launch correlation of each GPU kernel; a memcpy/memset only counts toward the GPU-event cap.
+    kernel_corrs: list[Any] = field(default_factory=list)
+    copies: int = 0
     # Kineto attribution chain: launch correlation -> external id -> framework op.
     corr_to_extid: dict[int, int] = field(default_factory=dict)
     extid_to_opname: dict[int, str] = field(default_factory=dict)
     # Correlations of CUDA/HIP graph-launch runtime events (no External id), so their replayed kernels are classified
     # graph-attributed, not (unlinked).
     graph_launch_corrs: set[int] = field(default_factory=set)
-    # (pid, tid) -> [(ts, end, name), ...] for the duration-sanity check.
-    stream_intervals: dict[Any, list[tuple[float, float, str]]] = field(default_factory=dict)
     # "gpu_events" once the GPU-event cap stopped buffering; empty while it holds.
     truncation_reason: str = ""
 
@@ -374,111 +278,59 @@ class _TraceBuffers:
             self._add_device_event(ev)
 
     def _add_device_event(self, ev: dict[str, Any]) -> None:
-        """Buffer one GPU kernel or memcpy/memset with its stream interval, unless the GPU-event cap is reached."""
-        dur = float(ev.get("dur", 0) or 0)
-        ts = float(ev.get("ts", 0) or 0)
-        end = ts + dur
-        name = str(ev.get("name", "") or "")
-        stream_key = (ev.get("pid"), ev.get("tid"))
-        if len(self.k_events) + len(self.m_events) >= _MAX_BUFFERED_GPU_EVENTS:
+        """Buffer one GPU kernel or count one memcpy/memset, unless the GPU-event cap is reached."""
+        if len(self.kernel_corrs) + self.copies >= _MAX_BUFFERED_GPU_EVENTS:
             self.truncation_reason = "gpu_events"
             return
-        self.stream_intervals.setdefault(stream_key, []).append((ts, end, name[:_MAX_EVENT_NAME_CHARS]))
         if ev.get("cat") != _GPU_KERNEL_CAT:
-            self.m_events.append((ts, end))
+            self.copies += 1
             return
-        self.k_events.append((dur, (ev.get("args") or {}).get("correlation"), ts, end))
+        self.kernel_corrs.append((ev.get("args") or {}).get("correlation"))
 
-    def graph_coverage(self, graph_kernels: int, busy_fraction: float) -> dict[str, Any]:
+    def _graph_kernels(self) -> int:
+        """Kernels replayed by a CUDA/HIP graph launch: their correlation matches a graph-launch runtime event (which
+        has no External id), so they resolve to no cpu_op; a kernel that does resolve to one is that op's."""
+        return sum(
+            1
+            for corr in self.kernel_corrs
+            if not self.extid_to_opname.get(self.corr_to_extid.get(corr)) and corr in self.graph_launch_corrs
+        )
+
+    def graph_coverage(self) -> dict[str, Any]:
         """Report graph-replay recording health, flagging a trace that likely under-recorded replays.
 
         Under continuous graph replay roctracer's activity buffer overflows, so only ~1 replay's kernels are recorded.
         """
         launch_count = len(self.graph_launch_corrs)
         # Activity-buffer overflow drops replays across the whole run, so coverage is taken over every buffered kernel.
-        launches_with_kernels = len({e[1] for e in self.k_events if e[1] in self.graph_launch_corrs})
+        launches_with_kernels = len({corr for corr in self.kernel_corrs if corr in self.graph_launch_corrs})
         return {
             "graph_mode": launch_count > 0,
             "graph_launch_count": launch_count,
             "graph_launches_with_kernels": launches_with_kernels,
-            "busy_fraction": busy_fraction,
             "graph_under_recorded": (
                 launch_count >= 2
-                and graph_kernels > 0
+                and self._graph_kernels() > 0
                 and launches_with_kernels / launch_count < _GRAPH_RECORDED_LAUNCH_COVERAGE_MAX
             ),
         }
 
 
-def _finalize(buffers: _TraceBuffers) -> dict[str, Any]:
-    """Build the timeline, kernel attribution and graph coverage from buffered device events."""
-    kernel_intervals = [(start, end) for _dur, _corr, start, end in buffers.k_events]
-    device_intervals = kernel_intervals + buffers.m_events
-    total_ms = 0.0
-    if device_intervals:
-        total_ms = (max(end for _, end in device_intervals) - min(start for start, _ in device_intervals)) / 1000.0
-    busy_ms = _union_ms(device_intervals)
-    idle_ms = max(0.0, total_ms - busy_ms)
-
-    kernel_us = attributed_us = 0.0
-    attributed = graph = unlinked = 0
-    for dur, corr, _start, _end in buffers.k_events:
-        kernel_us += dur
-        if buffers.extid_to_opname.get(buffers.corr_to_extid.get(corr)):
-            attributed += 1
-            attributed_us += dur
-        elif corr in buffers.graph_launch_corrs:
-            # Graph-internal kernels launched via a captured CUDA/HIP graph: they carry a correlation matching a
-            # graph-launch runtime event (which has no External id), so they resolve to no cpu_op but are not a genuine
-            # attribution failure.
-            graph += 1
-        else:
-            unlinked += 1
-    return {
-        "timeline": {
-            "total_time_ms": round(total_ms, 4),
-            "busy_time_ms": round(busy_ms, 4),
-            "idle_time_ms": round(idle_ms, 4),
-            "gpu_kernel_sum_ms": round(kernel_us / 1000.0, 4),
-            "idle_pct": round(idle_ms / total_ms * 100.0, 4) if total_ms > 0 else 0.0,
-        },
-        "attribution": {
-            "kernel_count": len(buffers.k_events),
-            "attributed_kernels": attributed,
-            "unlinked_kernels": unlinked,
-            "attributed_gpu_ms": round(attributed_us / 1000.0, 4),
-            "attributed_pct": round(attributed_us / kernel_us * 100.0, 2) if kernel_us > 0 else 0.0,
-            "cuda_runtime_links": len(buffers.corr_to_extid),
-            "cpu_ops": len(buffers.extid_to_opname),
-            "graph_attributed_kernels": graph,
-        },
-        "graph_coverage": buffers.graph_coverage(graph, round(busy_ms / total_ms, 4) if total_ms > 0 else 0.0),
-    }
-
-
 def analyze_trace(trace_file: Path) -> dict[str, Any]:
-    """Stream a Kineto trace file and return its timeline, kernel attribution and graph-recording health."""
+    """Stream a Kineto trace file and return its graph-recording health, what the stream could not read, and whether
+    the GPU-event cap cut it short."""
     buffers = _TraceBuffers()
-    event_total = 0
     stream_errors: list[str] = []
     with _open_trace_binary(trace_file) as fobj:
         for ev in stream_events(fobj, errors=stream_errors):
-            event_total += 1
             buffers.add(ev)
             if buffers.truncation_reason:
                 break
 
-    body = _finalize(buffers)
-    stream_overlap = _stream_overlap_health(buffers.stream_intervals)
-    if stream_overlap:
-        body["timeline"]["stream_overlap"] = stream_overlap
-
     result: dict[str, Any] = {
-        "event_total": event_total,
         "truncated": bool(buffers.truncation_reason),
         "stream_errors": stream_errors,
-        "analyzed_rank": _rank_of(trace_file),
-        **body,
+        "graph_coverage": buffers.graph_coverage(),
     }
     if buffers.truncation_reason:
         result["truncation_reason"] = buffers.truncation_reason

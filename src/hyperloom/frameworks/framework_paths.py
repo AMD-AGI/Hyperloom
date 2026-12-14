@@ -9,20 +9,12 @@ AST discovery, install.sh, and ``apply_kernel_patch`` all agree. First-class
 frameworks: atom, sglang, vllm, xdit (``xfuser`` package); aiter is discovered
 as a shared kernel library.
 
-Three resolvers, three questions, not interchangeable.
-:func:`resolve_framework_tree` names *the* tree a session is optimising, from
-what the framework registry declares about it. :func:`resolve_kernel_search_roots`
-lists the trees worth searching, filtered to what exists here.
-:func:`resolve_known_source_prefixes` matches a path string against every layout
-that could hold source, including those absent from this host. None is a
-permission set: what may be written is decided by the integration step that
-applies the patch.
-
-:func:`served_source_trees` answers a fourth question: which trees the server
-imports rewritable source from, and where an edit to each lands. A kernel
-rewrite is written against these only. Where the server imports from is the
-serving interpreter's answer, which each round records; :func:`head_import_roots`
-is this process's answer, for a server no round asked.
+Two resolvers, two questions, not interchangeable.
+:func:`resolve_kernel_search_roots` lists the trees worth searching, filtered to
+what exists here. :func:`resolve_known_source_prefixes` matches a path string
+against every layout that could hold source, including those absent from this
+host. Neither is a permission set: what may be written is decided by the
+integration step that applies the patch.
 """
 
 from __future__ import annotations
@@ -30,14 +22,11 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
-import subprocess
 import sys
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from pathlib import Path
 
 from hyperloom_common.aiter_jit_cache import resolved_vllm_venv
-from hyperloom_common.git_safety import safe_directory_args
 from hyperloom.frameworks import framework_registry as _reg
 
 log = logging.getLogger(__name__)
@@ -465,174 +454,6 @@ def point_session_framework_root(root: str, framework: str) -> None:
         os.environ[key] = root
 
 
-def resolve_session_framework_root() -> str:
-    """The one source tree this session was explicitly pointed at, or ``""``.
-
-    :func:`resolve_kernel_search_roots` answers "where might this code be", and
-    its order is an artefact of how the roots were discovered — ``/sgl-workspace/aiter/``
-    heads the static defaults, so it comes first whatever the session is
-    optimising. Anything that needs to name *the* tree under optimisation must
-    ask for it, not read position 0 of a discovery order: a session that picked
-    the head of that list got an aiter checkout, and every patch naming a file
-    in the real tree failed to apply against it.
-
-    Only the explicitly-named checkout counts. Discovery by import or by
-    globbing site-packages finds whatever the image happens to ship, which is
-    the same guess with more steps.
-
-    Returns:
-        str: The normalised checkout root, or ``""`` when the session named none.
-    """
-    found = (root for key in framework_root_env_names(_reg.session_framework()) for root in _env_named_root(key))
-    return next(found, "")
-
-
-def enclosing_checkout(path: str) -> Path | None:
-    """Return the git checkout that contains ``path``, or ``None``.
-
-    A framework is named by its package dir (``<checkout>/python/sglang``), not
-    the repo root, so the checkout is found by walking up from it. ``.git`` may
-    be a file (worktree) or a dir (repo).
-
-    Args:
-        path: Directory inside the checkout, or the checkout root itself.
-
-    Returns:
-        Path | None: The checkout root, or ``None`` when ``path`` is not a
-        directory inside one.
-    """
-    if not str(path or "").strip():
-        return None
-    p = Path(path)
-    if not p.is_dir():
-        return None
-    for candidate in (p, *p.parents):
-        if (candidate / ".git").exists():
-            return candidate
-    return None
-
-
-@dataclass(frozen=True)
-class FrameworkTree:
-    """The tree a session optimises, and where an edit to it lands.
-
-    Attributes:
-        tree: The tree as the session names it: a checkout, or a package dir.
-        root: Where patches against the tree apply: the checkout that tracks
-            ``tree``, or ``tree`` itself when no checkout does, as for a
-            pip-installed package. The latter is the form the framework source
-            roots already name such a package in.
-        checkout: Whether ``root`` is a git checkout tracking ``tree``.
-    """
-
-    tree: Path
-    root: Path
-    checkout: bool
-
-
-def _tracks(checkout: Path, tree: Path) -> bool:
-    """Whether ``checkout`` tracks any file under ``tree``.
-
-    A venv inside some unrelated repository sits under that repository's
-    ``.git`` without being part of it, so a ``.git`` above the tree is not
-    enough.
-    """
-    try:
-        rel = tree.resolve().relative_to(checkout.resolve()).as_posix() or "."
-    except (OSError, ValueError):
-        return False
-    try:
-        cp = subprocess.run(
-            ["git", *safe_directory_args(["-C", str(checkout), "ls-files", "--error-unmatch", "--", rel])],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return cp.returncode == 0
-
-
-def framework_apply_tree(tree: str) -> FrameworkTree | None:
-    """Classify the tree a session optimises by where an edit to it lands.
-
-    Args:
-        tree: The tree as named by :func:`resolve_framework_tree`, a session
-            root or an explicit declaration.
-
-    Returns:
-        FrameworkTree | None: The classification, or ``None`` when ``tree`` is
-        unset or not a directory here.
-    """
-    text = str(tree or "").strip().rstrip("/")
-    if not text:
-        return None
-    path = Path(text)
-    if not path.is_dir():
-        return None
-    checkout = enclosing_checkout(text)
-    if checkout is not None and _tracks(checkout, path):
-        return FrameworkTree(tree=path, root=checkout, checkout=True)
-    return FrameworkTree(tree=path, root=path, checkout=False)
-
-
-def head_import_roots(framework: str) -> tuple[str, ...]:
-    """Where this process would import ``framework``'s tree and each kernel library from."""
-    origins = (_find_spec_origin(package) for package in KERNEL_LIBRARY_PACKAGES)
-    return (resolve_framework_tree(framework), *(str(origin) for origin in origins if origin))
-
-
-def served_source_trees(roots: Iterable[str]) -> tuple[FrameworkTree, ...]:
-    """The trees the server imports rewritable source from, given where it imports each package from.
-
-    Args:
-        roots: The import roots, in no particular order.
-
-    Returns:
-        tuple[FrameworkTree, ...]: One entry per distinct root.
-    """
-    by_root: dict[Path, FrameworkTree] = {}
-    for tree in roots:
-        applied = framework_apply_tree(tree)
-        if applied is not None:
-            by_root.setdefault(applied.root, applied)
-    return tuple(by_root.values())
-
-
-def resolve_framework_tree(framework: str) -> str:
-    """Return the source tree belonging to ``framework``, or ``""``.
-
-    Every source consulted here belongs to the framework: its env vars, then the
-    ``python_package`` and ``source_root`` its registry entry declares. That is
-    what distinguishes this from :func:`resolve_kernel_search_roots`, whose order
-    reflects only how roots were discovered and so cannot name the tree a
-    session is optimising.
-
-    Args:
-        framework: Registered framework name, e.g. ``"sglang"``.
-
-    Returns:
-        str: The normalised tree root, or ``""`` when the framework has none.
-
-    Raises:
-        KeyError: When ``framework`` is not registered.
-    """
-    name = framework.strip().lower()
-    package = _reg.python_package(name)
-    for key in framework_root_env_names(name):
-        candidate = os.environ.get(key, "").strip()
-        if candidate and Path(candidate).is_dir():
-            return _normalize_root(candidate)
-    origin = _find_spec_origin(package) if package else None
-    if origin is not None:
-        return _normalize_root(str(origin))
-    for default in _DEFAULT_SOURCE_ROOTS:
-        if _root_belongs_to(name, default) and Path(default).is_dir():
-            return _normalize_root(default)
-    return ""
-
-
 #: Wheel layouts on the serving images that the orchestrator process cannot
 #: import, so discovery never finds them. String prefixes, not directories.
 _STATIC_SOURCE_LAYOUTS: tuple[str, ...] = (
@@ -733,46 +554,16 @@ def summarise_framework_root_discovery(roots: str) -> str:
     )
 
 
-def resolved_within(value: str, root: str) -> bool:
-    """Return whether ``value`` resolves to or under ``root`` (symlinks resolved).
-
-    Resolving both sides is what rejects ``..`` traversal, symlink escapes, a
-    root substring embedded in an unrelated directory, and shared-prefix
-    boundary tricks such as ``/x/aiter`` versus ``/x/aiterX``.
-
-    Args:
-        value (str): the candidate path string.
-        root (str): a source root (may carry a trailing slash).
-
-    Returns:
-        bool: True when the resolved ``value`` equals or is nested under the
-            resolved ``root``; False on any resolution error or escape.
-    """
-    try:
-        v = Path(str(value)).resolve()
-        r = Path(str(root)).resolve()
-    except (OSError, RuntimeError):
-        return False
-    return v == r or v.is_relative_to(r)
-
-
 __all__ = [
     "FRAMEWORK_SOURCE_PACKAGES",
     "KERNEL_LIBRARY_PACKAGES",
     "OPERATOR_SCRIPTS_DIR_ENV",
-    "FrameworkTree",
     "benchmark_script_in",
-    "framework_apply_tree",
-    "head_import_roots",
     "operator_benchmark_script",
     "framework_root_env_names",
     "point_session_framework_root",
     "probe_framework_source_roots_for_env",
-    "resolve_framework_tree",
     "resolve_kernel_search_roots",
     "resolve_known_source_prefixes",
-    "resolve_session_framework_root",
-    "resolved_within",
-    "served_source_trees",
     "summarise_framework_root_discovery",
 ]
