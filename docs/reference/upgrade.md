@@ -128,7 +128,7 @@ came from.
 | `--custom-specialist-prompt-file FILE` | `--specialist-prompt FILE`, repeatable. Each file is the direction of one branch, which opens where EXPLORE starts, within `--max-branches`; the judge does not stop it before its first judged tests. It registers no specialist type and takes no `--custom-specialist-description`. |
 | `--enablement {off,launch,eval,all}` | `hyperloom enablement` before the session (see the table above). It repairs boot and accuracy failures alike; `off` is what a session does by itself. |
 
-**Removed (46).** Nothing in `hyperloom run` takes their place unless the table
+**Removed (45).** Nothing in `hyperloom run` takes their place unless the table
 says so.
 
 | Flag | What to do instead |

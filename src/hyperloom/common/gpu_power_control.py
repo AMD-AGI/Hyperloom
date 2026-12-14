@@ -295,7 +295,7 @@ def _read_record(fd: int) -> dict[str, Any]:
     return payload
 
 
-def orphaned_power_records(directory: Path | str, gpus: set[int] | None = None) -> dict[int, dict[str, Any]]:
+def orphaned_power_records(directory: Path | str) -> dict[int, dict[str, Any]]:
     """Records left by sessions that died without restoring, without taking ownership of the cards.
 
     A launch that is not permitted to set anything still has to say that a card was left at a value another session
@@ -314,8 +314,6 @@ def orphaned_power_records(directory: Path | str, gpus: set[int] | None = None) 
         try:
             gpu = int(path.stem[3:])
         except ValueError:
-            continue
-        if gpus is not None and gpu not in gpus:
             continue
         try:
             fd = _open_record(path, os.O_RDONLY)
