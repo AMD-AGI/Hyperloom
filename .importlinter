@@ -40,6 +40,7 @@ name = hyperloom top-level packages depend downward only, and packages of one la
 type = layers
 layers =
     hyperloom.cli
+    hyperloom.inspector
     hyperloom.enablement
     hyperloom.scheduling
     hyperloom.session

@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_multibranch.inspector.cli import resolve_session_dir
-from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom.inspector.cli import resolve_session_dir
+from hyperloom.session.layout import SessionLayout
 
 
 def _session(path: Path, written: float) -> Path:

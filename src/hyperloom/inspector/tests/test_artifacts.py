@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_multibranch.inspector import artifacts
-from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
-from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom.inspector import artifacts
+from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom.session.layout import SessionLayout
 
 
 @pytest.fixture

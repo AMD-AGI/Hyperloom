@@ -12,11 +12,11 @@ from urllib.parse import quote
 
 import pytest
 
-from hyperloom_multibranch.inspector import server as server_mod
-from hyperloom_multibranch.inspector.server import InspectorServer, ServeOptions
-from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
-from hyperloom_multibranch.inspector.watcher import Watcher, WatchOptions
-from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom.inspector import server as server_mod
+from hyperloom.inspector.server import InspectorServer, ServeOptions
+from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom.inspector.watcher import Watcher, WatchOptions
+from hyperloom.session.layout import SessionLayout
 
 LOG = "MB-logs/branch.log"
 CONFIGS = ("MB-toolbox/a/launch.yaml", "MB-toolbox/b/launch.yaml")

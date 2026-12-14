@@ -95,7 +95,7 @@ from hyperloom.launch.frozen_base import base_launch_path, frozen_base
 from hyperloom.measure.tests._user_trees import operator_checkout
 from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom.cli import session as cli, options as cli_options, gpu_power_apply, run_defaults
-from hyperloom_multibranch.inspector import cli as inspector_cli
+from hyperloom.inspector import cli as inspector_cli
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.blackboard.records import BaselineRecord

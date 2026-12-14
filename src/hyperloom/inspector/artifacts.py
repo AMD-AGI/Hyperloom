@@ -13,7 +13,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from hyperloom_multibranch.inspector.redact import redact, redact_lines, redact_text
+from hyperloom.inspector.redact import redact, redact_lines, redact_text
 
 _KIB = 1024
 _MIB = _KIB * _KIB

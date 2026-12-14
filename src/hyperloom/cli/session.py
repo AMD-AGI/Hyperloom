@@ -235,7 +235,7 @@ from hyperloom.scheduling.hosted_run import (
     take_over_swept_session,
     write_final_exit,
 )
-from hyperloom_multibranch.inspector import cli as inspector_cli
+from hyperloom.inspector import cli as inspector_cli
 from hyperloom.scheduling import review
 from hyperloom.session.layout import SessionLayout, create_session
 from hyperloom.scheduling.lifecycle import Session

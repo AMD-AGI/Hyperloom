@@ -3,8 +3,8 @@
 
 """One ``hyperloom run`` session directory as the Inspector reads it, through the readers of the modules that write it.
 
-Every path comes from :class:`~hyperloom_multibranch.scheduling.layout.SessionLayout`; the run's facts from
-:func:`~hyperloom_multibranch.scheduling.manifest.read_manifest`; the blackboard from an observer handle on it, which can
+Every path comes from :class:`~hyperloom.session.layout.SessionLayout`; the run's facts from
+:func:`~hyperloom.session.manifest.read_manifest`; the blackboard from an observer handle on it, which can
 write nothing; the scheduler's decisions and the judge's calls from their JSONL logs, tailed. What the page shows of the
 blackboard is projected onto the small view models here. Nothing here writes into the session directory.
 """
@@ -21,19 +21,19 @@ from enum import Enum
 from pathlib import Path
 
 from hyperloom_common.jsonio import read_json_strict
-from hyperloom_multibranch.blackboard import LocalBlackboard
-from hyperloom_multibranch.blackboard.local.blackboard import CLAIMS_DIR, SEGMENTS_DIR
-from hyperloom_multibranch.blackboard.local.segments import SEGMENT_SUFFIX
-from hyperloom_multibranch.contracts.blackboard import Role, Writer
-from hyperloom_multibranch.contracts.blackboard.records import (
+from hyperloom.blackboard import LocalBlackboard
+from hyperloom.blackboard.local.blackboard import CLAIMS_DIR, SEGMENTS_DIR
+from hyperloom.blackboard.local.segments import SEGMENT_SUFFIX
+from hyperloom.contracts.blackboard import Role, Writer
+from hyperloom.contracts.blackboard.records import (
     BaselineRecord,
     BlackboardSnapshot,
     Claim,
     CommittedCommit,
     TestRecord,
 )
-from hyperloom_multibranch.scheduling.layout import SessionLayout
-from hyperloom_multibranch.scheduling.manifest import SessionManifest, read_manifest
+from hyperloom.session.layout import SessionLayout
+from hyperloom.session.manifest import SessionManifest, read_manifest
 
 log = logging.getLogger(__name__)
 

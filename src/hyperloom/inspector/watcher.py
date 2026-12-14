@@ -27,12 +27,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom_multibranch.blackboard.codec import encode
-from hyperloom_multibranch.inspector import artifacts as artifacts_mod
-from hyperloom_multibranch.inspector.redact import redact
-from hyperloom_multibranch.inspector.session import BoardView, RunSession
-from hyperloom_multibranch.scheduling.decisions import DecisionKind
-from hyperloom_multibranch.scheduling.manifest import SessionManifest
+from hyperloom.blackboard.codec import encode
+from hyperloom.inspector import artifacts as artifacts_mod
+from hyperloom.inspector.redact import redact
+from hyperloom.inspector.session import BoardView, RunSession
+from hyperloom.scheduling.decisions import DecisionKind
+from hyperloom.session.manifest import SessionManifest
 
 log = logging.getLogger(__name__)
 

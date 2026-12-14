@@ -28,7 +28,7 @@ from hyperloom.cli import pin_options as cli_pin_options, power_options as cli_p
 from hyperloom.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.enablement.settings import EnablementSettings
-from hyperloom_multibranch.inspector import cli as inspector_cli
+from hyperloom.inspector import cli as inspector_cli
 from hyperloom.cli.operator_options import OPERATOR_OPTIONS, operator_script
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import PowerBudget

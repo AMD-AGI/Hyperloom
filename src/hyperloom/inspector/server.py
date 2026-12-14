@@ -34,8 +34,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from hyperloom_multibranch.inspector import artifacts
-from hyperloom_multibranch.inspector.watcher import Watcher, WatchOptions
+from hyperloom.inspector import artifacts
+from hyperloom.inspector.watcher import Watcher, WatchOptions
 
 log = logging.getLogger(__name__)
 

@@ -9,13 +9,13 @@ import os
 import time
 from pathlib import Path
 
-from hyperloom_multibranch.inspector import artifacts
-from hyperloom_multibranch.inspector import server as server_mod
-from hyperloom_multibranch.inspector import watcher as watcher_mod
-from hyperloom_multibranch.inspector.server import InspectorServer, ServeOptions
-from hyperloom_multibranch.inspector.session import RunSession
-from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
-from hyperloom_multibranch.inspector.watcher import (
+from hyperloom.inspector import artifacts
+from hyperloom.inspector import server as server_mod
+from hyperloom.inspector import watcher as watcher_mod
+from hyperloom.inspector.server import InspectorServer, ServeOptions
+from hyperloom.inspector.session import RunSession
+from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom.inspector.watcher import (
     BOARD_PENDING,
     DECISION,
     NO_CLAIMS_IN_REPLAY,
@@ -24,7 +24,7 @@ from hyperloom_multibranch.inspector.watcher import (
     Watcher,
     WatchOptions,
 )
-from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom.session.layout import SessionLayout
 
 SAMPLES = 8
 

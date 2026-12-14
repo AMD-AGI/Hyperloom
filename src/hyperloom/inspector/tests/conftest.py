@@ -4,9 +4,9 @@
 """The sessions the Inspector's tests read, written by the modules that write real ones.
 
 ``ran_session`` is one ``hyperloom run`` session run to its end on the skeleton's stage
-(:mod:`hyperloom_multibranch.tests.test_skeleton`): ``b01`` commits and asks for forks, ``b02`` commits and then holds a
+(:mod:`hyperloom.tests.test_skeleton`): ``b01`` commits and asks for forks, ``b02`` commits and then holds a
 claim and a process. It is run once and shared, so a test that changes it works on :func:`copy_of` it. The blackboard
-alone comes from :func:`~hyperloom_multibranch.blackboard.tests.sessions.scripted_session`.
+alone comes from :func:`~hyperloom.blackboard.tests.sessions.scripted_session`.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure.tests.gpu_free_host import TEST_SCRATCH_ENV
-from hyperloom_multibranch.tests.test_skeleton import _script, _stage
+from hyperloom.tests.test_skeleton import _script, _stage
 
 FAKE_KEY = "sk-ant-api03-" + "x" * 40
 # Split so the secret scanner (gitleaks' generic-api-key rule) does not take the fixtures that use it for real keys.

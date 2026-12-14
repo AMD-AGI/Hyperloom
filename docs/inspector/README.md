@@ -11,7 +11,7 @@ the run doing now, and what went wrong?" in one place, which otherwise takes `ku
 pod. It only reads files, so it is safe to run next to a live session.
 
 The server is the Python package
-[`src/hyperloom_multibranch/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/src/hyperloom_multibranch/inspector).
+[`src/hyperloom/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/src/hyperloom/inspector).
 It reads the session through the readers of the modules that write it: the run's manifest (`MB-manifest.json`), the
 blackboard (`MB-blackboard/`, opened as an observer, which cannot write), the scheduler's decision log and the judge's
 log (`MB-scheduling/`) and the report (`MB-reports/MB-report.json`). It needs no LLM credential, no GPU and none of the

@@ -7,12 +7,12 @@ import asyncio
 import shutil
 from pathlib import Path
 
-from hyperloom_multibranch.blackboard.local.blackboard import SEGMENTS_DIR
-from hyperloom_multibranch.blackboard.tests.factories import FakeClock
-from hyperloom_multibranch.blackboard.tests.sessions import METRIC, scripted_session
-from hyperloom_multibranch.inspector.session import JsonlTail
-from hyperloom_multibranch.inspector.watcher import NO_CLAIMS_IN_REPLAY, Watcher, WatchOptions
-from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom.blackboard.local.blackboard import SEGMENTS_DIR
+from hyperloom.blackboard.tests.factories import FakeClock
+from hyperloom.blackboard.tests.sessions import METRIC, scripted_session
+from hyperloom.inspector.session import JsonlTail
+from hyperloom.inspector.watcher import NO_CLAIMS_IN_REPLAY, Watcher, WatchOptions
+from hyperloom.session.layout import SessionLayout
 
 
 def _blackboard_only(tmp_path: Path) -> Path:
