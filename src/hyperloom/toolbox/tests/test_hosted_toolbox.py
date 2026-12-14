@@ -30,7 +30,6 @@ import hyperloom
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.measurement import Validity
 from hyperloom.hosted.host_info import read_host_info
-from hyperloom.hosted.toolbox_inputs import hosted_toolbox_inputs
 from hyperloom.measure import signing
 from hyperloom.measure.farm import BASE_BINS_ENV
 from hyperloom.measure.framework.base import SESSION_SHA_ENV, SNAPSHOT_ENV
@@ -49,6 +48,8 @@ from hyperloom.sandbox.socket import (
     Sandbox,
     SandboxInfo,
 )
+from hyperloom.scheduling.hosted_peers import hosted_toolbox_inputs
+from hyperloom.session.layout import SessionLayout
 from hyperloom.sandbox.tests.e2b_standin import (
     ENVD_ENV,
     StandIn,
@@ -536,9 +537,9 @@ def test_the_hosts_template_variable_reaches_the_toolbox_unchanged(tmp_path: Pat
         "HYPERLOOM_SOURCE_REPO": _SOURCE_REPO,
         "HYPERLOOM_SOURCE_SHA": _SOURCE_SHA,
     }
-    given = hosted_toolbox_inputs(read_host_info(env, require=()), session_dir=tmp_path / "session", tp=8)
-    assert given["sandbox_templates"] == templates
-    assert hosted_toolbox._runner_template(HostedToolboxInputs(**given)) == "tpl-b"  # type: ignore[arg-type]
+    given = hosted_toolbox_inputs(read_host_info(env, require=()), SessionLayout(tmp_path / "session"), 8)
+    assert given.sandbox_templates == templates
+    assert hosted_toolbox._runner_template(given) == "tpl-b"
 
 
 _ADDED = {"agent-sandbox.io/workspace": "my-gpu-workspace"}
@@ -562,8 +563,8 @@ def test_the_hosts_sandbox_metadata_reaches_the_one_provider_both_roles_create_t
         "HYPERLOOM_SOURCE_SHA": _SOURCE_SHA,
         "HYPERLOOM_SANDBOX_METADATA": json.dumps(_ADDED),
     }
-    given = hosted_toolbox_inputs(read_host_info(env, require=()), session_dir=tmp_path / "session", tp=1)
-    toolbox = _toolbox(None, tmp_path, sandbox_metadata=given["sandbox_metadata"])
+    given = hosted_toolbox_inputs(read_host_info(env, require=()), SessionLayout(tmp_path / "session"), 1)
+    toolbox = _toolbox(None, tmp_path, sandbox_metadata=given.sandbox_metadata)
     assert toolbox.leases is not None
     assert toolbox.backend.pool._provider is toolbox.provider and toolbox.leases._provider is toolbox.provider
     assert toolbox.provider._metadata == _ADDED  # type: ignore[attr-defined]

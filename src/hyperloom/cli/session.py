@@ -177,7 +177,6 @@ from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom_common.shared_storage import open_shared_append
 from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_LOCAL, CampaignSpec
 from hyperloom.hosted.host_info import HostGroup, HostInfo, take_host_info
-from hyperloom.hosted.toolbox_inputs import ToolboxInputsError
 from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.pins import PinnedImage
 from hyperloom.measure.runner.cache_build_lock import CacheBuildError
@@ -202,7 +201,12 @@ from hyperloom.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS,
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.conc_sweep.report import SETTLED
 from hyperloom.scheduling.final import FrozenBaseUnusable, sweep_plan, write_skipped
-from hyperloom.scheduling.hosted_peers import PinnedToolboxInputs, load_hosted_peers, local_grant_peers
+from hyperloom.scheduling.hosted_peers import (
+    PinnedToolboxInputs,
+    ToolboxInputsError,
+    load_hosted_peers,
+    local_grant_peers,
+)
 from hyperloom.scheduling.hosted_run import (
     GrantDeadline,
     GrantEnd,

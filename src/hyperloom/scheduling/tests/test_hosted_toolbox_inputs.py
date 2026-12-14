@@ -6,12 +6,15 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
-from pathlib import Path
+from datetime import datetime, timezone
 
 import pytest
 
 from hyperloom.hosted.host_info import Var, read_host_info
-from hyperloom.hosted.toolbox_inputs import ToolboxInputsError, grant_limits_totals, hosted_toolbox_inputs
+from hyperloom.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS
+from hyperloom.scheduling.hosted_peers import ToolboxInputsError, hosted_toolbox_inputs
+from hyperloom.session.layout import SessionLayout
+from hyperloom.toolbox.hosted_toolbox import HostedToolboxInputs
 
 _SHA = "0123456789abcdef0123456789abcdef01234567"
 _MEASUREMENT = "sentinel-measurement-key-7731"
@@ -43,27 +46,27 @@ def env(tmp_path):
 
 
 def _inputs(env, tmp_path, tp=8):
-    return hosted_toolbox_inputs(read_host_info(env), session_dir=tmp_path / "session", tp=tp)
+    return hosted_toolbox_inputs(read_host_info(env), SessionLayout(tmp_path / "session"), tp)
 
 
 def test_every_value_is_mapped_from_its_host_input(env, tmp_path):
     got = _inputs(env, tmp_path)
 
-    assert got == {
-        "run_id": "run-1",
-        "session_dir": tmp_path / "session",
-        "api_url": "https://api.sandbox.example.test",
-        "sandbox_url": "https://sbx.example.test",
-        "measurement_key": _MEASUREMENT,
-        "sandbox_templates": _TEMPLATES,
-        "source_sha": _SHA,
-        "tp": 8,
-        "dev_key": _DEV,
-        "grant_limits": _LIMITS,
-        "sandbox_metadata": _METADATA,
-    }
-    assert isinstance(got["session_dir"], Path)
-    assert isinstance(got["measurement_key"], str)
+    assert got == HostedToolboxInputs(
+        run_id="run-1",
+        session_dir=SessionLayout(tmp_path / "session").toolbox,
+        api_url="https://api.sandbox.example.test",
+        sandbox_url="https://sbx.example.test",
+        measurement_key=_MEASUREMENT,
+        sandbox_templates=_TEMPLATES,
+        source_sha=_SHA,
+        tp=8,
+        dev_key=_DEV,
+        grant_limits=_LIMITS,
+        session_id=SessionLayout(tmp_path / "session").session_id,
+        tests_end_by=datetime(2026, 10, 1, 12, 30, tzinfo=timezone.utc).timestamp() + 3600 - MB_CLOSE_GRACE_CAP_SECONDS,
+        sandbox_metadata=_METADATA,
+    )
 
 
 def test_dev_key_and_grant_limits_are_none_when_absent(env, tmp_path):
@@ -71,24 +74,24 @@ def test_dev_key_and_grant_limits_are_none_when_absent(env, tmp_path):
 
     got = _inputs(env, tmp_path)
 
-    assert got["dev_key"] is None
-    assert got["grant_limits"] is None
+    assert got.dev_key is None
+    assert got.grant_limits is None
 
 
 def test_no_sandbox_metadata_is_an_empty_mapping(env, tmp_path):
     del env[Var.SANDBOX_METADATA]
 
-    assert _inputs(env, tmp_path)["sandbox_metadata"] == {}
+    assert _inputs(env, tmp_path).sandbox_metadata == {}
 
 
 def test_grant_limits_carry_all_four_keys(env, tmp_path):
-    assert set(_inputs(env, tmp_path)["grant_limits"]) == {"max_sandboxes", "max_gpus", "gpu_hours", "max_runtime_sec"}
+    assert set(_inputs(env, tmp_path).grant_limits) == {"max_sandboxes", "max_gpus", "gpu_hours", "max_runtime_sec"}
 
 
 def test_partial_grant_limits_are_refused_naming_the_missing_totals(env, tmp_path):
     env[Var.GRANT_LIMITS] = json.dumps({"max_sandboxes": 2, "max_gpus": 8})
 
-    with pytest.raises(ToolboxInputsError, match=r"HYPERLOOM_GRANT_LIMITS.*missing gpu_hours, max_runtime_sec"):
+    with pytest.raises(ToolboxInputsError, match=r"HYPERLOOM_GRANT_LIMITS states no gpu_hours, max_runtime_sec"):
         _inputs(env, tmp_path)
 
 
@@ -141,19 +144,3 @@ def test_host_info_never_shows_the_keys(env, caplog):
     shown = repr(info) + str(info) + repr(dataclasses.asdict(info)) + caplog.text
     assert _MEASUREMENT not in shown
     assert _DEV not in shown
-
-
-def test_grant_limits_totals_is_public_and_converts_all_four_totals():
-    from hyperloom.hosted.host_info import GrantLimits
-
-    assert grant_limits_totals(None) is None
-    assert (
-        grant_limits_totals(GrantLimits(max_sandboxes=4, max_gpus=16, gpu_hours=2.5, max_runtime_sec=3600)) == _LIMITS
-    )
-
-
-def test_grant_limits_totals_refuses_unstated_totals():
-    from hyperloom.hosted.host_info import GrantLimits
-
-    with pytest.raises(ToolboxInputsError, match="missing gpu_hours, max_runtime_sec"):
-        grant_limits_totals(GrantLimits(max_sandboxes=2, max_gpus=8, gpu_hours=None, max_runtime_sec=None))

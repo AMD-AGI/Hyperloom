@@ -86,6 +86,7 @@ from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom_common.shared_storage import child_umask, make_shared_dirs, ownership
 from hyperloom.common.isolation.agent_isolation import IsolationRefused, layer_bwrap, require_agent_isolation
 from hyperloom.hosted.campaign import MEASUREMENT_LOCAL, CampaignSpec, parse_campaign
+from hyperloom.hosted.entry import write_exit
 from hyperloom.hosted.host_info import GrantLimits as HostGrantLimits
 from hyperloom.hosted.host_info import HostInfo, Var
 from hyperloom.measure.pins import ImagePinError, active_image
@@ -120,8 +121,6 @@ from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.toolbox.hosted_leases import GrantLimits, lease_shortfall
 from hyperloom.toolbox.resume_guard import BaselineNotReusable, check_hosted_baseline_reusable
 
-# EXIT_FILE: hyperloom/hosted/entry.py EXIT_FILE
-EXIT_FILE = "exit.json"
 SESSION_FILE = "session.json"
 #: Seconds between the session's hard stop and the grant's end, for the process to write ``exit.json`` and exit.
 GRANT_MARGIN_SECONDS = 60.0
@@ -138,8 +137,9 @@ FINAL_WIND_DOWN_SECONDS = 600.0
 FINAL_RESERVE_FLOOR_SECONDS = 1800.0
 #: The blackboard writer name a restart reads the baseline as.
 RESTART_READER = "restart"
-#: ``exit.json`` and ``session.json`` reach the disk before their names, and are ``664``: the run's next leg, maybe
-#: another account of the group, reads ``session.json`` to take over the session it names.
+#: ``session.json`` reaches the disk before its name, and is ``664``: the run's next leg, maybe another account of
+#: the group, reads it to take over the session it names (``exit.json`` is written the same way by
+#: :func:`~hyperloom.hosted.entry.write_exit`).
 _DURABLE = WriteOptions(fsync=True, shared=True)
 #: The values ``multibranch.agentx_objective`` takes, as ``run --agentx-objective`` does.
 _AGENTX_OBJECTIVES = tuple(objective.value for objective in AgentXObjective)
@@ -639,8 +639,7 @@ def write_final_exit(state_dir: Path, ending: HostedExit) -> None:
     """Tell the host the run is over and must not be started again."""
 
     detail = {"error": ending.error} if ending.error is not None else {"stop_reason": ending.stop_reason}
-    document = {"final": True, "returncode": ending.returncode, **detail}
-    atomic_write_json(state_dir / EXIT_FILE, document, options=_DURABLE)
+    write_exit(state_dir, final=True, returncode=ending.returncode, **detail)
 
 
 def record_session(state_dir: Path, root: Path) -> None:
@@ -935,7 +934,6 @@ def sweep_stop_reason(layout: SessionLayout) -> str | None:
 
 __all__ = [
     "CANNOT_READ_SESSION",
-    "EXIT_FILE",
     "FINAL_ATTEMPTS",
     "FINAL_COLD_START_SECONDS",
     "FINAL_RESERVE_FLOOR_SECONDS",

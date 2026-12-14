@@ -73,6 +73,7 @@ from hyperloom_common.llm.llm_config import (
 from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings, GpuPowerSettingsError
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL_TOKEN_THROUGHPUT
+from hyperloom.hosted import entry as hosted_entry
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
 from hyperloom.hosted.host_info import take_host_info
 from hyperloom.hosted.tests.test_campaign import MINIMAL
@@ -5079,7 +5080,7 @@ def test_a_hosted_sweep_ends_with_its_status_as_the_stop_reason(
 
     assert cli.hosted_run() == 0
 
-    document = json.loads((host.state_dir / hosted_run_module.EXIT_FILE).read_text())
+    document = json.loads((host.state_dir / hosted_entry.EXIT_FILE).read_text())
     assert document == {"final": True, "returncode": 0, "stop_reason": "conc_sweep_skipped:no_optimization"}
 
 
@@ -5099,7 +5100,7 @@ def test_a_frozen_base_that_no_longer_loads_ends_the_run_for_good(
 
     assert cli.hosted_run() == cli.EXIT_USAGE
 
-    document = json.loads((host.state_dir / hosted_run_module.EXIT_FILE).read_text())
+    document = json.loads((host.state_dir / hosted_entry.EXIT_FILE).read_text())
     assert (document["final"], document["returncode"]) == (True, cli.EXIT_USAGE)
     assert "no longer matches" in document["error"]
 

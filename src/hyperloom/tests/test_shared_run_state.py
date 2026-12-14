@@ -22,8 +22,8 @@ from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.cli import session as cli, options as cli_options
 from hyperloom.scheduling import hosted_run
 from hyperloom.session.clock import Clock
+from hyperloom.hosted.entry import EXIT_FILE
 from hyperloom.scheduling.hosted_run import (
-    EXIT_FILE,
     SESSION_FILE,
     HostedExit,
     HostedRefused,
@@ -78,6 +78,25 @@ def test_session_json_and_exit_json_are_read_by_the_next_leg_and_replaced_by_it(
 
     assert _mode(tmp_path / SESSION_FILE) == 0o664 and _mode(tmp_path / EXIT_FILE) == 0o664
     assert recorded_session(tmp_path) == tmp_path / "session"
+
+
+@pytest.mark.parametrize(
+    ("ending", "written"),
+    [
+        (
+            HostedExit(0, stop_reason="time_exhausted"),
+            b'{\n  "final": true,\n  "returncode": 0,\n  "stop_reason": "time_exhausted"\n}',
+        ),
+        (HostedExit(2, error="bad spec"), b'{\n  "error": "bad spec",\n  "final": true,\n  "returncode": 2\n}'),
+        (HostedExit(1), b'{\n  "final": true,\n  "returncode": 1,\n  "stop_reason": null\n}'),
+    ],
+)
+def test_exit_json_is_the_document_the_host_reads_byte_for_byte(
+    tmp_path: Path, ending: HostedExit, written: bytes
+) -> None:
+    write_final_exit(tmp_path, ending)
+
+    assert (tmp_path / EXIT_FILE).read_bytes() == written
 
 
 def test_a_session_json_this_account_cannot_read_ends_the_run_naming_it(

@@ -33,7 +33,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
@@ -44,15 +44,15 @@ from hyperloom.measure.runner.cache_build_lock import CacheBuildError
 from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.gpu_card import GpuCard, cards_of, one_kind
 from hyperloom_common.git_safety import git_argv, git_env
+from hyperloom.hosted.host_info import HostInfo, Var
 from hyperloom.repo.isolated_git import INIT
-from hyperloom.scheduling.hosted_run import grant_tests_end_by
+from hyperloom.scheduling.hosted_run import HostedRefused, grant_tests_end_by, toolbox_grant
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.local_peers import attempt_timeout_sec, load_peers, measurement_host, peers_on
 from hyperloom.session.peers import MeasuredSetup, PeerFactory, PeersUnavailable
 from hyperloom.session.settings import Workload
 
 if TYPE_CHECKING:
-    from hyperloom.hosted.host_info import HostInfo
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.blackboard import LocalBlackboard
     from hyperloom.toolbox.hosted_toolbox import HostedToolboxInputs
@@ -200,35 +200,82 @@ def _git(argv: list[str], doing: str, env: dict[str, str] | None = None) -> None
         raise CacheBuildError(f"{doing} took more than {SOURCE_FETCH_TIMEOUT_SEC} s") from exc
 
 
+class ToolboxInputsError(ValueError):
+    """A value the hosted toolbox needs is missing from the host inputs.  Names variables, never values."""
+
+
+def hosted_toolbox_inputs(host: HostInfo, layout: SessionLayout, tp: int) -> HostedToolboxInputs:
+    """The toolbox's inputs from ``host`` for the session at ``layout``, its runners not yet pinned to a runner cache
+    entry; the run's id is the session's when the grant has none of its own.
+
+    SECRET: the result carries the revealed measurement key (and the dev key when set), which it holds with
+    ``repr=False``; never log, print or persist its fields.
+
+    Raises:
+        ToolboxInputsError: Naming every required variable that is not set, or the totals the grant leaves unstated.
+    """
+
+    from hyperloom.toolbox.hosted_toolbox import HostedToolboxInputs
+
+    # The run's source is required though the toolbox does not take it: the session fetches it to build the runner
+    # cache the toolbox's runners install from.
+    required = {
+        Var.E2B_API_URL: host.e2b_api_url,
+        Var.E2B_SANDBOX_URL: host.e2b_sandbox_url,
+        Var.SANDBOX_KEY_MEASUREMENT: host.sandbox_keys.measurement,
+        Var.SANDBOX_TEMPLATES: host.sandbox_templates,
+        Var.SOURCE_REPO: host.source_repo,
+        Var.SOURCE_SHA: host.source_sha,
+    }
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        raise ToolboxInputsError("hosted toolbox needs " + ", ".join(missing))
+    try:
+        grant = toolbox_grant(host.grant_limits)
+    except HostedRefused as exc:  # met mid-run, not at the start: the run fails rather than being refused
+        raise ToolboxInputsError(str(exc)) from None
+    assert host.e2b_api_url and host.e2b_sandbox_url and host.sandbox_keys.measurement and host.source_sha
+    dev_key = host.sandbox_keys.dev
+    return HostedToolboxInputs(
+        run_id=host.run_id or layout.session_id,
+        session_dir=layout.toolbox,
+        api_url=host.e2b_api_url,
+        sandbox_url=host.e2b_sandbox_url,
+        measurement_key=host.sandbox_keys.measurement.reveal(),
+        sandbox_templates=host.sandbox_templates,
+        source_sha=host.source_sha,
+        tp=tp,
+        dev_key=None if dev_key is None else dev_key.reveal(),
+        grant_limits=None if grant is None else asdict(grant),
+        session_id=layout.session_id,
+        tests_end_by=grant_tests_end_by(host),
+        sandbox_metadata=dict(host.sandbox_metadata),
+    )
+
+
 @dataclass(frozen=True)
 class PinnedToolboxInputs:
-    """The toolbox's inputs of a hosted session: what ``host`` gave, every runner sandbox pinned to the runner cache
-    entry below ``cache_root`` of the commit the run executes, built from a private copy of the session's clone of it,
-    its tests to end by the stop of ``host``'s grant
+    """The toolbox's inputs of a hosted session: what ``host`` gave (:func:`hosted_toolbox_inputs`), every runner
+    sandbox pinned to the runner cache entry below ``cache_root`` of the commit the run executes, built from a private
+    copy of the session's clone of it, its tests to end by the stop of ``host``'s grant
     (:func:`~hyperloom.scheduling.hosted_run.grant_tests_end_by`)."""
 
     host: HostInfo
     cache_root: Path
 
     def __call__(self, layout: SessionLayout, tp: int) -> HostedToolboxInputs:
-        """Raises :class:`~hyperloom.hosted.toolbox_inputs.ToolboxInputsError` naming what the host did not give, and
-        :class:`CacheBuildError` when the commit, its runner cache entry or its staging cannot be had, the clone does not
-        hold the commit whole, or when ``$HYPERLOOM_RUNNER_WHEEL_TARGET`` does not name the runner's interpreter."""
+        """Raises :class:`ToolboxInputsError` naming what the host did not give, and :class:`CacheBuildError` when
+        the commit, its runner cache entry or its staging cannot be had, the clone does not hold the commit whole, or
+        when ``$HYPERLOOM_RUNNER_WHEEL_TARGET`` does not name the runner's interpreter."""
 
-        from hyperloom.hosted.toolbox_inputs import hosted_toolbox_inputs
-        from hyperloom.toolbox.hosted_toolbox import HostedToolboxInputs
-
-        given = hosted_toolbox_inputs(self.host, session_dir=layout.toolbox, tp=tp)
-        given["run_id"] = self.host.run_id or layout.session_id
-        given["session_id"] = layout.session_id
-        sha = str(given["source_sha"])
+        inputs = hosted_toolbox_inputs(self.host, layout, tp)
+        sha = inputs.source_sha
         make_shared_dirs(layout.runner_source)
         source = runner_source(layout.runner_source / sha, str(self.host.source_repo), sha)
         with tempfile.TemporaryDirectory(prefix="hyperloom-runner-source-") as private:
             copy = private_copy(source, Path(private), sha)
             pin = runner_cache_pin(copy, sha, self.cache_root, runner_wheel_target(os.environ))
-        given["tests_end_by"] = grant_tests_end_by(self.host)
-        return HostedToolboxInputs(**given, runner_cache_manifest_sha256=pin)  # type: ignore[arg-type]
+        return replace(inputs, runner_cache_manifest_sha256=pin)
 
 
 def private_copy(source: Path, private: Path, sha: str) -> Path:
@@ -273,7 +320,9 @@ __all__ = [
     "SOURCE_FETCH_TIMEOUT_SEC",
     "HostedSandboxes",
     "PinnedToolboxInputs",
+    "ToolboxInputsError",
     "ToolboxInputsFor",
+    "hosted_toolbox_inputs",
     "load_hosted_peers",
     "local_grant_peers",
     "private_copy",
