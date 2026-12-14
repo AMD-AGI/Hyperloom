@@ -312,31 +312,33 @@ def test_minutes_to_the_hand_off_time_count_from_the_call_for_every_step():
 
 
 def test_a_call_that_carries_a_run_on_prints_what_its_own_steps_write(tmp_path, capsys):
-    """The steps that ended in an earlier call were printed then. In the steps' order, the tenth after the second."""
+    """What an earlier call printed is not printed again: of a step that ended, and of one that was cut and is
+    launched again, whose log is written anew. In the steps' order, the tenth after the second."""
     import threading
 
     run = tmp_path / "flows" / "after-1" / "run"
-    for name, text, ended in (
-        ("s0-sweep-begin", "begun\n", True),
-        ("s2-sweep-baseline-c8", "a point cut at the hand-off time\n", False),
-        ("s10-sweep", "the end\n", False),
+    for name, text in (
+        ("s0-sweep-begin", "begun\n"),
+        ("s2-sweep-baseline-c8", "baseline at C8: its round was stopped; the point is not read\n"),
     ):
         (run / name).mkdir(parents=True)
         (run / name / "job.log").write_text(text)
-        if ended:
-            (run / name / "rc").write_text("0\n")
     before = after.said_before(run.parent)
-    assert before == {run / "s0-sweep-begin" / "job.log": len("begun\n")}
-    # the step that was cut is launched again and writes its log anew, shorter than what was there
-    (run / "s2-sweep-baseline-c8" / "job.log").write_text("read\n")
+    assert before[run / "s0-sweep-begin" / "job.log"] == (len("begun\n"), b"begun\n") and len(before) == 2
     over = threading.Event()
     over.set()
     after._echo(run.parent, over, before)
-    assert capsys.readouterr().out == "read\nthe end\n"
-    # a log that shrank below what was printed of it is printed from its start
-    (run / "s0-sweep-begin" / "job.log").write_text("x\n")
+    assert capsys.readouterr().out == ""  # nothing new yet, and nothing again
+    # the step that was cut is launched again and writes its log anew; a later step writes its own
+    (run / "s2-sweep-baseline-c8" / "job.log").write_text("baseline at C8: measured\n")
+    (run / "s10-sweep").mkdir()
+    (run / "s10-sweep" / "job.log").write_text("the end\n")
     after._echo(run.parent, over, before)
-    assert capsys.readouterr().out.startswith("x\n")
+    assert capsys.readouterr().out == "baseline at C8: measured\nthe end\n"
+    # a log that only grew is printed from where it was
+    (run / "s0-sweep-begin" / "job.log").write_text("begun\nand more\n")
+    after._echo(run.parent, over, {run / "s0-sweep-begin" / "job.log": (len("begun\n"), b"begun\n")})
+    assert capsys.readouterr().out.startswith("and more\n")
 
 
 def test_a_signal_is_passed_on_to_the_step_that_runs(tmp_path):

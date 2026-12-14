@@ -233,23 +233,39 @@ def _logs(run_dir: Path) -> list[Path]:
     return sorted((run_dir / "run").glob("*/job.log"), key=number)
 
 
-def said_before(run_dir: Path) -> dict[Path, int]:
-    """How much of each step's log an earlier call has printed: the whole of it, for a step that has ended. A
-    call that carries a run on prints what its own steps write, and not the steps before them again."""
-    return {log: log.stat().st_size for log in _logs(run_dir) if (log.parent / "rc").is_file()}
+#: How much of a log's start tells a log that was written anew from the one an earlier call printed.
+_HEAD = 256
 
 
-def _echo(run_dir: Path, over: threading.Event, seen: dict[Path, int] | None = None) -> None:
-    """Print what the run's steps write to their logs, as it comes, until the run is over. ``seen`` is how much
-    of each log was printed before (``said_before``)."""
-    seen = dict(seen or {})
+def _head(log: Path) -> bytes:
+    try:
+        with log.open("rb") as stream:
+            return stream.read(_HEAD)
+    except OSError:
+        return b""
+
+
+def said_before(run_dir: Path) -> dict[Path, tuple[int, bytes]]:
+    """What earlier calls have printed of each step's log: all that is there when a call begins, as its size and
+    its start. A call that carries a run on prints what its own steps write, and not the steps before them
+    again."""
+    return {log: (log.stat().st_size, _head(log)) for log in _logs(run_dir)}
+
+
+def _echo(run_dir: Path, over: threading.Event, before: dict[Path, tuple[int, bytes]] | None = None) -> None:
+    """Print what the run's steps write to their logs, as it comes, until the run is over. ``before`` is what
+    was printed of each log by earlier calls (``said_before``). A step that was cut is launched again and writes
+    its log anew: a log whose start is no longer what it was is printed from its start."""
+    seen = {log: size for log, (size, _) in (before or {}).items()}
+    heads = {log: head for log, (size, head) in (before or {}).items() if size}
     while True:
         last = over.is_set()
         for log in _logs(run_dir):
             try:
                 with log.open("rb") as stream:
-                    if log.stat().st_size < seen.get(log, 0):  # a step launched again writes its log anew
+                    if log in heads and stream.read(len(heads[log])) != heads[log]:
                         seen[log] = 0
+                        del heads[log]
                     stream.seek(seen.get(log, 0))
                     new = stream.read()
             except OSError:
