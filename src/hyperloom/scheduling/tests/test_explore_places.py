@@ -17,7 +17,7 @@ from hyperloom.scheduling.tests.test_branches import AGENT, NODE_B, NOW, OPEN_BY
 
 def _explorer(bench: Bench, tmp_path: Path) -> Explorer:
     """An explorer over ``bench``'s roster, desk and branch control. Its judge, its integrator and its stopper are
-    left out: the tick's start of the admitted branches reads none of them."""
+    left out: the tick's start of the admitted branches and its keeping of the map rounds read none of them."""
 
     progress = SimpleNamespace(policy=SimpleNamespace(metric="output_throughput"))
     steering = SimpleNamespace(

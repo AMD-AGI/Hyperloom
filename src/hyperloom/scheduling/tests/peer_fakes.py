@@ -399,6 +399,12 @@ class RecordedSessions:
         self.mapping: dict[str, tuple[str, ...]] = {}
         self.nodes: dict[str, str] = {}
 
+    def map_with(self, maps: MapCalls) -> None:
+        """Give the mapping branches their calls once the sessions are built, for calls that need what is built
+        after them."""
+
+        self._maps = maps
+
     def __call__(self, start: SessionStart) -> RecordedSession | MapSession:
         branch = start.branch
         self.nodes.setdefault(branch, start.task.node)

@@ -349,3 +349,54 @@ def test_a_branch_that_would_wait_for_a_node_takes_no_id_when_the_roster_has_no_
     roster.close()
     assert desk.wait_for_node("c0", NamedAgent("/agents/component")) is None
     assert roster.next_branch_id() == "b02"
+
+
+async def test_a_fork_queues_behind_a_slot_kept_for_the_next_map_round_and_a_share_enters_it(tmp_path: Path) -> None:
+    roster, desk = _desk(tmp_path, max_branches=2)
+    roster.hold_round(1)
+
+    fork = await desk.admit(FIX)
+    share = await desk.admit_share(ShareRequest("b01", "c0", "/agents/component", ""))
+
+    assert fork == ForkAdmission(AdmissionStatus.PENDING, WAITING, "b02")
+    assert (share.status, share.branch) == (AdmissionStatus.ACCEPTED, "b03")
+    assert roster.entry("b03").origin is BranchOrigin.SHARE
+    assert [pending.branch for pending in desk.pending()] == ["b02"]
+
+
+async def test_filling_the_free_slots_leaves_a_fork_queued_while_only_a_rounds_slots_are_free(tmp_path: Path) -> None:
+    roster, desk = _desk(tmp_path, max_branches=2)
+    roster.hold_round(1)
+    await desk.admit(FIX)
+
+    desk.fill_free_slots()
+
+    assert [pending.branch for pending in desk.pending()] == ["b02"] and desk.waiting() == ()
+
+    roster.hold_round(0)
+    desk.fill_free_slots()
+
+    assert desk.pending() == () and [admitted.branch for admitted in desk.waiting()] == ["b02"]
+
+
+def test_an_agents_branch_that_waits_for_a_node_may_take_a_slot_kept_for_the_next_map_round(tmp_path: Path) -> None:
+    roster, desk = _desk(tmp_path, max_branches=2)
+    roster.hold_round(1)
+
+    admitted = desk.wait_for_node("c0", NamedAgent("/agents/component"))
+
+    assert admitted is not None and roster.entry(admitted.branch).status is BranchStatus.ADMITTED
+
+
+async def test_a_share_that_waited_for_a_slot_enters_one_kept_for_the_next_map_round(tmp_path: Path) -> None:
+    roster, desk = _desk(tmp_path, max_branches=2)
+    other = roster.next_branch_id()
+    roster.open(other, origin=BranchOrigin.FIRST_BATCH, start_commit="c0", k=2)
+    share = await desk.admit_share(ShareRequest("b01", "c0", "/agents/component", ""))
+    assert share.status is AdmissionStatus.PENDING
+    roster.stop(other, BranchStop(StopCause.JUDGE, "flat", CLOCK.now()))
+    roster.hold_round(1)
+
+    desk.fill_free_slots()
+
+    assert desk.pending() == () and [admitted.branch for admitted in desk.waiting()] == [share.branch]

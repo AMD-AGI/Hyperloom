@@ -21,6 +21,7 @@ from hyperloom.scheduling.roster import (
     BranchStopped,
     Roster,
     RosterFull,
+    RoundSlots,
     StopCause,
 )
 from hyperloom.session.settings import RosterCaps
@@ -210,3 +211,74 @@ def test_a_roster_written_before_branches_had_a_node_reads_every_branch_at_home(
     assert "node" not in json.loads(snapshot.read_text())["entries"][0], "the file as an earlier run left it"
 
     assert _roster(tmp_path).entry(branch).node == ""
+
+
+def test_a_slot_kept_for_the_next_map_round_is_free_to_an_agents_branch_and_to_no_other(tmp_path: Path) -> None:
+    roster = _roster(tmp_path, max_branches=3)
+    _open(roster)
+
+    roster.hold_round(2)
+
+    assert (roster.free_slots(), roster.free_slots(BranchOrigin.REFILL), roster.free_slots(BranchOrigin.FORK)) == (
+        0,
+        0,
+        0,
+    )
+    assert (roster.free_slots(BranchOrigin.AGENT), roster.free_slots(BranchOrigin.SHARE)) == (2, 2)
+    assert roster.open_refusal(BranchOrigin.REPAIR) == "all 3 branch slots are taken or kept for the next map round"
+    assert roster.open_refusal(BranchOrigin.SHARE) == ""
+    with pytest.raises(RosterFull):
+        roster.open(roster.next_branch_id(), origin=BranchOrigin.REFILL, start_commit=ROOT, k=1)
+    share = roster.next_branch_id()
+    roster.open(share, origin=BranchOrigin.SHARE, start_commit="", k=1)
+    assert roster.entry(share).status is BranchStatus.ADMITTED
+    assert roster.free_slots(BranchOrigin.SHARE) == 1, "the share took a slot of the three, not one more"
+    roster.open(roster.next_branch_id(), origin=BranchOrigin.AGENT, start_commit=ROOT, k=1)
+    assert roster.open_refusal(BranchOrigin.AGENT) == "all 3 branch slots are taken", "none is kept from it"
+
+    roster.hold_round(0)
+
+    assert roster.free_slots() == 0 and roster.open_refusal() == "all 3 branch slots are taken"
+
+
+def test_a_round_that_opens_ends_the_hold_and_is_counted_and_a_roster_taken_up_again_keeps_both(
+    tmp_path: Path,
+) -> None:
+    roster = _roster(tmp_path, max_branches=3)
+    snapshot = tmp_path / "MB-roster.json"
+    roster.hold_round(2)
+    assert json.loads(snapshot.read_text())["map_rounds"] == {"held": 2, "opened": 0}
+    assert _roster(tmp_path, max_branches=3).rounds == RoundSlots(held=2, opened=0)
+
+    assert roster.round_opened() == 1
+
+    assert roster.rounds == RoundSlots(held=0, opened=1) and roster.free_slots() == 3
+    assert json.loads(snapshot.read_text())["map_rounds"] == {"held": 0, "opened": 1}
+    again = _roster(tmp_path, max_branches=3)
+    assert again.rounds == RoundSlots(held=0, opened=1)
+    assert again.round_opened() == 2
+
+
+def test_the_roster_of_a_session_of_one_map_round_says_nothing_of_rounds(tmp_path: Path) -> None:
+    roster = _roster(tmp_path)
+    _open(roster)
+
+    roster.hold_round(0)
+    roster.hold_round(-1)
+
+    assert roster.rounds == RoundSlots() and roster.held_for_shares() == 0
+    assert "map_rounds" not in json.loads((tmp_path / "MB-roster.json").read_text())
+    assert _roster(tmp_path).rounds == RoundSlots()
+
+
+def test_the_slots_a_mapping_branch_holds_for_its_shares_are_counted_apart_from_a_rounds(tmp_path: Path) -> None:
+    roster = _roster(tmp_path, max_branches=4)
+    mapping = roster.next_branch_id()
+    roster.open(mapping, origin=BranchOrigin.AGENT, start_commit=ROOT, k=1)
+    roster.hold(mapping, 2)
+
+    assert roster.held_for_shares() == 2 and roster.rounds.held == 0
+    roster.unhold(mapping)
+    assert roster.held_for_shares() == 1
+    roster.stop(mapping, _judge_stop())
+    assert roster.held_for_shares() == 0
