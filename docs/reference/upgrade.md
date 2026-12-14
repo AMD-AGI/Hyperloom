@@ -228,7 +228,7 @@ package version and the commit), 1.2.0's included, before anything is written
 to it, exit 2:
 
 ```text
-hyperloom-multibranch: error: the session in SESSION_DIR was written by Hyperloom 1.2.0 at commit 'COMMIT' and this is VERSION at commit 'COMMIT'. A session is resumed only by the tree that wrote it: finish it under that tree, or start a new session.
+hyperloom: error: the session in SESSION_DIR was written by Hyperloom 1.2.0 at commit 'COMMIT' and this is VERSION at commit 'COMMIT'. A session is resumed only by the tree that wrote it: finish it under that tree, or start a new session.
 ```
 
 A restart of a hosted run that takes such a session over ends the run with the
@@ -281,6 +281,86 @@ modules fails with `ModuleNotFoundError`.
   (`hyperloom/inference_optimizer/breakdown/SKILL.md`) and its JSON contracts,
   the Coordinator's prompt fragments (`hyperloom/orchestrator/prompts/`), or the
   host-side evidence probe (`hyperloom/inference_optimizer/assets/host_probe/`).
+* The round-library code only the Coordinator reached is removed too: the
+  modules `hyperloom.rounds.accuracy_gate`, `.task_progress`,
+  `.benchmark_config`, `.aiter_shape_lookups`, `.workload.agentx_preflight` and
+  `.workload.agentx_report`; the subprocess watchdog of
+  `hyperloom.rounds.subprocess_kill` (`run_with_session_kill`,
+  `kill_my_spawned_server`, `RoundWatch`); the GEAK handoff resolvers of
+  `hyperloom.rounds.gpu.gpu_pin` (`resolve_gpu_pin`, `resolve_handoff_*`,
+  `coerce_tp`, `resolve_serving_fidelity`); the session reap and GPU handoff of
+  `hyperloom.rounds.serving.server_lifecycle` (`reap_orphaned_servers`,
+  `free_gpus_for_handoff`) and the config readers of `.server_argv`
+  (`config_point`, `config_server_argv`, `config_launch_env`); the cache probe,
+  baton scan and registry-mismatch recovery of `hyperloom.rounds.aiter_jit`, and
+  `prepare_serving_so_once` and `under_host_lock` of `.aiter_serving_once`; the
+  failure attribution of `.failure_evidence`; the readers and correctness-fix
+  rules of `.runtime_findings`, whose `runtime_findings.json` a round still
+  writes as before; `is_valid_measurement` of `.benchmark_result`;
+  `prepare_grid_benchmark_config` of `.workload.workload_envs`; and the grid's
+  progress notes. `SCRIPTABLE_QUALITY_LIMITS` and `quality_gate_passed` are in
+  `hyperloom.measure.accuracy` (`quality_gate_passed` takes the gate alone and
+  fails a missing one) and `composed_benchmark_timeout_sec` in
+  `hyperloom.rounds.subprocess_kill`; `run_suite_round` and
+  `run_grid_suite_round` take no `on_poll`. The wheel no longer ships `hyperloom/rounds/configs/agentx_sglang.yaml`,
+  an AgentX sample nothing read.
+* Names in `hyperloom.common` that nothing but their tests called are removed:
+  the modules `hyperloom.common.subprocess_bridge` and
+  `.agent_runtime_requirements`; `agent_cli.resolve_claude_executable`;
+  `deadline.seconds_until`, `.stop_was_asked_for` and `Deadline.tightened_to`;
+  `dep_checkouts.resolve_e2e_runner`; `gain_math.graded_gate_row`,
+  `.gain_pct_or_zero` and `.incremental_gain_pct`;
+  `failure_signature.runnable_decision`, `.is_targeted_build_candidate` and
+  `.DEVICE_MEMORY_SHORTFALL_LINE`; `env_safety.is_allowed_external_env_key` and
+  `.redact_file_in_place`; `codex_session.resolve_codex_sandbox_mode` and
+  `.probe_codex_sandbox_capability`; `gpu_partition.PartitionModel`,
+  `.read_partition_mode` and `.observe_partition`;
+  `model_paths.model_identity_candidates`, `.model_identities_match` and
+  `.resolve_session_model_path`; `perf_metric.agentx_active`,
+  `.output_tput_of`, `.total_tput_of`, `.stamp_output_per_gpu`,
+  `.with_output_per_gpu`, `.power_veto_reason`, `GradedComparison`,
+  `GradingAnchor`, `VERDICT_KEEP` and `VERDICT_REVERT`;
+  `provenance.build_provenance`, `.detect_stack_fingerprint`, `.detect_image`,
+  `.server_args_hash`, `.detect_kineto_backend` and `PROVENANCE_VERSION`;
+  `launch_log_evidence.split_launch_flags`, `.launch_flag_setting_name` and
+  `.settings_the_engine_rewrote`; `overlay.overlay_is_loadable` and
+  `.validate_overlay_pythonpath`; `workload_defaults.DEFAULT_PRECISION`;
+  `DeclaredPowerSettings.as_record`; and the session-report half of
+  `hyperloom.common.isolation.agent_isolation` (`IsolationReport`,
+  `agent_isolation_report`, `announce_agent_isolation`,
+  `session_isolation_lines`). `HYPERLOOM_CLAUDE_CLI_PATH` was documented but
+  read only by the removed resolver, so it never chose the Claude CLI; drop it
+  from `.env`. An agent sandbox that runs unconfined now logs the same one
+  WARNING per process an unconfined specialist launch does (`agents run
+  unconfined on this host, as before: ... (<reasons>)`), in place of a line
+  naming specialists and sandboxes apart; the session's own start-up WARNING
+  and its `agent_isolation` record are unchanged.
+
+* The detached targeted-build driver and the single-branch native-build entry
+  are removed: `python -m hyperloom.build_runtime.targeted_build` (and its
+  `plan.json`/`result.json` attempt files), `BuildHandle`, `spawn_build`,
+  `classify_build_exit`, `ensure_build_dead`, `kill_build_pgroup`,
+  `load_result_json` and `run_aiter_build`, `run_sgl_kernel_build` and
+  `run_vllm_source_build` of `hyperloom.build_runtime.targeted_build` (run
+  `AiterBuild`, `SglKernelBuild` or `VllmBuild` with `.run()`, or
+  `build_wheels`); `FrameworkRuntime`, `build_novelty_key`,
+  `normalize_failure_class`, `COMPONENTS`, `FAILURE_CLASSES`, every
+  `to_state`/`from_state` of `hyperloom.build_runtime.build_actions` and
+  `.stack_actions`, and `BuildResult.runtime` (`ProvisionResult.runtime` and
+  `.installed_versions` are replaced by `ProvisionResult.python_path`); the
+  `AtomAdapter`, `LlamacppAdapter` and `LoomAdapter` of
+  `hyperloom.build_runtime.adapters` (`get_adapter` gives those frameworks
+  the `NullAdapter`), and `source_import_root`; the modules
+  `hyperloom.frameworks.native_builds`,
+  `hyperloom.measure.runner.native.session_engine` and
+  `hyperloom.rounds.candidate_builds`, and `tune_native_builds` of
+  `hyperloom.measure.runner.native.session_builds`. `TreeBuild` is in
+  `hyperloom.measure.runner.native.session_builds`; `TreeBuildStatus` is
+  removed, and a build's status is
+  `hyperloom.measure.runner.native.session.BuildStatus`, which has the same
+  three values. `OptionVerdict` is in
+  `hyperloom.toolbox.option_reviews`. A runtime trial no longer refuses a
+  venv whose interpreter reports no `site-packages` directory.
 
 ### Required: agents load the `hyperloom-run` skill; the optimize skill, the forge demo and optimize's variables are removed
 
@@ -350,6 +430,229 @@ The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. The modules behind the two commands are `hyperloom.host_setup.setup`
 and `hyperloom.host_setup.check`.
 
+### Required: the multi-branch modules moved into `hyperloom`
+
+The `hyperloom_multibranch` package is gone: its modules are `hyperloom`'s, and the
+single-branch packages `hyperloom.inference_optimizer` and `hyperloom.orchestrator`,
+which held only tests by then, are deleted. The `hyperloom` and
+`hyperloom-multibranch` commands, their options, output and exit codes, the files a
+session writes and the `hyperloom_multibranch.component_agents` entry-point group
+are unchanged, except for three outputs that said `hyperloom-multibranch` and now say
+`hyperloom`, under either command: the usage and usage errors (`usage: hyperloom run ...`
+and `hyperloom: error: ...`); the prefix of the session's own messages (`hyperloom: cannot
+run a session, ...`, `hyperloom: hosted run: ...`, `hyperloom: conc sweep ...`); and the
+`component` tag the session's judge and authoring LLM calls carry to the gateway under
+`HYPERLOOM_LLM_ATTRIBUTION` (in LiteLLM's `request_tags`). A filter or spend report that
+matches `hyperloom-multibranch` in those needs `hyperloom`. What changed is every module path a script, a launcher or out-of-tree
+code names. The old paths are gone, not forwarded: `python -m hyperloom_multibranch`
+prints `No module named hyperloom_multibranch`, and an import of an old path raises
+`ModuleNotFoundError`.
+
+Reinstall after upgrading a checkout (`pip install -e .`, or install the new wheel):
+the `hyperloom` command an earlier install generated still calls `hyperloom.cli:main`,
+which is now a package, and fails with `TypeError: 'module' object is not callable`.
+The reinstall regenerates the `hyperloom` and `hyperloom-multibranch` commands.
+
+Stop running sessions before upgrading in place: `hyperloom check` and the
+hyperloom-run skill's process scan no longer recognise the session module or the
+specialist children of a session a previous release started, whose command lines name
+`hyperloom_multibranch`.
+
+| Before | Now |
+|---|---|
+| `python -m hyperloom_multibranch <command>` | `python -m hyperloom.cli.session <command>`, the `hyperloom-multibranch` command; `python -m hyperloom <command>` is `hyperloom <command>`, whose `run` opens one branch |
+| `python -m hyperloom_multibranch hosted run` | `python -m hyperloom.cli.session hosted run` |
+| `python -m hyperloom_multibranch.blackboard.rsi.lessons`, `.studies` | `python -m hyperloom.blackboard.rsi.lessons`, `.studies` |
+| `python -m hyperloom_multibranch.enablement.environment` | `python -m hyperloom.enablement.environment` |
+| `python -m hyperloom_multibranch.toolbox.build_setup` | `python -m hyperloom.toolbox.build_setup` |
+| `python -I -m hyperloom_common.bwrap probe` | `python -I -m hyperloom.common.isolation.bwrap probe` |
+| `hyperloom_multibranch.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` | `hyperloom.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` |
+| `hyperloom_multibranch.scheduling.settings`, `.reference`, `.layout`, `.clock`, `.manifest`, `.processes`, `.launch_isolation`, `.specialist_reach`, `.peers`, `.local_peers`, `.llm`, `.experience_kb`, `.prelude_reader`, `.requests` | `hyperloom.session.settings` and the same module names under `hyperloom.session` |
+| `hyperloom_multibranch.scheduling.session_base`, `.session_image`, `.session_environment` | `hyperloom.session.base`, `.image`, `.environment` |
+| `hyperloom.launch.session_base` | `hyperloom.launch.frozen_base`: it owns the frozen `base_launch.json`, and `hyperloom.session.base` freezes it |
+| `hyperloom_multibranch.scheduling.roster.RosterCaps`, `.BranchKind` | `hyperloom.session.settings.RosterCaps`, `.BranchKind` |
+| `hyperloom_multibranch.cli` | `hyperloom.cli.session` |
+| `hyperloom_multibranch.cli_options`, `.cli_pin_options`, `.cli_power_options` | `hyperloom.cli.options`, `.pin_options`, `.power_options` |
+| `hyperloom_multibranch.operator_options`, `.run_defaults`, `.gpu_power_apply` | `hyperloom.cli.operator_options`, `.run_defaults`, `.gpu_power_apply` |
+| `hyperloom_multibranch.contracts` and its modules | `hyperloom.contracts` and the same module names; the names of `contracts.toolbox` are imported from `hyperloom.contracts.toolbox` |
+| `hyperloom_multibranch.frameworks` and its modules | `hyperloom.frameworks.traits` and the same module names |
+| `hyperloom.cli` | `hyperloom.cli.main` |
+| `hyperloom.multibranch_entry` | removed: `hyperloom run` calls `hyperloom.cli.session` in its own process |
+| `hyperloom.bringup` | `hyperloom.enablement.bringup` |
+| `hyperloom.specialist_prompts.native_discovery`, `.prompt_rules` | `hyperloom.specialist.native_discovery`, `.prompt_rules` |
+| `hyperloom.common.agent_isolation`, `.confinement` | `hyperloom.common.isolation.agent_isolation`, `.confinement` |
+| `hyperloom_common.bwrap` | `hyperloom.common.isolation.bwrap` |
+| `hyperloom_common.hf_cache`, `.proxy_names` | `hyperloom.common.hf_cache`, `.proxy_names` |
+| `hyperloom_common.llm.token_usage` | `hyperloom.common.token_usage` |
+| `hyperloom_common.kb_store_local` | `hyperloom.recipe_kb.kb_store_local` |
+| `hyperloom.sandbox.local_sandbox.SGLANG_JIT_CACHE_ENV` | `hyperloom.common.outside_facts.SGLANG_JIT_CACHE_ENV` |
+| `hyperloom.inference_optimizer`, `hyperloom.orchestrator` | removed |
+
+`hyperloom run`, `final-only`, `review`, `enablement` and `conc-sweep` now run the
+session in their own process instead of replacing it with
+`python -m hyperloom_multibranch`. A session's command line is therefore the one it
+was started with, `…/hyperloom run …` or `python -m hyperloom run …`; a hosted leg's
+is `python -m hyperloom.cli.session hosted run`, and the specialist processes it
+starts are `python -m hyperloom.specialist.…`. A watcher that finds a session by
+its command line matches these; `hyperloom check` already does.
+
+A `rebuild.sh` that `hyperloom enablement` wrote before this release ends with
+`python -m hyperloom_multibranch.enablement.environment` and fails there. Run
+`hyperloom enablement` again under this release for a new one.
+
+### Recommended: a campaign spec written for the single flow is refused later, with another error
+
+`hyperloom hosted run` no longer names the retired single flow when it refuses a
+spec. A spec that says `"flow": "single"` still ends the run before the installer,
+with `campaign spec refused: flow must be one of 'multibranch', 'conc_sweep', got 'single'`.
+A spec with neither `flow` nor `multibranch` passes the entry's check as
+`"flow": "multibranch"`: the installer runs, and the session command then ends the run
+with a final `exit.json` (return code 2) and `a multibranch run needs multibranch.workload`
+(and each other field it lacks). A host that
+matched the old errors needs the new ones; the fix to such a spec is unchanged.
+
+### Required: Python names nothing in Hyperloom called are removed
+
+No command, flag, setting or session file changes, and the roofline ceiling a
+session records is the same: these names had no caller left in Hyperloom.
+Out-of-tree Python that imports one fails with `ImportError`, and one that
+passes or reads a removed parameter or attribute fails with `TypeError` or
+`AttributeError`.
+
+- `hyperloom.agent_runtime`: `dsh_launch`'s one-shot headless launch
+  (`DshLaunchRequest`, `DshLaunch`, `build_dsh_launch`,
+  `resolve_dsh_executable`, `prepare_home`, `remove_dsh_profiles`) and
+  `agent_cli_config.codex_provider_resolver_overlay`; a specialist's `DSH_HOME`
+  is written by `prepare_session_home`. `launch_env.SpecialistLaunch`,
+  `compose_launch_env`, `apply_gpu_env`, `STRAGGLER_SWEEP_BOUND_SEC`,
+  `PreparedLaunch.sweep_marked` (`reap_marked` remains), `codex_sandbox_off`,
+  `without_codex_sandbox` and `CODEX_SANDBOX_OFF`. `CODEX_BYPASS_FLAG` is in
+  `hyperloom.specialist.backends.codex`. The codex bridge already runs with its
+  own sandbox off, so a codex launch in a bubblewrap sandbox no longer logs
+  `codex runs with its own sandbox off in the agent's bubblewrap sandbox`.
+- `hyperloom.specialist.agent_session.AgentCommand` takes no `extra_args`.
+- `hyperloom.enablement.bringup`: the module `argv_refusal`, `recorded_verdict`,
+  `verdict_of`, `round_outcome_unchanged`, `session_root`,
+  `load_boot_observation`, `LoadedObservation` and `DEGRADED_NO_PATH`; read a
+  written observation with `hyperloom.common.bringup.BootObservation.from_dict`.
+  `ENV_FAULT` is imported from `hyperloom.common.bringup`, and
+  `DEGRADED_UNREADABLE` is in `bringup.log_reader` (still in the package).
+- `hyperloom.contracts.measurement` no longer re-exports the
+  `hyperloom.contracts.long_context` names; `contracts.toolbox.SCOPE_HOST` is
+  gone.
+- `hyperloom.frameworks.framework_paths`: `resolve_framework_tree`,
+  `resolve_session_framework_root`, `framework_apply_tree`, `FrameworkTree`,
+  `served_source_trees`, `head_import_roots`, `enclosing_checkout` and
+  `resolved_within`. `framework_registry`: `ProfilerBackend`,
+  `profiler_backend`, `is_profiled`, `served_model`, `native_server`,
+  `serves_framework_source`, `throughput_unit`, `SERVING`,
+  `primary_metric_unit`, `primary_metric_value`, `format_primary_metric`, and
+  the `throughput_unit` and `serves_framework_source` fields of
+  `FrameworkSpec`.
+- `hyperloom.launch`: `server_args.strip_benchmark_harness_flags`,
+  `without_runner_owned`, `removals_absent_from_args`,
+  `validate_warm_replay_context_length`, `merge_cumulative_extra_server_args`;
+  `session_base.session_runner_owned`; `speculative.speculative_capability_lines`.
+- `hyperloom.measure`: `accuracy.RESULT_METRICS` (use
+  `hyperloom.common.gain_math.ACCURACY_METRICS`),
+  `compile.CompiledEnvironment.is_base`, `jit_kinds.CacheKind.keyed_by`,
+  `long_context.staging.stage_file` and `long_context.prompts.parse_lines`;
+  `long_context.staging.entry_key` takes the inputs alone.
+- `hyperloom.model_facts.model_config_utils.model_supports_aiter_ck_fused_moe`
+  and `infer_model_class`; `hyperloom.recipe_kb.identity.resolve_kb_topology`
+  and `recipe_kb.client.deactivate_destination`.
+- `hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown_from_state` is
+  `compute_roofline_breakdown(model_path, *, card, precision, tp, shape)`, and
+  the baseline-config and server-args readers (`resolve_runtime_workload`,
+  `read_baseline_server_args`, `RuntimeWorkload`, `RuntimeDtype`,
+  `resolve_runtime_dtype`), the diffusion ceiling
+  (`compute_diffusion_mem_img_per_sec`, `compute_diffusion_compute_img_per_sec`,
+  `DitGeometry`) and `resolve_compute_peak_provenance` are gone;
+  `apply_runtime_dtype` takes the bytes per weight.
+- `hyperloom.sandbox`: `OutputSinks` and the `sinks` parameter of
+  `Sandbox.run`; a command's output is in its `CommandResult`.
+- `hyperloom.trace_analysis.hl_trace.digest`: `workload_summary` and
+  `DEGRADING_WARNINGS`.
+- `hyperloom.repo.isolated_git.pinned_git`,
+  `hyperloom.rounds.profile_setup.profile_writes_graph_captures` and
+  `hyperloom.rounds.spec_decode_golden.synthetic_draft_refusal` (the toolbox
+  applies `context_copy_refusal` and `golden_acceptance_refusal`).
+
+### Required: each Python name is imported from the module that defines it
+
+No command, flag, setting or session file changes. Modules that only passed
+another module's names on are gone or no longer list them, so out-of-tree
+Python that imported a name through one fails with `ImportError`; import it
+from the module that defines it.
+
+- `hyperloom.contracts.blackboard.peers` is deleted: its names are in
+  `hyperloom.contracts.measurement`, `.intent`, `.judgement` and `.branch_log`.
+  `hyperloom.contracts.build` is deleted: `CodeVersion` and `code_version` are
+  in `hyperloom.session.manifest`.
+- `hyperloom_kb` keeps at the top level only `PACKAGED_DECLARATION`,
+  `load_declaration`, `LocalService`, `LocalServiceError`,
+  `ensure_local_service`, `ReadStatus`, `NoOpExperienceKB`, `RemoteClient`,
+  `RemoteClientError`, `RemoteConfig`, `RemoteExperienceKB`,
+  `RemoteReadResult` and `is_loopback`; every other name is imported from its
+  submodule (`hyperloom_kb.schema`, `.storage`, `.retrieval`, `.remote`, ...).
+- `hyperloom.toolbox.tools` exports nothing: import from `tools.base`,
+  `tools.trace`, `tools.knob_tune` and `tools.upstream_pr`.
+- `agentx_enabled`, `prompt_dataset`, `request_lengths_from_data`,
+  `is_agentx_mode` and `DATASET_PATH_ENV` are in
+  `hyperloom.common.benchmark_config`, not `common.perf_metric`.
+- Also no longer passed on: `agent_runtime.agent_runner`'s
+  `agent_backend` names (`McpEndpoint`, `AgentLaunchSpec`, ...);
+  `common.env_safety.redact_secret_values`
+  (`hyperloom_common.secret_values`); `measure.compile.EnvEntry`/`EnvRoot`
+  (`measure.jit.native.needs`); `measure.runner.cache_build`'s
+  `CacheBuildError`, `build_lock` and `exclusive`
+  (`measure.runner.cache_build_lock`); `contracts.toolbox`'s `NodeHealth` and
+  `TestRecordSink` (`contracts.blackboard.interfaces`); `rulegate.agentx`'s
+  `hyperloom.common.agentx_objective` names; `specialist.agent_onboarding`'s
+  `AgentSpec` (`specialist.agent_spec`); `specialist.agent_session`'s
+  `AgentLaunchSpec`; `toolbox.toolbox.AcceptanceSetup`
+  (`toolbox.acceptance`).
+
+### Required: the native build check, the accuracy round and the candidate and runner launch layers are removed
+
+None of these had a caller in Hyperloom; out-of-tree Python that imports one
+fails with `ImportError` or `ModuleNotFoundError`.
+
+- `python -m hyperloom.measure.runner.native.build_check` is removed, with no
+  replacement: a native candidate's compile check is the toolbox build of the
+  test it submits. A session directory no longer gets `native/base.json`,
+  `native/trust.json` or `native/checks/` from it.
+- An inference-suite `config.yaml` has no `server.candidate` or
+  `server.runner`; put the launch change in `server.user`. A `config.yaml` an
+  earlier release wrote carries both keys, empty, and is refused as an unknown
+  key when it is read back: delete the two keys to re-run that round. A
+  round's `config_sha256` differs from the same round under an earlier
+  release.
+- `INFERENCE_SUITE_CLIENT_ROOT` is no longer read. A harness outside Hyperloom
+  that ran the load client as a file runs
+  `python -m infx.bench_serving.benchmark_serving` from the staged root.
+- A partial `HYPERLOOM_GRANT_LIMITS` met mid-run, on a resume or a restart leg
+  whose grant changed, writes `HYPERLOOM_GRANT_LIMITS states no X; a hosted
+  session needs all or none` as the `error` of `exit.json`; the return code
+  and the document are unchanged.
+
+| Old | New |
+|---|---|
+| `hyperloom.measure.runner.native.build_check` | removed |
+| `hyperloom.measure.runner.native.session_builds`: `NativeBuildsRefused`, `check_native_tree`, `open_native_builds`, `start_native_builds` | removed |
+| `SessionNativeBuilds(root, component, checkout, session)` and its `build_tree`, `check_tree`, `accept`, `current`, `checkout` | `SessionNativeBuilds(root, component, session)`; the methods are removed |
+| `hyperloom.measure.runner.native.session.component_checkout` | private; use `pinned_checkouts` |
+| `hyperloom.rounds.suite.rounds`: `run_accuracy_suite_round`, `AccuracyRound`, `ACCURACY_DIR`; `hyperloom.rounds.suite.config.accuracy_config` | removed |
+| `inference_suite.RunnerLayer`, `inference_suite.contracts.RunnerLayer` | removed |
+| `ServerConfig.candidate`, `ServerConfig.runner` (`server.candidate`, `server.runner` in `config.yaml`) | removed; use `server.user` |
+| `inference_suite.CLIENT_SCRIPT`, `inference_suite.CLIENT_ROOT_ENV`, `inference_suite/load/client_script.py` | removed |
+| `hyperloom.common.perf_metric.guard_holds` | removed; the KEEP gate's rule is in `hyperloom.rulegate.agentx` |
+| `hyperloom.scheduling.budget.MB_SECONDS_PER_HOUR`, `hyperloom.contracts.blackboard.records.SECONDS_PER_HOUR` | `hyperloom_common.timeutil.SECONDS_PER_HOUR` |
+| `hyperloom.hosted.toolbox_inputs.ToolboxInputsError` | `hyperloom.scheduling.hosted_peers.ToolboxInputsError` |
+| `hyperloom.hosted.toolbox_inputs.hosted_toolbox_inputs(host, session_dir=, tp=)`, which returned a dict | `hyperloom.scheduling.hosted_peers.hosted_toolbox_inputs(host, layout, tp)`, which returns `HostedToolboxInputs` |
+| `hyperloom.hosted.toolbox_inputs.grant_limits_totals` | removed; use `hyperloom.scheduling.hosted_run.toolbox_grant` |
+| `hyperloom.scheduling.hosted_run.EXIT_FILE` | `hyperloom.hosted.entry.EXIT_FILE` |
+
 ### Required: `hyperloom conc-sweep` sweeps a multi-branch session
 
 `hyperloom conc-sweep SESSION_DIR` is now `hyperloom-multibranch conc-sweep
@@ -358,7 +661,7 @@ FINAL chose (see [Concurrency sweep after CLOSE](../how-to/run-multibranch.md#co
 Before, it swept a finished `hyperloom optimize` session.
 
 - The directory of an optimize session is refused, exit 2:
-  `hyperloom-multibranch: error: SESSION_DIR is no multi-branch session that ran: ...`.
+  `hyperloom: error: SESSION_DIR is no multi-branch session that ran: ...`.
 - `--conc-sweep-concs` means what it did. `--conc-sweep-parallel`,
   `--launch-info-file`, `--degraded-kb` and `-v` are accepted as well.
 - A session another run holds exits 3; it exited 2.
@@ -1095,9 +1398,8 @@ variable, artifact, persisted key or log message changes.
 * The build runtime `hyperloom.orchestrator.enablement.runtime` (`adapters`,
   `build_actions`, `build_utils`, `stack_actions`, `targeted_build`) is
   `hyperloom.build_runtime`, with the same module names. Its log lines name
-  the logger `hyperloom.build_runtime.<module>`, and a detached targeted build
-  runs as `python -m hyperloom.build_runtime.targeted_build`: change a log
-  filter or a process match that names the old path.
+  the logger `hyperloom.build_runtime.<module>`: change a log filter that
+  names the old path.
 * The shipped baseline and profile configurations moved from
   `hyperloom/inference_optimizer/assets/configs/` to `hyperloom/rounds/configs/`,
   in the wheel as in a source checkout, with the same file names. Change a
@@ -1154,9 +1456,8 @@ message changes.
 
 * The names other packages used lost their leading underscore:
   `build_specialist_env` (no longer re-exported by `agent_runner`),
-  `codex_mcp_config`, `write_private_codex_config`,
-  `codex_provider_resolver_overlay`, `launch_env.point_into_sandbox` and
-  `dsh_launch.prepare_home`. The reap loop and the tree kill are
+  `codex_mcp_config`, `write_private_codex_config` and
+  `launch_env.point_into_sandbox`. The reap loop and the tree kill are
   `hyperloom.agent_runtime.reap.reap` and `kill_tree_of`, with the poll
   interval and quiet window in a `ReapPolicy`.
 

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.agent_runtime.agent_runner import AgentConfigError, McpEndpoint
+from hyperloom.agent_runtime.agent_backend import AgentConfigError, McpEndpoint
 from hyperloom.agent_runtime.tests._agent_fixtures import (
     TOKEN,
     TOKEN_ENV,

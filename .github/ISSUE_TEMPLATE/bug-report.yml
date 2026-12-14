@@ -62,10 +62,10 @@ body:
     attributes:
       label: Which phase failed?
       options:
-        - Setup / baseline
-        - Profiling / analysis
-        - Optimization loop
-        - Report / delivery
+        - Setup
+        - PRELUDE (baseline, profile)
+        - EXPLORE (branches, tests)
+        - FINAL / CLOSE (choice, report)
         - Other
     validations:
       required: true

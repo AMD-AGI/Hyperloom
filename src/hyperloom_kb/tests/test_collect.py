@@ -11,24 +11,12 @@ from typing import Any
 import pytest
 import yaml
 
-from hyperloom_kb import (
-    PACKAGED_DECLARATION,
-    TEXT_MAX_BYTES,
-    ConfigurationError,
-    ExperienceDeclaration,
-    ExperienceHTTPService,
-    FieldDeclaration,
-    FileRef,
-    HTTPServiceConfig,
-    LLMQueryPlanner,
-    NoOpExperienceKB,
-    ObjectiveDeclaration,
-    PlannerConfiguration,
-    RemoteClient,
-    RemoteConfig,
-    RemoteExperienceKB,
-    create_http_server,
-)
+from hyperloom_kb import PACKAGED_DECLARATION, NoOpExperienceKB, RemoteClient, RemoteConfig, RemoteExperienceKB
+from hyperloom_kb.schema import TEXT_MAX_BYTES, ExperienceDeclaration, FieldDeclaration, FileRef, ObjectiveDeclaration
+from hyperloom_kb.config import ConfigurationError
+from hyperloom_kb.experience_service import ExperienceHTTPService, HTTPServiceConfig
+from hyperloom_kb.knowledge_read import LLMQueryPlanner, PlannerConfiguration
+from hyperloom_kb.http_service import create_http_server
 from hyperloom_kb.collect import (
     MappingError,
     SourceDocumentError,

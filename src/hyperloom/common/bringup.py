@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any
 
-from hyperloom.common.env_safety import redact_secret_values
+from hyperloom_common.secret_values import redact_secret_values
 
 #: Replaces an absolute session path in an excerpt.
 SESSION_PLACEHOLDER = "<session>"

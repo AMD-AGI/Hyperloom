@@ -29,7 +29,7 @@ not inherit the environment sourced during installation.
 
 ## Starting a session with `hyperloom run`
 
-`hyperloom run` is `hyperloom-multibranch run` (also `python -m hyperloom_multibranch run`, installed with Hyperloom)
+`hyperloom run` (also `python -m hyperloom run`) is `hyperloom-multibranch run`, installed with Hyperloom,
 with one default changed: **it opens one branch, where `hyperloom-multibranch run` opens four.** The same command
 line therefore gives a different session under each name; pass `--max-branches N` to either for the same one. The
 other subcommands of `hyperloom-multibranch` are `review` (see [Review the agent map](multibranch-review-gate.md)),
@@ -51,10 +51,12 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   `hyperloom conc-sweep SESSION_DIR` are `hyperloom-multibranch run --resume`, `final-only` and `conc-sweep`. Either
   name continues, finishes or sweeps a session the other started, on the branch count its manifest holds.
 - **The command behind it:** `hyperloom run`, `hyperloom final-only`, `hyperloom conc-sweep`, `hyperloom review`
-  and `hyperloom enablement` replace themselves with `python -m hyperloom_multibranch` on the running interpreter, so the process an operator
-  started is the command's, help and error messages are `hyperloom-multibranch`'s, and no console script needs to be
-  on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). `hyperloom run` adds
-  `--max-branches 1` to the command line it hands over unless that line gives `--max-branches` or `--resume`, in any
+  and `hyperloom enablement` run the session command (`hyperloom.cli.session`) in their own process, with the running
+  interpreter's `bin` directory first on `PATH`, so the process an operator started is the session's and no console
+  script needs to be on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). Its
+  help and usage, the prefix of its messages and the `component` tag of its judge and authoring LLM calls all say
+  `hyperloom`; the `hyperloom-multibranch` console script still exists and runs the same command. `hyperloom run` adds `--max-branches 1` to the command line it
+  hands over unless that line gives `--max-branches` or `--resume`, in any
   spelling `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only`, `conc-sweep`,
   `review` and `enablement` are handed over as given.
 
@@ -518,7 +520,7 @@ has no GPU: the round's test is what tries its change.
   setup commands, the installs (the built wheels from `installs/`, by name and from no index, then every other
   distribution an install changed, at the version it left), the whole files and the patched files. A setup command
   that held a credential is not in the script; it names the command without the credential and says so when it
-  runs. It ends with `python -m hyperloom_multibranch.enablement.environment environment.json`, which compares the
+  runs. It ends with `python -m hyperloom.enablement.environment environment.json`, which compares the
   versions and the stack facts with the record and exits 1 when they differ, 2 when they cannot be read; `PYTHON`
   names another interpreter than the one the run used. A session whose launcher names no image is identified by
   those stack facts, so one that was not rebuilt is refused on resume as running on another image.

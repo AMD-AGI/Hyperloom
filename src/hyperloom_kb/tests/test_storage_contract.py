@@ -6,23 +6,25 @@ from datetime import datetime, timezone
 
 import pytest
 
-from hyperloom_kb import (
+from hyperloom_kb.schema import (
     Experience,
     ExperienceDeclaration,
     ExperienceStatus,
     FieldDeclaration,
     FieldKind,
     FieldRole,
+    ObjectiveDeclaration,
+    Provenance,
+)
+from hyperloom_kb.storage import (
     ImmutableExperienceConflict,
     InMemoryExperienceStore,
     InsertStatus,
-    ObjectiveDeclaration,
-    Provenance,
     StorageContractError,
     StoredExperience,
-    derive_experience_id,
     experience_content_hash,
 )
+from hyperloom_kb.identity import derive_experience_id
 
 
 def declaration(*, objective: str = "throughput@v1") -> ExperienceDeclaration:

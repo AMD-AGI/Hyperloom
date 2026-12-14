@@ -10,8 +10,9 @@ import errno
 import hashlib
 import os
 import stat
+import urllib.parse
 from pathlib import Path
-from typing import IO, Callable, Iterator, Sequence
+from typing import IO, Callable, Sequence
 
 
 def is_private_dir(directory: Path | str) -> bool:
@@ -166,41 +167,6 @@ def append_text_nofollow(base: Path, rel: Sequence[str], text: str, *, mode: int
         handle.write(text)
 
 
-def read_text_below_nofollow(base: Path, rel: Sequence[str]) -> str:
-    """Return the UTF-8 text of the regular file ``base/<rel...>``, opening every component without following a link."""
-    *dirs, name = rel
-    dir_fd = _open_below(base, dirs, create=False)
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
-    finally:
-        os.close(dir_fd)
-    with os.fdopen(fd, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(errno.EINVAL, "not a regular file", str(Path(base, *rel)))
-        return handle.read().decode("utf-8", errors="replace")
-
-
-def regular_files_nofollow(base: Path, subdir: str, suffixes: Sequence[str]) -> Iterator[Path]:
-    """Sorted regular files ``base/subdir/*<suffix>``; nothing when ``subdir`` or an entry is a symlink."""
-    try:
-        dir_fd = _open_below(base, (subdir,), create=False)
-    except OSError:
-        return
-    try:
-        names = sorted(n for n in os.listdir(dir_fd) if n.endswith(tuple(suffixes)) and _is_regular(n, dir_fd))
-    finally:
-        os.close(dir_fd)
-    for name in names:
-        yield base / subdir / name
-
-
-def _is_regular(name: str, dir_fd: int) -> bool:
-    try:
-        return stat.S_ISREG(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
-    except OSError:
-        return False
-
-
 def relative_posix(path: Path, root: Path) -> str:
     """``path`` relative to ``root`` as a POSIX string, both resolved; ``str(path)`` when it is not under ``root``."""
     try:
@@ -232,3 +198,15 @@ def path_aliases(path: str | os.PathLike[str]) -> tuple[Path, ...]:
 def lies_within(path: str | os.PathLike[str], tree: str | os.PathLike[str]) -> bool:
     """Whether ``path``, by either of its names (:func:`path_aliases`), is ``tree`` or lies below it, by either of its."""
     return any(alias.is_relative_to(root) for alias in path_aliases(path) for root in path_aliases(tree))
+
+
+#: The scheme of a URL that names a path on this machine.
+FILE_URL = "file://"
+
+
+def local_path(value: str) -> str | None:
+    """The absolute path ``value`` names on this machine: an absolute path as written, or the path of a ``file://`` URL
+    with its ``%`` escapes decoded (``file:///srv/a%20b`` is ``/srv/a b``); ``None`` for anything else, such as a remote
+    URL or a relative path."""
+    path = urllib.parse.unquote(value.removeprefix(FILE_URL)) if value.startswith(FILE_URL) else value
+    return path if os.path.isabs(path) else None

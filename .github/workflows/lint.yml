@@ -81,13 +81,6 @@ jobs:
         id: broad_suppress
         run: python scripts/check_broad_suppress.py src scripts
 
-      # The optimizer-not-imported contract sees runtime imports only. This
-      # holds every other mention of the two packages being removed (tests,
-      # strings, paths, shell, docs) to lists that only shrink, so it runs
-      # here, on documentation-only changes too.
-      - name: Check references to the optimizer packages
-        id: optimizer_references
-        run: python scripts/check_optimizer_references.py
 
   import-linter:
     name: import-linter (architecture contracts)
@@ -217,8 +210,6 @@ jobs:
           # the packages it does cover. Bandit above *does* scan kernelforge --
           # a security scanner has different economics than a type checker.
           pylint --errors-only \
-            hyperloom.inference_optimizer \
-            hyperloom.orchestrator \
             hyperloom.rounds \
             hyperloom.build_runtime \
             hyperloom.agents.framework \

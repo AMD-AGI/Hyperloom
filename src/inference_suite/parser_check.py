@@ -5,7 +5,7 @@
 
 The parser runs in the serving interpreter with the launch environment, after every patch on that path has taken
 effect, so a flag a patch adds is known. A flag the parser still does not have is refused, never dropped, and the
-refusal names the layer that set it: a candidate's flag costs the candidate, a base or user flag stops the line.
+refusal names the layer that set it.
 
 The parser resolves an unambiguous prefix of an option to that option, and everything that reads a launch by its
 flags knows an option by its whole name only. So a flag the parser takes by a prefix is refused as well, naming the

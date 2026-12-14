@@ -14,7 +14,6 @@ from hyperloom_common.fs_utils import (
     is_private_dir,
     read_bytes_nofollow,
     read_text_nofollow,
-    regular_files_nofollow,
     write_text_nofollow,
 )
 
@@ -76,20 +75,6 @@ def test_a_symlinked_directory_on_the_way_is_refused_and_nothing_is_written(tmp_
     assert list(outside.iterdir()) == []
 
 
-def test_listing_skips_symlinked_entries_and_a_symlinked_directory(tmp_path):
-    base = tmp_path / "wt"
-    (base / "patches").mkdir(parents=True)
-    (base / "patches" / "a.patch").write_text("a", encoding="utf-8")
-    (base / "patches" / "b.diff").write_text("b", encoding="utf-8")
-    (base / "patches" / "c.patch").symlink_to(tmp_path / "elsewhere")
-    assert [p.name for p in regular_files_nofollow(base, "patches", (".patch",))] == ["a.patch"]
-    other = tmp_path / "ws"
-    other.mkdir()
-    (other / "patches").symlink_to(base / "patches")
-    assert list(regular_files_nofollow(other, "patches", (".patch", ".diff"))) == []
-    assert list(regular_files_nofollow(tmp_path / "missing", "patches", (".patch",))) == []
-
-
 def test_a_link_above_the_base_is_followed_but_a_base_that_is_a_link_is_refused(tmp_path: Path):
     real = tmp_path / "real"
     (real / "worktree" / "patches").mkdir(parents=True)
@@ -105,7 +90,6 @@ def test_a_link_above_the_base_is_followed_but_a_base_that_is_a_link_is_refused(
     with pytest.raises(OSError):
         write_text_nofollow(swapped, ("patches", "_worktree_diff.patch"), "diff\n")
     assert sorted(p.name for p in (real / "worktree" / "patches").iterdir()) == ["a.patch"]
-    assert list(regular_files_nofollow(swapped, "patches", (".patch",))) == []
 
 
 def test_rewriting_lines_never_follows_a_planted_staging_name(tmp_path):
@@ -178,22 +162,6 @@ def test_appending_refuses_a_link_and_never_writes_through_it(tmp_path):
     (tmp_path / "ok.jsonl").write_text("a\n", encoding="utf-8")
     append_text_nofollow(tmp_path, ("ok.jsonl",), "b\n")
     assert (tmp_path / "ok.jsonl").read_text(encoding="utf-8") == "a\nb\n"
-
-
-def test_reading_below_a_base_refuses_a_swapped_directory_or_file(tmp_path):
-    from hyperloom_common.fs_utils import read_text_below_nofollow
-
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "f").write_text("secret", encoding="utf-8")
-    base = tmp_path / "base"
-    base.mkdir()
-    (base / "d").symlink_to(outside)
-    (base / "g").symlink_to(outside / "f")
-    with pytest.raises(OSError):
-        read_text_below_nofollow(base, ("d", "f"))
-    with pytest.raises(OSError):
-        read_text_below_nofollow(base, ("g",))
 
 
 def test_a_private_directory_is_this_accounts_own_not_a_link_and_only_it_can_write_it(tmp_path, monkeypatch):

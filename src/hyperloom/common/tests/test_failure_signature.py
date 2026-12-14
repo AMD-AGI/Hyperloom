@@ -30,8 +30,6 @@ from hyperloom.common.failure_signature import (
     FailureSignature,
     _extract_offending_file,
     classify_failure,
-    is_targeted_build_candidate,
-    runnable_decision,
 )
 
 
@@ -292,48 +290,6 @@ def test_a_payload_without_a_verdict_is_rejected() -> None:
         FailureSignature.from_dict({})
 
 
-# --- runnable_decision (the enablement gate) -------------------------------
-
-
-def test_runnable_pass_served_only() -> None:
-    """The workload measured the server, with no correctness check -> runs."""
-    runs, reason = runnable_decision(served=True, correctness_ok=None)
-    assert runs is True
-    assert "serves" in reason
-
-
-def test_runnable_pass_with_correctness() -> None:
-    """Served + correctness pass -> runs, reason mentions correctness."""
-    runs, reason = runnable_decision(served=True, correctness_ok=True)
-    assert runs is True
-    assert "correctness" in reason
-
-
-def test_runnable_fail_nothing_measured() -> None:
-    """No measurement means nothing was served, so still not runnable."""
-    runs, reason = runnable_decision(served=False, correctness_ok=None)
-    assert runs is False
-    assert "measured nothing" in reason
-
-
-def test_runnable_fail_correctness() -> None:
-    """Serves but fails correctness -> rejected."""
-    runs, reason = runnable_decision(served=True, correctness_ok=False)
-    assert runs is False
-    assert "correctness check failed" in reason
-
-
-def test_runnable_does_not_consult_the_boot_ladder() -> None:
-    """A served round is runnable even when no log marker witnessed the boot.
-
-    The ladder reads a capped window of the server log, so a build that logs
-    per kernel shape can push the readiness marker out of view. That must not
-    outrank the measurement the client actually took.
-    """
-    runs, _reason = runnable_decision(served=True, correctness_ok=True)
-    assert runs is True
-
-
 # --- New kinds: tokenizer_error, serve_flag, resource_constraint -----------
 
 
@@ -427,8 +383,6 @@ def test_a_hip_call_that_failed_while_running_is_not_a_missing_kernel(log: str) 
     assert sig.kind == HIP_RUNTIME_ERROR
     assert sig.kind != HIP_KERNEL_MISSING
     assert sig.bridge_layer == "rocm_hip"
-    # the enablement ladder still routes it as a compiled-layer gap, as it did when it shared the kind above
-    assert is_targeted_build_candidate(sig) is True
 
 
 #: The HIP runtime's queue abort when a kernel that is running faults, as it prints it to stderr before the process dies.
@@ -458,7 +412,6 @@ def test_an_hsa_queue_abort_is_a_gpu_fault_not_a_missing_kernel(log: str, status
     assert HIP_KERNEL_MISSING not in sig.secondary_kinds
     assert sig.offending_symbol == status
     assert sig.bridge_layer == "rocm_hip"
-    assert is_targeted_build_candidate(sig) is True
 
 
 @pytest.mark.parametrize(
@@ -533,50 +486,6 @@ def test_engine_capacity_is_a_resource_constraint_not_a_kernel_or_arch_gap() -> 
 def test_resource_constraint_no_kv_cache() -> None:
     sig = classify_failure("No GPU memory left for the KV cache. Please try enabling quantization")
     assert sig.kind == RESOURCE_CONSTRAINT
-
-
-# --- is_targeted_build_candidate (Rung 5 eligibility) ----------------------
-
-
-def test_targeted_build_candidate_build_bridge_layer() -> None:
-    sig = FailureSignature(kind=IMPORT_ERROR, bridge_layer="build")
-    assert is_targeted_build_candidate(sig) is True
-
-
-def test_targeted_build_candidate_rocm_hip_bridge_layer() -> None:
-    sig = FailureSignature(kind=HIP_KERNEL_MISSING, bridge_layer="rocm_hip")
-    assert is_targeted_build_candidate(sig) is True
-
-
-def test_targeted_build_candidate_hip_kernel_missing_kind() -> None:
-    sig = FailureSignature(kind=HIP_KERNEL_MISSING, bridge_layer="")
-    assert is_targeted_build_candidate(sig) is True
-
-
-def test_targeted_build_candidate_pure_python_dtype_rejected() -> None:
-    """A dtype guard with no native evidence is a pure-Python gap, not a compiled one."""
-    sig = FailureSignature(kind=UNSUPPORTED_DTYPE, bridge_layer="framework", raw_excerpt="dtype bf16 is not supported")
-    assert is_targeted_build_candidate(sig) is False
-
-
-def test_targeted_build_candidate_native_dtype_from_symbol() -> None:
-    sig = FailureSignature(
-        kind=UNSUPPORTED_DTYPE,
-        bridge_layer="framework",
-        offending_symbol="aiter::fp4_moe",
-    )
-    assert is_targeted_build_candidate(sig) is True
-
-
-def test_targeted_build_candidate_native_dtype_from_log() -> None:
-    sig = FailureSignature(kind=UNSUPPORTED_DTYPE, bridge_layer="framework")
-    log = "torch.ops._C.fp4_gemm undefined symbol: _ZN5aiter..."
-    assert is_targeted_build_candidate(sig, log) is True
-
-
-def test_targeted_build_candidate_framework_python_gap_rejected() -> None:
-    sig = FailureSignature(kind=MISSING_MODEL_ARCH, bridge_layer="framework")
-    assert is_targeted_build_candidate(sig) is False
 
 
 # --- _extract_offending_file -----------------------------------------------

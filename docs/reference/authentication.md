@@ -264,17 +264,8 @@ export CLAUDE_MODEL=your-gateway-orchestration-model
 export CODEX_MODEL=your-gateway-kernel-model
 ```
 
-Custom orchestration models are allowed by default: preflight validates the
-chosen `CLAUDE_MODEL` against your gateway's `/models` catalog. To restore the
-stricter AMD Claude allowlist (`claude-opus-5-5` preferred, `claude-opus-5` /
-`claude-opus-4-8` / `claude-opus-4-7` / `claude-opus-4-6` fallback), set
-`INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL=0`.
-
-A gateway that exposes no `/models` route cannot be probed; preflight warns and
-proceeds instead of refusing to start, so no opt-in is needed for that case.
-
-`hyperloom-multibranch` asks the same catalog for the model its roles run on
-when they run on Claude, and is stricter: a catalog that does not list
+A session asks your gateway's `/models` catalog for the model its roles run on
+when they run on Claude: a catalog that does not list
 `CLAUDE_MODEL` refuses the session rather than falling back to another model,
 and so does a catalog that cannot be read (a network, certificate or
 authentication failure), exit code 1 before anything is created. It asks only

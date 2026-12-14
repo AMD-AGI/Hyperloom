@@ -9,7 +9,7 @@ import pytest
 
 from hyperloom.roofline import roofline_ceiling as rc
 from hyperloom.roofline import roofline_model_meta as rmm
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
+from hyperloom.tests.session_fixtures import MI355X_CARD
 
 
 def _split(cfg: dict, layers: int, experts: int) -> tuple[int, int]:

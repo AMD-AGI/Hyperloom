@@ -22,8 +22,6 @@ def test_ready_stamp_round_trips_through_its_file(tmp_path: Path) -> None:
     assert layout.ready_stamp.read_text(encoding="utf-8") == "1762400000.125 312.500\n"
     assert layout.read_ready_stamp() == stamp
     assert sorted(path.name for path in tmp_path.iterdir()) == ["server_ready_at"]
-    layout.clear_ready_stamp()
-    assert layout.read_ready_stamp() is None
 
 
 def test_a_reused_server_stamps_no_boot() -> None:

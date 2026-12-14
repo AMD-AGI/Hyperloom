@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.coerce import to_float, to_int
+from hyperloom.common.agentx_workload import find_aiperf_artifact
+from hyperloom_common.coerce import to_int
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT
 from inference_suite.contracts import Report
 
@@ -17,6 +19,9 @@ from .gpu.gpu_metrics import gpu_metrics_from_report
 from .round_folder import RoundFolder
 
 log = logging.getLogger(__name__)
+
+_SHAPE_PERCENTILES = ("avg", "p50", "p75", "p90", "p99")
+_AIPERF_SUMMARY = "profile_export_aiperf.json"
 
 
 def _round_gpu_power(report: Report) -> dict[str, Any]:
@@ -51,52 +56,34 @@ def extract_benchmark_measurement(run_dir: Path) -> dict[str, Any]:
     return measurement
 
 
-def _add_agentx_timeline_fields(measurement: dict[str, Any], workspace: Path | None) -> None:
+def _add_agentx_timeline_fields(measurement: dict[str, Any], workspace: Path) -> None:
     """The checkpoint median and the replayed corpus shape, both read from the aiperf exports under ``workspace``."""
-    from hyperloom.rounds.workload.agentx_report import measured_corpus_shape
-
     from .workload.agentx_checkpoint import workspace_checkpoint_p50
 
     measurement[GRADED_INTVTY_P50_CHECKPOINT] = workspace_checkpoint_p50(workspace)
-    if corpus_shape := measured_corpus_shape(workspace):
+    if corpus_shape := _measured_corpus_shape(workspace):
         measurement["agentx_corpus_shape"] = corpus_shape
 
 
-def _is_scriptable_measurement(result: dict[str, Any]) -> bool:
-    """Return whether a measurement came from a scriptable (server-less) run."""
-    from hyperloom.frameworks import framework_registry
-
-    if str(result.get("workload_kind") or "").strip().lower() == framework_registry.SCRIPTABLE:
-        return True
-    if result.get("quality_gate") is not None:
-        return True
-    return framework_registry.is_scriptable(result.get("framework"))
-
-
-def is_valid_measurement(result: dict[str, Any] | None) -> bool:
-    """Return whether a measurement reflects a usable benchmark result."""
-    if not isinstance(result, dict):
-        return False
-    output_tput = to_float(result.get("output_throughput"))
-    if output_tput is None or output_tput <= 0:
-        return False
-    if result.get("submission_valid") is False:
-        return False
-    # ``diagnostic_only`` comes only from a report mapper, whose verdict on the report stands.
-    if result.get("diagnostic_only") is not None and (
-        result.get("diagnostic_only") is not False or result.get("valid_measurement") is not True
-    ):
-        return False
-    if _is_scriptable_measurement(result):
-        # A scriptable run whose image-quality gate failed is not selectable, regardless of throughput.
-        from .accuracy_gate import quality_gate_passed
-
-        qg = result.get("quality_gate")
-        if not quality_gate_passed(qg, require=False):
-            return False
-        return True
-    completed = to_int(result.get("completed_requests"))
-    return completed is not None and completed > 0
+def _measured_corpus_shape(workspace: Path) -> dict[str, Any]:
+    """The ISL/OSL percentiles the round replayed, from aiperf's summary export; ``{}`` when there is none that parses
+    or it does not carry both."""
+    path = find_aiperf_artifact(workspace, _AIPERF_SUMMARY)
+    if path is None:
+        return {}
+    try:
+        export = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(export, dict):
+        return {}
+    shape: dict[str, Any] = {}
+    for key, name in (("isl", "input_sequence_length"), ("osl", "output_sequence_length")):
+        metric = export.get(name)
+        if not isinstance(metric, dict):
+            return {}
+        shape[key] = {p: int(metric[p]) for p in _SHAPE_PERCENTILES if isinstance(metric.get(p), (int, float))}
+    return {**shape, "source": "measured"} if all(shape.values()) else {}
 
 
 def round_succeeded(measurement: dict[str, Any]) -> bool:
@@ -132,26 +119,8 @@ def served_complete_protocol(result: dict[str, Any]) -> bool:
     return completed is not None and completed >= requested
 
 
-def find_server_logs(slot: Path) -> list[Path]:
-    """Return ``server.log`` files under ``slot``, largest first."""
-    try:
-        logs = list(slot.rglob("server.log"))
-    except OSError:
-        return []
-
-    def _size(path: Path) -> int:
-        """Best-effort byte size used to rank candidate logs (0 on error)."""
-        try:
-            return path.stat().st_size
-        except OSError:
-            return 0
-
-    return sorted(logs, key=_size, reverse=True)
-
-
 __all__ = [
     "extract_benchmark_measurement",
-    "is_valid_measurement",
     "round_succeeded",
     "served_complete_protocol",
 ]

@@ -11,7 +11,7 @@ import os
 import shlex
 import subprocess
 from dataclasses import replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Callable
 
 from hyperloom.agents.framework.isolation import checkout_ref, create_venv
@@ -27,7 +27,7 @@ from .build_utils import (
     sglang_wheel,
     write_rocm_constraints,
 )
-from .stack_actions import EnablementStackAction, FrameworkRuntime, ProvisionResult, RuntimeRequest
+from .stack_actions import EnablementStackAction, ProvisionResult, RuntimeRequest
 
 
 log = logging.getLogger(__name__)
@@ -154,16 +154,6 @@ def _resolved_packages(python_path: str, names: list[str], *, run: RunFn = _defa
     return {str(k): {str(kk): str(vv) for kk, vv in v.items()} for k, v in parsed.items()}
 
 
-def _site_packages(python_path: str, *, run: RunFn = _default_run) -> str:
-    """Return the directory ``python_path`` installs distributions into, or ``""``.
-
-    The attempt venv inherits the host's system site-packages, so a wheel
-    installed into it occupies this tree alone -- which is therefore the only
-    tree a patch against that wheel's sources can land in.
-    """
-    return _stdout([python_path, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], run=run)
-
-
 def _installed_version(python_path: str, package: str, *, run: RunFn = _default_run) -> str:
     """Return the installed version of ``package`` in ``python_path``, or ""."""
     return _stdout([python_path, "-c", f"import importlib.metadata as m; print(m.version({package!r}))"], run=run)
@@ -174,8 +164,6 @@ class BaseAdapter:
     """Base enablement adapter."""
 
     framework: str = ""
-    # The importable package's directory in the upstream repo.
-    package_path: str = ""
 
     def __init__(self, run: RunFn = _default_run) -> None:
         """Store the injectable subprocess shim (default: real subprocess)."""
@@ -239,17 +227,6 @@ class BaseAdapter:
         :data:`WHEELS_DIR`."""
         return WheelBuild(error=f"{self.framework or 'null'} adapter installs no checkout")
 
-    def source_import_root(self, framework_root: str) -> str:
-        """Return the import root relative to a source snapshot's ``files/`` dir.
-
-        The directory above the package when the checkout holds it, so a
-        ``python/sglang`` layout gives ``python`` and a top-level package none.
-        """
-        if not framework_root or not (Path(framework_root) / self.package_path).is_dir():
-            return ""
-        parent = PurePosixPath(self.package_path).parent.as_posix()
-        return "" if parent == "." else parent
-
 
 class NullAdapter(BaseAdapter):
     """Adapter for unknown / unsupported frameworks: acquires nothing, never raises."""
@@ -287,16 +264,8 @@ class _VenvProvisionMixin(BaseAdapter):
             reason=request.reason or f"{self.framework} editable checkout {repo_url}@{ref}",
         )
 
-    def _source_root_in(self, purelib: str) -> str:
-        """``purelib`` when the install put the framework there, else no tree: it is still imported from the shared one.
-
-        A runtime's source root is where its patches land, so it must be the
-        tree the server executes.
-        """
-        return purelib if (Path(purelib) / PurePosixPath(self.package_path).name).is_dir() else ""
-
-    def _prepare_attempt_venv(self, attempt_dir: Path) -> tuple[Path, Path]:
-        """Reset the provision log, create ``attempt_dir/venv`` and pin its ROCm stack; return (bin, python)."""
+    def _prepare_attempt_venv(self, attempt_dir: Path) -> Path:
+        """Reset the provision log, create ``attempt_dir/venv`` and pin its ROCm stack; return its python."""
         attempt_dir.mkdir(parents=True, exist_ok=True)
         (attempt_dir / _PROVISION_LOG).write_bytes(b"")
         bin_dir = attempt_dir / "venv" / "bin"
@@ -307,7 +276,7 @@ class _VenvProvisionMixin(BaseAdapter):
             replacing=self.framework,
             run=lambda argv, **_kwargs: self._run(argv, dict(os.environ), None),
         )
-        return bin_dir, bin_dir / "python"
+        return bin_dir / "python"
 
     def _checkout(self, repo_url: str, ref: str, dest: Path, attempt_dir: Path) -> subprocess.CompletedProcess:
         """Shallow-fetch ``ref`` of ``repo_url`` into ``dest`` and detach on it; returns the first failing step."""
@@ -329,7 +298,6 @@ class VllmRocmAdapter(_VenvProvisionMixin):
     """vLLM ROCm adapter: package installs over the image's ROCm vLLM."""
 
     framework = "vllm"
-    package_path = "vllm"
 
     def build_stack_action(self, request: RuntimeRequest) -> EnablementStackAction | None:
         """Packages only: a vLLM checkout compiles, which is a targeted build."""
@@ -353,7 +321,7 @@ class VllmRocmAdapter(_VenvProvisionMixin):
         """
         log_path = str(attempt_dir / _PROVISION_LOG)
         try:
-            bin_dir, python_path = self._prepare_attempt_venv(attempt_dir)
+            python_path = self._prepare_attempt_venv(attempt_dir)
         except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
             return ProvisionResult(ok=False, log_path=log_path, error=f"venv setup failed: {exc!r}")
 
@@ -369,27 +337,11 @@ class VllmRocmAdapter(_VenvProvisionMixin):
             return ProvisionResult(ok=False, log_path=log_path, error="attempt torch is not a ROCm build")
         if not verify_vllm_rocm(str(python_path), run=self._run):
             return ProvisionResult(ok=False, log_path=log_path, error="vLLM did not report a ROCm platform")
-        purelib = _site_packages(str(python_path), run=self._run)
-        if not purelib:
-            return ProvisionResult(ok=False, log_path=log_path, error="attempt interpreter reports no site-packages")
-
-        versions = {
-            "vllm": _installed_version(str(python_path), "vllm", run=self._run),
-            _TORCH: _installed_version(str(python_path), _TORCH, run=self._run),
-        }
-        resolved_packages = _resolved_packages(str(python_path), list(action.packages), run=self._run)
-        runtime = FrameworkRuntime(
-            bin_path=str(bin_dir),
-            python_path=str(python_path),
-            venv_root=str(attempt_dir / "venv"),
-            source_root=self._source_root_in(purelib),
-        )
         return ProvisionResult(
             ok=True,
-            runtime=runtime,
-            installed_versions={k: v for k, v in versions.items() if v},
+            python_path=str(python_path),
             log_path=log_path,
-            resolved_packages=resolved_packages,
+            resolved_packages=_resolved_packages(str(python_path), list(action.packages), run=self._run),
         )
 
 
@@ -397,7 +349,6 @@ class SglangAdapter(_VenvProvisionMixin):
     """SGLang adapter: editable checkout at a ref, package installs, or both."""
 
     framework = "sglang"
-    package_path = "python/sglang"
 
     def provision(self, action: EnablementStackAction, attempt_dir: Path) -> ProvisionResult:
         """Create an attempt venv, install SGLang from a checkout and/or the requested packages.
@@ -406,11 +357,10 @@ class SglangAdapter(_VenvProvisionMixin):
         """
         log_path = str(attempt_dir / _PROVISION_LOG)
         try:
-            bin_dir, python_path = self._prepare_attempt_venv(attempt_dir)
+            python_path = self._prepare_attempt_venv(attempt_dir)
         except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
             return ProvisionResult(ok=False, log_path=log_path, error=f"venv setup failed: {exc!r}")
 
-        pythonpath_prefix = ""
         resolved_ref = ""
         if action.acquisition_method == "editable_ref":
             if not action.repo_url or not action.ref:
@@ -429,19 +379,9 @@ class SglangAdapter(_VenvProvisionMixin):
                     cp = self._pip_install(python_path, list(action.packages), attempt_dir, editable=target)
             except (OSError, ValueError) as exc:
                 return ProvisionResult(ok=False, log_path=log_path, error=f"no ROCm install of {action.ref}: {exc}")
-            pythonpath_prefix = str(checkout / "python")
-            # The editable install imports straight out of the clone, and its
-            # diffs are cut against the repo root that holds ``python/sglang``.
-            source_root = str(checkout)
             resolved_ref = _resolved_clone_ref(str(checkout), run=self._run)
         elif action.acquisition_method == "wheel":
             cp = self._pip_install(python_path, list(action.packages), attempt_dir, index_url=action.index_url)
-            purelib = _site_packages(str(python_path), run=self._run)
-            if not purelib:
-                return ProvisionResult(
-                    ok=False, log_path=log_path, error="attempt interpreter reports no site-packages"
-                )
-            source_root = self._source_root_in(purelib)
         else:
             return ProvisionResult(ok=False, log_path=log_path, error=f"unsupported method {action.acquisition_method}")
 
@@ -449,23 +389,12 @@ class SglangAdapter(_VenvProvisionMixin):
             return ProvisionResult(ok=False, log_path=log_path, error=f"install failed: {_failure_tail(cp)}")
         if not verify_torch_is_rocm(str(python_path), run=self._run):
             return ProvisionResult(ok=False, log_path=log_path, error="attempt torch is not a ROCm build")
-        resolved_packages = _resolved_packages(str(python_path), list(action.packages), run=self._run)
-
-        versions = {"sglang": _installed_version(str(python_path), "sglang", run=self._run)}
-        runtime = FrameworkRuntime(
-            bin_path=str(bin_dir),
-            python_path=str(python_path),
-            venv_root=str(attempt_dir / "venv"),
-            pythonpath_prefix=pythonpath_prefix,
-            source_root=source_root,
-        )
         return ProvisionResult(
             ok=True,
-            runtime=runtime,
-            installed_versions={k: v for k, v in versions.items() if v},
+            python_path=str(python_path),
             log_path=log_path,
             resolved_ref=resolved_ref,
-            resolved_packages=resolved_packages,
+            resolved_packages=_resolved_packages(str(python_path), list(action.packages), run=self._run),
         )
 
     def checkout_wheel(self, attempt_dir: Path) -> WheelBuild:
@@ -484,32 +413,10 @@ class SglangAdapter(_VenvProvisionMixin):
             return WheelBuild(error=f"no ROCm wheel of the checkout: {exc}")
 
 
-class AtomAdapter(BaseAdapter):
-    """Atom adapter: no runtime acquisition."""
-
-    framework = "atom"
-    package_path = "atom"
-
-
-class LlamacppAdapter(BaseAdapter):
-    """llama.cpp adapter: a native server, built rather than pip-installed."""
-
-    framework = "llamacpp"
-
-
-class LoomAdapter(BaseAdapter):
-    """AMD Loom adapter: a native server from the installed hrx-loom SDK, no runtime acquisition."""
-
-    framework = "loom"
-
-
-# Registry: one adapter class per framework. Extend here (single source).
+# The frameworks that acquire an attempt runtime; any other gets a NullAdapter.
 _ADAPTERS: dict[str, type[BaseAdapter]] = {
     "vllm": VllmRocmAdapter,
     "sglang": SglangAdapter,
-    "atom": AtomAdapter,
-    "llamacpp": LlamacppAdapter,
-    "loom": LoomAdapter,
 }
 
 
@@ -523,10 +430,7 @@ def get_adapter(framework: str | None, *, run: RunFn = _default_run) -> BaseAdap
 
 
 __all__ = [
-    "AtomAdapter",
     "BaseAdapter",
-    "LlamacppAdapter",
-    "LoomAdapter",
     "NullAdapter",
     "SglangAdapter",
     "VllmRocmAdapter",

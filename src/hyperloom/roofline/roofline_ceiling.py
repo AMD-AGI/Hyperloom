@@ -5,32 +5,14 @@
 
 from __future__ import annotations
 
-import json
-import os
+import dataclasses as _dc
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Mapping, NamedTuple
 
-import yaml
-
-from hyperloom_common.gpu_card import GpuCard, session_card
-from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
-from hyperloom.common.model_paths import resolve_local_model_dir
-from hyperloom.frameworks import framework_registry
-from hyperloom.launch.server_args import server_arg_value
-from hyperloom.roofline.roofline_model_meta import (
-    HIDDEN_SIZE_KEY,
-    NUM_HIDDEN_LAYERS_KEY,
-    QUANT_WEIGHT_BYTES,
-    ModelMeta,
-    active_bytes,
-    config_int,
-    load_model_meta,
-    resolve_dtype_bytes,
-)
+from hyperloom_common.gpu_card import GpuCard
+from hyperloom.roofline.roofline_model_meta import ModelMeta, active_bytes, load_model_meta
 
 
-#: The other tags a run's config or server args spell each precision as.
+#: The other tags each precision is spelled as.
 _PRECISION_SPELLINGS: dict[str, tuple[str, ...]] = {
     "bf16": ("bfloat16",),
     "fp16": ("float16",),
@@ -43,222 +25,11 @@ _PRECISION_TAGS: dict[str, str] = {
 }
 
 
-#: Point ``benchmark.envs`` keys that carry the runtime server args for the
-#: text-serving frameworks. The baseline yaml only ever sets the one matching
-#: its framework, so reading these and concatenating is safe.
-_RUNTIME_SERVER_ARG_ENV_KEYS = tuple(
-    spec.extra_args_env
-    for name, spec in framework_registry.FRAMEWORKS.items()
-    if not framework_registry.is_scriptable(name)
-)
-
-
-@dataclass(frozen=True)
-class RuntimeWorkload:
-    """Runtime workload config used by the roofline ceiling."""
-
-    model_path: str
-    gpu_type: str
-    card: GpuCard | None
-    precision: str
-    framework: str
-    tp: int
-    concurrency: int
-    isl: int
-    osl: int
-    server_args: str
-
-
-#: What the roofline reads when there is no accepted baseline point: every field falls back to ``state``.
-_NO_BASELINE_POINT = BenchmarkPoint.from_document({"benchmark": {}})
-
-
-def _baseline_point(state: Any) -> BenchmarkPoint:
-    """The materialized point of the accepted baseline anchor.
-
-    ``last_baseline`` is the latest attempt, which may be a rejected re-baseline or, inside promotion, the
-    attempt before the one being promoted; ``baseline_config_path`` is set when an anchor is accepted.
-    """
-    cfg_path = str(getattr(state, "baseline_config_path", "") or "")
-    if not cfg_path:
-        return _NO_BASELINE_POINT
-    try:
-        return read_benchmark_point(Path(cfg_path))
-    except (OSError, ValueError, yaml.YAMLError):  # an unreadable or malformed config falls back to state
-        return _NO_BASELINE_POINT
-
-
-def _env_int(envs: Mapping[str, Any], key: str) -> int:
-    """Read a positive integer from an env mapping."""
-    raw = envs.get(key)
-    if raw is None:
-        return 0
-    try:
-        parsed = int(raw)
-        return parsed if parsed > 0 else 0
-    except (TypeError, ValueError):
-        return 0
-
-
-def _server_args_from_envs(envs: Mapping[str, Any]) -> str:
-    """Assemble server CLI args from recognized env keys."""
-    parts = [
-        str(envs[k]).strip() for k in _RUNTIME_SERVER_ARG_ENV_KEYS if isinstance(envs.get(k), str) and envs[k].strip()
-    ]
-    return " ".join(parts)
-
-
-def read_baseline_server_args(state: Any) -> str:
-    """Read the runtime server args from the materialized baseline yaml."""
-    return _server_args_from_envs(_baseline_point(state).envs)
-
-
-def _server_args_env_override(entry: Any) -> str:
-    """Return framework server args pinned via ``extra_envs``."""
-    if not isinstance(entry, dict):
-        return ""
-    envs = entry.get("extra_envs") or {}
-    if isinstance(envs, dict):
-        return _server_args_from_envs(envs)
-    return ""
-
-
-def _server_args_payload(entry: Any) -> str:
-    """Return framework-neutral overlay server args from an entry."""
-    if not isinstance(entry, dict):
-        return ""
-    for key in ("candidate_extra_server_args", "extra_server_args", "extra_args"):
-        val = entry.get(key)
-        if isinstance(val, str) and val.strip():
-            return val.strip()
-    return ""
-
-
-def _achieved_arm_source(state: Any) -> str:
-    """Which arm the roofline ``achieved`` throughput comes from."""
-    t = (getattr(state, "current_best", None) or {}).get("tput")
-    if isinstance(t, (int, float)) and t > 0:
-        return "current_best"
-    return "baseline"
-
-
-def _collect_runtime_server_args(state: Any, *, arm: str | None = None) -> str:
-    """Server args for the arm the ceiling is actually compared against."""
-    base_args = read_baseline_server_args(state)
-    resolved_arm = arm or _achieved_arm_source(state)
-    if resolved_arm == "current_best":
-        current_best = getattr(state, "current_best", None)
-        override = _server_args_env_override(current_best)
-        if override:
-            return override
-        overlay = _server_args_payload(current_best)
-        return " ".join(p for p in (base_args, overlay) if p)
-    return base_args
-
-
-def _runtime_gpu_type(state: Any) -> str:
-    return str(getattr(state, "gpu_type", "") or os.environ.get("GPU_TYPE", ""))
-
-
-def resolve_runtime_workload(
-    state: Any,
-    *,
-    arm: str | None = None,
-) -> RuntimeWorkload:
-    """Resolve runtime workload fields from baseline yaml plus overlay args."""
-    point = _baseline_point(state)
-    envs = point.envs
-
-    def _state_int(name: str) -> int:
-        """Read a positive integer attribute from ``state``."""
-        try:
-            parsed = int(getattr(state, name, 0) or 0)
-            return parsed if parsed > 0 else 0
-        except (TypeError, ValueError):
-            return 0
-
-    return RuntimeWorkload(
-        model_path=str(point.model or getattr(state, "model_path", "") or ""),
-        gpu_type=_runtime_gpu_type(state),
-        card=session_card(),
-        precision=str(point.precision or getattr(state, "precision", "") or ""),
-        framework=str(point.framework or getattr(state, "framework", "") or ""),
-        tp=_env_int(envs, "TP") or _state_int("tp"),
-        concurrency=_env_int(envs, "CONC") or _state_int("conc") or 1,
-        isl=_env_int(envs, "ISL") or _state_int("isl"),
-        osl=_env_int(envs, "OSL") or _state_int("osl"),
-        server_args=_collect_runtime_server_args(state, arm=arm),
-    )
-
-
-@dataclass(frozen=True)
-class RuntimeDtype:
-    """Resolved runtime precision provenance for the roofline ceiling."""
-
-    weight_dtype_bytes: float
-    activation_dtype_bytes: float
-    weight_dtype_tag: str
-    quantization: str
-    source: str
-    compute_precision_tag: str = ""
-
-
-def resolve_runtime_dtype(
-    state: Any,
-    meta: "ModelMeta",
-    *,
-    arm: str | None = None,
-) -> RuntimeDtype:
-    """Resolve the runtime weight/activation dtype from the actual run."""
-    runtime = resolve_runtime_workload(state, arm=arm)
-    args = runtime.server_args
-    quant = server_arg_value(args, "--quantization").lower()
-    dtype_arg = server_arg_value(args, "--dtype").lower()
-
-    act_bytes = max(resolve_dtype_bytes(dtype_arg) if dtype_arg else 2.0, 2.0)
-
-    if quant and quant in QUANT_WEIGHT_BYTES:
-        wb = QUANT_WEIGHT_BYTES[quant]
-        return RuntimeDtype(
-            weight_dtype_bytes=wb,
-            activation_dtype_bytes=act_bytes,
-            weight_dtype_tag=quant,
-            quantization=quant,
-            source="server_args_quantization",
-            compute_precision_tag=_compute_tag_for_bytes(wb),
-        )
-    # On-disk weights already sub-bf16 → pre-quantized checkpoint.
-    meta_w_bytes = float(getattr(meta, "weight_dtype_bytes", 0.0) or 0.0)
-    if 0 < meta_w_bytes < 2.0:
-        wb = meta_w_bytes
-        return RuntimeDtype(
-            weight_dtype_bytes=wb,
-            activation_dtype_bytes=act_bytes,
-            weight_dtype_tag="quantization_config",
-            quantization="quantization_config",
-            source="quantization_config",
-            compute_precision_tag=_compute_tag_for_bytes(wb),
-        )
-    if dtype_arg:
-        b = resolve_dtype_bytes(dtype_arg)
-        return RuntimeDtype(
-            weight_dtype_bytes=b,
-            activation_dtype_bytes=act_bytes,
-            weight_dtype_tag=dtype_arg,
-            quantization="none",
-            source="server_args_dtype",
-            compute_precision_tag=_compute_tag_for_bytes(b),
-        )
-    # No weight-quantization signal: serve at the checkpoint dtype, floored at bf16.
-    cfg_b = min(meta_w_bytes, 2.0) if meta_w_bytes > 0 else 2.0
-    return RuntimeDtype(
-        weight_dtype_bytes=cfg_b,
-        activation_dtype_bytes=act_bytes,
-        weight_dtype_tag="config_torch_dtype",
-        quantization="none",
-        source="config_torch_dtype",
-        compute_precision_tag=_compute_tag_for_bytes(cfg_b),
-    )
+def _served_weight_bytes(meta: ModelMeta) -> float:
+    """Bytes per weight the server reads with no quantization flag: the checkpoint's own dtype, at most bf16's two (a
+    pre-quantized checkpoint keeps its own); bf16 when the checkpoint names none."""
+    stored = float(meta.weight_dtype_bytes or 0.0)
+    return min(stored, 2.0) if stored > 0 else 2.0
 
 
 def _compute_tag_for_bytes(weight_bytes: float) -> str:
@@ -272,12 +43,10 @@ def _compute_tag_for_bytes(weight_bytes: float) -> str:
     return "fp32"
 
 
-def apply_runtime_dtype(meta: "ModelMeta", rt: RuntimeDtype) -> "ModelMeta":
-    """Rescale runtime weights; experts stored at a precision of their own keep it."""
-    import dataclasses as _dc
-
+def apply_runtime_dtype(meta: ModelMeta, weight_dtype_bytes: float) -> ModelMeta:
+    """Rescale the weights to ``weight_dtype_bytes`` per element; experts stored at a precision of their own keep it."""
     cfg_b = float(meta.weight_dtype_bytes or 0.0)
-    rt_b = float(rt.weight_dtype_bytes or 0.0)
+    rt_b = float(weight_dtype_bytes or 0.0)
     if cfg_b <= 0 or rt_b <= 0 or abs(cfg_b - rt_b) < 1e-9:
         return _dc.replace(meta, weight_dtype_bytes=rt_b or cfg_b)
     scale = rt_b / cfg_b
@@ -422,217 +191,20 @@ def _activation_kv_dtype_bytes(meta: ModelMeta) -> float:
     return max(float(meta.weight_dtype_bytes or 2.0), 2.0)
 
 
-def _read_diffusion_num_steps(state: Any) -> int:
-    """Read the denoising step count from the baseline yaml."""
-    return _env_int(_baseline_point(state).envs, "XDIT_NUM_STEPS")
-
-
-def _read_diffusion_resolution(state: Any) -> tuple[int, int]:
-    """Read the image/frame resolution from the baseline yaml."""
-    try:
-        envs = _baseline_point(state).envs
-        return _env_int(envs, "XDIT_HEIGHT"), _env_int(envs, "XDIT_WIDTH")
-    except (AttributeError, TypeError, ValueError):
-        return 0, 0
-
-
-def _read_vae_geometry(model_path: str) -> tuple[int, int]:
-    """Read ``(vae_scale_factor, latent_channels)`` from ``<model>/vae/config.json``."""
-    try:
-        cfg = json.loads((Path(model_path) / "vae" / "config.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return 8, 0
-    if not isinstance(cfg, dict):
-        return 8, 0
-    boc = cfg.get("block_out_channels")
-    vae_scale = 2 ** (len(boc) - 1) if isinstance(boc, list) and boc else 8
-    latent_channels = config_int(cfg, "latent_channels")
-    return vae_scale, latent_channels
-
-
-def compute_diffusion_mem_img_per_sec(
-    *, card: GpuCard | None, num_gpus: int, weight_bytes: int, num_steps: int
-) -> float:
-    """Memory-roofline ceiling for diffusion image throughput (images/sec)."""
-    bw = _bandwidth_bytes_per_sec(card, num_gpus)
-    if weight_bytes <= 0 or num_steps <= 0 or bw <= 0:
-        return 0.0
-    per_step_s = weight_bytes / bw
-    total_s = num_steps * per_step_s
-    return 1.0 / total_s if total_s > 0 else 0.0
-
-
-class DitGeometry(NamedTuple):
-    """The DiT transformer shape the diffusion compute ceiling counts FLOPs for."""
-
-    params: int
-    latent_tokens: int
-    num_layers: int
-    hidden_size: int
-
-
-def _read_diffusion_dit_meta(model_path: str, *, height: int = 0, width: int = 0) -> DitGeometry | None:
-    """DiT transformer shape from ``<model>/transformer/config.json`` for the compute-bound diffusion ceiling."""
-    try:
-        cfg = json.loads((Path(model_path) / "transformer" / "config.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return None
-    if not isinstance(cfg, dict):
-        return None
-    # Every field below is attacker-shaped JSON, so a non-numeric value must degrade to "unreadable" rather than
-    # escape as TypeError past the caller.
-    try:
-        num_layers = config_int(cfg, "num_layers", NUM_HIDDEN_LAYERS_KEY)
-        num_single_layers = config_int(cfg, "num_single_layers")
-        hidden = config_int(cfg, HIDDEN_SIZE_KEY, "inner_dim")
-        if hidden <= 0:
-            hidden = config_int(cfg, "num_attention_heads") * config_int(cfg, "attention_head_dim", "head_dim")
-        _ps = cfg.get("patch_size")
-        patch = (_ps if isinstance(_ps, (list, tuple)) else [_ps]) or [1]
-        # A 3-element patch is (temporal, h, w): a video denoiser, whose token count needs the frame axis nothing in
-        # this module models.
-        video_patch = len(patch) >= 3
-        # A 2-element patch is (h, w) and need not be square, so keep both.
-        patch_h = int(patch[0] or 1) or 1
-        patch_w = int(patch[-1] or 1) or 1
-        sample = config_int(cfg, "sample_size")
-    except (TypeError, ValueError):
-        return None
-    if num_layers <= 0 or hidden <= 0:
-        return None
-
-    if video_patch:
-        # Only the compute side abstains.
-        latent_tokens = 0
-    elif sample > 0:
-        latent_tokens = (sample // patch_h) * (sample // patch_w)
-    else:
-        latent_tokens = _diffusion_latent_tokens_from_resolution(model_path, cfg, height, width)
-    if latent_tokens <= 0 and not video_patch:
-        return None
-
-    total_layers = num_layers + num_single_layers
-    param_layer_units = 2 * num_layers + num_single_layers if num_single_layers > 0 else num_layers
-    dit_params = 12 * param_layer_units * hidden * hidden
-    return DitGeometry(dit_params, latent_tokens, total_layers, hidden)
-
-
-def _diffusion_latent_tokens_from_resolution(
-    model_path: str, transformer_cfg: dict[str, Any], height: int, width: int
-) -> int:
-    """Latent-grid token count for a sample_size-less DiT from the runtime resolution."""
-    if height <= 0 or width <= 0:
-        return 0
-    vae_scale, latent_channels = _read_vae_geometry(model_path)
-    in_ch = config_int(transformer_cfg, "in_channels")
-    pack = 2
-    if in_ch > 0 and latent_channels > 0 and in_ch % latent_channels == 0:
-        ratio = in_ch // latent_channels
-        root = int(round(ratio**0.5))
-        if root >= 1 and root * root == ratio:
-            pack = root
-    downscale = max(vae_scale, 1) * max(pack, 1)
-    if downscale <= 0:
-        return 0
-    return (height // downscale) * (width // downscale)
-
-
-def compute_diffusion_compute_img_per_sec(target: ComputeTarget, dit: DitGeometry, *, num_steps: int) -> float:
-    """Compute-roofline ceiling for diffusion image throughput (images/sec)."""
-    peak_tflops, _ = _compute_peak(target)
-    latent_tokens = dit.latent_tokens
-    if peak_tflops <= 0 or dit.params <= 0 or latent_tokens <= 0 or num_steps <= 0:
-        return 0.0
-    linear = 2.0 * dit.params * latent_tokens
-    attn = 4.0 * max(dit.num_layers, 0) * (latent_tokens**2) * max(dit.hidden_size, 0)
-    flops_per_image = num_steps * (linear + attn)
-    if flops_per_image <= 0:
-        return 0.0
-    peak_flops = peak_tflops * 1e12 * max(target.num_gpus, 1)
-    return peak_flops / flops_per_image
-
-
-def _compute_diffusion_breakdown_from_state(state: Any, runtime: RuntimeWorkload) -> RooflineBreakdown:
-    """Diffusion (xDiT) roofline breakdown in images/sec."""
-    num_steps = _read_diffusion_num_steps(state)
-    if num_steps <= 0:
-        return _EMPTY_BREAKDOWN
-    # DiT geometry drives both the compute FLOP model and per-step memory IO.
-    height, width = _read_diffusion_resolution(state)
-    # ``model_path`` may be an HF repo id; resolve to the local diffusers dir so the DiT/VAE config reads work
-    # (load_model_meta re-resolves internally, so passing the resolved dir is harmless).
-    _resolved = resolve_local_model_dir(runtime.model_path)
-    model_dir = str(_resolved) if _resolved is not None else runtime.model_path
-    dit = _read_diffusion_dit_meta(model_dir, height=height, width=width)
-
-    # Need at least one weight source: DiT geometry OR the full-checkpoint size; bail only when both are missing.
-    meta = load_model_meta(model_dir, precision_hint=runtime.precision)
-    meta_bytes = int(meta.weight_bytes) if (meta is not None and meta.weight_bytes > 0) else 0
-    if dit is None and meta_bytes <= 0:
-        return _EMPTY_BREAKDOWN
-
-    # Per step only the DiT runs, so per-step memory IO is the DiT-only weight bytes; fall back to the full checkpoint
-    # when DiT geometry is unavailable.
-    cmp_img_s = 0.0
-    mem_bytes = meta_bytes
-    if dit is not None:
-        dit_weight_bytes = int(dit.params * resolve_dtype_bytes(runtime.precision or "bf16"))
-        if dit_weight_bytes > 0:
-            mem_bytes = dit_weight_bytes
-        # ``latent_tokens == 0`` means the geometry read resolved the weights but not the sequence length, so the
-        # memory bound above still holds.
-        if dit.latent_tokens > 0:
-            cmp_img_s = compute_diffusion_compute_img_per_sec(
-                ComputeTarget(
-                    card=runtime.card,
-                    num_gpus=runtime.tp,
-                    precision_tag=runtime.precision or "bf16",
-                ),
-                dit,
-                num_steps=num_steps,
-            )
-    mem_img_s = compute_diffusion_mem_img_per_sec(
-        card=runtime.card,
-        num_gpus=runtime.tp,
-        weight_bytes=mem_bytes,
-        num_steps=num_steps,
-    )
-    if mem_img_s <= 0 and cmp_img_s <= 0:
-        return _EMPTY_BREAKDOWN
-    peak, bound = select_peak_and_bound(mem_img_s, cmp_img_s)
-    return RooflineBreakdown(mem_img_s, cmp_img_s, peak, bound)
-
-
-def compute_roofline_breakdown_from_state(
-    state: Any,
-    *,
-    arm: str | None = None,
+def compute_roofline_breakdown(
+    model_path: str, *, card: GpuCard | None, precision: str, tp: int, shape: DecodeShape
 ) -> RooflineBreakdown:
-    """The run's ceiling: img/s for xDiT, none for other scriptable workloads, else the decode ceiling + T_mem/T_cmp sides."""
-    runtime = resolve_runtime_workload(state, arm=arm)
-    # Diffusion (xDiT) uses a distinct images/sec ceiling; other scriptable workloads have none.
+    """The decode ceiling of the model at ``model_path`` served on ``tp`` of ``card`` at ``shape``, with its T_mem and
+    T_cmp sides; empty without the card's memory bandwidth or a readable checkpoint."""
     # Without the memory side, the compute side alone would pass a memory-bound run off as compute-bound.
-    if runtime.card is None or not runtime.card.memory_bandwidth_gbps:
+    if card is None or not card.memory_bandwidth_gbps:
         return _EMPTY_BREAKDOWN
-    if (runtime.framework or "").strip().lower() == "xdit":
-        return _compute_diffusion_breakdown_from_state(state, runtime)
-    if framework_registry.is_scriptable(runtime.framework):
-        return _EMPTY_BREAKDOWN
-    meta = load_model_meta(
-        runtime.model_path,
-        precision_hint=runtime.precision,
-    )
+    meta = load_model_meta(model_path, precision_hint=precision)
     if meta is None:
         return _EMPTY_BREAKDOWN
-    # Rescale weights to the dtype the run actually read.
-    rt = resolve_runtime_dtype(state, meta, arm=arm)
-    meta = apply_runtime_dtype(meta, rt)
-    target = ComputeTarget(
-        card=runtime.card,
-        num_gpus=runtime.tp,
-        precision_tag=rt.compute_precision_tag or runtime.precision or "bf16",
-    )
-    shape = DecodeShape(isl=runtime.isl, osl=runtime.osl, concurrency=runtime.concurrency)
+    weight_bytes = _served_weight_bytes(meta)
+    meta = apply_runtime_dtype(meta, weight_bytes)
+    target = ComputeTarget(card=card, num_gpus=tp, precision_tag=_compute_tag_for_bytes(weight_bytes))
     mem = compute_theoretical_peak_output_tok_per_sec(
         meta,
         shape,
@@ -665,25 +237,6 @@ def compute_roofline_breakdown_from_state(
 
 
 # PerfModel per-op (bottom-up) roofline breakdown.
-
-#: Sessions recorded before vendor peaks were used everywhere can carry the ``achievable`` convention.
-_COMPUTE_PEAK_SOURCES = {
-    "vendor": "the card's vendor dense peak",
-    "unknown": "unavailable",
-}
-
-
-def resolve_compute_peak_provenance(target: ComputeTarget) -> dict[str, Any]:
-    """Provenance for the compute-peak TFLOPS used by every compute ceiling."""
-    tflops, convention = _compute_peak(target)
-    return {
-        "compute_peak_convention": convention,
-        "compute_peak_tflops": tflops,
-        "compute_peak_source": _COMPUTE_PEAK_SOURCES[convention],
-    }
-
-
-import dataclasses as _dc
 
 
 @_dc.dataclass(frozen=True)

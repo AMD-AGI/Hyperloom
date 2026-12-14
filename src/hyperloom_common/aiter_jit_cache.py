@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Resolve and transact AITER runtime JIT caches without importing AITER.
+"""Resolve and invalidate AITER runtime JIT caches without importing AITER.
 
 Callers authorize backup roots. This stdlib-only module owns package discovery,
-cache locations, scope, backup integrity, and filesystem operations, and can
+cache locations, module scope, and the moves into the backup, and can
 also be shipped as a standalone file to inference workers.
 """
 
@@ -109,25 +109,6 @@ def resolve_serving_context(
     return (package, build) if package is not None and build is not None else None
 
 
-def trusted_jit_build_dir(path: str | Path, expected: str | Path) -> bool:
-    """Check build-leaf identity against a caller-authorized destination.
-
-    Parent symlinks are allowed; build-leaf aliases are not, because module
-    cleanup operates on the lexical parent rather than the resolved leaf.
-    """
-    try:
-        path, expected = Path(path), Path(expected)
-        return (
-            path.name == expected.name == "build"
-            and not path.is_symlink()
-            and not expected.is_symlink()
-            and path.parent.resolve() == expected.parent.resolve()
-            and path.resolve() == expected.resolve()
-        )
-    except (OSError, RuntimeError, ValueError):
-        return False
-
-
 def _module_scope(modules: tuple[str, ...] | list[str] | None) -> list[str] | None:
     if modules is None:
         return None
@@ -196,7 +177,8 @@ def invalidate_jit_cache(
     jit_build, backup_dir = Path(jit_build), Path(backup_dir)
     record: dict[str, Any] = {"src": str(jit_build)}
     try:
-        if not trusted_jit_build_dir(jit_build, jit_build):
+        # A build-leaf alias is refused: module cleanup works on the lexical parent, not the resolved leaf.
+        if jit_build.name != "build" or jit_build.is_symlink():
             raise ValueError(f"JIT build leaf must be named build and must not be a symlink: {jit_build}")
         scope = _module_scope(modules)
         serving = _serving_modules(jit_build.parent, scope)
@@ -219,78 +201,3 @@ def invalidate_jit_cache(
     except (OSError, shutil.Error, ValueError, RuntimeError) as exc:
         record.update(status="failed", error=f"JIT cache invalidation failed: {exc}", rollback_errors=[])
     return record
-
-
-def _backup_directory(raw: str, src: Path, backup_root: str | Path) -> Path | None:
-    if not raw:
-        return None
-    saved = Path(raw)
-    resolved = saved.resolve()
-    root = Path(backup_root).resolve()
-    if resolved == root or not resolved.is_relative_to(root):
-        raise ValueError(f"untrusted jit/build backup path: {saved}")
-    if resolved.is_relative_to(src.resolve()) or src.resolve().is_relative_to(resolved):
-        raise ValueError(f"JIT backup overlaps the restore destination: {saved}")
-    if saved.is_symlink() or not saved.is_dir():
-        raise ValueError(f"backup path missing or not a regular directory: {saved}")
-    return saved
-
-
-def _restore_inventory(
-    record: dict[str, Any], src: Path, backup_root: str | Path, scope: list[str] | None
-) -> tuple[Path | None, list[Path]]:
-    backup_raw = str(record.get("backup_path") or "")
-    build_existed = record.get("build_existed", bool(backup_raw) or record["status"] != "clean")
-    if not isinstance(build_existed, bool) or build_existed != bool(backup_raw):
-        raise ValueError("incomplete or inconsistent JIT build backup record")
-    backup = _backup_directory(backup_raw, src, backup_root)
-    saved_modules = _backup_directory(str(record.get("modules_backup_path") or ""), src, backup_root)
-    modules = sorted(saved_modules.iterdir()) if saved_modules is not None else []
-    _require_regular_modules(modules)
-    names = record.get("module_names", [module.name for module in modules])
-    if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
-        raise ValueError("invalid serving-module inventory")
-    if sorted(names) != sorted(module.name for module in modules):
-        raise ValueError("incomplete serving-module backup")
-    if scope is not None and any(module.stem not in scope for module in modules):
-        raise ValueError("serving-module backup is outside the requested scope")
-    return backup, modules
-
-
-def restore_jit_cache(
-    record: dict[str, Any], expected_jit_build_dir: str | Path, backup_root: str | Path
-) -> dict[str, Any]:
-    """Restore a baseline after validating the entire record and backup inventory.
-
-    Selected restores delete only requested stems, including modules absent at
-    invalidation time. A null module_scope selects all modules; an empty or
-    absent scope is build-only. A legacy clean record needs no backup. Module
-    copies precede the build move so copy failure leaves the build backup
-    available for retry. Expected errors return status=failed.
-    """
-    if not isinstance(record, dict) or record.get("status") not in {"ok", "clean"}:
-        return {"status": "skipped", "reason": "no backup recorded"}
-    src_raw = str(record.get("src") or "")
-    if not src_raw:
-        return {"status": "skipped", "reason": "incomplete backup record"}
-    src = Path(src_raw)
-    try:
-        if not trusted_jit_build_dir(src, expected_jit_build_dir):
-            raise ValueError(f"jit/build src {src} does not match expected dir {expected_jit_build_dir}")
-        scope = _module_scope(record.get("module_scope", []))
-        backup, modules = _restore_inventory(record, src, backup_root, scope)
-        candidates = _serving_modules(src.parent, scope)
-        if any(module.is_dir() and not module.is_symlink() for module in candidates):
-            raise ValueError("candidate serving module must not be a directory")
-        for module in candidates:
-            module.unlink()
-        if src.exists():
-            shutil.rmtree(src)
-        src.parent.mkdir(parents=True, exist_ok=True)
-        for module in modules:
-            shutil.copy2(module, src.parent / module.name)
-        if backup is not None:
-            shutil.move(str(backup), str(src))
-    except (OSError, shutil.Error, ValueError, RuntimeError) as exc:
-        return {"status": "failed", "error": f"JIT cache restore failed: {exc}", "src": str(src)}
-    return {"status": "ok", "restored_to": str(src)}

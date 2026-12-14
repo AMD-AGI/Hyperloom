@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.checkpoint_quant import QUARK_LAYER_CONFIG_KEYS, checkpoint_format
-from hyperloom_common.coerce import optional_positive_int, to_int
+from hyperloom_common.coerce import to_int
 from hyperloom.common.model_paths import resolve_local_model_dir
 
 
@@ -137,44 +137,6 @@ def model_moe_runner_requires_aiter(model_path: str) -> bool:
         if any(_is_quark_mx_fp4_entry(entry) for entry in entries):
             return True
     return False
-
-
-def _model_is_moe(model_path: str) -> bool:
-    """Best-effort detect a Mixture-of-Experts model from config.json."""
-    data = load_model_config_dict(model_path)
-    if data is None:
-        return False
-    expert_keys = ("num_experts", "num_local_experts", "n_routed_experts")
-    for cfg in config_scopes(data):
-        for key in expert_keys:
-            val = cfg.get(key)
-            if isinstance(val, bool):
-                continue
-            if isinstance(val, int) and val > 1:
-                return True
-        if cfg.get("moe_intermediate_size"):
-            return True
-        if "moe" in str(cfg.get("model_type") or "").lower():
-            return True
-        if any("moe" in arch.lower() for arch in config_architectures(cfg)):
-            return True
-    return False
-
-
-def model_supports_aiter_ck_fused_moe(model_path: str, tp: int) -> bool:
-    """Whether aiter's CK fused-MoE can serve this checkpoint at this TP."""
-    if not _model_is_moe(model_path):
-        return True
-    data = load_model_config_dict(model_path)
-    if data is None:
-        return True
-    for cfg in config_scopes(data):
-        size = cfg.get("moe_intermediate_size")
-        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
-            continue
-        shards = max(1, int(tp or 1))
-        return (size // shards) % 128 == 0
-    return True
 
 
 def model_declared_quant_method(model_path: str) -> str:
@@ -571,30 +533,3 @@ def sparse_kv_block_size(model_path: str) -> int | None:
     if not isinstance(sparse, dict):
         return None
     return to_int(sparse.get("sparse_block_size"))
-
-
-# Path/architecture keyword fallbacks for model_class inference, used when the config carries no expert counts.
-_MODEL_CLASS_TEXT_KEYS = ("model_type", "attention_type", "attn_type")
-_MOE_KEYWORDS = ("moe", "mixtral", "deepseek-v2", "deepseek-v3", "deepseek-r1", "kimi", "glm-5", "glm5")
-_MLA_KEYWORDS = ("mla", "multi-head latent", "deepseek", "kimi", "glm-5", "glm5")
-_NSA_KEYWORDS = ("nsa", "native sparse attention", "glm-5", "glm5")
-
-
-def infer_model_class(model_path: str) -> str:
-    """Infer a deterministic model_class from local model metadata."""
-    raw_path = model_path.strip()
-    config = load_model_config_dict(raw_path) or {}
-    # A multimodal checkpoint keeps the language model one level down, so the expert counts and the LM architecture
-    # live there rather than at the top; a VL wrapper would otherwise classify as dense.
-    scopes = [config, *(config[k] for k in _TEXT_SCOPE_KEYS if isinstance(config.get(k), dict))]
-    expert_keys = (*_MOE_EXPERT_KEYS, "moe_num_experts")
-    has_experts = any(optional_positive_int(s.get(k)) for s in scopes for k in expert_keys)
-    text = " ".join(
-        [raw_path.lower()]
-        + [a.lower() for s in scopes for a in config_architectures(s)]
-        + [str(s[k]).lower() for s in scopes for k in _MODEL_CLASS_TEXT_KEYS if s.get(k)]
-    )
-    is_moe = has_experts or any(k in text for k in _MOE_KEYWORDS)
-    if is_moe and any(k in text for k in _MLA_KEYWORDS):
-        return "moe_mla_nsa" if any(k in text for k in _NSA_KEYWORDS) else "moe_mla"
-    return "moe_swa" if is_moe else "dense"

@@ -46,7 +46,7 @@ def _framework_launch(framework: str, entrypoint: tuple[str, ...], *args: tuple[
     if framework == "atom":
         query = replace(query, workload=Workload.FIXED, isl=1024, osl=1024)
     base = replace(launch.base, framework=framework, query=query, entrypoint=entrypoint)
-    flags = tuple(LaunchArg(flag, tuple(values), LayerSource.CANDIDATE) for flag, *values in args)
+    flags = tuple(LaunchArg(flag, tuple(values), LayerSource.USER) for flag, *values in args)
     return replace(launch, base=base, framework=replace(launch.framework, name=framework), args=flags)
 
 

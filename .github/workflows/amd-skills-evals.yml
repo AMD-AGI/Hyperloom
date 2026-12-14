@@ -20,8 +20,8 @@ name: AMD Skills Checks
 # listed here too, since structural resolves those and a missing target fails
 # the run.
 #
-# The behavioral leg is absent rather than switched off: it drives the real
-# optimizer, so it needs a GPU runner this repo's CI does not have, and on CPU
+# The behavioral leg is absent rather than switched off: it drives a real
+# session, so it needs a GPU runner this repo's CI does not have, and on CPU
 # it fails on the skill's own hardware preflight instead of on the skill.
 on:
   # PRs run via ``pull_request``; ``push`` is scoped to ``main`` so a same-repo

@@ -241,20 +241,18 @@ def test_runtime_python_exe_overrides_framework_python():
     assert envs["HYPERLOOM_FRAMEWORK_PYTHON"] == "/venv/bin/python3.11"
 
 
-def test_extended_framework_runtime_lands_in_yaml(tmp_path):
-    """An extended FrameworkRuntime.to_runtime_override lands end-to-end in YAML."""
-    from hyperloom.build_runtime.stack_actions import FrameworkRuntime
-
+def test_extended_runtime_override_lands_in_yaml(tmp_path):
+    """The prefixes, environment and entrypoint directory of an override land end-to-end in YAML."""
     base_yaml = _base_yaml(tmp_path)
     (tmp_path / "pkg").mkdir()
-    rt = FrameworkRuntime(
-        bin_path="/attempt/bin",
-        pythonpath_prefixes=(str(tmp_path / "pkg"),),
-        runtime_env={"INFERENCE_OPTIMIZER_AITER_JIT_DIR": str(tmp_path / "jit")},
-        entrypoint_bin_dir="/attempt/console",
-    )
     variant = GridVariant(name="rt5")
-    variant.runtime_override = rt.to_runtime_override()
+    variant.runtime_override = {
+        "path_prefix": "/attempt/bin",
+        "framework_bin": "/attempt/bin",
+        "pythonpath_prefixes": [str(tmp_path / "pkg")],
+        "runtime_env": {"INFERENCE_OPTIMIZER_AITER_JIT_DIR": str(tmp_path / "jit")},
+        "entrypoint_bin_dir": "/attempt/console",
+    }
 
     out_yaml = build_variant_yaml(
         GridRecipe(base_yaml_path=base_yaml),

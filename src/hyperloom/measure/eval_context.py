@@ -21,11 +21,6 @@ from hyperloom.common.outside_facts import CONTEXT_LENGTH_FLAGS, ENV_MAX_MODEL_L
 from hyperloom.contracts.recipe import RecipeError
 from inference_suite.argv import tokenize_server_args_preserving_json
 
-#: The point variable InferenceX derives the evaluation's ``max_length`` from.
-EVAL_CONTEXT_ENV = ENV_MAX_MODEL_LEN
-#: The server flags that set the context length a server serves, by the framework that takes them.
-CONTEXT_FLAGS = CONTEXT_LENGTH_FLAGS
-
 
 class EvalContextError(RecipeError):
     """A recipe's launch serves a context shorter than the one its test's accuracy evaluation runs in."""
@@ -41,7 +36,7 @@ class ServedContext(NamedTuple):
 def eval_context(envs: Mapping[str, Any]) -> int | None:
     """The context length the evaluation of a point runs in, or ``None`` when the point does not state one."""
 
-    text = str(envs.get(EVAL_CONTEXT_ENV, "")).strip()
+    text = str(envs.get(ENV_MAX_MODEL_LEN, "")).strip()
     return int(text) if text.isdigit() and int(text) > 0 else None
 
 
@@ -54,7 +49,7 @@ def served_context(server_args: str) -> ServedContext | None:
     found = None
     for index, token in enumerate(tokens):
         flag, equals, inline = token.partition("=")
-        if flag not in CONTEXT_FLAGS:
+        if flag not in CONTEXT_LENGTH_FLAGS:
             continue
         value = inline if equals else (tokens[index + 1] if index + 1 < len(tokens) else "")
         try:
@@ -77,7 +72,7 @@ def check_eval_context(envs: Mapping[str, Any], server_args: str) -> None:
     flag, tokens = served
     raise EvalContextError(
         f"the launch serves a context of {tokens} tokens ({flag} {tokens}), and this test's accuracy evaluation runs in "
-        f"{needed} ({EVAL_CONTEXT_ENV}, the max_length it gives lm_eval and sizes its completion from), so the server "
+        f"{needed} ({ENV_MAX_MODEL_LEN}, the max_length it gives lm_eval and sizes its completion from), so the server "
         f"would answer every evaluation request with 400 and the gate could not validate the candidate. Serve at least "
         f"{needed} tokens: raise {flag} to {needed} or more, or leave it out"
     )

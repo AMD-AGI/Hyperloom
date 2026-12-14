@@ -82,7 +82,6 @@ PERF_LEVEL_MANUAL = "manual"
 NPM = "npm"
 NODE_POWER_LIMIT_W = "node_power_limit_w"
 _UNREADABLE = "unreadable"
-_WATTS = (POWER_CAP_W, NODE_POWER_LIMIT_W)
 #: How far a numeric reading may sit from the declared value and still match it.
 _READING_TOLERANCE = 0.5
 _NUMERIC_CARD_SETTINGS = ((POWER_CAP_W, "power cap", "W"), (SCLK_MAX_MHZ, "sclk max", "MHz"))
@@ -221,11 +220,6 @@ class DeclaredPowerSettings:
     def node_row(self) -> dict[str, Any]:
         """The node-wide settings keyed as the node's reading is."""
         return {NPM: self.npm, NODE_POWER_LIMIT_W: self.node_power_limit_w}
-
-    def as_record(self) -> dict[str, Any]:
-        """Only the settings declared, watts as floats: what the session stores and resumes from."""
-        row = {**self.card_row(), **self.node_row()}
-        return {key: float(value) if key in _WATTS else value for key, value in row.items() if value}
 
 
 def reading_matches(got: Any, want: float) -> bool:

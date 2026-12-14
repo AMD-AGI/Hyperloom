@@ -35,7 +35,7 @@ running service.
 
 ## Workspace commands
 
-Run from the workspace, in the environment the optimizer runs in (inside the
+Run from the workspace, in the environment a session runs in (inside the
 container in docker mode), with `.env` loaded:
 
 ```bash
@@ -81,8 +81,8 @@ describes each command for an agent.
 
 ## The local service
 
-`ensure` runs during `hyperloom-setup` (baremetal) and at every optimize
-launch, so the service runs wherever the optimizer runs and outlives each run.
+`ensure` runs during `hyperloom-setup` (baremetal) and at every session
+launch, so the service runs wherever a session runs and outlives each run.
 It looks at what answers on `HYPERLOOM_KB_URL`:
 
 - nothing: it starts `python -m hyperloom_kb` over `$USER_DATA_PATH/experience-kb`
@@ -108,12 +108,13 @@ their own `HYPERLOOM_KB_HOME`, or the second gets no service of its own. Record
 files and files need only a file and an atomic rename; a directory is flushed
 after each rename where its file system can flush one.
 
-Only an optimize launch and `ensure` restart a service. Every other workspace
+Only `ensure` restarts a service; a session launch starts one when nothing
+serves the URL and otherwise leaves it as it runs. Every other workspace
 command uses the service as it runs and warns when its settings differ from
 its own, so a command from a shell never stops the service a running session
 reads from.
 
-No Experience KB problem stops a run. An optimize launch whose service cannot
+No Experience KB problem stops a run. A session launch whose service cannot
 start, whose `.env` names the service without its token, or whose packaged
 mapping cannot load logs a warning and continues: reads return nothing,
 and writes wait in the spool until a later launch finds the service serving.
@@ -122,12 +123,9 @@ prompt as it would be without the Experience KB.
 
 A run waits on its local service at most 30 seconds per read, write, or health
 check, and the service gives its planner 20 seconds
-(`LOCAL_KB_PLANNER_TIMEOUT_SECONDS`); a read measured 4–6 seconds. After three
-reads in a row that do not complete, the session stops reading, so a hung
-service or gateway costs a run a few timeouts, not one per orchestration turn
-and specialist dispatch. The session breakdown writes its Experiences off the
-coordinator's event loop, and once one write spools, the rest of that
-collection spools without waiting on the service. Requests to a loopback service never go through an
+(`LOCAL_KB_PLANNER_TIMEOUT_SECONDS`); a read measured 4–6 seconds. CLOSE writes
+the session's Experiences, and once one write spools, the rest spool without a
+request, so a service that does not answer costs CLOSE one timeout. Requests to a loopback service never go through an
 `HTTP_PROXY` or `HTTPS_PROXY` from the environment.
 
 `$USER_DATA_PATH/experience-kb` (or `$HYPERLOOM_KB_HOME`) holds:
@@ -319,8 +317,8 @@ With `render_budget_chars`, a record is never cut: one that does not fit is
 left out and the records ranked after it that still fit are rendered,
 `rendered_refs` names only the records rendered, and `warnings` carries
 `render_budget_reached`. Hyperloom asks
-for 40,000 characters, so the block an orchestration turn or a specialist
-prompt carries stays bounded whatever the records hold.
+for 40,000 characters, so the block a specialist prompt carries stays
+bounded whatever the records hold.
 
 Each item in `experiences`, and in `/v1/list`, is a summary: `experience_id`,
 `source_run_id`, `identity` (the conditions the record was measured under, as

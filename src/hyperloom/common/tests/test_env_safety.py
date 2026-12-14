@@ -11,6 +11,7 @@ import pytest
 
 from hyperloom.common import env_safety as common_env_safety
 from hyperloom_common.child_env import without_credentials
+from hyperloom_common.secret_values import redact_secret_values
 
 
 def test_common_env_safety_filters_dotenv_and_kernel_agent_keys_only():
@@ -74,7 +75,7 @@ def test_a_hosted_measurement_credential_never_reaches_a_child_a_variant_or_a_re
 
     assert without_credentials(env) == {"PATH": "/bin", "HYPERLOOM_RUN_MODE": "hosted"}
     assert not common_env_safety.is_allowed_variant_env_key(name)
-    assert not common_env_safety.is_allowed_external_env_key(name)
+    assert name in common_env_safety.BLOCKED_EXTERNAL_ENV_NAMES
     assert common_env_safety.redact_secret_env_values({name: "credential"}) == {name: "[REDACTED]"}
 
 
@@ -175,7 +176,7 @@ def test_variant_env_key_allows_workload_pins_and_blocks_hijacks():
 def test_redact_secret_values_masks_assignments_and_bearer_tokens():
     text = f"OPENAI_API_KEY=ak-sensitive-value Authorization: Bearer sensitive-token hub hf_{'q' * 34} hf_cache"
 
-    redacted = common_env_safety.redact_secret_values(text)
+    redacted = redact_secret_values(text)
 
     assert "sensitive-value" not in redacted
     assert "sensitive-token" not in redacted
@@ -199,7 +200,7 @@ def test_redact_secret_values_masks_assignments_and_bearer_tokens():
 )
 def test_redact_secret_values_masks_authorization_forms(text):
     """Authorization headers and AUTH assignments are masked."""
-    redacted = common_env_safety.redact_secret_values(text)
+    redacted = redact_secret_values(text)
 
     assert redacted.endswith("[REDACTED]")
 
@@ -208,13 +209,13 @@ def test_redact_secret_values_preserves_json_around_authorization():
     """Authorization redaction must stop at the enclosing JSON quote."""
     text = '{"header": "Authorization: Basic YWJjOmRlZg==", "ok": true}'
 
-    out = common_env_safety.redact_secret_values(text)
+    out = redact_secret_values(text)
 
     assert json.loads(out) == {"header": "Authorization: Basic [REDACTED]", "ok": True}
 
 
 def test_redact_secret_values_masks_custom_header_subscription_key():
-    out = common_env_safety.redact_secret_values("ANTHROPIC_CUSTOM_HEADERS=Ocp-Apim-Subscription-Key: deadbeefsecret")
+    out = redact_secret_values("ANTHROPIC_CUSTOM_HEADERS=Ocp-Apim-Subscription-Key: deadbeefsecret")
     assert "deadbeefsecret" not in out
     assert "[REDACTED]" in out
 
@@ -223,31 +224,31 @@ def test_redact_secret_values_spares_unauthorized_status_text():
     """AUTH is a suffix, so HTTP Unauthorized text is not an assignment."""
     text = "401 Unauthorized: invalid API key"
 
-    assert common_env_safety.redact_secret_values(text) == text
+    assert redact_secret_values(text) == text
 
 
 def test_redact_secret_values_masks_base64_bearer_token():
     """Bearer token characters include the standard base64 alphabet."""
-    out = common_env_safety.redact_secret_values("Bearer abc+def/ghi=jkl")
+    out = redact_secret_values("Bearer abc+def/ghi=jkl")
 
     assert out == "Bearer [REDACTED]"
 
 
 def test_redact_secret_values_masks_short_legacy_github_token_shape():
     """Legacy runner coverage masks gh-prefixed token-shaped values."""
-    assert common_env_safety.redact_secret_values("ghp_abc") == "ghp_[REDACTED]"
+    assert redact_secret_values("ghp_abc") == "ghp_[REDACTED]"
 
 
 def test_redact_secret_values_masks_quoted_assignments():
     """A quoted value is the common shape: shells quote it, json.dumps escapes it."""
-    double = common_env_safety.redact_secret_values('export MYAPP_PASSWORD="hunter2"')
-    single = common_env_safety.redact_secret_values("export MYAPP_PASSWORD='hunter2'")
-    escaped = common_env_safety.redact_secret_values('{"command": "export MYAPP_PASSWORD=\\"hunter2\\""}')
+    double = redact_secret_values('export MYAPP_PASSWORD="hunter2"')
+    single = redact_secret_values("export MYAPP_PASSWORD='hunter2'")
+    escaped = redact_secret_values('{"command": "export MYAPP_PASSWORD=\\"hunter2\\""}')
 
     assert double == 'export MYAPP_PASSWORD="[REDACTED]"'
     assert single == "export MYAPP_PASSWORD='[REDACTED]'"
     assert escaped == '{"command": "export MYAPP_PASSWORD=\\"[REDACTED]\\""}'
-    assert common_env_safety.redact_secret_values(r"PASSWORD=C:\foo\bar") == "PASSWORD=[REDACTED]"
+    assert redact_secret_values(r"PASSWORD=C:\foo\bar") == "PASSWORD=[REDACTED]"
 
 
 def test_redact_secret_values_spares_tokenizer_and_max_tokens():
@@ -264,9 +265,9 @@ def test_redact_secret_values_spares_tokenizer_and_max_tokens():
         "token_budget=128",
         "tokens_per_second=12.3",
     ):
-        assert common_env_safety.redact_secret_values(text) == text
+        assert redact_secret_values(text) == text
 
-    still_secret = common_env_safety.redact_secret_values(
+    still_secret = redact_secret_values(
         'HF_TOKEN=abc HF_TOKEN_2=def ANTHROPIC_AUTH_TOKEN="tok-abcdef" api_key=real-secret'
     )
     assert "abc" not in still_secret
@@ -282,7 +283,7 @@ def test_redact_secret_values_masks_aws_key_and_jwt_shapes():
     jwt = "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxIn0." + "aaaaaaaaaa"
     text = f"aws --secret-key {access_id} Authorization: {jwt}"
 
-    redacted = common_env_safety.redact_secret_values(text)
+    redacted = redact_secret_values(text)
 
     assert access_id not in redacted
     assert jwt not in redacted
@@ -291,7 +292,7 @@ def test_redact_secret_values_masks_aws_key_and_jwt_shapes():
 
 def test_redact_secret_values_masks_custom_headers_assignment():
     text = "ANTHROPIC_CUSTOM_HEADERS=Ocp-Apim-Subscription-Key: deadbeefsecret"
-    out = common_env_safety.redact_secret_values(text)
+    out = redact_secret_values(text)
     assert "deadbeefsecret" not in out
     assert "ANTHROPIC_CUSTOM_HEADERS=" in out
 
@@ -300,7 +301,7 @@ def test_redact_secret_values_preserves_json_around_custom_headers():
     """A custom-header assignment must not consume adjacent JSON fields."""
     text = '{"a": ["OPENAI_CUSTOM_HEADERS=h"], "b": "run with FOO=1"}'
 
-    out = common_env_safety.redact_secret_values(text)
+    out = redact_secret_values(text)
 
     assert json.loads(out) == {"a": ["OPENAI_CUSTOM_HEADERS=[REDACTED]"], "b": "run with FOO=1"}
 
@@ -309,7 +310,7 @@ def test_redact_secret_values_masks_spaced_custom_header_before_newline():
     """A custom-header value containing a space is masked on non-final lines."""
     text = "ANTHROPIC_CUSTOM_HEADERS=x-key: deadbeefsecret\nnext line\n"
 
-    out = common_env_safety.redact_secret_values(text)
+    out = redact_secret_values(text)
 
     assert "deadbeefsecret" not in out
     assert out.endswith("next line\n")
@@ -319,14 +320,14 @@ def test_redact_secret_values_masks_every_custom_header():
     """Comma-separated custom headers are redacted as one bounded value."""
     text = "ANTHROPIC_CUSTOM_HEADERS=k1: v1,k2: secret2"
 
-    assert common_env_safety.redact_secret_values(text) == "ANTHROPIC_CUSTOM_HEADERS=[REDACTED]"
+    assert redact_secret_values(text) == "ANTHROPIC_CUSTOM_HEADERS=[REDACTED]"
 
 
 def test_redact_secret_values_preserves_json_around_ocp_header():
     """OCP header redaction stops at the enclosing JSON delimiters."""
     text = '{"h":"Ocp-Apim-Subscription-Key: deadbeefsecret", "ok":true}'
 
-    out = common_env_safety.redact_secret_values(text)
+    out = redact_secret_values(text)
 
     assert json.loads(out) == {"h": "Ocp-Apim-Subscription-Key: [REDACTED]", "ok": True}
 
@@ -342,22 +343,10 @@ def test_launch_provided_names_cover_the_rank_topology_and_the_schedulers():
     assert not common_env_safety.is_launch_provided_env_name("")
 
 
-@pytest.mark.parametrize(
-    "name", ["SGLANG_SIMULATE_ACC_TOKEN_MODE", "SGLANG_USE_AITER_FP8_PER_TOKEN", "MAX_NUM_BATCHED_TOKENS"]
-)
-def test_an_external_source_may_carry_a_token_named_knob(name):
-    assert common_env_safety.is_allowed_external_env_key(name)
-
-
-@pytest.mark.parametrize("name", ["HF_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "SERVICE_API_KEY"])
-def test_an_external_source_may_not_carry_a_credential(name):
-    assert not common_env_safety.is_allowed_external_env_key(name)
-
-
 @pytest.mark.parametrize("name", ["HYPERLOOM_EVAL_TASKS", "HYPERLOOM_EVAL_LIMIT", "HYPERLOOM_EVAL_TOKENIZED_REQUESTS"])
 def test_an_external_source_may_not_set_what_the_evaluation_runs(name):
     """A recipe that sets the evaluation's task or limit would grade every candidate on another evaluation."""
-    assert not common_env_safety.is_allowed_external_env_key(name)
+    assert name in common_env_safety.BLOCKED_EXTERNAL_ENV_NAMES
 
 
 @pytest.mark.parametrize(

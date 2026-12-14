@@ -14,8 +14,8 @@ import pytest
 
 import inference_suite
 from hyperloom.common.bringup import LadderStage
-from hyperloom.rounds.accuracy_gate import parse_eval_results, read_eval_probe
-from hyperloom.bringup import observe_bringup
+from hyperloom.enablement.bringup import observe_bringup
+from hyperloom.measure.accuracy import read_accuracy
 from hyperloom.rounds.rehearsal import (
     DIED_SILENTLY,
     HANG,
@@ -350,10 +350,9 @@ def test_an_evaluating_round_scores_after_its_load_and_leaves_the_eval_output_it
     assert sorted(layout.eval_dir.rglob("results_*.json")) == [results_file]
     assert json.loads(results_file.read_text(encoding="utf-8"))["results"][report.eval.task] == _SCORES
     assert ProbeOutcome.from_document(json.loads(layout.eval_probe.read_text(encoding="utf-8"))) == report.eval.probe
-    read = parse_eval_results(layout.root)
-    assert (read["accuracy"], read["source_file"]) == (0.62, str(results_file))
-    assert read["definition_digest"] == report.eval.definition_digest
-    assert read_eval_probe(layout.root) is None
+    assert [(value.task, value.metric, value.score) for value in read_accuracy(layout.root)] == [
+        (report.eval.task, metric, score) for metric, score in _SCORES.items()
+    ]
 
 
 def test_a_failed_eval_ends_the_round_eval_failed_and_keeps_the_load_it_measured(tmp_path):
@@ -366,7 +365,7 @@ def test_a_failed_eval_ends_the_round_eval_failed_and_keeps_the_load_it_measured
     assert report.fixed is not None and report.fixed.values["output_throughput"] == 1234.5
     assert (report.codes.client, report.codes.eval) == (0, 1)
     assert report.eval is None and not result.layout.eval_dir.exists()
-    assert parse_eval_results(result.layout.root)["accuracy"] is None
+    assert read_accuracy(result.layout.root) == ()
 
 
 def test_the_virtual_clock_moves_only_when_something_charges_it():

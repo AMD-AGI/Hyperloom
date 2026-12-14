@@ -25,9 +25,9 @@ from hyperloom.rounds.suite.rounds import (
     suite_route,
 )
 from hyperloom.rounds.agentx_point import LaunchChanges
-from hyperloom.rounds.tests.test_suite_accuracy_round import _agentx_base, _agentx_point
+from hyperloom.rounds.tests._agentx_point import agentx_base, agentx_point
 from hyperloom.rounds.tests.test_suite_config import _settings
-from hyperloom.launch.tests._session_base import freeze_base
+from hyperloom.launch.tests._frozen_base import freeze_base
 from inference_suite.compose import RoundFacts, compose
 from inference_suite.contracts import (
     AGENTX_DEFAULT_DURATION_SEC,
@@ -47,7 +47,7 @@ _CORPUS = "semianalysis_cc_traces_weka_062126"
 
 def _base():
     """The session base as resolving freezes it for AgentX: its client env names the corpus InferenceX replays."""
-    base = _agentx_base()
+    base = agentx_base()
     return replace(base, client=replace(base.client, env={"WEKA_LOADER_OVERRIDE": _CORPUS}))
 
 
@@ -61,7 +61,7 @@ def _stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _point(**changes) -> dict:
-    point = _agentx_point(_base())
+    point = agentx_point(_base())
     bench = point["benchmark"]
     bench["timeout_seconds"] = 7200
     for key, value in changes.items():
@@ -111,7 +111,7 @@ def test_an_agentx_server_runs_on_the_first_cards_of_the_sessions_mask(
     freeze_base(session, _base())
     _stage(tmp_path, monkeypatch)
     ran = []
-    monkeypatch.setattr(suite_rounds, "_run_config", lambda config, lease, on_poll, checkpoint=None: ran.append(config))
+    monkeypatch.setattr(suite_rounds, "_run_config", lambda config, checkpoint=None: ran.append(config))
     point = tmp_path / "slot" / "point.yaml"
     point.parent.mkdir()
     point.write_text(yaml.safe_dump(_point()), encoding="utf-8")
@@ -119,7 +119,7 @@ def test_an_agentx_server_runs_on_the_first_cards_of_the_sessions_mask(
     route = suite_route(session)
     assert route is not None
 
-    run_suite_round(route, SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)), on_poll=lambda: None)
+    run_suite_round(route, SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)))
 
     (config,) = ran
     assert config.server.gpus == tuple(range(4, 4 + _base().cards))
@@ -158,7 +158,7 @@ def test_a_duration_that_is_not_a_positive_second_count_is_refused(duration: str
 
 def test_a_replay_whose_base_and_point_name_no_corpus_is_refused() -> None:
     with pytest.raises(ConfigError, match="WEKA_LOADER_OVERRIDE"):
-        suite_config(_point(), _agentx_base(), _settings())
+        suite_config(_point(), agentx_base(), _settings())
 
 
 def test_the_server_sees_the_points_environment_under_its_launchs() -> None:
@@ -191,14 +191,14 @@ def test_a_discarded_warmup_replay_draws_its_trajectories_with_the_warmup_seed(
     freeze_base(session, _base())
     _stage(tmp_path, monkeypatch)
     ran = []
-    monkeypatch.setattr(suite_rounds, "_run_config", lambda config, lease, on_poll, checkpoint=None: ran.append(config))
+    monkeypatch.setattr(suite_rounds, "_run_config", lambda config, checkpoint=None: ran.append(config))
     point = tmp_path / "slot" / "point.yaml"
     point.parent.mkdir()
     point.write_text(yaml.safe_dump(_point()), encoding="utf-8")
     route = suite_route(session)
     assert route is not None
 
-    run_suite_round(route, SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN), warmup), on_poll=lambda: None)
+    run_suite_round(route, SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN), warmup))
 
     (config,) = ran
     assert (config.agentx.seed, config.agentx.warmup_seed) == (seed, seed)
@@ -401,22 +401,8 @@ def test_an_agentx_profile_setting_no_round_carries_is_refused(settings: dict, m
         suite_config(_profiled(**settings), _base(), _settings())
 
 
-def test_the_accuracy_round_serves_the_same_launch_as_the_measured_round() -> None:
-    from hyperloom.rounds.suite.config import accuracy_config
-
-    point = _point()
-    point["benchmark"]["agentx"]["launch_overrides"]["executable"] = "/venv/candidate/bin/python"
-    base = _base()
-
-    measured = suite_config(point, base, _settings()).server
-    accuracy = accuracy_config(point, base, _settings(), 900.0).server
-
-    assert (accuracy.user, accuracy.framework_python) == (measured.user, measured.framework_python)
-    assert (measured.golden, accuracy.golden) == (GoldenUse.APPLY, GoldenUse.EXCLUDE)
-
-
 def test_a_slot_running_the_base_unchanged_replays_it_with_no_layer_of_its_own() -> None:
-    point = _agentx_point(_base(), LaunchChanges())
+    point = agentx_point(_base(), LaunchChanges())
     point["benchmark"]["timeout_seconds"] = 7200
 
     assert suite_config(point, _base(), _settings()).server.user == LaunchDelta()

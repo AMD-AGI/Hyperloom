@@ -34,7 +34,6 @@ __all__ = [
     "probed_cards",
     "publish_session_card",
     "read_cards",
-    "rocr_uuids",
     "session_card",
     "session_gfx",
 ]
@@ -215,17 +214,6 @@ def read_cards() -> list[GpuCard]:
         except AmdSmiError as exc:
             reasons.append(str(exc))
     raise AmdSmiError("; ".join(reasons))
-
-
-def rocr_uuids() -> list[str]:
-    """What a UUID device mask calls each card (``gpu-<serial>``, lower case), by ROCm device number.
-
-    Raises:
-        AmdSmiError: ``amd-smi`` cannot be read.
-    """
-    rows = {row["gpu"]: _block(row, "asic") for row in amd_smi.gpu_rows(amd_smi.read_amd_smi_json("static"))}
-    serials = (_text(rows[index].get("asic_serial")) for index in amd_smi.gpus_in_rocm_order())
-    return ["gpu-" + serial.lower().removeprefix("0x") for serial in serials]
 
 
 def one_kind(cards: Iterable[GpuCard]) -> GpuCard:

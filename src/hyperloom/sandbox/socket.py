@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -224,14 +224,6 @@ class RunSettings:
 
 
 @dataclass(frozen=True)
-class OutputSinks:
-    """Callbacks that receive a foreground command's output line by line while it runs."""
-
-    on_stdout: Callable[[str], None] | None = None
-    on_stderr: Callable[[str], None] | None = None
-
-
-@dataclass(frozen=True)
 class CreateOptions:
     """What a ``create`` may add: extra environment (refused for a sealed template) and the wait for capacity."""
 
@@ -284,7 +276,6 @@ class Sandbox(Protocol):
         *,
         background: bool = False,
         settings: RunSettings = RunSettings(),
-        sinks: OutputSinks = OutputSinks(),
     ) -> CommandResult:
         """Run a shell command; a background one returns at once with exit code 0 and keeps running."""
 

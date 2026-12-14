@@ -30,7 +30,6 @@ from inference_suite.contracts import (
     MlperfWorkload,
     ProfileConfig,
     PromptDataset,
-    RunnerLayer,
     RunPaths,
     ScriptableWorkload,
     ServerConfig,
@@ -92,12 +91,6 @@ def _config(base_digest: str | None = None, **changes) -> SuiteConfig:
             gpus=(0, 1, 2, 3, 4, 5, 6, 7),
             framework_python="/opt/venv/bin/python",
             user=LaunchDelta(args_add=("--context-length=65536",), env_unset=("SGLANG_X",)),
-            candidate=LaunchDelta(args_add=("--cuda-graph-max-bs", "64"), args_remove=("--disable-radix-cache",)),
-            runner=RunnerLayer(
-                env_prepend={"PYTHONPATH": "/patches"},
-                env_set={"HYPERLOOM_REAP_MARK": "x"},
-                args_floor={"--watchdog-timeout": 600},
-            ),
             source_files={"patch.py": _SHA},
             absent_source_files=("gone.py",),
             import_packages=("aiter",),
@@ -219,7 +212,6 @@ def test_an_mlperf_round_is_not_profiled():
         ("server",),
         ("server", "user"),
         ("server", "user", "args"),
-        ("server", "runner"),
         ("server", "env"),
         ("agentx",),
         ("profile",),
@@ -472,8 +464,6 @@ def test_layers_refuse_contradictions():
         LaunchDelta(env_set={"A": "1"}, env_unset=("A",))
     with pytest.raises(ConfigError, match="must name a flag"):
         LaunchDelta(args_remove=("tp",))
-    with pytest.raises(ConfigError, match="both prepends to and sets"):
-        RunnerLayer(env_prepend={"PATH": "/x"}, env_set={"PATH": "/y"})
     with pytest.raises(ConfigError, match="both present and absent"):
         replace(_config().server, source_files={"a.py": _SHA}, absent_source_files=("a.py",))
 

@@ -55,7 +55,6 @@ _SHEET_RESULT_DIR = "results"
 PROCESS_ENV_WHITELIST = (
     "HYPERLOOM_AGENTX",
     "HYPERLOOM_AGENTIC_BACKEND",
-    "HYPERLOOM_PERF_METRIC",
     "HYPERLOOM_PERF_NOISE_PCT",
 )
 #: What a request's attachments may hold in all, as blobs, and what one directory attachment may expand to.

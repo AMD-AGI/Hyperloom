@@ -2,23 +2,19 @@
 # SPDX-License-Identifier: MIT
 
 """The AgentX keep rule's facts: the objectives a session is graded on, the bar each must clear and the guards it
-may not pay for that gain with. Single-lineage and multibranch grading both read them from here."""
+may not pay for that gain with."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
 
 from hyperloom.common.perf_metric import (
     DECODE_SPEED_P50,
     GRADED_INTVTY,
     GRADED_INTVTY_P50,
     TOTAL_TOKEN_THROUGHPUT,
-    guard_holds,
     parse_intvty_noise_pct,
-    perf_snapshot_from_mapping,
 )
 
 
@@ -132,14 +128,6 @@ DECODE_SPEED_BELOW_ROOT = "decode_speed_below_root"
 BELOW_THRESHOLD = frozenset(_BELOW_THRESHOLD.values())
 
 
-def holds_root_decode_speed(candidate: Mapping[str, float], baseline_perf: Mapping[str, Any] | None) -> bool:
-    """Whether a single-lineage candidate snapshot's decode speed is within :data:`DECODE_SPEED_FLOOR_PCT` of the
-    session's baseline measurement, as a guard holds (:func:`guard_holds`): one side without a decode speed breaks it,
-    neither side nothing. A session with no baseline measurement holds nothing to it."""
-    root = perf_snapshot_from_mapping(baseline_perf)
-    return root is None or guard_holds(candidate, root, DECODE_SPEED_P50, noise_pct=DECODE_SPEED_FLOOR_PCT)
-
-
 __all__ = [
     "BELOW_THRESHOLD",
     "DECODE_SPEED_BELOW_ROOT",
@@ -148,5 +136,4 @@ __all__ = [
     "TOTAL_BELOW_THRESHOLD",
     "AgentXObjective",
     "Guard",
-    "holds_root_decode_speed",
 ]

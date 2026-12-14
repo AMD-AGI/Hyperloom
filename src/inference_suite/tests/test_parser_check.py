@@ -24,6 +24,7 @@ from inference_suite.parser_check import (
     parser_probe,
     read_answer,
 )
+from inference_suite.tests.test_base_launch_contract import _base
 from inference_suite.tests.test_compose import _launch
 
 #: A directory that holds no package, for the interpreter to start in.
@@ -75,7 +76,7 @@ def env(tmp_path: Path) -> dict[str, str]:
 def test_a_launch_the_parser_accepts_passes(env):
     assert (
         check(
-            _launch(candidate=LaunchDelta(args_add=("--chunked-prefill-size", "8192"))),
+            _launch(user=LaunchDelta(args_add=("--chunked-prefill-size", "8192"))),
             sys.executable,
             env,
             cwd=_NEUTRAL,
@@ -84,55 +85,55 @@ def test_a_launch_the_parser_accepts_passes(env):
     )
 
 
-def test_an_unknown_candidate_flag_is_flag_unknown_from_the_candidate(env):
-    launch = _launch(candidate=LaunchDelta(args_add=("--moe-backend", "triton")))
+def test_an_unknown_user_flag_is_flag_unknown_from_the_user(env):
+    launch = _launch(user=LaunchDelta(args_add=("--moe-backend", "triton")))
     refusal = check(launch, sys.executable, env, cwd=_NEUTRAL)
 
     assert refusal is not None
     assert refusal.step is FailedStep.FLAG_UNKNOWN
-    assert refusal.flags == (RefusedFlag("--moe-backend", LayerSource.CANDIDATE),)
-    assert refusal.source is LayerSource.CANDIDATE
+    assert refusal.flags == (RefusedFlag("--moe-backend", LayerSource.USER),)
+    assert refusal.source is LayerSource.USER
     assert "--moe-backend" in refusal.detail
     assert "--moe-backend" in launch.argv
 
 
-def test_an_unknown_user_flag_beside_a_candidate_one_is_charged_to_the_user(env):
+def test_an_unknown_base_flag_beside_a_user_one_is_charged_to_the_base(env):
     launch = _launch(
-        user=LaunchDelta(args_add=("--max-model-len", "8192")),
-        candidate=LaunchDelta(args_add=("--moe-backend", "triton")),
+        _base(args=("--tp", "8", "--max-model-len", "8192")),
+        user=LaunchDelta(args_add=("--moe-backend", "triton")),
     )
     refusal = check(launch, sys.executable, env, cwd=_NEUTRAL)
 
     assert refusal is not None
     assert set(refusal.flags) == {
-        RefusedFlag("--max-model-len", LayerSource.USER),
-        RefusedFlag("--moe-backend", LayerSource.CANDIDATE),
+        RefusedFlag("--max-model-len", LayerSource.BASE),
+        RefusedFlag("--moe-backend", LayerSource.USER),
     }
-    assert refusal.source is LayerSource.USER
+    assert refusal.source is LayerSource.BASE
 
 
 def test_a_rejected_value_is_refused_and_names_the_layer_that_set_it(env):
     refusal = check(
-        _launch(candidate=LaunchDelta(args_add=("--attention-backend", "fa4"))), sys.executable, env, cwd=_NEUTRAL
+        _launch(user=LaunchDelta(args_add=("--attention-backend", "fa4"))), sys.executable, env, cwd=_NEUTRAL
     )
 
     assert refusal is not None
     assert refusal.step is FailedStep.FLAG_UNKNOWN
-    assert refusal.flags == (RefusedFlag("--attention-backend", LayerSource.CANDIDATE),)
+    assert refusal.flags == (RefusedFlag("--attention-backend", LayerSource.USER),)
     assert "invalid choice" in refusal.detail
 
 
 def test_an_abbreviated_flag_is_refused_naming_the_option_and_its_layer(env):
-    refusal = check(_launch(candidate=LaunchDelta(args_add=("--por", "1234"))), sys.executable, env, cwd=_NEUTRAL)
+    refusal = check(_launch(user=LaunchDelta(args_add=("--por", "1234"))), sys.executable, env, cwd=_NEUTRAL)
 
     assert refusal is not None
     assert refusal.step is FailedStep.FLAG_UNKNOWN
-    assert refusal.flags == (RefusedFlag("--por", LayerSource.CANDIDATE),)
+    assert refusal.flags == (RefusedFlag("--por", LayerSource.USER),)
     assert "--por abbreviates --port" in refusal.detail
 
 
 def _accepted_launch():
-    return _launch(candidate=LaunchDelta(args_add=("--chunked-prefill-size", "8192")))
+    return _launch(user=LaunchDelta(args_add=("--chunked-prefill-size", "8192")))
 
 
 def test_a_flag_pinned_unset_the_parser_has_no_option_for_is_refused_as_a_pin_that_holds_nothing(env):
@@ -160,7 +161,7 @@ def test_a_parser_that_raises_is_a_probe_error_carrying_where_it_raised(env):
     server_args.write_text(_RAISING_SERVER_ARGS)
 
     with pytest.raises(FrameworkProbeError, match="RuntimeError: config expansion failed") as raised:
-        check(_launch(candidate=LaunchDelta(args_add=("--config", "x.yaml"))), sys.executable, env, cwd=_NEUTRAL)
+        check(_launch(user=LaunchDelta(args_add=("--config", "x.yaml"))), sys.executable, env, cwd=_NEUTRAL)
     assert f'File "{server_args}", line 6, in __call__' in str(raised.value)
 
 

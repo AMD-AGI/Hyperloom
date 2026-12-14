@@ -5,8 +5,7 @@
 
 A launcher that starts a session with ``setsid nohup ... &`` is not its parent, so the process says which pid it is
 and which session it serves: one ``HYPERLOOM_LAUNCH key=value ...`` stdout line, shell-quoted so ``eval`` restores
-each value, and the same keys as a JSON file when asked. ``hyperloom optimize`` and ``hyperloom-multibranch`` emit
-the same keys in the same order; only the paths they name differ.
+each value, and the same keys as a JSON file when asked.
 """
 
 from __future__ import annotations

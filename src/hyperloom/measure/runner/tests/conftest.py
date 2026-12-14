@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.tests.test_aiter_serving_once import (
+from hyperloom.rounds.tests.test_aiter_serving_once import (
     CARD_KERNEL,
     MODULE,
     Prewarm,

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom_common.tests._bwrap_host import usable_bwrap
+from hyperloom.common.tests._bwrap_host import usable_bwrap
 
 from hyperloom.measure.runner.native import isolated
 from hyperloom.measure.runner.native.isolated import ISOLATION_BWRAP_NETNS, Isolation, local_isolation

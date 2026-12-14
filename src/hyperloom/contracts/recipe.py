@@ -18,8 +18,8 @@ builds done, so a recipe never replays them.
 ``unexpressed`` names what the measured environment had that the recipe cannot say (a kept patch outside a component
 checkout, setup commands, ...); a recipe that names anything there does not rebuild what was measured.
 
-The configuration part of a delta has the ``recipe_delta`` shape the single-lineage flow publishes, and :func:`apply`
-composes server arguments with the same functions that flow launches with.
+The configuration part of a delta is a ``recipe_delta`` document, and :func:`apply` composes server arguments with the
+functions of :mod:`hyperloom.launch.server_args`.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ class RecipeError(ValueError):
 
 
 class ArgsMode(str, Enum):
-    """How a delta's server arguments combine with the recipe's, as the single-lineage ``args_mode`` does."""
+    """How a delta's server arguments combine with the recipe's: its document's ``args_mode``."""
 
     APPEND = "append"
     REPLACE = "replace"
@@ -428,7 +428,7 @@ def with_unexpressed(recipe: Recipe, entries: Iterable[str]) -> Recipe:
 
 @dataclass(frozen=True)
 class ConfigDelta:
-    """A change to the launch config; its document is the single-lineage ``recipe_delta``.
+    """A change to the launch config; its document is a ``recipe_delta``.
 
     ``launch_remove_args``, when not ``None``, is the launch's ``remove_args`` after the change, as a whole: how a delta
     stops removing an option of the resolved launch, which a removal cannot say. Its document carries the field only

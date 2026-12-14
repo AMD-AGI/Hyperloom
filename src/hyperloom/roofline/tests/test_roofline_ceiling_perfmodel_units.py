@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import dataclasses
 
@@ -16,7 +15,7 @@ import pytest
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.roofline import roofline_ceiling as rc
 from hyperloom.roofline import roofline_model_meta as rmm
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
+from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD
 
 R9700_CARD = GpuCard("AMD Radeon AI PRO R9700", "7551", "gfx1201", 64, 32624, 640.0, 2920)
 
@@ -566,17 +565,10 @@ def _load_small_moe_meta(tmp_path: Path, **over) -> rmm.ModelMeta:
     return rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=16384))
 
 
-def _launched_with(tmp_path: Path, server_args: str):
-    """A run state whose baseline anchor launched with ``server_args``."""
-    return _state(tmp_path, {"envs": {"EXTRA_SGLANG_ARGS": server_args}})
-
-
-def test_uniform_moe_runtime_quantization_reaches_perfmodel(tmp_path):
+def test_a_uniform_moe_rescale_reaches_the_perfmodel(tmp_path):
     meta = _load_small_moe_meta(tmp_path)
-    state = _launched_with(tmp_path, "--quantization fp8 --dtype bfloat16")
-    rt = rc.resolve_runtime_dtype(state, meta)
-    applied = rc.apply_runtime_dtype(meta, rt)
-    breakdown = _perfmodel(applied, concurrency=1, precision_tag=rt.compute_precision_tag)
+    applied = rc.apply_runtime_dtype(meta, 1.0)
+    breakdown = _perfmodel(applied, concurrency=1, precision_tag="fp8")
     ops = {op.name: op for op in breakdown.ops}
 
     # Two layers, one routed expert: fp8 weight reads plus bf16 activation IO.
@@ -586,179 +578,100 @@ def test_uniform_moe_runtime_quantization_reaches_perfmodel(tmp_path):
     assert meta.expert_weight_bytes == 6144
     assert applied.weight_dtype_bytes == 1.0
     assert (applied.weight_bytes, applied.active_weight_bytes, applied.expert_weight_bytes) == (8192, 5888, 3072)
-    assert rc.apply_runtime_dtype(applied, rt) == applied
+    assert rc.apply_runtime_dtype(applied, 1.0) == applied
     assert (meta.weight_bytes, meta.active_weight_bytes, meta.expert_weight_bytes) == (16384, 11776, 6144)
 
 
 @pytest.mark.parametrize(
-    ("server_args", "expected_bytes", "general_bpe", "act_bpe"),
-    [
-        ("--quantization fp8", (8960, 7808, 1536), 1.0, 2.0),
-        ("--dtype float32", (31232, 30080, 1536), 4.0, 4.0),
-    ],
-    ids=["quantization", "dtype"],
+    ("weight_bpe", "expected_bytes", "act_bpe"),
+    [(1.0, (8960, 7808, 1536), 2.0), (4.0, (31232, 30080, 1536), 4.0)],
+    ids=["fp8", "fp32"],
 )
-def test_runtime_general_dtype_preserves_experts_stored_elsewhere(
-    tmp_path, server_args, expected_bytes, general_bpe, act_bpe
-):
-    """An override names one precision, so it misses fp4 experts under bf16 attention."""
+def test_a_general_rescale_preserves_experts_stored_elsewhere(tmp_path, weight_bpe, expected_bytes, act_bpe):
+    """A rescale names one precision, so it misses fp4 experts under bf16 attention."""
     meta = _load_small_moe_meta(tmp_path, expert_dtype="fp4")
-    rt = rc.resolve_runtime_dtype(_launched_with(tmp_path, server_args), meta)
-    applied = rc.apply_runtime_dtype(meta, rt)
+    applied = rc.apply_runtime_dtype(meta, weight_bpe)
 
     assert (applied.weight_bytes, applied.active_weight_bytes, applied.expert_weight_bytes) == expected_bytes
     assert meta.expert_weight_dtype_bytes == applied.expert_weight_dtype_bytes == 0.5
     assert applied.expert_weight_bytes == meta.expert_weight_bytes
-    assert applied.weight_dtype_bytes == general_bpe
-    assert rc.apply_runtime_dtype(applied, rt) == applied
+    assert applied.weight_dtype_bytes == weight_bpe
+    assert rc.apply_runtime_dtype(applied, weight_bpe) == applied
     before = next(op for op in _perfmodel(meta, concurrency=1).ops if op.name == "moe_fused")
     after = next(op for op in _perfmodel(applied, concurrency=1).ops if op.name == "moe_fused")
-    # Expert weights stay at fp4 either way; only the activation width follows the override.
+    # Expert weights stay at fp4 either way; only the activation width follows the rescale.
     assert before.bytes_moved == 2 * (3 * 16 * 8 * 0.5 + 2 * 16 * 2)
     assert after.bytes_moved == 2 * (3 * 16 * 8 * 0.5 + 2 * 16 * act_bpe)
 
 
-@pytest.mark.parametrize(
-    ("server_args", "expected_bytes"),
-    [("--quantization fp8", (8192, 5888, 3072)), ("--dtype float32", (32768, 23552, 12288))],
-    ids=["quantization", "dtype"],
-)
-def test_declaring_the_experts_at_the_general_precision_is_not_a_second_precision(
-    tmp_path, server_args, expected_bytes
-):
+@pytest.mark.parametrize(("weight_bpe", "expected_bytes"), [(1.0, (8192, 5888, 3072)), (4.0, (32768, 23552, 12288))])
+def test_declaring_the_experts_at_the_general_precision_is_not_a_second_precision(tmp_path, weight_bpe, expected_bytes):
     """A config that writes ``expert_dtype`` out and one that leaves it inherited describe one model."""
-    state = _launched_with(tmp_path, server_args)
     inherited = _load_small_moe_meta(tmp_path / "inherited")
     declared = _load_small_moe_meta(tmp_path / "declared", expert_dtype="bfloat16")
-    applied = [rc.apply_runtime_dtype(meta, rc.resolve_runtime_dtype(state, meta)) for meta in (inherited, declared)]
+    applied = [rc.apply_runtime_dtype(meta, weight_bpe) for meta in (inherited, declared)]
     sizes = [(m.weight_bytes, m.active_weight_bytes, m.expert_weight_bytes) for m in applied]
     assert sizes[0] == sizes[1] == expected_bytes
     moved = [next(op for op in _perfmodel(m, concurrency=1).ops if op.name == "moe_fused").bytes_moved for m in applied]
     assert moved[0] == moved[1]
 
 
-def test_runtime_dtype_noop_preserves_moe_metadata(tmp_path):
+def test_serving_a_checkpoint_at_its_own_dtype_preserves_its_moe_metadata(tmp_path):
     meta = _load_small_moe_meta(tmp_path, expert_dtype="fp4")
-    rt = rc.resolve_runtime_dtype(SimpleNamespace(), meta)
 
-    assert rc.apply_runtime_dtype(meta, rt) == meta
+    assert rc.apply_runtime_dtype(meta, rc._served_weight_bytes(meta)) == meta
 
 
-@pytest.mark.parametrize(
-    "server_args, source",
-    [
-        ("--quantization fp8 --dtype float32", "server_args_quantization"),
-        ("--dtype float32", "quantization_config"),
-    ],
-)
-def test_prequantized_moe_runtime_dtype_keeps_checkpoint_bytes(tmp_path, server_args, source):
+def test_a_prequantized_moe_checkpoint_is_served_at_its_own_bytes(tmp_path):
     meta = _load_small_moe_meta(tmp_path, quantization_config={"quant_method": "fp8"}, expert_dtype="fp4")
-    rt = rc.resolve_runtime_dtype(_launched_with(tmp_path, server_args), meta)
 
-    assert rt.source == source
-    assert rt.weight_dtype_bytes == 1.0
+    assert rc._served_weight_bytes(meta) == 1.0
     assert meta.expert_weight_dtype_bytes == 0.5
-    assert rc.apply_runtime_dtype(meta, rt) == meta
+    assert rc.apply_runtime_dtype(meta, 1.0) == meta
 
 
-def test_cli_fp8_still_overrides_a_uniform_fp4_checkpoint(tmp_path):
+def test_rescaling_a_uniform_fp4_checkpoint_moves_its_experts_too(tmp_path):
     meta = _load_small_moe_meta(tmp_path, quantization_config={"quant_method": "fp4"})
-    rt = rc.resolve_runtime_dtype(_launched_with(tmp_path, "--quantization fp8"), meta)
-    applied = rc.apply_runtime_dtype(meta, rt)
+    applied = rc.apply_runtime_dtype(meta, 1.0)
 
-    assert rt.source == "server_args_quantization"
-    assert rt.weight_dtype_bytes == 1.0
     assert (meta.expert_weight_dtype_bytes, applied.expert_weight_dtype_bytes) == (0.5, 1.0)
     assert (applied.weight_bytes, applied.active_weight_bytes, applied.expert_weight_bytes) == (32768, 30464, 3072)
-    assert rc.apply_runtime_dtype(applied, rt) == applied
+    assert rc.apply_runtime_dtype(applied, 1.0) == applied
 
 
-def test_runtime_dtype_still_scales_dense_weights(tmp_path):
+def test_a_rescale_still_scales_dense_weights():
     meta = _dense_meta(weight_bytes=16384, active_weight_bytes=16384)
-    rt = rc.resolve_runtime_dtype(_launched_with(tmp_path, "--dtype fp8"), meta)
-    applied = rc.apply_runtime_dtype(meta, rt)
+    applied = rc.apply_runtime_dtype(meta, 1.0)
 
-    assert rt.source == "server_args_dtype"
     assert applied.weight_dtype_bytes == 1.0
     assert applied.weight_bytes == 8192
     assert applied.active_weight_bytes == 8192
     assert applied.expert_weight_bytes == 0
     assert applied.expert_weight_dtype_bytes == 1.0
-    assert rc.apply_runtime_dtype(applied, rt) == applied
+    assert rc.apply_runtime_dtype(applied, 1.0) == applied
 
 
-# ---- state-level entry points ----
+@pytest.mark.parametrize(
+    ("stored", "served", "tag"),
+    [(4.0, 2.0, "bf16"), (2.0, 2.0, "bf16"), (1.0, 1.0, "fp8"), (0.5, 0.5, "fp4"), (0.0, 2.0, "bf16")],
+    ids=["fp32", "bf16", "prequantized-fp8", "prequantized-fp4", "unknown"],
+)
+def test_the_server_reads_the_checkpoint_dtype_at_most_at_bf16(stored, served, tag):
+    """With no quantization flag the server keeps a pre-quantized checkpoint's bytes and reads a wider one as bf16."""
+    assert rc._served_weight_bytes(_dense_meta(weight_dtype_bytes=stored)) == served
+    assert rc._compute_tag_for_bytes(served) == tag
 
 
-def _state(tmp_path: Path, benchmark: dict, **attrs):
-    """A run state whose baseline provenance points at a materialized yaml."""
-    import yaml
-
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    cfg = tmp_path / "baseline.yaml"
-    cfg.write_text(yaml.safe_dump({"benchmark": benchmark}), encoding="utf-8")
-    from types import SimpleNamespace
-
-    base = dict(
-        baseline_config_path=str(cfg),
-        gpu_type="mi325x",
-        model_path="",
-        precision="",
-        framework="",
-        tp=0,
-        conc=0,
-        isl=0,
-        osl=0,
-        current_best={},
-        optimization_stack=[],
-    )
-    base.update(attrs)
-    return SimpleNamespace(**base)
+# ---- the decode ceiling ----
 
 
-def _serving_benchmark(model_dir: Path, **envs) -> dict:
-    base = {"TP": "1", "CONC": "8", "ISL": "128", "OSL": "64"}
-    base.update({k: str(v) for k, v in envs.items()})
-    return {
-        "model": str(model_dir),
-        "framework": "sglang",
-        "envs": base,
-    }
+def _shape() -> rc.DecodeShape:
+    return rc.DecodeShape(isl=128, osl=64, concurrency=8)
 
 
-def test_runtime_workload_prefers_the_benchmark_envs_over_state(tmp_path):
-    """The yaml is the geometry of record; state attrs only fill its gaps."""
-    st = _state(tmp_path, _serving_benchmark(tmp_path / "m"), tp=8, conc=99, isl=1, osl=2)
-    rt = rc.resolve_runtime_workload(st)
-    assert (rt.tp, rt.concurrency, rt.isl, rt.osl) == (1, 8, 128, 64)
-    assert rt.gpu_type == "mi325x"
-    assert rt.framework == "sglang"
-
-
-def test_runtime_workload_falls_back_to_state_when_the_envs_are_silent(tmp_path):
-    st = _state(tmp_path, {"model": "/m", "envs": {}}, tp=4, conc=16, isl=512, osl=32)
-    rt = rc.resolve_runtime_workload(st)
-    assert (rt.tp, rt.concurrency, rt.isl, rt.osl) == (4, 16, 512, 32)
-
-
-def test_runtime_workload_defaults_concurrency_to_one(tmp_path):
-    """Every other geometry field may be unknown; a batch of zero cannot be."""
-    rt = rc.resolve_runtime_workload(_state(tmp_path, {"envs": {}}))
-    assert rt.concurrency == 1
-    assert rt.tp == 0
-
-
-def test_runtime_workload_survives_an_unreadable_baseline_yaml(tmp_path):
-    from types import SimpleNamespace
-
-    st = SimpleNamespace(baseline_config_path=str(tmp_path / "gone.yaml"))
-    assert rc.resolve_runtime_workload(st).concurrency == 1
-
-
-def test_breakdown_from_state_reports_the_decode_ceiling(tmp_path, monkeypatch):
-    publish_card(monkeypatch, MI325X_CARD)
+def test_the_breakdown_reports_the_decode_ceiling(tmp_path):
     model = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=8 * 1024**2)
-    bd = rc.compute_roofline_breakdown_from_state(_state(tmp_path, _serving_benchmark(model)))
+    bd = rc.compute_roofline_breakdown(str(model), card=MI325X_CARD, precision="", tp=1, shape=_shape())
 
     assert bd.peak_tok_per_sec > 0
     assert bd.bound_kind in {"compute", "memory"}
@@ -766,25 +679,22 @@ def test_breakdown_from_state_reports_the_decode_ceiling(tmp_path, monkeypatch):
     assert bd.peak_tok_per_sec == pytest.approx(min(bd.mem_tok_per_sec, bd.cmp_tok_per_sec))
 
 
-def test_a_card_that_reports_no_bandwidth_has_no_ceiling(tmp_path, monkeypatch):
+@pytest.mark.parametrize("card", [None, dataclasses.replace(MI325X_CARD, memory_bandwidth_gbps=None)])
+def test_a_card_that_reports_no_bandwidth_has_no_ceiling(tmp_path, card):
     """The compute side alone would pass a memory-bound run off as compute-bound."""
-    publish_card(monkeypatch, dataclasses.replace(MI325X_CARD, memory_bandwidth_gbps=None))
     model = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=8 * 1024**2)
 
-    assert rc.compute_roofline_breakdown_from_state(_state(tmp_path, _serving_benchmark(model))) == rc._EMPTY_BREAKDOWN
+    assert rc.compute_roofline_breakdown(str(model), card=card, precision="", tp=1, shape=_shape()) == (
+        rc._EMPTY_BREAKDOWN
+    )
 
 
-def test_breakdown_from_state_is_empty_when_the_model_is_unreadable(tmp_path):
-    st = _state(tmp_path, _serving_benchmark(tmp_path / "absent"))
-    assert rc.compute_roofline_breakdown_from_state(st) == rc._EMPTY_BREAKDOWN
+def test_the_breakdown_is_empty_when_the_model_is_unreadable(tmp_path):
+    breakdown = rc.compute_roofline_breakdown(
+        str(tmp_path / "absent"), card=MI325X_CARD, precision="", tp=1, shape=_shape()
+    )
 
-
-def test_breakdown_from_state_routes_a_diffusion_run_to_the_image_ceiling(tmp_path):
-    """xDiT is measured in images/sec, so it never reaches the token ceiling."""
-    bench = {"model": str(tmp_path / "m"), "framework": "xdit", "envs": {"TP": "1"}}
-    bd = rc.compute_roofline_breakdown_from_state(_state(tmp_path, bench))
-    # No transformer config on disk, so the diffusion arm has nothing to model.
-    assert bd == rc._EMPTY_BREAKDOWN
+    assert breakdown == rc._EMPTY_BREAKDOWN
 
 
 def test_select_peak_and_bound_takes_the_lower_side():
@@ -799,129 +709,11 @@ def test_select_peak_and_bound_ignores_a_projection_it_could_not_compute(mem, cm
     assert peak == max(mem, cmp)
 
 
-def test_resolve_runtime_dtype_priority_and_ignores_workload_precision(tmp_path):
-    """Recognized --quantization wins; unrecognized quant falls through; precision tags do not."""
-    meta_fp32 = _dense_meta(weight_dtype_bytes=4.0)
-    meta_fp8 = _dense_meta(weight_dtype_bytes=1.0)
-
-    (tmp_path / "quant").mkdir()
-    (tmp_path / "prequant").mkdir()
-    (tmp_path / "dtype").mkdir()
-    (tmp_path / "quant_vs_prequant").mkdir()
-    (tmp_path / "prequant_vs_dtype").mkdir()
-    (tmp_path / "fallback").mkdir()
-    (tmp_path / "meta_eq_2").mkdir()
-    (tmp_path / "meta_eq_0").mkdir()
-    (tmp_path / "act_floor").mkdir()
-
-    quant_state = _state(
-        tmp_path / "quant",
-        _serving_benchmark(tmp_path / "m", EXTRA_SGLANG_ARGS="--quantization fp8 --dtype bfloat16"),
-        precision="fp4",
-    )
-    quant = rc.resolve_runtime_dtype(quant_state, meta_fp32)
-    assert quant.source == "server_args_quantization"
-    assert quant.quantization == "fp8"
-    assert quant.weight_dtype_bytes == 1.0
-    assert quant.activation_dtype_bytes == 2.0
-    assert quant.compute_precision_tag == "fp8"
-
-    prequant_state = _state(
-        tmp_path / "prequant",
-        _serving_benchmark(tmp_path / "m", EXTRA_SGLANG_ARGS="--quantization not-a-method"),
-        precision="fp8",
-    )
-    prequant = rc.resolve_runtime_dtype(prequant_state, meta_fp8)
-    assert prequant.source == "quantization_config"
-    assert prequant.weight_dtype_bytes == 1.0
-    assert prequant.compute_precision_tag == "fp8"
-
-    dtype_state = _state(
-        tmp_path / "dtype",
-        _serving_benchmark(tmp_path / "m", EXTRA_SGLANG_ARGS="--dtype float32"),
-        precision="fp8",
-    )
-    dtype = rc.resolve_runtime_dtype(dtype_state, meta_fp32)
-    assert dtype.source == "server_args_dtype"
-    assert dtype.quantization == "none"
-    assert dtype.weight_dtype_bytes == 4.0
-    assert dtype.activation_dtype_bytes == 4.0
-    assert dtype.compute_precision_tag == "fp32"
-
-    # 1-vs-2: server_args_quantization must beat quantization_config when both present.
-    quant_vs_prequant_state = _state(
-        tmp_path / "quant_vs_prequant",
-        _serving_benchmark(tmp_path / "m", EXTRA_SGLANG_ARGS="--quantization fp8"),
-        precision="fp4",
-    )
-    meta_fp4 = _dense_meta(weight_dtype_bytes=0.5)
-    quant_vs_prequant = rc.resolve_runtime_dtype(quant_vs_prequant_state, meta_fp4)
-    assert quant_vs_prequant.source == "server_args_quantization"
-    assert quant_vs_prequant.weight_dtype_bytes == 1.0
-    assert quant_vs_prequant.compute_precision_tag == "fp8"
-
-    # 2-vs-3: quantization_config must beat server_args_dtype when both present.
-    prequant_vs_dtype_state = _state(
-        tmp_path / "prequant_vs_dtype",
-        _serving_benchmark(tmp_path / "m", EXTRA_SGLANG_ARGS="--dtype float32"),
-        precision="fp4",
-    )
-    prequant_vs_dtype = rc.resolve_runtime_dtype(prequant_vs_dtype_state, meta_fp8)
-    assert prequant_vs_dtype.source == "quantization_config"
-    assert prequant_vs_dtype.weight_dtype_bytes == 1.0
-    assert prequant_vs_dtype.compute_precision_tag == "fp8"
-
-    fallback_state = _state(tmp_path / "fallback", _serving_benchmark(tmp_path / "m"), precision="fp8")
-    fallback = rc.resolve_runtime_dtype(fallback_state, meta_fp32)
-    assert fallback.source == "config_torch_dtype"
-    assert fallback.quantization == "none"
-    assert fallback.weight_dtype_bytes == 2.0
-    assert fallback.activation_dtype_bytes == 2.0
-    assert fallback.compute_precision_tag == "bf16"
-
-    # Upper edge of `0 < meta_w_bytes < 2.0`: 2.0 must fall through, not take quantization_config (which a `<= 2.0`
-    # widening would incorrectly do).
-    meta_eq_2 = rc.resolve_runtime_dtype(
-        _state(tmp_path / "meta_eq_2", _serving_benchmark(tmp_path / "m")),
-        _dense_meta(weight_dtype_bytes=2.0),
-    )
-    assert meta_eq_2.source == "config_torch_dtype"
-    assert meta_eq_2.weight_dtype_bytes == 2.0
-
-    # Lower edge: unknown (0.0) must not take quantization_config either.
-    meta_eq_0 = rc.resolve_runtime_dtype(
-        _state(tmp_path / "meta_eq_0", _serving_benchmark(tmp_path / "m")),
-        _dense_meta(weight_dtype_bytes=0.0),
-    )
-    assert meta_eq_0.source == "config_torch_dtype"
-    assert meta_eq_0.weight_dtype_bytes == 2.0
-
-    # bf16 activation floor: --dtype fp8 is 1B, but activations stay >= 2.0.
-    act_floor = rc.resolve_runtime_dtype(
-        _state(
-            tmp_path / "act_floor",
-            _serving_benchmark(tmp_path / "m", EXTRA_SGLANG_ARGS="--dtype fp8"),
-        ),
-        meta_fp32,
-    )
-    assert act_floor.source == "server_args_dtype"
-    assert act_floor.weight_dtype_bytes == 1.0
-    assert act_floor.activation_dtype_bytes == 2.0
-
-
 def test_compute_peak_is_the_card_vendor_peak():
     target = rc.ComputeTarget(card=MI325X_CARD, num_gpus=1, precision_tag="bf16")
-    assert rc.resolve_compute_peak_provenance(target) == {
-        "compute_peak_convention": "vendor",
-        "compute_peak_tflops": 1307.4,
-        "compute_peak_source": "the card's vendor dense peak",
-    }
 
-    assert rc.resolve_compute_peak_provenance(dataclasses.replace(target, card=None)) == {
-        "compute_peak_convention": "unknown",
-        "compute_peak_tflops": 0.0,
-        "compute_peak_source": "unavailable",
-    }
+    assert rc._compute_peak(target) == (1307.4, "vendor")
+    assert rc._compute_peak(dataclasses.replace(target, card=None)) == (0.0, "unknown")
 
 
 @pytest.mark.parametrize(
@@ -939,7 +731,7 @@ def test_compute_peak_is_the_card_vendor_peak():
 )
 def test_each_spelling_of_a_precision_reads_the_peak_at_that_precision(tag, precision):
     target = rc.ComputeTarget(card=MI355X_CARD, num_gpus=1, precision_tag=tag)
-    assert rc.resolve_compute_peak_provenance(target)["compute_peak_tflops"] == MI355X_CARD.peak_tflops(precision)
+    assert rc._compute_peak(target)[0] == MI355X_CARD.peak_tflops(precision)
 
 
 def test_compute_compute_bound_ceiling_fallback_and_degrade_to_zero():

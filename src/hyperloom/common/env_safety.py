@@ -19,10 +19,9 @@ from hyperloom_common.credential_names import (
     is_credential_env_name,
 )
 from hyperloom_common.env import env_bool
-from hyperloom_common.proxy_names import PROXY_ENV_NAMES
+from hyperloom.common.proxy_names import PROXY_ENV_NAMES
 from hyperloom_common.secret_values import redact_secret_values
 from hyperloom_common.git_safety import trusted_admin_dir
-from hyperloom_common.fs_utils import rewrite_lines_nofollow
 
 from hyperloom.common.id_map import unmapped_ids
 from hyperloom.common.outside_facts import (
@@ -54,7 +53,6 @@ log = logging.getLogger(__name__)
 
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-_PYTHON_PACKAGE_ROOT_BASENAMES: frozenset[str] = frozenset({"site-packages", "dist-packages"})
 
 BLOCKED_UNTRUSTED_ENV_NAMES: frozenset[str] = frozenset(
     {
@@ -264,7 +262,7 @@ def agent_cli_inherits_secrets() -> bool:
 
 
 # Env names an untrusted external source (reference recipe, framework-switch manifest) may never set: shell-unsafe
-# vars plus the workload/benchmark keys the optimizer's CLI flags own — setting one retargets the benchmark instead of
+# vars plus the workload/benchmark keys ``hyperloom run``'s flags own — setting one retargets the benchmark instead of
 # toggling a knob.
 BLOCKED_EXTERNAL_ENV_NAMES: frozenset[str] = (
     BLOCKED_UNTRUSTED_ENV_NAMES
@@ -408,26 +406,10 @@ def holds_credentials(value: object, *, in_env: bool = False) -> bool:
     return False
 
 
-def is_allowed_external_env_key(key: object) -> bool:
-    """True when an env export from an untrusted external source is safe to carry."""
-    upper = str(key or "").strip().upper()
-    if not valid_env_key(upper) or upper in BLOCKED_EXTERNAL_ENV_NAMES:
-        return False
-    return not is_credential_env_name(upper)
-
-
 def is_allowed_variant_env_key(key: object) -> bool:
     """True when a per-variant env override is safe to hand a benchmark subprocess."""
     upper = str(key or "").strip().upper()
     return valid_env_key(upper) and upper not in BLOCKED_VARIANT_ENV_NAMES
-
-
-def is_python_package_root(path: object) -> bool:
-    """True when ``path`` is a ``site-packages``/``dist-packages`` dir."""
-    name = str(path or "").strip().rstrip("/")
-    if not name:
-        return False
-    return name.rsplit("/", 1)[-1] in _PYTHON_PACKAGE_ROOT_BASENAMES
 
 
 def valid_env_key(key: object) -> bool:
@@ -590,20 +572,6 @@ def operator_extra_env(raw: str | None = None) -> dict[str, str]:
         log.warning("ignoring non-object %s; the operator's pins are not in effect", OPERATOR_EXTRA_ENV_VAR)
         return {}
     return {str(key).strip(): str(value) for key, value in parsed.items() if str(key).strip()}
-
-
-def redact_file_in_place(path: os.PathLike[str] | str, *, mode: int = 0o600) -> None:
-    """Stream-redact ``path`` with :func:`redact_secret_values` and restrict mode.
-
-    The file sits in a directory a less-privileged account may write, so the
-    redacted copy is staged and moved without following any link there
-    (:func:`hyperloom_common.fs_utils.rewrite_lines_nofollow`). A failure
-    leaves the file as it was.
-    """
-    try:
-        rewrite_lines_nofollow(path, redact_secret_values, mode=mode)
-    except OSError:
-        return
 
 
 SPECIALIST_USER_ENV = "HYPERLOOM_SPECIALIST_USER"
@@ -849,17 +817,13 @@ __all__ = [
     "filter_untrusted_env_mapping",
     "holds_credentials",
     "is_allowed_dotenv_key",
-    "is_allowed_external_env_key",
     "is_allowed_kernel_agent_env_key",
     "is_allowed_variant_env_key",
     "is_file_referencing_env_name",
     "is_launch_provided_env_name",
-    "is_python_package_root",
     "launch_settings_naming_path_under",
     "operator_extra_env",
-    "redact_file_in_place",
     "redact_secret_env_values",
-    "redact_secret_values",
     "ungrounded_env_file_reason",
     "valid_env_key",
 ]

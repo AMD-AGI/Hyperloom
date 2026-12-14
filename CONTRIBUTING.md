@@ -24,7 +24,7 @@ This repository treats **documentation-only** pushes and pull requests the same 
 | **Pytest** (full suite with coverage reporting) | [`.github/workflows/tests-coverage.yml`](.github/workflows/tests-coverage.yml) (reads ``[tool.hyperloom.tests_coverage]`` / coverage config from ``pyproject.toml`` via inline Python) | Starts; the test shards do not run and the required `coverage (Python 3.x)` checks report success without measuring |
 | **CodeQL** | [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml) | Does not start on **PR and push** (`paths-ignore`); the **weekly schedule** on the default branch still runs a full analysis |
 | **Ruff** (lint + format check) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`ruff check` / `ruff format --check` / `check_broad_suppress.py`; hard gate) | Runs (required check `ruff`) |
-| **Pylint** (errors-only) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`pylint --errors-only` on `hyperloom.inference_optimizer`, `hyperloom.orchestrator`, `hyperloom.agents.framework`, and `hyperloom.agents.quantization`; advisory `continue-on-error`) | Skipped (job condition) |
+| **Pylint** (errors-only) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`pylint --errors-only` on `hyperloom.rounds`, `hyperloom.build_runtime`, `hyperloom.agents.framework`, `hyperloom.agents.quantization` and `inference_suite`; advisory `continue-on-error`) | Skipped (job condition) |
 | **Mypy** | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (advisory `continue-on-error`; config in `[tool.mypy]`) | Skipped (job condition) |
 
 The decision is made once per event by [`.github/workflows/code-changes.yml`](.github/workflows/code-changes.yml), which runs [`scripts/ci_code_changed.py`](scripts/ci_code_changed.py) and exposes `code=true|false` to the calling workflow. A workflow whose check is required on `main` must not use `paths-ignore` (a workflow that does not start leaves its required check pending forever); call `code-changes.yml` and condition its jobs instead. Other workflows may copy the `paths-ignore` block from `codeql.yml`.
@@ -88,14 +88,14 @@ pre-commit run --all-files   # optional baseline after clone
 - Run the full test suite from the repo root:  
   `pytest`
 - To target a directory or file:  
-  `pytest src/hyperloom/inference_optimizer/tests`  
-  `pytest src/hyperloom/inference_optimizer/tests/test_prompt_builder.py -k subset`
+  `pytest src/hyperloom/rounds/tests`  
+  `pytest src/hyperloom/rounds/tests/test_grid_runner.py -k subset`
 
 ### Coverage (source of truth)
 
 **Authoritative UT coverage** for this repository comes only from the GitHub Actions workflow [`.github/workflows/tests-coverage.yml`](.github/workflows/tests-coverage.yml). **Policy lives in `pyproject.toml`**: `[tool.coverage.run]` / `[tool.coverage.report]` (measured trees and report options), and `[tool.hyperloom.tests_coverage]` (full CI `pytest` argv: marker filter + pytest-cov flags). The workflow writes the job Summary from the same ``source`` list. CI **enforces** a minimum line coverage of **90%** (`[tool.coverage.report].fail_under` in `pyproject.toml`) via a dedicated "Enforce coverage fail_under" step in `tests-coverage.yml`; set the `COVERAGE_RELAX_FAIL_UNDER` repository variable to `1`/`true`/`yes`/`on` to skip enforcement.
 
-The default pytest **`testpaths`** include **`src/hyperloom/agents/quantization/tests`** so quantization driver code is exercised in CI, not only via inference_optimizer tests.
+The default pytest **`testpaths`** include **`src/hyperloom/agents/quantization/tests`** so quantization driver code is exercised in CI.
 
 Open the workflow run, then the **Summary** tab on the *Tests with Coverage* job for per-tree line coverage (informational only).
 

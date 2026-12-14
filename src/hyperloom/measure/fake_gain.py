@@ -25,7 +25,7 @@ from typing import Any
 from hyperloom.common.launch_log_evidence import observed_server_config_from_log
 from hyperloom.contracts.recipe import LaunchConfig
 from hyperloom.launch.server_args import harness_flag_change_reason, merge_server_args
-from hyperloom.launch.session_base import ServerBase
+from hyperloom.launch.frozen_base import ServerBase
 from hyperloom.rounds.spec_decode_golden import (
     GOLDEN_ACCEPTANCE_REFUSAL,
     GoldenLookup,

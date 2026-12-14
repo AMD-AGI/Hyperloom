@@ -233,19 +233,6 @@ def _private_mcp_env_name(
     return candidate
 
 
-def codex_provider_resolver_overlay(base_env: Mapping[str, str]) -> dict[str, str]:
-    """Mask every omitted specialist secret before resolver environment overlay.
-
-    The canonical provider resolver intentionally overlays its input on
-    ``os.environ``. Empty sentinels preserve that contract while preventing an
-    omitted child secret from falling back to the parent process.
-    """
-    overlay = dict(base_env)
-    for name in AGENT_CLI_SECRET_ENV_NAMES:
-        overlay.setdefault(name, "")
-    return overlay
-
-
 def _codex_stdio_env_value(
     name: str,
     key: str,

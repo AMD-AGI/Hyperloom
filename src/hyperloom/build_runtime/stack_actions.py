@@ -9,90 +9,6 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 
-# Acquisition-method vocabulary accepted by ``from_state``; compiled builds are deferred to the targeted-build path.
-_ACQUISITION_METHODS: frozenset[str] = frozenset({"wheel", "editable_ref", "none"})
-
-
-@dataclass(frozen=True)
-class FrameworkRuntime:
-    """The explicit runtime the bench subprocess must resolve to."""
-
-    bin_path: str = ""
-    python_path: str = ""
-    venv_root: str = ""
-    pythonpath_prefix: str = ""
-    pythonpath_prefixes: tuple[str, ...] = ()
-    runtime_env: Mapping[str, str] = field(default_factory=dict)
-    entrypoint_bin_dir: str = ""
-    runtime_python_exe: str = ""
-    source_root: str = ""
-    attempt_root: str = ""
-
-    def to_runtime_override(self) -> dict[str, Any]:
-        """Project onto the dict consumed by ``apply_runtime_override``."""
-        out: dict[str, Any] = {}
-        if self.bin_path:
-            out["path_prefix"] = self.bin_path
-        if self.pythonpath_prefix:
-            out["pythonpath_prefix"] = self.pythonpath_prefix
-        if self.bin_path:
-            out["framework_bin"] = self.bin_path
-        if self.python_path:
-            out["framework_python"] = self.python_path
-        if self.venv_root:
-            out["framework_venv_root"] = self.venv_root
-        if self.pythonpath_prefixes:
-            out["pythonpath_prefixes"] = list(self.pythonpath_prefixes)
-        if self.runtime_env:
-            out["runtime_env"] = dict(self.runtime_env)
-        if self.entrypoint_bin_dir:
-            out["entrypoint_bin_dir"] = self.entrypoint_bin_dir
-        if self.runtime_python_exe:
-            out["runtime_python_exe"] = self.runtime_python_exe
-        return out
-
-    def to_state(self) -> dict[str, Any]:
-        """Serialize to a plain dict for shared-state / params."""
-        return {
-            "bin_path": self.bin_path,
-            "python_path": self.python_path,
-            "venv_root": self.venv_root,
-            "pythonpath_prefix": self.pythonpath_prefix,
-            "pythonpath_prefixes": list(self.pythonpath_prefixes),
-            "runtime_env": dict(self.runtime_env),
-            "entrypoint_bin_dir": self.entrypoint_bin_dir,
-            "runtime_python_exe": self.runtime_python_exe,
-            "source_root": self.source_root,
-            "attempt_root": self.attempt_root,
-        }
-
-    @classmethod
-    def from_state(cls, d: Mapping[str, Any] | None) -> "FrameworkRuntime":
-        """Rehydrate from a plain dict; missing keys default to empty."""
-        d = d or {}
-
-        def _str_map(key: str) -> dict[str, str]:
-            raw = d.get(key)
-            return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
-
-        def _str_tuple(key: str) -> tuple[str, ...]:
-            raw = d.get(key)
-            return tuple(str(x) for x in raw) if isinstance(raw, (list, tuple)) else ()
-
-        return cls(
-            bin_path=str(d.get("bin_path") or ""),
-            python_path=str(d.get("python_path") or ""),
-            venv_root=str(d.get("venv_root") or ""),
-            pythonpath_prefix=str(d.get("pythonpath_prefix") or ""),
-            pythonpath_prefixes=_str_tuple("pythonpath_prefixes"),
-            runtime_env=_str_map("runtime_env"),
-            entrypoint_bin_dir=str(d.get("entrypoint_bin_dir") or ""),
-            runtime_python_exe=str(d.get("runtime_python_exe") or ""),
-            source_root=str(d.get("source_root") or ""),
-            attempt_root=str(d.get("attempt_root") or ""),
-        )
-
-
 @dataclass(frozen=True)
 class RuntimeRequest:
     """The attempt runtime a specialist asked for in its ``specialist_done`` (``needs_runtime``).
@@ -143,45 +59,12 @@ class EnablementStackAction:
     index_url: str = ""
     packages: tuple[str, ...] = ()
 
-    def to_state(self) -> dict[str, Any]:
-        """Serialize to a plain dict for task params / shared state."""
-        return {
-            "framework": self.framework,
-            "capability": self.capability,
-            "reason": self.reason,
-            "acquisition_method": self.acquisition_method,
-            "repo_url": self.repo_url,
-            "ref": self.ref,
-            "index_url": self.index_url,
-            "packages": list(self.packages),
-        }
-
-    @classmethod
-    def from_state(cls, d: Mapping[str, Any] | None) -> "EnablementStackAction":
-        """Rehydrate from a plain dict; missing keys default sensibly."""
-        d = d or {}
-        raw_packages = d.get("packages")
-        packages = tuple(str(x) for x in raw_packages) if isinstance(raw_packages, (list, tuple)) else ()
-        method = str(d.get("acquisition_method") or "none")
-        if method not in _ACQUISITION_METHODS:
-            method = "none"
-        return cls(
-            framework=str(d.get("framework") or "").strip().lower(),
-            capability=str(d.get("capability") or ""),
-            reason=str(d.get("reason") or ""),
-            acquisition_method=method,
-            repo_url=str(d.get("repo_url") or ""),
-            ref=str(d.get("ref") or ""),
-            index_url=str(d.get("index_url") or ""),
-            packages=packages,
-        )
-
 
 @dataclass(frozen=True)
 class ProvisionResult:
     """Outcome of provisioning one :class:`EnablementStackAction`.
 
-    ``resolved_ref`` is the commit an editable clone actually landed on (the
+    ``python_path`` is the attempt venv's interpreter; ``resolved_ref`` is the commit an editable clone actually landed on (the
     action's own ``ref`` is a branch or tag, which names different bytes
     tomorrow); ``resolved_packages`` is ``{name: {version, artifact_digest}}``
     for a wheel acquisition, because a version string is not the identity of
@@ -190,29 +73,15 @@ class ProvisionResult:
     """
 
     ok: bool
-    runtime: FrameworkRuntime = field(default_factory=FrameworkRuntime)
-    installed_versions: Mapping[str, str] = field(default_factory=dict)
+    python_path: str = ""
     log_path: str = ""
     error: str = ""
     resolved_ref: str = ""
     resolved_packages: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
 
-    def to_state(self) -> dict[str, Any]:
-        """Serialize to a plain dict for shared state / observability."""
-        return {
-            "ok": self.ok,
-            "runtime": self.runtime.to_state(),
-            "installed_versions": dict(self.installed_versions),
-            "log_path": self.log_path,
-            "error": self.error,
-            "resolved_ref": self.resolved_ref,
-            "resolved_packages": {k: dict(v) for k, v in self.resolved_packages.items()},
-        }
-
 
 __all__ = [
     "EnablementStackAction",
-    "FrameworkRuntime",
     "ProvisionResult",
     "RuntimeRequest",
 ]

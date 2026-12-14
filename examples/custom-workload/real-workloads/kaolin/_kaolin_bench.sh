@@ -2,8 +2,8 @@
 # HyperloomHPC adapter — kaolin spherical-gaussian inner-product kernel on AMD GPUs.
 #
 # Workload source: https://github.com/AMD-Ecosystem/kaolin  branch `rocm-enablement`
-# The kernel is JIT-built from source by benchmark.py (torch cpp_extension), so the
-# loop's KERNEL phase can edit the .cu and this re-benchmarks it -- the same adapter
+# The kernel is JIT-built from source by benchmark.py (torch cpp_extension), so
+# a specialist can edit the .cu and this re-benchmarks it -- the same adapter
 # closes the whole measure -> optimize -> validate loop.
 #
 # Env:

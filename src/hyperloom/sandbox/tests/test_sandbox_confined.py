@@ -21,8 +21,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common import agent_isolation, confinement
-from hyperloom.common.agent_isolation import (
+from hyperloom.common.isolation import agent_isolation, confinement
+from hyperloom.common.isolation.agent_isolation import (
     BWRAP,
     NONE,
     REFUSED,
@@ -38,7 +38,7 @@ from hyperloom.sandbox.confined import UNCONFINED_TESTS, local_test_isolation
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate, ProcessUsers, RunnerPlan
 from hyperloom.sandbox.socket import SandboxDenied, SandboxUnavailable
-from hyperloom_common.bwrap import BwrapProbe, BwrapSetupError
+from hyperloom.common.isolation.bwrap import BwrapProbe, BwrapSetupError
 from hyperloom_common.tests.host_processes import wait_until
 
 FAKE_BWRAP = r"""#!{python} -I

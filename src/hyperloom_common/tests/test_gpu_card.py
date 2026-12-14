@@ -17,7 +17,6 @@ from hyperloom_common.gpu_card import (
     probed_cards,
     publish_session_card,
     read_cards,
-    rocr_uuids,
     session_card,
     session_gfx,
 )
@@ -234,13 +233,6 @@ def test_output_that_describes_no_card_or_one_without_its_arch_is_refused():
         probed_cards("amd-smi: command not found\n")
     with pytest.raises(AmdSmiError, match="rocm-smi reports a card without its arch"):
         probed_cards(json.dumps({"card0": {"Card Series": "AMD Instinct MI300X", "VRAM Total Memory (B)": "1048576"}}))
-
-
-def test_a_uuid_device_mask_names_a_card_by_its_serial_in_rocm_order(monkeypatch):
-    static = [_row(0, asic={"asic_serial": "0x41311B60902C6BF9"}), _row(1, asic={"asic_serial": "0x93E19F9622C13CBB"})]
-    _amd_smi_answers(monkeypatch, static=static, listed=[{"gpu": 0, "node_id": 5}, {"gpu": 1, "node_id": 2}])
-
-    assert rocr_uuids() == ["gpu-93e19f9622c13cbb", "gpu-41311b60902c6bf9"]
 
 
 def _probes_answer(monkeypatch, answers):
