@@ -25,18 +25,27 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom.common.path_segment import fs_safe_id
-from hyperloom.sandbox.launch_line import LaunchLineSandbox
+from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached
 from hyperloom.sandbox.node import node_name
-from hyperloom.sandbox.socket import Sandbox
+from hyperloom.sandbox.socket import Sandbox, SandboxError, SandboxGone
 from hyperloom.session.nodes import NODES_ENV, GivenNode, given_nodes
 from hyperloom.session.peers import PeersUnavailable
 from hyperloom.session.settings import Workload
+from hyperloom.specialist.remote_sandbox import end_marked, end_under
 from hyperloom.toolbox.local_hosted import LocalHostedToolbox
 from hyperloom.toolbox.node_cards import NodeCards
 from hyperloom.toolbox.node_check import NodeRequest, private_to, prove_node
 from hyperloom.toolbox.toolbox import RealToolbox
 
-__all__ = ["NODES_DIR", "NODES_RECORD", "LegSession", "OtherNodes", "join_other_nodes"]
+__all__ = [
+    "END_GRACE_SECONDS",
+    "NODES_DIR",
+    "NODES_RECORD",
+    "LegSession",
+    "NodePlaces",
+    "OtherNodes",
+    "join_other_nodes",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +54,10 @@ NODES_DIR = "nodes"
 #: The record of that proof: the home node, and each other node with its cards and what kept it out, if anything.
 NODES_RECORD = "nodes.json"
 
-#: Asks one node for its facts and holds them to the session's: :func:`~hyperloom.toolbox.node_check.prove_node`.
+#: How long what a branch has on a node is given to end before it is killed, when the scheduler ends it there.
+END_GRACE_SECONDS = 10.0
+
+#: Asks one node for its facts and holds them to the session's: :func:`sweep_then_prove`.
 Prove = Callable[[Sandbox, NodeRequest, str], list[str]]
 
 
@@ -56,6 +68,44 @@ class OtherNodes:
 
     places: NodeCards
     lines: Mapping[str, tuple[str, ...]]
+
+
+@dataclass(frozen=True)
+class NodePlaces:
+    """What the scheduler asks of a leg that has other nodes: where the next agent's branch can start, which the
+    account ``cards`` answers, and to end what a branch has on a node. ``handle`` gives the one handle on a node's
+    container and ``root_of`` the root of a branch's sandbox, so the branch's id is all that is needed: what a branch
+    of another process left is ended the same way."""
+
+    cards: NodeCards
+    handle: Callable[[str], Sandbox]
+    root_of: Callable[[str], Path]
+
+    async def node_for_agent(self) -> str | None:
+        """The node an agent's branch can start on now (:meth:`~hyperloom.toolbox.node_cards.NodeCards.node_for_agent`)."""
+
+        return await self.cards.node_for_agent()
+
+    async def end_on_node(self, branch: str, node: str) -> None:
+        """End every process ``branch``'s sandbox left on ``node`` and return once none is left; safe to call again.
+
+        Raises:
+            NodeUnreached: When the node was not reached, something of the sandbox is still alive, or this leg was not
+                given the node. The node is then left out of the account: nothing more is placed where what ran is
+                not known to have ended.
+        """
+
+        try:
+            await end_marked(self.handle(node), self.root_of(branch), grace=END_GRACE_SECONDS)
+        except (NodeUnreached, SandboxGone) as error:
+            why = f"what {branch} ran there is not known to have ended: {error}"
+            try:
+                self.cards.leave_out(node, why)
+            except ValueError:
+                logger.warning("%s is no node of this leg's account: %s", node, why)
+            if isinstance(error, NodeUnreached):
+                raise
+            raise NodeUnreached(why) from error
 
 
 @dataclass(frozen=True)
@@ -74,7 +124,7 @@ def join_other_nodes(
     toolbox: RealToolbox,
     *,
     environ: Mapping[str, str] | None = None,
-    prove: Prove = prove_node,
+    prove: Prove | None = None,
 ) -> OtherNodes | None:
     """The other nodes ``environ`` (this process's, unless given) gives this leg of ``session``, each proved against
     the session's image and what its workload declares, and the ones that passed joined to ``toolbox``; ``None`` for a
@@ -100,7 +150,7 @@ def join_other_nodes(
             f"a session with other nodes must be in a directory no other account can reach, since the nodes execute"
             f" what it writes there: make {session.directory}, or a directory above it, this account's alone (mode 700)"
         )
-    found = _proofs(session, home, nodes, prove)
+    found = _proofs(session, home, nodes, prove or sweep_then_prove)
     joined = [node for node in nodes if not found[node.name]]
     if not joined:
         logger.warning("none of the session's other nodes can take a branch: every branch runs on %s", home)
@@ -112,6 +162,20 @@ def join_other_nodes(
         home,
     )
     return OtherNodes(places, {node.name: node.launch for node in joined})
+
+
+def sweep_then_prove(sandbox: Sandbox, request: NodeRequest, image_digest: str) -> list[str]:
+    """What keeps the node behind ``sandbox`` from taking a branch (:func:`~hyperloom.toolbox.node_check.prove_node`),
+    asked once what an earlier leg of the session left there is ended: no process of this leg started it and none of
+    its stops reaches it, and a card it still held would keep the node out for that alone."""
+
+    try:
+        left = end_under(sandbox, Path(request.directory))
+    except SandboxError as error:
+        return [f"it was not reached: {error}"]
+    if left:
+        logger.warning("%d process(es) an earlier leg of the session left on %s were ended", left, request.node)
+    return prove_node(sandbox, request, image_digest)
 
 
 def _proofs(session: LegSession, home: str, nodes: Sequence[GivenNode], prove: Prove) -> dict[str, list[str]]:

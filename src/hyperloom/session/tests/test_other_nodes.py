@@ -7,6 +7,7 @@ the toolbox. The toolbox is the real local one of the toolbox's lease tests; a n
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,19 @@ from hyperloom.contracts.toolbox import LeaseCharge
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.session import other_nodes
 from hyperloom.session.nodes import NODES_ENV
-from hyperloom.session.other_nodes import NODES_DIR, NODES_RECORD, LegSession, join_other_nodes
+from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached
+from hyperloom.sandbox.socket import SandboxGone
+from hyperloom.session.other_nodes import (
+    NODES_DIR,
+    NODES_RECORD,
+    LegSession,
+    NodePlaces,
+    join_other_nodes,
+    sweep_then_prove,
+)
+from hyperloom.specialist.agent_watch import marked_pids
+from hyperloom.specialist.remote_sandbox import RemoteAgentSandbox
+from hyperloom.toolbox.node_check import NodeRequest
 from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.peers import PeersUnavailable
 from hyperloom.tests.test_skeleton import _stage
@@ -158,3 +171,77 @@ async def test_a_session_hands_its_leg_s_places_to_the_scheduler_and_the_home_no
 
     assert isinstance(alone._session()._context.places, HomeOnly)
     assert given._session()._context.places is places
+
+
+#: A node's launch line on this host, and one that reaches no node.
+NODE_LINE = ("env", "-i", f"PATH={os.environ['PATH']}")
+NO_NODE = ("bash", "-c", "echo 'no route to host' >&2; exit 255", "line")
+
+
+async def _branch_on_node(tmp_path: Path, branch: str = "a1") -> tuple[NodeCards, RemoteAgentSandbox]:
+    """An account of one other node, and the sandbox of ``branch`` there with a process of its agent running."""
+    remote = RemoteAgentSandbox(
+        LaunchLineSandbox("node-b", NODE_LINE),
+        tmp_path / branch / "session" / "sandbox",
+        (),
+        cards=1,
+        node_cards=(0,),
+        grace_seconds=1.0,
+        poll_seconds=0.05,
+        probe_seconds=0.0,
+    )
+    await remote.start("setsid sleep 300 & wait", tmp_path, {})
+    return NodeCards({"node-b": (0,)}, 1, lambda cards: False), remote
+
+
+def _places(tmp_path: Path, cards: NodeCards, line: tuple[str, ...] = NODE_LINE) -> NodePlaces:
+    handle = LaunchLineSandbox("node-b", line)
+    return NodePlaces(cards, lambda node: handle, lambda branch: tmp_path / branch / "session" / "sandbox")
+
+
+async def test_the_scheduler_ends_what_a_branch_has_on_a_node_by_the_branch_s_id_alone(tmp_path: Path) -> None:
+    """It asks by itself, beside the session's own stop: also for a branch whose session is gone."""
+    cards, remote = await _branch_on_node(tmp_path)
+    places = _places(tmp_path, cards)
+    assert marked_pids(str(remote.root)) != []
+
+    await places.end_on_node("a1", "node-b")
+    await places.end_on_node("a1", "node-b")
+    await places.end_on_node("a9", "node-b")
+
+    assert marked_pids(str(remote.root)) == [] and cards.nodes() == ("node-b",)
+    assert await places.node_for_agent() == "node-b"
+
+
+async def test_a_node_where_a_branch_could_not_be_ended_is_left_out_and_the_scheduler_is_told(tmp_path: Path) -> None:
+    cards, remote = await _branch_on_node(tmp_path)
+
+    with pytest.raises(NodeUnreached, match="not known to have ended"):
+        await _places(tmp_path, cards, NO_NODE).end_on_node("a1", "node-b")
+
+    assert cards.nodes() == () and await _places(tmp_path, cards).node_for_agent() is None
+    assert marked_pids(str(remote.root)) != []
+    await _places(tmp_path, cards).end_on_node("a1", "node-b")
+    assert marked_pids(str(remote.root)) == []
+
+
+async def test_a_branch_on_a_node_this_leg_was_not_given_is_not_known_to_have_ended(tmp_path: Path) -> None:
+    cards, remote = await _branch_on_node(tmp_path)
+
+    def no_handle(node: str) -> LaunchLineSandbox:
+        raise SandboxGone(f"{node} is no node this session was given")
+
+    places = NodePlaces(cards, no_handle, lambda branch: tmp_path / branch / "session" / "sandbox")
+    with pytest.raises(NodeUnreached, match="a1 ran there is not known to have ended: node-z is no node"):
+        await places.end_on_node("a1", "node-z")
+
+    assert cards.nodes() == ("node-b",)
+    await remote.stop()
+
+
+def test_a_node_that_is_not_reached_for_its_sweep_fails_its_proof_with_why(tmp_path: Path) -> None:
+    request = NodeRequest("node-b", (0,), "vllm", str(tmp_path), str(tmp_path / "probe"))
+
+    found = sweep_then_prove(LaunchLineSandbox("node-b", NO_NODE), request, DIGEST)
+
+    assert len(found) == 1 and found[0].startswith("it was not reached: node-b was not reached")
