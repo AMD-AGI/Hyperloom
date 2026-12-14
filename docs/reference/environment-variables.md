@@ -84,6 +84,7 @@ A run uses the cards its own process sees. Set a mask in the shell that starts t
 | `ROCR_VISIBLE_DEVICES` | `hyperloom/frontdoor/launch.py` | A mask of the cards. `--extra-env` that sets one is refused, and one in a base launch is left out. |
 | `HIP_VISIBLE_DEVICES` | `hyperloom/frontdoor/launch.py` | The same. |
 | `CUDA_VISIBLE_DEVICES` | `hyperloom/frontdoor/launch.py` | The same. |
+| `HYPERLOOM_PARTITION_GPU` | `hyperloom/power/checks.py` | The card whose compute-partition state describes the session, when it is not card 0. A run reads that card's mode at its start, records it, and holds it to `--compute-partition-mode`. |
 
 ## An AgentX workload's corpus
 
@@ -161,6 +162,21 @@ from the shell is replaced.
 | `HYPERLOOM_SETUP_HOST_ONLY` | `hyperloom/host_setup/__init__.py` | `1`, for the installer setup runs: it does its host steps and is given no credential. |
 | `REPO_ROOT` | `hyperloom/frontdoor/setup.py` | The place under the workspace where the installer keeps what it remembers. |
 | `INFERENCE_OPTIMIZER_FORCE_PYTHON` | `hyperloom/frontdoor/setup.py` | `1`, for the installer: it takes the Python setup was run with. |
+
+## Carried with the readers of the machine's settings
+
+`hyperloom/power/` carries Hyperloom 1.x's two readers of a machine's settings as they are. They name variables
+1.x published for a benchmark script that spread its work over a card's partitions, and the switch of its power
+sampler. 2.0 sets none of them and nothing in it reads them yet.
+
+| Variable | Read in | What it does |
+| --- | --- | --- |
+| `HYPERLOOM_PARTITION_MODE` | `hyperloom/power/gpu_partition.py` | The card's compute-partition mode, as 1.x published it at a launch. Not set by 2.0. |
+| `HYPERLOOM_PARTITION_COUNT` | `hyperloom/power/gpu_partition.py` | The partitions a card has in that mode. Not set by 2.0. |
+| `HYPERLOOM_PARTITION_CU` | `hyperloom/power/gpu_partition.py` | A partition's compute units. Not set by 2.0. |
+| `HYPERLOOM_PARTITION_STREAMS_PER_PARTITION` | `hyperloom/power/gpu_partition.py` | The streams 1.x placed on each partition. 2.0 places none. |
+| `HYPERLOOM_PARTITION_TOTAL_STREAMS` | `hyperloom/power/gpu_partition.py` | The streams in all. 2.0 places none. |
+| `HYPERLOOM_GPU_POWER_SAMPLING` | `hyperloom/power/gpu_power_settings.py` | `0` turned 1.x's power sampler off. No sampler of a campaign's runs in 2.0 yet. |
 
 ## The carried packages
 

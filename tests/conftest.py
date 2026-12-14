@@ -16,6 +16,8 @@ import pytest
 
 from frontdoor_run import STAND_IN
 from hyperloom.frontdoor import api, bench, card, engine, launch, session
+from hyperloom.power import gpu_partition, gpu_power_settings
+from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom.workflow import after, fixed
 
 
@@ -65,6 +67,49 @@ def suite(monkeypatch):
     # The stand-in's base launch is not a whole one, so the suite's own digest of it is stood in for too.
     monkeypatch.setattr(bench, "base_digest", lambda document: "sha256:" + "0" * 64)
     monkeypatch.setattr(card, "read", lambda: card.Card(label="testcard", gfx="gfx950", memory_mib=1000, count=8))
+    # No test reads the settings of the machine it runs on: nothing answers, as on a host with no amd-smi, until
+    # a test stands in for the cards (``machine_settings``).
+    _no_machine(monkeypatch)
+    return held
+
+
+def _no_machine(monkeypatch) -> None:
+    def unread(*_args, **_kwargs):
+        raise AmdSmiError("amd-smi is not on PATH")
+
+    monkeypatch.setattr(gpu_power_settings, "read_gpu_power_settings", unread)
+    monkeypatch.setattr(gpu_power_settings, "read_node_power_settings", unread)
+    monkeypatch.setattr(gpu_power_settings, "gpus_in_rocm_order", unread)
+    monkeypatch.setattr(gpu_partition, "observe_partition", lambda gpu_id=0: None)
+
+
+@pytest.fixture
+def machine_settings(monkeypatch):
+    """Stands in for the machine a session is measured on: ``cards`` is what each card reports of its power
+    settings, ``node`` the node's power management (``None``: the command is not there), ``order`` the cards
+    in the runtime's order, and ``layout`` the partition shape of the card (``None``: not readable). A test
+    changes them in place."""
+    held = SimpleNamespace(
+        cards={
+            0: {"power_cap_w": 1400.0, "perf_level": "auto", "sclk_max_mhz": 2400.0},
+            1: {"power_cap_w": 1400.0, "perf_level": "auto", "sclk_max_mhz": 2400.0},
+        },
+        node={"npm": "disabled", "node_power_limit_w": 0.0},
+        order=[0, 1],
+        layout=gpu_partition.PartitionLayout(mode="SPX", partitions=1, cu_per_partition=256, gib_per_partition=192.0),
+    )
+
+    def node():
+        if held.node is None:
+            raise AmdSmiError("amd-smi node --power-management exited 2: invalid choice: 'node'")
+        return dict(held.node)
+
+    monkeypatch.setattr(
+        gpu_power_settings, "read_gpu_power_settings", lambda: {g: dict(r) for g, r in held.cards.items()}
+    )
+    monkeypatch.setattr(gpu_power_settings, "read_node_power_settings", node)
+    monkeypatch.setattr(gpu_power_settings, "gpus_in_rocm_order", lambda: list(held.order))
+    monkeypatch.setattr(gpu_partition, "observe_partition", lambda gpu_id=0: held.layout)
     return held
 
 
