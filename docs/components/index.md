@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "Explore Hyperloom's specialized components: GEAK and KernelForge for GPU kernel development and optimization."
-        "keywords": "Hyperloom, components, GEAK, KernelForge, GPU profiling, benchmarking, kernel optimization, AMD GPU, ROCm"
+        "description": "Explore Hyperloom's specialized components: KernelForge for GPU kernel development and optimization."
+        "keywords": "Hyperloom, components, KernelForge, GPU profiling, benchmarking, kernel optimization, AMD GPU, ROCm"
 ---
 # Hyperloom components
 
@@ -18,5 +18,4 @@ The following table lists each component with its role, source repository, and d
 
 | Component | Role | Source | Documentation|
 |-----------|------|--------|--------------|
-| [GEAK](geak.md) | GPU kernel generation and optimization (Triton, HIP, or FlyDSL) | [AMD-AGI/GEAK](https://github.com/AMD-AGI/GEAK) | [GEAK Docs](https://rocm.docs.amd.com/projects/geak/en/latest/) |
 | [KernelForge](kernelforge/what-is-kernelforge.md) | Autonomous GPU kernel development and optimization; ships inside Hyperloom as the built-in kernel-optimization agent | [AMD-AGI/Hyperloom](https://github.com/AMD-AGI/Hyperloom) (`src/kernelforge`) | [KernelForge docs](kernelforge/what-is-kernelforge.md) |

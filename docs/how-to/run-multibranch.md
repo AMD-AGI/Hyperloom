@@ -198,7 +198,7 @@ config, patches and kernel files; CLOSE writes the final recipe and its files ba
 - The layout is one directory per part of the canonical id
   (`multibranch/<scheme>/<model>/<hardware>/<framework>/<model type>/<architectures>/<framework version>/<precision>/`),
   holding the identity's sessions (knowledge, file manifest and files) and one champion file per scope
-  (`champions/conc=64,isl=1024,kernel_optimizer=forge,osl=1024,tp=8.json`).
+  (`champions/conc=64,isl=1024,osl=1024,tp=8.json`).
 - Several sessions, and several accounts of one group, can share the directory: a write holds the identity's lock and
   replaces each file by rename, and a directory set up to be shared (`chmod 2775`) keeps what is written in it
   group-writable.
@@ -290,7 +290,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   that the checkpoint contradicts is kept, with a warning); `--isl`/`--osl` for `inferencex` only (default 1024
   each),
   `--agentx-duration-sec` (the trace window each test replays, the harness's default when not given) and
-  `--agentx-objective` for `agentx` only; `--kernel-optimizer`;
+  `--agentx-objective` for `agentx` only;
   `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for a `scriptable` workload
   of `--framework xdit` only, which it requires; `--framework custom` refuses it.
   A `scriptable` workload runs a script: `--framework xdit`'s shipped `xdit.sh`, graded on images per second with
@@ -404,8 +404,16 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.
 - **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
-  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`; for GEAK see
-  [GEAK on an autonomous branch](#geak-on-an-autonomous-branch).
+  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`.
+  An agent's keep imports the server arguments and environment it accepted, the kernel tables that environment loads
+  from the agent's own files (`AITER_CONFIG_*`, `PYTORCH_TUNABLEOP_FILENAME`), and any change it left in the branch's
+  worktree to the framework or to aiter. An agent that tunes aiter's tables in place tunes the aiter its processes
+  import: on a vLLM image that is the worktree's, so the tables go in as an aiter patch; on an SGLang image it is the
+  image's installed aiter (`/sgl-workspace/aiter`), outside the worktree, and for each `AITER_CONFIG_*` variable that
+  neither the keep nor the launch it was served sets, the rows it added to the tables aiter then reads go in as a
+  kernel table of their own, read over the image's default tables as at the session's start. Any other accepted
+  variable whose value names a path in the agent's checkout or the branch's worktree is not imported, since a recipe
+  does not carry that file: the branch keeps the value its head has, if any, and the branch log names each one.
   Each agent measures with the gate's own client: on `agentx`, the gate's replay run by
   `python -m inference_suite run` against the agent's server, so an agent needs no bench variables in its launch.
   Its spec names where that client's result holds the session's metric (`metric_file` and the dotted `metric_field`:
@@ -422,61 +430,6 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `conc-sweep` accepts it, reading no Recipe KB either way. With `--measurement hosted` it means the same.
 - **What the session keeps:** `--no-source-changes` holds it to launch configuration; see
   [Launch configuration only](#launch-configuration-only).
-
-## GEAK on an autonomous branch
-
-[GEAK](../components/geak.md) runs in a multi-branch session only as a third-party agent:
-`--autonomous-agent https://github.com/AMD-AGI/GEAK` (`URL@ref` for a ref, or a local checkout) opens one branch
-whose agent is GEAK's end-to-end workflow. The scheduler never opens a GEAK branch of its own accord, and there is no
-other GEAK switch for a session.
-
-- **How it runs:** MB recognises a GEAK checkout by its `interface/run_e2e.py`, whose `SCHEMA_VERSION` must declare
-  the result schema 2. The onboarding model writes GEAK's handoff for the branch's spec, and the install; MB writes
-  that handoff to `hyperloom-mb/geak-handoff.json` in the checkout, with `accepted_flags` and `accepted_env` set to the
-  launch the gate serves the branch's start commit with, `exp_root` set to `hyperloom-mb/geak` in the checkout, and
-  any `baseline_env_spec`, `launch_recipe`, `max_model_len` or `mem_fraction` left out: the first two lay a launch of
-  their own under that seed, and GEAK folds the other two into it as flags. It runs
-  `python3 interface/run_e2e.py hyperloom-mb/geak-handoff.json hyperloom-mb/geak-result.json --timeout-s SECONDS`,
-  `SECONDS` being the time left, when GEAK starts (a restart after a crash included), to the agent's deadline: the
-  branch's EXPLORE end less the margin the import of its last keep needs to be measured and judged in EXPLORE, or the
-  EXPLORE end itself when the branch starts inside that margin. It is at least 1, as GEAK reads 0 or less as no budget
-  and runs for its own default of 12 hours, and at most 20 days, as GEAK's timers fire at once past about 24.8 days.
-  Each new `accepted_config` in `geak-result.json` is a keep: GEAK writes the result when its run ends, and may write
-  it up to twice more to add its knowledge-base receipts, which is the same keep. The `accepted_config` (`flags`, and
-  `env_map`) of a result of GEAK's own workflow return (`result_source` `workflow_return`) is read as GEAK's whole
-  launch, which grows from that seed, so only what it changes of the served launch is imported; a variable GEAK could
-  not split, which its `env_unparsed` lists, keeps the value it was served. A checkout whose `run_e2e.py` declares
-  another schema, or none, is onboarded by the model alone, as any other source, with a WARNING naming what it
-  declares.
-- **Concurrency:** the agent's branch is one of `--max-branches`. With two or more slots GEAK runs while the
-  specialists fill the others; with `--max-branches 1` only GEAK runs.
-- **Prerequisites:** at least twice `--tp` GPUs on the host, as GEAK's sandbox leases `--tp` cards for its own
-  servers and the gate measures each import on another `--tp`; the onboarding CLI (`claude`, see
-  [Environment](#environment)); and the gateway credentials GEAK's own Claude runs need (`ANTHROPIC_*`), with
-  `GEAK_CLAUDE_MODEL` naming a model the gateway serves, since GEAK's default may not be one. These are forwarded into
-  the agent's sandbox.
-- **What is imported:** GEAK writes its result once, when its run ends, so its run is one keep. The import carries
-  the server arguments and environment GEAK accepted, the kernel tables that environment loads from GEAK's own files
-  (`AITER_CONFIG_*`, `PYTORCH_TUNABLEOP_FILENAME`), and any change GEAK left in the branch's worktree to the
-  framework or to aiter. GEAK tunes aiter's tables in place, in the aiter its processes import. On a vLLM image that
-  is the worktree's, so the tables go in as an aiter patch. On an SGLang image it is the image's installed aiter
-  (`/sgl-workspace/aiter`), outside the worktree: for each `AITER_CONFIG_*` variable that neither GEAK's keep nor
-  the launch it was served sets (the session's base launch and the branch's start commit, its tables included), the
-  rows GEAK added to the tables aiter then reads for it go in as a kernel table of their own, read over the image's
-  default tables as at the session's start. A variable that launch sets is left out, as GEAK's servers read the table
-  it names, not the image's. Any other variable GEAK accepted whose value names a path in its checkout or the
-  branch's worktree (as `GEAK_A8W8_BS_TUNED_JSON`, which GEAK's agent set for a file it wrote in one run) is not
-  imported, since a recipe does not carry that file and a test runs where it is not: the branch keeps the value its
-  head has, if any, and the branch log names each one.
-- **A run cut by its time budget:** GEAK then writes its result with status `timeout`, salvaged from its run directory
-  when its own recovery finds an accepted result there. Of a salvaged result (any `result_source` but
-  `workflow_return`, which the branch log's import line names) only the kernel tables its `env_map` loads, other than
-  one at the value GEAK was served, are imported, as additions, with the launch GEAK was started with: its
-  `accepted_config` holds what the recovery could find, often only what tuning added, which read as a whole launch
-  would remove every served flag. What GEAK left in its worktree and in the image's aiter tables goes in with it. A
-  `timeout` result with nothing salvaged holds no `accepted_config`; GEAK exits 0 with it, and those trees are taken
-  as its last keep, on the launch it was started with, the branch log naming the file. An `error` result makes GEAK
-  exit 1, a crash of the branch's agent, which is restarted as any agent's crash is.
 
 ## An AgentX session
 
@@ -536,7 +489,7 @@ has no GPU: the round's test is what tries its change.
   the same container would have its packages replaced under it.
 - **Options:** the workload and base launch options of `run` (`--model`, `--framework`, `--gpu-type`, `--workload`,
   `--tp`, `--ep`, `--conc`, `--isl`, `--osl`, the `--agentx-*` options, `--precision`, `--boot-budget-sec`,
-  `--kernel-optimizer`, `--reference-script`, `--inferencex-commit`), with the same defaults; the options that
+  `--reference-script`, `--inferencex-commit`), with the same defaults; the options that
   declare what the cards and their node run at (see [Declared GPU settings](#declared-gpu-settings)); `--max-hours`
   (default 2, 0 for none); `--out DIR` (default a new `enablement-<UTC>` directory under the workspace's directory of
   the model); `-v` and `--launch-info-file`. It takes no other option of `run`, and a scriptable workload, which

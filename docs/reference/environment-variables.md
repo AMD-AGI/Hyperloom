@@ -29,9 +29,8 @@ Each group of variables has its own reference page:
 | [Experience KB](environment-variables/env-vars-experience-kb.md) | Knowledge-base storage, retrieval, and publishing settings |
 | [Multi-branch RSI archive](environment-variables/env-vars-rsi-archive.md) | RSI snapshot archive location and retention |
 | [Multi-branch prompt-cache TTL](environment-variables/env-vars-prompt-cache-ttl.md) | Per-branch prompt-cache time-to-live settings |
-| [Kernel-opt backend selection](environment-variables/env-vars-kernel-backend.md) | GEAK, Forge, and kernel agent backend switches |
+| [Kernel optimization](environment-variables/env-vars-kernel-backend.md) | aiter tuned-config hit logging and KernelForge settings |
 | [Fusion lane](environment-variables/env-vars-fusion-lane.md) | Calibration of forge-fuse's predicted fusion gain |
-| [KERNEL lane behaviour](environment-variables/env-vars-kernel-lane.md) | Tick cadence, idle policy, and lane scheduling |
 | [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode, hand-off variables, and sweep script |
 | [Quantization](environment-variables/env-vars-quantization.md) | The Quark checkout `hyperloom quantize` uses |
 | [Enablement admission](environment-variables/env-vars-enablement.md) | Phase and feature enablement gates |

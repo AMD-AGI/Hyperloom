@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Diagnose and fix common Hyperloom failures: LLM gateway 401s, VRAM exhaustion, KB write failures, and session resume problems."
-        "keywords": "Hyperloom, troubleshooting, LLM gateway, VRAM, OOM, GEAK, KB, LLM inference, AMD GPU, session resume, debugging"
+        "keywords": "Hyperloom, troubleshooting, LLM gateway, VRAM, OOM, KB, LLM inference, AMD GPU, session resume, debugging"
 ---
 # Troubleshooting Hyperloom
 

@@ -184,12 +184,8 @@ A session has no kernel phase. A kernel-level change is a specialist's, made on
 its branch as a source patch or as a `knob_tune` sweep of a compile-time kernel
 parameter, and measured end to end like any other change. GEMM row tuning is
 removed. KernelForge (`forge-fuse`, `forge-loop`) is offered to the specialists
-only when `--dev-leases N` lends them dev sandboxes to run it in. GEAK runs only
-as a third-party agent, through `--autonomous-agent`, with `--no-review-gate`
-when the session runs unattended (see
-[GEAK on an autonomous branch](../how-to/run-multibranch.md#geak-on-an-autonomous-branch)). `KERNEL_OPT_BACKEND_ORDER` selects no
-backend: the session sets it from `--kernel-optimizer` (default `forge`), which
-names the Recipe KB scope of the session's recipes.
+only when `--dev-leases N` lends them dev sandboxes to run it in. GEAK is removed
+(see [Required: GEAK is removed](#required-geak-is-removed)).
 
 #### Session files and exit codes
 
@@ -423,6 +419,35 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   batch a free slot is filled only when the judge asks for a branch: a judge
   that answers `open: 0` leaves it empty, where before the scheduler also
   refilled it while a built-in direction had not been held.
+
+### Required: GEAK is removed
+
+GEAK is no longer installed or run, and nothing selects a kernel backend:
+KernelForge is the only one.
+
+- `install.sh` no longer clones or pip-installs GEAK, fetches Node for it, or
+  writes `GEAK_*` into the kernel-agent env file or `.env`. Drop `GEAK_REPO`,
+  `GEAK_REF`, `GEAK_ROOT`, `GEAK_E2E_RUNNER`, `GEAK_CLAUDE_MODEL`,
+  `GEAK_CLAUDE_BIN`, `GEAK_NODE_BIN`, `GEAK_CODEX_BIN`, `GEAK_AGENT_BACKEND`,
+  `GEAK_AGENT_PROFILE`, `GEAK_AGENT_AUTO`, `GEAK_BASE_URL` and `GEAK_API_KEY`
+  from `.env` and your shell: nothing reads them, a `.env` no longer lends a
+  `GEAK_*` name, and `GEAK_API_KEY` is no longer treated as a retired
+  credential. A `GEAK@<sha>` checkout under `HYPERLOOM_CACHE_DIR` is no longer
+  pruned; delete it by hand.
+- `HYPERLOOM_CLAUDE_CLI_PATH` is not read: drop it.
+- No command takes `--kernel-optimizer`; passing it is a usage error.
+  `KERNEL_OPT_BACKEND_ORDER` is neither exported nor lent from `.env`: drop it.
+- The Recipe KB scope is `tp`, `conc`, `isl` and `osl`; `kernel_optimizer` is
+  gone from the scope and from a record's provenance. Records filed under the
+  old scope (a local champion file such as
+  `champions/conc=64,isl=1024,kernel_optimizer=forge,osl=1024,tp=8.json`) are
+  not read; a new session files its records under the new scope.
+- `--autonomous-agent` with a GEAK checkout onboards it as any other source:
+  the onboarding model reads the checkout and writes its manifest, and
+  Hyperloom no longer sets GEAK's handoff, launch, budget or result reading. A
+  manifest's `config_source` no longer takes `where` or `unparsed`.
+- `--reference geak=DIR` is plain reference material, given with no
+  description of what it holds.
 
 ### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
 
