@@ -300,6 +300,41 @@ def test_an_accuracy_check_s_step_is_a_job_and_the_last_one_leaves_the_verdict(t
     assert "is no step of an accuracy check" in _result(out)["refused"][0]
 
 
+def test_a_point_s_job_whose_round_the_signal_stopped_is_not_ended_and_exits_75(tmp_path, served, kept, monkeypatch):
+    """The signal reaches the round too. The point is not read: the job leaves no row for it and exits as one
+    that handed itself over, so that the runner launches it again when the run is carried on."""
+    monkeypatch.setattr("hyperloom.frontdoor.reading.stop_held", lambda pid_dir, environ: 0)
+    session = str(tmp_path / "workspace" / "sessions" / "c8")
+    before = signal.signal(signal.SIGTERM, lambda number, frame: None)  # the caller's own handler
+    try:
+        real = bench.run_round
+        for number, step in enumerate([["begin"], ["point", "baseline", 8]]):
+            if step[0] == "point":
+
+                def run_round(round_config, run_dir, log, environ):
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return 1  # the round was stopped, and left no report
+
+                monkeypatch.setattr(bench, "run_round", run_round)
+            config = tmp_path / f"step-{number}.json"
+            config.write_text(json.dumps({"session_dir": session, "concs": [4], "step": step}))
+            code = job.main(["sweep", "--config", str(config), "--out", str(tmp_path / f"step-{number}")])
+        result = _result(tmp_path / "step-1")
+        assert code == 75 and result["handed_over"] is True
+        assert (result["exit_code"], result["status"], result["document"]["cancel_reason"]) == (
+            1,
+            "cancelled",
+            "SIGTERM",
+        )
+        assert result["document"]["baseline"]["points"] == []
+        # launched again, as the run carried on does, it reads its point
+        monkeypatch.setattr(bench, "run_round", real)
+        assert job.main(["sweep", "--config", str(config), "--out", str(tmp_path / "step-1")]) == 0
+        assert [p["status"] for p in _result(tmp_path / "step-1")["document"]["baseline"]["points"]] == ["succeeded"]
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
 def test_a_job_that_needs_another_runs_only_when_that_one_ended_with_0(tmp_path):
     needs, out = tmp_path / "s0-first", tmp_path / "s1-second"
     needs.mkdir()

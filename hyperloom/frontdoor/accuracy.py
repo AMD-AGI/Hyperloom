@@ -23,7 +23,9 @@ taken out of the launch.
   and the limit is the same.
 - **One reader of a session at a time:** the check holds the sweep's lock, so a sweep and a check do not serve at
   once.
-- **A stop.** SIGINT or SIGTERM cancels the check between its two rounds. With a hand-off time in the environment
+- **A stop.** SIGINT or SIGTERM cancels the check between its two rounds. A signal sent to the whole process
+  group stops the round in flight too: its arm stays pending, for the same run carried on, or a later check,
+  to score. With a hand-off time in the environment
   (``jobs.py``), a round that would not end before it is not started, and the check ends as handed over: the same
   call in the next job runs what is missing. A round is taken to last as long as the one before it.
 - **A check is steps,** and what one leaves for the next is in the report: ``begin`` (which arms can be read
@@ -77,6 +79,10 @@ class Accuracy:
     report: Path | None = None
     document: dict[str, Any] = field(default_factory=dict)
     refused: tuple[str, ...] = ()
+    #: The check was cut before a round it was to run, and that round is not scored: a stop that came before the
+    #: round or stopped it, or the job's hand-off time. A caller that runs each step as a job runs that step
+    #: again when the run is carried on.
+    unread: bool = False
 
     @property
     def passed(self) -> bool | None:
@@ -345,7 +351,7 @@ def _begun_report(session_dir: Path) -> dict[str, Any]:
     return document
 
 
-def _closed(session_dir: Path, document: dict[str, Any], code: int | None = None) -> Accuracy:
+def _closed(session_dir: Path, document: dict[str, Any], code: int | None = None, unread: bool = False) -> Accuracy:
     """The report as a check leaves it when it stops: written and said."""
     reports = session_dir / sweeps.REPORTS
     _write(reports, document)
@@ -355,7 +361,9 @@ def _closed(session_dir: Path, document: dict[str, Any], code: int | None = None
     _say(said + (f" ({document['reason']})" if document["reason"] else "") + f"; {reports / REPORT}")
     if code is None:
         code = DONE if document["status"] in SETTLED else NOT_SETTLED
-    return Accuracy(exit_code=code, status=document["status"], report=reports / REPORT, document=document)
+    return Accuracy(
+        exit_code=code, status=document["status"], report=reports / REPORT, document=document, unread=unread
+    )
 
 
 def _scored_arm(
@@ -377,20 +385,25 @@ def _scored_arm(
     why = cancelled()
     if why:
         document.update(status=CANCELLED, reason=why)
-        return _closed(session_dir, document, NOT_SETTLED)
+        return _closed(session_dir, document, NOT_SETTLED, unread=True)
     # A round is taken to last as long as the one before it.
     each = max((float(document[a].get("seconds") or 0.0) for a in ARMS), default=0.0)
     if until is not None and time.time() + each > until:
         document.update(status=CANCELLED, reason="the job's hand-off time")
-        return _closed(session_dir, document, HANDED_OVER)
+        return _closed(session_dir, document, HANDED_OVER, unread=True)
     started = time.time()
     got = read(session_dir, launch=LAUNCH[arm], limit=document["limit"], environ=environ)
+    why = cancelled()
+    if why and not got.measured:
+        # The signal went to the round too, and stopped it: the arm is not scored, and stays pending.
+        _say(f"{arm}: its round was stopped ({why}); the arm is not scored")
+        document.update(status=CANCELLED, reason=why)
+        return _closed(session_dir, document, NOT_SETTLED, unread=True)
     document[arm] = {**_side(arm, document[arm]["of"], got), "seconds": round(time.time() - started, 1)}
     document.update(status=IN_PROGRESS, reason="")
     _write(reports, document)
     _say(f"{arm}: {document[arm]['status']}" + (f", {document[arm]['accuracy']}" if got.measured else ""))
-    why = cancelled()
-    if why:
+    if why:  # the round scored before the stop was seen: its score stays, and the check is cut after it
         document.update(status=CANCELLED, reason=why)
         return _closed(session_dir, document, NOT_SETTLED)
     return Accuracy(exit_code=DONE, status=IN_PROGRESS, report=reports / REPORT, document=document)

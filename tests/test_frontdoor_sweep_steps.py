@@ -129,7 +129,7 @@ def test_a_point_that_cannot_end_before_the_hand_off_time_stops_its_arm_and_the_
     sweep.begin(session_dir, concs=[4])
     assert sweep.point(session_dir, BASELINE, 8).exit_code == 0 and _git(served, "rev-parse", "HEAD") != head
     got = sweep.point(session_dir, BASELINE, 4)
-    assert got.exit_code == 75 and got.status == "cancelled"
+    assert got.exit_code == 75 and got.status == "cancelled" and got.unread
     assert got.document["cancel_reason"] == "the job's hand-off time" and len(seen) == 1
     # nothing stays held past the job: the arm's server is stopped and the tree is as the sweep found it
     assert STOPS == ["start"] and _git(served, "rev-parse", "HEAD") == head
@@ -153,6 +153,49 @@ def test_a_point_that_is_told_to_stop_cuts_the_sweep_and_reads_nothing(session_d
     assert (got.exit_code, got.status, got.document["cancel_reason"]) == (1, "cancelled", "SIGTERM")
     assert len(seen) == 1 and STOPS == ["start"] and _git(served, "rev-parse", "HEAD") == head
     assert json.loads(got.report.read_text())["status"] == "cancelled"
+    assert got.unread  # the point is still to be read: a caller that runs steps runs this one again
+
+
+def test_a_point_whose_round_a_stop_cut_leaves_no_row_and_is_still_to_be_read(session_dir, served, rounds):
+    """A signal goes to the step's whole process group, so the round in flight is stopped with it. That is no
+    failed point: the summary holds no row for it, and the same step again reads it."""
+    seen, fails = rounds
+    head = _git(served, "rev-parse", "HEAD")
+    sweep.begin(session_dir, concs=[4])
+    assert sweep.point(session_dir, BASELINE, 8).exit_code == 0
+    fails.add((4, BASELINE))  # the round does not measure: it was stopped
+    asked = []
+
+    def cancelled():  # nothing before the round, the signal's name after it
+        asked.append(len(asked))
+        return "SIGTERM" if len(asked) > 1 else ""
+
+    got = sweep.point(session_dir, BASELINE, 4, cancelled=cancelled)
+    assert (got.exit_code, got.status, got.unread) == (1, "cancelled", True) and len(seen) == 2
+    assert [p["conc"] for p in got.document[BASELINE]["points"]] == [8]  # no row for the point that was cut
+    assert (
+        _git(served, "rev-parse", "HEAD") == head
+        and not (session_dir / "readings" / "sweep-start-held-baseline" / "held.json").exists()
+    )
+    # the same step again, as the run carried on launches it
+    fails.clear()
+    got = sweep.point(session_dir, BASELINE, 4)
+    assert (got.exit_code, got.status, got.unread) == (0, "in_progress", False)
+    assert [(p["conc"], p["status"]) for p in got.document[BASELINE]["points"]] == [(8, "succeeded"), (4, "succeeded")]
+    sweep.arm_stop(session_dir, BASELINE)
+
+
+def test_a_point_that_measured_before_the_stop_was_seen_keeps_its_row(session_dir, rounds):
+    sweep.begin(session_dir, concs=[4])
+    asked = []
+
+    def cancelled():
+        asked.append(len(asked))
+        return "SIGINT" if len(asked) > 1 else ""
+
+    got = sweep.point(session_dir, BASELINE, 8, cancelled=cancelled)
+    assert (got.exit_code, got.status, got.unread) == (1, "cancelled", False)
+    assert [(p["conc"], p["status"]) for p in got.document[BASELINE]["points"]] == [(8, "succeeded")]
 
 
 def test_the_steps_of_a_sweep_that_has_nothing_to_compare_do_nothing(served, environ, rounds):

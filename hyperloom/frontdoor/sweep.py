@@ -39,7 +39,9 @@ the tree it kept. Each point is a reading (``reading.py``): one round of the ben
   as each arm's launch and tree are the ones it had, and measures the rest. A summary of another schema is set
   aside, and so is one with points when the sweep is skipped.
 - **One sweep a session at a time:** a second one is refused while the first holds the session's sweep lock.
-- **A stop.** SIGINT or SIGTERM cancels the sweep between two points; what was measured stays. With a hand-off time
+- **A stop.** SIGINT or SIGTERM cancels the sweep between two points; what was measured stays. A signal sent
+  to the whole process group stops the round in flight too: such a point leaves no row, so that a later sweep,
+  or the same run carried on, reads it. With a hand-off time
   in the environment (``jobs.py``), a point that would not end before it is not started, and the sweep ends as
   handed over: the same call in the next job carries it on. A point is taken to last as long as the longest so
   far, and a replay never less than its window. A sweep that is cut holds no server and leaves the served tree
@@ -108,6 +110,10 @@ class Sweep:
     refused: tuple[str, ...] = ()
     #: The curve's file; ``None`` when none was drawn: no point to draw, or no matplotlib here.
     curve: Path | None = None
+    #: The sweep was cut before a point it was to read, and that point is not read: a stop that came before the
+    #: point or stopped its round, or the job's hand-off time. A caller that runs each step as a job runs that
+    #: step again when the run is carried on.
+    unread: bool = False
 
 
 def ladder(conc: int, concs: Sequence[int]) -> list[int]:
@@ -505,7 +511,9 @@ def point(
     ``exit_code`` is 0 when the sweep goes on: the point was read (measured or not: a point that did not measure is
     a failed row), the summary held it already, or the sweep is skipped. It is 75 for a point that would not end
     before the job's hand-off time, and 1 when ``cancelled`` named a reason (a signal's name) before the point or
-    while it was read: the sweep is then cut, with nothing held. ``held`` is ``sweep``'s.
+    while it was read: the sweep is then cut, with nothing held. ``unread`` says whether the point is still to
+    be read: it is after a hand-off, after a stop that came before the point, and after one that stopped its
+    round; a point that measured before the stop was seen has its row. ``held`` is ``sweep``'s.
     """
     environ = os.environ if environ is None else environ
     session_dir = Path(session_dir)
@@ -642,7 +650,10 @@ def _begun_summary(session_dir: Path) -> dict[str, Any]:
     return document
 
 
-def _closed(session_dir: Path, held: Mapping[str, Any], document: dict[str, Any], code: int | None = None) -> Sweep:
+def _closed(
+    session_dir: Path, held: Mapping[str, Any], document: dict[str, Any], code: int | None = None,
+    unread: bool = False,
+) -> Sweep:  # fmt: skip
     """The summary as a sweep leaves it when it stops: written, said, and drawn."""
     reports = session_dir / REPORTS
     _write(reports, document)
@@ -651,17 +662,21 @@ def _closed(session_dir: Path, held: Mapping[str, Any], document: dict[str, Any]
     curve = _curve(reports, document, str(held["campaign"].get("model") or ""))
     if code is None:
         code = DONE if document["status"] in SETTLED else NOT_SETTLED
-    return Sweep(exit_code=code, status=document["status"], report=reports / SUMMARY, document=document, curve=curve)
+    return Sweep(
+        exit_code=code, status=document["status"], report=reports / SUMMARY, document=document, curve=curve,
+        unread=unread,
+    )  # fmt: skip
 
 
 def _cut(
     session_dir: Path, held: Mapping[str, Any], document: dict[str, Any], reason: str, code: int,
-    environ: Mapping[str, str],
+    environ: Mapping[str, str], unread: bool = True,
 ) -> Sweep:  # fmt: skip
-    """A sweep that stops before its last point: nothing stays held, and what was measured stays in the summary."""
+    """A sweep that stops before its last point: nothing stays held, and what was measured stays in the summary.
+    ``unread``: the point the sweep was at is not read."""
     release_held(session_dir, environ)
     document["status"], document["cancel_reason"] = CANCELLED, reason
-    return _closed(session_dir, held, document, code)
+    return _closed(session_dir, held, document, code, unread)
 
 
 def _measured(
@@ -710,6 +725,11 @@ def _measured(
     else:
         got = read(session_dir, launch=launch, conc=conc, environ=environ, point_launch=moved)
     took = time.time() - started
+    why = cancelled()
+    if why and not got.measured:
+        # The signal went to the round too, and stopped it: the point is not read, and it is no failed row.
+        _say(f"{arm} at C{conc}: its round was stopped ({why}); the point is not read")
+        return _cut(session_dir, held, document, why, NOT_SETTLED, environ)
     points = [*document[arm]["points"], _row(arm, conc, got)]
     document[arm]["points"] = sorted(points, key=lambda p: concs.index(p["conc"]))
     document["status"], document["cancel_reason"] = IN_PROGRESS, ""
@@ -720,9 +740,8 @@ def _measured(
     _write(reports, document)
     total = len(ARMS) * len(concs)
     _say(f"{arm} at C{conc}: {'measured' if got.measured else 'not measured'} ({total - left + 1} of {total})")
-    why = cancelled()
-    if why:
-        return _cut(session_dir, held, document, why, NOT_SETTLED, environ)
+    if why:  # the point was read before the stop was seen: it stays, and the sweep is cut after it
+        return _cut(session_dir, held, document, why, NOT_SETTLED, environ, unread=False)
     return Sweep(exit_code=DONE, status=IN_PROGRESS, report=reports / SUMMARY, document=document)
 
 

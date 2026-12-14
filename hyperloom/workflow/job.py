@@ -55,8 +55,12 @@ with ``handed_over``, and the job launched again runs what is missing.
 **A step of a sweep or of an accuracy check** is a job of its own: what one step leaves for the next is in the
 session, so the steps of one sweep may be different processes, in different jobs of a scheduler. A step's
 ``result.json`` is the sweep's or the check's as that step left it; the last step's (``["end"]``) is its result.
-The job of a point or of a round that is sent SIGINT or SIGTERM reads it to the end, cuts the sweep or the
-check there, and exits 1.
+
+**A stop.** SIGINT or SIGTERM is sent to a step's whole process group, so it stops the round in flight too. The
+job of a point or of a round then cuts the sweep or the check there (an arm's server is stopped, the served tree
+put back) and exits 75, as a job that handed itself over does: its point is not read, it is not ended, and the
+run carried on launches it again. A round that had measured before the signal was seen keeps what it measured,
+and the job exits 1.
 
 **A job that needs another** (``_needs`` in its config: the other job's folder, which the planner of fixed steps
 writes) does not run when that one did not end with 0. It leaves that job's result as its own, with ``not_run``
@@ -185,12 +189,15 @@ def _session_of(config: dict[str, Any], what: str) -> Path:
 
 
 def _left(out: Path, got: Any, **more: Any) -> int:
-    """What a reader of a session left, as the job's result; its exit code."""
+    """What a reader of a session left, as the job's result; the job's exit code. That is the reader's own, but
+    for one that was cut before a part it was to read (``unread``: a stop, or the job's hand-off time): the job
+    has not ended then, and exits 75 whatever cut it, so that the runner launches it again."""
+    code = HANDED_OVER if getattr(got, "unread", False) else got.exit_code
     _write(out / "result.json", {
         "exit_code": got.exit_code,
         "status": got.status,
-        # Cut at this job's hand-off time (exit 75): not ended, and this command run again runs what is missing.
-        "handed_over": got.exit_code == HANDED_OVER,
+        # Not ended (the job exits 75): this command run again runs what is missing.
+        "handed_over": code == HANDED_OVER,
         "report": str(got.report) if got.report is not None else None,
         "document": got.document,
         "refused": list(got.refused),
@@ -198,7 +205,7 @@ def _left(out: Path, got: Any, **more: Any) -> int:
     })  # fmt: skip
     for line in got.refused:
         print(line, file=sys.stderr)
-    return got.exit_code
+    return code
 
 
 @contextlib.contextmanager

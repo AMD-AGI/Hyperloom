@@ -247,6 +247,37 @@ def _still_runs(session_dir):
     (engine_session / "heartbeat.json").write_text(json.dumps({"epoch": now - 30}))
 
 
+def test_a_point_whose_round_the_stop_cut_is_read_by_the_same_call_again(session_dir, monkeypatch):
+    """The signal reaches the round in flight too, which leaves no report. The point is no failed row, its step
+    is not booked, the call ends with 7 and not with 75, and the same call again reads the point."""
+    real, sent = bench.run_round, []
+
+    def run_round(config, run_dir, log, environ_):
+        document = json.loads(config.read_text())
+        kept = bool(document["server"]["candidate"]["args"]["add"])
+        if not sent and document.get("fixed", {}).get("concurrency") == 4 and not kept:
+            sent.append(os.kill(os.getpid(), signal.SIGTERM))
+            return 1  # stopped: no report
+        return real(config, run_dir, log, environ_)
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    listed = after.steps_of(session_dir, sweep=True, concs=[4])
+    got = after.after(session_dir, listed, spawn=fixed.inline, poll=0.01)
+    assert got.exit_code == driver.EXIT_STOPPED
+    assert list(got.steps) == ["sweep-begin", "sweep-baseline-c8"]  # the point that was cut is not booked
+    summary = json.loads((session_dir / "reports" / "conc_sweep_summary.json").read_text())
+    assert (summary["status"], summary["cancel_reason"]) == ("cancelled", "SIGTERM")
+    assert [p["conc"] for p in summary["baseline"]["points"]] == [8]
+    assert not (session_dir / "readings" / "sweep-start-held-baseline" / "held.json").exists()
+    step = got.run_dir / "run" / "s2-sweep-baseline-c4"
+    assert json.loads((step / "tries.json").read_text())["handed_over"] == 1
+
+    again = after.after(session_dir, listed, spawn=fixed.inline, poll=0.01)
+    assert again.exit_code == 0 and again.run_dir == got.run_dir
+    assert again.steps["sweep"]["status"] == "succeeded"
+    assert again.steps["sweep"]["document"]["summary"]["successful_pairs"] == 2
+
+
 def test_a_sweep_that_is_refused_at_its_first_step_ends_every_step_with_that_refusal(session_dir):
     """A campaign that still runs is not swept. No later step runs, and the last one says why, as the sweep's."""
     _still_runs(session_dir)

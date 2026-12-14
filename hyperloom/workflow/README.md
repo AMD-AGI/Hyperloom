@@ -154,7 +154,10 @@ python -m hyperloom.workflow.after <session> --accuracy --sweep --concs 16,128
   A step that ended is not run again; one that was cut is launched again and goes on from what it left in the
   session. Any other call begins a new run.
 - **A stop:** SIGINT or SIGTERM is passed on to the step that runs, which ends in its own way, and no later
-  step is started.
+  step is started: the call ends with 7. The signal goes to the step's whole process group, so the round in
+  flight is stopped too. A sweep's point or a check's round that was cut that way is no failed one: it leaves
+  no row, its step is not ended, and the same call again launches the step and reads it. The shell of a
+  step's launch line outlives the signal, so the step's own exit code is always written.
 - **A job's hand-off time:** a step that hands itself over ends the call with exit code 75 (the spec's
   `handover: stop`). It is not launched again in the same job, where it would run past the job's end. A point
   of a sweep that would not end before that time stops its arm's server first. Every step counts to the same

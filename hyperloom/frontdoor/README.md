@@ -711,8 +711,10 @@ hyperloom conc-sweep <session> --conc-sweep-concs 4,16,32
   here after another session's campaign has run on the same tree.
 - **Refused** while the session's campaign still runs.
 - **A sweep that was cut is carried on:** the same call measures only the points that are missing, as long as
-  each arm's launch and tree are what they were. SIGINT or SIGTERM cancels it between two points. With a
-  hand-off time in the environment it ends before a point that would not fit, with exit code 75.
+  each arm's launch and tree are what they were. SIGINT or SIGTERM cancels it between two points; a signal
+  sent to the whole process group stops the round in flight too, and that point leaves no row and is read
+  when the sweep is carried on. With a hand-off time in the environment it ends before a point that would
+  not fit, with exit code 75.
 - **Its exit codes:** 0 when it ended `succeeded`, `partial` or `skipped`; 1 when `failed` or `cancelled`; 2
   refused; 3 another sweep holds the session; 75 handed over.
 - **The curve:** at its end the sweep draws `reports/conc_sweep_curve.png`, both arms, a point a concurrency,

@@ -353,9 +353,30 @@ def test_a_round_the_report_holds_is_not_run_again_and_a_round_told_to_stop_cuts
     assert _step(session_dir, ("round", "baseline")).exit_code == 0 and len(seen) == 1
     got = accuracy.arm_round(session_dir, "optimized", cancelled=lambda: "SIGTERM")
     assert (got.exit_code, got.status, got.document["reason"]) == (1, "cancelled", "SIGTERM") and len(seen) == 1
+    assert got.unread  # the round is still to be run
     # carried on by the same step again, and settled by the last
     assert _step(session_dir, ("round", "optimized")).status == "in_progress" and len(seen) == 2
     assert _step(session_dir, ("end",)).status == "passed"
+
+
+def test_a_round_that_a_stop_cut_leaves_its_arm_pending_for_the_same_step_again(session_dir, evals):
+    """A signal goes to the step's whole process group and stops the round in flight: the arm is not scored, and
+    it is no round that failed."""
+    seen, _, fails = evals
+    _step(session_dir, ("begin",))
+    fails.add("baseline")  # the round leaves no report: it was stopped
+    asked = []
+
+    def cancelled():  # nothing before the round, the signal's name after it
+        asked.append(len(asked))
+        return "SIGTERM" if len(asked) > 1 else ""
+
+    got = accuracy.arm_round(session_dir, "baseline", cancelled=cancelled)
+    assert (got.exit_code, got.status, got.unread) == (1, "cancelled", True) and len(seen) == 1
+    assert got.document["baseline"]["status"] == "pending" and got.document["baseline"]["seconds"] is None
+    fails.clear()
+    assert _step(session_dir, ("round", "baseline")).document["baseline"]["status"] == "ok"
+    assert _step(session_dir, ("round", "optimized")).exit_code == 0 and _step(session_dir, ("end",)).passed is True
 
 
 def test_a_second_round_is_taken_to_last_as_the_first_did_when_the_hand_off_time_is_near(

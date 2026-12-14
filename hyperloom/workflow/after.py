@@ -21,8 +21,9 @@ and one rule carries the work on after a stop.
   run on: a step that ended is not run again, and a step that was cut is launched again and goes on from what it
   left in the session. Any other call begins a new run.
 - **A step's output** is printed as it comes. A call that carries a run on prints what its own steps write.
-- **A stop.** SIGINT or SIGTERM is passed on to the step that runs, which ends in its own way (a sweep between two
-  of its points), and no later step is started.
+- **A stop.** SIGINT or SIGTERM is passed on to the step that runs, which ends in its own way, and no later step
+  is started: the call ends with 7. A sweep's point or a check's round that the stop cut is not ended: the
+  same call again launches that step, and it is read then.
 - **This job's hand-off time.** A step that hands itself over (exit 75) ends the call with 75. It is not
   launched again here, where it would run past the job's end: the next job's call carries the run on. Every
   step is given the same time: minutes in the environment (``HYPERLOOM_JOB_MINUTES``) count from this call, not
@@ -328,6 +329,10 @@ def after(
         echo.join(timeout=10.0)
         for number, handler in before.items():
             signal.signal(number, handler)
+    if stopped and code == HANDED_OVER:
+        # The step that ran was cut by the stop, and left as one that is not ended: that is the stop's doing,
+        # not a job's hand-off time, and no next job is asked for.
+        code = STOPPED
     return Followed(exit_code=code, run_dir=run_dir, steps=results(run_dir))
 
 
