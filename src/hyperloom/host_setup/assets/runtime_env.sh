@@ -273,7 +273,7 @@ RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS="ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROP
 # lends none of these either: load_dotenv_no_clobber skips them there, so a gateway URL, headers or key another account
 # writes into a shared .env never pairs with this account's key, and write_env_file removes them with the keys above. Preflight's copy is
 # _DOTENV_RETIRED_CREDENTIAL_KEYS in common/preflight/preflight_env.py.
-RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS="ANTHROPIC_AUTH_TOKEN SAFE_API_KEY AMD_LLM_API_KEY LLM_GATEWAY_KEY GEAK_API_KEY"
+RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS="ANTHROPIC_AUTH_TOKEN SAFE_API_KEY AMD_LLM_API_KEY LLM_GATEWAY_KEY"
 
 # Why another account can write the checkout's .env $1, or nothing when this account alone can: the checkout directory
 # is held to runtime_env_private_kernel_agent_env's rule for a directory and the file, when there is one, to its rule
@@ -590,7 +590,7 @@ runtime_env_dotenv_lent() {
 # the credentials come from the shell or this container's kernel-agent env file alone. A .env another account can write
 # lends, besides, only the names and values runtime_env_dotenv_lent allows: every other line is skipped, its name (never
 # its value) in DOTENV_REFUSED_KEYS and in one warning on stderr, so another account's LD_PRELOAD, NODE_OPTIONS,
-# PYTHONPATH, HTTPS_PROXY, GEAK_REPO or OPENAI_BASE_URL never reaches this account's shell. A private .env is read as before: install_kernel_tools.sh and
+# PYTHONPATH, HTTPS_PROXY, VLLM_REPO or OPENAI_BASE_URL never reaches this account's shell. A private .env is read as before: install_kernel_tools.sh and
 # install_baremetal.sh themselves keep names there (PYTHONPATH, VLLM_PYTHON)
 # that preflight's list does not carry and the documented shell flows read back. Preflight's copy of both skips is in
 # load_dotenv_fallback in common/preflight/preflight_env.py.

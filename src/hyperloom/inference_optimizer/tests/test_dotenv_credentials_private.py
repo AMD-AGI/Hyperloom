@@ -40,7 +40,6 @@ from hyperloom.host_setup.tests.kernel_tools_harness import (
 from .test_install_session_paths import (
     _DERIVATION_END,
     _GATEWAY,
-    _PINNED_GEAK_REF,
     _give_another_group,
     _kernel_env,
 )
@@ -137,7 +136,7 @@ def _write_installer(where: Path, before_write: str = "") -> Path:
 def _run(script: Path, checkout: Path, shell: dict[str, str], uid: int | None = None) -> subprocess.CompletedProcess:
     """Run ``script`` from the checkout with only what this shell exports, as ``uid`` when given."""
     env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ}
-    env.update(REPO_ROOT=str(checkout), GEAK_REF=_PINNED_GEAK_REF, **shell)
+    env.update(REPO_ROOT=str(checkout), **shell)
     argv = ["bash", script.as_posix()]
     if uid is not None:
         argv = ["setpriv", f"--reuid={uid}", f"--regid={uid}", "--clear-groups", "--", *argv]
@@ -167,7 +166,7 @@ def _openai_side_only() -> dict[str, str]:
 def _launch_env(checkout: Path, workspace: Path, **exported: str) -> dict[str, str]:
     """This process's environment without any credential, workspace, provider or framework variable, plus a launch
     shell's."""
-    dropped = ("ANTHROPIC_", "OPENAI_", "CLAUDE_", "GEAK_", "HYPERLOOM_", "KERNEL_AGENT_", "LLM_")
+    dropped = ("ANTHROPIC_", "OPENAI_", "CLAUDE_", "HYPERLOOM_", "KERNEL_AGENT_", "LLM_")
     env = {key: value for key, value in os.environ.items() if not key.startswith(dropped)}
     env.pop("USER_DATA_PATH", None)
     env.pop("FRAMEWORK", None)
@@ -545,7 +544,7 @@ def test_removal_keeps_every_other_byte_and_the_mode_and_replaces_the_file(conta
     checkout, _ = container
     dotenv = checkout / ".env"
     # A continuation line that reads like a credential belongs to the value above it and stays.
-    other_value = b'GEAK_NOTES="first\nANTHROPIC_API_KEY=part-of-the-note"\n'
+    other_value = b'FORGE_NOTES="first\nANTHROPIC_API_KEY=part-of-the-note"\n'
     dotenv.write_bytes(other_value + _EXISTING)
     dotenv.chmod(0o664)
     before = dotenv.stat().st_ino

@@ -51,8 +51,6 @@ class KernelAgentEnvCredentialPrecedenceTest(unittest.TestCase):
         """Generate ``kernel-agent.env.sh`` with the install-time credentials."""
         sourceable = sourceable_kernel_tools(workdir)
         kernel_agent_env = workdir / "runtime" / "kernel-agent.env.sh"
-        # GEAK_ROOT preset: an unset one makes the installer resolve GEAK_REF through ``git ls-remote``, which would
-        # put this test on the network.
         script = f"""
 set -euo pipefail
 export ANTHROPIC_API_KEY={_INSTALL_KEY}
@@ -63,7 +61,6 @@ export USER_DATA_PATH={workdir!s}
 export HYPERLOOM_RUNTIME_DIR={workdir / "runtime"!s}
 export KERNEL_AGENT_ENV={kernel_agent_env!s}
 export INFERENCEX_PATH=/data/.cache/InferenceX@abc1234
-export GEAK_ROOT={workdir / "geak"!s}
 CHECK_ONLY=0
 DRY_RUN=0
 source {sourceable!s}

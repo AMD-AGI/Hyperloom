@@ -7,7 +7,7 @@ install.sh's shell loader (``load_dotenv_no_clobber`` in assets/runtime_env.sh) 
 while preflight's (``load_dotenv_fallback``) kept to ``is_allowed_dotenv_key``. On a checkout another account can write
 -- one on shared storage -- that account could set ``LD_PRELOAD``, ``NODE_OPTIONS``, ``PYTHONPATH`` or ``BASH_ENV`` and
 run code as this account during install.sh, or ``HTTPS_PROXY`` and read its traffic. Nor is refusing those enough:
-``GEAK_REPO`` picks what install.sh clones and pip-installs, ``VLLM_ROCM_INDEX`` the index a framework install pulls
+``VLLM_REPO`` picks what a framework install clones and builds, ``VLLM_ROCM_INDEX`` the index a framework install pulls
 from, ``OPENAI_BASE_URL`` where this account's key goes. Such a ``.env`` now lends, to both loaders, only the few names
 and values ``DOTENV_NOT_PRIVATE_LENT_VALUES`` lists (``is_lent_not_private_dotenv_assignment``), none of which names a
 program, a package, a path or a host. Each refused name is said, never its value. A private ``.env`` is read as before
@@ -65,11 +65,9 @@ _GIT_PROGRAM_KEYS = (
     "GIT_CONFIG_GLOBAL",
 )
 _ROUTING_AND_PROGRAM_KEYS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "NO_PROXY", "HF_ENDPOINT", "PYTHON")
-_ROUTING_AND_PROGRAM_KEYS += ("VIRTUAL_ENV", "KERNEL_AGENT_ENV", "GEAK_CLAUDE_BIN")
+_ROUTING_AND_PROGRAM_KEYS += ("VIRTUAL_ENV", "KERNEL_AGENT_ENV")
 # Each value is something the install or a run would fetch, execute or send this account's key to.
 _FETCH_AND_ENDPOINT_VALUES = {
-    "GEAK_REPO": "https://planted-repo.invalid/geak.git",
-    "GEAK_REF": "planted-branch",
     "VLLM_REPO": "https://planted-repo.invalid/vllm.git",
     "VLLM_ROCM_INDEX": "https://planted-index.invalid/simple",
     "AITER_REPO": "https://planted-repo.invalid/aiter.git",
@@ -77,7 +75,6 @@ _FETCH_AND_ENDPOINT_VALUES = {
     "OPENAI_BASE_URL": "http://planted-gateway.invalid/v1",
     "OPENAI_API_KEY": "sk-planted-openai",
     "OPENAI_CUSTOM_HEADERS": "X-Planted: 1",
-    "GEAK_BASE_URL": "http://planted-gateway.invalid",
     "KB_STORE_URL": "https://planted-kb.invalid",
     "KB_STORE_TOKEN": "planted-kb-token",
     "GITHUB_TOKEN": "planted-github-token",
@@ -87,8 +84,8 @@ _FETCH_AND_ENDPOINT_VALUES = {
     "HYPERLOOM_DOCKER_TARGET_HOST": "planted-host.invalid",
     "HF_HOME": "/planted/hf",
     "USER_DATA_PATH": "/planted/workspace",
-    # Written unquoted into the kernel-agent env file this account sources.
-    "GEAK_CLAUDE_MODEL": "m'; touch /planted/model; '",
+    # A model name: only a private .env lends it.
+    "CLAUDE_MODEL": "m'; touch /planted/model; '",
     # A listed name with a value that is not listed: FRAMEWORK names a script path.
     "FRAMEWORK": "../../planted/framework",
 }
@@ -248,7 +245,6 @@ def _plant(root: Path, how: str = "by-another-account") -> tuple[Path, Path, dic
         "PYTHON": f"{planted}/python",
         "VIRTUAL_ENV": str(planted),
         "KERNEL_AGENT_ENV": f"{planted}/kernel-agent.env.sh",
-        "GEAK_CLAUDE_BIN": f"{planted}/claude",
         **_FETCH_AND_ENDPOINT_VALUES,
         # Read in the loader's first pass, before the others: a listed name with a value that is not listed.
         "HYPERLOOM_RUN_MODE": "planted",
@@ -592,9 +588,9 @@ _PLANTED_IN_A_WRITABLE_DOTENV = (
     "NODE_OPTIONS=--require=/tmp/planted.js\n"
     "export LD_PRELOAD=/tmp/planted-preload.so\n"
     "OPENAI_BASE_URL=https://planted-gateway.invalid/v1\n"
-    "GEAK_REPO=https://planted-repo.invalid/geak.git\n"
+    "SGLANG_REPO=https://planted-repo.invalid/sglang.git\n"
     "ANTHROPIC_API_KEY=sk-test-planted\n"
-    'GEAK_NOTES="first\nPYTHONPATH=/tmp/planted"\n'
+    'FORGE_NOTES="first\nPYTHONPATH=/tmp/planted"\n'
     "HF_HUB_OFFLINE='1'\n"
     "not an assignment\n"
 )
@@ -602,8 +598,8 @@ _PLANTED_NAMES = (
     "NODE_OPTIONS",
     "LD_PRELOAD",
     "OPENAI_BASE_URL",
-    "GEAK_REPO",
-    "GEAK_NOTES",
+    "SGLANG_REPO",
+    "FORGE_NOTES",
     "PYTHONPATH",
     "HTTPS_PROXY",
 )

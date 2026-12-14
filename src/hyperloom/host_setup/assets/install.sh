@@ -15,7 +15,7 @@
 #      AgentX harness at the commit inference_suite.pins pins, in
 #      INFERENCE_SUITE_TOOL_CACHE
 #   3. Benchmark client and scriptable quality-gate deps in $PYTHON
-#   4. Kernel-agent tools: GEAK, the Claude CLI and the LLM gateway env, from
+#   4. Kernel-agent tools: the Claude CLI and the LLM gateway env, from
 #      the steps in the sibling install_kernel_tools.sh (sourced, not run on its
 #      own).
 
@@ -45,7 +45,7 @@ done
 
 # Single artefact root: everything writable defaults to $USER_DATA_PATH so
 # operators can monitor a run end-to-end by tailing one directory. Source
-# mirrors and GEAK config derive from $HYPERLOOM_RUNTIME_DIR; the
+# mirrors derive from $HYPERLOOM_RUNTIME_DIR; the
 # kernel-agent env file, which carries credentials, does not (see
 # runtime_env_derive_runtime_paths).
 # Removed envs: WORKSPACE_ROOT / WORKSPACE_PATH (collapsed into USER_DATA_PATH).
@@ -105,7 +105,7 @@ _resolve_ref_sha() {
 }
 
 # Bound cache growth: keep the newest 3 <name>@<sha> checkouts per dep, prune
-# older ones. A moving branch ref (GEAK `main`) resolves to a new SHA each HEAD
+# older ones. A moving branch ref resolves to a new SHA each HEAD
 # bump, so the cache would grow unbounded.
 # Lock-held; the just-installed revision is newest, so always retained.
 _prune_dep_cache() {
@@ -141,7 +141,7 @@ Installs:
   - Stages the InferenceSuite tools (InferenceX client, GSM8K task, AgentX
     harness) at the pinned commit into INFERENCE_SUITE_TOOL_CACHE
   - Benchmark client deps and scriptable quality-gate deps (SSIM/LPIPS)
-  - GEAK and LLM gateway env for the kernel agent.
+  - LLM gateway env for the kernel agent.
   - src/hyperloom/agents/framework/ is part of this editable install (candidate records, pull-request search, isolation helpers).
 
 Options:
@@ -189,8 +189,7 @@ run() {
   fi
 }
 
-# Clone a dependency pinned to $ref into $dir, mirroring the GEAK pin in
-# install_kernel_tools.sh. `git clone --branch` only accepts
+# Clone a dependency pinned to $ref into $dir. `git clone --branch` only accepts
 # tags/branches, not raw SHAs, so a 7-40 hex char ref triggers a shallow
 # fetch-checkout dance instead (GitHub serves shallow SHA fetches via
 # uploadpack.allowReachableSHA1InWant=true). DRY_RUN / CHECK_ONLY are honoured
@@ -419,9 +418,8 @@ persist_vllm_image_source_env() {
 }
 
 # Serialize concurrent installs that share one open-source checkout root
-# (the InferenceSuite staging fetch, plus GEAK for the kernel agent). With no lock, two installs race and corrupt each
-# other's half-cloned checkouts (observed: GEAK src/minisweagent/... missing,
-# repeated install failures). The lock lives in $_open_source_root (pod-local)
+# (the InferenceSuite staging fetch). With no lock, two installs race and corrupt each
+# other's half-cloned checkouts (repeated install failures). The lock lives in $_open_source_root (pod-local)
 # so it tracks exactly what it guards.
 # We hold an flock on $_open_source_root/.install.lock via fd 9 from the first
 # mirror-mutating step until this process exits (fd closes on exit), so it
@@ -1574,10 +1572,10 @@ ensure_scriptable_quality_deps() {
 # --- 4. Kernel-agent tools ---
 install_kernel_agent_tools() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "would install GEAK + LLM gateway env"
+    log "would install LLM gateway env"
     return 0
   fi
-  log "installing GEAK + LLM gateway env"
+  log "installing LLM gateway env"
   local stale_keys_file key
   stale_keys_file="$(mktemp)"
   # A subshell keeps the steps' variables and PATH out of the steps that follow;
@@ -1604,7 +1602,7 @@ ensure_inference_optimizer
 ensure_hosted_extra
 ensure_forge_gemm_tune
 # Hold the install lock for the whole mirror-mutating region (the
-# InferenceSuite staging fetch + the kernel-agent GEAK clone).
+# InferenceSuite staging fetch).
 acquire_install_lock
 ensure_inference_suite_staging
 ensure_bench_serving_deps

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-# Kernel-tool steps of install.sh: GEAK, the Claude CLI and the kernel-agent
+# Kernel-tool steps of install.sh: the Claude CLI and the kernel-agent
 # env file. install.sh sources this file in a
 # subshell after its own setup (paths, .env, credentials, install lock) and
 # calls install_kernel_tools; the file has no entry point of its own.
@@ -66,11 +66,6 @@ _canonicalize_path() {
   [ -z "$p" ] && return 0
   readlink -f -- "$p" 2>/dev/null || printf '%s' "${p%/}"
 }
-_is_git_checkout_root() {
-  local root="$1" top
-  top="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null || true)"
-  [ -n "$top" ] && [ "$(_canonicalize_path "$top")" = "$(_canonicalize_path "$root")" ]
-}
 # Mirror Path.home() (posixpath.expanduser) so paths written here land where the
 # Python readers look: a *present* HOME wins even when empty, else the uid's passwd entry.
 _home_dir() {
@@ -88,44 +83,6 @@ _home_dir() {
 
 DOTENV="${REPO_ROOT}/.env"
 
-# e2e whole-pipeline optimizer — Hyperloom calls it simply "geak" (formerly the
-# standalone PerfSkills repo / GEAK_v4). Its code lives IN GEAK (interface/run_e2e.py
-# + e2e_workflow/), tracked on the ``main`` branch. Hyperloom calls
-# interface/run_e2e.py at the KERNEL_AGENT phase when
-# KERNEL_OPT_BACKEND_ORDER=geak. It owns the GEAK_* handle; operators override
-# repo/ref/root with GEAK_REPO / GEAK_REF / GEAK_ROOT. NOTE: only Hyperloom's
-# internal naming changed — no upstream GEAK branch was renamed.
-GEAK_REPO="${GEAK_REPO:-https://github.com/AMD-AGI/GEAK.git}"
-GEAK_REF="${GEAK_REF:-main}"
-_geak_root_is_operator_override=""
-if [ -n "${GEAK_ROOT:-}" ]; then
-  # Re-exported GEAK@* cache paths remain installer-managed across reruns.
-  _geak_root_canonical="$(_canonicalize_path "${GEAK_ROOT}")"
-  _geak_cache_root="$(_canonicalize_path "${_open_source_root}")"
-  if [ "$(dirname "${_geak_root_canonical}")" = "${_geak_cache_root}" ] \
-     && [[ "$(basename "${_geak_root_canonical}")" == GEAK@* ]]; then
-    # A cache path re-resolves to the current GEAK_REF, and the runner inside it follows.
-    GEAK_ROOT=""
-    GEAK_E2E_RUNNER=""
-  elif [ ! -e "${_geak_root_canonical}" ]; then
-    warn "GEAK_ROOT=${GEAK_ROOT} does not exist; using the GEAK_REF checkout instead"
-    GEAK_ROOT=""
-    GEAK_E2E_RUNNER=""
-  else
-    _geak_root_is_operator_override=1
-  fi
-fi
-# GEAK_REF defaults to a branch (`main`), so resolving it to a SHA hits the
-# network (git ls-remote). Only do that when GEAK_ROOT was not overridden -- an
-# operator-pinned root must not pay for (or fail on) a network round-trip.
-if [ -z "${GEAK_ROOT:-}" ]; then
-  _GEAK_SHA="$(_resolve_ref_sha "$GEAK_REPO" "$GEAK_REF")"
-  GEAK_ROOT="${_open_source_root}/GEAK@${_GEAK_SHA}"
-fi
-GEAK_E2E_RUNNER="${GEAK_E2E_RUNNER:-${GEAK_ROOT}/interface/run_e2e.py}"
-# GEAK's workflow runtime (interface/runtime/engine) needs Node 20 or newer.
-_GEAK_NODE_MIN_MAJOR=20
-_GEAK_NODE_VERSION=22.23.3
 # Split-provider aware per-side credentials: each protocol side keeps its own
 # base URL/key. A dual-protocol gateway simply has both pointed at one host.
 _ANTHROPIC_BASE_URL_VAL="${ANTHROPIC_BASE_URL:-}"
@@ -136,10 +93,6 @@ _ANTHROPIC_KEY_VAL="${ANTHROPIC_API_KEY:-${ANTHROPIC_AUTH_TOKEN:-}}"
 # Part of the Anthropic-side credential for a header-authenticated gateway, and
 # not derivable from the key, so it is persisted alongside the URL and key.
 _ANTHROPIC_CUSTOM_HEADERS_VAL="${ANTHROPIC_CUSTOM_HEADERS:-}"
-# GEAK_BASE_URL / GEAK_API_KEY are neither derived nor written here: GEAKv4 runs
-# on the Anthropic side via GEAK_CLAUDE_MODEL + Claude Code auth and reads
-# neither. write_env_file removes both from the shared .env so a stale entry
-# cannot outlive this install.
 upsert_dotenv_var() {
   local key="$1" value="$2" tmp found=0 line stripped
   [ -n "$key" ] || return 0
@@ -323,8 +276,7 @@ write_env_file() {
     echo "  export ${_name}='${_value}'"
     echo "fi"
   }
-  # Strict protocol-side separation: each side keeps its own canonical values;
-  # GEAK aliases are never written back to provider slots.
+  # Strict protocol-side separation: each side keeps its own canonical values.
   local _anthropic_url="${_ANTHROPIC_BASE_URL_VAL:-}"
   local _anthropic_key="${_ANTHROPIC_KEY_VAL:-}"
   local _anthropic_headers="${_ANTHROPIC_CUSTOM_HEADERS_VAL:-}"
@@ -363,22 +315,7 @@ write_env_file() {
     # resolves neither URL nor key, so without this line sourcing the file
     # leaves the kernel-agent with no Anthropic credential at all.
     [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && _emit_credential_fallback CLAUDE_CODE_OAUTH_TOKEN "${CLAUDE_CODE_OAUTH_TOKEN}"
-    # e2e optimizer ("geak") checkout + runner (GEAK_ROOT / GEAK_E2E_RUNNER),
-    # consumed by src/hyperloom/common/dep_checkouts.py.
-    [ -n "${GEAK_E2E_RUNNER}" ] && echo "export GEAK_E2E_RUNNER='${GEAK_E2E_RUNNER}'"
-    [ -n "${GEAK_ROOT}" ] && echo "export GEAK_ROOT='${GEAK_ROOT}'"
-    [ -n "${GEAK_CLAUDE_MODEL:-}" ] && echo "export GEAK_CLAUDE_MODEL='${GEAK_CLAUDE_MODEL}'"
     [ -n "${_claude_path_dir:-}" ] && echo "export PATH='${_claude_path_dir}':\"\$PATH\""
-    # Pin the claude binary the GEAK SDK path uses (else claude_agent_sdk may
-    # fall back to its older bundled CLI). run_e2e.py maps this to cli_path.
-    _geak_claude_bin="$(command -v claude 2>/dev/null || true)"
-    [ -n "${_geak_claude_bin}" ] && echo "export GEAK_CLAUDE_BIN='${_geak_claude_bin}'"
-    # GEAK runs bare `node` / `codex` when these are unset, and neither is on a stock image's PATH.
-    [ -n "${_geak_node_bin:-}" ] && echo "export GEAK_NODE_BIN='${_geak_node_bin}'"
-    [ -n "${_geak_codex_bin:-}" ] && echo "export GEAK_CODEX_BIN='${_geak_codex_bin}'"
-    # GEAK_API_KEY / GEAK_BASE_URL are intentionally NOT emitted: they derive
-    # from Anthropic/DeepSeek values and would reintroduce
-    # cross-provider leakage into the sourced runtime env.
   } > "$written"
   mv -f -- "$written" "$env_file"
   log "wrote ${env_file} (source it before running kernel-agent tools)"
@@ -455,87 +392,11 @@ write_env_file() {
   remove_dotenv_var LLM_GATEWAY_KEY
   # A pinned cache path written here would read back as an override after the pin moves. The
   # kernel-agent env file carries it to the runtime; an operator's own path is left as written.
-  # The runner lives in the GEAK checkout, so it follows GEAK_ROOT out of .env.
-  if [ -z "${_geak_root_is_operator_override:-}" ]; then
-    remove_dotenv_var GEAK_ROOT
-    remove_dotenv_var GEAK_E2E_RUNNER
-  fi
-  [ -n "${GEAK_CLAUDE_MODEL:-}" ] && upsert_dotenv_var GEAK_CLAUDE_MODEL "$GEAK_CLAUDE_MODEL"
-  [ -n "${_geak_claude_bin}" ] && upsert_dotenv_var GEAK_CLAUDE_BIN "$_geak_claude_bin"
-  [ -n "${_geak_node_bin:-}" ] && upsert_dotenv_var GEAK_NODE_BIN "$_geak_node_bin"
-  [ -n "${_geak_codex_bin:-}" ] && upsert_dotenv_var GEAK_CODEX_BIN "$_geak_codex_bin"
-  remove_dotenv_var GEAK_API_KEY
-  remove_dotenv_var GEAK_BASE_URL
   log "updated ${DOTENV} with kernel-agent runtime env"
 }
 
-# Clone the e2e optimizer ("geak", formerly PerfSkills) for its
-# interface/run_e2e.py runner, then pip-install the GEAK package + claude_agent_sdk.
-ensure_geak() {
-  log "ensuring e2e optimizer geak (GEAK@${GEAK_REF}, formerly PerfSkills)"
-  if [ -n "${_geak_root_is_operator_override:-}" ]; then
-    if ! _is_git_checkout_root "${GEAK_ROOT}"; then
-      if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
-        warn "operator-supplied GEAK_ROOT is not a git checkout: ${GEAK_ROOT}"
-      else
-        die "operator-supplied GEAK_ROOT is not a git checkout: ${GEAK_ROOT}"
-      fi
-    else
-      log "using operator-supplied GEAK checkout unchanged: ${GEAK_ROOT}"
-    fi
-  elif [ ! -d "${GEAK_ROOT}/.git" ]; then
-    if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ]; then
-      mkdir -p "${GEAK_ROOT}"
-    fi
-    if [ "$CHECK_ONLY" -eq 1 ]; then
-      _STALE_KEYS+=("GEAK_ROOT")
-    fi
-    if [[ "$GEAK_REF" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-      run git init -q "${GEAK_ROOT}"
-      run git -C "${GEAK_ROOT}" remote add origin "$GEAK_REPO"
-      run git -C "${GEAK_ROOT}" fetch --depth 1 origin "$GEAK_REF"
-      run git -C "${GEAK_ROOT}" checkout -q FETCH_HEAD
-    else
-      run git clone --depth 1 --branch "$GEAK_REF" "$GEAK_REPO" "${GEAK_ROOT}"
-    fi
-  else
-    log "e2e optimizer checkout already present: ${GEAK_ROOT}"
-    if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ]; then
-      # Keep an existing checkout aligned with the requested GEAK_REF:
-      # without this a ref bump (branch/tag/SHA) leaves the runtime pinned
-      # to the stale e2e code it first cloned.
-      run git -C "${GEAK_ROOT}" fetch --depth 1 origin "$GEAK_REF"
-      run git -C "${GEAK_ROOT}" checkout -q --force FETCH_HEAD
-    fi
-  fi
-  if [ "$CHECK_ONLY" -eq 0 ]; then
-    _PIP_FLAGS="-q --no-cache-dir --break-system-packages"
-    # GEAK is a pip package now: install from the checkout above so the package
-    # matches the interface/run_e2e.py we run and honours any GEAK_REPO/GEAK_REF
-    # override (local mirror, fork, SSH URL). Its bootstrap installs deps + the
-    # Claude Code CLI (>= 2.1.177); GEAK_HOME reuses our checkout so bootstrap
-    # skips a second clone.
-    if [ -f "${GEAK_ROOT}/pyproject.toml" ] || [ -f "${GEAK_ROOT}/setup.py" ]; then
-      run env GEAK_HOME="${GEAK_ROOT}" python3 -m pip install ${_PIP_FLAGS} "${GEAK_ROOT}" || \
-        warn "GEAK pip install failed"
-    else
-      warn "GEAK package metadata missing at ${GEAK_ROOT}; skipping pip install"
-    fi
-    run python3 -m pip install ${_PIP_FLAGS} claude-agent-sdk anyio || \
-      warn "claude-agent-sdk install failed; run_e2e.py will fall back to the claude CLI"
-    if [ ! -f "${GEAK_E2E_RUNNER}" ]; then
-      warn "e2e runner not found at ${GEAK_E2E_RUNNER} (interface/ missing — is the checkout on the ${GEAK_REF} branch with the e2e code?)"
-    fi
-  else
-    log "check-only: skipping e2e optimizer sdk installation"
-  fi
-}
-
 # The claude CLI on PATH is the single copy every consumer runs: specialists
-# resolve it through GEAK_CLAUDE_BIN or PATH, GEAK is pointed at it through
-# GEAK_CLAUDE_BIN, and Forge resolves PATH before its fallback locations. It is
-# ensured before ensure_geak, so GEAK's bootstrap finds it and only steps in
-# when it is older than GEAK's minimum, installing into the same ~/.local/bin.
+# resolve it through PATH, and Forge resolves PATH before its fallback locations.
 # Claude Code's native installer places the CLI in ~/.local/bin, so that
 # directory goes first on PATH: a pinned install wins over an image's claude,
 # and an existing copy there is reused rather than downloaded again.
@@ -575,96 +436,6 @@ ensure_claude_cli() {
     || warn "~/.claude/config.json not written"
 }
 
-# The Codex CLI Hyperloom's own specialists resolve: an operator's GEAK_CODEX_BIN, then PATH, then the
-# runtime bundled with the openai-codex SDK that install.sh installs with Hyperloom.
-_resolve_geak_codex_bin() {
-  "${PYTHON:-python3}" -c 'import os; from hyperloom.common.agent_cli import resolve_codex_executable; print(resolve_codex_executable(os.environ.get("GEAK_CODEX_BIN", "")))' 2>/dev/null || true
-}
-
-# Whether GEAK will take its Node runtime: a backend or profile is named, or the keys are OpenAI-only (as in
-# cli/geak_binaries.py). With none, GEAK keeps its native path, which runs no Node.
-_geak_agent_selected() {
-  [ -n "${GEAK_AGENT_BACKEND:-}${GEAK_AGENT_PROFILE:-}" ] && return 0
-  case "$(printf '%s' "${GEAK_AGENT_AUTO:-1}" | tr '[:upper:]' '[:lower:]')" in 0|false|no) return 1 ;; esac
-  "${PYTHON:-python3}" -c 'import sys; from hyperloom_common.llm.llm_config import is_openai_only; sys.exit(not is_openai_only())' 2>/dev/null
-}
-
-_geak_node_unavailable() {
-  if _geak_agent_selected; then die "$1"; fi
-  warn "$1; GEAK's workflow runtime cannot start until Node ${_GEAK_NODE_MIN_MAJOR}+ is on PATH or GEAK_NODE_BIN is set"
-}
-
-# Pin the Node binary GEAK's workflow runtime runs (GEAK_NODE_BIN). An operator's
-# value is kept, a Node on PATH that is new enough is reused, and otherwise the
-# official build is fetched once into the dependency cache, checked against the
-# release's SHASUMS256.txt.
-ensure_geak_node() {
-  _geak_node_bin=""
-  if [ -n "${GEAK_NODE_BIN:-}" ]; then
-    _geak_node_bin="${GEAK_NODE_BIN}"
-    return 0
-  fi
-  local _found _major
-  _found="$(command -v node 2>/dev/null || true)"
-  if [ -n "$_found" ]; then
-    _major="$("$_found" --version 2>/dev/null || true)"
-    _major="${_major#v}"
-    _major="${_major%%.*}"
-    case "$_major" in
-      ''|*[!0-9]*) ;;
-      *)
-        if [ "$_major" -ge "$_GEAK_NODE_MIN_MAJOR" ]; then
-          _geak_node_bin="$_found"
-          return 0
-        fi
-        ;;
-    esac
-  fi
-  local _arch
-  case "$(uname -m)" in
-    x86_64) _arch=x64 ;;
-    aarch64|arm64) _arch=arm64 ;;
-    *) die "no Node build for $(uname -m); set GEAK_NODE_BIN to a Node ${_GEAK_NODE_MIN_MAJOR}+ binary" ;;
-  esac
-  local _name="node-v${_GEAK_NODE_VERSION}-linux-${_arch}"
-  local _dir="${_open_source_root}/${_name}"
-  if [ -x "${_dir}/bin/node" ]; then
-    _geak_node_bin="${_dir}/bin/node"
-    return 0
-  fi
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    warn "no Node ${_GEAK_NODE_MIN_MAJOR}+ on PATH or in ${_dir}; GEAK's workflow runtime cannot start"
-    return 0
-  fi
-  if [ "$DRY_RUN" -eq 1 ]; then
-    log "would fetch ${_name} into ${_open_source_root} for GEAK"
-    return 0
-  fi
-  command -v curl >/dev/null 2>&1 || { _geak_node_unavailable "curl missing; Node for GEAK cannot be fetched"; return 0; }
-  local _base="https://nodejs.org/dist/v${_GEAK_NODE_VERSION}" _tmp
-  mkdir -p "${_open_source_root}"
-  _tmp="$(mktemp -d "${_open_source_root}/.${_name}.XXXXXX")"
-  log "fetching ${_name} for GEAK into ${_dir}"
-  if ! curl -fsSL --connect-timeout 20 -o "${_tmp}/${_name}.tar.xz" "${_base}/${_name}.tar.xz" \
-     || ! curl -fsSL --connect-timeout 20 -o "${_tmp}/SHASUMS256.txt" "${_base}/SHASUMS256.txt"; then
-    rm -rf -- "$_tmp"
-    _geak_node_unavailable "downloading ${_name} from ${_base} failed"
-    return 0
-  fi
-  if ! (cd "$_tmp" && grep " ${_name}.tar.xz\$" SHASUMS256.txt | sha256sum -c - >/dev/null); then
-    rm -rf -- "$_tmp"
-    die "${_name}.tar.xz does not match its SHASUMS256.txt entry"
-  fi
-  # The archive records its builder's uid/gid; root would chown to them, which a one-id user namespace refuses.
-  if ! tar --no-same-owner -xJf "${_tmp}/${_name}.tar.xz" -C "$_tmp"; then
-    rm -rf -- "$_tmp"
-    die "unpacking ${_name}.tar.xz failed (is xz installed?)"
-  fi
-  mv "${_tmp}/${_name}" "$_dir"
-  rm -rf -- "$_tmp"
-  _geak_node_bin="${_dir}/bin/node"
-}
-
 report_status() {
   for tool in git patch; do
     if command -v "$tool" >/dev/null 2>&1; then
@@ -673,31 +444,13 @@ report_status() {
       warn "${tool} not found (kernel and recipe patches need it)"
     fi
   done
-  if _is_git_checkout_root "${GEAK_ROOT}"; then
-    log "e2e optimizer geak ref: $(git -C "${GEAK_ROOT}" describe --tags --always 2>/dev/null || echo unknown)"
-  else
-    warn "e2e optimizer geak checkout missing at ${GEAK_ROOT}"
-  fi
-  if [ -f "${GEAK_E2E_RUNNER}" ]; then
-    log "e2e runner present: ${GEAK_E2E_RUNNER}"
-  else
-    warn "e2e runner missing at ${GEAK_E2E_RUNNER}"
-  fi
 }
 
 install_kernel_tools() {
   ensure_python
   ensure_patch_tools
   ensure_moreutils
-  # The GEAK clone runs under the install lock install.sh holds.
   ensure_claude_cli
-  ensure_geak_node
-  _geak_codex_bin="$(_resolve_geak_codex_bin)"
-
-  # The GEAK e2e whole-pipeline optimizer is always installed; whether it is
-  # used at runtime is decided per-session via KERNEL_OPT_BACKEND_ORDER.
-  ensure_geak
-  _prune_dep_cache "GEAK"
   write_env_file
 
   report_status

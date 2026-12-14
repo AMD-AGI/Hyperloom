@@ -126,7 +126,6 @@ _DOTENV_RETIRED_CREDENTIAL_KEYS: tuple[str, ...] = (
     "SAFE_API_KEY",
     "AMD_LLM_API_KEY",
     "LLM_GATEWAY_KEY",
-    "GEAK_API_KEY",
 )
 # The line write_env_file leaves in a .env it kept them out of (see _dotenv_credentials_elsewhere).
 _DOTENV_CREDENTIALS_MARKER = "HYPERLOOM_DOTENV_CREDENTIALS"
