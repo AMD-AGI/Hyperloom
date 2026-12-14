@@ -5,10 +5,10 @@
 
 Two scores compare only under one definition digest. The eval runs in the context the server serves to one request:
 the framework's context flag in the launch's final argv, the last one winning, else the model's native context,
-divided by its request slots when the framework registers ``request_slots`` and the launch sets them. Every
-generation may take what that context leaves after :data:`PROMPT_ROOM_TOKENS`, as InferenceX's ``run_lm_eval``
-budgets it, and never more than ``max_tokens_cap``; a launch whose context is unknown or too short for any
-completion budget is refused (``eval_context_too_short``).
+sized as the framework's ``request_slots`` rule (:meth:`~inference_suite.frameworks.RequestSlotsFlag.per_request_context`)
+computes it when registered. Every generation may take what that context leaves after :data:`PROMPT_ROOM_TOKENS`, as
+InferenceX's ``run_lm_eval`` budgets it, and never more than ``max_tokens_cap``; a launch whose context is unknown or
+too short for any completion budget is refused (``eval_context_too_short``).
 """
 
 from __future__ import annotations
@@ -106,9 +106,10 @@ def _native_context(model_dir: Path | None) -> int | None:
 
 
 def served_context(launch: Launch, model_dir: Path | None) -> int | None:
-    """The context ``launch`` serves to one request: its last context flag, else the model's native one, divided by
-    its request slots when the framework registers ``request_slots`` and the launch sets them; ``None`` when unknown.
-    May be ``0`` when the total context is smaller than the slot count."""
+    """The context ``launch`` serves to one request: its last context flag, else the model's native one, sized as the
+    framework's ``request_slots`` rule (:meth:`~inference_suite.frameworks.RequestSlotsFlag.per_request_context`)
+    computes it when registered; ``None`` when unknown. May be ``0`` when the total context is smaller than the slot
+    count."""
     facts = framework_facts(Framework(launch.base.framework))
     if facts.server_flags is None:
         return None
@@ -146,7 +147,7 @@ def plan_eval(config: SuiteConfig, launch: Launch, staged: StagedEval, layout: R
         detail = "the launch serves an unknown context, so no completion budget fits it"
         return EvalRefusal(FailedStep.EVAL_CONTEXT_TOO_SHORT, detail)
     max_tokens = min(settings.max_tokens_cap, _completion_room(context))
-    if context < 1 or max_tokens < 1:
+    if max_tokens < 1:
         detail = f"the launch serves {context} tokens per request, too short for any completion budget"
         return EvalRefusal(FailedStep.EVAL_CONTEXT_TOO_SHORT, detail)
     definition = EvalDefinition(

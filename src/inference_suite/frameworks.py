@@ -109,15 +109,19 @@ class RequestSlotsFlag:
     unified_off: tuple[str, ...] = ()
     per_slot_cap: tuple[str, ...] = ()
 
-    def slots(self, args: Sequence[str]) -> int | None:
-        """The slots ``args`` set; ``None`` when they set none or a non-positive count, which leaves it to the
-        server."""
-        value = last_alias_value(argv_flag_occurrences(args), frozenset(map(canonical_flag_name, self.aliases)))
+    @staticmethod
+    def _last_positive_int(occurrences: Sequence[tuple[str, str | None]], aliases: tuple[str, ...]) -> int | None:
+        value = last_alias_value(occurrences, frozenset(map(canonical_flag_name, aliases)))
         try:
             count = int(value or 0)
         except ValueError:
             return None
         return count if count > 0 else None
+
+    def slots(self, args: Sequence[str]) -> int | None:
+        """The slots ``args`` set; ``None`` when they set none or a non-positive count, which leaves it to the
+        server."""
+        return self._last_positive_int(argv_flag_occurrences(args), self.aliases)
 
     def per_request_context(self, total: int, args: Sequence[str]) -> int:
         """The context served to one request from ``total`` tokens under ``args``."""
@@ -133,15 +137,11 @@ class RequestSlotsFlag:
         if unified:
             context = total
         else:
-            slots = self.slots(args)
+            slots = self._last_positive_int(occurrences, self.aliases)
             context = total if slots is None else total // slots
         if self.per_slot_cap:
-            raw_cap = last_alias_value(occurrences, frozenset(map(canonical_flag_name, self.per_slot_cap)))
-            try:
-                cap = int(raw_cap or 0)
-            except ValueError:
-                cap = 0
-            if cap > 0:
+            cap = self._last_positive_int(occurrences, self.per_slot_cap)
+            if cap is not None:
                 context = min(context, cap)
         return context
 
