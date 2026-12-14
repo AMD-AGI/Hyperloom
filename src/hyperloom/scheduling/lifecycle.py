@@ -446,7 +446,8 @@ class Session(SessionPhases):
     async def conc_sweep(self, plan: SweepPlan, deadline_unix: float | None = None) -> dict[str, Any]:
         """Sweep the closed session's root, and the commit FINAL chose where ``plan`` names one, over ``plan``'s points
         on this session's toolbox, which takes up and withdraws what an earlier run left in its log first; a stop signal
-        ends the sweep, and the toolbox is released however it ends."""
+        ends the sweep, and the toolbox is released however it ends. ``deadline_unix`` is read against this session's
+        clock: a point that would end past it is not started."""
 
         baseline = await self._blackboard.baseline()
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
@@ -459,6 +460,7 @@ class Session(SessionPhases):
             sweep_tests_at_once(self._settings),
             longest,
             deadline_unix,
+            now=self._clock.now,
         )
         self._signals.install()
         try:

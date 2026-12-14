@@ -124,6 +124,16 @@ def ended_before_final(layout: SessionLayout) -> SessionStopReason:
     return ended
 
 
+def reported_end(layout: SessionLayout) -> SessionStopReason:
+    """The stop reason the report of the closed session in ``layout`` gives, whatever FINAL did in it; raises
+    ValueError where no report says it. Blocks."""
+
+    try:
+        return SessionStopReason(read_json_strict(layout.report, require_dict=True)["stop_reason"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"{layout.report} gives no stop reason of the session: {exc}") from exc
+
+
 def _final_lines(final: FinalChoice | None) -> list[str]:
     if final is None:
         return ["No final selection ran."]
@@ -265,4 +275,5 @@ __all__ = [
     "ended_before_final",
     "report_document",
     "report_markdown",
+    "reported_end",
 ]

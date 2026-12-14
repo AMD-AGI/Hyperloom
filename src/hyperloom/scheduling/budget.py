@@ -87,6 +87,15 @@ def budget_seconds(max_hours: float) -> float:
     return (max_hours or MB_UNLIMITED_HOURS) * SECONDS_PER_HOUR
 
 
+def leg_work_end(hand_off: float, max_hours: float) -> float | None:
+    """When work that follows a closed session in its leg must have ended (its conc sweep): one CLOSE grace of a
+    session of ``max_hours`` before the leg's ``hand_off``. ``None`` for a leg that is told no time."""
+
+    if math.isinf(hand_off):
+        return None
+    return hand_off - SessionBudget.from_hours(max_hours, 0.0).close_grace_seconds
+
+
 def explore_gpu_seconds(max_gpu_hours: float) -> float:
     """The GPU seconds the session may use before EXPLORE ends, tests' GPU time plus card time any lease holds:
     ``--max-gpu-hours`` less FINAL's share, ``math.inf`` when it is 0. FINAL is not cut when it uses more than its
@@ -198,5 +207,6 @@ __all__ = [
     "SessionBudget",
     "budget_seconds",
     "leg_hand_off",
+    "leg_work_end",
     "explore_gpu_seconds",
 ]
