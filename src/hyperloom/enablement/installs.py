@@ -274,8 +274,6 @@ class Installer:
         action = TargetedBuildAction(
             framework=self.framework,
             component=component,
-            capability=str(document.get("capability") or component),
-            reason=str(document.get("reason") or ""),
             repo_url=repo_url,
             ref=ref,
             gpu_arch=gpu_card.session_gfx(),

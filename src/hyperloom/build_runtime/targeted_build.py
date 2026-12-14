@@ -140,11 +140,9 @@ class _TargetedRecipe:
     def _fail(self, failure_class: str, summary: str) -> BuildResult:
         return BuildResult(
             ok=False,
-            attempt_root=str(self.root),
             build_log_path=str(self.build_log),
             failure_class=failure_class,
             failure_summary=summary,
-            error=summary,
         )
 
     def preflight(self) -> BuildResult | None:
@@ -280,7 +278,6 @@ class AiterBuild(_TargetedRecipe):
     def _ok(self, selected_ref: str) -> BuildResult:
         return BuildResult(
             ok=True,
-            attempt_root=str(self.root),
             installed_versions=self.installed_versions("aiter", selected_ref),
             build_log_path=str(self.build_log),
             failure_class="ok",
@@ -405,7 +402,6 @@ class SglKernelBuild(_TargetedRecipe):
 
         return BuildResult(
             ok=True,
-            attempt_root=str(self.root),
             installed_versions=self.installed_versions("sgl_kernel", self.ref),
             build_log_path=str(self.build_log),
             failure_class="ok",
@@ -534,7 +530,6 @@ class VllmBuild(_TargetedRecipe):
 
         return BuildResult(
             ok=True,
-            attempt_root=str(self.root),
             installed_versions=self.installed_versions("vllm", self.ref),
             build_log_path=str(self.build_log),
             failure_class="ok",

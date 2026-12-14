@@ -81,7 +81,6 @@ def _aiter_action(**kw):
     base = dict(
         framework="vllm",
         component="aiter",
-        capability="fp4_moe",
         ref="v0.1.0",
         repo_url="https://github.com/ROCm/aiter",
         gpu_arch="gfx950",
@@ -161,7 +160,6 @@ def _sgl_action(**kw):
     base = dict(
         framework="sglang",
         component="sgl_kernel",
-        capability="fp4",
         ref="v0.4.0",
         repo_url="https://github.com/sgl-project/sglang",
         gpu_arch="gfx950",
@@ -174,7 +172,6 @@ def _vllm_action(**kw):
     base = dict(
         framework="vllm",
         component="vllm_source",
-        capability="deepseek_v4",
         ref="v0.19.0",
         repo_url="https://github.com/ROCm/vllm",
         gpu_arch="gfx950",
@@ -865,7 +862,6 @@ def test_aiter_build_e2e_real_rocm(tmp_path):
     action = TargetedBuildAction(
         framework="vllm",
         component="aiter",
-        capability="fp4_moe",
         ref="",
         repo_url="https://github.com/ROCm/aiter",
         gpu_arch="gfx950",

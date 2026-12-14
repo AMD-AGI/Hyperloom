@@ -16,12 +16,9 @@ class TargetedBuildAction:
 
     framework: str
     component: str
-    capability: str
-    reason: str = ""
     repo_url: str = ""
     ref: str = ""
     gpu_arch: str = ""
-    attempt_root: str = ""
     source_pr_url: str = ""
 
 
@@ -30,11 +27,8 @@ class BuildResult:
     """Outcome of one :class:`TargetedBuildAction`."""
 
     ok: bool
-    attempt_root: str = ""
-    build_probes: tuple[str, ...] = ()
     installed_versions: Mapping[str, str] = field(default_factory=dict)
     build_log_path: str = ""
-    error: str = ""
     failure_class: str = "ok"
     failure_summary: str = ""
 

@@ -329,7 +329,7 @@ def runner_preflight(
 ) -> Preflight:
     """A ``targeted_build`` recipe's own preflight: disk for one candidate, the ROCm toolchain, a ROCm torch, the
     arch."""
-    action = TargetedBuildAction(framework=framework, component=component, capability="native", gpu_arch=gfx_arch)
+    action = TargetedBuildAction(framework=framework, component=component, gpu_arch=gfx_arch)
     recipe = recipe_class(action, str(scratch / "preflight"), run=subprocess.run, git=None, disk_preflight_fn=None)
     failed = recipe.preflight()
     if failed is not None:
