@@ -392,7 +392,7 @@ ensure_claude_cli() {
     _claude_path_dir="${_claude_bin_dir}"
   fi
   if [ "$CHECK_ONLY" -eq 1 ]; then
-    command -v claude >/dev/null 2>&1 || warn "claude CLI not on PATH; specialists and the kernel backends cannot run it"
+    command -v claude >/dev/null 2>&1 || warn "claude CLI not on PATH; specialists and Forge cannot run it"
     return 0
   fi
   if [ "$DRY_RUN" -eq 1 ]; then

@@ -6,9 +6,8 @@ myst:
 ---
 # Hyperloom components
 
-Hyperloom orchestrates several specialized tools. Each has its own
-documentation page; the overarching optimization flow that ties them together
-is described in [Hyperloom optimization loop](../conceptual/optimization-loop.md).
+Hyperloom orchestrates KernelForge, which has its own documentation page; the
+overarching optimization flow it is part of is described in [Hyperloom optimization loop](../conceptual/optimization-loop.md).
 Benchmark rounds run in-tree, through InferenceSuite; see the
 [InferenceSuite reference](../reference/inference-suite.md). Trace analysis is
 in-tree too: Hyperloom's own trace digest, described in
