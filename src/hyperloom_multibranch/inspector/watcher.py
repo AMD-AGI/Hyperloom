@@ -39,9 +39,10 @@ from hyperloom_multibranch.inspector.session import (
     BoardView,
     GradedGain,
     PhaseBand,
+    RunEnd,
     RunSession,
     TestBar,
-    run_ended_at,
+    run_end,
 )
 from hyperloom_multibranch.scheduling.decisions import DecisionKind
 from hyperloom_multibranch.scheduling.manifest import SessionManifest
@@ -182,7 +183,7 @@ class Watcher:
         self.board: BoardView | None = None
         self.skipped_rows = 0
         self.scheduler: SchedulerStatus | None = None
-        self.run_end: float | None = None
+        self.run_end: RunEnd | None = None
         self.agent_resources = AgentResources()
         self.gpu_problem: str | None = None
         self.watcher_error: str | None = None
@@ -251,8 +252,8 @@ class Watcher:
         board = self.session.board_at(at) if replay else self.session.board_now()
         skipped = self.session.skipped_rows
         with self.lock:
-            run_end = None if replay else run_ended_at(scheduler, self.streams[DECISION].items, files.report)
-            facts = (board, skipped, scheduler, run_end, resources)
+            end = None if replay else run_end(scheduler, self.streams[DECISION].items, files.report)
+            facts = (board, skipped, scheduler, end, resources)
             changed |= facts != (self.board, self.skipped_rows, self.scheduler, self.run_end, self.agent_resources)
             self.board, self.skipped_rows, self.scheduler, self.run_end, self.agent_resources = facts
             # The index stays stale until a rebuild on a poll that saw no change: the last files a session writes (the
@@ -356,7 +357,7 @@ class Watcher:
             "manifest": encode(self.files.manifest) if self.files.manifest is not None else None,
             "report": self._report_at(clock),
             "scheduler": encode(self.scheduler) if self.scheduler is not None else None,
-            "ended_at": self.run_end,
+            "end": encode(self.run_end) if self.run_end is not None else None,
             "watcher_error": self.watcher_error,
         }
 

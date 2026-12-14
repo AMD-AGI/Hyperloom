@@ -64,6 +64,13 @@ export interface SchedulerStatus {
   state: SchedulerState;
 }
 
+/** How the run ended: at the time a stop decision or the report recorded, or, when its scheduler exited without
+ *  either, at no recorded time, `at` being then its last activity. */
+export interface RunEnd {
+  at: number;
+  recorded: boolean;
+}
+
 export interface RunInfo {
   session_dir: string;
   session_id: string;
@@ -72,8 +79,8 @@ export interface RunInfo {
   report: (Record<string, unknown> & { closed_at: number }) | null;
   /** Live only; null in replay and when the session records no scheduler. */
   scheduler: SchedulerStatus | null;
-  /** Live, when the run ended; null while it runs, when that cannot be told, and in replay. */
-  ended_at: number | null;
+  /** Live, how the run ended; null while it runs, when that cannot be told, and in replay. */
+  end: RunEnd | null;
   watcher_error: string | null;
 }
 

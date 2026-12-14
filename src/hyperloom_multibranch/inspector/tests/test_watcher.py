@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
 import threading
 import time
 from dataclasses import asdict
@@ -342,17 +343,33 @@ def _stop_session(session: Path, at: float) -> None:
 def test_a_resumed_leg_runs_on_past_the_first_leg_s_stop_and_ends_with_its_own(ran_session, tmp_path):
     session = copy_of(ran_session, tmp_path)
     watcher = _live(session)
-    assert watcher.snapshot()["run"]["ended_at"] is not None, "the first leg stopped and closed"
+    assert watcher.snapshot()["run"]["end"]["recorded"], "the first leg stopped and closed"
 
     second_leg = time.time()
     record_scheduler(session, os.getpid(), second_leg)
     watcher.poll()
     run = watcher.snapshot()["run"]
-    assert run["scheduler"] == {"started_at": second_leg, "state": "running"} and run["ended_at"] is None
+    assert run["scheduler"] == {"started_at": second_leg, "state": "running"} and run["end"] is None
 
     _stop_session(session, second_leg + 1)
     watcher.poll()
-    assert watcher.snapshot()["run"]["ended_at"] == second_leg + 1
+    assert watcher.snapshot()["run"]["end"] == {"at": second_leg + 1, "recorded": True}
+
+
+def test_a_scheduler_that_exited_without_a_stop_or_report_ended_the_run_at_no_recorded_time(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    exited = subprocess.Popen(["true"])
+    exited.wait()
+    started = time.time()
+    record_scheduler(session, exited.pid, started)
+    phase = {"at": started + 5, "kind": "phase", "reason": "explore", "branch": "", "detail": {}}
+    with SessionLayout(session).decisions.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(phase) + "\n")
+
+    run = _live(session).snapshot()["run"]
+
+    assert run["scheduler"] == {"started_at": started, "state": "ended"}
+    assert run["end"] == {"at": started + 5, "recorded": False}, "its last decision is its last known activity"
 
 
 def test_a_scheduler_of_another_environment_ends_nothing_and_this_machine_is_not_sampled(
@@ -367,7 +384,7 @@ def test_a_scheduler_of_another_environment_ends_nothing_and_this_machine_is_not
 
     run = watcher.snapshot()["run"]
     assert run["scheduler"] == {"started_at": closed_at - 0.5, "state": "unknown: other environment"}
-    assert run["ended_at"] is None and watcher.streams[METRICS].items == []
+    assert run["end"] is None and watcher.streams[METRICS].items == []
 
 
 def test_a_failing_amd_smi_is_logged_once_and_shown_as_a_badge_until_it_answers(ran_session, monkeypatch, caplog):
