@@ -437,3 +437,26 @@ def test_in_a_flow_a_session_that_failed_is_not_swept(tmp_path, monkeypatch):
     assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
     booked = steps.latest_state(flow)[1]["steps"]
     assert commands.ran == ["run"] and booked["session"]["rc"] == 1 and booked["sweep"]["rc"] == 1
+
+
+class _HandsOver(_Session):
+    """A session that hands itself over at its first launch, and runs its course once it is carried on."""
+
+    def __call__(self, argv, *, stdout=None, environ=None) -> int:
+        self.code = 0 if self.argv else steps.HANDED_OVER
+        return super().__call__(argv, stdout=stdout, environ=environ)
+
+
+def test_in_a_flow_a_session_that_handed_itself_over_is_carried_on_and_then_swept(tmp_path, monkeypatch):
+    session = _HandsOver(tmp_path, 0)
+    commands = _Commands(**{"run": session, "conc-sweep": _Recorded(0)})
+    monkeypatch.setattr(kinds, "run_command", commands)
+    flow = _session_flow(tmp_path)
+    assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
+    # The runner launched the step a second time, and that launch carried the same session on: no second one.
+    assert commands.ran == ["run", "run", "conc-sweep"]
+    first, again = (line[line.index("run") :] for line in session.argv)
+    assert "--resume" not in first and again[:3] == ["run", "--resume", str(tmp_path / "MB-session")]
+    booked = steps.latest_state(flow)[1]["steps"]
+    assert booked["session"]["rc"] == 0 and booked["session"]["status"] == "deadline"
+    assert booked["sweep"]["rc"] == 0 and booked["sweep"]["session_dir"] == str(tmp_path / "MB-session")
