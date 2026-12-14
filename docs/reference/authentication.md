@@ -339,7 +339,7 @@ loads them and derives `PATH` / `LD_LIBRARY_PATH` from `ROCM_PATH` /
 ### Dependency checkout variables
 
 Open-source dependencies default under `HYPERLOOM_CACHE_DIR`
-(`$REPO_ROOT/.cache`), cloned per revision as `<name>@<sha>`. The cache is
+(`$REPO_ROOT/.cache`). The cache is
 repo-local and writable, so open-source runs need no privileged `/opt` mount.
 
 Leave these variables unset unless you maintain your own checkouts. An
@@ -347,7 +347,7 @@ explicit path pointing at a missing directory fails preflight.
 
 | Variable                     | Set by operator? | Default / auto-clone target                                | Description                                                                                                         |
 |------------------------------|------------------|------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
-| `HYPERLOOM_CACHE_DIR`        | rarely           | `$REPO_ROOT/.cache`                                        | Writable, repo-local root for open-source deps, cloned per revision as `<name>@<sha>`, and the InferenceSuite tool cache. |
+| `HYPERLOOM_CACHE_DIR`        | rarely           | `$REPO_ROOT/.cache`                                        | Writable, repo-local root for open-source deps and the InferenceSuite tool cache. |
 | `INFERENCEX_PATH`            | optional         | unset                                                      | An [SemiAnalysisAI/InferenceX](https://github.com/SemiAnalysisAI/InferenceX) checkout of your own, read for reference launch scripts. Benchmark rounds run the client staged in `INFERENCE_SUITE_TOOL_CACHE` instead; nothing clones it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | rarely            | `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/inference-suite-tools`| Tool cache holding the pinned InferenceX client, GSM8K task and AgentX harness that every benchmark round reads; `install.sh` stages it.                |
 

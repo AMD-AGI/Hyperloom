@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -59,27 +58,7 @@ def test_the_exported_checkout_variable_wins(tmp_path, monkeypatch):
     )
 
 
-def test_the_pinned_checkout_is_found_without_the_exported_variable(tmp_path, monkeypatch):
-    # install.sh clones <name>@<sha>; a process that did not inherit the exported variable must still find that
-    # checkout, not the bare path the installer never created.
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    pinned = tmp_path / "cache" / "inference-suite-tools@deadbeef"
-    pinned.mkdir(parents=True)
-    assert dep_checkouts.resolve_dep_dir("inference-suite-tools", "INFERENCE_SUITE_TOOL_CACHE") == pinned
-
-
-def test_the_newest_pinned_checkout_wins(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    old = tmp_path / "cache" / "inference-suite-tools@1111111"
-    new = tmp_path / "cache" / "inference-suite-tools@2222222"
-    old.mkdir(parents=True)
-    new.mkdir(parents=True)
-    os.utime(old, (1_000_000, 1_000_000))
-    os.utime(new, (2_000_000, 2_000_000))
-    assert dep_checkouts.resolve_dep_dir("inference-suite-tools", "INFERENCE_SUITE_TOOL_CACHE") == new
-
-
-def test_without_a_pinned_checkout_it_is_the_bare_name(tmp_path, monkeypatch):
+def test_without_the_exported_variable_it_is_the_name_under_the_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
     assert (
         dep_checkouts.resolve_dep_dir("inference-suite-tools", "INFERENCE_SUITE_TOOL_CACHE")

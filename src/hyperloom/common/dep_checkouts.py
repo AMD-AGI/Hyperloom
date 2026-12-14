@@ -33,22 +33,7 @@ def deps_cache_root() -> Path:
     return Path(configured) if configured else repo_root() / ".cache"
 
 
-def _dir_mtime(p: Path) -> float:
-    """``p``'s mtime, or ``0.0`` if it vanished mid-resolution (race-safe)."""
-    try:
-        return p.stat().st_mtime
-    except OSError:
-        return 0.0
-
-
-def resolve_dep_dir(name: str, env_var: str | None = None) -> Path:
-    """``$env_var``, else the newest per-revision ``<cache>/<name>@<sha>`` install.sh cloned, else ``<cache>/<name>``."""
-    if env_var:
-        override = os.environ.get(env_var, "").strip()
-        if override:
-            return Path(override)
-    root = deps_cache_root()
-    pinned = [p for p in root.glob(f"{name}@*") if p.is_dir()]
-    if pinned:
-        return max(pinned, key=_dir_mtime)
-    return root / name
+def resolve_dep_dir(name: str, env_var: str) -> Path:
+    """``$env_var``, else ``<cache>/<name>``, where install.sh put it."""
+    override = os.environ.get(env_var, "").strip()
+    return Path(override) if override else deps_cache_root() / name
