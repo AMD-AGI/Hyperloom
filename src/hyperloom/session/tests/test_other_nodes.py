@@ -156,7 +156,7 @@ async def test_a_session_another_account_can_reach_is_refused_before_any_node_is
 
 
 def test_other_nodes_are_for_a_session_whose_tests_run_on_this_machine_s_cards(tmp_path: Path) -> None:
-    with pytest.raises(PeersUnavailable, match="whose tests run on this machine's cards"):
+    with pytest.raises(PeersUnavailable, match="machine's cards; this session's tests run elsewhere"):
         _join(_environ(tmp_path, _node("node-b", 4)), tmp_path, object())
 
 

@@ -144,7 +144,10 @@ def join_other_nodes(
     if not nodes:
         return None
     if not isinstance(toolbox, LocalHostedToolbox):
-        raise PeersUnavailable(f"{NODES_ENV} gives other nodes to a session whose tests run on this machine's cards")
+        raise PeersUnavailable(
+            f"{NODES_ENV} names other nodes, which are only for a session whose tests run on this machine's cards;"
+            " this session's tests run elsewhere"
+        )
     if not private_to(session.directory, os.getuid()):
         raise PeersUnavailable(
             f"a session with other nodes must be in a directory no other account can reach, since the nodes execute"
