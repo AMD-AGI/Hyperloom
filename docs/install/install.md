@@ -139,9 +139,13 @@ takes from it the framework, ROCm's place, the framework's switch for its AMD ke
 build from source as the tree it changes. Nothing has to be exported between setup and a campaign.
 `python3 -m hyperloom setup --print-env` shows what is taken.
 
-**What has been run so far:** vLLM by a build from source on ROCm 10, then a campaign on it, in a container whose
-framework had been taken out. SGLang, the wheel routes on ROCm 7.2 and the hotfix have not been run with
-Hyperloom 2.0 yet.
+**What has been run so far:** vLLM and SGLang, each by a build from source on ROCm 10 and each followed by a
+campaign on what was built, in a container of the framework's image whose framework had been taken out. The wheel
+routes on ROCm 7.2, the hotfix and a host with no AITER have not been run with Hyperloom 2.0 yet.
+
+**A build from source leaves files of its own in the checkout** (SGLang's kernel sources for ROCm, for one). A
+campaign commits what it finds uncommitted there before it starts, so that its own changes are told apart from
+them.
 
 **Known on Python 3.14:** vLLM's requirements install the `tensorizer` package, and its version 2.10.1 fails at
 import there, after which a vLLM server does not start. vLLM serves without the package:

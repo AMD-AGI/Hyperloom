@@ -110,10 +110,11 @@ python3 -m hyperloom setup --install-framework vllm --vllm-venv-root /data/vllm-
   for SGLang; `--verify-hotfix` or `--migrate-env` together with another of setup's actions.
 - **`--check-only` and `--dry-run`** run the installer in the same mode: it says what it would install and
   changes nothing.
-- **What has been run:** vLLM by a build from source on ROCm 10, the hand-over to its environment's Python, and a
-  campaign on it, in a container whose framework had been taken out. SGLang, the wheel routes on ROCm 7.2 and the
-  hotfix have not been run yet; the install's flags and order are held by tests on stand-ins, one of them with the
-  installer's own script. The user's page is `docs/install/install.md`, "A host with no serving framework".
+- **What has been run:** vLLM and SGLang, each by a build from source on ROCm 10 and each followed by a campaign on
+  what was built, in a container of the framework's image whose framework had been taken out; for vLLM also the
+  hand-over to its environment's Python. The wheel routes on ROCm 7.2, the hotfix and a host with no AITER have
+  not been run yet; the install's flags and order are held by tests on stand-ins, one of them with the installer's
+  own script. The user's page is `docs/install/install.md`, "A host with no serving framework".
 
 - **The host file.** The installer remembers what it found and chose (the framework, the Python, ROCm's path) in
   `<workspace>/runtime/host-setup/.env`. Only setup writes it, a run takes a few of its settings as defaults
