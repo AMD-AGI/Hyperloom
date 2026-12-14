@@ -35,6 +35,7 @@ COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     ),
     "quantize": ("hyperloom.agents.quantization.cli", (), "Quantize a model with AMD Quark"),
     "hosted": ("hyperloom.hosted.entry", (), "Run a campaign that a hosting platform handed over ('hosted run')"),
+    "engine": ("hyperloom.cli.engine", (), "Run a command of the engine's own (its check, status, pause, ...)"),
 }
 
 

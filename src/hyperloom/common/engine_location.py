@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Where the engine is: the checkout ``hyperloom engine`` runs and an engine branch of a session is started from.
+
+The engine is a directory that holds the package ``arbor``. It is the one ``$HYPERLOOM_ENGINE_ROOT`` names, else the
+submodule at the root of a clone of Hyperloom. An installed wheel carries none.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+ENV_ENGINE_ROOT = "HYPERLOOM_ENGINE_ROOT"
+#: The submodule's folder at the root of a clone.
+ENGINE_DIR = "arbor"
+#: The engine's package, in its checkout.
+ENGINE_PACKAGE = "arbor"
+
+
+class EngineNotFound(Exception):
+    """No engine is here; the message says where one is looked for."""
+
+
+def engine_root(environ: Mapping[str, str] | None = None) -> Path:
+    """The engine's checkout; raises :class:`EngineNotFound` when ``$HYPERLOOM_ENGINE_ROOT`` names none, or, with the
+    variable unset, when this tree is no clone with its submodule checked out."""
+    environ = os.environ if environ is None else environ
+    given = environ.get(ENV_ENGINE_ROOT, "").strip()
+    if given:
+        named = Path(given).expanduser()
+        if not is_engine(named):
+            raise EngineNotFound(f"${ENV_ENGINE_ROOT}={given} is not the engine's checkout")
+        return named.resolve()
+    in_clone = Path(__file__).resolve().parents[3] / ENGINE_DIR
+    if is_engine(in_clone):
+        return in_clone
+    raise EngineNotFound(
+        f"the engine is not found: set ${ENV_ENGINE_ROOT} to its checkout, "
+        f"or in a clone of Hyperloom run `git submodule update --init {ENGINE_DIR}`"
+    )
+
+
+def is_engine(root: Path) -> bool:
+    """Whether ``root`` is a checkout of the engine: its package can be run as a module from there."""
+    return (root / ENGINE_PACKAGE / "__main__.py").is_file()
+
+
+__all__ = ["ENGINE_DIR", "ENGINE_PACKAGE", "ENV_ENGINE_ROOT", "EngineNotFound", "engine_root", "is_engine"]
