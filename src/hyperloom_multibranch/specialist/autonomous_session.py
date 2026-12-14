@@ -419,7 +419,7 @@ class AutonomousSession:
     async def _stall(self, process: AgentProcess, written_at: Callable[[], float | None]) -> None:
         """Raise a lost :class:`SessionCrashed` once the poll has not come round, or the running agent has written
         nothing, for :data:`STALL_SECONDS`. Writing is its console, its CLI's transcripts or its
-        files: an agent may print nothing for hours while it works (GEAK captures its workflow's output), so the
+        files: an agent may print nothing for hours while it works (it may capture its workflow's output), so the
         transcripts and files are read once the console has been quiet that long."""
 
         bound = STALL_SECONDS
@@ -903,7 +903,7 @@ class AutonomousSession:
     def _components(self) -> tuple[str, ...]:
         """The components a keep's source is read from: the framework, and :data:`AITER` beside it when the worktree
         holds it. A framework whose tree lies at the worktree's top (vLLM) puts the worktree's aiter on the agent's
-        import path, so an agent that tunes aiter's tables in place, as GEAK does, edits that one."""
+        import path, so an agent that tunes aiter's tables in place edits that one."""
 
         return (self._setup.component, *((AITER,) if self._place.worktree.holds(AITER) else ()))
 
