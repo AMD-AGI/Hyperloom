@@ -967,6 +967,17 @@ esac
   `outcome.status` `handed_over` in `MB-reports/session_breakdown.json`. The session has not ended: a report and no
   process no longer mean an ended session when the reason is `leg_time_exhausted`. No concurrency sweep follows a
   hand-over; the sweep runs after the leg that ends the session.
+- **A review in a leg:** a leg does not wait for a person. A session that reaches the review of its agent map
+  before EXPLORE (a map given with `--agent-directions`, the review on) in a leg that is told its time writes
+  `MB-review/REVIEW.md` and a pending `MB-review/review.json` and hands itself over at once: `stop_reason`
+  `review_awaited`, `outcome.status` `handed_over`, exit 75, with no branch opened in that leg and no card held. Read the page
+  (`hyperloom review --session DIR show`), decide (`approve` or `reject`, see
+  [Review the agent map](multibranch-review-gate.md)), then start the next leg. Approved, that leg opens the
+  agents' branches on the map as it now reads; rejected, it ends the session with `review_rejected` (exit 0). A leg
+  that finds the review still pending hands over again at once, so a chain starts no next leg while the reason is
+  `review_awaited` and `review.json` says `pending`. Neither the wait for the decision nor the time between legs
+  counts against `--max-hours`. The review of a map a mapping branch made inside EXPLORE is not such a stop: only
+  that branch waits.
 - **The next leg** is a `run --resume` with its own `HYPERLOOM_LEG_UNTIL` and names. It goes on where the session stood:
   EXPLORE again when the hand-over was in EXPLORE, FINAL alone when EXPLORE had ended. That FINAL carries the same
   validation on from the steps that ended, on the same node; on another node the tests are run again. The

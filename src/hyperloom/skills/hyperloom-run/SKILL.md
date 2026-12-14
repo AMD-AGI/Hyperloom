@@ -432,7 +432,7 @@ results come from the report at the end; do not compute gains from the log.
 |---|---|---|
 | alive | absent | Running. |
 | alive | present | CLOSE has run; the concurrency sweep is running in the same process. |
-| gone | present | Ended, or handed over. Read `stop_reason`, `error`, `final.chosen` and `stop.clean`. With `stop_reason` `leg_time_exhausted` and no FINAL the session has not ended: see [A session across several legs](#a-session-across-several-legs). |
+| gone | present | Ended, or handed over. Read `stop_reason`, `error`, `final.chosen` and `stop.clean`. With `stop_reason` `leg_time_exhausted` or `review_awaited` and no FINAL the session has not ended: see [A session across several legs](#a-session-across-several-legs). |
 | gone | absent | Killed before CLOSE: read the end of `$RUN_LOG`, then [resume or finish it](#resume-or-finish-a-stopped-session). |
 
 A caller that waits for the process itself can use its exit code: 0 the session ran
@@ -463,6 +463,7 @@ sed -n '1,/^## Close/p' "$SESSION_DIR/MB-reports/MB-report.md"
 | `aborted` with `final=none` | The session raised an error before FINAL; `error` says which. | Fix the cause, then resume or finish it. |
 | `leg_time_exhausted` with `final=none` | The time of the leg the session ran in was used up. The session handed itself over (exit 75) and has not ended. | Do not report it as ended. In a chain of jobs the next leg resumes it; with no next leg, ask the user. See [A session across several legs](#a-session-across-several-legs). |
 | `leg_time_exhausted` with `final=ran` | `final-only` ran FINAL over a handed-over session, and FINAL chose a commit. | Report the result. |
+| `review_awaited` | In a leg told its time, the session reached the review of its agent map before EXPLORE. It asked for the review and handed itself over (exit 75); no branch opened, and it has not ended. | Show the review to the user and pass on their decision ([Agent map review](#agent-map-review)). Only then start the next leg: a leg that finds the review still pending hands over again at once. |
 | `killed` | Reported by `final-only` for a session that died without a report. | Already finished. |
 | `prelude_baseline_failed` | The baseline never came up, so there is no root to build on. | Fix the environment, then start a new session. A resume and `final-only` are refused. |
 | `no_measurement_cards` | Fewer usable cards than one test needs. | Free the cards (step 2 above), then resume. |
@@ -566,6 +567,12 @@ hand-off time behaves as the sections above say.
 - **What the exit code tells the chain:** 75 run the next leg; 0 the session ended in
   this leg; anything else stop the chain and read the report. A leg that failed, or
   whose stop left something behind, exits 1 and never 75.
+- **One 75 waits for a person:** with `stop_reason` `review_awaited` the session handed
+  over because a leg does not wait at the review of an agent map (a map given with
+  `--agent-directions`, the review on). The chain starts no next leg while
+  `MB-review/review.json` says `pending`: get the user's decision first
+  ([Agent map review](#agent-map-review)). Approved, the next leg opens the agents'
+  branches; rejected, it ends the session with `review_rejected` (exit 0).
 - **The first leg must be long enough for PRELUDE.** A leg whose time is over before the
   baseline is recorded exits 75 too, and the resume after it is refused (exit 2): the
   session recorded no baseline to resume from, so start a new session with a longer
@@ -593,7 +600,8 @@ export PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:$PYTHONPATH}"
 
 Once the user has decided, run the same block with `approve --note "<their reason>"` (or
 `reject --note ...`) in place of `show`. For an unattended run, pass `--no-review-gate`
-at launch and nothing waits.
+at launch and nothing waits. A decision stands: a resumed session does not ask again
+for a review that was decided, unless the map or the dossier was edited since.
 
 A session given `--stop-after-map` does not wait: it ends `mapped` once the map is
 made, and the map is reviewed offline. `MB-agent-map/agent-map.json` in its directory
