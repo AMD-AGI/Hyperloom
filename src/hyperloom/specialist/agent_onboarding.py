@@ -49,6 +49,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Protocol
 
+from hyperloom.common.engine_location import EngineNotFound, agent_source
 from hyperloom.sandbox import SandboxError
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom_common.shared_storage import (
@@ -379,8 +380,14 @@ async def fetch_source(source: str, checkout: Path) -> str:
     """Fetch the agent ``source`` (:func:`split_source`'s form) into ``checkout`` unless it is there, and return the
     commit it is at; raise :class:`AttemptFailed` with git's words when it cannot. A local directory that is no
     repository (:func:`_is_repository_root`) is copied and committed as is (:func:`_commit_tree`); anything else is
-    cloned."""
+    cloned. The word for the engine stands for the engine's checkout on this machine
+    (:func:`~hyperloom.common.engine_location.agent_source`), read here and not earlier, so a session keeps the
+    word."""
 
+    try:
+        source = agent_source(source)
+    except EngineNotFound as exc:
+        raise AttemptFailed(str(exc)) from None
     tree = Path(source)
     fetched = not (checkout / GIT_DIR).exists()
     if fetched and tree.is_dir() and not await _is_repository_root(tree):
