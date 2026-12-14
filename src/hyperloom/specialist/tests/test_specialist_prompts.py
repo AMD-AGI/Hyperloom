@@ -141,6 +141,7 @@ def test_the_role_reads_a_tuning_value_from_the_environment_as_the_brief_finds_i
     assert "A fact of the hardware or the format stays a constant." in prompt
     assert f'When the brief lists "{PATCH_SETTINGS_TITLE.split(" (")[0]}", each line is a tuning value' in prompt
     assert "the nearest value on each side of it is a config candidate" in prompt
+    assert "A default of 0 or 1 may be a switch, whose one candidate is its other state." in prompt
 
 
 def test_the_role_names_the_config_delta_keys_that_recipe_delta_reads():

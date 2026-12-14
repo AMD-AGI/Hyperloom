@@ -48,6 +48,23 @@ def test_a_numeric_value_a_patch_reads_from_the_environment_is_a_setting(line: s
     assert scan_patch(_diff("pkg/kernel.py", line)) == PatchScan((found,))
 
 
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ('    splits = int(os.getenv("HL_SPLITS", "1"))', PatchSetting("HL_SPLITS", "1")),
+        ("    HL_SPLITS = EnvInt(1)", PatchSetting("HL_SPLITS", "1")),
+        ('    floor = int(os.environ.get("HL_MIN_TOKENS", 0))', PatchSetting("HL_MIN_TOKENS", "0")),
+        ("    HL_MIN_TOKENS = EnvInt(0)", PatchSetting("HL_MIN_TOKENS", "0")),
+        ('    if os.environ.get("HL_FUSED_INTER", "0") == "1":', PatchSetting("HL_FUSED_INTER", "0")),
+    ],
+)
+def test_a_default_of_0_or_1_is_a_setting_like_any_other_however_it_is_read(line: str, found: PatchSetting) -> None:
+    """It may be a switch, or a count or a threshold that starts there: the read does not say which, so the brief
+    lists it and its reader tells them apart."""
+
+    assert scan_patch(_diff("pkg/kernel.py", line)) == PatchScan((found,))
+
+
 def test_a_read_written_over_several_lines_is_a_setting() -> None:
     call = (
         "    window = int(",
@@ -70,15 +87,14 @@ def test_a_read_written_over_several_lines_is_a_setting() -> None:
         "PAGE_SIZE = 16",
         "MIN_TORCH_VERSION = (2, 4)",
         "_WIDE_TILE_MIN_TOKENS = envs.SGLANG_WIDE_TILE_MIN_TOKENS.get()",
-        '    if os.environ.get("HL_FUSED_INTER", "0") == "1":',
-        '    on = os.getenv("HL_FAST_PATH", "1")',
         '    table = os.environ.get("HL_TABLE", "tuned.csv")',
+        '    on = os.environ.get("HL_FAST_PATH", "true")',
         '    os.environ.setdefault("HL_MIN_TOKENS", "4096")',
         "    HL_FAST_PATH = EnvBool(False)",
         '    HL_DTYPE = EnvStr("bfloat16")',
     ],
 )
-def test_a_constant_a_switch_and_a_setting_that_is_no_number_are_not_settings(line: str) -> None:
+def test_a_constant_and_a_setting_that_is_no_number_are_not_settings(line: str) -> None:
     """A constant's name cannot tell a tuning value from a fact of the hardware, so none is taken for a setting."""
 
     assert scan_patch(_diff("pkg/kernel.py", line)) == PatchScan()

@@ -250,7 +250,7 @@ direction's family came to. \
 When the brief lists "Settings the patches on this commit read from the environment", each line is a tuning value a \
 patch on that commit reads from a variable, with its default and the value the recipe sets. The default was measured \
 on the commit its patch was written on: on a head that gained since, the nearest value on each side of it is a \
-config candidate. \
+config candidate. A default of 0 or 1 may be a switch, whose one candidate is its other state. \
 Name the direction as an intent: the target (a bottleneck or an operator), the mechanism, and the layer: \
 config for server arguments, environment variables and other settings, kernel when the change adds or replaces a GPU \
 kernel (a Triton, HIP or CK kernel, a fused kernel) or a kernel's tuned table, and source for any other code change. \

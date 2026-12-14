@@ -10,9 +10,10 @@ did not write the patch does not know it is there.
 
 :func:`scan_patch` reads one patch for them: a line it adds to the Python the server runs that reads a variable with
 a numeric default (``os.environ.get("NAME", "64")``, ``os.getenv("NAME", 64)``), or defines one in SGLang's
-environment table (``NAME = EnvInt(64)``, ``NAME = EnvFloat(1.5)``, ``NAME = EnvInt(None)``). A read whose default is
-0 or 1 is an on/off switch and is left out, and so is a constant: its name cannot tell a tuning value from a fact of
-the hardware or the format.
+environment table (``NAME = EnvInt(64)``, ``NAME = EnvFloat(1.5)``, ``NAME = EnvInt(None)``). A default of 0 or 1 is
+listed like any other, however it is read: it may be a switch, or a count or a threshold that starts there, and the
+read does not say which, so the specialist that reads the brief tells them apart. A constant is left out: its name
+cannot tell a tuning value from a fact of the hardware or the format.
 
 :func:`setting_lines` reads a recipe's patch stacks in order, so a later patch that changes a default replaces the
 earlier one and a patch that removes the read removes the setting.
@@ -36,8 +37,6 @@ _READ = re.compile(
     rf"""os\.(?:environ\.get|getenv)\(\s*["']{_NAME}["']\s*,\s*["']?(?P<default>{_NUMBER})["']?\s*,?\s*\)"""
 )
 _TABLE = re.compile(rf"^\s*{_NAME}\s*(?::\s*\w+)?\s*=\s*Env(?:Int|Float)\(\s*(?P<default>{_NUMBER}|None)\s*\)", re.M)
-#: The defaults of a read that turns a path on or off.
-_SWITCH_DEFAULTS = frozenset({"0", "1"})
 _NO_DEFAULT = "None"
 
 
@@ -66,8 +65,8 @@ def _served(path: str) -> bool:
 
 
 def _settings(source: str) -> tuple[PatchSetting, ...]:
-    reads = (found for found in _READ.finditer(source) if found["default"] not in _SWITCH_DEFAULTS)
-    return tuple(PatchSetting(found["name"], found["default"]) for found in (*reads, *_TABLE.finditer(source)))
+    reads = (*_READ.finditer(source), *_TABLE.finditer(source))
+    return tuple(PatchSetting(found["name"], found["default"]) for found in reads)
 
 
 def scan_patch(text: str) -> PatchScan:
