@@ -133,7 +133,7 @@ from hyperloom.scheduling.resumption import (
     persisted_run,
 )
 from hyperloom.session.image import record_stack
-from hyperloom.scheduling.session_types import SessionOutcome
+from hyperloom.scheduling.session_types import SessionHost, SessionOutcome
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
@@ -2654,6 +2654,61 @@ def test_a_final_only_holds_the_session_against_a_second_run_and_releases_it(
     assert captured.err.count(str(layout.final_only_lock)) == 3
     assert captured.out.count("HYPERLOOM_LAUNCH ") == 1, "a refused run announces nothing"
     assert not layout.final_only_lock.exists()
+
+
+def test_a_leg_takes_over_the_lock_the_leg_before_it_left_and_holds_the_session_under_its_own_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    layout.final_only_lock.write_text("4242\njob-1041\n", encoding="utf-8")
+    monkeypatch.setenv("HYPERLOOM_LEG", "job-1042")
+    monkeypatch.setenv("HYPERLOOM_LEG_BEFORE", "job-1041")
+    persisted = persisted_run(layout.root)  # not refused: the lock is the one the leg before this left
+
+    async def while_it_runs(run: PersistedRun, ready: cli.ReadySession, leg: object, deadline_unix: object) -> int:
+        assert layout.final_only_lock.read_text(encoding="utf-8") == f"{os.getpid()}\njob-1042\n"
+        return 0
+
+    monkeypatch.setattr(cli, "_run_leg", while_it_runs)
+
+    assert cli.resume(persisted, cli.ReadySession(None, None), ResumeDeadline(3600.0), None) == 0  # type: ignore[arg-type]
+
+    assert not layout.final_only_lock.exists(), "a leg that ends by itself leaves no lock"
+    aside = layout.root / "MB-final-only.lock.left-by-job-1041"
+    assert aside.read_text(encoding="utf-8") == "4242\njob-1041\n", "the lock it took over is kept, by its leg's name"
+
+
+def test_a_session_s_first_leg_holds_its_lock_while_it_runs_and_a_session_not_run_in_legs_holds_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    seen: list[str | None] = []
+
+    class Ran:
+        """A session that only notes what the session's lock says while it runs."""
+
+        def __init__(self, settings: object, peer_factory: object, host: SessionHost, services: object) -> None:
+            self._lock = host.layout.final_only_lock
+
+        async def run(self, cap: object) -> SessionOutcome:
+            seen.append(self._lock.read_text(encoding="utf-8") if self._lock.exists() else None)
+            return SessionOutcome(SessionStopReason.SIGNAL, None, None, "")
+
+    def announce(layout: SessionLayout, workload: object) -> None:
+        return None
+
+    monkeypatch.setattr(cli, "Session", Ran)
+    settings = replace(_settings(), stop_after_map=True)  # it starts no specialist, so it has none to reach
+    handlers = list(logging.getLogger().handlers)
+    try:
+        assert asyncio.run(cli._run_session(settings, None, None, announce)) == 1  # type: ignore[arg-type]
+        monkeypatch.setenv("HYPERLOOM_LEG", "job-1041")
+        assert asyncio.run(cli._run_session(settings, None, None, announce)) == 1  # type: ignore[arg-type]
+    finally:
+        logging.getLogger().handlers[:] = handlers
+
+    assert seen == [None, f"{os.getpid()}\njob-1041\n"]
+    assert not list(tmp_path.rglob("MB-final-only.lock*")), "a leg that ends by itself leaves no lock"
 
 
 @pytest.mark.parametrize("command", [["final-only"], ["run", "--resume"]], ids=["final-only", "run --resume"])

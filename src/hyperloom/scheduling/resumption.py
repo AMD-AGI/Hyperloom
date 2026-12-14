@@ -31,6 +31,7 @@ from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.interfaces import NotRecorded
 from hyperloom.contracts.blackboard.records import BaselineRecord
+from hyperloom.scheduling import leg_lock
 from hyperloom.scheduling.budget import SessionBudget, explore_gpu_seconds
 from hyperloom.scheduling.close import SessionBusy, ended_before_final
 from hyperloom.scheduling.decisions import downtime_until
@@ -85,18 +86,27 @@ def persisted_run(root: Path) -> PersistedRun:
 
 
 def held_lock(lock: Path) -> str:
-    """What a run over a session says of its lock file ``lock`` when another run holds it."""
+    """What a run over a session says of its lock file ``lock`` when another run holds it: by the pid it names, and
+    by the leg it names when a leg holds it (:mod:`~hyperloom.scheduling.leg_lock`)."""
 
-    return f"{lock} is held, by the pid it names; delete it if that run is gone"
+    name = leg_lock.holder(lock)
+    if not name:
+        return f"{lock} is held, by the pid it names; delete it if that run is gone"
+    return (
+        f"{lock} is held, by the leg {name} and the pid it names: a leg that is told {name} is the leg before it"
+        f" ({leg_lock.LEG_BEFORE_ENV}) takes it over; delete it if that run is gone"
+    )
 
 
 def refuse_held(layout: SessionLayout) -> None:
-    """Raise :class:`SessionBusy` while another run over the session in ``layout`` holds its lock file."""
+    """Raise :class:`SessionBusy` while another run over the session in ``layout`` holds its lock file. A lock the
+    leg before this one left is no such lock: this leg takes it over when it takes the lock itself."""
 
     # Not Path.exists: it raises where this account cannot search the session directory, and the manifest read after
     # this check has to be the one that refuses such a directory, as a usage error.
-    if os.path.exists(layout.final_only_lock):
-        raise SessionBusy(held_lock(layout.final_only_lock))
+    lock = layout.final_only_lock
+    if os.path.exists(lock) and not leg_lock.left_by_the_leg_before(lock, os.environ):
+        raise SessionBusy(held_lock(lock))
 
 
 def manifest_of_run(layout: SessionLayout) -> SessionManifest:
