@@ -8,16 +8,12 @@ one whose session or point names a ``BENCHMARK_BASE_URL`` -- holds its server as
 measures the server at that URL, which something else starts and stops, and samples no local GPU.
 :func:`run_suite_round` writes each round into a fresh run_dir below its round directory, so an attempt retried in the
 same directory never meets the run_dir before it.
-
-:func:`run_accuracy_suite_round` serves the launch an AgentX point ran for the D9 accuracy round: on a server of its
-own, without the base's golden layer, eval only, into ``<slot>/accuracy``.
 """
 
 from __future__ import annotations
 
 import os
 import re
-import shutil
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -68,7 +64,6 @@ from .config import (
     RoundSettings,
     _bench,
     _envs,
-    accuracy_config,
     agentx_client_config,
     suite_config,
 )
@@ -76,8 +71,6 @@ from .config import (
 TOOL_CACHE_DIR = "inference-suite-tools"
 TOOL_CACHE_ENV = "INFERENCE_SUITE_TOOL_CACHE"
 RUN_DIR_PREFIX = "suite_run_"
-#: The directory of its slot an accuracy round writes its run_dir to.
-ACCURACY_DIR = "accuracy"
 #: The CPUs every server a round starts is pinned to, a list such as ``32-63``; unset, a server runs on the round's
 #: own. Only the server is pinned: other work on the host stays off them only when it is confined to the others.
 SERVER_CPUS_ENV = "HYPERLOOM_SERVER_CPUS"
@@ -354,44 +347,6 @@ def external_agentx_config(
         raise _refused_at(FailedStep.CONFIG_INVALID, str(exc)) from exc
 
 
-@dataclass(frozen=True)
-class AccuracyRound:
-    """The D9 accuracy round of one slot: the AgentX point the slot ran, and the slot it writes ``accuracy/`` into.
-
-    ``timeout_sec`` bounds the round's boot and its eval each.
-    """
-
-    config_path: Path
-    slot: Path
-    timeout_sec: float
-    deadline_unix: int | None = None
-
-
-def run_accuracy_suite_round(route: SuiteRoute, request: AccuracyRound) -> RoundResult:
-    """Run the accuracy round ``request`` names into ``<slot>/accuracy``, as :func:`run_suite_round` runs a round.
-
-    Readers find the round at that fixed path, so a slot run again replaces the round an earlier attempt left there.
-
-    Raises:
-        SuiteRoundRefused: When the point has no accuracy round (:func:`accuracy_config`), or the tool cache holds no
-            staging manifest.
-    """
-    run_dir = request.slot / ACCURACY_DIR
-    if run_dir.exists():
-        shutil.rmtree(run_dir)
-    settings = _settings(route, run_dir, Lifecycle(LifecycleMode.OWN), request.deadline_unix)
-    try:
-        config = accuracy_config(
-            _round_point(request.config_path, route.base.cards),
-            route.base,
-            settings,
-            request.timeout_sec,
-        )
-    except ConfigError as exc:
-        raise _refused_at(FailedStep.CONFIG_INVALID, str(exc)) from exc
-    return _run_config(config)
-
-
 def _run_config(config: SuiteConfig, checkpoint: SuiteRoundCheckpoint | None = None) -> RoundResult:
     judge = None if checkpoint is None else checkpoint.judge()
     stopped_by_checkpoint = ""
@@ -410,11 +365,9 @@ def _run_config(config: SuiteConfig, checkpoint: SuiteRoundCheckpoint | None = N
 
 
 __all__ = [
-    "ACCURACY_DIR",
     "RUN_DIR_PREFIX",
     "TOOL_CACHE_DIR",
     "TOOL_CACHE_ENV",
-    "AccuracyRound",
     "PointServer",
     "SuiteRound",
     "SuiteRoundRefused",
@@ -423,7 +376,6 @@ __all__ = [
     "external_agentx_config",
     "inherited_env_names",
     "point_server",
-    "run_accuracy_suite_round",
     "run_suite_round",
     "staged_tool_cache",
     "session_route",

@@ -20,7 +20,7 @@ import inference_suite
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV, SuiteRoundRefused
 from hyperloom.rounds.suite.config import fixed_workload
 from hyperloom.rounds.suite.config import suite_config
-from hyperloom.rounds.tests.test_suite_accuracy_round import _agentx_base, _agentx_point
+from hyperloom.rounds.tests._agentx_point import agentx_base, agentx_point
 from hyperloom.rounds.tests.test_suite_config import _settings
 from hyperloom.launch.tests._frozen_base import freeze_base
 from hyperloom.specialist.gate_client import AgentxGateClient, FixedGateClient, read_gate_client
@@ -114,7 +114,7 @@ CORPUS = "semianalysis_cc_traces_weka_062126"
 
 
 def _base():
-    base = _agentx_base()
+    base = agentx_base()
     return replace(base, client=replace(base.client, env={"WEKA_LOADER_OVERRIDE": CORPUS}))
 
 
@@ -127,7 +127,7 @@ def _agentx_session(tmp_path: Path, tool_cache: Path, **envs: str) -> tuple[Path
     freeze_base(session, base)
     tool_cache.mkdir()
     (tool_cache / "staging_manifest.json").write_text('{"schema": "inference-suite-staging/1", "tools": {}}\n')
-    canonical = _agentx_point(base)
+    canonical = agentx_point(base)
     canonical["benchmark"]["envs"].update(envs)
     path = session / "canonical" / "canonical.yaml"
     path.parent.mkdir()
