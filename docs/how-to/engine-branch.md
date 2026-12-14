@@ -56,20 +56,28 @@ see [Run a Hyperloom session](run-multibranch.md).
 1. **PRELUDE** commits the root, measures the baseline and profiles it, as in any session.
 2. **A mapping branch** opens as EXPLORE starts, when the session has two or more engine branches, or one with the
    review on. The engine runs a dossier pass there (`--agent-dossier-minutes`, 90 by default, out of EXPLORE's
-   time): it studies the workload and writes a map of directions. A single engine branch with the review off maps
-   its own directions and opens at once. With a map of yours (`--agent-directions`) no mapping branch runs: every
+   time): it studies the workload and writes a map of directions. A single engine branch with the review off opens
+   at once: the engine writes its own dossier and map first, then works its directions. With a map of yours (`--agent-directions`) no mapping branch runs: every
    engine branch opens on its share of that map, and the review, when on, is of that map.
 3. **A person reviews the map,** unless `--no-review-gate`; only the mapping branch waits. See
    [Review the agent map](multibranch-review-gate.md).
 4. **The map is split,** a share for each engine branch, and each share opens as a branch while it still has
    `--agent-share-minutes` (63 by default) before its cutoff: the time one iteration of the engine may need.
-5. **Each engine branch runs its loop.** Every keep is imported, tested and judged by the session, and a keep that
-   passes lands on the branch and is merged into the integration branch after the integrator's own test. A keep
-   that changes the server's prefix cache switch is refused by the session, and the engine's agent is told so.
-6. **The branch ends** when the engine ends at its deadline; the session waits for its last keep to settle.
+5. **Each engine branch runs its loop,** as the branch's agent on the branch's leased cards, from the config the
+   adapter wrote and the session's base launch. What the engine keeps by its own checks crosses to the session as
+   a keep; what it reverts never does. The session measures each keep itself, a test and then a confirm test with
+   accuracy, commits a keep that passes on the branch, and merges it into the integration branch from tests of the
+   merged head, as it does a specialist's. A keep that changes the server's prefix cache switch is refused by the
+   session, and the engine's agent is told so.
+6. **The branch ends** when the engine ends by itself, with exit code 0, once no further iteration of its own fits
+   before the time the session gave it. That time is EXPLORE's end less what the import of a last keep needs, so
+   the engine can end well before EXPLORE does; the session waits for its last keep to settle. The branch's slot is
+   then free, and the session may open a branch for a specialist in it: one session can hold the engine's branch
+   and specialists' branches, and merge the keeps of each.
 7. **Further map rounds,** with `--max-rounds N`: once every engine branch of a round has ended, the engine maps
    again from the integration head and new shares open, while EXPLORE has time for it.
-8. **FINAL and CLOSE** are the session's, as in any session.
+8. **FINAL and CLOSE** are the session's, as in any session: FINAL reproduces the integration head and the best
+   branch head alike, whoever's keeps they hold.
 
 A map you already have is given with `--agent-directions` (and its dossier with `--agent-dossier`); a session that
 should stop once the map is made, for a review offline, takes `--stop-after-map`. All of these are described under
