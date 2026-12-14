@@ -93,6 +93,11 @@ def _new(
 ) -> tuple[Path, dict]:
     """Make a new session and its config. Returns the session directory and its manifest."""
     campaign = flags.campaign(settings, environ)
+    if campaign.no_source_changes and not engine.holds_to_settings(engine_root):
+        raise Refused(
+            f"--no-source-changes needs an engine that holds a campaign to its settings, and the one at "
+            f"{engine_root} does not: it would only ask the agent to keep to them"
+        )
     seen = card.read()
     if not campaign.gpu_type and seen.label:
         campaign = dataclasses.replace(campaign, gpu_type=seen.label)

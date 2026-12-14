@@ -171,6 +171,17 @@ def run(argv: list[str], env: Mapping[str, str], log: Path, on_line: Callable[[b
             signal.signal(signal.SIGTERM, before)
 
 
+def holds_to_settings(engine_root: Path) -> bool:
+    """Whether the engine at ``engine_root`` holds a campaign to its settings when the campaign's levels name
+    them alone: it reverts a change to anything else before it is measured. An engine before that only told
+    the agent its levels, and kept a patch that measured well."""
+    try:
+        text = (engine_root / "arbor" / "directions.py").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return "def settings_only(" in text
+
+
 def ended(engine_session: Path) -> dict[str, Any] | None:
     """What the engine wrote of its end (``exit.json``), or ``None`` when it wrote nothing readable."""
     try:
@@ -204,6 +215,7 @@ __all__ = [
     "ended",
     "environment",
     "exit_code",
+    "holds_to_settings",
     "root",
     "run",
 ]

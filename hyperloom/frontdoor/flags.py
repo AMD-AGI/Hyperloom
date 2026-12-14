@@ -89,7 +89,6 @@ _POWER = "2.0 has no power or partition settings"
 
 # (why, ((flag, number of values), ...)). A flag is refused only when the command line gives it.
 REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
-    ("a campaign that keeps to settings alone is not in 2.0 yet", (("--no-source-changes", 0),)),
     (
         "a campaign does not quantize; quantize the model first (hyperloom quantize), then pass it as --model",
         (("--quantize", 1), ("--quantize-scheme", 1)),
@@ -179,6 +178,7 @@ CAMPAIGN_FIELDS: tuple[str, ...] = (
     "extra_env",
     "max_model_len",
     "no_kernel",
+    "no_source_changes",
     "claude_model",
     "benchmark_config",
 )
@@ -208,6 +208,8 @@ class Settings:
     extra_env: dict[str, str] | None = None
     max_model_len: int | None = None
     no_kernel: bool | None = None
+    #: Keep only server arguments and environment variables.
+    no_source_changes: bool | None = None
     claude_model: str | None = None
     session_dir: str | None = None
     resume_from: str | None = None
@@ -347,6 +349,11 @@ def build_parser() -> argparse.ArgumentParser:
     add("--extra-env", action="append", default=None, metavar="NAME=VALUE", help="Server environment; repeatable")
     add("--max-model-len", type=_positive_int, default=None, help="vLLM's context length, when the launch names none")
     add("--no-kernel", action="store_true", default=None, help="Leave kernels alone")
+    add(
+        "--no-source-changes", action="store_true", default=None,
+        help="Keep only server arguments and environment variables: a change to the framework's code, a tuned "
+        "artifact or another tree is not kept, and no kernel work runs",
+    )  # fmt: skip
     add("--claude-model", default=None, help="The agent's model")
     add("--session-dir", default=None, metavar="DIR", help="Use DIR as the session directory")
     add("--resume-from", default=None, metavar="DIR", help="Carry on the session in DIR")
@@ -468,6 +475,7 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         extra_env=_extra_env(namespace.extra_env),
         max_model_len=namespace.max_model_len,
         no_kernel=namespace.no_kernel,
+        no_source_changes=namespace.no_source_changes,
         claude_model=namespace.claude_model,
         session_dir=namespace.session_dir,
         resume_from=namespace.resume_from,
@@ -522,6 +530,8 @@ class Campaign:
     #: Whether the campaign's kernel work may hand stages to KernelForge, and the minutes one forge gets.
     kernel_forge: bool = False
     forge_minutes: int = 0
+    #: The campaign keeps to settings: server arguments and environment variables, and no kernel work.
+    no_source_changes: bool = False
 
     @property
     def model_name(self) -> str:
@@ -541,8 +551,15 @@ def campaign(settings: Settings, environ: Mapping[str, str] | None = None) -> Ca
     """``settings`` as a new campaign: the environment and the defaults fill what the command line left out."""
     environ = os.environ if environ is None else environ
     made = _campaign(settings, environ)
+    if settings.no_source_changes:
+        made = dataclasses.replace(made, no_source_changes=True)
     if not forge.asked(environ):
         return made
+    if made.no_source_changes:
+        raise Refused(
+            f"--no-source-changes is given and ${forge.ENV_ORDER} asks for KernelForge: "
+            "a campaign that keeps to settings has no kernel work to hand over"
+        )
     if made.no_kernel:
         raise Refused(
             f"--no-kernel is given and ${forge.ENV_ORDER} asks for KernelForge: "

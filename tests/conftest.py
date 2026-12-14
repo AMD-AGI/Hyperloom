@@ -104,6 +104,8 @@ def stand_in(tmp_path):
     (root / "arbor").mkdir(parents=True)
     (root / "arbor" / "__init__.py").write_text("")
     (root / "arbor" / "__main__.py").write_text(STAND_IN)
+    # As the engine that holds a campaign to its settings has it: the front door looks for it.
+    (root / "arbor" / "directions.py").write_text("def settings_only(campaign):\n    return False\n")
     return root
 
 

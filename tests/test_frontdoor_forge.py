@@ -72,6 +72,9 @@ def test_a_campaign_takes_the_forge_only_when_asked_and_never_with_no_kernel():
     with pytest.raises(Refused, match="--no-kernel is given and \\$KERNEL_OPT_BACKEND_ORDER asks for KernelForge"):
         _campaign(ASKED, "--no-kernel")
     assert _campaign({forge.ENV_ORDER: "geak"}, "--no-kernel").kernel_forge is False
+    with pytest.raises(Refused, match="--no-source-changes is given and .* asks for KernelForge"):
+        _campaign(ASKED, "--no-source-changes")
+    assert _campaign({}, "--no-source-changes").no_source_changes is True
 
 
 # -- what the engine is told -------------------------------------------------------------------------------------------

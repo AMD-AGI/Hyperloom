@@ -161,6 +161,11 @@ def build(
         config["agent_model"] = campaign.claude_model
     if campaign.no_kernel:
         config["policy"] = {**config.get("policy", {}), "kernel_lane": "off"}
+    if campaign.no_source_changes:
+        # Settings alone: the engine reverts a change to anything beside the launch's flags and environment before
+        # it is measured, and runs no kernel work.
+        config["space"] = {"levels": ["config"]}
+        config["policy"] = {**config.get("policy", {}), "kernel_lane": "off"}
     if campaign.kernel_forge:
         keys = forge.engine_keys(campaign.forge_minutes)
         config["policy"] = {**config.get("policy", {}), **keys["policy"]}

@@ -931,7 +931,39 @@ def test_a_stop_that_is_not_the_rounds_is_never_taken_away(tmp_path, served, env
     assert stop.exists() and _rounds(session_dir) == (0, {"max": 0})
 
 
+# -- a campaign that keeps to settings ---------------------------------------------------------------------------------
+
+
+def test_no_source_changes_keeps_the_campaign_to_settings_and_runs_no_kernel_work(tmp_path, served, environ, capfd):
+    assert optimize.main(_argv(served, "--no-source-changes")) == 0
+    session_dir = _session(tmp_path)
+    config = json.loads((session_dir / "engine_config.json").read_text())
+    assert config["space"] == {"levels": ["config"]}  # the engine holds the campaign to its flags and environment
+    assert config["policy"] == {"kernel_lane": "off", "map_max_rounds": 1}
+    assert json.loads((session_dir / "manifest.json").read_text())["campaign"]["no_source_changes"] is True
+
+    # The flag says which campaign the session is: given again it is the same one, and a session without it is not.
+    assert optimize.main(["--resume-from", str(session_dir), "--no-source-changes"]) == 0
+    shutil.rmtree(tmp_path / "workspace")
+    shutil.rmtree(served / ".git")
+    assert optimize.main(_argv(served)) == 0
+    assert "space" not in json.loads((_session(tmp_path) / "engine_config.json").read_text())
+    capfd.readouterr()
+    assert optimize.main(["--resume-from", str(_session(tmp_path)), "--no-source-changes"]) == 2
+    assert "--no-source-changes differs from the session's" in capfd.readouterr().err
+
+
 def test_leaving_kernels_alone_keeps_the_campaigns_number_of_rounds(tmp_path, served, environ):
     assert optimize.main(_argv(served, "--no-kernel", "--max-rounds", "2")) == 0
     config = json.loads((_session(tmp_path) / "engine_config.json").read_text())
-    assert config["policy"] == {"kernel_lane": "off", "map_max_rounds": 2}
+    assert config["policy"] == {"kernel_lane": "off", "map_max_rounds": 2} and "space" not in config
+
+
+def test_no_source_changes_is_refused_with_an_engine_that_does_not_hold_a_campaign_to_its_settings(
+    tmp_path, served, environ, stand_in, capfd
+):
+    (stand_in / "arbor" / "directions.py").unlink()  # an engine from before it held a campaign to them
+    assert optimize.main(_argv(served, "--no-source-changes")) == 2
+    assert "--no-source-changes needs an engine that holds a campaign to its settings" in capfd.readouterr().err
+    assert not (tmp_path / "workspace").exists() or not list((tmp_path / "workspace").rglob("manifest.json"))
+    assert optimize.main(_argv(served)) == 0  # a campaign that does not ask runs on it as before

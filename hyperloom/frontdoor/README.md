@@ -230,7 +230,7 @@ package.
 
 | Class | What happens | Examples |
 | --- | --- | --- |
-| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy`, `--max-rounds` |
+| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy`, `--max-rounds`, `--no-source-changes` |
 | Recorded | kept in the manifest, with no effect yet | `--gpu-type`, `--precision`, `--ep`, `--framework-version`, `--docker-image` |
 | Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay` |
 | Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, the power flags, 1.x's loop tuning |
@@ -266,6 +266,16 @@ directions, each a change it expects to pay. A round ends when every direction i
 
 The manifest keeps the number (`rounds.max`), and the engine's config carries it as its policy's
 `map_max_rounds`.
+
+### A campaign that keeps to settings
+
+`--no-source-changes` keeps only server arguments and environment variables, as in 1.x. The engine holds
+the campaign to it: a change the agent commits to anything else (the framework's code, a tuned table, a file
+the server reads, another tree) is reverted before it is measured, the agent is told so from its first
+turn, and no kernel work runs, as with `--no-kernel`. With an engine from before it held a campaign to its
+settings the flag is refused, since it would only be a request to the agent. With a KernelForge order in the environment the
+flag is refused. What the engine does not see is not held: a package installed outside the served tree.
+The flag says which campaign a session is: a resume that gives it differently is refused.
 
 ### The agent's credential and model
 

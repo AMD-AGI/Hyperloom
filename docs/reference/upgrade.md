@@ -107,7 +107,6 @@ A command line that gives one of these ends with exit code 2 and one line for ea
 
 | Flags | Why, and what to do |
 | --- | --- |
-| `--no-source-changes` | A campaign that keeps to settings alone is not in 2.0 yet. |
 | `--quantize`, `--quantize-scheme` | A campaign does not quantize. Quantize the model first with `hyperloom quantize`, then pass it as `--model`. |
 | `--target-baseline-dir` | 2.0's targets are a throughput (`--target-tput`), a gain over the baseline (`--target-gain`) and a share of the roofline's ceiling (`--target-roofline`). |
 | `--compute-partition-mode`, `--streams-per-partition`, `--max-power-w`, `--max-per-gpu-power-w`, `--max-latency-ms`, `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--apply-gpu-power-settings`, `--node-power-management`, `--node-power-limit-w`, `--allow-shared-npm-node` | 2.0 has no power or partition settings. |
