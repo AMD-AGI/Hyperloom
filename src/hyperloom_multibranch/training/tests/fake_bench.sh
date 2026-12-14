@@ -17,6 +17,15 @@ case "${FAKE_FAIL:-}" in
   hang) sleep 30 ;;
 esac
 case "$HL_MODE" in
+  canary)
+    mkdir -p "$HL_ROOT/canary"
+    SEEN=$(ls "$HL_ROOT/canary" | tr '\n' ' ')
+    MARKER=${RGPU_RUN_ID:-local}-$$
+    touch "$HL_ROOT/canary/$MARKER"
+    [ -n "${FAKE_CANARY_PRIVATE:-}" ] && SEEN=""
+    printf '{"host": "fabric-7", "marker": "%s", "markers_seen": [%s], "shared_writable": true, "root_fs": "%s", "gpus": 8, "tmp_free_gb": 500}\n' \
+      "$MARKER" "$(for m in $SEEN; do printf '"%s",' "$m"; done | sed 's/,$//')" "${FAKE_ROOT_FS:-xfs}" > "$RGPU_OUT/canary.json"
+    echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0 ;;
   smoke)
     mkdir -p "$RGPU_OUT/preflight/smoke"
     STATUS=PASS

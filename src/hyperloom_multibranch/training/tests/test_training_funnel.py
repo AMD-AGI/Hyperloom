@@ -31,6 +31,8 @@ def _scale(nodes: int, layers: int, batch: int) -> str:
     return layout_args(Layout(nodes, 8, 1, 1, 8, 1, 1, batch, layers))
 
 
+#: A canary that passed: the funnel's tests start past it.
+PASSED_CANARY = {"ok": True, "problems": [], "warnings": []}
 ROOT = {"bar_pct": 1.0, "perf_seconds": 300.0, "loss_seconds": 200.0, "target_peak_gb": 273.5}
 
 
@@ -76,6 +78,8 @@ def _searched(c: dict, session: Path) -> None:
     RunnerConfig(**{**config.__dict__, "envs": envs, "memory_gb": 256.0}).dump(t1 / "runner.json")
     (t1 / "final.json").write_text(json.dumps(_final()))
     (t1 / "root.json").write_text(json.dumps(ROOT))
+    (session / "t0").mkdir()
+    (session / "t0" / "canary.json").write_text(json.dumps(PASSED_CANARY))
 
 
 def _argv(session: Path, state: Path, *extra: str) -> list[str]:
@@ -146,6 +150,8 @@ def test_the_search_runs_the_arbor_launcher_at_the_search_proxy_s_scale_with_the
 ):
     from hyperloom_multibranch.training import arbor, funnel
 
+    (tmp_path / "funnel" / "t0").mkdir(parents=True)
+    (tmp_path / "funnel" / "t0" / "canary.json").write_text(json.dumps(PASSED_CANARY))
     seen = {}
     monkeypatch.setattr(arbor, "run_campaign", lambda options: seen.setdefault("options", options) and 0)
     real_run = subprocess.run
@@ -187,6 +193,7 @@ def test_a_chosen_layout_is_the_target_every_tier_runs_and_its_search_proxy_hold
         subprocess.run(["git", "-C", str(checkout), *args], check=True)
     (tmp_path / "funnel" / "t0").mkdir(parents=True)
     (tmp_path / "funnel" / "t0" / "layout.json").write_text(json.dumps(record))
+    (tmp_path / "funnel" / "t0" / "canary.json").write_text(json.dumps(PASSED_CANARY))
     seen = {}
     monkeypatch.setattr(arbor, "run_campaign", lambda options: seen.setdefault("options", options) and 0)
     real_run = subprocess.run
@@ -276,3 +283,14 @@ def test_a_window_whose_root_could_not_run_its_loss_check_hands_the_numerics_to_
     assert _confirmed(root_failed, converges_later=True) and not _confirmed(root_failed, converges_later=False)
     kept_failed = {**faster, "loss": {"kept": {"passed": False, "reason": "loss_diverged"}}}
     assert not _confirmed(kept_failed, converges_later=True)
+
+
+def test_a_canary_that_refuses_stops_the_funnel_before_it_books_anything(cluster, tmp_path):
+    session = tmp_path / "funnel"
+    _searched(cluster, session)
+    refused = {"ok": False, "problems": ["HL_ROOT is not shared between runs"], "warnings": []}
+    (session / "t0" / "canary.json").write_text(json.dumps(refused))
+    assert main(_argv(session, tmp_path / "state")) == 0
+    assert json.loads((session / "funnel.json").read_text())["canary"] == refused
+    assert "- HL_ROOT is not shared between runs" in (session / "funnel.md").read_text()
+    assert not (cluster["home"] / "calls.jsonl").exists()

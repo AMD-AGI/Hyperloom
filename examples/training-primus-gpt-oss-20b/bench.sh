@@ -17,6 +17,8 @@
 #                    HL_PROJECTIONS (in the checkout) lists, one "name|nodes|overrides" a line:
 #                    $RGPU_OUT/projections/<name>/memory.log and performance.log; HL_PROJECTION_ARGS are the
 #                    performance projection's own options (e.g. --gpu-arch mi325x --enable-deepep)
+#   HL_MODE=canary   what the cluster gives a run: the checkout's, the root's and HL_ROOT's file systems, whether
+#                    HL_ROOT is writable and shared, the GPUs, /tmp's space: $RGPU_OUT/canary.json
 #   HL_MODE=smoke    Primus's node_smoke (--tier2-perf) on every node of the run: $RGPU_OUT/preflight/smoke/<host>.json
 #   HL_MODE=netcheck Primus's preflight of the inter-node all-reduce and all-to-all (--quick) across the run's nodes:
 #                    its Markdown report as $RGPU_OUT/preflight.md, on node 0
@@ -27,7 +29,8 @@
 # Writes $RGPU_OUT/train.log and $RGPU_OUT/result.json.
 #
 # Inputs (env):
-#   HL_MODE         perf | loss | profile | kernel_check | run | gemm_tune | memory | projection | smoke | netcheck
+#   HL_MODE         perf | loss | profile | kernel_check | run | gemm_tune | memory | projection | canary | smoke |
+#                   netcheck
 #                   (default perf)
 #   HL_ROOT         shared directory holding data/ and tokenizer/ (prepare_data.sh), and turbo-builds/ (the builds of a
 #                   changed Primus-Turbo csrc); required by the loss mode and by a csrc change
@@ -46,8 +49,8 @@
 #   HL_TARGET_NODES, HL_TARGET_ARGS  the memory mode's target: its nodes, and the overrides that make the recipe its
 #                   layout (e.g. --global_batch_size 1024)
 #   HL_BUILD_DIR    where a changed Primus-Turbo csrc is built (default /tmp: writable in every container)
-#   HL_LOCAL_TREE   a node-local directory (e.g. /tmp) the checkout is copied to before the run, for a checkout on a
-#                   network file system many ranks read slowly at once
+#   HL_LOCAL_TREE   a node-local directory the checkout is copied to before the run (default /tmp when the checkout is
+#                   on a network file system, which many ranks read slowly at once)
 #   HL_STALL_SECONDS  how long a training run's log may stay silent before the run is taken as hung (default 1200):
 #                   its ranks' stacks are written to train.log and it exits 124
 #   HL_CACHE_ROOT   where the compile caches every container and node of the session shares live (default
@@ -60,15 +63,18 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE/.."
-# On a cluster whose project copies sit on a network file system that many ranks read slowly at once (one cluster's NFS home:
-# 64 ranks took 14 minutes to import what one node imports in 15 seconds), HL_LOCAL_TREE names a node-local
-# directory the checkout is copied to first, and the run continues from that copy.
+# A checkout on a network file system is read slowly by many ranks at once (one cluster's NFS home: 64 ranks took 14 minutes
+# to import what one node imports in 15 seconds): it is copied to node-local disk first (HL_LOCAL_TREE, default /tmp
+# for such a checkout), and the run continues from that copy.
+case "$(stat -f -c %T . 2>/dev/null)" in
+  nfs*|lustre|gpfs|cifs|smb*|fuse*) HL_LOCAL_TREE=${HL_LOCAL_TREE:-/tmp} ;;
+esac
 if [ -n "${HL_LOCAL_TREE:-}" ] && [ -z "${HL_IN_LOCAL_TREE:-}" ]; then
   LOCAL=$HL_LOCAL_TREE/hl-tree-$$
   mkdir -p "$LOCAL"
   tar -C "$PWD" --exclude=./output --exclude=.git -cf - . | tar -C "$LOCAL" -xf -
   trap 'rm -rf "$LOCAL"' EXIT
-  HL_IN_LOCAL_TREE=1 bash "$LOCAL/$(basename "$HERE")/$(basename "$0")" "$@"
+  HL_IN_LOCAL_TREE=1 HL_ORIGIN_TREE=$PWD bash "$LOCAL/$(basename "$HERE")/$(basename "$0")" "$@"
   exit $?
 fi
 
@@ -233,6 +239,30 @@ if [ "$MODE" = memory ]; then
     --memory-mode simulate ${HL_TARGET_ARGS:-} "$@"
   grep -q "Projected Total Memory" "$OUT/memory-run.log" && grep -q "Projected Total Memory" "$OUT/memory-target.log" \
     || { tail -20 "$OUT/memory-run.log" "$OUT/memory-target.log" >&2; exit 1; }
+  echo '{"completed": true}' > "$OUT/result.json"
+  exit 0
+fi
+if [ "$MODE" = canary ]; then
+  # What the cluster gives a run, before a campaign trusts it: the file systems the checkout, the root and HL_ROOT sit
+  # on, whether HL_ROOT is writable and shared (the markers earlier canary runs left there are visible), the GPUs,
+  # and /tmp's free space.
+  MARKERS=${HL_ROOT:?the canary checks the shared directory}/canary
+  mkdir -p "$MARKERS" 2>/dev/null || true
+  SEEN=$(ls "$MARKERS" 2>/dev/null | tr '\n' ' ')
+  WRITABLE=false
+  MARKER=${RGPU_RUN_ID:-local-$$}-$(hostname)
+  echo "$(date -u +%FT%TZ)" > "$MARKERS/$MARKER" 2>/dev/null && WRITABLE=true
+  python3 - "$OUT/canary.json" "$SEEN" "$WRITABLE" "$(stat -f -c %T "${HL_ORIGIN_TREE:-$PWD}")" "$(stat -f -c %T /)" \
+    "$(stat -f -c %T "$HL_ROOT" 2>/dev/null || echo missing)" "$(df -BG --output=avail /tmp | tail -1 | tr -dc 0-9)" \
+    "$MARKER" <<'PY'
+import json, socket, sys
+import torch
+out, seen, writable, tree_fs, root_fs, shared_fs, tmp_gb, marker = sys.argv[1:]
+json.dump({"host": socket.gethostname(), "marker": marker, "markers_seen": seen.split(),
+           "shared_writable": writable == "true",
+           "checkout_fs": tree_fs, "root_fs": root_fs, "shared_fs": shared_fs, "tmp_free_gb": int(tmp_gb or 0),
+           "gpus": torch.cuda.device_count()}, open(out, "w"), indent=1)
+PY
   echo '{"completed": true}' > "$OUT/result.json"
   exit 0
 fi

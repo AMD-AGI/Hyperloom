@@ -34,6 +34,7 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setenv("RGPU_HOME", str(tmp_path / "rgpu"))
     monkeypatch.setenv("FAKE_RGPU_EXEC", "1")
     monkeypatch.setenv("FAKE_FIXTURES", str(HERE / "fixtures"))
+    monkeypatch.setenv("HL_ROOT", str(tmp_path / "hl-root"))
     monkeypatch.setattr("hyperloom_multibranch.training.transport.RELEASE_PAUSE", 0)
     monkeypatch.setattr("hyperloom_multibranch.training.windows.RETRY_PAUSE", 0)
     monkeypatch.setattr("hyperloom_multibranch.training.runner.RETRY_PAUSE", 0)
