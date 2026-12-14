@@ -503,7 +503,7 @@ def test_a_check_that_is_handed_over_is_carried_on_by_the_next_job_and_the_sweep
     tmp_path, served, environ, suite, scored, monkeypatch, capfd
 ):
     """Over several jobs: the check first, then the sweep, and the engine is not started again for either."""
-    from hyperloom.frontdoor import sweep
+    from hyperloom.frontdoor import api, sweep
 
     _staged(tmp_path, monkeypatch)
     swept = []
@@ -513,6 +513,7 @@ def test_a_check_that_is_handed_over_is_carried_on_by_the_next_job_and_the_sweep
         return sweep.Sweep(exit_code=0, status="succeeded")
 
     monkeypatch.setattr(sweep, "sweep", fake)
+    monkeypatch.setattr(api, "sweep", fake)  # what a flow's job calls
     scored.held.update(exit_code=75, status="cancelled")
     code, session_dir = _run(tmp_path, served, "--conc-sweep-concs", "4")
     assert code == 75 and swept == []  # the sweep waits for the check

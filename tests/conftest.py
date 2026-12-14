@@ -15,7 +15,8 @@ from types import SimpleNamespace
 import pytest
 
 from frontdoor_run import STAND_IN
-from hyperloom.frontdoor import bench, card, engine, launch, session
+from hyperloom.frontdoor import api, bench, card, engine, launch, session
+from hyperloom.workflow import after, fixed
 
 
 @pytest.fixture
@@ -92,6 +93,8 @@ def scored(monkeypatch):
         return accuracy.Accuracy(exit_code=held["exit_code"], status=held["status"], report=report, document=document)
 
     monkeypatch.setattr(accuracy, "accuracy", fake)
+    monkeypatch.setattr(api, "accuracy", fake)  # what a flow's job calls
+    monkeypatch.setattr(after, "SPAWN", fixed.inline)  # the step runs here, where this stand-in is
     return SimpleNamespace(calls=calls, held=held)
 
 

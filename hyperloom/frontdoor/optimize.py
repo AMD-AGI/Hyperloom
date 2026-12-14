@@ -12,8 +12,9 @@ The order of a new run. Everything that can refuse comes before anything is made
 4. the engine's config (``config``), and the launch line (``launch_info``);
 5. the engine, as a child process, until it ends;
 6. the deliverables (``deliver``), from what the engine left, also when it ended badly;
-7. for a campaign that finished, what the session asks to follow it: an AgentX campaign's accuracy check
-   (``accuracy``), then the concurrency sweep (``sweep``). Each is apart from the campaign's hours.
+7. for a campaign that finished, what the session asks to follow it: an AgentX campaign's accuracy check,
+   then the concurrency sweep, as a flow of the workflow (``hyperloom.workflow.after``). Each is apart
+   from the campaign's hours.
 
 A resume skips 2 to 4: the session has its config, and the engine carries on from its own records. A resume in a
 new container, where the served tree is as installed, lays the campaign's tree in first (``jobs``).
@@ -29,7 +30,6 @@ from pathlib import Path
 
 from hyperloom.frontdoor import (
     Refused,
-    accuracy,
     agentx,
     bench,
     card,
@@ -43,7 +43,6 @@ from hyperloom.frontdoor import (
     launch,
     launch_info,
     session,
-    sweep,
     tree,
 )
 from hyperloom.roofline import ceiling as roofline
@@ -313,31 +312,6 @@ def _sweep_asked(document: dict, settings: flags.Settings) -> None:
     document[SWEEP] = {**held, "asked": bool(asked), "concs": concs}
 
 
-def _swept(session_dir: Path, document: dict, environ: Mapping[str, str]) -> int:
-    """Sweep a campaign that has finished, and write its reports again with the sweep in them. Returns the
-    command's exit code: the campaign's own, or 75 when the sweep was handed over at this job's hand-off time. A
-    sweep that fails or is refused takes nothing from a campaign that finished."""
-    held = document[SWEEP]
-    _say("the campaign has finished: sweeping the launch it began with and the one it kept over concurrencies")
-    try:
-        got = sweep.sweep(session_dir, concs=held.get("concs") or (), environ=environ)
-    except Exception as error:  # noqa: BLE001 - the campaign's result stands whatever its sweep does
-        _say(f"the concurrency sweep failed ({type(error).__name__}: {error}); the campaign's result stands")
-        return engine.COMPLETED
-    for line in got.refused:
-        _say(f"the concurrency sweep was refused: {line}")
-    if got.status:
-        _say(f"the concurrency sweep ended: {got.status}" + (f"; its summary is {got.report}" if got.report else ""))
-    handed_over = got.exit_code == engine.HANDED_OVER
-    document[SWEEP] = {**held, "state": "handed over" if handed_over else "ended"}
-    session.write_manifest(session_dir, document)
-    try:
-        deliver.write(session_dir)  # the reports again, with the sweep in them
-    except Exception as error:  # noqa: BLE001
-        _say(f"the session's reports were not written again ({type(error).__name__}: {error})")
-    return engine.HANDED_OVER if handed_over else engine.COMPLETED
-
-
 ACCURACY = "agentx_accuracy"
 
 
@@ -352,62 +326,86 @@ def _accuracy_asked(document: dict, settings: flags.Settings) -> None:
     document[ACCURACY] = {**held, "asked": bool(held.get("asked", of_agentx)) and not settings.no_agentx_accuracy}
 
 
-def _scored(session_dir: Path, document: dict, environ: Mapping[str, str]) -> int:
-    """Score a campaign that has finished: the launch it kept against the one it began with, and its reports written
-    again with the scores in them. Returns the command's exit code: the campaign's own, or 75 when the check was
-    handed over at this job's hand-off time. A check that fails or is refused takes nothing from the campaign's
-    exit code. One that finds a drop does, by its report: the session then has no result (``deliver.no_result``)."""
-    held = document[ACCURACY]
-    _say("the campaign has finished: scoring the launch it kept against the one it began with")
-    try:
-        got = accuracy.accuracy(session_dir, environ=environ)
-    except Exception as error:  # noqa: BLE001 - the campaign's result stands whatever its check does
-        _say(f"the accuracy check failed ({type(error).__name__}: {error}); the campaign's result stands, not scored")
-        return engine.COMPLETED
-    for line in got.refused:
-        _say(f"the accuracy check was refused: {line}")
-    if got.status:
-        _say(f"the accuracy check ended: {got.status}" + (f"; its report is {got.report}" if got.report else ""))
-    if got.passed is False:
-        _say(
-            f"the launch the campaign kept scores more than {got.document.get('tolerance')} below the one it began "
-            "with: its speed is not a result to use as it stands"
-        )
-    handed_over = got.exit_code == engine.HANDED_OVER
-    document[ACCURACY] = {**held, "state": "handed over" if handed_over else "ended"}
-    session.write_manifest(session_dir, document)
-    try:
-        deliver.write(session_dir)  # the reports again, with the scores in them
-    except Exception as error:  # noqa: BLE001
-        _say(f"the session's reports were not written again ({type(error).__name__}: {error})")
-    return engine.HANDED_OVER if handed_over else engine.COMPLETED
-
-
-#: What follows a campaign that has finished, in order. The two read the same session, one at a time.
-AFTER: tuple[tuple[str, str, Callable[[Path, dict, Mapping[str, str]], int]], ...] = (
-    (ACCURACY, "accuracy check", _scored),
-    (SWEEP, "concurrency sweep", _swept),
+#: What follows a campaign that has finished, in order: the manifest's key, the flow's step, and its name in a line.
+AFTER: tuple[tuple[str, str, str], ...] = (
+    (ACCURACY, "accuracy", "accuracy check"),
+    (SWEEP, "sweep", "concurrency sweep"),
 )
+#: The line a kept launch that lost accuracy gets: the check's verdict against it.
+DROPPED = "the launch the campaign kept scores more than {tolerance} below the one it began with: its speed is not a result to use as it stands"
 
 
 def _owed(document: dict) -> list[str]:
     """The names of what a finished campaign is still to be followed by: each step the session asks for that has
     not ended."""
-    return [name for key, name, _ in AFTER if document[key]["asked"] and document[key].get("state") != "ended"]
+    return [name for key, _, name in AFTER if document[key]["asked"] and document[key].get("state") != "ended"]
 
 
 def _followed(session_dir: Path, document: dict, environ: Mapping[str, str]) -> int:
-    """Run what follows a finished campaign: each step the session asks for that has not ended. Returns the
-    campaign's exit code, or 75 as soon as a step is handed over; the next job's resume runs the rest. Then the
-    session is asked whether it has a result to deliver (``deliver.no_result``): a campaign whose kept launch
-    failed the accuracy check has none, and the command fails. Hyperloom 1.x never delivers such a launch, and a
-    launcher that reads the exit code must not take one for a result. The sweep still runs: its figures are the
-    session's."""
-    for key, _, step in AFTER:
-        if not document[key]["asked"] or document[key].get("state") == "ended":
+    """Run what follows a finished campaign, as a flow of the workflow (``hyperloom.workflow.after``): each step the
+    session asks for that has not ended, the accuracy check before the sweep, each a job the runner starts once.
+    The runner keeps the run's record in the session, and a later call carries a run on that a job's hand-off time
+    cut.
+
+    Returns the command's exit code. 75 when a step was handed over, or the flow was stopped before a step: the
+    next ``--resume-from`` carries it on without the engine. Else the session is asked whether it has a result to
+    deliver (``deliver.no_result``): a campaign whose kept launch failed the accuracy check has none, and the
+    command fails. Hyperloom 1.x never delivers such a launch. A step that fails or is refused takes nothing from
+    a campaign that finished, and the sweep runs also after a drop: its figures are the session's."""
+    from hyperloom.workflow import after  # the workflow's jobs run the front door: imported where it is used
+
+    owed = [
+        (key, step, name)
+        for key, step, name in AFTER
+        if document[key]["asked"] and document[key].get("state") != "ended"
+    ]
+    if not owed:
+        return engine.FAILED if _no_result(session_dir) else engine.COMPLETED
+    steps = {step for _, step, _ in owed}
+    if "accuracy" in steps:
+        _say("the campaign has finished: scoring the launch it kept against the one it began with")
+    if "sweep" in steps:
+        _say("the campaign has finished: sweeping the launch it began with and the one it kept over concurrencies")
+    listed = after.steps_of(
+        session_dir, accuracy="accuracy" in steps, sweep="sweep" in steps, concs=document[SWEEP].get("concs") or ()
+    )
+    try:
+        got = after.after(session_dir, listed, environ=environ)
+    except Exception as error:  # noqa: BLE001 - the campaign's result stands whatever follows it does
+        _say(f"what follows the campaign failed ({type(error).__name__}: {error}); the campaign's result stands")
+        return engine.COMPLETED
+    for line in got.refused:
+        _say(f"what follows the campaign was refused: {line}")
+    cut = False
+    for key, step, name in owed:
+        left = got.steps.get(step) or {}
+        code = got.code_of(step)
+        for line in left.get("refused") or ():
+            _say(f"the {name} was refused: {line}")
+        if got.refused:
             continue
-        if step(session_dir, document, environ) == engine.HANDED_OVER:
-            return engine.HANDED_OVER
+        if code is None or code == engine.HANDED_OVER:
+            # Cut at this job's hand-off time, or not started: the first such step says the next job carries the
+            # flow on; a step behind it waits for it and holds no state.
+            if not cut:
+                document[key] = {**document[key], "state": "handed over"}
+            cut = True
+            continue
+        if left.get("status"):
+            _say(
+                f"the {name} ended: {left['status']}"
+                + (f"; its report is {left['report']}" if left.get("report") else "")
+            )
+        if step == "accuracy" and left.get("passed") is False:
+            _say(DROPPED.format(tolerance=(left.get("document") or {}).get("tolerance")))
+        document[key] = {**document[key], "state": "ended"}
+    session.write_manifest(session_dir, document)
+    try:
+        deliver.write(session_dir)  # the reports again, with what the steps left in them
+    except Exception as error:  # noqa: BLE001
+        _say(f"the session's reports were not written again ({type(error).__name__}: {error})")
+    if cut:
+        return engine.HANDED_OVER
     return engine.FAILED if _no_result(session_dir) else engine.COMPLETED
 
 

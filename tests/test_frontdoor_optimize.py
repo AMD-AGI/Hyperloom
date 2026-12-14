@@ -659,7 +659,8 @@ def test_the_agent_s_model_defaults_to_the_variable_1x_read(tmp_path, served, en
 @pytest.fixture
 def swept(monkeypatch):
     """Stands in for the sweep: records each call, writes a summary as the sweep does, and ends as the test asks."""
-    from hyperloom.frontdoor import sweep
+    from hyperloom.frontdoor import api, sweep
+    from hyperloom.workflow import after, fixed
 
     calls: list[dict] = []
     held = {"exit_code": 0, "status": "succeeded"}
@@ -676,6 +677,8 @@ def swept(monkeypatch):
         return sweep.Sweep(exit_code=held["exit_code"], status=held["status"], report=report, document=document)
 
     monkeypatch.setattr(sweep, "sweep", fake)
+    monkeypatch.setattr(api, "sweep", fake)  # what a flow's job calls
+    monkeypatch.setattr(after, "SPAWN", fixed.inline)  # the step runs here, where this stand-in is
     return SimpleNamespace(calls=calls, held=held)
 
 

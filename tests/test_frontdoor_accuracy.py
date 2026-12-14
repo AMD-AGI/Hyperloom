@@ -15,6 +15,7 @@ import pytest
 from frontdoor_run import argv as _argv
 from hyperloom.frontdoor import accuracy, api, bench, optimize, reading
 from hyperloom.frontdoor.reading import Reading
+from hyperloom.workflow import after, fixed
 
 DIGEST = "sha256:" + "a" * 64
 
@@ -343,6 +344,7 @@ def test_an_agentx_campaign_that_finished_is_scored_by_the_real_check_and_its_re
     check scores the launch it began with and the one it kept, and the reports carry the scores and the verdict."""
     pytest.importorskip("yaml", reason="a benchmark config is YAML")
     seen, _, _ = evals
+    monkeypatch.setattr(after, "SPAWN", fixed.inline)  # the check runs here, where the stand-in rounds are
     cache = tmp_path / "workspace" / "runtime" / "tool-cache"
     cache.mkdir(parents=True)
     (cache / "staging_manifest.json").write_text("{}")
