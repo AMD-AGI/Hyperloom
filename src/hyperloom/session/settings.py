@@ -324,7 +324,9 @@ class RunSettings:
     ``caps.max_parallel_tests``. ``pin_server_args`` names the server flags every test holds at the value the base
     launch gives them, or unset when it sets none (:mod:`~hyperloom.session.base`); the
     manifest keeps them, so a resumed session holds the same.
-    ``source_changes`` off has its toolbox refuse every test whose recipe holds a patch or a kernel artifact."""
+    ``source_changes`` off has its toolbox refuse every test whose recipe holds a patch or a kernel artifact.
+    ``map_rounds`` is how many map rounds the session's component agents get, at least one: with one a session
+    maps once, and a further round maps again from the integration head when the round before has ended."""
 
     workload: Workload
     max_hours: float
@@ -354,6 +356,7 @@ class RunSettings:
     conc_sweep_parallel: int = DEFAULT_CONC_SWEEP_PARALLEL
     pin_server_args: tuple[str, ...] = ()
     source_changes: bool = True
+    map_rounds: int = 1
 
 
 def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:

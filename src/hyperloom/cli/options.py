@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
-from hyperloom.common.engine_location import ENGINE_WORD, EngineNotFound, engine_root
+from hyperloom.cli.agent_options import ENGINE_WORD, add_map_rounds_option, map_round_errors, refuse_missing_engine
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.frameworks.framework_registry import names as framework_names
@@ -566,6 +566,7 @@ def _add_agent_options(run: argparse.ArgumentParser) -> None:
     _add_agent_minutes_options(run)
     _add_agent_start_options(run)
     _add_agent_review_options(run)
+    add_map_rounds_option(run)
 
 
 def _add_agent_minutes_options(run: argparse.ArgumentParser) -> None:
@@ -790,11 +791,7 @@ def _agents(sources: list[str], free: int) -> tuple[str, ...]:
 
     if len(sources) > free:
         raise ValueError(f"--autonomous-agent is given {len(sources)} times, more than the {free} branches left")
-    if ENGINE_WORD in sources:
-        try:
-            engine_root()
-        except EngineNotFound as exc:
-            raise ValueError(f"--autonomous-agent {ENGINE_WORD}: {exc}") from None
+    refuse_missing_engine(sources)
     for source in sources:
         credentialed = CREDENTIALED_URL_RE.match(source)
         if credentialed is None:
@@ -1016,6 +1013,7 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
         *refused,
         *_limit_errors(args),
         *cli_power_options.run_errors(args, hosted=args.measurement == HOSTED_MEASUREMENT),
+        *map_round_errors(args),
     ]
 
 
@@ -1072,6 +1070,7 @@ def settings_from(
         conc_sweep_parallel=args.conc_sweep_parallel,
         pin_server_args=args.pin_server_args or (),
         source_changes=args.source_changes,
+        map_rounds=args.map_rounds,
     )
 
 
