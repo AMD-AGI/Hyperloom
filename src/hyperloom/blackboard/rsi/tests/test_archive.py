@@ -22,7 +22,7 @@ from hyperloom.contracts.blackboard.records import REPLAY_TARGET, BlackboardSnap
 from hyperloom.contracts.blackboard.vocab import BranchDriver, CommitOrigin, LineageKind
 from hyperloom.blackboard.families import Mechanism, family_of
 from hyperloom_common.env import EnvValueError
-from hyperloom_common.io import WriteOptions, atomic_write_text
+from hyperloom_common.io import group_read_mode
 from hyperloom_common.tests.shared_accounts import other_accounts
 from hyperloom.blackboard.local import files
 from hyperloom.blackboard.rsi.archive import (
@@ -412,13 +412,9 @@ def test_an_archived_tree_in_a_setgid_folder_others_can_write_is_still_the_group
     setgid_dir(archive.root, 0o2777)
 
     archive.put(tree_from_snapshot(snapshot, METRIC))
-    session_file = archive.root / "session.txt"
-    atomic_write_text(session_file, "x", options=WriteOptions(group_read=True))
 
     [stored] = archive.root.glob("*.json")
-    assert stat.S_IMODE(stored.stat().st_mode) == 0o640
-    # the same rule a session file written with group read follows
-    assert stat.S_IMODE(session_file.stat().st_mode) == 0o640
+    assert stat.S_IMODE(stored.stat().st_mode) == 0o640 == group_read_mode(archive.root.stat().st_mode)
 
 
 def test_another_account_of_the_group_reads_a_tree_archived_in_a_setgid_folder_others_can_write() -> None:

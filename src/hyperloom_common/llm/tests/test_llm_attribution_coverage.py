@@ -109,7 +109,7 @@ def test_every_llm_entry_point_call_names_its_attribution(field: str) -> None:
     assert not offenders, f"LLM call sites with no {field}:\n" + "\n".join(offenders)
     # Guard the guard: a rename that emptied _TAGGED_ENTRY_POINTS would otherwise turn this into a test that always
     # passes.
-    assert seen >= 13, f"only {seen} LLM call sites found; the scan is no longer finding them"
+    assert seen >= 12, f"only {seen} LLM call sites found; the scan is no longer finding them"
 
 
 def test_component_labels_come_from_the_closed_vocabulary() -> None:

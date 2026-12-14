@@ -971,21 +971,6 @@ def anthropic_transport(env: Mapping[str, str] | None = None) -> str:
     return ""
 
 
-def anthropic_transport_ready(env: Mapping[str, str] | None = None) -> bool:
-    """Whether a single-shot Anthropic call could actually be issued right now."""
-    transport = anthropic_transport(env)
-    if not transport:
-        return False
-    if transport == ANTHROPIC_TRANSPORT_SDK:
-        from .claude_oneshot import ensure_available
-
-        try:
-            ensure_available()
-        except RuntimeError:
-            return False
-    return True
-
-
 def _one_shot_client(
     timeout_s: float | None,
     env: Mapping[str, str] | None,
@@ -1005,38 +990,6 @@ def _one_shot_client(
     )
 
 
-def anthropic_completion(
-    *,
-    request: AnthropicCompletionRequest,
-    env: Mapping[str, str] | None = None,
-    component: str = "",
-    operation: str = "",
-) -> AnthropicMessageResult:
-    """Issue one single-shot Anthropic completion over whichever transport works."""
-    transport = anthropic_transport(env)
-    if transport == ANTHROPIC_TRANSPORT_SDK:
-        client = _one_shot_client(request.timeout_s, env, component, operation)
-        return client.messages(  # type: ignore[attr-defined]
-            model=request.model,
-            messages=request.messages,
-            system=request.system,
-            max_tokens=request.max_tokens,
-        )
-    if not transport:
-        raise LLMConfigError(_ANTHROPIC_NO_CREDENTIAL)
-    http_client = get_anthropic_client(
-        env=dict(env) if env is not None else None, timeout=request.timeout or request.timeout_s
-    )
-    with http_client:  # type: ignore[attr-defined]
-        return anthropic_messages(
-            http_client,
-            component=component,
-            operation=operation,
-            timeout_s=request.timeout_s,
-            **request.http_params(),
-        )
-
-
 async def aanthropic_completion(
     *,
     request: AnthropicCompletionRequest,
@@ -1044,7 +997,7 @@ async def aanthropic_completion(
     component: str = "",
     operation: str = "",
 ) -> AnthropicMessageResult:
-    """Async twin of :func:`anthropic_completion`; see it for the full contract."""
+    """Issue one single-shot Anthropic completion over whichever transport works."""
     transport = anthropic_transport(env)
     if transport == ANTHROPIC_TRANSPORT_SDK:
         client = _one_shot_client(request.timeout_s, env, component, operation)
@@ -1099,12 +1052,10 @@ __all__ = [
     "aanthropic_messages",
     "achat_completion",
     "agent_backend_rank",
-    "anthropic_completion",
     "anthropic_messages",
     "anthropic_agent_credentialed",
     "anthropic_synthesizable_key",
     "anthropic_transport",
-    "anthropic_transport_ready",
     "apply_reasoning_effort",
     "build_http_timeout",
     "chat_completion",

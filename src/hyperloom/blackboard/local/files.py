@@ -51,9 +51,8 @@ def publish_once(path: Path, data: bytes, *, group_read: bool = False) -> bool:
     NFSv3 and later, where ``O_EXCL`` alone would expose the file before its bytes are written. With ``group_read``,
     for a file other sessions read whoever wrote it, one that would be owner-only outside shared storage is made
     owner read-write plus the group's read where the directory it lands in is setgid and its group may read it
-    (:func:`~hyperloom_common.io.group_read_mode`), never others', set whatever the process's umask, as
-    ``WriteOptions.group_read`` makes a session file. Without ``group_read`` the mode outside shared storage is
-    ``600`` as the umask leaves it.
+    (:func:`~hyperloom_common.io.group_read_mode`), never others', set whatever the process's umask. Without
+    ``group_read`` the mode outside shared storage is ``600`` as the umask leaves it.
     """
 
     path = Path(path)

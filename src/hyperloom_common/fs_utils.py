@@ -11,7 +11,7 @@ import hashlib
 import os
 import stat
 from pathlib import Path
-from typing import IO, Callable, Iterator, Sequence
+from typing import IO, Callable, Sequence
 
 
 def is_private_dir(directory: Path | str) -> bool:
@@ -164,41 +164,6 @@ def append_text_nofollow(base: Path, rel: Sequence[str], text: str, *, mode: int
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise OSError(errno.EINVAL, "not a plain regular file", str(Path(base, *rel)))
         handle.write(text)
-
-
-def read_text_below_nofollow(base: Path, rel: Sequence[str]) -> str:
-    """Return the UTF-8 text of the regular file ``base/<rel...>``, opening every component without following a link."""
-    *dirs, name = rel
-    dir_fd = _open_below(base, dirs, create=False)
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
-    finally:
-        os.close(dir_fd)
-    with os.fdopen(fd, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(errno.EINVAL, "not a regular file", str(Path(base, *rel)))
-        return handle.read().decode("utf-8", errors="replace")
-
-
-def regular_files_nofollow(base: Path, subdir: str, suffixes: Sequence[str]) -> Iterator[Path]:
-    """Sorted regular files ``base/subdir/*<suffix>``; nothing when ``subdir`` or an entry is a symlink."""
-    try:
-        dir_fd = _open_below(base, (subdir,), create=False)
-    except OSError:
-        return
-    try:
-        names = sorted(n for n in os.listdir(dir_fd) if n.endswith(tuple(suffixes)) and _is_regular(n, dir_fd))
-    finally:
-        os.close(dir_fd)
-    for name in names:
-        yield base / subdir / name
-
-
-def _is_regular(name: str, dir_fd: int) -> bool:
-    try:
-        return stat.S_ISREG(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
-    except OSError:
-        return False
 
 
 def relative_posix(path: Path, root: Path) -> str:

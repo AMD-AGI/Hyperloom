@@ -8,10 +8,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import shutil
 from contextlib import aclosing
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from .llm_config import AnthropicMessageResult, claude_sdk_env_options
@@ -19,7 +17,6 @@ from .llm_config import AnthropicMessageResult, claude_sdk_env_options
 __all__ = [
     "DISALLOWED_TOOLS",
     "ClaudeOneShotClient",
-    "ensure_available",
     "message_text",
 ]
 
@@ -66,28 +63,6 @@ def _load_sdk() -> Any:
     if not (hasattr(sdk, "query") and hasattr(sdk, "ClaudeAgentOptions")):
         raise RuntimeError("claude_agent_sdk missing query / ClaudeAgentOptions")
     return sdk
-
-
-def _locate_cli(sdk: Any) -> str:
-    """Path to the ``claude`` binary the SDK would drive, or \"\" when absent."""
-    package_dir = getattr(sdk, "__file__", None)
-    if package_dir:
-        bundled = Path(package_dir).resolve().parent / "_bundled"
-        for candidate in sorted(bundled.glob("claude*")):
-            if candidate.is_file():
-                return str(candidate)
-    return shutil.which("claude") or ""
-
-
-def ensure_available() -> None:
-    """Fail now if the transport is unusable, so callers can degrade early."""
-    sdk = _load_sdk()
-    if not _locate_cli(sdk):
-        raise RuntimeError(
-            "the claude CLI is not available (not on PATH and not bundled with "
-            "claude_agent_sdk); install it with "
-            "`npm install -g @anthropic-ai/claude-code`"
-        )
 
 
 def message_text(message: Any) -> list[str]:
@@ -212,18 +187,3 @@ class ClaudeOneShotClient:
             _drive(sdk, _prompt_from_messages(messages), options),
             timeout=max(0.1, float(self.timeout_s)),
         )
-
-    def messages(
-        self,
-        *,
-        model: str,
-        messages: Sequence[Mapping[str, Any]],
-        system: str | None = None,
-        max_tokens: int | None = None,
-    ) -> AnthropicMessageResult:
-        """Synchronous twin of :meth:`amessages`; see it for the full contract."""
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return asyncio.run(self.amessages(model=model, messages=messages, system=system, max_tokens=max_tokens))
-        raise RuntimeError("ClaudeOneShotClient.messages cannot run inside an active event loop")

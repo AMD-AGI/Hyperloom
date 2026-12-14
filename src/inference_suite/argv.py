@@ -324,21 +324,6 @@ def sglang_graph_disabled(flags: Iterable[str]) -> bool:
     return {canonical_flag_name(flag) for flag in SGLANG_DISABLE_GRAPH_FLAGS} <= names
 
 
-# SGLang 1.0 rejects ``--enable-dp-attention`` at argument parsing; DP attention is ``--attn-dp-size <n>``.
-SGLANG_ATTENTION_DP_FLAGS = ("--attn-dp-size", "--attention-data-parallel-size")
-DP_ATTENTION_SWITCH = "--enable-dp-attention"
-_ATTENTION_DP_NAMES = frozenset(canonical_flag_name(flag) for flag in SGLANG_ATTENTION_DP_FLAGS)
-
-
-def attention_dp_size(occurrences: list[tuple[str, str]]) -> int | None:
-    """The attention data-parallel size ``occurrences`` set, as the last spelling gives it; ``None`` when they set none
-    or a value that is no count."""
-    value = last_alias_value(occurrences, _ATTENTION_DP_NAMES)
-    if value is None or not value.isdigit():
-        return None
-    return int(value)
-
-
 _PAIRED_SWITCH_PREFIXES = {"enable-": "disable-", "disable-": "enable-"}
 
 
@@ -643,14 +628,11 @@ def _last_index(items: Sequence[_T], matches: Callable[[_T], bool]) -> int | Non
 
 
 __all__ = [
-    "DP_ATTENTION_SWITCH",
     "OptionOccurrence",
     "PinDecision",
-    "SGLANG_ATTENTION_DP_FLAGS",
     "SPECULATIVE_CONFIG_FLAG",
     "SPECULATIVE_CONFIG_KEY_PREFIX",
     "argv_flag_occurrences",
-    "attention_dp_size",
     "canonical_flag_name",
     "compact_json_server_args",
     "decide_pin",

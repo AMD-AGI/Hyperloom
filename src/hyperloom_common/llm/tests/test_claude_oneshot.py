@@ -43,16 +43,6 @@ def _install_sdk(
     return captured
 
 
-def test_ensure_available_raises_when_the_sdk_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _missing() -> Any:
-        raise RuntimeError("claude_agent_sdk is not installed")
-
-    monkeypatch.setattr(claude_oneshot, "_load_sdk", _missing)
-
-    with pytest.raises(RuntimeError, match="not installed"):
-        claude_oneshot.ensure_available()
-
-
 @pytest.mark.asyncio
 async def test_amessages_builds_a_tool_free_single_turn_request(monkeypatch: pytest.MonkeyPatch) -> None:
     captured = _install_sdk(monkeypatch, messages=[SimpleNamespace(result="verdict")])
@@ -163,28 +153,6 @@ async def test_an_empty_message_list_is_refused(monkeypatch: pytest.MonkeyPatch)
 
     with pytest.raises(ValueError, match="at least one non-empty message"):
         await claude_oneshot.ClaudeOneShotClient().amessages(model="m", messages=[])
-
-
-@pytest.mark.asyncio
-async def test_the_sync_entry_point_refuses_to_run_inside_a_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_sdk(monkeypatch, messages=[SimpleNamespace(result="ok")])
-
-    with pytest.raises(RuntimeError, match="active event loop"):
-        claude_oneshot.ClaudeOneShotClient().messages(
-            model="m",
-            messages=[{"role": "user", "content": "hi"}],
-        )
-
-
-def test_the_sync_entry_point_drives_the_call_outside_a_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_sdk(monkeypatch, messages=[SimpleNamespace(result="narrative")])
-
-    result = claude_oneshot.ClaudeOneShotClient().messages(
-        model="m",
-        messages=[{"role": "user", "content": "hi"}],
-    )
-
-    assert result.text == "narrative"
 
 
 @pytest.mark.asyncio

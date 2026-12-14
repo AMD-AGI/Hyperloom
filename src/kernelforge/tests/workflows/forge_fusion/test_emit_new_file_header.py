@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hyperloom_common.unified_diff import PatchOp, PatchTarget, parse_patch_manifest
 from kernelforge.workflows.forge_fusion.emit import FusionFiles, _export_nongit, _unified_file_diff
 
 
@@ -64,8 +63,14 @@ def test_nongit_export_is_read_back_as_one_create_plus_one_edit(tmp_path):
         snap,
     )
 
-    descriptors = parse_patch_manifest(Path(arts.patch).read_text(encoding="utf-8"))
-    assert descriptors == [
-        PatchTarget(PatchOp.WRITE, "b/model.py"),
-        PatchTarget(PatchOp.WRITE, "b/model_fused.py", mode="0644", is_new=True),
+    patch = Path(arts.patch).read_text(encoding="utf-8")
+    headers = [line for line in patch.splitlines() if line.startswith(("diff --git", "new file mode", "--- ", "+++ "))]
+    assert headers == [
+        "diff --git a/model.py b/model.py",
+        "--- a/model.py",
+        "+++ b/model.py",
+        "diff --git a/model_fused.py b/model_fused.py",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/model_fused.py",
     ]

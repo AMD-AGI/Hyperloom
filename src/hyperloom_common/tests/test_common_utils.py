@@ -56,9 +56,9 @@ def test_common_io_bytes_and_safe_mtime_edges(monkeypatch: pytest.MonkeyPatch, t
     from hyperloom_common import io
 
     path = tmp_path / "nested" / "payload.bin"
-    io.atomic_write_bytes(path, b"abc", options=io.WriteOptions(make_parents=True, fsync=True, mode=0o777))
+    io.atomic_write_bytes(path, b"abc", options=io.WriteOptions(make_parents=True, fsync=True))
     assert path.read_bytes() == b"abc"
-    assert path.stat().st_mode & 0o777 == 0o700
+    assert path.stat().st_mode & 0o777 == 0o600
 
     assert io.safe_mtime(tmp_path / "missing") == 0.0
 

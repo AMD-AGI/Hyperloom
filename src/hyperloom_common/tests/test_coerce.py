@@ -4,24 +4,17 @@
 from __future__ import annotations
 
 import math
-import time
 
 import pytest
 
 from hyperloom_common.coerce import (
-    dict_rows,
-    first_float,
     first_str,
     optional_positive_float,
     optional_positive_int,
-    recorded_float,
-    text_or_none,
     to_float,
     to_int,
-    to_list,
     to_mapping,
     to_str_list,
-    to_unix,
 )
 
 
@@ -68,36 +61,6 @@ class TestToFloat:
         assert to_float(None, default=-1.0) == -1.0
 
 
-class TestRecordedFloat:
-    @pytest.mark.parametrize(
-        "value,expected",
-        [
-            (1, 1.0),
-            (1.5, 1.5),
-            ("2.5", 2.5),
-            (-4, -4.0),
-        ],
-    )
-    def test_parses(self, value, expected):
-        assert recorded_float(value) == expected
-
-    @pytest.mark.parametrize("value", [None, "", "abc", object(), [1]])
-    def test_absent_or_unparseable_reads_as_the_default(self, value):
-        assert recorded_float(value) == 0.0
-        assert recorded_float(value, -1.0) == -1.0
-
-    def test_infinity_survives_so_a_degenerate_measurement_stays_visible(self):
-        assert recorded_float(float("inf")) == math.inf
-        assert recorded_float("Infinity") == math.inf
-        assert math.isnan(recorded_float(float("nan")))
-
-    @pytest.mark.parametrize("value", [float("inf"), float("nan"), True])
-    def test_keeps_what_to_float_rejects(self, value):
-        """The three inputs on which the two coercions disagree, so a swap is never silent."""
-        assert to_float(value, 0.0) == 0.0
-        assert recorded_float(value) != 0.0 or math.isnan(recorded_float(value))
-
-
 class TestToInt:
     @pytest.mark.parametrize(
         "value,expected",
@@ -121,17 +84,6 @@ class TestToInt:
 
     def test_custom_default(self):
         assert to_int("nope", default=0) == 0
-
-
-class TestFirst:
-    def test_first_float_returns_first_parseable(self):
-        assert first_float(None, "x", "3.5", 4) == 3.5
-
-    def test_first_float_default_when_none(self):
-        assert first_float(None, "x", default=9.0) == 9.0
-
-    def test_bool_skipped(self):
-        assert first_float(True, "2.0") == 2.0
 
 
 class TestOptionalPositiveInt:
@@ -169,40 +121,6 @@ class TestOptionalPositiveFloat:
         assert optional_positive_float(0, default=1.0) == 1.0
 
 
-class TestToUnix:
-    def test_numeric_epoch(self):
-        assert to_unix(1_700_000_000) == 1_700_000_000.0
-        assert to_unix(1_700_000_000.5) == 1_700_000_000.5
-
-    @pytest.mark.parametrize("text", ["2021-01-01T00:00:00Z", "2021-01-01T00:00:00+00:00"], ids=["z_suffix", "offset"])
-    def test_iso_z_suffix_or_offset(self, text):
-        ts = to_unix(text)
-        assert ts is not None
-        assert math.isclose(ts, 1_609_459_200.0)
-
-    def test_numeric_string_fallback(self):
-        assert to_unix("1700000000") == 1_700_000_000.0
-
-    def test_a_timestamp_without_an_offset_is_utc(self, monkeypatch):
-        """iso_z reads a naive timestamp as UTC; both feed the same comparisons."""
-        monkeypatch.setenv("TZ", "Asia/Shanghai")
-        time.tzset()
-        try:
-            ts = to_unix("2021-01-01T00:00:00")
-        finally:
-            monkeypatch.delenv("TZ")
-            time.tzset()
-        assert ts is not None
-        assert math.isclose(ts, 1_609_459_200.0)
-
-    @pytest.mark.parametrize("value", [None, True, False, "not-a-ts", object()])
-    def test_reject_to_default(self, value):
-        assert to_unix(value) is None
-
-    def test_custom_default(self):
-        assert to_unix("bad", default=0.0) == 0.0
-
-
 class TestFirstStr:
     def test_returns_first_truthy_as_text(self):
         assert first_str(None, "", "a", "b") == "a"
@@ -229,44 +147,3 @@ class TestToMapping:
     def test_non_mapping_is_empty(self):
         for value in (None, [], "a", 42, object()):
             assert to_mapping(value) == {}
-
-
-class TestToList:
-    def test_list_is_copied(self):
-        source = [1, 2]
-        result = to_list(source)
-        assert result == [1, 2]
-        assert result is not source
-
-    def test_tuple_becomes_list(self):
-        assert to_list((1, 2)) == [1, 2]
-
-    def test_a_string_is_not_a_sequence_here(self):
-        """A string is never exploded into characters; a bare scalar yields nothing."""
-        assert to_list("ab") == []
-
-    def test_non_sequence_is_empty(self):
-        for value in (None, {}, 42, object()):
-            assert to_list(value) == []
-
-
-class TestTextOrNone:
-    @pytest.mark.parametrize("value", [None, "   "], ids=["none", "blank"])
-    def test_none_or_blank_reads_as_none(self, value):
-        assert text_or_none(value) is None
-
-    def test_stripped(self):
-        assert text_or_none("  hi  ") == "hi"
-
-    def test_scalar_coerced(self):
-        assert text_or_none(42) == "42"
-
-
-class TestDictRows:
-    def test_keeps_only_dict_entries_in_order(self):
-        first, second = {"a": 1}, {"b": 2}
-        assert dict_rows([first, "x", None, second]) == [first, second]
-
-    def test_non_list_is_empty(self):
-        for value in (None, {"a": 1}, ({"a": 1},), "ab"):
-            assert dict_rows(value) == []
