@@ -9,15 +9,15 @@ The authoring contract for anyone (human or AI) changing this repo: **how to mak
 change land cleanly.**
 
 Hyperloom is an autonomous agentic system that optimizes end-to-end LLM inference on AMD
-GPUs (host code and GPU kernels). A Python Coordinator drives an iterative
-Think → Decide → Implement → Benchmark loop, delegating to LLM roles and programmatic
-handlers and integrating external components.
+GPUs (host code and GPU kernels). A Python scheduler runs a session as a tree of
+branches: specialist agents propose changes, a toolbox measures each one, a rule gate
+decides what lands, and an LLM judge decides which branches to grow or stop.
 
 ## Where things are documented
 
 | Topic | Source of truth |
 |---|---|
-| Optimization loop, phase chain, orchestration model | [`docs/conceptual/optimization-loop.md`](docs/conceptual/optimization-loop.md) |
+| Session phases, branches, specialists, judge and rule gate | [`docs/conceptual/optimization-loop.md`](docs/conceptual/optimization-loop.md) |
 | Profiling → trace digest → kernel value chain | [`docs/reference/kernel-execution-path.md`](docs/reference/kernel-execution-path.md) |
 | Components (TraceLens, GEAK, KernelForge) | [`docs/components/`](docs/components/) |
 | Benchmark rounds: base launch resolution, server lifecycle, run directory, `report.json` | [`docs/reference/inference-suite.md`](docs/reference/inference-suite.md) |
@@ -29,8 +29,8 @@ handlers and integrating external components.
 | Before building an optimization: whether it already exists in an open or merged upstream PR, and in your tree | [`.claude/skills/check-prior-art/`](.claude/skills/check-prior-art/) |
 | Before taking up an upstream PR: whether an AMD deployment runs the code it changes, whether your tree has it, and what to do with it | [`.claude/skills/analyze-upstream-pr/`](.claude/skills/analyze-upstream-pr/) |
 
-Ships three packages: `src/hyperloom/` (the optimizer), `src/kernelforge/` (the Forge
-kernel backend) and `src/inference_suite/` (the benchmark rounds the optimizer measures),
+Ships three packages: `src/hyperloom/` (the session), `src/kernelforge/` (the Forge
+kernel backend) and `src/inference_suite/` (the benchmark rounds a session measures),
 over the `src/hyperloom_common/` library they all build on. All four are exercised in CI.
 
 ## Common commands
@@ -40,7 +40,7 @@ pip install -e .[test]            # dev + test extras
 pip install -e ".[test,ci]"       # mirror the coverage CI job locally
 
 pytest                            # full suite (testpaths: src/**/tests + scripts/tests)
-pytest src/hyperloom/inference_optimizer/tests/test_prompt_builder.py -k subset
+pytest src/hyperloom/rounds/tests/test_grid_runner.py -k subset
 
 ruff check .                      # lint (E, F, W; line-length 120, E501/E741 ignored)
 ruff format --check .
@@ -131,10 +131,8 @@ doc is the authority on where that boundary lives.
   to preserve an old *internal* shape is the replacement left unfinished. Compatibility is
   owed to identified consumers — supported public APIs, CLI behaviour, persisted data
   other than what a session keeps for its own resume (a session is resumed only by the
-  release that wrote it, and one another release wrote -- an optimize session by the
-  layout of its database, a multi-branch session by the version and commit its manifest
-  records -- is
-  refused where the resume is admitted, with the reason; what another tool reads from a
+  release that wrote it, and one another release wrote -- told by the version and commit
+  its manifest records -- is refused where the resume is admitted, with the reason; what another tool reads from a
   session directory is still owed),
   plugins, anything deployed separately — so establish that boundary before deleting: a
   file's location in this repo and a text search that found nothing are not evidence that
@@ -169,7 +167,7 @@ doc is the authority on where that boundary lives.
 - **Code shape.** A module is used through the names its owner exports; outside its owning
   package, an `_`-name or an `_internal` package is not an interface. A business-agnostic
   helper that more than one module needs names no business concept and lives in `hyperloom_common`
-  when both shipped packages need it, in `hyperloom.common` when only the optimizer does;
+  when both shipped packages need it, in `hyperloom.common` when only `hyperloom` does;
   `hyperloom_common` imports nothing else from the project, so a helper reaching into `hyperloom` or
   `kernelforge` is not one. Ask the owner of a state rather than navigating its collaborators, and keep
   logic beside the state it reads. A per-framework, per-backend or per-arch fact is a

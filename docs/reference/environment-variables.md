@@ -7,8 +7,8 @@ myst:
 # Hyperloom environment variables
 
 User-configurable environment variables for Hyperloom, grouped by purpose.
-Runtime parameters such as framework, tensor parallelism, prompt lengths, and
-phase toggles are configured with CLI flags; internal subprocess handoff envs
+Runtime parameters such as framework, tensor parallelism and prompt lengths are
+configured with `hyperloom run` flags; internal subprocess handoff envs
 are intentionally not listed as user configuration.
 
 Variables marked Required must be set (using shell or `$REPO_ROOT/.env`)
@@ -23,7 +23,7 @@ Each group of variables has its own reference page:
 | Page | Description |
 |------|-------------|
 | [Credentials](environment-variables/env-vars-credentials.md) | API keys and gateway tokens (required) |
-| [Paths](environment-variables/env-vars-paths.md) | User data, runtime, ledger, and package destination paths |
+| [Paths](environment-variables/env-vars-paths.md) | User data, runtime, and package destination paths |
 | [Workload configuration](environment-variables/env-vars-workload.md) | Model, framework, GPU topology, and benchmark mode flags |
 | [Accuracy gates](environment-variables/env-vars-accuracy-gates.md) | Pass/fail tolerances and eval generation bounds |
 | [Experience KB](environment-variables/env-vars-experience-kb.md) | Knowledge-base storage, retrieval, and publishing settings |
@@ -31,26 +31,21 @@ Each group of variables has its own reference page:
 | [Multi-branch prompt-cache TTL](environment-variables/env-vars-prompt-cache-ttl.md) | Per-branch prompt-cache time-to-live settings |
 | [Kernel-opt backend selection](environment-variables/env-vars-kernel-backend.md) | GEAK, Forge, and kernel agent backend switches |
 | [Fusion lane](environment-variables/env-vars-fusion-lane.md) | Calibration of forge-fuse's predicted fusion gain |
-| [KERNEL lane behaviour](environment-variables/env-vars-kernel-lane.md) | Tick cadence, idle policy, and lane scheduling |
 | [Codex (OpenAI) agent sandbox](environment-variables/env-vars-codex-sandbox.md) | OpenAI Codex agent execution environment |
 | [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode, hand-off variables, and sweep script |
 | [Quantization](environment-variables/env-vars-quantization.md) | The Quark checkout `hyperloom quantize` uses |
-| [Enablement admission](environment-variables/env-vars-enablement.md) | Phase and feature enablement gates |
 | [Benchmark deadlines](environment-variables/env-vars-benchmark-deadlines.md) | Timeout and deadline controls for benchmark rounds |
 | [GPU card](environment-variables/env-vars-gpu-card.md) | Card identity, GFX arch override, and runner card recording |
 | [CPU placement on a shared host](environment-variables/env-vars-cpu-placement.md) | Pinning benchmark servers and native builds to specific CPU ranges |
 | [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md) | Reading model weights into the page cache while the server boots |
-| [Reactor budgets](environment-variables/env-vars-reactor-budgets.md) | Token and time budgets for reactor phases |
 | [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md) | TraceLens's report of a profile's trace beside the trace digest, as reference material |
-| [TraceLens analysis route](environment-variables/env-vars-tracelens-route.md) | The optional TraceLens report's route: agent or non-llm |
-| [TraceLens analysis budgets](environment-variables/env-vars-tracelens-budgets.md) | Idle timeouts of the optional TraceLens report's agent route |
+| [TraceLens analysis budgets](environment-variables/env-vars-tracelens-budgets.md) | Idle timeouts of the TraceLens analysis's agent route |
 | [Framework / source-tree discovery](environment-variables/env-vars-framework-discovery.md) | Framework detection and source-tree search settings |
 | [Targeted builds (Rung 5)](environment-variables/env-vars-targeted-builds.md) | Rung 5 targeted-build controls and overrides |
 | [Security compatibility switches](environment-variables/env-vars-security.md) | Agent isolation, bubblewrap, and security policy switches |
-| [Knowledge base](environment-variables/env-vars-knowledge-base.md) | Recipe backend mode, KB Store endpoint, token, and remote-mode handoffs |
+| [Knowledge base](environment-variables/env-vars-knowledge-base.md) | Recipe backend mode, KB Store endpoint and token |
 | [Session / observability hand-off](environment-variables/env-vars-session-handoff.md) | Gateway attribution and session IDs |
 | [AgentX performance metric](environment-variables/env-vars-agentx-performance.md) | 2-D interactivity grading and MLPerf agentic backend |
-| [Phase tuning](environment-variables/env-vars-phase-tuning.md) | Minimum remaining time for a new macro-cycle |
 | [Hosted run inputs](environment-variables/env-vars-hosted-inputs.md) | Campaign request file, run ID, state directory, and sandbox variables |
 | [Measurement card guard](environment-variables/env-vars-measurement-guard.md) | GPU card hold policy during measurement |
 | [Merge smoke](environment-variables/env-vars-merge-smoke.md) | Pre-sandbox Python import smoke test for patched files |

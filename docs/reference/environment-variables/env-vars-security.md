@@ -16,13 +16,13 @@ deployments.
 | `HYPERLOOM_SPECIALIST_USER` | Unset (no change) | Account name to run specialist subprocesses as (the `claude`, `codex` and `dsh` CLIs), so they cannot read the app's files, `/proc/<pid>/environ` or key files. Needs a Hyperloom process that can start a child as another user and later stop it: root, or all of `CAP_SETUID`, `CAP_SETGID` and `CAP_KILL` (`CAP_KILL` is what lets the deadline, stale-heartbeat, done-file and cancel reaps signal the child; without it none of them could be confirmed). The launch fails with a clear error, and no specialist runs, if one of those is missing, the account does not exist, is uid 0, is the app's own user, or belongs to group 0, or its uid, its group or a supplementary group is not mapped in the app's user namespace (`/proc/self/uid_map`, `/proc/self/gid_map`: in a container that maps only its root, a switch to any other id fails with `EINVAL`, or under a fakeroot `LD_PRELOAD` appears to succeed while the child stays root). The child gets that account's `HOME`, `USER` and `LOGNAME`, supplementary groups, and `umask 007` (group full access, others none); the Hyperloom process's own umask is left alone, and each launch re-shares the workspace and worktree, so files the app rebuilt in between become group-writable again. The child starts through `setpriv` (util-linux, required), which clears its inheritable and ambient capabilities and sets `no_new_privs`, so a non-root app that holds `CAP_SETUID` as an ambient capability does not hand it to the child. Each task's workspace and worktree stay owned by the app but get the account's group with group read-write (setgid directories); the app must be root or a member of that group to do so, and the account must be able to traverse every parent directory of the session directory (the app never changes the modes of those parents), read the checkout the worktree is branched from, and execute the agent CLI. The worktree's `.git` file and its admin directory under the repository's `.git/worktrees` are shared read-only (git inside the worktree works for status, diff and log, not for writes), and a copy of the `--mcp-config` file is staged in the workspace. The app reads and writes the paths the child can rewrite (`specialist_done.json`, `patches/`, the harvested patch, the Codex config, `prompt.md`, `process.log` and its redaction copy, the `dsh` home and session logs) without following symlinks. The agent runner (`LocalAgentRunner`, `agent_runtime/agent_runner.py`) demotes the same way, sharing the session's working directory as the worktree; there an unusable account fails the launch with `AgentConfigError`. For the isolation chooser below, setting the variable also makes a specialist's isolation required (see [Agent isolation](#agent-isolation)). |
 ## Agent isolation
 
-`hyperloom.common.agent_isolation` decides how an agent is launched; there is no variable that turns it on or off.
+`hyperloom.common.isolation.agent_isolation` decides how an agent is launched; there is no variable that turns it on or off.
 `choose_agent_isolation()` (a specialist) takes the first tier that works:
 
 1. **Account**: `HYPERLOOM_SPECIALIST_USER` names an account that resolves and passes the checks in the table above,
    and the process holds `CAP_SETUID`, `CAP_SETGID` and `CAP_KILL`. Never for an
    agent sandbox's commands (`choose_sandbox_isolation()`), which run as the app's own account.
-2. **bubblewrap**: the agent runs in a sandbox that starts from an empty root (`hyperloom_common/bwrap.py`): only the
+2. **bubblewrap**: the agent runs in a sandbox that starts from an empty root (`hyperloom/common/isolation/bwrap.py`): only the
    paths its confinement binds exist inside, read-only unless they are its work trees, and the root takes no new name;
    the credential locations inside a bound tree are hidden (the app's home and XDG directories, every path an
    environment variable with a credential-shaped name points at, Hugging Face's login files, made yet or not, where
@@ -42,22 +42,14 @@ deployments.
    system roots (`/etc`, `/opt`, `/usr`) is readable: an image must not keep a credential there.
 
 Only an agent launched through the chooser is isolated: every specialist (the dispatcher and the
-agent runner). Agents started elsewhere run as the app and can read what it can, in a hosted run too:
+agent runner), and what runs as a command of a branch's agent sandbox (`specialist/agent_sandbox.py`), which
+`choose_sandbox_isolation()` isolates: an autonomous branch's agent, GEAK included (`specialist/geak_interface.py`), and
+the `python -m kernelforge.cli` commands a specialist runs in its leased sandbox (`specialist/dev_sandbox.py`). Agents
+started elsewhere run as the app and can read what it can, in a hosted run too:
 
-- the orchestration role (`inference_optimizer/cli/backends.py`, `_build_orchestration_backend`), on whichever agent
-  CLI it runs: on Codex, the backend every role gets when the only credential is OpenAI's
-  (`orchestrator/roles/codex.py`, `CodexBackend._session_for`), its shell commands run in Codex's own sandbox, which
-  limits writes, not reads, and takes `bwrap` from `PATH`; on the DeepSeek Harness (`orchestrator/roles/deepseek.py`,
-  named only by `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) the harness's read-only mode likewise limits writes; on Claude it
-  has no shell, but its `Read` (`orchestrator/mcp_tool_names.py`, `ORCHESTRATION_BUILTIN_TOOL_NAMES`) is limited to
-  no tree;
-- the TraceLens skill runner's agent, run only by the `agent` route of the optional TraceLens report
-  (`trace_analysis/tracelens/tracelens_skill_runner.py`): Claude with `Bash`
+- the TraceLens skill runner's agent, run only by the TraceLens analysis's `agent` route, which the optional
+  TraceLens report does not take (`trace_analysis/tracelens/tracelens_skill_runner.py`): Claude with `Bash`
   (`DEFAULT_ALLOWED_TOOLS`), Codex (`_run_tracelens_skill_codex`) or the DeepSeek Harness;
-- GEAK's agents (`orchestrator/kernel/geak_runner.py`, which starts GEAK's `run_e2e`);
-- kernelforge's agents, each in a `python -m kernelforge.cli` child: `kernel-rewrite-controller`'s forge loops
-  (`orchestrator/kernel/controller_submit.py`), `forge-fuse`'s kernel author (`orchestrator/kernel/forge_fusion.py`)
-  and `gemm-tune`'s generated-tuner author (`orchestrator/kernel/forge_gemm_tuning.py`; `kernelforge/workflows/gemm_tune/tier3`);
 - the quantization agent (`agents/quantization/driver/runner.py`: Claude with `Bash`, or the DeepSeek Harness), which
   runs only under `hyperloom quantize`, which a hosted run does not start.
 
@@ -141,13 +133,10 @@ directory, and none is read while the path names another.
 Where neither works, a launch that must be isolated refuses, naming the reasons of both tiers: every launch through the
 chooser in a hosted run (its entry calls `require_agent_isolation()` once at start-up, so a host where neither works refuses before
 anything runs), and a specialist's wherever `HYPERLOOM_SPECIALIST_USER` is set. Any other launch runs unconfined as
-before; `announce_agent_isolation()`, which the optimize command calls at start-up, then logs one WARNING
-(`agents run unconfined on this host, as before: they can read this account's files and credentials (<reasons>)`), and
-the session report (`reports/final.md` and `final.json`'s `agent_isolation`) carries its line (`agent isolation:
-specialists <account|bwrap|none|refused>, sandboxes <...> (bubblewrap X.Y.Z PATH): <reasons>`). A launch that runs
-unconfined although start-up found bubblewrap usable (its probe gave no answer in time on a loaded host, say, or a
-`claude` CLI with no login in its environment) logs that WARNING itself, once per process, and the report adds
-`agent isolation: N agent launches ran unconfined: <reasons>`.
+before; `announce_agent_isolation()`, which a session calls when its first agent sandbox finds no isolation, then logs
+one WARNING (`agents run unconfined on this host, as before: they can read this account's files and credentials
+(<reasons>)`). A launch that runs unconfined although bubblewrap was found usable (its probe gave no answer in time on
+a loaded host, say, or a `claude` CLI with no login in its environment) logs that WARNING itself, once per process.
 
 A multi-branch session's local agent sandboxes (autonomous branches, the dossier pass, dev leases) run every command
 of one sandbox in one bubblewrap sandbox whose user and pid namespaces all its commands share, so a server one command
@@ -163,7 +152,7 @@ topology (`MASTER_ADDR`, `MASTER_PORT`, `WORLD_SIZE`, `RANK`, `LOCAL_RANK`, `LOC
 `ROLE_RANK`, `PET_*`, `OMPI_*`, `PMIX_*`, `PMI_*`, `SLURM_*`, `TORCHELASTIC_*`), `XDG_*` or `GIT_*`; with the
 app's `PATH`, `PYTHONPATH`, `LANG` and `LC_ALL` and the LLM gateway with its credentials (`ANTHROPIC_*`, `OPENAI_*`,
 `CLAUDE_CODE_OAUTH_TOKEN`, Bedrock's AWS variables, the session id, the prompt-cache TTL, the proxies and CA bundle;
-the same names a single-branch specialist gets, credentials withheld under
+the same names a specialist gets, credentials withheld under
 `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`); and with `HOME`, `CLAUDE_CONFIG_DIR` and `TRITON_CACHE_DIR` of
 the sandbox's own (an agent's home is `sandbox/home` in its
 branch's session directory, where its Claude CLI's transcripts are read from). A Claude CLI there logs in only through
@@ -208,7 +197,7 @@ ignored), which the layer's `start.sh` sets to its own; with the variable unset,
 uses bubblewrap. `hyperloom-multibranch hosted run` checks before anything it launches runs: where neither tier
 works, the run ends with a final `exit.json` (return code 2) whose `error` names both reasons; a probe that gave no
 answer in time ends the leg without one, so the host starts it again. The probe (`python -I -m
-hyperloom_common.bwrap probe [--bwrap PATH]`) refuses a setuid bubblewrap and one older than 0.5.0, then runs a canary
+hyperloom.common.isolation.bwrap probe [--bwrap PATH]`) refuses a setuid bubblewrap and one older than 0.5.0, then runs a canary
 sandbox and checks from inside that its masks, read-only binds, pid namespace, capabilities and `no_new_privs` hold
 and that `/dev/null` takes a write and reads back empty. It runs once per process for each binary, interpreter, ids,
 namespaces and user-namespace sysctls; one that gives no answer within 10 s is not kept, and refuses a hosted start-up
@@ -241,7 +230,7 @@ machine's, naming both reasons as its choice found them; a bubblewrap whose prob
 refused but logged, and each build asks again.
 
 A multi-branch session records in its manifest and `MB-report.json` (`agent_isolation`) how the paths that launch its
-agents and tests start them (`hyperloom_multibranch.scheduling.launch_isolation`): its specialists as the agent runner's
+agents and tests start them (`hyperloom.session.launch_isolation`): its specialists as the agent runner's
 chooser gives them now (`account`, `bwrap`, else `none` with the reasons, or `refused` where they must be isolated and
 no tier can); its agent and dev sandboxes and its tests on this host as their choosers give them now (`bwrap`, else
 `none` with the reasons, or `refused` in a hosted run whose layer bubblewrap cannot sandbox them), or `hosted` when the

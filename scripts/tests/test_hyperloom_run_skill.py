@@ -100,24 +100,11 @@ def _health_check(workspace: Path, run_env: Path) -> str:
     ).stdout
 
 
-#: The session's command line before ``hyperloom run`` hands over to the multi-branch package, and after.
-SESSION_ARGV = {
-    "hyperloom": ["hyperloom", "run", "--model", "m", "--launch-info-file", "{info}"],
-    "hyperloom_multibranch": [
-        "hyperloom_multibranch",
-        "run",
-        "--model",
-        "m",
-        "--launch-info-file",
-        "{info}",
-        "--max-branches",
-        "1",
-    ],
-}
+#: The session's command line: ``hyperloom run`` runs the session in its own process.
+SESSION_ARGV = ["hyperloom", "run", "--model", "m", "--launch-info-file", "{info}"]
 
 
-@pytest.mark.parametrize("module", SESSION_ARGV)
-def test_health_check_tells_a_starting_session_from_one_that_exited(tmp_path: Path, module: str) -> None:
+def test_health_check_tells_a_starting_session_from_one_that_exited(tmp_path: Path) -> None:
     """Before the launch-info file exists, the session is found by the file its command line names."""
     runs = tmp_path / "run launches (1) c++ a[b |x"
     runs.mkdir()
@@ -130,10 +117,10 @@ def test_health_check_tells_a_starting_session_from_one_that_exited(tmp_path: Pa
         encoding="utf-8",
     )
     fake = tmp_path / "fake"
-    (fake / module).mkdir(parents=True)
-    (fake / module / "__init__.py").touch()
-    (fake / module / "__main__.py").write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
-    argv = [arg.format(info=launch_info) for arg in SESSION_ARGV[module]]
+    (fake / "hyperloom").mkdir(parents=True)
+    (fake / "hyperloom" / "__init__.py").touch()
+    (fake / "hyperloom" / "__main__.py").write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    argv = [arg.format(info=launch_info) for arg in SESSION_ARGV]
     session = subprocess.Popen(
         [sys.executable, "-m", *argv],
         cwd=fake,
@@ -148,10 +135,73 @@ def test_health_check_tells_a_starting_session_from_one_that_exited(tmp_path: Pa
     assert "starting=false" in _health_check(tmp_path, run_env).splitlines()
 
 
+#: Each launch form of a session and its children, by its command line after the interpreter, and whether the
+#: probe must find it.  ``{bin}`` is a directory of console scripts.
+PROBED_PROCESSES = {
+    "run": (["-m", "hyperloom", "run", "--model", "m"], True),
+    "console script": (["{bin}/hyperloom", "final-only", "s"], True),
+    "conc-sweep": (["-m", "hyperloom", "conc-sweep", "s"], True),
+    "multibranch console script": (["{bin}/hyperloom-multibranch", "run"], True),
+    "hosted session": (["-m", "hyperloom.cli.session", "hosted", "run"], True),
+    "specialist": (["-m", "hyperloom.specialist.backends.codex_cli"], True),
+    "host check": (["-m", "hyperloom", "check", "/model"], False),
+}
+
+
+def test_gpu_probe_finds_every_session_the_host_check_finds_and_not_itself(tmp_path: Path) -> None:
+    """The probe's session scan matches the command lines the host check's ``STALE_PROCESS_PATTERNS`` match, of a
+    session however it was started and of its children, and not ``hyperloom check`` or the probe's own shell; the
+    pid file of a session started by the launch block reads as live."""
+    from hyperloom.host_setup.check import STALE_PROCESS_PATTERNS
+
+    (probe,) = [block for block in _section_blocks("Before every launch") if "pgrep -af" in block]
+    fake, bin_dir, runs = tmp_path / "fake", tmp_path / "bin", tmp_path / "data" / "run-launches"
+    for module in ("hyperloom", "hyperloom/cli", "hyperloom/specialist", "hyperloom/specialist/backends"):
+        (fake / module).mkdir(parents=True)
+        (fake / module / "__init__.py").touch()
+    sleep = "import time\ntime.sleep(60)\n"
+    for script in ("hyperloom/__main__.py", "hyperloom/cli/session.py", "hyperloom/specialist/backends/codex_cli.py"):
+        (fake / script).write_text(sleep, encoding="utf-8")
+    bin_dir.mkdir()
+    for name in ("hyperloom", "hyperloom-multibranch"):
+        (bin_dir / name).write_text(sleep, encoding="utf-8")
+    runs.mkdir(parents=True)
+    assets = tmp_path / "src" / "hyperloom" / "host_setup" / "assets"
+    assets.mkdir(parents=True)
+    (assets / "install.sh").touch()
+    (assets / "runtime_env.sh").write_bytes((REPO_ROOT / assets.relative_to(tmp_path) / "runtime_env.sh").read_bytes())
+    (tmp_path / ".env").write_text(f"USER_DATA_PATH={tmp_path / 'data'}\n", encoding="utf-8")
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "REPO_ROOT": str(tmp_path)}
+    processes = {
+        name: subprocess.Popen(
+            [sys.executable, *(arg.format(bin=bin_dir) for arg in argv)], cwd=fake, env={**os.environ, "PYTHONPATH": ""}
+        )
+        for name, (argv, _) in PROBED_PROCESSES.items()
+    }
+    try:
+        (runs / "run_t.pid").write_text(f"{processes['run'].pid}\n", encoding="utf-8")
+        shell = subprocess.Popen(
+            ["bash", "-c", probe], cwd=tmp_path, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+        )
+        out, _ = shell.communicate(timeout=60)
+    finally:
+        for process in processes.values():
+            process.kill()
+            process.wait()
+
+    found = {int(line.split()[0]) for line in out.splitlines() if line.split()[0].isdigit()}
+    assert "prior_pid_live=true" in out.splitlines()
+    assert shell.pid not in found
+    for name, (argv, expected) in PROBED_PROCESSES.items():
+        command_line = " ".join([sys.executable, *(arg.format(bin=bin_dir) for arg in argv)])
+        assert any(pattern in command_line for pattern in STALE_PROCESS_PATTERNS) is expected, name
+        assert (processes[name].pid in found) is expected, name
+
+
 #: Each block an agent runs in a later shell of its own, with the command line it must reach there.
 LATER_SHELLS = {
     "Agent map review": ["-m", "hyperloom", "review", "show", "--session", "{session}"],
-    "Concurrency sweep points left": ["-m", "hyperloom_multibranch", "conc-sweep", "{session}", "--launch-info-file"],
+    "Concurrency sweep points left": ["-m", "hyperloom", "conc-sweep", "{session}", "--launch-info-file"],
 }
 _LAUNCH_COMMAND = re.compile(r'"\$PYTHON" -m hyperloom run .*?--launch-info-file "\$LAUNCH_INFO_FILE"', re.DOTALL)
 _FINAL_ONLY_COMMAND = re.compile(r'^\s*("\$PYTHON" -m hyperloom final-only .*)$', re.MULTILINE)

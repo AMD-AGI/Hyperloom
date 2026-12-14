@@ -17,7 +17,7 @@ optional; defaults are safe for standard single-node deployments.
 | `HYPERLOOM_`<br>`FRAMEWORK_PYTHON` | Unset | Explicit interpreter that launches the server for a from-source build (the venv Python the artifact was compiled against).  Set automatically from `FrameworkRuntime.runtime_python_exe` through `apply_runtime_override` into the per-variant YAML `benchmark.envs`.  Both backends export that mapping to the server env; the bypass backend additionally uses this value as the `python -m` interpreter.  Operators normally do not set this by hand. |
 
 A multi-branch session's native builds read these from the `build.env` that
-`python -m hyperloom_multibranch.toolbox.build_setup` writes; source it before
+`python -m hyperloom.toolbox.build_setup` writes; source it before
 `hyperloom-multibranch run` rather than setting them by hand:
 
 | Variable | Default | Description |

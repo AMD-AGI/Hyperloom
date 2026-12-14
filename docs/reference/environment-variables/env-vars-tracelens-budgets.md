@@ -6,7 +6,9 @@ myst:
 ---
 # Hyperloom TraceLens analysis budgets
 
-Read only by the `agent` route of the [optional TraceLens report](env-vars-tracelens-report.md).
+Read only by the `agent` route of the TraceLens analysis
+(`python -m hyperloom.trace_analysis.tracelens.tracelens_analysis --route agent`); the
+[optional TraceLens report](env-vars-tracelens-report.md) a session starts takes `non-llm`.
 On the Claude backend, the TraceLens analysis session bounds each wait for the
 next SDK message: the in-process SDK has no read timeout, so a stalled gateway
 would otherwise hold the session. Both limits measure inactivity, not total

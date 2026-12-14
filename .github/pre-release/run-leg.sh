@@ -70,7 +70,7 @@ SRC_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PROMPTS_DIR="$SCRIPT_DIR/prompts/pre-release"
 
 LEG_ID_RE='^(baremetal|docker)-(sglang|vllm|atom)-12h$'
-# Mirrors COMPLETED_REASONS in hyperloom_multibranch/scheduling/stops.py.
+# Mirrors COMPLETED_REASONS in hyperloom/scheduling/stops.py.
 COMPLETED_REASONS="time_exhausted gpu_hours_exhausted llm_budget_exhausted judge_stopped finished_after_restart"
 # Keys copied from the caller's env into .env when set. The EXIT trap scrubs the
 # secret ones, and those setup writes there: the subscription token the installers
@@ -145,7 +145,7 @@ PY
 # "PASS stop_reason=..." or "FAIL <why>" for the session in $1 run by pid $2; nothing
 # while it still runs. The report decides before the process does: a session writes
 # its report at CLOSE, before its process exits. PASS restates the ran-its-course case
-# of session_status in hyperloom_multibranch/scheduling/stops.py, as
+# of session_status in hyperloom/scheduling/stops.py, as
 # a runner judging another process's files has no exit code to read. A mapped or
 # review_rejected session fails here: no leg passes --stop-after-map or
 # --autonomous-agent, so a leg that ends that way is broken.

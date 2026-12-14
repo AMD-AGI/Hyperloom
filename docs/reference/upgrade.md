@@ -354,6 +354,64 @@ The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. The modules behind the two commands are `hyperloom.host_setup.setup`
 and `hyperloom.host_setup.check`.
 
+### Required: the multi-branch modules moved into `hyperloom`
+
+The `hyperloom_multibranch` package is gone: its modules are `hyperloom`'s, and the
+single-branch packages `hyperloom.inference_optimizer` and `hyperloom.orchestrator`,
+which held only tests by then, are deleted. The `hyperloom` and
+`hyperloom-multibranch` commands, their options, output and exit codes, the files a
+session writes and the `hyperloom_multibranch.component_agents` entry-point group
+are unchanged. What changed is every module path a script, a launcher or out-of-tree
+code names. The old paths are gone, not forwarded: `python -m hyperloom_multibranch`
+prints `No module named hyperloom_multibranch`, and an import of an old path raises
+`ModuleNotFoundError`.
+
+Reinstall after upgrading a checkout (`pip install -e .`, or install the new wheel):
+the `hyperloom` command an earlier install generated still calls `hyperloom.cli:main`,
+which is now a package, and fails with `TypeError: 'module' object is not callable`.
+The reinstall regenerates the `hyperloom` and `hyperloom-multibranch` commands.
+
+| Before | Now |
+|---|---|
+| `python -m hyperloom_multibranch <command>` | `python -m hyperloom.cli.session <command>`, the `hyperloom-multibranch` command; `python -m hyperloom <command>` is `hyperloom <command>`, whose `run` opens one branch |
+| `python -m hyperloom_multibranch hosted run` | `python -m hyperloom.cli.session hosted run` |
+| `python -m hyperloom_multibranch.blackboard.rsi.lessons`, `.studies` | `python -m hyperloom.blackboard.rsi.lessons`, `.studies` |
+| `python -m hyperloom_multibranch.enablement.environment` | `python -m hyperloom.enablement.environment` |
+| `python -m hyperloom_multibranch.toolbox.build_setup` | `python -m hyperloom.toolbox.build_setup` |
+| `python -I -m hyperloom_common.bwrap probe` | `python -I -m hyperloom.common.isolation.bwrap probe` |
+| `hyperloom_multibranch.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` | `hyperloom.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` |
+| `hyperloom_multibranch.scheduling.settings`, `.reference`, `.layout`, `.clock`, `.manifest`, `.processes`, `.launch_isolation`, `.specialist_reach`, `.peers`, `.local_peers`, `.llm`, `.experience_kb`, `.prelude_reader`, `.requests` | `hyperloom.session.settings` and the same module names under `hyperloom.session` |
+| `hyperloom_multibranch.scheduling.session_base`, `.session_image`, `.session_environment` | `hyperloom.session.base`, `.image`, `.environment` |
+| `hyperloom_multibranch.scheduling.roster.RosterCaps`, `.BranchKind` | `hyperloom.session.settings.RosterCaps`, `.BranchKind` |
+| `hyperloom_multibranch.cli` | `hyperloom.cli.session` |
+| `hyperloom_multibranch.cli_options`, `.cli_pin_options`, `.cli_power_options` | `hyperloom.cli.options`, `.pin_options`, `.power_options` |
+| `hyperloom_multibranch.operator_options`, `.run_defaults`, `.gpu_power_apply` | `hyperloom.cli.operator_options`, `.run_defaults`, `.gpu_power_apply` |
+| `hyperloom_multibranch.contracts` and its modules | `hyperloom.contracts` and the same module names; the names of `contracts.toolbox` are imported from `hyperloom.contracts.toolbox` |
+| `hyperloom_multibranch.frameworks` and its modules | `hyperloom.frameworks.traits` and the same module names |
+| `hyperloom.cli` | `hyperloom.cli.main` |
+| `hyperloom.multibranch_entry` | removed: `hyperloom run` calls `hyperloom.cli.session` in its own process |
+| `hyperloom.bringup` | `hyperloom.enablement.bringup` |
+| `hyperloom.specialist_prompts.native_discovery`, `.prompt_rules` | `hyperloom.specialist.native_discovery`, `.prompt_rules` |
+| `hyperloom.common.agent_isolation`, `.confinement` | `hyperloom.common.isolation.agent_isolation`, `.confinement` |
+| `hyperloom_common.bwrap` | `hyperloom.common.isolation.bwrap` |
+| `hyperloom_common.hf_cache`, `.proxy_names` | `hyperloom.common.hf_cache`, `.proxy_names` |
+| `hyperloom_common.llm.token_usage` | `hyperloom.common.token_usage` |
+| `hyperloom_common.kb_store_local` | `hyperloom.recipe_kb.kb_store_local` |
+| `hyperloom.sandbox.local_sandbox.SGLANG_JIT_CACHE_ENV` | `hyperloom.common.outside_facts.SGLANG_JIT_CACHE_ENV` |
+| `hyperloom.inference_optimizer`, `hyperloom.orchestrator` | removed |
+
+`hyperloom run`, `final-only`, `review`, `enablement` and `conc-sweep` now run the
+session in their own process instead of replacing it with
+`python -m hyperloom_multibranch`. A session's command line is therefore the one it
+was started with, `…/hyperloom run …` or `python -m hyperloom run …`; a hosted leg's
+is `python -m hyperloom.cli.session hosted run`, and the specialist processes it
+starts are `python -m hyperloom.specialist.…`. A watcher that finds a session by
+its command line matches these; `hyperloom check` already does.
+
+A `rebuild.sh` that `hyperloom enablement` wrote before this release ends with
+`python -m hyperloom_multibranch.enablement.environment` and fails there. Run
+`hyperloom enablement` again under this release for a new one.
+
 ### Required: `hyperloom conc-sweep` sweeps a multi-branch session
 
 `hyperloom conc-sweep SESSION_DIR` is now `hyperloom-multibranch conc-sweep

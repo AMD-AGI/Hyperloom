@@ -171,7 +171,7 @@ run:
   framework, TP/EP, concurrency, ISL/OSL, precision, budget, and advanced
   `hyperloom run` flags.
 
-Every demo starts a single-branch `hyperloom run` session and loads the
+Every demo starts a one-branch `hyperloom run` session and loads the
 [`hyperloom-run`](../src/hyperloom/skills/hyperloom-run/SKILL.md) skill for the
 checks before the launch, the launch itself, watching the session and the report.
 The preset demos reuse the values already in `.env`, so nothing is re-entered.

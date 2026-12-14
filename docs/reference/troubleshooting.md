@@ -149,7 +149,7 @@ agent that diagnoses or restarts the session for you.
 ## Codex SDK turns stall
 
 **Symptom**: On code paths that use the shared Codex SDK session helper
-(orchestrator Codex turns via `run_codex_turn`), one or
+(`run_codex_turn`), one or
 more of:
 
 * A Codex stage hits its phase budget with no declared output.

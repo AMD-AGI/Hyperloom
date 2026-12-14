@@ -110,7 +110,7 @@ repos:
         entry: python scripts/check_cli_references.py
         language: system
         pass_filenames: false
-        files: (SKILL\.md|/actions/[^/]+\.md|/prompts/.+|/references/.+\.md|^src/hyperloom/cli\.py)$
+        files: (SKILL\.md|/actions/[^/]+\.md|/prompts/.+|/references/.+\.md|^src/hyperloom/cli/.+\.py)$
 
   # --- Architecture contracts in .importlinter (mirrors lint.yml) ---
   - repo: local

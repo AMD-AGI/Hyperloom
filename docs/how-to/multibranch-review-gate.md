@@ -59,7 +59,7 @@ hyperloom review --session <MB session dir> reject --note "why"
 
   ```bash
   PYTHONPATH=<hyperloom checkout>/src python3 -c 'import argparse, sys
-  from hyperloom_multibranch.scheduling import review
+  from hyperloom.scheduling import review
   p = argparse.ArgumentParser(); review.add_parser(p.add_subparsers(dest="command"))
   sys.exit(review.main(p.parse_args(["review", *sys.argv[1:]])))' approve --session <dir> --note "why"
   ```

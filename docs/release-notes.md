@@ -22,6 +22,20 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **The multi-branch modules are part of `hyperloom`; module paths changed.** **Breaking:** the
+  `hyperloom_multibranch` package is gone and its modules are `hyperloom`'s (`hyperloom_multibranch.scheduling` is
+  `hyperloom.scheduling`, but the modules a session is built from are `hyperloom.session`'s, `hyperloom_multibranch.cli` is `hyperloom.cli.session`, the former `hyperloom.cli` module
+  is `hyperloom.cli.main`); `hyperloom.inference_optimizer`, `hyperloom.orchestrator` and
+  `hyperloom.multibranch_entry` are deleted, and the bubblewrap probe is
+  `python -I -m hyperloom.common.isolation.bwrap probe`. No old module path is forwarded:
+  `python -m hyperloom_multibranch` prints `No module named hyperloom_multibranch`, and a `rebuild.sh` an earlier
+  `hyperloom enablement` wrote fails at its last line. The `hyperloom` and `hyperloom-multibranch` commands, their
+  options and output, the files a session writes and the `hyperloom_multibranch.component_agents` entry-point group
+  are unchanged. `hyperloom run`, `final-only`, `review`, `enablement` and `conc-sweep` run the session in their own
+  process, so its command line stays `hyperloom run …`; a hosted leg runs `python -m hyperloom.cli.session hosted
+  run`. Reinstall (`pip install -e .` or the new wheel) to regenerate the `hyperloom` and `hyperloom-multibranch`
+  commands: one an earlier editable install generated fails with `TypeError: 'module' object is not callable`. See [Upgrade](reference/upgrade.md#required-the-multi-branch-modules-moved-into-hyperloom).
+
 - **A multi-branch command can set the power cap and the performance level its session declares, and puts them
   back.** `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` take
   `--apply-gpu-power-settings`, the option `hyperloom optimize` had. On the cards of the command's integer

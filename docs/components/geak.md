@@ -15,9 +15,9 @@ deterministic JS Workflows — `e2e_workflow` for whole-model serving throughput
 for single kernels — with a deterministic control plane (budget loop, parallel fan-out, verification,
 stop conditions) that invokes LLM agents only for judgment.
 
-Within Hyperloom, GEAK is the whole-pipeline end-to-end optimization delegate: when a workload is
-handed off, the orchestrator invokes GEAK once at the kernel-agent phase through the stable
-`interface/run_e2e.py` contract (a `handoff.json` in, a `result.json` back). Parallel exploration of
+Within Hyperloom, GEAK is a whole-pipeline end-to-end optimization agent: a session runs it as the agent of
+an autonomous branch, through the stable `interface/run_e2e.py` contract (a `handoff.json` in, a `result.json`
+back). Parallel exploration of
 candidate kernels then happens inside GEAK's Workflows on the on-box GPUs.
 
 - **Source**: <https://github.com/AMD-AGI/GEAK>
@@ -25,14 +25,13 @@ candidate kernels then happens inside GEAK's Workflows on the on-box GPUs.
 
 ## Role in Hyperloom
 
-Hyperloom uses GEAK as the whole-pipeline e2e delegate when
-`KERNEL_OPT_BACKEND_ORDER=geak` (the bare-metal default). In this mode the
-orchestrator hands the optimization workload to
-`src/hyperloom/orchestrator/kernel/geak_runner.py`, which resolves the
-GEAK checkout and launches GEAK's e2e runner (`interface/run_e2e.py`) with the
-generated session context.
+A multi-branch session runs GEAK only when asked to: `hyperloom run --autonomous-agent
+https://github.com/AMD-AGI/GEAK` opens one branch whose agent is GEAK's end-to-end workflow.
+`src/hyperloom/specialist/geak_interface.py` recognises the checkout by its `interface/run_e2e.py`, writes the
+handoff for the branch and reads each accepted configuration of the result as the branch's keep. See
+[GEAK on an autonomous branch](../how-to/run-multibranch.md#geak-on-an-autonomous-branch).
 
-When GEAK owns the phase it runs the whole optimization loop itself — both the
+On its branch GEAK runs the whole optimization loop itself — both the
 end-to-end serving optimization *and* the per-kernel work underneath it, since
 GEAK's `e2e_workflow` recursively drives `kernel_workflow` to author and tune the
 individual hot kernels worth fixing. See
@@ -112,8 +111,7 @@ has no visible devices and no id list can be truthful. `gpu_ids` still carries
 `0..tp-1` — a falsy `gpu_ids` is read as "unset" and falls back to exactly those
 ids anyway (`interface/run_e2e.py`), so an empty string would buy nothing and
 lose the ability to say why. A consumer must treat those ids as placeholders and
-not launch on them; the orchestrator also logs the condition at ERROR, because a
-GEAK run that dies on an invalid device ordinal is otherwise unexplainable.
+not launch on them.
 
 ## GEAK documentation
 
