@@ -20,6 +20,13 @@ every head costs a test each time. The session's base image is fixed, and
 :func:`~hyperloom.repo.merge.carry` refuses a candidate that moves it, so an image is never one of the
 things a change names here.
 
+One merge attempt comes back on the same head: a merge test an earlier run of the session left with no answer. A run
+that ends takes its merge tests back, and the run that carries the session on finds the head where it was. Each
+commit of such a test was recorded as tried on that head when the toolbox took the test, so it would wait for
+another merge to move the head, with a gain the session measured once and never landed, or never measured at all.
+The run that finds it offers it once more on that head, unless what its test said is an answer about its own change.
+Once this run has started a merge test of it, it is offered once per head again.
+
 An answer the rule gate measured is released at most once: a candidate not stackable on
 :data:`NOT_STACKABLE_ANSWERS` integration heads is not offered again, whatever later merges change. A change that
 names a file every change of its kind patches is released by nearly every merge, and a head that only grows by
@@ -165,6 +172,7 @@ class Candidates:
         self._patched: dict[str, frozenset[str]] = {}
         self._infra_ended: dict[str, set[str]] = {}
         self._superseded: set[str] = set()
+        self._started: set[str] = set()
         self._retractions: dict[str, bool] = {}
 
     async def offered_on(self, head: str) -> tuple[CommittedCommit, ...]:
@@ -194,6 +202,12 @@ class Candidates:
 
         self._superseded.add(request_id)
 
+    def record_started(self, request_id: str) -> None:
+        """Note ``request_id``, a merge test this run of the session started: a pending merge test that is not noted
+        here is one an earlier run left (:meth:`_left_unanswered`)."""
+
+        self._started.add(request_id)
+
     async def _retracted(self, committed: tuple[CommittedCommit, ...]) -> set[str]:
         """The commits a retraction on their branch was committed on top of. The retraction undoes a change one of them
         made, and merging it carries what the others changed; any of them merged alone could carry the change its own
@@ -218,12 +232,31 @@ class Candidates:
             return False
         if last is None:
             return True
-        if last.integration_head == head or last.outcome is MergeOutcome.ALREADY_ON_HEAD:
+        if last.outcome is MergeOutcome.ALREADY_ON_HEAD:
             return False
+        if last.integration_head == head:
+            return await self._left_unanswered(commit.commit_id, last)
         if not await self._answered_the_change(commit.commit_id, last):
             return True
         own = await self._touched_between(_merge_base(commit, unmerged), commit.commit_id)
         return bool(own & await self._touched_between(last.integration_head, head))
+
+    async def _left_unanswered(self, candidate: str, last: MergeState) -> bool:
+        """Whether ``last``, a merge attempt on the head now offered on, is a merge test an earlier run of the session
+        left with no answer about ``candidate``.
+
+        It is one that is still ``PENDING``, that this run did not start (:meth:`record_started`), and that is no
+        answer about the candidate's own change (:meth:`_answered_the_change`): a test taken back before it ended, one
+        that measured and whose merge was never concluded, or one the infrastructure ended. A merge skipped untested
+        is none: a conflict is the same on the same head. A test this run started is none either, so a merge whose
+        regression set did not run clean is not tested again and again on a head that does not move.
+        """
+
+        if last.outcome is not MergeOutcome.PENDING or last.request_id is None:
+            return False
+        if str(last.request_id) in self._started:
+            return False
+        return not await self._answered_the_change(candidate, last)
 
     async def _answered_the_change(self, candidate: str, last: MergeState) -> bool:
         """Whether ``last`` settled something about ``candidate``'s own change rather than about the head it met.

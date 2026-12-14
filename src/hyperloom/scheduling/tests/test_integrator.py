@@ -220,6 +220,8 @@ class Bench:
     integrator: Integrator
     decisions: Path
     regression: FakeRegressionCheck
+    #: The integrator of a run that carries the session on: a new one over the same repository, records and checks.
+    next_run: Callable[[], Integrator]
 
     def handle(self, role: Role) -> LocalBlackboard:
         return LocalBlackboard(self.root_dir, Writer(role, role.value), clock=self.clock)
@@ -326,12 +328,16 @@ async def _bench(
     records = MergeRecords(merger, DecisionLog(decisions, Clock(now=clock)))
     regression = FakeRegressionCheck()
     checks = SessionChecks(tests, gate, regression)
-    integrator = (BundlingIntegrator if bundles else Integrator)(records, repo, checks, resolver, Clock(clock, _poll))
-    integrator.options = options
+
+    def run() -> Integrator:
+        made = (BundlingIntegrator if bundles else Integrator)(records, repo, checks, resolver, Clock(clock, _poll))
+        made.options = options
+        return made
+
     texts = (CANDIDATE_TEXT, CONFLICTING_TEXT) if conflicting else (CANDIDATE_TEXT,)
     patches = tuple([await repo.store_patch(COMPONENT, text) for text in texts])
     deltas = {"c1": _change("c1", patches), "c2": _change("c2")}
-    made = Bench(blackboard, clock, repo, root, {}, deltas, toolbox, completion, integrator, decisions, regression)
+    made = Bench(blackboard, clock, repo, root, {}, deltas, toolbox, completion, run(), decisions, regression, run)
     await _commit_specialist_work(made, invalid, foundation, tags)
     return made
 
@@ -570,6 +576,34 @@ async def test_an_improving_merge_the_regression_set_fails_stays_pending_and_is_
     assert merged is not None and (merged.candidate, merged.outcome) == (c2, MergeOutcome.MERGED)
     assert retried is not None and (retried.candidate, retried.onto) == (bench.commits["c1"], merged.merged_commit)
     assert retried.outcome is MergeOutcome.MERGED
+
+
+async def test_a_merge_an_earlier_run_never_concluded_is_tested_once_more_on_its_head_by_the_run_that_carries_on(
+    tmp_path: Path,
+) -> None:
+    """A run ends with ``c1``'s merge measured and never landed, as a round cut at a run's end leaves one. The head
+    stands where it was, and ``c1`` is recorded as tried on it: without a second test there it would wait for another
+    merge to move the head."""
+
+    bench = await _bench(tmp_path, tags=("c1",))
+    bench.regression.failures = {bench.root: "case kv-overflow reproduced"}
+    left = await _one(bench)
+    assert left is not None and left.outcome is MergeOutcome.PENDING
+    assert await _one(bench) is None, "the run that tested it does not test it again on the same head"
+
+    bench.integrator = bench.next_run()
+    still = await _one(bench)
+
+    assert still is not None and (still.candidate, still.onto) == (bench.commits["c1"], bench.root)
+    assert still.outcome is MergeOutcome.PENDING and len(bench.merge_tests()) == 2
+    assert await _one(bench) is None, "and the run that carried on tests it there once"
+
+    bench.regression.failures = {}
+    bench.integrator = bench.next_run()
+    landed = await _one(bench)
+
+    assert landed is not None and (landed.candidate, landed.onto) == (bench.commits["c1"], bench.root)
+    assert landed.outcome is MergeOutcome.MERGED and len(bench.merge_tests()) == 3
 
 
 @pytest.mark.parametrize(("value", "verdict"), [(1005.0, "flat"), (950.0, "regressed")], ids=["flat", "regressed"])

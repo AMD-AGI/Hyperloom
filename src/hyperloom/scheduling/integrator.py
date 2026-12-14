@@ -5,7 +5,8 @@
 
 Candidates are the blackboard's committed specialist commits, whatever became of the branch that made them: those a
 round superseded, then those no merge attempt took yet, then the others coming back, each in the order the blackboard
-gives them (foundation fixes first, then by their own gain). Each is tried once per integration head, until it is
+gives them (foundation fixes first, then by their own gain). Each is tried once per integration head, and once more
+on a head where an earlier run of the session left its merge test with no answer, until it is
 merged or found already on the head,
 except that one the rule gate measured as not stackable waits until a later merge changes something its own change
 names, and is not offered again once measured not stackable on
@@ -861,6 +862,8 @@ class Integrator:
 
     async def _judge(self, merge: RepoMerge, pending: MergeReport, request_id: str) -> _Tested:
         self._round[pending.candidate].request_id = request_id
+        # Noted before the attempt is recorded: a look that reads the attempt must find it is this run's.
+        self._candidates.record_started(request_id)
         attempt = MergeAttempt(merge.carried, merge.onto, request_id, resolved_patches=merge.resolved_patches)
         await self._blackboard.record_merge_attempt(attempt)
         tested = replace(
