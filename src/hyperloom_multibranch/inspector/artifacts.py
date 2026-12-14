@@ -28,6 +28,7 @@ BULK_MIN_FILES = 200
 _UNPARSED_ROW_CHARS = 2000
 _SKIP_DIRS = {"__pycache__", "aiter_jit_backup", "node_modules"}
 _GIT_DIR = ".git"
+_ENV_FILE_PREFIX = ".env"
 # What makes a directory a git directory, as git itself tells one (``is_git_directory``): a bare repository is one.
 _GIT_DIR_FILES, _GIT_DIR_DIRS = {"HEAD"}, {"objects", "refs"}
 
@@ -97,7 +98,7 @@ def resolve_inside(session_dir: Path, rel: str) -> Path | None:
         return None
     if root != target and root not in target.parents:
         return None
-    if target.name.startswith(".env"):
+    if target.name.startswith(_ENV_FILE_PREFIX):
         return None
     return target
 
@@ -128,9 +129,9 @@ def index(session_dir: Path) -> ArtifactIndex:
             dirs[:] = []
             out.append(_repository_entry(here, here.relative_to(session_dir).as_posix()))
             continue
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".env"))
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith(_ENV_FILE_PREFIX))
         for name in sorted(files):
-            if name.startswith(".env"):
+            if name.startswith(_ENV_FILE_PREFIX):
                 continue
             path = Path(dirpath) / name
             rel = path.relative_to(session_dir).as_posix()
