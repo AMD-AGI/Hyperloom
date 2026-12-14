@@ -145,8 +145,7 @@ the installed framework:
   does not know is refused, never dropped (`flag_unknown`). A flag the parser would
   take only as a prefix of an option (`--por` for `--port`) is refused the same way,
   naming the option to spell in full; SGLang's `--tp` is the one prefix that passes.
-  A candidate's flag fails the candidate; a flag from the base or the operator stops
-  the session. A flag in `server.pinned_unset` that the parser has no option for is
+  The refusal names the layer that set the flag. A flag in `server.pinned_unset` that the parser has no option for is
   refused too (`pinned_arg_changed`, charged to the base layer), since such a pin,
   most likely a misspelt name, holds nothing.
 - **Import roots.** The same probe records, under `framework.import_roots` in
@@ -229,9 +228,8 @@ that set each flag and environment variable and what it overrode:
 
 1. the frozen base;
 2. the operator's layer: removals, then additions;
-3. the candidate's layer: removals, then additions;
-4. the golden layer, when the round applies it;
-5. the guard: the model path, address and GPU masks of the round
+3. the golden layer, when the round applies it;
+4. the guard: the model path, address and GPU masks of the round
    (`ROCR_VISIBLE_DEVICES` the round's cards, `HIP_VISIBLE_DEVICES` `0..n-1`;
    no other layer may set these, `HSA_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`
    or `GPU_DEVICE_ORDINAL`, and a recipe's own are stripped),
@@ -245,14 +243,13 @@ that set each flag and environment variable and what it overrode:
    such a round's boot; and, for SGLang, `SGLANG_CUDA_COREDUMP_BEFORE_CRASH=0`:
    a round's processes write no core dump, so the 60 s a crashing server
    otherwise waits for its workers' GPU core dumps would only hold the cards;
-6. the runner's layer: the environment and floors a host needs, and the
-   framework's metrics switch (`--enable-metrics` for SGLang; vLLM and ATOM need none)
-   when the round samples KV telemetry;
-7. the profiler layer of a profile round.
+5. the runner's layer: the framework's metrics switch (`--enable-metrics` for
+   SGLang; vLLM and ATOM need none) when the round samples KV telemetry;
+6. the profiler layer of a profile round.
 
-Neither the operator's nor the candidate's layer may set what the guard or the
-runner owns, nor, under a golden layer, what golden owns
-(`golden_owned_touched`); such a layer is refused, not overridden. The ready
+The operator's layer may not set what the guard or the runner owns, nor, under
+a golden layer, what golden owns (`golden_owned_touched`); such a layer is
+refused, not overridden. The ready
 timeout and the core-dump switch are the exception: recipes raise the timeout
 for a slow start and a round's operator layer re-states its base's environment,
 so whatever a layer sets, the guard's value replaces it and `launch.json`
@@ -298,7 +295,7 @@ itself. Any group that may set one refuses the launch (`pinned_arg_changed`),
 whatever it carries: the flag under any of its spellings, a negation of it as a
 switch, a `--x.<key>` flag, an abbreviation of any of them and a one-letter
 spelling with a number attached, read as for a pin above. The refusal names the
-layer and the group (`--max-num-seqs is pinned unset; the candidate layer sets
+layer and the group (`--max-num-seqs is pinned unset; the user layer sets
 --max-num-seqs 64`); a layer that removes the flag keeps it unset. As for a
 pin, a long flag whose name is a strict prefix of the unset flag's is read as
 its abbreviation, so another option of the server that shares the prefix

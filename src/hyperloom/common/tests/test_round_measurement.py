@@ -22,7 +22,6 @@ from inference_suite.contracts import (
     AgentxResult,
     FailedStep,
     FixedMetrics,
-    LaunchDelta,
     MlperfResult,
     ProfileResult,
     RunStatus,
@@ -233,7 +232,7 @@ def test_a_profiled_agentx_round_is_diagnostic_only_and_succeeds() -> None:
 
 def test_an_agentx_round_served_with_the_prefix_cache_off_stays_a_valid_measurement() -> None:
     # The baseline prefix-cache refusal only judges a valid measurement, so the counts rule must not hide this round.
-    launch = _launch(candidate=LaunchDelta())
+    launch = _launch()
     assert "--disable-radix-cache" in launch.argv
     measurement = round_measurement(_agentx(), launch)
     assert measurement["valid_measurement"] is True

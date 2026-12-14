@@ -99,9 +99,9 @@ def test_a_round_that_applies_golden_says_so(staged, tmp_path):
 
 
 def test_the_last_context_flag_of_the_final_argv_is_the_served_context(staged, tmp_path):
-    candidate = LaunchDelta(args_add=("--context-length", "16384"))
+    user = LaunchDelta(args_add=("--context-length", "16384"))
 
-    assert _accepted(_accuracy_round(), staged, tmp_path, candidate=candidate).definition.max_length == 16384
+    assert _accepted(_accuracy_round(), staged, tmp_path, user=user).definition.max_length == 16384
 
 
 @pytest.mark.parametrize(
@@ -111,18 +111,18 @@ def test_the_last_context_flag_of_the_final_argv_is_the_served_context(staged, t
 def test_the_completion_budget_is_what_the_served_context_leaves_after_the_prompt_room(
     staged, tmp_path, served, max_tokens
 ):
-    candidate = LaunchDelta(args_add=("--context-length", str(served)))
+    user = LaunchDelta(args_add=("--context-length", str(served)))
 
-    plan = _accepted(_accuracy_round(), staged, tmp_path, candidate=candidate)
+    plan = _accepted(_accuracy_round(), staged, tmp_path, user=user)
 
     assert (plan.definition.max_length, plan.request.max_tokens) == (served, max_tokens)
     assert plan.definition.max_tokens_cap == max_tokens
 
 
 def test_a_smaller_completion_cap_fits_a_smaller_context(staged, tmp_path):
-    candidate = LaunchDelta(args_add=("--context-length", "16384"))
+    user = LaunchDelta(args_add=("--context-length", "16384"))
 
-    plan = _accepted(replace(_accuracy_round(), eval=_eval(max_tokens_cap=2048)), staged, tmp_path, candidate=candidate)
+    plan = _accepted(replace(_accuracy_round(), eval=_eval(max_tokens_cap=2048)), staged, tmp_path, user=user)
 
     assert (plan.definition.max_length, plan.request.max_tokens) == (16384, 2048)
 

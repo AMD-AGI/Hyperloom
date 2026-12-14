@@ -19,7 +19,7 @@ from pathlib import PurePosixPath
 from hyperloom_common.contract_fields import ContractFields, field_names
 from hyperloom_common.gpu_telemetry import fast_interval
 from inference_suite.argv import canonical_flag_name, is_flag, normalize_argv, parse_removal_specs
-from inference_suite.contracts.base_launch import _ENV_NAME, _OPTION, BaseLaunch, Workload
+from inference_suite.contracts.base_launch import _ENV_NAME, BaseLaunch, Workload
 
 CONFIG_SCHEMA = "inference-suite-config/1"
 DEFAULT_MAX_TOKENS_CAP = 4096
@@ -184,39 +184,6 @@ class LaunchDelta:
         )
 
 
-@dataclass(frozen=True)
-class RunnerLayer:
-    """The runner's own layer (D12), merged last: ``args_floor`` raises a flag's value to a floor, never lowers it."""
-
-    env_prepend: Mapping[str, str] = field(default_factory=dict)
-    env_set: Mapping[str, str] = field(default_factory=dict)
-    args_floor: Mapping[str, float] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "env_prepend", _env_map(self.env_prepend, "the runner's prepended env"))
-        object.__setattr__(self, "env_set", _env_map(self.env_set, "the runner's set env"))
-        both = sorted(set(self.env_prepend) & set(self.env_set))
-        if both:
-            raise ConfigError(f"the runner both prepends to and sets {', '.join(both)}")
-        floors = dict(_FIELDS.mapping(self.args_floor, "the runner's arg floors"))
-        for flag, floor in floors.items():
-            _FIELDS.matching(_OPTION, flag, "a runner floor's flag")
-            _FIELDS.number(floor, f"the floor of {flag}")
-        object.__setattr__(self, "args_floor", floors)
-
-    def to_document(self) -> dict[str, object]:
-        return {
-            "env_prepend": _sorted(self.env_prepend),
-            "env_set": _sorted(self.env_set),
-            "args_floor": _sorted(self.args_floor),
-        }
-
-    @classmethod
-    def from_document(cls, document: object) -> RunnerLayer:
-        fields = _FIELDS.known(document, field_names(cls), "the runner layer")
-        return cls(fields.get("env_prepend", {}), fields.get("env_set", {}), fields.get("args_floor", {}))
-
-
 def _pinned_args(value: object) -> tuple[str, ...]:
     """``value`` as normalized pinned groups: each a long flag and its values, no flag pinned twice."""
     pinned = normalize_argv(_FIELDS.string_tuple(value, "the pinned args"))
@@ -254,8 +221,6 @@ def _pinned_unset(value: object, pinned_args: tuple[str, ...]) -> tuple[str, ...
 _SERVER_KEYS = (
     "base",
     "user",
-    "candidate",
-    "runner",
     "golden",
     "model_path",
     "served_model_name",
@@ -277,8 +242,7 @@ _SERVER_KEYS = (
 class ServerConfig:
     """The launch layers on the base, and the runtime facts (paths, address, GPUs) that stay out of its identity.
 
-    ``user`` and ``candidate`` stay separate layers so a refused flag can be told apart: a candidate's is the
-    candidate's failure, a user's or base's stops the line. ``source_files`` are re-hashed before launch;
+    ``user`` is the one launch delta on the base. ``source_files`` are re-hashed before launch;
     ``env_inherit`` names the host environment the server may see. ``framework_python`` is the one interpreter the
     server runs in and the version probe and parser check read. ``import_packages`` are packages beside the
     framework's own whose import roots the probe records. ``cpus`` are the CPUs the server is pinned to; empty, it runs
@@ -296,8 +260,6 @@ class ServerConfig:
     framework_python: str
     golden: GoldenUse = GoldenUse.APPLY
     user: LaunchDelta = field(default_factory=LaunchDelta)
-    candidate: LaunchDelta = field(default_factory=LaunchDelta)
-    runner: RunnerLayer = field(default_factory=RunnerLayer)
     source_files: Mapping[str, str] = field(default_factory=dict)
     absent_source_files: tuple[str, ...] = ()
     import_packages: tuple[str, ...] = ()
@@ -340,8 +302,6 @@ class ServerConfig:
         document = {
             "base": self.base.to_document(),
             "user": self.user.to_document(),
-            "candidate": self.candidate.to_document(),
-            "runner": self.runner.to_document(),
             "golden": self.golden.value,
             "model_path": self.model_path,
             "served_model_name": self.served_model_name,
@@ -369,8 +329,6 @@ class ServerConfig:
         return cls(
             base=BaseRef.from_document(fields.get("base")),
             user=LaunchDelta.from_document(fields.get("user", {})),
-            candidate=LaunchDelta.from_document(fields.get("candidate", {})),
-            runner=RunnerLayer.from_document(fields.get("runner", {})),
             golden=fields.get("golden", GoldenUse.APPLY.value),
             model_path=fields.get("model_path"),
             served_model_name=fields.get("served_model_name"),
@@ -986,7 +944,6 @@ __all__ = [
     "ProfileConfig",
     "PromptDataset",
     "RunPaths",
-    "RunnerLayer",
     "ScriptableRunEnv",
     "ScriptableWorkload",
     "ServerConfig",
