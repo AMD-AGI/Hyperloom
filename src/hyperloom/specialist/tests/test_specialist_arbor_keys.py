@@ -4,7 +4,8 @@
 """The component keys an Arbor checkout declares decide what MB writes for it.
 
 A key that changes what Arbor runs, which the pinned Arbor lacks, refuses its start before it runs, naming the Arbor
-commit to pin; an input it can run without is left out, and its branch notes why.
+commit to pin; an input it can run without is left out, and its branch notes why. What MB says of the contract itself
+is written for a checkout that takes it and left out, without a note, for one that does not.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from hyperloom.contracts.blackboard.records import OpShares
 from hyperloom.specialist.agent_onboarding import make_ready
 from hyperloom.specialist.arbor_adapter import (
     BASE_LAUNCH_FILE,
+    BLOCK_KEYS,
+    CONTRACT_KEYS,
     KEY_SINCE,
     arbor_config,
     arbor_manifest,
@@ -40,7 +43,14 @@ from hyperloom.tests.agent_rig import (
     _spec,
     _write,
 )
-from hyperloom.tests.arbor_rig import CHECKOUT_FILES, GATED_COMPONENT, install_arbor, real_engine
+from hyperloom.tests.arbor_rig import (
+    CHECKOUT_FILES,
+    GATED_COMPONENT,
+    engine_config_errors,
+    engine_python,
+    install_arbor,
+    real_engine,
+)
 from hyperloom.tests.base_records import base_record, write_record
 
 #: An Arbor before the dossier pass and the root's profile (Arbor 15a46e6).
@@ -140,6 +150,42 @@ async def test_a_branch_on_an_arbor_without_the_profile_starts_without_it_and_sa
     component = json.loads((ready.source_dir / CONFIG_FILE).read_text())["component"]
     assert "profile" not in component and component["plan"]
     assert ready.notes == (f"{PINNED} has no component.profile (Arbor {KEY_SINCE['profile']}): started without it",)
+
+
+# -- what MB says of the contract itself -----------------------------------------------------------------------------
+
+
+def test_the_critic_s_veto_and_the_contract_mb_speaks_are_written_only_for_an_arbor_that_takes_them(
+    tmp_path: Path,
+) -> None:
+    current = _checkout(tmp_path / "current", f"BLOCK_KEYS = {BLOCK_KEYS!r}\n")
+    older = _checkout(tmp_path / "older", GATED_COMPONENT)
+    spec = _spec(tmp_path)
+
+    written = arbor_config(spec, current, BRANCH_RUN)
+    component, mapping = written["component"], arbor_config(spec, current, DOSSIER_PASS)["component"]
+    before = arbor_config(spec, older, BRANCH_RUN)["component"]
+
+    assert CONTRACT_KEYS == {"critic": "required", "interface": "2.31"}
+    assert {key: component[key] for key in CONTRACT_KEYS} == {key: mapping[key] for key in CONTRACT_KEYS}
+    assert {key: component[key] for key in CONTRACT_KEYS} == CONTRACT_KEYS
+    assert not set(CONTRACT_KEYS) & set(before), "an Arbor that takes neither key is written neither, and runs"
+    assert refusals(written, declared_keys(current)) == []
+    assert fit_keys(written, current) == (written, ())
+
+
+def test_the_adapter_s_keys_and_what_it_says_of_the_contract_are_the_real_arbor_s(tmp_path: Path) -> None:
+    engine = real_engine()
+    config = arbor_config(_spec(tmp_path), engine, BRANCH_RUN)
+    served = (
+        "import json, sys; from arbor import interface;"
+        " print(json.dumps(interface.declared_mismatch(json.load(sys.stdin))))"
+    )
+
+    assert {key for key in declared_keys(engine) if "." not in key} == set(BLOCK_KEYS)
+    assert {key: config["component"][key] for key in CONTRACT_KEYS} == CONTRACT_KEYS
+    assert engine_config_errors(config) == []
+    assert json.loads(engine_python(served, given=CONTRACT_KEYS["interface"])) is None, "no warning at Arbor's start"
 
 
 # -- the session's base launch record --------------------------------------------------------------------------------

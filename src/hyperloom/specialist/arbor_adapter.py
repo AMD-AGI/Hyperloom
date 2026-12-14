@@ -37,9 +37,10 @@ session for a person's approval unless the host says it reviewed (``component.re
 :data:`~.component_agent.REVIEW_HOST`) or the config turns the gate off (``"review_gate": false``,
 :data:`~.component_agent.REVIEW_OFF`). Arbor refuses a component key it does not know, so either is written only for a
 checkout whose component mode has the gate (:func:`has_review_gate`); an older Arbor gets neither and runs as before.
-The keys a checkout declares (:func:`declared_keys`) decide the others too: a key that changes what Arbor runs, which
-the pinned Arbor lacks, refuses its start, naming the Arbor commit to pin (:data:`KEY_SINCE`); an input it can run
-without (:data:`OPTIONAL_KEYS`) is left out with a note (:func:`fit_keys`).
+What MB says of the contract itself is written the same way (:data:`CONTRACT_KEYS`): that a KEEP needs its critic's
+review, and which contract MB speaks. The keys a checkout declares (:func:`declared_keys`) decide the others too: a
+key that changes what Arbor runs, which the pinned Arbor lacks, refuses its start, naming the Arbor commit to pin
+(:data:`KEY_SINCE`); an input it can run without (:data:`OPTIONAL_KEYS`) is left out with a note (:func:`fit_keys`).
 """
 
 from __future__ import annotations
@@ -249,10 +250,20 @@ BLOCK_KEYS = (
     "stop_at",
     "profile",
     "review",
+    "callbacks",
     "base_launch",
     "entrypoint",
     "bench_read",
+    "interface",
+    "critic",
+    "handoff",
+    "keeps",
 )
+#: What MB says of the host contract itself, each key written only for a checkout whose component block takes it
+#: (:func:`declared_keys`). ``critic``: a KEEP whose critic could not review it does not land, Arbor's own default,
+#: written out so that a run's config says it. ``interface``: the contract this adapter speaks, 2.31 or later, the
+#: version of the newest key it writes; an Arbor that serves an older one warns at its start and refuses nothing.
+CONTRACT_KEYS = {"critic": "required", "interface": "2.31"}
 #: The server command each framework's Arbor adapter runs unless ``component.entrypoint`` gives another.
 ENTRYPOINTS = {SGLANG: ("python3", "-m", "sglang.launch_server"), VLLM: ("vllm", "serve")}
 #: How a spec hands Arbor's review gate over: the host reviewed the campaign before it starts the run (the only value
@@ -311,6 +322,14 @@ def has_review_gate(checkout: Path) -> bool:
     (Arbor ``1fa2069`` and later); ``False`` when its keys cannot be read (:func:`declared_keys`)."""
 
     return REVIEW_KEY in (declared_keys(checkout) or ())
+
+
+def _contract_keys(checkout: Path) -> dict[str, str]:
+    """The :data:`CONTRACT_KEYS` the Arbor in ``checkout`` takes; none when its keys cannot be read
+    (:func:`declared_keys`)."""
+
+    declared = declared_keys(checkout) or ()
+    return {key: value for key, value in CONTRACT_KEYS.items() if key in declared}
 
 
 def declared_keys(checkout: Path) -> frozenset[str] | None:
@@ -544,9 +563,10 @@ def validator_script(pack: Path, key: str, default: str) -> str:
 def arbor_config(spec: AgentSpec, checkout: Path, run: ComponentRun) -> dict[str, Any]:
     """Arbor's config for ``run`` of ``spec``: in component mode on the host, the recipe's launch on the pack the spec
     names in ``checkout`` (the serving template by default), ending by the spec's deadline, its patches made against
-    its root, the integration notes read every iteration, its measurements as :func:`_bench_keys` gives them, an AgentX
-    session's keep rule as its objective, and the host's plan when it gives one, which a run that stops at its map does
-    not take. A spec with a launch file is served the file's launch with the recipe's added to it.
+    its root, the integration notes read every iteration, its measurements as :func:`_bench_keys` gives them, what MB
+    says of the contract (:func:`_contract_keys`), an AgentX session's keep rule as its objective, and the host's plan
+    when it gives one, which a run that stops at its map does not take. A spec with a launch file is served the file's
+    launch with the recipe's added to it.
 
     The cards are numbered from 0, as the sandbox shows them; Arbor never masks them itself in this mode."""
 
@@ -557,6 +577,7 @@ def arbor_config(spec: AgentSpec, checkout: Path, run: ComponentRun) -> dict[str
     if spec.knowledge:
         component["notes"] = spec.knowledge
     component.update(_bench_keys(spec))
+    component.update(_contract_keys(checkout))
     if run.stop_at:
         component["stop_at"] = run.stop_at
     elif spec.plan:
@@ -1033,6 +1054,7 @@ __all__ = [
     "BLOCK_KEYS",
     "BUILT",
     "COMPONENT_MODULE",
+    "CONTRACT_KEYS",
     "DOSSIER_DIR",
     "DOSSIER_INDEX",
     "EVAL_ENVS",
