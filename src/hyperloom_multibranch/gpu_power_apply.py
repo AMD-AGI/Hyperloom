@@ -307,8 +307,10 @@ def apply_declared_gpu_power_settings(declared: DeclaredPowerSettings, *, owner:
     wanted = declared.as_row()
     applied_keys = [key for key, value in wanted.items() if value]
     try:
-        recovered = _recover_orphans(lease)
+        # Before any set, a dead session's restore included: a cap is card-wide, so not even its original goes back
+        # under another process's workload.
         _refuse_busy_cards(gpus)
+        recovered = _recover_orphans(lease)
         observed = read_gpu_power_settings()
         # A setting a card is already at is left alone: neither set nor put back. So a manual or determinism card
         # asked to stay where it is needs no refusal, and no record holds an applied value equal to its original.

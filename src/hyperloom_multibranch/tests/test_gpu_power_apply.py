@@ -225,6 +225,19 @@ class TestApplyDeclared:
         assert record.originals[4]["power_cap_w"] == 1400.0
         guard.run()
 
+    def test_a_dead_sessions_record_on_a_card_another_process_holds_is_kept_and_nothing_is_set(
+        self, tmp_path, monkeypatch
+    ):
+        """Its restore is a set too: putting the original cap back would change the card under that workload."""
+        dead = PowerSettingsLease(tmp_path, {4})
+        dead.record({4: {"power_cap_w": 1400}}, applied={"power_cap_w": 900}, owner="dead")
+        dead.release()
+        smi = _AmdSmi()
+        with pytest.raises(GpuPowerSettingsError, match=r"GPU\(s\) 4 already hold"):
+            _apply(monkeypatch, tmp_path, observed=[_cards(cap=900.0)], held={4}, smi=smi)
+        assert smi.calls == []
+        assert orphaned_power_records(tmp_path)[4]["applied"] == {"power_cap_w": 900}
+
     def test_a_stop_signal_cannot_cut_an_orphans_restore_short(self, tmp_path, monkeypatch):
         dead = PowerSettingsLease(tmp_path, {4})
         dead.record({4: {"power_cap_w": 1400}}, applied={"power_cap_w": 900}, owner="dead")
