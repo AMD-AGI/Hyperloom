@@ -14,9 +14,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, META_BASE, LayoutSection
-from hyperloom.measure.compile import ComponentLayout
+
+if TYPE_CHECKING:
+    from hyperloom.measure.compile import ComponentLayout
 
 
 @dataclass(frozen=True)

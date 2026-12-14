@@ -25,8 +25,8 @@ from pathlib import Path
 from typing import IO
 
 from hyperloom.common.isolation.bwrap import BwrapSetupError
-
 from hyperloom.common.isolation.agent_isolation import IsolationRefused
+from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.sandbox.confined import SandboxConfinement, SandboxConfiner, SandboxShape
 from hyperloom.sandbox.launcher import StatusPipe, launcher_argv
 from hyperloom.sandbox.reaper import Leftovers, kill_launchers, reap_sandbox_processes, wait_exited
@@ -49,7 +49,6 @@ log = logging.getLogger(__name__)
 
 __all__ = [
     "BASE_ENV_NAMES",
-    "SGLANG_JIT_CACHE_ENV",
     "SGLANG_JIT_CACHE_PREFIX",
     "WORK_DIR",
     "LocalSandbox",
@@ -67,7 +66,6 @@ _INHERITED_ENV = ("PATH", "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV")
 #: SGLang publishes a build by renaming its staging directory, and an NFS server refuses to rename a directory that
 #: holds an open file. ``/tmp`` is a confined sandbox's private scratch, deleted with it, and the host's otherwise,
 #: where :meth:`LocalSandbox.kill` deletes it.
-SGLANG_JIT_CACHE_ENV = "SGLANG_JIT_CACHE_DIR"
 SGLANG_JIT_CACHE_PREFIX = "/tmp/hl-sglang-jit-"
 #: What a sandbox's own environment sets before its template's variables, which win over it: a template that names one
 #: replaces the sandbox's search paths, home or JIT cache.

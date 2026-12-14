@@ -10,8 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path, PurePath, PurePosixPath
 
-from hyperloom.common.outside_facts import SGLANG_IMAGE_AITER_CONFIGS
-from hyperloom.sandbox.local_sandbox import SGLANG_JIT_CACHE_ENV
+from hyperloom.common.outside_facts import SGLANG_IMAGE_AITER_CONFIGS, SGLANG_JIT_CACHE_ENV
 from hyperloom.frameworks.traits.base import FrameworkTraits
 from inference_suite.frameworks import Framework
 

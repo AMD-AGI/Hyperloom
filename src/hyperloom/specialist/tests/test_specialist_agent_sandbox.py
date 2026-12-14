@@ -19,7 +19,7 @@ import pytest
 from hyperloom.common.isolation import agent_isolation
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation, IsolationRefused, NoIsolation
 from hyperloom.common.isolation.bwrap import BwrapProbe
-from hyperloom.sandbox.local_sandbox import SGLANG_JIT_CACHE_ENV
+from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.specialist import agent_sandbox
 from hyperloom.specialist.agent_sandbox import (
     TIMED_OUT,

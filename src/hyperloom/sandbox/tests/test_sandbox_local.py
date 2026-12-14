@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common import proctree
+from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.sandbox import local_sandbox, reaper
 from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
 from hyperloom.sandbox.gpu_pool import GpuPool
@@ -298,9 +299,7 @@ def test_sglangs_jit_cache_is_kept_off_the_sandbox_directory_and_goes_with_the_s
     sb = _create(make([LocalTemplate("dev", "dev")]), "dev", "dev")
     cache = Path(f"{local_sandbox.SGLANG_JIT_CACHE_PREFIX}{sb.sandbox_id}")
 
-    shown = sb.run(
-        f'mkdir -p "${local_sandbox.SGLANG_JIT_CACHE_ENV}/m" && echo "${local_sandbox.SGLANG_JIT_CACHE_ENV}"'
-    )
+    shown = sb.run(f'mkdir -p "${SGLANG_JIT_CACHE_ENV}/m" && echo "${SGLANG_JIT_CACHE_ENV}"')
 
     assert shown.stdout == f"{cache}\n"
     assert (cache / "m").is_dir()
@@ -309,11 +308,9 @@ def test_sglangs_jit_cache_is_kept_off_the_sandbox_directory_and_goes_with_the_s
 
 
 def test_a_template_that_names_sglangs_jit_cache_keeps_its_own(make) -> None:
-    sb = _create(
-        make([LocalTemplate("dev", "dev", envs={local_sandbox.SGLANG_JIT_CACHE_ENV: "/cache/jit"})]), "dev", "dev"
-    )
+    sb = _create(make([LocalTemplate("dev", "dev", envs={SGLANG_JIT_CACHE_ENV: "/cache/jit"})]), "dev", "dev")
 
-    assert sb.run(f'echo "${local_sandbox.SGLANG_JIT_CACHE_ENV}"').stdout == "/cache/jit\n"
+    assert sb.run(f'echo "${SGLANG_JIT_CACHE_ENV}"').stdout == "/cache/jit\n"
 
 
 # -- GPU pool ---------------------------------------------------------------------
