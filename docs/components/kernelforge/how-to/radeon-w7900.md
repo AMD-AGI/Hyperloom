@@ -84,8 +84,8 @@ the rounds, use benchmark cases that run for hundreds of microseconds, and budge
 
 The following features and tools are not supported on gfx1100.
 
-- `forge-fuse`, `kernel-rewrite-controller` and `gemm-tune` drive vLLM, SGLang or AITER, none of which this
-  change validates on gfx1100.
+- `forge-fuse`, `kernel-rewrite-controller` and `gemm-tune` drive vLLM, SGLang or AITER, none of which is
+  validated on gfx1100.
 - The profiled Analysis tier: it runs on rocprof-compute, which does not support gfx1100, so the Analysis Agent
   is static-only there. On a long run the implementer's Self-profiling section points it at `rocprofv3` instead
   (kernel traces, and the counters `rocprofv3-avail` lists for the device).
