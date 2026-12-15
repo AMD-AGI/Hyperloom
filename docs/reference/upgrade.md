@@ -2734,6 +2734,97 @@ rather than of the session. `--max-per-gpu-power-w GPU_ID W`, given once per car
 (exit 2). Unlike there, the per-card ceiling is not checked against the total, and resuming takes neither option:
 `run --resume` keeps the budget the session started with.
 
+### Required: a launcher that tells a session its job's end handles exit code 75
+
+Nothing changes for a session that is told no time. A launcher that runs a session as a chain of scheduler jobs
+sets `HYPERLOOM_LEG_UNTIL` (Unix seconds) in each job, and must then read three new things (see
+[A session across several legs](../how-to/run-multibranch.md#a-session-across-several-legs)):
+
+* **Exit code 75** from `hyperloom run`, `hyperloom run --resume` and `hyperloom final-only`: the work is not over,
+  and `hyperloom run --resume SESSION_DIR` in the next job carries it on. A launcher that treats every non-zero
+  code as a failure would end the chain there. 0 still means the session ended in that job, its sweep included,
+  and 1 that it failed or left something behind.
+* **`stop_reason` `leg_time_exhausted` or `review_awaited`** in `MB-reports/MB-report.json`, with `final` null, and
+  **`outcome.status` `handed_over`** in `MB-reports/session_breakdown.json`, a fourth value beside `completed`,
+  `failed` and `aborted`. A reader that takes a report and no process for an ended session must look at the reason:
+  with these two the session has not ended. With `review_awaited` a person decides the review before the next
+  job starts. The breakdown's `schema_version` stays `multibranch-2` and no key is added: a consumer that takes the
+  three values for all of them meets the fourth only where a launcher sets `HYPERLOOM_LEG_UNTIL`.
+* **Exit code 75 with a chosen commit:** a session that ended and chose in a leg whose time ran out before its
+  concurrency sweep was over exits 75 with its report as FINAL left it. The same resume runs the sweep alone.
+
+Name the legs too (`HYPERLOOM_LEG`, and from the second job on `HYPERLOOM_LEG_BEFORE`): the next leg then takes
+over the lock a killed leg left, where an unnamed one is refused with exit 3 until the lock file is deleted.
+
+### Required: uninstall an adapter package for the engine
+
+If an adapter package for the engine is installed beside Hyperloom, uninstall it. Hyperloom now declares the
+engine's adapter itself, under the entry-point group `hyperloom_multibranch.component_agents`, and with two adapters
+for one agent the one that runs is whichever sorts first by its name, not the newer. An installation with no such
+package has nothing to do.
+
+### Required: a reader of the report's FINAL table reads the renamed column
+
+In `MB-reports/MB-report.md`, the column `waived for the root` of FINAL's table is
+`waived (the root, or a record of another node)`: FINAL holds neither the root nor a candidate whose value was
+recorded on another node to the speed refusals. A tool that finds the column by its heading must look for the new
+one. `MB-report.json` keeps its keys and gains one, in every session whose FINAL runs: each FINAL candidate
+(`final.chosen` and `final.checks[].candidate`) has `node`, the node its value was recorded on, null unless the
+session's baseline was measured on more than one node. A reader that refuses unknown keys must accept it.
+
+### Recommended: `run --resume` goes on from where the session stood
+
+`hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed in five places:
+
+* **It enters at FINAL alone** when the session's EXPLORE had ended and its FINAL was cut. Before, it ran EXPLORE
+  again first, and ended at once with no FINAL when the deadline had passed; `final-only` was the way to finish
+  such a session, and still works.
+* **It is admitted over a session that chose in FINAL when its concurrency sweep is still to run,** and runs the
+  sweep alone. Before, it was refused with exit 2 ("already chose in FINAL"), which a session that chose and whose
+  sweep is over still gets.
+* **It does not ask again for a review that was decided,** while the map and the dossier are unchanged. A launcher
+  that approved the same review at every resume can stop doing so.
+* **Component agents go on from what their last branches left,** with no second mapping when a branch of theirs
+  left a map or a plan to go on from; an agent that closed all it was given gets no branch. Before, the agents were
+  mapped again from the settings.
+* **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
+  minute apart. Before, it also got back the time between its last decision and the kill. A session that was
+  stopped is as before.
+
+A resume on another node than the one that measured the baseline measures the root and the integration head again
+there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
+
+### Recommended: give a session with component agents the time one iteration needs
+
+A component agent's branch now opens only when the agent would have `--agent-share-minutes` (63 by default) before
+its cutoff, with three minutes counted for its start. In a shorter run of EXPLORE no component agent's branch
+opens, and the session says why (a SHARE decision, `too little time left for a component agent's branch`, and a
+WARNING). Before, the branch opened and the agent ended at once with nothing run, so the outcome of such a session
+is the same and its record is plainer. Give the session, or each leg of it, that time plus its baseline and three
+tests of the workload, or set `--agent-share-minutes 0` to open the branches whatever the time.
+
+### Optional: new commands, options, variables and files
+
+A session that uses none of these runs as before. Two of them every session now writes, and they say so:
+`MB-toolbox/baseline-environment.json` and the key `node` in `MB-report.json`.
+
+* **Commands:** `hyperloom engine ARGS...` (one of the engine's own commands) and
+  `hyperloom workflow run|status|go FLOW` (several Hyperloom commands as one flow).
+* **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
+* **Variables:** `HYPERLOOM_ENGINE_ROOT` (the engine's checkout), `HYPERLOOM_NODES` (a file of a leg's other
+  nodes), `HYPERLOOM_LEG_UNTIL`, `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`.
+* **Files in a session's directory:** `MB-flow/` (the session as a flow), `MB-scheduling/MB-alive` (the driver's
+  sign of life), `MB-scheduling/conc-sweep/run-<n>/` (a run of the sweep), `MB-final/` (FINAL's steps, made when
+  FINAL has one to keep: a new session's directory has no empty one),
+  `MB-toolbox/nodes/nodes.json` (a leg's other nodes and their proofs), `MB-toolbox/baseline-environment.json`
+  (what the baseline was measured on, the node among it; a session on this machine's own cards writes it too now,
+  where only a hosted session did, and a resume on another node reads it) and, under the agent plans,
+  `warm/openings.jsonl`. A session an earlier version wrote has none of them, and `run --resume` and `final-only`
+  refuse such a session as before; see
+  [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
+* **In reports:** a sweep's report marks each point left for want of time, and the session's flow record says how
+  many; a point's row names the node its test ran on; and each FINAL candidate in `MB-report.json` has `node`.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading

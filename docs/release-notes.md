@@ -22,6 +22,143 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A session can give a branch to the engine.** **Breaking** only where an adapter package for the engine is
+  installed beside Hyperloom: uninstall it (see [Upgrade](reference/upgrade.md)).
+  `hyperloom run --autonomous-agent engine` opens a branch that the
+  engine ([Arbor](https://github.com/AMD-AGI/Arbor), an optimizer with a loop of its own) runs inside the cards and
+  the time the session gives it; every change it keeps is measured again by the session before it counts, committed
+  on the branch and merged into the integration branch as a specialist's is. The word `engine` asks for the engine
+  this tree holds: the checkout `HYPERLOOM_ENGINE_ROOT` names, else the submodule `arbor/` of a clone; an installed
+  wheel carries none, and a session asked for the engine where none is found is refused as a usage error. Hyperloom
+  now declares the engine's adapter itself (entry-point group `hyperloom_multibranch.component_agents`): before, no
+  adapter was shipped, and an engine's checkout given as `--autonomous-agent PATH` was onboarded by a model, as any
+  agent with no adapter is. The
+  adapter writes the engine's config from the session's own settings; hands a credential the base launch lends as
+  its digest, never its value; tells the engine the session's rules (the variables a change may not set, that the
+  prefix cache's switch is not a keep's to change, the form a server flag must have, where the dossier the session
+  carried is); and refuses a checkout that lacks a setting the session needs, naming the release that has it.
+  `hyperloom engine ARGS...` runs one of the engine's own commands in that checkout. See
+  [Run a session with an engine branch](how-to/engine-branch.md).
+
+- **Component agents can map more than once: `--max-rounds N`.** One map round is one map, split into a share for
+  each agent. With `--max-rounds N` (default 1, which is a session as before) a further round opens once every
+  agent's branch of the round before has ended: a mapping branch maps again from the integration head, and its
+  shares open as the first round's did, while EXPLORE has time left for a dossier pass, a share and one test of
+  the workload. With the review on, each round's map waits for a person. A count below 1, or above 1 with no
+  `--autonomous-agent`, is a usage error.
+
+- **A component agent's branch opens only with the time one iteration needs.** When EXPLORE starts and a component
+  agent would have less than `--agent-share-minutes` (63 by default) before its cutoff, with three minutes counted
+  for its start, no component agent's branch opens in that run of EXPLORE, and no mapping branch: one SHARE
+  decision, `too little time left for a component agent's branch`, and a WARNING give the minutes, the floor and
+  the option, the slots go to the session's other branches, and the next run that takes the session up asks again.
+  Before, such a branch opened, held its cards, and its agent ended at once with nothing run. With the option at 0
+  nothing is held.
+
+- **A dossier pass that set its map and then ended, or was stopped at its deadline, gives its map.** Before, a
+  pass that ended between setting its map and its agent's next step was read as having made no map, and the map
+  it had written was not used. The session's record says which it was. The
+  dossier the session carries into a share's checkout now has the name the engine looks its dossier up by, and the
+  engine's agent is told where it is and to read it before its first change: before, a share's agent could miss
+  the copy it was given.
+
+- **A session is a flow of its phases, with a record: `MB-flow/`.** PRELUDE, the map, EXPLORE, FINAL and the
+  concurrency sweep run as the blocks of one flow, and `MB-flow/` in the session's directory records which phase
+  the session is in and how each one ended (`hyperloom workflow status --planner hyperloom.scheduling.session_flow
+  SESSION_DIR/MB-flow/flow.json`). `hyperloom run --resume` goes on from where the flow stands. A session cut in
+  EXPLORE goes on with EXPLORE, as before. A session whose EXPLORE had ended and whose FINAL was cut enters at
+  FINAL alone: before, a resume always went through EXPLORE again, and one whose deadline had passed ended at once
+  with no FINAL. FINAL keeps each step of a validation that ended (in `MB-final/`, which is made when FINAL has a
+  step to keep: a new session's directory has no empty one), so a FINAL that was cut is carried on from those steps
+  and does not start over. A session an earlier version wrote has no `MB-flow/`, and `run --resume` and
+  `final-only` refuse it as before: a session is resumed by the tree that wrote it, the same release or, from a
+  checkout, the same commit.
+
+- **A session can run as a chain of scheduler jobs, and says so with exit code 75.** **Breaking** only for a
+  launcher or a reader of a session that sets the new variable. A leg told when it is over
+  (`HYPERLOOM_LEG_UNTIL`, Unix seconds, in the environment) hands the session over one CLOSE grace before that
+  time: EXPLORE ends with no merge waited for, FINAL starts no step it cannot end, CLOSE runs, and the command
+  exits **75**. The report then has `stop_reason` `leg_time_exhausted` and no FINAL, and
+  `session_breakdown.json` has `outcome.status` `handed_over`: the session has not ended, and
+  `hyperloom run --resume` in the next job carries it on, as often as its time takes. A leg that failed, or whose
+  stop left something behind, exits 1 and never 75. `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE` name a leg and the
+  leg before it: a named leg holds the session's lock under its name, the first leg too, and the next leg takes
+  over the lock a killed leg left, where before a person had to delete it. Before, a session longer than a job was
+  killed by the scheduler's wall, with the test in flight lost and nothing to say the session should go on. A
+  session told no time is as it was, and a hosted run ignores `HYPERLOOM_LEG_UNTIL`. See
+  [A session across several legs](how-to/run-multibranch.md#a-session-across-several-legs) and
+  [Upgrade](reference/upgrade.md).
+
+- **A leg does not wait at a review, and a review's decision stands.** A session that reaches the review of its
+  agent map before EXPLORE in a leg that is told its time asks for the review and hands itself over at once
+  (`stop_reason` `review_awaited`, exit 75, `outcome.status` `handed_over`); the next leg takes the decision up, and
+  a leg that finds none hands over again. For every `run --resume`, in legs or not, a session taken up no longer
+  asks again for a review that was decided, while the map and the dossier are what the session read when a run of
+  it first read the decision: before, every resume of such a session paused for a person again.
+
+- **A session taken up again lets each component agent go on from what its last branch left.** Each agent's new
+  branch opens from the integration head on the directions its last branch had not closed, with that branch's
+  dossier; an agent that closed all it was given gets no branch; an agent whose run was given its directions and
+  was cut is given them again; and one that mapped for itself and left none open maps again, from the dossier it
+  wrote. When a branch of theirs left a map or a plan to go on from, no mapping branch and no dossier pass run,
+  and nobody reviews again; when none did, the agents open as at the session's start. Before, a resume opened the agents
+  from the settings: a mapping branch and a dossier pass again, or the given map split again whole, closed
+  directions included. One PRELUDE decision, `the agents go on from what their last branches left`, names the
+  branches and the plans, and `warm/openings.jsonl` under the session's agent plans records which agent each
+  branch is for.
+
+- **The concurrency sweep is the last block of a session's flow and goes on across legs.** In a leg that is told
+  its time the sweep starts no point that would end later than one CLOSE grace before that time, and with points
+  left the command exits 75 though the session has ended and chosen. `hyperloom run --resume` over a session whose
+  phases are over and whose sweep is left is then admitted, though FINAL chose, and runs the sweep alone: before,
+  it was refused (exit 2), and in a chain of jobs the scheduler's wall cut the sweep and nothing ran the rest. A
+  sweep's report marks each point left for want of time, the session's flow record says how many, a point's row
+  names the node its test ran on, and each run of a sweep keeps a record under
+  `MB-scheduling/conc-sweep/run-<n>/`. `--extend-hours` over a
+  session whose sweep is left goes on with the session instead, when FINAL chose nothing: the sweep that round
+  left is not run, and the round it then runs ends with a sweep of its own.
+
+- **A session can place its agents' branches on other nodes: `HYPERLOOM_NODES`.** The variable names a JSON file
+  of the other nodes a leg is given, each with its name, its cards and the words that run a command in the
+  session's container there. The branch of an `--autonomous-agent` is then placed on another node first, on that
+  node's cards; every test the session runs itself stays on the node the session runs on. Each node is proved once
+  when the leg starts (its name, the account, the image, the session's directory, free cards that read as the
+  session declares, the credentials by name, the model and what the gate's client reads, the session's `python3`
+  and the agent's CLI, its clock), and a node with a problem is left out, with the problem in the log and in
+  `MB-toolbox/nodes/nodes.json`. A credential is never sent to a node: the node's container must hold it. A
+  session given other nodes must be in a directory no other account can reach, and is refused otherwise (exit 1).
+  See [A session on several nodes](how-to/run-multibranch.md#a-session-on-several-nodes).
+
+- **A session resumed on another node measures its baseline there, and FINAL reads each value against its own
+  node's baseline.** **Breaking** for a reader of the report's FINAL table: the column `waived for the root` is
+  now `waived (the root, or a record of another node)`. A `run --resume` on another node of the same kind measures
+  the root and the integration head again before EXPLORE opens, or before a FINAL it enters alone: before, every
+  new test was judged against the baseline another node had measured. In another image, on another count of cards
+  or from another base launch the resume is refused (exit 1) and the session is left as it was. FINAL ranks heads
+  recorded on different nodes by what each gained over its own node's baseline, and a candidate recorded on
+  another node is reproduced without being held to that record, as the root is. Two things every session on this
+  machine's cards now writes, whether or not it changes node: `MB-toolbox/baseline-environment.json`, what the
+  baseline was measured on (before, only a hosted session wrote it), which the resume reads; and, in
+  `MB-report.json`, a key `node` for each FINAL candidate, null unless the baseline was measured on more than one
+  node.
+
+- **A session that was killed is given back the time it was down, and at most a minute more.** A resume moves the deadline by
+  the time the session was down. While a session runs, its driver now writes its clock each minute to
+  `MB-scheduling/MB-alive`, and the time down is reckoned from the later of that and the last decision. Before, a
+  killed session was also given back the time between its last decision and the kill, in which it ran.
+
+- **A merge test an earlier run left with no answer is offered once more on its head.** A run that ends takes its
+  merge tests back. Before, each commit whose merge test was running then was not offered again on that
+  integration head, and waited for another merge to move the head with its gain never measured, or measured once
+  and never landed.
+
+- **`hyperloom workflow` runs several Hyperloom commands as one flow.** A JSON file lists steps, each one command
+  (an enablement, a quantization, a session, a sweep); `hyperloom workflow run FLOW` runs them in their order and
+  keeps a record of how each ended, a step that needs a failed one does not run, and `run` on a flow that was cut
+  carries it on. `run` exits 0 when every step did, else with the first failed step's code; a step that hands
+  itself over ends the run with 75, and the next `run` launches that step again. See
+  [Run several Hyperloom commands as one flow](how-to/run-a-flow-of-commands.md).
+
 - **The `INFERENCE_OPTIMIZER_*` environment variables are `HYPERLOOM_*`.** **Breaking:** the eleven variables
   Hyperloom still read under the `INFERENCE_OPTIMIZER_` prefix (`AGENT_BACKEND`, `AITER_JIT_DIR`,
   `BENCHMARK_SILENCE_TIMEOUT_SEC`, `BENCHMARK_TIMEOUT_SEC`, `BOOT_BUDGET_SEC`, `CURRENT_SESSION_DIR`, `EXTRA_ENV`,
