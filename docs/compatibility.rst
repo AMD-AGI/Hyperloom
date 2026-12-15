@@ -32,7 +32,8 @@ The following table lists the minimum requirements for running Hyperloom.
 | AMD Instinct™ GPU   | MI300X, MI325X, MI355X                                 |
 +---------------------+--------------------------------------------------------+
 | AMD Radeon™ GPU     | Radeon AI PRO R9700 (gfx1201), vLLM, SGLang, llama.cpp;|
-|                     | Radeon AI PRO R9600D (gfx1201), vLLM and SGLang;       |
+|                     | Radeon AI PRO R9600D (gfx1201), vLLM, SGLang,          |
+|                     | llama.cpp;                                             |
 |                     | Radeon PRO W7900D (gfx1100), vLLM and llama.cpp;       |
 |                     | Radeon PRO W7900 (gfx1100), vLLM, SGLang, llama.cpp    |
 +---------------------+--------------------------------------------------------+
@@ -116,7 +117,7 @@ The following inference frameworks are supported:
      - AMD out-of-tree engine, launched as ``python3 -m atom.entrypoints.openai_server``. Supports Docker, direct execution in a preinstalled ATOM/ROCm torch environment, or a bare-metal source install with ``--install-framework atom``. The recorded image-based stack used ``rocm/atom-dev:v0.1.7-rc0`` on MI355X. ATOM v0.1.6 is the minimum: every round passes ``--served-model-name``, which older servers do not take, so the pre-launch flag check refuses them as ``flag_unknown``. An AgentX profile on v0.1.6 records no tensor shapes (``ATOM_PROFILER_RECORD_SHAPES`` arrived in v0.1.7). Other builds require local validation.
    * - llama.cpp
      - The image's own (HIP build)
-     - Served by a ``llama-server`` the session builds from the checkout ``--framework-path`` (or ``FRAMEWORK_REPO_PATH``) names, with HIP on for the card's architecture; no image or wheel is installed. Run with GGUF models on Radeon PRO W7900D (gfx1100), in single-branch and multi-branch sessions, and on Radeon AI PRO R9700 (gfx1201), in a multi-branch session; a single-branch session has not been run on R9700. Pass ``--framework llamacpp --gpu-type w7900d`` (or ``r9700``) and the base launch as ``--reference-script``. See :doc:`/how-to/framework-from-checkout`.
+     - Served by a ``llama-server`` the session builds from the checkout ``FRAMEWORK_REPO_PATH`` names, with HIP on for the card's architecture; no image or wheel is installed. An image that installs ROCm as Python packages, such as the vLLM ROCm image, serves it too: the build is given the image's ROCm root and the server its rocBLAS and hipBLASLt kernels. Run with GGUF models on Radeon PRO W7900D (gfx1100), in single-branch and multi-branch sessions, and on Radeon AI PRO R9700 and R9600D (gfx1201), in a multi-branch session; a single-branch session has not been run on R9700. Pass ``--framework llamacpp --gpu-type w7900d`` (or ``r9700``, ``r9600d``) and the base launch as ``--reference-script``. See :doc:`/how-to/framework-from-checkout`.
    * - ``custom``
      - Host-defined
      - Escape hatch for your own benchmark script; Hyperloom does not manage the server lifecycle. Requires ``--framework-path`` (or ``FRAMEWORK_REPO_PATH``) and ``--benchmark-scripts-dir`` (or ``HYPERLOOM_BYPASS_SCRIPTS_DIR``); the CLI exits with status 2 when either is missing.
