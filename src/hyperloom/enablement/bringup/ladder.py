@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from hyperloom.common import failure_signature as rules
-from hyperloom.common.bringup import (
+from hyperloom.enablement.bringup.boot_observation import (
     BootObservation,
     Excerpt,
     LadderStage,

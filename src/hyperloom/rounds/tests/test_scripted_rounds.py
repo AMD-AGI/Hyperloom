@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 import inference_suite
-from hyperloom.common.bringup import LadderStage
+from hyperloom.enablement.bringup.boot_observation import LadderStage
 from hyperloom.enablement.bringup import observe_bringup
 from hyperloom.measure.accuracy import read_accuracy
 from hyperloom.rounds.tests.rehearsal import (

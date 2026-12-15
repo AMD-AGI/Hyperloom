@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from hyperloom.common.bringup import LadderStage
+from hyperloom.enablement.bringup.boot_observation import LadderStage
 
 __all__ = [
     "DIED_SILENTLY",

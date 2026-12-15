@@ -32,7 +32,7 @@ from hyperloom.enablement.bringup import check_environment, round_advanced, writ
 from hyperloom.enablement.bringup.launch import LaunchNotHandedOver, measured_base
 from hyperloom.enablement.bringup.mandate import build_mandate
 from hyperloom.enablement.bringup.trees import TreeIdentity, tree_roots
-from hyperloom.common.bringup import BootObservation
+from hyperloom.enablement.bringup.boot_observation import BootObservation
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.enablement.artifacts import ArtifactRefused, artifact_changes

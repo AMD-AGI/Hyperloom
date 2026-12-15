@@ -19,7 +19,7 @@ from typing import Callable
 
 import yaml
 
-from hyperloom.common.bringup import LadderStage
+from hyperloom.enablement.bringup.boot_observation import LadderStage
 from hyperloom.rounds.tests.rehearsal.clock import VirtualClock
 from hyperloom.rounds.tests.rehearsal.scenario import (
     DIED_SILENTLY,

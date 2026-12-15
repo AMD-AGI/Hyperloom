@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hyperloom.common.bringup import BootObservation, failure_digest
+from hyperloom.enablement.bringup.boot_observation import BootObservation, failure_digest
 
 if TYPE_CHECKING:
     from hyperloom.common.failure_signature import FailureSignature
