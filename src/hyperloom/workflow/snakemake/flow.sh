@@ -14,12 +14,29 @@
 # planner: a module name, or the path of a .py file.
 set -u
 flow() {
-  local here root spec w py width poll rc lock
+  local here pkg root common top roots spec w py width poll rc lock
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  root="$(cd "$here/../../.." && pwd)"               # the tree: the steps are run as `python -m hyperloom.workflow.steps`
+  pkg="$(cd "$here/../.." && pwd)"                   # this package: the steps are run as `python -m hyperloom.workflow.steps`
+  root="$(dirname "$pkg")"
   py="${PYTHON:-python3}"
-  export PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}"
   [ $# -ge 2 ] || { sed -n 5,14p "${BASH_SOURCE[0]}"; return 2; }
+  # The folders this tree's packages are imported from, this package's own first. Python says them all, once it can
+  # import the shared package: that one is beside this package, or, in a checkout that keeps its packages in folders
+  # of their own, in a folder below hyperloom/ at the checkout's root. Where it is found nowhere, or cannot say, the
+  # path begins with this package's folder alone.
+  common="$root"
+  if [ ! -f "$common/hyperloom_common/__init__.py" ]; then
+    top="$root"
+    while [ "$top" != / ] && [ ! -f "$top/pyproject.toml" ]; do top="$(dirname "$top")"; done
+    for common in "$top"/hyperloom/*/ "$root"; do
+      [ -f "$common/hyperloom_common/__init__.py" ] && break
+    done
+    common="${common%/}"
+  fi
+  roots="$(PYTHONPATH="$common${PYTHONPATH:+:$PYTHONPATH}" "$py" -c 'import sys
+from hyperloom_common.checkout import import_roots
+print(":".join(str(root) for root in import_roots(sys.argv[1])))' "$pkg" 2> /dev/null)" || roots=""
+  export PYTHONPATH="${roots:-$root}${PYTHONPATH:+:$PYTHONPATH}"
   spec="$(realpath "$2")"
   w="$("$py" -m hyperloom.workflow.steps --spec "$spec" workdir)" || return 2
   case "$1" in

@@ -55,6 +55,7 @@ import sys
 from pathlib import Path
 
 from hyperloom.workflow.steps import HANDED_OVER
+from hyperloom_common.checkout import import_roots
 
 ENDED, FAILED = "ended", "failed"
 #: The keys of a step's result that the run's state keeps, for a spec that lists none (``keep``).
@@ -159,14 +160,18 @@ def command_of(spec: dict, state: dict, job: dict) -> str:
     """A step's command: its job, by the Python that runs this and from this tree, its output in the step's
     ``job.log`` and its exit code in ``rc``.
 
+    From this tree: the job imports every package of the app, so its path begins with each folder this tree holds
+    them in, this package's own first (:func:`~hyperloom_common.checkout.import_roots`), ahead of the path the
+    step's shell has.
+
     The shell that runs it outlives SIGTERM and SIGINT: a stop is sent to the step's whole process group, and a
     job that ends in its own way (it ends the round it is in, and stops what it started) must still have its code
     written. A shell with a handler runs it only once its command has ended, and the job is the shell's own
     command, with no shell between them that the signal would end."""
     q = shlex.quote(str(job_dir(spec, job)))
-    root = shlex.quote(str(Path(__file__).resolve().parents[2]))
+    roots = shlex.quote(":".join(str(root) for root in import_roots(Path(__file__).resolve().parents[1])))
     words = " ".join(shlex.quote(word) for word in (sys.executable, "-m", MODULE, *argv_of(spec, job)))
-    run = f"PYTHONPATH={root}${{PYTHONPATH:+:$PYTHONPATH}} {words}"
+    run = f"PYTHONPATH={roots}${{PYTHONPATH:+:$PYTHONPATH}} {words}"
     return (
         f"trap : TERM INT; mkdir -p {q} && {{ {run} ; }} > {q}/job.log 2>&1; "
         f"echo $? > {q}/rc.tmp && mv {q}/rc.tmp {q}/rc"

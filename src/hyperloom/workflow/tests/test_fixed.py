@@ -122,6 +122,24 @@ def test_the_state_keeps_the_keys_of_a_result_that_the_spec_lists(tmp_path):
     assert _booked(spec)["a"] == {"rc": 0, "count": 4, "out": str(tmp_path / "run" / "run" / "s0-a")}
 
 
+def test_a_step_s_command_puts_every_folder_of_the_tree_s_packages_ahead_of_the_shell_s_path(tmp_path, monkeypatch):
+    """The job imports every package of the app, and a tree may hold them in more than one folder: the command takes
+    the folders from the one place that says them, asked about this package's own folder."""
+    asked: list[Path] = []
+
+    def roots(package: Path) -> tuple[Path, ...]:
+        asked.append(Path(package))
+        return (Path("/tree/scheduler"), Path("/tree/libs"))
+
+    monkeypatch.setattr(fixed, "import_roots", roots)
+    flow = _flow(_spec(tmp_path, [_say("a")]))
+
+    command = fixed.command_of(flow.spec, {}, fixed.plan_block(flow.spec, {}, 0)[0])
+
+    assert " PYTHONPATH=/tree/scheduler:/tree/libs${PYTHONPATH:+:$PYTHONPATH} " in command
+    assert asked == [Path(fixed.__file__).resolve().parent.parent], "the folder of the package this module is in"
+
+
 def test_a_step_s_command_outlives_a_stop_and_leaves_the_code_its_job_ended_with(tmp_path):
     spec = _spec(tmp_path, [{"id": "w", "kind": "wait", "config": {"until": str(tmp_path / "never")}}])
     flow = _flow(spec)
