@@ -17,11 +17,10 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal, Protocol
 
 if TYPE_CHECKING:
     from hyperloom.common.isolation.agent_isolation import AgentIsolation
-    from hyperloom.specialist.agent_session import AgentCommand
 
 
 #: The protocols a single question is asked over: Anthropic Messages, and OpenAI chat completions on the gateway the
@@ -125,6 +124,21 @@ class SingleCall:
     protocol: str = MESSAGES
 
 
+class CliCommand(Protocol):
+    """What a backend reads of the :class:`~hyperloom.specialist.agent_session.AgentCommand` it builds a command line
+    for. That class picks its backend from :data:`~hyperloom.specialist.backends.BACKENDS`, so it sits above every
+    backend and no backend imports it."""
+
+    @property
+    def backend(self) -> str: ...
+
+    @property
+    def executable(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
+
+
 class AgentBackend(ABC):
     """One agent CLI a specialist can run, as the agent runner launches it and the session drives it. What is defined
     here is true of a CLI that is a program of its own, found on ``PATH``, that takes message after message, needs
@@ -160,12 +174,12 @@ class AgentBackend(ABC):
 
     @abstractmethod
     def session_argv(
-        self, command: AgentCommand, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = ""
+        self, command: CliCommand, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = ""
     ) -> tuple[str, ...]:
         """The command line of a specialist's session; the socket adds the MCP configuration. A CLI that keeps
         conversations starts the conversation ``session_id``, or goes on with ``resume_id``."""
 
-    def onboard_argv(self, command: AgentCommand) -> tuple[str, ...]:
+    def onboard_argv(self, command: CliCommand) -> tuple[str, ...]:
         """The command line of one headless, read-only run over an untrusted checkout; the prompt goes on stdin.
         Raises ValueError for a CLI that has no such run."""
         raise ValueError(f"onboarding needs a headless run that only reads, which {command.backend} has none of")
@@ -233,14 +247,14 @@ class BridgeBackend(AgentBackend):
         return bridge_env(env)
 
     def session_argv(
-        self, command: AgentCommand, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = ""
+        self, command: CliCommand, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = ""
     ) -> tuple[str, ...]:
         model = ("--model", command.model) if command.model else ()
         conversation = ("--resume", resume_id) if resume_id else ("--session-id", session_id) if session_id else ()
         role = ("--system-prompt-file", str(role_file))
         return (command.executable, "-m", self.module, *role, *model, *conversation, *self.session_flags)
 
-    def onboard_argv(self, command: AgentCommand) -> tuple[str, ...]:
+    def onboard_argv(self, command: CliCommand) -> tuple[str, ...]:
         model = ("--model", command.model) if command.model else ()
         return (command.executable, "-m", self.module, "--print", "--read-only", *model)
 
@@ -258,6 +272,7 @@ __all__ = [
     "BackendUnavailable",
     "Beat",
     "BridgeBackend",
+    "CliCommand",
     "HeartbeatSink",
     "McpEndpoint",
     "SingleCall",

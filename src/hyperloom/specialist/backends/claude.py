@@ -26,6 +26,7 @@ from hyperloom.specialist.backends.base import (
     AgentBackend,
     AgentConfigError,
     AgentLaunchSpec,
+    CliCommand,
     SingleCall,
     Wiring,
 )
@@ -33,7 +34,6 @@ from hyperloom.specialist.backends.cli_config import SpecialistAgentUnavailableE
 
 if TYPE_CHECKING:
     from hyperloom.common.isolation.agent_isolation import AgentIsolation
-    from hyperloom.specialist.agent_session import AgentCommand
 
 #: The variable naming the directory a Claude CLI keeps its state in, transcripts included, and that directory in its
 #: home when the variable names none.
@@ -135,7 +135,7 @@ class Claude(AgentBackend):
         return os.path.join(home, INSTALLED_CLI_DIR) if os.path.isabs(home) else None
 
     def session_argv(
-        self, command: AgentCommand, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = ""
+        self, command: CliCommand, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = ""
     ) -> tuple[str, ...]:
         model = ("--model", command.model) if command.model else ()
         conversation = ("--resume", resume_id) if resume_id else ("--session-id", session_id) if session_id else ()
@@ -158,7 +158,7 @@ class Claude(AgentBackend):
             *conversation,
         )
 
-    def onboard_argv(self, command: AgentCommand) -> tuple[str, ...]:
+    def onboard_argv(self, command: CliCommand) -> tuple[str, ...]:
         model = ("--model", command.model) if command.model else ()
         return (
             command.executable,
