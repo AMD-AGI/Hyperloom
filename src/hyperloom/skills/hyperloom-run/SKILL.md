@@ -12,7 +12,9 @@ chat. Launch the command, check on it when you are invoked, and report what its 
 say.
 
 `hyperloom run` opens one branch unless `--max-branches` says otherwise. It runs the
-session in its own process, so the pid it reports is the session's.
+session in its own process, so the pid it reports is the session's. The
+`hyperloom-multibranch` console script is the same command with a default of 4
+branches; this skill always runs `hyperloom run`.
 
 ## Session layout
 
@@ -238,6 +240,7 @@ or `FRAMEWORK`.
 | Framework | `--framework` | The one the user names, else `$FRAMEWORK` from `.env`, where setup writes the framework it found. Without the flag the session takes the one framework package this machine holds, and refuses when it holds none or several. |
 | GPU | `--gpu-type` | Only when the user names it, as a label such as `mi355x`. Default: the label of this machine's cards. |
 | Workload kind | `--workload` | `inferencex`, `agentx`, or `scriptable`. Default `inferencex`, or `agentx` when `HYPERLOOM_AGENTX` is on. |
+| The user's own benchmark script | `--workload scriptable --framework custom --framework-path DIR --benchmark-scripts-dir DIR` | Both directories are required: the checkout the script runs, and the directory holding its `custom_<gpu-type>.sh`. `--extra-env NAME=VALUE`, repeatable, hands the script a variable. A diffusion model under xDiT is `--workload scriptable --framework xdit --xdit-model-name ID` instead. A scriptable workload takes no `--conc` but its default, 1, and refuses `--isl`, `--osl` and `--reference-script`; `--max-latency-ms` caps its latency. The script's contract: [Optimize a custom workload](https://rocm.docs.amd.com/projects/hyperloom/en/latest/how-to/optimize-custom-workload.html). |
 | TP / EP | `--tp`, `--ep` | Default: what the session's base launch resolves to on this machine's cards. |
 | Concurrency | `--conc` | Default 64 for `inferencex`; required for `agentx`. |
 | ISL / OSL | `--isl`, `--osl` | `inferencex` only; default 1024 each. |
@@ -256,8 +259,9 @@ There is no flag for these, so do not invent one:
 
 - **A target gain.** The session runs its budget, or stops when the judge decides
   there is nothing more to find.
-- **Server arguments or extra environment for the baseline.** Write them into a launch
-  script and pass it as `--reference-script`.
+- **Server arguments or extra environment for an `inferencex` or `agentx` baseline.**
+  Write them into a launch script and pass it as `--reference-script`.
+  (`--extra-env` is for the scriptable `custom` workload only.)
 - **Phase switches or phase budgets.** There are no phases to switch.
 - **Quantizing in the session.** Run `python3 -m hyperloom quantize` first and pass the
   quantized checkpoint as `--model`.

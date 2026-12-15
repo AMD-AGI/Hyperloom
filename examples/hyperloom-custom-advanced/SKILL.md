@@ -120,8 +120,9 @@ Optional advanced values:
 - Kernel work in a dev sandbox (`--dev-leases N`): lends N cards to the specialists
   at once, taken from the cards tests run on.
 
-There are no phase toggles, phase budgets, target gain, server-argument or extra-env
-flags; `hyperloom-run` § Workload flags says where each of those goes instead.
+There are no phase toggles, phase budgets, target gain or server-argument flags, and
+`--extra-env` is not taken by the `sglang` and `vllm` workloads this skill runs;
+`hyperloom-run` § Workload flags says where each of those goes instead.
 
 ## Model Resolution
 
