@@ -73,14 +73,13 @@ def _function(name: str) -> str:
 class Install:
     """A made checkout, an environment of its own, and the installer's step for the package run in it."""
 
-    def __init__(self, tmp_path: Path, *, folders: tuple[str, ...]) -> None:
+    def __init__(self, tmp_path: Path, *, packages: dict[str, str]) -> None:
+        """``packages``: each package's name, and the folder of the checkout that holds it."""
         self.root = tmp_path / "clone"
         (self.root / "hyperloom").mkdir(parents=True)
         (self.root / "pyproject.toml").write_text("[build-system]\n", encoding="utf-8")
         (self.root / "hyperloom" / "README.md").write_text("A folder of the checkout, and no package.\n")
-        self.places = {"hyperloom": self.root / folders[0] / "hyperloom"}
-        if len(folders) > 1:
-            self.places["hyperloom_kb"] = self.root / folders[1] / "hyperloom_kb"
+        self.places = {name: self.root / folder / name for name, folder in packages.items()}
         for place in (*self.places.values(), self.places["hyperloom"] / "host_setup"):
             place.mkdir(parents=True)
             (place / "__init__.py").write_text("", encoding="utf-8")
@@ -97,8 +96,9 @@ class Install:
 
     def installed_as_the_build_installs_it(self) -> None:
         """What the editable install leaves in the environment: a path entry for one folder, a finder for more."""
-        if len(self.places) == 1:
-            entry = f"{self.places['hyperloom'].parent}\n"
+        folders = {place.parent for place in self.places.values()}
+        if len(folders) == 1:
+            entry = f"{folders.pop()}\n"
         else:
             mapping = {name: str(place) for name, place in self.places.items()}
             (self.site / f"{_FINDER_MODULE}.py").write_text(_FINDER.format(mapping=mapping), encoding="utf-8")
@@ -109,9 +109,9 @@ class Install:
         env = {"PATH": os.environ.get("PATH", ""), **extra}
         return subprocess.run([str(self.python), *args], text=True, capture_output=True, cwd=cwd, env=env, check=False)
 
-    def package_file(self, *, cwd: Path, **extra: str) -> str:
-        """What ``hyperloom.__file__`` is for a process started in ``cwd``."""
-        asked = self._python("-c", "import hyperloom; print(hyperloom.__file__)", cwd=cwd, **extra)
+    def package_file(self, name: str = "hyperloom", *, cwd: Path, **extra: str) -> str:
+        """What the package's ``__file__`` is for a process started in ``cwd``."""
+        asked = self._python("-c", f"import {name}; print({name}.__file__)", cwd=cwd, **extra)
         assert asked.returncode == 0, asked.stderr
         return asked.stdout.strip()
 
@@ -142,47 +142,56 @@ class Install:
         )
 
 
+#: A checkout part of the way through a move: one package still in src/, one a folder below the checkout's folder
+#: hyperloom/, one two folders below it.
+SEVERAL_FOLDERS = {"hyperloom": "src", "hyperloom_kb": "hyperloom/libs", "inference_suite": "hyperloom/workload/agentx"}
+
+
 @pytest.fixture
-def two_folders(tmp_path: Path) -> Install:
-    install = Install(tmp_path, folders=("src", "hyperloom/knowledge"))
+def several_folders(tmp_path: Path) -> Install:
+    install = Install(tmp_path, packages=SEVERAL_FOLDERS)
     install.installed_as_the_build_installs_it()
     return install
 
 
-def test_the_install_alone_gives_a_process_at_the_root_the_folder_for_the_package(two_folders: Install) -> None:
+def test_the_install_alone_gives_a_process_at_the_root_the_folder_for_the_package(several_folders: Install) -> None:
     # The state the installer's step mends. If the stand-in did not reproduce it, the tests below would hold nothing.
-    assert two_folders.package_file(cwd=two_folders.root) == "None"
-    elsewhere = two_folders.root.parent
-    assert two_folders.package_file(cwd=elsewhere) == str(two_folders.places["hyperloom"] / "__init__.py")
-    assert two_folders.package_file(cwd=elsewhere, PYTHONPATH=str(two_folders.root)) == "None"
+    assert several_folders.package_file(cwd=several_folders.root) == "None"
+    elsewhere = several_folders.root.parent
+    assert several_folders.package_file(cwd=elsewhere) == str(several_folders.places["hyperloom"] / "__init__.py")
+    assert several_folders.package_file(cwd=elsewhere, PYTHONPATH=str(several_folders.root)) == "None"
 
 
 def test_the_step_puts_the_package_folders_on_the_path_and_the_root_then_gives_the_package(
-    two_folders: Install,
+    several_folders: Install,
 ) -> None:
-    done = two_folders.step()
+    done = several_folders.step()
 
     assert done.returncode == 0, done.stderr
-    assert "-e" in two_folders.pip_log.read_text(encoding="utf-8")
-    folders = (two_folders.site / PATH_FILE).read_text(encoding="utf-8").splitlines()
-    assert folders == [str(two_folders.root / "src"), str(two_folders.root / "hyperloom" / "knowledge")]
-    package = str(two_folders.places["hyperloom"] / "__init__.py")
-    assert two_folders.package_file(cwd=two_folders.root) == package
-    assert two_folders.package_file(cwd=two_folders.root.parent, PYTHONPATH=str(two_folders.root)) == package
+    assert "-e" in several_folders.pip_log.read_text(encoding="utf-8")
+    # Every folder the install maps a package in, however deep below the root.
+    folders = (several_folders.site / PATH_FILE).read_text(encoding="utf-8").splitlines()
+    assert folders == [str(several_folders.root / folder) for folder in SEVERAL_FOLDERS.values()]
+    root = several_folders.root
+    for name, place in several_folders.places.items():
+        assert several_folders.package_file(name, cwd=root) == str(place / "__init__.py")
+        assert several_folders.package_file(name, cwd=root.parent, PYTHONPATH=str(root)) == str(place / "__init__.py")
 
 
-def test_a_check_only_run_writes_nothing_and_refuses_the_folder_in_the_packages_place(two_folders: Install) -> None:
-    done = two_folders.step(check_only=1)
+def test_a_check_only_run_writes_nothing_and_refuses_the_folder_in_the_packages_place(
+    several_folders: Install,
+) -> None:
+    done = several_folders.step(check_only=1)
 
     assert done.returncode == 1
     assert "which is no package" in done.stderr
     assert "die: hyperloom.host_setup not importable after install" in done.stderr
-    assert not (two_folders.site / PATH_FILE).exists()
-    assert not two_folders.pip_log.exists()
+    assert not (several_folders.site / PATH_FILE).exists()
+    assert not several_folders.pip_log.exists()
 
 
 def test_with_every_package_in_one_folder_the_step_writes_no_path_file(tmp_path: Path) -> None:
-    install = Install(tmp_path, folders=("src",))
+    install = Install(tmp_path, packages={"hyperloom": "src"})
     install.installed_as_the_build_installs_it()
 
     done = install.step()

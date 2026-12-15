@@ -57,7 +57,7 @@ def test_the_root_of_a_checkout_that_keeps_its_packages_in_src(tmp_path: Path) -
 
 def test_the_root_of_a_checkout_that_keeps_its_packages_in_folders_of_its_folder_hyperloom(tmp_path: Path) -> None:
     root = _checkout(tmp_path / "clone")
-    assets = _assets(root / "hyperloom" / "scheduler")
+    assets = _assets(root / "hyperloom" / "program")
     assert _root_of(assets) == str(root)
     assert _asked(assets, "runtime_env_checkout").stdout.strip() == str(root)
 
@@ -110,7 +110,7 @@ def _common(holder: Path) -> Path:
 LAYOUTS = {
     "both in src": ("src", "src"),
     "the session's package in src, the helpers moved": ("src", "hyperloom/libs"),
-    "both in folders of the folder hyperloom": ("hyperloom/scheduler", "hyperloom/libs"),
+    "both in folders of the folder hyperloom": ("hyperloom/program", "hyperloom/libs"),
 }
 
 
