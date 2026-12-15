@@ -11,7 +11,14 @@ from pathlib import Path
 import pytest
 
 from hyperloom.sandbox.socket import RunSettings, SandboxGone, SandboxUnavailable
-from hyperloom.sandbox.launch_line import NOT_HELD, NOT_HELD_EXIT, TEMPLATE, LaunchLineSandbox, held_on_node
+from hyperloom.sandbox.launch_line import (
+    CALL_LIMIT_SEC,
+    NOT_HELD,
+    NOT_HELD_EXIT,
+    TEMPLATE,
+    LaunchLineSandbox,
+    held_on_node,
+)
 from hyperloom.sandbox.socket import NODE_NAME_KEY, DirEntry
 
 #: A line that carries nothing of this process's environment across but a PATH.
@@ -90,6 +97,26 @@ def test_a_background_command_returns_at_once_and_keeps_running(tmp_path):
 def test_a_command_past_its_time_limit_is_unavailable():
     with pytest.raises(SandboxUnavailable, match="ran past 0.2 s"):
         _node().run("sleep 5", settings=RunSettings(timeout_sec=0.2))
+
+
+def test_a_call_that_names_no_time_limit_has_the_handles_own(tmp_path):
+    """The handle's file calls give no settings, and no call may wait for ever on a node that stopped answering."""
+    silent = _node(("bash", "-c", "sleep 30", "line"), call_limit_sec=0.2)
+
+    for call in (
+        lambda: silent.run("true"),
+        lambda: silent.write_file(str(tmp_path / "written"), b"data"),
+        lambda: silent.read_file(str(tmp_path / "written")),
+        lambda: silent.copy_out(str(tmp_path / "written"), tmp_path / "copied"),
+        lambda: silent.list_entries(str(tmp_path)),
+    ):
+        start = time.monotonic()
+        with pytest.raises(SandboxUnavailable, match="ran past 0.2 s"):
+            call()
+        assert time.monotonic() - start < 10
+    assert _node().call_limit_sec == CALL_LIMIT_SEC and not (tmp_path / "copied").exists()
+    with pytest.raises(SandboxUnavailable, match="ran past 0.1 s"):
+        silent.run("true", settings=RunSettings(timeout_sec=0.1))
 
 
 def test_a_line_that_reaches_no_node_is_unavailable_and_says_what_the_line_said():

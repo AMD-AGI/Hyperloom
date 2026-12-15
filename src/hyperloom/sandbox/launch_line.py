@@ -70,6 +70,9 @@ __all__ = [
 TEMPLATE = "node"
 #: How long every call may fail to reach the node before the handle counts the node as gone.
 GONE_AFTER_SEC = 600.0
+#: The time limit of a call that names none, the handle's own file calls among them: no call waits for ever on a
+#: node that stopped answering.
+CALL_LIMIT_SEC = 120.0
 #: What the node's shell writes before the command's exit code, on a line of its own after the command's standard error.
 _EXIT_MARK = "__hyperloom_launch_line_exit__"
 #: The node's shell reads the command from this descriptor, so the command's own standard input is empty.
@@ -108,13 +111,16 @@ class NodeUnreached(SandboxError):
 class LaunchLineSandbox:
     """The container of the node ``node``, entered by ``launch``: the words that run a command in it, to which
     ``bash -s`` is added. ``gone_after_sec`` is :data:`GONE_AFTER_SEC` unless a test says otherwise. ``on_gone`` is
-    told the node and why, once, when the handle ends because no call reached the node for that long."""
+    told the node and why, once, when the handle ends because no call reached the node for that long.
+    ``call_limit_sec`` (:data:`CALL_LIMIT_SEC`) is the time limit of a call whose settings name none, as the calls
+    that write, read and list files here do: such a call is unavailable when the node does not answer in that time."""
 
     node: str
     launch: tuple[str, ...]
     gone_after_sec: float = GONE_AFTER_SEC
     clock: Callable[[], float] = time.monotonic
     on_gone: Callable[[str, str], None] | None = None
+    call_limit_sec: float = CALL_LIMIT_SEC
     sandbox_id: str = field(init=False)
     _failing_since: float | None = field(default=None, init=False, repr=False)
     _ended: str = field(default="", init=False, repr=False)
@@ -133,12 +139,14 @@ class LaunchLineSandbox:
 
         Raises:
             ValueError: For an environment name that is no shell name.
-            SandboxUnavailable: When the call did not reach the node, lost it, or ran past ``settings.timeout_sec``.
+            SandboxUnavailable: When the call did not reach the node, lost it, or ran past ``settings.timeout_sec``,
+                or past :attr:`call_limit_sec` when the settings name no limit.
             SandboxGone: When the handle was ended, or no call has reached the node for :attr:`gone_after_sec`.
         """
 
         if self._ended:
             raise SandboxGone(f"sandbox {self.sandbox_id} ended: {self._ended}")
+        limit = self.call_limit_sec if settings.timeout_sec is None else settings.timeout_sec
         script = _script(cmd, background, settings)
         try:
             # The launch line is the operator's own, given with the session's nodes; no shell reads it here.
@@ -149,11 +157,11 @@ class LaunchLineSandbox:
                 text=True,
                 encoding=_ENCODING,
                 errors="replace",
-                timeout=settings.timeout_sec,
+                timeout=limit,
                 check=False,
             )
         except subprocess.TimeoutExpired as error:
-            raise self._unreached(f"a command ran past {settings.timeout_sec:g} s") from error
+            raise self._unreached(f"a command ran past {limit:g} s") from error
         except OSError as error:
             raise self._unreached(f"the launch line did not start: {error}") from error
         stderr, marked, tail = done.stderr.rpartition(f"\n{_EXIT_MARK} ")
