@@ -97,6 +97,23 @@ def runner_owned(framework: Framework) -> frozenset[str]:
     return frozenset(map(canonical_flag_name, (*facts.allocated_flags, *facts.round_flags())))
 
 
+def strip_runner_owned(framework: Framework, argv: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``argv`` with the flags :func:`runner_owned` names taken out together with their values, and those flags as
+    ``argv`` spelt them."""
+    owned_flags = runner_owned(framework)
+    args: list[str] = []
+    stripped: list[str] = []
+    owned = False
+    for token in argv:
+        if token.startswith("-") and not token[1:2].isdigit():
+            flag = token.partition("=")[0]
+            owned = canonical_flag_name(flag) in owned_flags
+            stripped += [flag] if owned else []
+        if not owned:
+            args.append(token)
+    return tuple(args), tuple(stripped)
+
+
 @dataclass(frozen=True)
 class RepoBundle:
     """The files of one repository at one commit that a source reads, keyed by their path in the repository."""
@@ -337,4 +354,5 @@ __all__ = [
     "TopologySpelling",
     "adaptive_verification_reason",
     "runner_owned",
+    "strip_runner_owned",
 ]

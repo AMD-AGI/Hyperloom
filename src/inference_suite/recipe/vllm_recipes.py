@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from hyperloom_common.contract_fields import ContractFields
-from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, speculative_config
+from inference_suite.argv import argv_flag_occurrences, speculative_config
 from inference_suite.contracts.base_launch import LaunchQuery, LaunchSource, SourceKind, Topology, Workload
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.recipe.model import (
@@ -31,7 +31,7 @@ from inference_suite.recipe.model import (
     SourceLaunch,
     SourceMiss,
     TopologySpelling,
-    runner_owned,
+    strip_runner_owned,
 )
 
 VLLM_RECIPES_SITE = "https://recipes.vllm.ai"
@@ -41,7 +41,6 @@ BASELINE_PRESET = "baseline"
 _FIELDS = ContractFields(RecipeSourceError)
 _FRAMEWORK = Framework.VLLM.value
 _ENTRYPOINT = framework_facts(Framework.VLLM).server_command.entrypoint
-_RUNNER_OWNED = runner_owned(Framework.VLLM)
 _TOPOLOGY = TopologySpelling.of(Framework.VLLM)
 _OK = 200
 _AGENTIC = re.compile(r"^agentic\b", re.IGNORECASE)
@@ -208,21 +207,6 @@ def _mismatch(rendered: Mapping[str, Any], query: LaunchQuery) -> str | None:
     return None
 
 
-def _server_args(argv: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The flags after the served model with the runner-owned ones taken out, and the owned flags taken out."""
-    args: list[str] = []
-    stripped: list[str] = []
-    owned = False
-    for token in argv[len(_ENTRYPOINT) + 1 :]:
-        if token.startswith("-") and not token[1:2].isdigit():
-            flag = token.partition("=")[0]
-            owned = canonical_flag_name(flag) in _RUNNER_OWNED
-            stripped += [flag] if owned else []
-        if not owned:
-            args.append(token)
-    return tuple(args), tuple(stripped)
-
-
 def _misfit(args: Sequence[str], topology: Topology, query: LaunchQuery) -> str | None:
     if query.workload is Workload.FIXED and speculative_config(argv_flag_occurrences(args)):
         return "it drafts tokens, and a fixed workload runs no speculative decoding"
@@ -241,7 +225,8 @@ def _launch(rendering: _Rendering, response: ApiResponse, query: LaunchQuery) ->
     mismatch = _mismatch(rendered, query)
     if mismatch is not None:
         return f"{response.url}: {mismatch}"
-    args, stripped = _server_args(_FIELDS.strings(rendered.get("argv"), "the rendering's argv"))
+    argv = _FIELDS.strings(rendered.get("argv"), "the rendering's argv")
+    args, stripped = strip_runner_owned(Framework.VLLM, argv[len(_ENTRYPOINT) + 1 :])
     topology = _TOPOLOGY.read(args)
     misfit = _misfit(args, topology, query)
     if misfit is not None:
