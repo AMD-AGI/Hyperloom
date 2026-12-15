@@ -26,9 +26,6 @@ def _clean_framework_env(monkeypatch):
     """Reset every env var the helpers read."""
     for key in (
         "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS",
-        "INFERENCE_OPTIMIZER_SGLANG_SERVER_ARGS",
-        "INFERENCE_OPTIMIZER_VLLM_ARG_UTILS",
-        "INFERENCE_OPTIMIZER_ATOM_ARG_UTILS",
         "VIRTUAL_ENV",
         "VLLM_VENV_ROOT",
         "FLYDSL_ROOT",

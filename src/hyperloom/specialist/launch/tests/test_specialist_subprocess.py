@@ -36,7 +36,6 @@ def test_a_specialist_s_rebench_resolves_the_session_s_baseline_from_its_environ
     from hyperloom.rounds.workload.workload_envs import default_baseline_config
 
     monkeypatch.setenv("FRAMEWORK", "vllm")
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_BENCHMARK_CONFIG", raising=False)
     specialist = build_specialist_env()
 
     with mock.patch.dict(os.environ, specialist, clear=True):
