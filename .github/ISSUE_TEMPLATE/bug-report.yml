@@ -13,9 +13,8 @@ body:
     attributes:
       label: Target release
       options:
-        - v0.2
-        - v0.3
-        - v0.4
+        - v1.2.x
+        - next
         - Unsure
     validations:
       required: true
@@ -27,18 +26,6 @@ body:
       options:
         - Hosted Hyperloom UI
         - Local
-    validations:
-      required: true
-
-  - type: dropdown
-    id: optimization_domain
-    attributes:
-      label: Optimization domain
-      options:
-        - Inference
-        - Training
-        - Both
-        - N/A
     validations:
       required: true
 
@@ -140,7 +127,9 @@ body:
     attributes:
       label: Additional artifacts / links
       placeholder: |
-        - results.tsv:
+        - Session report (MB-reports/MB-report.json):
+        - Scheduler log (MB-logs/MB-scheduler.log):
+        - Session breakdown (MB-reports/session_breakdown.json):
         - Profiler trace (.pt.trace.json):
         - Trace digest (digest.md / trace_digest.json):
     validations:
