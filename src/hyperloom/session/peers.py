@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from hyperloom.specialist.dev_sandbox import DevLeases
     from hyperloom.specialist.dossier_pass import DossierPass
     from hyperloom.specialist.map_session import MapCalls
+    from hyperloom.specialist.warm_start import WarmStartCall
     from hyperloom.session.other_nodes import NodePlaces
     from hyperloom.toolbox.toolbox import RealToolbox
 
@@ -58,6 +59,8 @@ class Peers:
     answers where the next agent's branch can start, and ends what a branch has on a node, in a leg that was given
     other nodes
     (:mod:`~hyperloom.session.other_nodes`); ``None`` for a leg on one node, whose branches all start at home.
+    ``warm_start`` says what a session taken up again gives its component agents, from what the agent branches of
+    its earlier legs left (:mod:`~hyperloom.specialist.warm_start`); a session that runs no agent has none.
     """
 
     lifecycle: SpecialistLifecycle
@@ -73,6 +76,7 @@ class Peers:
     dossier_pass: DossierPass | None = None
     dev_leases: DevLeases | None = None
     places: NodePlaces | None = None
+    warm_start: WarmStartCall | None = None
 
 
 @dataclass(frozen=True)

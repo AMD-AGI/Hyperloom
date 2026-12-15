@@ -23,7 +23,7 @@ its dossier runs no pass, and gives every branch that dossier.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 from pathlib import Path, PurePosixPath
@@ -70,6 +70,7 @@ from hyperloom.specialist.remote_sandbox import (
     forwarded_env,
 )
 from hyperloom.specialist.runtime import Session, SessionStart
+from hyperloom.specialist.warm_start import NO_PLAN, WarmStart, note_line, warm_start
 from hyperloom.specialist.worktree import WorktreeError
 from hyperloom.toolbox.hosted_leases import HostedBranchLease
 from hyperloom.toolbox.node_leases import NodeBranchLease
@@ -265,18 +266,27 @@ class AgentSessions:
     maps: MapCalls | None = None
     least_run_seconds: float = 0.0
     _taken: dict[str, int] = field(default_factory=dict, init=False)
+    #: What goes with each plan of a warm start (:meth:`warm`), by the plan's path: the branch gone on from, and its
+    #: dossier, ``None`` when it held none.
+    _warm: dict[str, tuple[str, str | None]] = field(default_factory=dict, init=False)
 
     def session(self, start: SessionStart, place: BranchPlace) -> AutonomousSession | MapSession:
         """The run of the agent of ``start``'s branch, in ``place``, with the branch's share of the session's
-        directions when it has one, and the session's dossier when its dossier pass wrote one; for a mapping branch,
-        the run of its dossier pass."""
+        directions when it has one, and the session's dossier when its dossier pass wrote one, or, for a branch opened
+        on a warm start's plan, the dossier of the branch it goes on from; for a mapping branch, the run of its
+        dossier pass."""
 
         branch, component = start.branch, self.spec.framework
         if start.task.map_for:
             if self.maps is None:
                 raise ValueError(f"{branch} is a mapping branch, and the session has no maps to hand out")
             return MapSession(start, self.maps, partial(self._mapped, branch, place))
-        spec = replace(self._placed(branch, place), plan=start.task.plan or None, dossier=self.dossier)
+        dossier = self.dossier
+        if start.task.plan in self._warm:
+            after, kept = self._warm[start.task.plan]
+            note_line(place.workspace, after, start.task.plan)
+            dossier = kept or dossier
+        spec = replace(self._placed(branch, place), plan=start.task.plan or None, dossier=dossier)
         onboard = cli_onboard(self.command, self.env, branch, place.blackboard)
         sandboxes = self._agent_sandboxes(branch)
         sandbox = self._sandbox(branch, place)
@@ -317,6 +327,20 @@ class AgentSessions:
         if outcome.dossier is not None:
             self.dossier = str(outcome.dossier)
         return outcome
+
+    def warmed(self, start: WarmStart) -> None:
+        """Keep what goes with each plan of ``start``, what a session taken up again gives its component agents
+        (:func:`~.warm_start.warm_start`), for the branch that is opened on it: the branch it goes on from, which
+        that branch's session directory then says (:func:`~.warm_start.went_on_from`), and that branch's dossier in
+        place of the session's, so an agent goes on with what its own branch knew; one whose branch held no dossier is
+        given the session's. An agent that opens with no plan has no plan to keep its dossier by: the one its branch
+        wrote becomes the session's when the session has none, so mapping again starts from it."""
+
+        for plan, dossier, after in zip(start.plans, start.dossiers, start.branches):
+            if plan:
+                self._warm[plan] = (after, None if dossier is None else str(dossier))
+            elif plan == NO_PLAN and dossier is not None and self.dossier is None:
+                self.dossier = str(dossier)
 
     async def _mapped(self, branch: str, place: BranchPlace, start: DossierStart) -> DossierOutcome:
         """The dossier pass of the mapping branch ``branch`` in its ``place``, its lease charged to the branch; the
@@ -391,7 +415,13 @@ def with_agents(
     async def dossier_pass(start: DossierStart) -> DossierOutcome:
         return await agents.dossier_pass(start, partial(placed, DOSSIER_HOLDER))
 
-    return ModelSessions(factory, sessions.worktrees, dossier_pass)
+    async def warm(lines: Sequence[Sequence[Path]], out: Path) -> WarmStart | None:
+        start = await warm_start(lines, out)
+        if start is not None:
+            agents.warmed(start)
+        return start
+
+    return ModelSessions(factory, sessions.worktrees, dossier_pass, warm)
 
 
 __all__ = [

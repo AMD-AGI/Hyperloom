@@ -533,6 +533,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
         built.dossier_pass,
         leases,
         places,
+        built.warm_start,
     )
 
 

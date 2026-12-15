@@ -8,7 +8,8 @@ resumed session finds it in place), and each branch a worktree and a workspace u
 the runtime an :class:`AgentSession` per run of a branch's specialist, and refuses a branch that runs a third-party
 agent (:func:`~hyperloom.specialist.agent_sessions.with_agents` runs those); ``worktrees`` is what the
 worktree tools serve, so a specialist's tools and its sessions edit the same tree. ``dossier_pass`` runs the session's
-dossier pass, when the session runs agents (``None`` otherwise).
+dossier pass, and ``warm_start`` says what a session taken up again gives its component agents
+(:mod:`~hyperloom.specialist.warm_start`), when the session runs agents (``None`` otherwise).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from hyperloom.specialist.worktree import BranchWorktree, SourceBase
 
 if TYPE_CHECKING:
     from hyperloom.specialist.dossier_pass import DossierPass
+    from hyperloom.specialist.warm_start import WarmStartCall
 
 WORKTREE_DIR = "worktree"
 SESSION_DIR = "session"
@@ -35,6 +37,7 @@ class ModelSessions:
     factory: SessionFactory
     worktrees: WorktreeFor
     dossier_pass: DossierPass | None = None
+    warm_start: WarmStartCall | None = None
 
 
 def model_sessions(
