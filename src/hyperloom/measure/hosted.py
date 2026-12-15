@@ -78,6 +78,7 @@ from hyperloom.measure.manifest import JitCacheFacts, ResultManifest
 from hyperloom.measure.phases import ACQUIRED, LANDED, RUNNER_DONE, HostTimeline
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY, PRE_READY_SILENCE_SEC, PreReadySilence
 from hyperloom.measure.runner.rounds import ROUNDS_FILE
+from hyperloom.measure.runner.service import PROGRESS_FILE, STATUS_FILE
 from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR
 from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS, RUN_CANCELLED_RETURNCODE
 from hyperloom.measure.returncodes import (
@@ -125,7 +126,7 @@ __all__ = [
 HOSTED_DIR_NAME = "hosted"
 BACKEND_NAME = "hosted"
 READY_PATH, SPEC_PATH = "/in/READY", "/in/spec.json"
-STATUS_PATH, PROGRESS_PATH = "/out/status.json", "/out/progress.json"
+STATUS_PATH, PROGRESS_PATH = f"/out/{STATUS_FILE}", f"/out/{PROGRESS_FILE}"
 MANIFEST_PATH, SIGNATURE_PATH, FILES_ROOT = "/out/manifest.json", "/out/manifest.sig", "/out/files"
 _LOSS_POLLS = 3
 #: The steps of a landing, marked on the attempt's timeline when each ends. The journal line of the attempt's end says how
