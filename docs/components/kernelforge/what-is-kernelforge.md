@@ -8,15 +8,15 @@ myst:
 # What is KernelForge?
 
 KernelForge is an autonomous, measurement-driven system for developing and
-optimizing high-performance GPU kernels on AMD Instinct™ hardware. It replaces
+optimizing high-performance GPU kernels on AMD Instinct™ GPUs. It replaces
 weeks of manual expert iteration with domain-specialized AI agents that build,
 benchmark, and profile every change against real hardware performance counters,
 and learn from each campaign.
 
 ## The problem
 
-High-performance GPU kernel development on AMD hardware is one of the most
-time-intensive bottlenecks in AI infrastructure. A single kernel optimization
+High-performance GPU kernel development is one of the most time-intensive
+bottlenecks in AI infrastructure. A single kernel optimization
 requires deep ISA knowledge, mastery of multiple frameworks, hundreds of
 build-test-bench iterations, and hardware-specific pitfalls that are only
 discovered through costly trial and error. This work is done by a small number

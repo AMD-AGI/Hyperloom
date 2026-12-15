@@ -390,6 +390,6 @@ The loop checks for that file at the next iteration boundary, then finalizes nor
 
 These resources cover additional KernelForge features and task templates.
 
-- Read the shipped knowledge base under `src/kernelforge/knowledge/local_wiki/resources/` to understand what the agent knows.
+- Browse the [knowledge base](https://github.com/AMD-AGI/Hyperloom/tree/main/src/kernelforge/knowledge/local_wiki/resources) to understand what the agent knows.
 - Browse the [runnable examples](https://github.com/AMD-AGI/Hyperloom/tree/main/src/kernelforge/examples) for task templates and the full driver contract.
 - See {doc}`Architecture </components/kernelforge/conceptual/architecture>` and {doc}`Extending forge </components/kernelforge/how-to/extending>`.

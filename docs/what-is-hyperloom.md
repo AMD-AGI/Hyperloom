@@ -7,26 +7,21 @@ myst:
 
 # What is Hyperloom?
 
-ROCm Hyperloom is an autonomous agentic system designed to optimize end-to-end inference workloads
-(targeting both host code and GPU kernels) on AMD GPUs. Using advanced AI agents and profiling tools,
-Hyperloom analyzes your workload, identifies performance bottlenecks, implements targeted optimizations,
-and validates the performance and correctness of the optimizations without requiring manual intervention.
+ROCm Hyperloom is a multi-agent harness that autonomously optimizes inference on AMD Instinct™ and AMD Radeon™ GPUs. It profiles each workload, searches framework and kernel optimizations, validates every candidate end-to-end, and carries proven results into a recipe knowledge base — without per-model human tuning. 
 
-The system operates through a multi-stage pipeline. First TraceLens, the profiling brain of
-the workload understanding stage, consumes traces collected by InferenceSuite profile rounds, captures
-bottlenecks, and derives the roofline targets that seed the optimization search tree.
+The system operates through a multi-stage pipeline. 
 
-Next, Hyperloom employs a self-evolving code optimization engine following an iterative agentic loop (Think
-→ Decide → Implement → Benchmark). Arbor intelligently explores the optimization space using a Dynamic
-Specialist Agent and Knowledge Base. In parallel to Arbor, GEAK, a multi-agent GPU performance optimizer,
-optimizes "hot" kernels (kernels that have been identified as good candidates for optimization). Once optimizations are identified and validated, Hyperloom prepares
-the optimized code and generates a report with all proposed changes and expected performance improvements.
-This end-to-end automation enables developers to achieve significant performance improvements while
-maintaining code quality and reducing the manual effort traditionally required for GPU optimization.
+First, Hyperloom measures the stock configuration as a baseline, replays the closest recipe that worked on a similar setup before, and profiles the workload. It also establishes a roofline for the workload, determining what the GPU would be able to deliver given its compute throughput and memory bandwidth. 
 
-Provide your workload, and the agent works toward an optimized configuration: profiling against peak
-hardware potential, identifying bottlenecks, and iteratively rewriting code to maximize throughput on
-AMD GPUs.
+Next, Hyperloom employs multiple agents to optimize the workload in a closed loop, iteratively performing framework and kernel optimizations.  
+
+For the framework optimization, Hyperloom works on how the model is served, optimizing server flags and environment variables, the numeric precision of the weights and of the KV cache, the attention implementation, and how requests are batched. The kernel optimization goes one level deeper, where Hyperloom hands the busiest kernels to one of two AMD kernel optimization tools, GEAK and KernelForge. GEAK runs its own search over which kernels to optimize and how, while KernelForge works through a sequence of focused passes such as tuning, fusing, or rewriting kernels. All of these optimizations pass through a measurement gate which validates that the kernels achieved a performance improvement without any loss in accuracy before they are applied. Any optimizations that fail this gate are discarded. Once an optimization iteration completes, Hyperloom checks whether there is sufficient time budget as well as room between the current workload performance and roofline before starting another optimization cycle. 
+
+Once Hyperloom has reached the roofline or runs out of time budget, it wraps up the session by generating a final report of all optimizations that were kept, generating session artifacts, and recording what was learned in its knowledge base. 
+
+This end-to-end automation enables developers to achieve significant performance improvements while maintaining code quality and reducing the manual effort traditionally required for GPU optimization. Provide your workload, and Hyperloom works toward an optimized configuration: profiling against peak hardware potential, identifying bottlenecks, and iteratively optimizing your workload to maximize throughput on AMD GPUs. 
+
+The following diagram describes how Hyperloom processes a workload from submission to validated delivery. 
 
 ## The optimization loop
 
