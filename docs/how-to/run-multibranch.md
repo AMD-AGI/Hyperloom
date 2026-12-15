@@ -50,8 +50,8 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
 - **Resume, finish and sweep:** `hyperloom run --resume SESSION_DIR`, `hyperloom final-only SESSION_DIR` and
   `hyperloom conc-sweep SESSION_DIR` are `hyperloom-multibranch run --resume`, `final-only` and `conc-sweep`. Either
   name continues, finishes or sweeps a session the other started, on the branch count its manifest holds.
-- **The command behind it:** `hyperloom run`, `hyperloom final-only`, `hyperloom conc-sweep`, `hyperloom review`
-  and `hyperloom enablement` run the session command (`hyperloom.cli.session`) in their own process, with the running
+- **The command behind it:** `hyperloom run`, `hyperloom final-only`, `hyperloom conc-sweep`, `hyperloom review`,
+  `hyperloom inspect` and `hyperloom enablement` run the session command (`hyperloom.cli.session`) in their own process, with the running
   interpreter's `bin` directory first on `PATH`, so the process an operator started is the session's and no console
   script needs to be on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). Its
   help and usage, the prefix of its messages and the `component` tag of its judge and authoring LLM calls all say
