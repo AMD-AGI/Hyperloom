@@ -613,6 +613,307 @@ from the module that defines it.
   `AgentLaunchSpec`; `toolbox.toolbox.AcceptanceSetup`
   (`toolbox.acceptance`).
 
+### Required: `HYPERLOOM_GRANT_LIMITS` states all four totals or `max_runtime_sec` alone
+
+A hosted run reads `HYPERLOOM_GRANT_LIMITS` once, at start-up. A grant states
+either all four totals, `max_sandboxes`, `max_gpus` and `max_runtime_sec`
+(whole numbers, each at least 1) and `gpu_hours` (a number above 0), or
+`max_runtime_sec` alone. Any other set of totals, or a total below those
+bounds, stops the run before it starts with the host-inputs error, for example
+`host inputs: invalid HYPERLOOM_GRANT_LIMITS (states no max_gpus, gpu_hours; a
+grant states all of max_sandboxes, max_gpus, max_runtime_sec, gpu_hours, or
+max_runtime_sec alone)`. In 1.2.1 each total was optional and could be 0.
+
+- A host that sends a partial grant sends all four totals, or `max_runtime_sec`
+  alone for a run measured on the app container's own cards
+  (`placement.measurement: local`).
+- A session measured in the grant's sandboxes refuses a grant of
+  `max_runtime_sec` alone.
+- Out-of-tree Python: `hyperloom.hosted.host_info.GrantLimits` holds the four
+  totals, each required, `hyperloom.hosted.host_info.GrantRuntime` the runtime
+  alone, and `HostInfo.sandbox_grant()` returns the grant a session that runs a
+  sandbox reads. `hyperloom.toolbox.hosted_leases.GrantLimits` and
+  `hyperloom.scheduling.hosted_run.toolbox_grant` are removed.
+
+See [Hosted run inputs](environment-variables/env-vars-hosted-inputs.md).
+
+### Required: an inference-suite config or launch names no golden use
+
+The inference suite's golden use setting is removed: a `config.yaml` has no
+`server.golden` and a `launch.json` has no `golden_use`. A round applies the
+base's golden layer (`Launch.base.golden_al`) whenever the base has one, as
+before. A `config.yaml` or `launch.json` an earlier release wrote carries the
+key and is refused as an unknown key when it is read back: delete the key to
+run that round again. `Launch.forced_acceptance` stays.
+
+| Old | New |
+|---|---|
+| `inference_suite.contracts.GoldenUse` | removed |
+| `ServerConfig.golden`, `Launch.golden_use`, `Launch.golden` | removed; `Launch.base.golden_al` is the golden layer |
+
+### Required: the sealed runner's lock is `src/inference_suite/runner.lock`
+
+`requirements/runner.lock` and `requirements/runner-cp314.lock` are deleted.
+The sealed measurement runner installs the suite's own lock,
+`src/inference_suite/runner.lock` (`runner-cpXY.lock` for a Python version that
+has its own), which lm-eval already installed from. A script or image build
+that installed from a `requirements/` copy names the `src/inference_suite/`
+file. The lock's path is part of what a runner cache entry is built from, so
+each existing runner cache entry is rebuilt once, on the first session that
+uses it after the upgrade; that first start is slower.
+
+### Recommended: a hosted campaign spec's `multibranch` fields are checked with the rest of the spec
+
+`hyperloom hosted run` checks the scalar fields of a campaign spec's
+`multibranch` section (its numbers, strings, switches, `agentx_objective` and
+`conc_sweep_concs`) at the entry, before the installer, with every other field
+of the spec; `contracts/campaign_spec.v1.schema.json` types them. A malformed
+field is reported with every other problem of the spec in one refusal, in the
+validator's wording (`multibranch.<field> must be ...`), where the session
+command reported it after the installer. A whole-number field may be written
+`8.0`, and `multibranch.conc_sweep_concs` is passed to `run` sorted and without
+duplicates. A host that matched the old errors needs the new ones; the fix to
+such a spec is unchanged.
+
+### Required: the session reads its own inputs only in the form it writes
+
+- An AgentX benchmark point is read only in the form the session writes,
+  `agentx: {enabled: true, mode: canonical, launch_overrides: ...}`:
+  `agentx: true`, `agentx: "yes"`, `"enable"` and the other enabling words no
+  longer turn AgentX on, and a point carrying `agentx.concurrency` or
+  `agentx.failed_request_threshold` is refused as an unknown key. An operator's
+  `HYPERLOOM_BENCHMARK_CONFIG` is already refused at session start, so only a
+  point written outside Hyperloom is affected.
+- A trace analysis request's `capture_folder` and `graph_capture_path` are not
+  read: the trace tool always uses the capture folder beside the trace, and
+  `hyperloom.trace_analysis.hl_trace.digest.analyse` takes no `capture`.
+- A ready stamp (`server_ready_at`) counts only in the form the suite writes,
+  `<ready_unix> <boot_sec>`; a one-field stamp no longer counts as a ready
+  server. `hyperloom.measure.boot_watch.read_ready_stamp` returns an
+  `inference_suite.contracts.ReadyStamp` or `None`, not a
+  `(ready_unix, boot_seconds)` tuple.
+
+### Recommended: session files and messages that changed
+
+A filter, dashboard or test that matched one of these needs the new form:
+
+- A new session directory has no empty `MB-final/` directory;
+  `MB-final-only.lock` is unchanged.
+- The AgentX checkpoint tally in the session export counts a committed explore
+  test as `COMMITTED`, not `KEEP`.
+- A round the session cancels is recorded with `the session cancelled this
+  action while this round was running` (or `before this round ran`) instead of
+  `the orchestrator cancelled ...`; its `error_class` stays
+  `orchestrator_cancelled`.
+- In `power.json`, `errors.<source>.last` for a failed amd-smi call reads
+  `amd-smi metric could not run: ...` or `... exited N: ...` instead of the raw
+  exception text.
+- The disk preflight's error says `need=<N>GB` instead of
+  `n_candidates=1, per_cand=<N>GB`.
+- `hyperloom run --help` for `--max-latency-ms`, and the stop explanation for a
+  baseline over the latency budget, say "candidate" instead of "KEEP". The
+  preflight warning for an OAuth token beside an OpenAI-only setup and
+  `install.sh`'s bubblewrap warnings no longer name the Orchestration agent.
+- The session profile's model summary reads experts per token from
+  `num_experts_per_token`, `top_k_experts` and `moe_topk` as well as
+  `num_experts_per_tok`, so a Kimi-K3 or Gemma-4 config shows it. Its
+  `roofline_ceiling` is empty when the card has no vendor compute peak at the
+  checkpoint's precision or the config lacks the attention sizes: the
+  top-down decode ceiling that answered then is gone.
+- A rule pack that names the kind `arg_value` or `kernel_table` is refused as
+  an unknown kind (`not one of [...]`) instead of as a reserved one.
+- `hyperloom enablement`'s provisioning runs its ROCm probes with a 30-second
+  timeout and an SGLang checkout's wheel build with a 90-minute limit, instead
+  of 30 minutes for every command, so a wheel build that takes 30 to 90
+  minutes completes.
+
+### Recommended: credential redaction masks more
+
+The redaction of persisted diagnostics (bring-up logs, run-as and environment
+diagnostics, credential summaries) also masks PEM private key blocks, `ASIA`
+AWS access keys, presigned-URL signatures (`X-Amz-Signature=`, `Signature=`,
+`sig=`), `ocp-apim-subscription-key=` and `x-authorization=` assignments, and
+the value after a `--*-key`, `--*-token`, `--*-secret`, `--*-password` or
+`--*-credential` flag (`--api-key X`, `--hf-token=X`); an already-masked
+`sk-...` value after such a flag shows as `[REDACTED]`. Argv redaction judges a
+`--flag=value` word by the name before the `=`: `--hf-token=x next` also hides
+`next`, and `--token-map=x next` no longer does. Experience KB collection
+screens with the same rule table and refuses what it refused before.
+
+### Optional: Codex overrides and inherited attribution headers
+
+- Codex `-c` provider overrides carry characters past ASCII as they are, not
+  `\u`-escaped; a character past the Basic Multilingual Plane was an escape
+  TOML refuses.
+- Attribution inherited from `*_CUSTOM_HEADERS` is parsed as the LLM clients
+  parse those headers: a JSON list is not a header map, a JSON key with an empty
+  name is skipped, and a line without a colon logs a warning.
+
+### Required: the Experience KB SDK publishes a complete Experience in one call
+
+The staged write of `hyperloom_kb` (`begin`, `decide`, `complete`, then
+`publish()`) is replaced by one call that takes a complete Experience and the
+local file of each `FileRef` it names. Out-of-tree Python that used a removed
+name fails with `ImportError` or `AttributeError`:
+
+| Old | New |
+|---|---|
+| `RemoteExperienceKB(...).begin(ExperienceStart(...))`, then `decide`, `complete` and `publish()` | build the complete `Experience` (with `FileRef`s, for example `hyperloom_kb.files.file_ref(path)`) and call `RemoteExperienceKB.publish(experience, {sha256: path})` |
+| `RemoteExperienceSession`, `SessionValue`, `hyperloom_kb.runtime.NoOpExperienceSession`, `NoOpExperienceKB.begin` | removed; `NoOpExperienceKB.publish` answers status `disabled` |
+| `RemoteExperienceKB.from_env(declaration, env)` | `RemoteExperienceKB(RemoteClient(RemoteConfig.from_env(env)), declaration)` or `hyperloom_kb.runtime.experience_kb_from_env` |
+| `RemoteExperienceKB.degraded`, `.reason`; `NoOpExperienceKB.degraded` | removed |
+| `CollectionTarget` | `enabled`, `schema_ref` and `publish(experience, files)` |
+| `KnowledgeReadService(..., trace_sink=...)`, `knowledge_read.ReadTrace` | `ReadResult.groups` |
+| `LocalRetrievalService.query(...)`, `.result(...)`, `retrieval.RetrievalResult` | `LocalRetrievalService.exact(...)`; the others are removed |
+| `storage.ExperienceStore`, `query_view.QueryViewStore` | `InMemoryExperienceStore`, `InMemoryQueryViewStore` |
+| `QueryView.to_dict`/`from_dict`, `QueryViewRef.to_dict`/`from_dict`, `RepeatGroup.from_dict`, `RepeatAnnotations.from_dict`, `RetrievalConfiguration.to_dict`/`from_dict` | removed |
+
+`QueryViewRef`, the read planner's `ReadRequest` and `QueryPlan`, and
+`RetrievalConfiguration` refuse a schema ref that is not `schema:sha256:`
+followed by 64 lowercase hex digits; `hyperloom_kb.schema.is_schema_ref` is the
+rule. A ref from `derive_schema_ref` passes.
+
+### Required: `hyperloom_common` names moved or removed
+
+| Old | New |
+|---|---|
+| `hyperloom_common.llm.llm_config.AnthropicCompletionRequest`, `aanthropic_completion` | `hyperloom_common.llm.claude_oneshot` |
+| `hyperloom_common.unified_diff.parse_unified_diff`, `FileChange` | `touched_paths` |
+| `hyperloom_common.fs_utils.relative_posix` | removed |
+| `hyperloom_common.gpu_telemetry.GpuMonitorBlock`, `gpu_monitor` and its `MetricStats` re-export | removed; the report's `inference_suite.contracts.GpuMonitorBlock` is the one type |
+| `hyperloom_common.power_sources.amd_smi_query` | `hyperloom_common.amd_smi.read_amd_smi_json` |
+| `shared_storage.publish_shared_bytes(..., make_parents=True)` | drop the argument: it always makes the parents |
+
+These parameters are removed: `fs_utils.append_text_nofollow(mode)`,
+`gpu_card.session_gfx(environ)`, `llm_attribution.gateway_selected(env)`,
+`llm_config.credential_shape_conflict(env)`,
+`llm_config.explicit_agent_backend(env_name)`,
+`llm_config.has_usable_provider_side(env)`,
+`pr_monitor_urls.pr_monitor_base_url(value)`, `shared_storage.open_shared(mode)`,
+`shared_storage.open_shared_replacement(mode)` and
+`shared_storage.share_new_directory(mode)`. New:
+`hyperloom_common.jsonio.canonical_json`, the one canonical JSON encoding
+(sorted keys, compact separators, characters past ASCII as they are, no NaN),
+and `hyperloom_common.llm.codex_provider.toml_string` and
+`PRIVATE_HEADER_ENV_PREFIX`.
+
+### Required: `hyperloom.common`, enablement and roofline names moved or removed
+
+No command, flag or session file changes. Out-of-tree Python that imports an
+old path fails with `ImportError` or `ModuleNotFoundError`:
+
+| Old | New |
+|---|---|
+| `hyperloom.common.round_measurement` | `hyperloom.rounds.round_measurement` |
+| `hyperloom.common.agentx_workload` | `hyperloom.rounds.agentx_workload` |
+| `hyperloom.common.launch_credentials` | `hyperloom.launch.launch_credentials` |
+| `hyperloom.common.bringup` (`BootObservation`, `ENV_FAULT`, `LadderStage`, ...) | `hyperloom.enablement.bringup.boot_observation` |
+| `hyperloom.common.preflight.preflight_env.{PROVIDER_FALLBACK_KEYS, ANTHROPIC_FALLBACK_KEYS, apply_gateway_model_defaults, restore_provider_only_mode}` | private; call `load_operator_env_files()`. `load_dotenv()` and `load_kernel_agent_env_if_written()` return `None` instead of a `{status, skip_reason, detail}` dict |
+| `hyperloom.enablement.bringup.EnvVerdict`, `check_environment`; `env_preflight.OK`, `FAULT`, `CHECKPOINT_UNRESOLVED` | `hyperloom.enablement.bringup.env_preflight.missing_checkpoint(model)`, which returns `""` when the checkpoint resolves |
+| `hyperloom.common.url_userinfo.strip_url_userinfo`, `hyperloom.enablement.bringup.credentials.url_userinfo` | `hyperloom.common.url_userinfo.split_url_userinfo(url)`, which returns `SplitUrl(userinfo, url)` |
+| `hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown_from_state`, `RooflineBreakdown`, `PerfModelBreakdown`, `OpBreakdown`, `compute_roofline_from_perfmodel`, `select_peak_and_bound`, `compute_theoretical_peak_output_tok_per_sec`, `compute_compute_bound_ceiling_tok_per_sec`, `compute_kv_bytes_per_token` | `decode_ceiling_tok_per_sec(model_path, *, card, precision, tp, shape)`, which returns a float; `perfmodel_decode_tok_per_sec` returns the PerfModel float |
+| `hyperloom.roofline.roofline_model_meta.config_int`, `HIDDEN_SIZE_KEY`, `NUM_HIDDEN_LAYERS_KEY`, `active_bytes`; `ModelMeta.weight_bytes`, `.active_weight_bytes`, `.expert_weight_bytes` | removed; read the config through `hyperloom.model_facts.model_config_utils.first_config_int`, `routed_experts`, `experts_per_token`, `kv_heads` and `head_dim` |
+| `hyperloom.common.outside_facts.HIP_GRAPH_PACKET_CAPTURE_ENV`, `HIP_GRAPH_PACKET_CAPTURE_NODE_BY_NODE`, `TORCH_SYMBOLIZE_MODE_ENV`, `TORCH_SYMBOLIZE_BY_LOADER` | removed; read `default_pack().env_default("hip_graph_packet_capture")` or `("torch_symbolize_mode")` |
+| `rule_pack.Kind.ARG_VALUE`, `Kind.KERNEL_TABLE` | removed |
+| `hyperloom.common.token_usage.TOKEN_KEYS` | removed |
+| `hyperloom.enablement.bringup.ladder.WRAPPER_STDOUT`, `BootStreams.wrapper_stdout`, `observe_bringup(wrapper_stdout=)` | removed |
+| `probe_environment_closure(..., packages=)`, which returned `(closure, assertions)` | returns the closure alone |
+
+### Required: `inference_suite`, measure and round names moved or removed
+
+No command, flag or file a round writes changes; `report.json` and
+`gpu_metrics.json` keep their shapes and values. Out-of-tree Python that uses
+an old name fails with `ImportError`, `AttributeError` or `TypeError`:
+
+| Old | New |
+|---|---|
+| `hyperloom.rounds.gpu.gpu_metrics.gpu_metrics_from_report(report_dict)`, `write_gpu_metrics_from_report(dir, report_dict, source=)` | `gpu_metrics(blocks)`, `write_gpu_metrics(dir, blocks, source=)`; the older `gpu_monitor` key spellings (`power_w`, `power`, `temp_c`, ...) are not read |
+| `inference_suite.GPU_MASK_ENV`, `inference_suite.compose.GPU_MASK_ENV` | removed; the name is `hyperloom_common.visible_devices.ROCR_LEVEL_VARS[0]`, `ROCR_VISIBLE_DEVICES` |
+| `inference_suite.RunDirError`, `inference_suite.SGLANG_PROFILER_DIR_ENV` | `inference_suite.contracts.RunDirError`, `inference_suite.frameworks.SGLANG_PROFILER_DIR_ENV` |
+| `inference_suite.contracts.RunLayout.server_pid` | removed; an own round's pidfile is `RunLayout.root / SERVER_PID` |
+| `hyperloom.measure.boot_watch.building_module`; `hyperloom.measure.jit.modules.MODULE_BUILD_LIMIT_SEC`, `CKTILE_MODULE_BUILD_LIMIT_SEC`, `module_build_limit_sec`, `is_cktile_module` | `inference_suite.server_log.aiter_build_module` and the same names in `inference_suite.server_log` |
+| `inference_suite.load.inherited_env` | `inference_suite.runtime.server.inherited_env` |
+| `hyperloom.measure.docs.canonical_json` | `hyperloom_common.jsonio.canonical_json` (same bytes) |
+| `hyperloom.rounds.stop_attribution` | `hyperloom.rounds.round_stops`, which also holds `SESSION_TIME_EXHAUSTED_RETURNCODE`, `AGENTX_EARLY_STOP_RETURNCODE` and `AGENTX_EARLY_STOP_ERROR_CLASS` (were in `hyperloom.rounds.subprocess_kill`) |
+| `ORCHESTRATOR_CANCELLED_CLASS`, `ORCHESTRATOR_CANCELLED_RETURNCODE` | `round_stops.RUN_CANCELLED_CLASS`, `RUN_CANCELLED_RETURNCODE` (values `orchestrator_cancelled` and -917 unchanged) |
+| `hyperloom.measure.hosted.STOPPED_RETURNCODE` | `round_stops.RUN_CANCELLED_RETURNCODE` |
+| `hyperloom.measure.failures.AGENTX_EARLY_STOP`, `HOST_GPUS_UNAVAILABLE_REASON` | `round_stops.AGENTX_EARLY_STOP_ERROR_CLASS`, `hyperloom.common.failure_signature.HOST_GPUS_UNAVAILABLE` |
+| `hyperloom.toolbox.attempts.RUNNER_START_FAILED`, `RUNNER_LOST`, `SANDBOX_CREATE_FAILED`; `hyperloom.measure.hosted.RUNNER_LOST`, `SANDBOX_CREATE_FAILED` | `hyperloom.measure.failures`, with `NO_SPEC`, `SPEC_REJECTED`, `PREFLIGHT_MISMATCH`, `NODE_FAULT`, `RESULT_READ_FAILED` and `RESULT_REJECTED` |
+| `hyperloom.measure.runner.rounds.WARMUP_DIR`, `ACCURACY_PHASE`; `hyperloom.measure.socket.Phase`; `hyperloom.measure.local_outcome.ACCURACY` | `hyperloom.rounds.grid.grid_base.WARMUP_ROUND_DIR`; `hyperloom.contracts.measurement.RoundPhase` (`RoundPhase.ACCURACY`) |
+| `hyperloom.measure.compile.ComponentLayout` | `hyperloom.common.outside_facts.component_layout.ComponentLayoutSpec` (with `upstream_prefix` and `single()`); `COMPONENT_LAYOUTS` maps to specs |
+| `hyperloom.measure.compile.ATTACH_PLACEHOLDER`, `attachment_placeholder` | `hyperloom.measure.attachments.attachment_placeholder(id)` and `placeholder_ids` |
+| `hyperloom.measure.archive.ResultArchive` | `DirResultArchive` |
+| `hyperloom.measure.socket.EnvironmentRef`, `RoundPlan.from_env` | removed; `TestCall.environment` is a `CompiledEnvironment` or `None` |
+| `hyperloom.measure.jit.store.Published` | removed; `DirJitStore.publish` returns `None` |
+| `hyperloom.measure.jit.store`'s private aliases | `copy_blob`, `file_sha256`, `read_bounded`, `store_blob`, `MAX_MANIFEST_BYTES` and `INCOMING_PREFIX` |
+| `hyperloom.measure.returncodes.HOSTED_RETURNCODES` | removed |
+| `hyperloom.session.local_peers.AGENTX_ENV`, `RENDERED_CANONICAL` | `hyperloom.common.benchmark_config.AGENTX_ENV`, `hyperloom.measure.points.CANONICAL_FILE` |
+| `hyperloom.toolbox.hosted_toolbox.SOURCE_SHA_ENV` | `hyperloom.hosted.host_info.Var.SOURCE_SHA` |
+| `hyperloom.measure.repro.CASE_SCRIPT`, `hyperloom.rulegate.fix_case.CASE_SCRIPT` | `hyperloom.contracts.measurement.REPRO_CASE_SCRIPT` |
+| `hyperloom.measure.runner.jit.FRAMEWORK_PYTHON_ENV` | `hyperloom.rounds.runtime_environment.FRAMEWORK_PYTHON_ENV` |
+| `hyperloom.sandbox.card_occupancy.SANDBOX_TAG_ENV` | `hyperloom.sandbox.socket.SANDBOX_TAG_ENV`, with `NODE_NAME_ENV`, `SANDBOX_ROOT_ENV` and `SIGNING_KEY_FILE_ENV` |
+| `hyperloom.frameworks.framework_registry.SEED_FLAGS` | `FrameworkSpec.seed_flag` |
+| `hyperloom.measure.farm.server_python(config, default=...)` | `server_python(config)`; `farm.load_point` reads a point |
+| `hyperloom.measure.local_templates.local_runner_template(envs=None, spec_wait_sec=...)`, `local_runner_command(spec_wait_sec=...)` | `envs` is required and neither takes `spec_wait_sec` |
+
+New: `inference_suite.RequestRecord`, `find_profile_export` and
+`parse_profile_export`; `inference_suite.contracts.base_launch.document_digest`
+and `DIGEST`; `hyperloom_common.contract_fields.ContractFields.commit` and
+`.port`; `inference_suite.golden.REJECTION_SAMPLER_KEY`, `SYNTHETIC_SAMPLER` and
+`SYNTHETIC_LENGTH_KEY`; `inference_suite.frameworks.DEVICE_MASK_ENVS`;
+`inference_suite.recipe.model.strip_runner_owned`.
+
+### Required: session, scheduling, toolbox, sandbox and blackboard names moved or removed
+
+No command, flag, policy key or persisted name changes: the `"MB_*"` keys of a
+scheduling policy and every `MB-` file and directory name stay. Out-of-tree
+Python that uses an old name fails with `ImportError`, `AttributeError` or
+`TypeError`:
+
+| Old | New |
+|---|---|
+| The `MB_` code constants (`MB_CLOSE_GRACE_CAP_SECONDS`, `MB_CLOSE_GRACE_FRACTION`, `MB_DEFAULT_MAX_HOURS`, `MB_UNLIMITED_HOURS`, `MB_EXPLORE_SHARE`, `MB_FINAL_SHARE`, `MB_BIG_GAIN_BARS`, `MB_LLM_CONNECT_TIMEOUT_SECONDS`, `MB_RESOLVER_MAX_TOKENS`, `MB_FRAMEWORK_VERSION_ENV`, ...) | the same names without `MB_` |
+| `hyperloom.session.prelude_reader.MB_FRAMEWORK_REPO_ENV` | `hyperloom.frameworks.framework_paths.GENERIC_FRAMEWORK_ROOT_ENV` |
+| `hyperloom.agents.framework` | removed: `isolation` is `hyperloom.build_runtime.isolation`, `sources.github` is `hyperloom.toolbox.tools.github_search`, `models.Candidate` is `hyperloom.toolbox.tools.upstream_pr.Candidate`; `hyperloom.agents.quantization` stays |
+| `hyperloom.common.github_urls.repo_slug` | `hyperloom.toolbox.tools.github_search.repo_slug` |
+| `disk_preflight(work_dir, n_candidates, per_candidate_gb=...)` | `hyperloom.build_runtime.isolation.disk_preflight(work_dir, need_gb)` |
+| `from hyperloom.sandbox import <Name>` | `from hyperloom.sandbox.socket import <Name>` |
+| `hyperloom.hosted.mcp_server.McpServerConfig`, `SPECIALIST_KIND`, `TOKEN_KINDS` | removed; `McpServer(campaign=...)` listens on loopback at a port the system picks |
+| `McpServer.register(..., scopes=)`, `McpServer.issue_token(specialist, branch, scopes)` | `register(...)` (every token may call every tool), `issue_token(specialist, branch)` |
+| `McpPrincipal(kind, subject, branch, campaign, scopes)` | `McpPrincipal(subject, branch, campaign)` |
+| `hyperloom.contracts.toolbox.SCOPE_SPECIALIST`; `SpecialistTokens.issue(branch, scopes)` | removed; `issue(branch)` |
+| `hyperloom.contracts.toolbox.REJECTION_CODES`, `LAUNCH_CONFIG_ONLY_CODE` and the per-module `*_CODE` and `CODE_*` rejection constants | the members of `hyperloom.contracts.toolbox.RejectionCode` (same values); `RequestRejected(reason, code)` takes a member |
+| `hyperloom.toolbox.tools.executor_tool.ScratchHandlerTool` | removed; `hyperloom.toolbox.tools.trace.TraceTool` |
+| `hyperloom.scheduling.hosted_run.stop_before_grant_ends` | removed |
+| `hyperloom.sandbox.confined.local_test_isolation` | removed; `hyperloom.session.launch_isolation.launch_isolation(local=True).tests` |
+| `hyperloom.repo.merge.kernel_occupant` | `hyperloom.measure.compile.kernel_occupant` |
+| `hyperloom.session.layout.FINAL_DIR`, `SessionLayout.final` | removed |
+| `FinalRecipe(commit_id, recipe, files_root, metric, base_image_source, blobs=None)`; `stage_files(recipe, files_root, staging, blobs)` | `FinalRecipe(commit_id, recipe, metric, base_image_source, blobs)`; `stage_files(recipe, staging, blobs)` |
+| `hyperloom.enablement.bringup.launch.BASE_LAUNCH_FILE` | `hyperloom.launch.frozen_base.BASE_LAUNCH_FILE` |
+| `hyperloom.cli.options.LOCAL_MEASUREMENT`, `HOSTED_MEASUREMENT` | `hyperloom.hosted.campaign.MEASUREMENT_LOCAL`, `MEASUREMENT_HOSTED` |
+| `hyperloom.toolbox.native_builds.compiled_needs(request, environment)` | `compiled_needs(accepted)` |
+| `hyperloom.trace_analysis.hl_trace.digest.analyse(..., capture=)` | `analyse(trace_input, workload=, card=)` |
+| `hyperloom.scheduling.lifecycle`'s judge-prompt table | `hyperloom.scheduling.judge.judge_prompt_version(kind, playbook=)` |
+| `hyperloom.blackboard.knowledge.learning_recall.LearningRecall`, `PAST_HEADING` | `hyperloom.blackboard.rsi.lesson_recall.LessonRecall` |
+| `hyperloom.blackboard.rsi.session` | `hyperloom.blackboard.rsi.knowledge_close`; `archived_history` is in `rsi.archive`, `session_menus` in `rsi.menu`, `judge_history` in `rsi.history`, `judge_open_areas` in `rsi.open_areas` |
+| `hyperloom.scheduling.roster.StopCause`; `contracts.blackboard.vocab.GAVE_UP_CAUSE`; `blackboard.rsi.stops.JUDGE_CAUSE` | `hyperloom.contracts.blackboard.vocab.StopCause`, with `split_stop_reason` |
+| `hyperloom.blackboard.knowledge.warm_start.delta_layer` | `hyperloom.blackboard.changes.delta_layer` |
+| `hyperloom.blackboard.rsi.menu.record_family(snapshot, record)` | `hyperloom.blackboard.families.record_family(record, intents)` |
+| `hyperloom.blackboard.rsi.learning_eval.first_shown`, `rediscoveries`, `HERE`, `PAST`, `REDISCOVERY_OVERLAP` | the same names in `hyperloom.blackboard.learning_search` |
+| `RecipeDiff.shared_patches`, `MeasurementNoise.noise_band_pct`, `blackboard.rsi.similarity.SCRIPTABLE` | removed |
+
+### Optional: documentation pages that moved
+
+Update a bookmark or a link to one of these pages:
+
+| Old | New |
+|---|---|
+| `docs/experience-kb-framework.md` | [Experience publication](experience-kb-publication.md) |
+| "Local Recipe KB" in `how-to/run-multibranch.md` | [Integrate Recipe knowledge base](integrate-kb.md#local-recipe-kb) |
+| `components/kernelforge/forge_long_horizon_state.md` | [KernelForge campaign state](../components/kernelforge/reference/campaign-state.md) |
+| `components/kernelforge/reference/deployment-modes.md` | removed: it described an in-session mode that does not exist |
+| `reference/environment-variables/env-vars-fusion-lane.md` | removed: `FORGE_FUSION_CALIBRATION` is in [kernel optimization variables](environment-variables/env-vars-kernel-backend.md) |
+
 ### Required: the native build check, the accuracy round and the candidate and runner launch layers are removed
 
 None of these had a caller in Hyperloom; out-of-tree Python that imports one
@@ -1980,6 +2281,8 @@ Nothing reads these; each setting keeps its unset default. Drop them from launch
 
 * Optimizer and preflight: `INFERENCE_OPTIMIZER_{CATALOG_PROBE_URL,CATALOG_PROBE_TIMEOUT_SEC,EXPECTED_FRAMEWORK,RUN_LOG,SATURATION_WITHIN_PCT}`,
   `EXPECTED_FRAMEWORK`, `MN_BACKEND`, `HYPERLOOM_DUAL_CHUNK_BACKEND`, `SGLANG_WATCHDOG_TIMEOUT`, `SGLANG_CONTEXT_*`,
+  `HYPERLOOM_RESOLVED_FRAMEWORK` and `HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON` (the framework, aiter and torch versions and
+  source roots are read from the session's own interpreter, `$VIRTUAL_ENV` and the install-parent globs),
   `INFERENCEX_{BASE_URL,TIMEOUT_SEC,MAX_ATTEMPTS}`, `GEAK_CONFIG`, `GEAK_BASE_URL`, `FRAMEWORK_EXPLORER_DISK_MIN_GB`,
   `GEAK_{RUN_MODE,SCORE_TARGET,SKIP_PROFILE,MAX_BENCHMARK_SHAPES}`.
 * Profiling and TraceLens: `HYPERLOOM_PROFILE_{MAX_ITERS,DELAY_ITERS,DISABLE_CUDA_GRAPH}`, `HYPERLOOM_RECIPE_SITES`,
