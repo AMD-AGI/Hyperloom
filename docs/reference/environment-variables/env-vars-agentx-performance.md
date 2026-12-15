@@ -147,7 +147,7 @@ image identity, required for custom models.
 Canonical replay warms up 11 requests per lane plus one probe before it opens its
 fixed profiling window, so its round grows with the concurrency being measured
 while the window does not. That shape is fixed by `CANON_WARMUP_PER_LANE` and
-`CANON_PROFILING_WINDOW_SEC` in `hyperloom.common.agentx_workload`; Hyperloom
+`CANON_PROFILING_WINDOW_SEC` in `hyperloom.rounds.agentx_workload`; Hyperloom
 composes only `CONC`, and the numbers below have to be re-measured when either moves. With
 `INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC` unset and a `CONC` pinned, the cap
 defaults to `(11 × CONC + 1) × 20 s + 3640 s + 300 s + 1800 s` (20 s per warmup
