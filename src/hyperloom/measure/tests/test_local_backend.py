@@ -840,13 +840,13 @@ def test_the_environment_is_put_back_when_the_test_raises(grid, tmp_path, monkey
     assert "HL_TEST_FLAG" not in os.environ
 
 
-def test_the_session_base_the_old_flow_keeps_reads_empty_in_the_test_session(tmp_path, monkeypatch):
+def test_a_call_without_a_base_reads_an_empty_base_and_never_the_applications(tmp_path, monkeypatch):
     from hyperloom.launch.frozen_base import ServerBase, session_server_base
     from hyperloom.launch.tests._frozen_base import freeze_session_base
 
     real = tmp_path / "real"
     real.mkdir()
-    freeze_session_base(real, args=("--from-the-old-flow",))
+    freeze_session_base(real, args=("--from-the-application",))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(real))
     seen: list[ServerBase] = []
 

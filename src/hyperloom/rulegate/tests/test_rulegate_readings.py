@@ -67,7 +67,7 @@ def test_inferencex_reads_the_measure_rounds_at_the_graded_concurrency_and_the_s
         ((AccuracyValue(GSM8K, "other,none", 0.99), AccuracyValue(GSM8K, FLEXIBLE, 0.64)), 0.64),
     ],
 )
-def test_the_eval_score_is_picked_as_the_old_flow_picks_it(accuracy, score):
+def test_the_eval_score_is_the_first_task_s_first_known_metric(accuracy, score):
     result = _result(RoundValue(MEASURE, CONC, {GRADED_OUTPUT: 1000.0}), accuracy=accuracy)
     assert inferencex_reading(result, CONC).accuracy == score
 

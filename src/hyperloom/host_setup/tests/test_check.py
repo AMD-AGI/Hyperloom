@@ -134,7 +134,7 @@ def test_stale_scan_skips_the_launcher_ancestry(preflight: ModuleType, monkeypat
         ("/venv/bin/python3 /venv/bin/hyperloom-multibranch review --session /sessions/s show", True),
     ],
 )
-def test_stale_scan_matches_an_optimizer_session(
+def test_stale_scan_matches_every_command_a_session_runs_as(
     preflight: ModuleType, monkeypatch: pytest.MonkeyPatch, cmdline: str, stale: bool
 ) -> None:
     """A session is matched on every command line it runs as, so ``review``, which starts no server, is reported too."""

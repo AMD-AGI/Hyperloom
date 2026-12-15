@@ -890,7 +890,7 @@ def test_the_sheet_carries_the_pods_rccl_channel_count_but_not_its_interface_nam
 
 
 @pytest.mark.parametrize("name", ["HF_TOKEN", "GITHUBTOKEN", "HF_AUTH"])
-def test_an_env_override_the_old_flow_refuses_refuses_the_sheet(tmp_path, name, r) -> None:
+def test_an_env_override_naming_a_credential_refuses_the_sheet(tmp_path, name, r) -> None:
     outcome = r.backend.run_test(make_call(tmp_path, env_overrides={name: "x"}))
     assert outcome.returncode == HOSTED_SPEC_REJECTED_RC and outcome.failure_reason == "env_override_refused"
     assert r.backend.journal.records() == []
