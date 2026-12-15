@@ -121,7 +121,7 @@ def test_a_command_line_is_cleaned_masked_and_shortened_and_never_carries_the_en
     (holder,) = _read(tree, [0]).holders
 
     assert "do-not-leak" not in holder.command
-    assert "ghp_abcdefghijklmnop" not in holder.command and "ghp_[REDACTED]" in holder.command
+    assert "ghp_abcdefghijklmnop" not in holder.command and "--token [REDACTED]" in holder.command
     assert "\n" not in holder.command and "line break" in holder.command
     assert len(holder.command) == COMMAND_CHARS
 
