@@ -603,7 +603,7 @@ def test_a_specialist_model_the_price_sheet_lacks_runs_on_its_tokens_and_says_so
 
 
 HARNESS_ENV = {
-    "INFERENCE_OPTIMIZER_AGENT_BACKEND": "deepseek",
+    "HYPERLOOM_AGENT_BACKEND": "deepseek",
     "OPENAI_BASE_URL": "https://gateway.invalid/v1",
     "OPENAI_API_KEY": "dummy",
 }
@@ -632,7 +632,7 @@ def test_a_deepseek_harness_without_a_gateway_refuses_the_peers(
 ) -> None:
     for name in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "LLM_GATEWAY_KEY"):
         monkeypatch.delenv(name, raising=False)
-    env = {"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "deepseek"}
+    env = {"PATH": str(tmp_path), "HYPERLOOM_AGENT_BACKEND": "deepseek"}
 
     with pytest.raises(PeersUnavailable, match="DeepSeek Harness the specialists run cannot reach a model.*OPENAI_"):
         specialist_command(env)
@@ -650,8 +650,8 @@ def test_a_deepseek_harness_named_without_its_sdk_is_a_usage_error(
 
 
 def test_a_backend_nobody_knows_is_a_usage_error(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="INFERENCE_OPTIMIZER_AGENT_BACKEND='gemini'"):
-        specialist_command({"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "gemini"})
+    with pytest.raises(ValueError, match="HYPERLOOM_AGENT_BACKEND='gemini'"):
+        specialist_command({"PATH": str(tmp_path), "HYPERLOOM_AGENT_BACKEND": "gemini"})
 
 
 CODEX_ENV = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "dummy"}
@@ -670,7 +670,7 @@ def test_a_backend_the_operator_names_wins_over_the_one_the_credentials_pick(tmp
         **CODEX_ENV,
         "PATH": str(tmp_path),
         "ANTHROPIC_API_KEY": "dummy",
-        "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex",
+        "HYPERLOOM_AGENT_BACKEND": "codex",
         "CODEX_MODEL": "gpt-6-astra",
     }
 
@@ -693,7 +693,7 @@ def test_codex_without_its_sdk_refuses_the_peers(tmp_path: Path, monkeypatch: py
 def test_codex_without_a_gateway_url_refuses_the_peers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "LLM_GATEWAY_KEY"):
         monkeypatch.delenv(name, raising=False)
-    env = {"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex", "OPENAI_API_KEY": "dummy"}
+    env = {"PATH": str(tmp_path), "HYPERLOOM_AGENT_BACKEND": "codex", "OPENAI_API_KEY": "dummy"}
 
     with pytest.raises(PeersUnavailable, match="Codex the specialists run cannot reach a model: .*OPENAI_BASE_URL"):
         specialist_command(env)

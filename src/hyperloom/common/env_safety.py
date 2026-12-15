@@ -112,7 +112,7 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "HYPERLOOM_RUN_MODE",
         "HYPERLOOM_WHEEL_REPO",
         "HYPERLOOM_WHEEL_TAG",
-        "INFERENCE_OPTIMIZER_FORCE_PYTHON",
+        "HYPERLOOM_FORCE_PYTHON",
         # The Recipe KB: its service and token, or the root of a local one.
         "KB_STORE_TOKEN",
         "KB_STORE_URL",
@@ -141,7 +141,6 @@ DOTENV_PREFIX_ALLOWLIST: tuple[str, ...] = (
     "KERNELFORGE_",
     "HF_",
     "HYPERLOOM_",
-    "INFERENCE_OPTIMIZER_",
     "SGLANG_",
     "VLLM_",
 )
@@ -174,7 +173,7 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "ANTHROPIC_CUSTOM_HEADERS",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV",
-        "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS",
+        "HYPERLOOM_FRAMEWORK_SOURCE_ROOTS",
         "INFERENCEX_PATH",
         # KernelForge's writable-state root.
         "KERNELFORGE_PROJECT_ROOT",

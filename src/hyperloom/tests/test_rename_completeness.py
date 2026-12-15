@@ -19,7 +19,8 @@ _DELETED = ("hyperloom.inference_optimizer", "hyperloom.orchestrator")
 #: ``hyperloom_common``, the deleted packages, the round-library modules only the Coordinator reached, and the
 #: single-branch native-build entry, ``launch.session_base``, which shared ``session.base``'s name, and the retired
 #: native build check, accuracy round, launch layers, file client and hosted toolbox-inputs module; and the classes,
-#: functions, constants and modules later removed or renamed. Bare names are word-bounded, so ``MLPERF_CLIENT_SCRIPT`` and ``rulegate``'s
+#: functions, constants and modules later removed or renamed, and the ``INFERENCE_OPTIMIZER_`` environment-variable
+#: prefix, now ``HYPERLOOM_`` (the distribution name ``hyperloom-inference_optimizer`` is lowercase). Bare names are word-bounded, so ``MLPERF_CLIENT_SCRIPT`` and ``rulegate``'s
 #: ``_guard_holds`` stay allowed, and a scheduling-policy key is quoted (``"MB_BIG_GAIN_BARS"``), which stays allowed.
 _PATTERN = re.compile(
     r"\bhyperloom_multibranch\b"
@@ -54,6 +55,7 @@ _PATTERN = re.compile(
     r"|\b(_exec_multibranch|local_test_isolation|HYPERLOOM_RESOLVED_FRAMEWORK(_PYTHON)?)\b"
     r"|\bhyperloom[./]common[./](round_measurement|agentx_workload|launch_credentials|bringup)\b"
     r"|\bhyperloom[./]rounds[./]rehearsal\b"
+    r"|\bINFERENCE_OPTIMIZER_"
 )
 
 # Occurrences that are deliberate. Each entry is (path glob, line regex, why).

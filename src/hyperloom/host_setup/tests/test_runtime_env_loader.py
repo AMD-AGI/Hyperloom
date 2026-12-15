@@ -16,7 +16,7 @@ from hyperloom_common.llm.llm_config import parse_custom_headers
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
 _LOADER = _ASSETS / "runtime_env.sh"
-_PYTHON_KEYS = ("PYTHON", "VIRTUAL_ENV", "INFERENCE_OPTIMIZER_FORCE_PYTHON")
+_PYTHON_KEYS = ("PYTHON", "VIRTUAL_ENV", "HYPERLOOM_FORCE_PYTHON")
 
 
 def _run_shell(tmp_path: Path, body: str) -> subprocess.CompletedProcess[str]:
@@ -364,7 +364,7 @@ def test_runtime_installer_invalid_forced_python_never_falls_back(tmp_path: Path
         tmp_path,
         "log() { :; }\nwarn() { :; }\ndie() { printf '%s\\n' \"$*\" >&2; exit 99; }\n"
         "command() { printf FALLBACK_ATTEMPTED >&2; return 0; }\n"
-        "INFERENCE_OPTIMIZER_FORCE_PYTHON=1\nCHECK_ONLY=0\nDRY_RUN=0\n" + pin + resolver + "\nresolve_python\n",
+        "HYPERLOOM_FORCE_PYTHON=1\nCHECK_ONLY=0\nDRY_RUN=0\n" + pin + resolver + "\nresolve_python\n",
     )
     assert proc.returncode != 0
     assert "PYTHON" in proc.stderr
@@ -376,7 +376,7 @@ def test_runtime_installer_valid_forced_python_is_preserved(tmp_path: Path):
     resolver = text[text.index("resolve_python() {") : text.index("\nresolve_python\n")]
     proc = _run_shell(
         tmp_path,
-        'PYTHON="$BASH"\nexpected="$PYTHON"\nINFERENCE_OPTIMIZER_FORCE_PYTHON=1\n'
+        'PYTHON="$BASH"\nexpected="$PYTHON"\nHYPERLOOM_FORCE_PYTHON=1\n'
         + resolver
         + '\nresolve_python\n[ "$PYTHON" = "$expected" ]',
     )

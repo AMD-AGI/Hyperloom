@@ -36,7 +36,7 @@ def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
-    for var in ("AITER_ROOT_DIR", "AITER_JIT_DIR", "INFERENCE_OPTIMIZER_AITER_JIT_DIR", "VLLM_VENV_ROOT"):
+    for var in ("AITER_ROOT_DIR", "AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR", "VLLM_VENV_ROOT"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(aj, "AITER_CPP_BUILD_PROBE_PATHS", ())
     monkeypatch.setattr(aj, "AITER_JIT_PROBE_PATHS", ())
@@ -139,7 +139,7 @@ def test_home_build_tree_outranks_the_root_fallback(tmp_path, monkeypatch):
     (home / ".aiter" / "build").mkdir(parents=True)
     monkeypatch.delenv("AITER_ROOT_DIR", raising=False)
     monkeypatch.delenv("AITER_JIT_DIR", raising=False)
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", raising=False)
+    monkeypatch.delenv("HYPERLOOM_AITER_JIT_DIR", raising=False)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
 
@@ -215,7 +215,7 @@ def test_unreadable_fallback_tree_does_not_raise(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "is_dir", _deny_one)
     monkeypatch.setattr(aj, "AITER_CPP_BUILD_PROBE_PATHS", (str(denied),))
-    for var in ("AITER_ROOT_DIR", "AITER_JIT_DIR", "INFERENCE_OPTIMIZER_AITER_JIT_DIR"):
+    for var in ("AITER_ROOT_DIR", "AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "nohome"))
     monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
@@ -661,7 +661,7 @@ def test_prepare_serving_so_skips_when_only_asm_names_are_outside_so(tmp_path, m
         "libtype,kernelName\nck,kernel_ck\nasm,_ZN5aiter42fp8gemm_bf16_blockscale_BpreShuffle_64x128E\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit_dir))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit_dir))
     result = aj.prepare_serving_so_for_csvs(
         {"AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE": csv_path.name},
         backup_dir=tmp_path / "backup",
@@ -701,7 +701,7 @@ def test_prepare_serving_so_skips_when_cktile_lives_in_bpreshuffle_cktile_so(tmp
         "cktile,a8w8_blockscale_cktile_192x256x128_4x2x1_16x16x128_intrawave_0x1x0_1\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(tmp_path / override_leaf))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(tmp_path / override_leaf))
     monkeypatch.setenv("AITER_JIT_DIR", str(ambient / "jit"))
     result = aj.prepare_serving_so_for_csvs(
         {"AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE": csv_path.name},
@@ -725,7 +725,7 @@ def test_prepare_wrapper_uses_its_own_unset_csvs(tmp_path, monkeypatch, serving_
     (configs / "a8w8_tuned_gemm.csv").write_text("kernelName\nkernel_new\n", encoding="utf-8")
     (serving_package / "configs").mkdir()
     (serving_package / "configs/a8w8_tuned_gemm.csv").write_text("kernelName\nkernel_old\n", encoding="utf-8")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(selected))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(selected))
     monkeypatch.setenv("AITER_JIT_DIR", str(serving_package / "jit"))
 
     result = aj.prepare_serving_so_for_csvs({}, backup_dir=tmp_path / "backup")
@@ -778,7 +778,7 @@ def test_prepare_serving_so_skips_when_registry_covers_csv(tmp_path, monkeypatch
     so_path.write_bytes(b"kernel_keep")
     csv_path = tmp_path / "merged.csv"
     csv_path.write_text("kernelName\nkernel_keep\n", encoding="utf-8")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit_dir))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit_dir))
     result = aj.prepare_serving_so_for_csvs(
         {"AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE": csv_path.name},
         backup_dir=tmp_path / "backup",
@@ -799,7 +799,7 @@ def test_prepare_serving_so_drops_so_when_registry_is_narrow(tmp_path, monkeypat
     unrelated.write_bytes(b"unrelated kernel")
     csv_path = tmp_path / "merged.csv"
     csv_path.write_text("kernelName\nkernel_old\nkernel_new\n", encoding="utf-8")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit_dir))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit_dir))
     result = aj.prepare_serving_so_for_csvs(
         {"AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE": csv_path.name},
         backup_dir=tmp_path / "backup",
@@ -833,7 +833,7 @@ def test_serving_so_invalidation_failure_preserves_the_cache(tmp_path, monkeypat
     Path("tuned.csv").write_text("kernelName\nkernel_new\n", encoding="utf-8")
     backup = tmp_path / "backup"
     backup.write_bytes(b"not a directory")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit))
 
     with pytest.raises(OSError, match="JIT cache invalidation failed"):
         aj.prepare_serving_so_for_csvs({"AITER_CONFIG_GEMM_A8W8": "tuned.csv"}, backup_dir=backup)
@@ -894,7 +894,7 @@ def test_runtime_cache_named_build_does_not_invalidate_its_parent(tmp_path, monk
 def test_serving_dir_keeps_the_explicit_wrapper_override(tmp_path, monkeypatch, serving_package, leaf):
     selected = tmp_path / "manual" / leaf
     selected.mkdir(parents=True)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", f"  {selected}  ")
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", f"  {selected}  ")
     monkeypatch.setenv("AITER_JIT_DIR", str(tmp_path / "other"))
     assert aj.prepare_serving_so_for_csvs({}) == {
         "action": "skip",
@@ -934,7 +934,7 @@ def test_serving_dir_retains_package_and_probe_discovery(monkeypatch, serving_pa
 
 
 def test_serving_dir_ignores_a_missing_wrapper_override(monkeypatch, serving_package):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(serving_package / "missing"))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(serving_package / "missing"))
     assert aj.prepare_serving_so_for_csvs({}) == {
         "action": "skip",
         "jit_dir": str(serving_package / "jit"),
@@ -943,7 +943,7 @@ def test_serving_dir_ignores_a_missing_wrapper_override(monkeypatch, serving_pac
 
 
 def test_serving_dir_unavailable_without_a_package_or_override(monkeypatch):
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", raising=False)
+    monkeypatch.delenv("HYPERLOOM_AITER_JIT_DIR", raising=False)
     monkeypatch.delenv("AITER_JIT_DIR", raising=False)
     monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
@@ -995,7 +995,7 @@ def prewarmed(tmp_path, monkeypatch):
     for module in _BP_MODULES:
         (jit / f"{module}.so").write_bytes(b"\x7fELF prewarm " + module.encode())
     _write_prewarm_manifest(jit, configs, _BP_MODULES)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit))
     return jit
 
 
@@ -1097,7 +1097,7 @@ def test_prepare_reads_a_bpreshuffle_cktile_row_from_the_bpreshuffle_cktile_modu
     )
     for module in (_BP_CKTILE, "module_gemm_a8w8_blockscale_cktile"):
         (jit / f"{module}.so").write_bytes(_DSV3_CKTILE_KERNEL if module == built_into else b"other_cktile")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit))
 
     result = aj.prepare_serving_so_for_csvs({}, backup_dir=tmp_path / "backup")
 
@@ -1238,7 +1238,7 @@ def test_a_table_that_outran_its_modules_moves_only_the_modules_generated_from_i
         "gfx950,256,1,2,4,asm,_ZN5aiter42fp8gemm_bf16_blockscale_BpreShuffle_32x128E\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit))
     monkeypatch.setattr(aj, "card_target", lambda: ("gfx950", 256))
 
     result = aj.prepare_serving_so_for_csvs({}, backup_dir=tmp_path / "backup")

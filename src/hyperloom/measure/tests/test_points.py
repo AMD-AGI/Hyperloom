@@ -552,7 +552,7 @@ def test_an_agentx_point_runs_on_the_sessions_frozen_base_as_the_main_flow_compo
 
     (point,) = generate_points(environment(blobs, tmp_path, delta=delta), canonical, tmp_path / "points")
 
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(session))
     main_flow = materialize_benchmark_config(
         agentx_source(tmp_path / "single" / "benchmark.yaml", 32),
         tmp_path / "main",

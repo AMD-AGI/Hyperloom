@@ -147,8 +147,8 @@ puts it (only a shell that sourced the kernel-agent env file has that on `PATH`)
 (`openai-codex`). `--measurement hosted` also needs the grant variables its help lists
 (see [Hosted run inputs](../reference/environment-variables/env-vars-hosted-inputs.md)).
 
-The specialists run on `claude` or `codex`, whichever the credentials pick, unless `INFERENCE_OPTIMIZER_AGENT_BACKEND`
-names one. `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` runs them, and the
+The specialists run on `claude` or `codex`, whichever the credentials pick, unless `HYPERLOOM_AGENT_BACKEND`
+names one. `HYPERLOOM_AGENT_BACKEND=deepseek` runs them, and the
 onboarding of an autonomous branch's agent, on the DeepSeek Harness: it needs the `deepseek` extra and the
 `OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway, runs the model `DSH_MODEL` names, and needs no `dsh` on `PATH`, since a
 specialist's harness runtime is the one the extra installs. A harness specialist works as a `claude` one does: one

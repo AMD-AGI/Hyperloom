@@ -132,14 +132,14 @@ def _default_runtime_dir() -> None:
 def _installer_environment(state_dir: Path) -> dict[str, str]:
     """The environment of ``install.sh``: the running interpreter and its environment are the ones it installs into.
 
-    Without ``INFERENCE_OPTIMIZER_FORCE_PYTHON`` the script prefers the image's ``/opt/venv`` over ``PYTHON``, where this
+    Without ``HYPERLOOM_FORCE_PYTHON`` the script prefers the image's ``/opt/venv`` over ``PYTHON``, where this
     wheel is not installed.  ``HYPERLOOM_STATE_DIR`` is the one host input it gets back: it is how the script knows the
     install is hosted and installs the wheel's ``hosted`` extra.
     """
     environment = {name: value for name, value in os.environ.items() if name not in HOST_ONLY_VARS}
     environment[Var.STATE_DIR] = str(state_dir)
     environment["PYTHON"] = sys.executable
-    environment["INFERENCE_OPTIMIZER_FORCE_PYTHON"] = "1"
+    environment["HYPERLOOM_FORCE_PYTHON"] = "1"
     if sys.prefix != sys.base_prefix:
         environment["VIRTUAL_ENV"] = sys.prefix
     return environment

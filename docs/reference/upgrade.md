@@ -121,7 +121,7 @@ came from.
 | `--resume-from DIR` | `hyperloom run --resume DIR`. |
 | `--claude-model NAME` | `CLAUDE_MODEL` in the environment. |
 | `--codex-model NAME` | `CODEX_MODEL` in the environment. |
-| `--specialist-model NAME` | The model variable of the specialists' backend: `CLAUDE_MODEL`, `CODEX_MODEL`, or `DSH_MODEL` under `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`. |
+| `--specialist-model NAME` | The model variable of the specialists' backend: `CLAUDE_MODEL`, `CODEX_MODEL`, or `DSH_MODEL` under `HYPERLOOM_AGENT_BACKEND=deepseek`. |
 | `--max-per-gpu-power-w GPU_ID W` | `--max-per-gpu-power-w W`, given once: one ceiling on the mean power of each card a test serves on, whichever cards it is given. The two-value form is a usage error. |
 | `--framework-version V` | `FRAMEWORK_VERSION=V` in the environment, the version the session's Recipe KB identity records; unset, the installed package's. |
 | `--max-model-len N` | `MAX_MODEL_LEN=N` in the environment (`--workload inferencex`). |
@@ -198,6 +198,31 @@ only when `--dev-leases N` lends them dev sandboxes to run it in. GEAK is remove
 | `session_breakdown.json` | `MB-reports/session_breakdown.json`: its `outcome` (`status`, `stop_reason`, `stage_reached`, the baseline and the final value) and `metadata` are laid out as a single-lineage breakdown's; the sections a tree of branches has nothing for, such as `timeline`, are absent |
 | The run log `run_log` named | `MB-logs/MB-scheduler.log` |
 | Exit codes 0 to 4 | Exit codes 0 to 3: 0 the session ran its course, 1 it failed or was stopped, 2 a usage error, 3 another process holds the session. There is no 4. |
+
+### Required: the `INFERENCE_OPTIMIZER_*` environment variables are renamed `HYPERLOOM_*`
+
+Every environment variable Hyperloom still reads under the `INFERENCE_OPTIMIZER_` prefix is now spelled with
+`HYPERLOOM_`, with the same meaning and default. The old names are not read: a variable set under its old name is
+ignored, and a `.env` line with the prefix is no longer loaded. Rename each one in your shell profile, `.env`,
+launcher, container spec or CI job. The distribution name `hyperloom-inference_optimizer` is unchanged.
+
+| 1.2.1 name | New name |
+|---|---|
+| `INFERENCE_OPTIMIZER_AGENT_BACKEND` | `HYPERLOOM_AGENT_BACKEND` |
+| `INFERENCE_OPTIMIZER_AITER_JIT_DIR` | `HYPERLOOM_AITER_JIT_DIR` |
+| `INFERENCE_OPTIMIZER_BENCHMARK_SILENCE_TIMEOUT_SEC` | `HYPERLOOM_BENCHMARK_SILENCE_TIMEOUT_SEC` |
+| `INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC` | `HYPERLOOM_BENCHMARK_TIMEOUT_SEC` |
+| `INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC` | `HYPERLOOM_BOOT_BUDGET_SEC` |
+| `INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR` | `HYPERLOOM_CURRENT_SESSION_DIR` |
+| `INFERENCE_OPTIMIZER_EXTRA_ENV` | `HYPERLOOM_EXTRA_ENV` |
+| `INFERENCE_OPTIMIZER_FORCE_PYTHON` | `HYPERLOOM_FORCE_PYTHON` |
+| `INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS` | `HYPERLOOM_FRAMEWORK_SOURCE_ROOTS` |
+| `INFERENCE_OPTIMIZER_SKIP_APT_BOOTSTRAP` | `HYPERLOOM_SKIP_APT_BOOTSTRAP` |
+| `INFERENCE_OPTIMIZER_SKIP_TORCH_GATE` | `HYPERLOOM_SKIP_TORCH_GATE` |
+
+`HYPERLOOM_CURRENT_SESSION_DIR`, `HYPERLOOM_BOOT_BUDGET_SEC` and `HYPERLOOM_EXTRA_ENV` are set by the session for
+the rounds it starts; a tool outside Hyperloom that read them from a round's environment reads the new names. Other
+`INFERENCE_OPTIMIZER_*` names this guide lists as no longer read stay unread under either spelling.
 
 ### Required: finish in-flight sessions before upgrading
 
@@ -1912,7 +1937,7 @@ a blank number means the default. Check the launchers and environment files that
   it starts takes them from its point or its arguments.
 * `--framework-path` (and `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale `FRAMEWORK_REPO_PATH`,
   `<FW>_REPO_PATH` or `<FW>_DIR`; a resume keeps the tree the session recorded (the tree it patched).
-* A hosted app no longer copies `INFERENCE_OPTIMIZER_EXTRA_ENV` / `INFERENCE_OPTIMIZER_SERVER_ARGS` into the
+* A hosted app no longer copies `HYPERLOOM_EXTRA_ENV` / `INFERENCE_OPTIMIZER_SERVER_ARGS` into the
   measurement spec.
 
 ### Required: workspace, cache and install paths
@@ -1967,11 +1992,11 @@ a blank number means the default. Check the launchers and environment files that
   only another rule matched before is now withheld and masked: rename a knob that collides.
 * A benchmark server and client, a hosted runner, a multi-branch lease command, `knob_tune`, a prewarm build and an
   enablement's KEEP probe inherit no credential but `HF_TOKEN`, no start-up hook (`LD_PRELOAD`, `BASH_ENV`, ...) and no
-  `INFERENCE_OPTIMIZER_EXTRA_ENV`: a launch that read `GITHUB_TOKEN` or a reference script's
+  `HYPERLOOM_EXTRA_ENV`: a launch that read `GITHUB_TOKEN` or a reference script's
   `VLLM_API_KEY` export from the host no longer gets it.
 * KernelForge's generated GEMM tuner, benchmark and correctness drivers and sweep runs, and an enablement's replayed
   setup commands, run without Hyperloom's own credentials (gateway, provider, KB, sandbox and signing keys), start-up
-  hooks or `INFERENCE_OPTIMIZER_EXTRA_ENV`.
+  hooks or `HYPERLOOM_EXTRA_ENV`.
 * A confined or remote multi-branch sandbox gets the specialist's names: now also the AWS credentials and profile,
   `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every
   provider and gateway credential from it; a confined one still gets `HF_TOKEN` from its lease, as a measured child

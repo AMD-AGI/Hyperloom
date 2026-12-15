@@ -26,7 +26,7 @@ interactive questions; use the values already in `.env` and the environment:
 
   ```bash
   export PYTHON="$(command -v python3)"
-  export INFERENCE_OPTIMIZER_FORCE_PYTHON=1
+  export HYPERLOOM_FORCE_PYTHON=1
   ```
 
 - **Framework:** ATOM, installed by setup. Run the setup backend exactly as (through

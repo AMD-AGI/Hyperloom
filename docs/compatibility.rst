@@ -196,7 +196,7 @@ where either imports (including a ROCm 10 vLLM venv built over that Python),
 and refuses to install SGLang, shared vLLM or ROCm 10 source vLLM where ATOM
 imports. Run ATOM in a separate container instead. Verify a real ``import atom`` and a non-empty ``torch.version.hip``
 with that Python, keep its executable first on ``PATH`` for the server's ``python3``
-launch, and use ``PYTHON`` with ``INFERENCE_OPTIMIZER_FORCE_PYTHON=1`` if pinning
+launch, and use ``PYTHON`` with ``HYPERLOOM_FORCE_PYTHON=1`` if pinning
 the interpreter. Keep any activated venv consistent; ``/opt/venv`` is not required.
 
 Run ``python -m hyperloom setup --check-only --

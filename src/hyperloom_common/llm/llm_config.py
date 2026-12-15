@@ -184,7 +184,7 @@ AGENT_BACKEND_DEEPSEEK = "deepseek"
 #: so it is a route an operator asks for rather than one a credential shape can
 #: select. The harness model comes from ``DSH_MODEL``. Quantization honours
 #: only ``deepseek``: any other value leaves it on Claude.
-AGENT_BACKEND_ENV = "INFERENCE_OPTIMIZER_AGENT_BACKEND"
+AGENT_BACKEND_ENV = "HYPERLOOM_AGENT_BACKEND"
 
 AGENT_BACKEND_CHOICES: tuple[str, ...] = (AGENT_BACKEND_CLAUDE, AGENT_BACKEND_CODEX, AGENT_BACKEND_DEEPSEEK)
 

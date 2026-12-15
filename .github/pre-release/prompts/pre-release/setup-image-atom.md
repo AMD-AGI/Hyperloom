@@ -27,7 +27,7 @@ interactive questions:
 
   ```bash
   export PYTHON="$(command -v python3)"
-  export INFERENCE_OPTIMIZER_FORCE_PYTHON=1
+  export HYPERLOOM_FORCE_PYTHON=1
   ```
 
 - **Framework:** ATOM, already provided by this image. Run the read-only check

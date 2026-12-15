@@ -79,7 +79,7 @@ from .sandbox_network import SANDBOX_DROPPED, SOCKET_DIR, NetworkBridge, Reach, 
 
 log = logging.getLogger(__name__)
 
-_AITER_JIT_ENV = "INFERENCE_OPTIMIZER_AITER_JIT_DIR"
+_AITER_JIT_ENV = "HYPERLOOM_AITER_JIT_DIR"
 _MCP_FLAG = "--mcp-config"
 #: The file name of a specialist's MCP configuration, where it is written and where it is staged.
 SPECIALIST_MCP_CONFIG_FILENAME = "specialist_mcp.json"

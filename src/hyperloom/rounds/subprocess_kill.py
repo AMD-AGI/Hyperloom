@@ -32,11 +32,11 @@ COOPERATIVE_REAP_BUDGET_SEC: float = (
 
 # The operator's two grants. They are the operator's to set, read from the process env and
 # validated there once by preflight, so nothing re-reads them from an env a variant composed.
-BENCHMARK_TIMEOUT_ENV = "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"
-BENCHMARK_SILENCE_TIMEOUT_ENV = "INFERENCE_OPTIMIZER_BENCHMARK_SILENCE_TIMEOUT_SEC"
+BENCHMARK_TIMEOUT_ENV = "HYPERLOOM_BENCHMARK_TIMEOUT_SEC"
+BENCHMARK_SILENCE_TIMEOUT_ENV = "HYPERLOOM_BENCHMARK_SILENCE_TIMEOUT_SEC"
 # The boot budget of the test the invocation runs. It is private to the measurement backend, which sets it from
 # ``TestCall.boot_budget_sec`` and removes it from a test that has none, so an exported value never reaches such a test.
-BOOT_BUDGET_ENV = "INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC"
+BOOT_BUDGET_ENV = "HYPERLOOM_BOOT_BUDGET_SEC"
 
 
 def default_benchmark_timeout_sec(env: Mapping[str, str] | None = None) -> float:
@@ -75,7 +75,7 @@ def resolve_benchmark_timeouts(env: Mapping[str, str] | None = None) -> tuple[fl
     """Resolve the invocation's silence and hard caps, rejecting invalid overrides.
 
     The defaults are what the workload needs; an explicit
-    ``INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC`` still wins. Both names are the
+    ``HYPERLOOM_BENCHMARK_TIMEOUT_SEC`` still wins. Both names are the
     operator's, so ``env`` has to be an env the operator set: preflight validates
     the process env once and this rejects what it cannot parse. A per-variant env
     is sized with ``default_benchmark_timeout_sec`` instead.

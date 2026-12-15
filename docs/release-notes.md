@@ -22,6 +22,13 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **The `INFERENCE_OPTIMIZER_*` environment variables are `HYPERLOOM_*`.** **Breaking:** the eleven variables
+  Hyperloom still read under the `INFERENCE_OPTIMIZER_` prefix (`AGENT_BACKEND`, `AITER_JIT_DIR`,
+  `BENCHMARK_SILENCE_TIMEOUT_SEC`, `BENCHMARK_TIMEOUT_SEC`, `BOOT_BUDGET_SEC`, `CURRENT_SESSION_DIR`, `EXTRA_ENV`,
+  `FORCE_PYTHON`, `FRAMEWORK_SOURCE_ROOTS`, `SKIP_APT_BOOTSTRAP`, `SKIP_TORCH_GATE`) are read only as `HYPERLOOM_*`;
+  an old name is ignored and a `.env` no longer loads the prefix. See
+  [Upgrade](reference/upgrade.md#required-the-inference_optimizer_-environment-variables-are-renamed-hyperloom_).
+
 - **A hosted grant states all four totals or `max_runtime_sec` alone.** **Breaking:** `HYPERLOOM_GRANT_LIMITS` states
   `max_sandboxes`, `max_gpus`, `max_runtime_sec` (each at least 1) and `gpu_hours` (above 0), or `max_runtime_sec`
   alone for a run measured on the app container's own cards; any other set, or a smaller total, stops the run at
@@ -771,7 +778,7 @@ it.
   target vLLM 0.34 (`vllm/vllm-openai-rocm:v0.34.0-rocm100`); with an older vLLM
   image, pass the launch you want with `--reference-script`.
 - **A multi-branch session can run on the DeepSeek Harness.**
-  `hyperloom-multibranch` now reads `INFERENCE_OPTIMIZER_AGENT_BACKEND`, which
+  `hyperloom-multibranch` now reads `HYPERLOOM_AGENT_BACKEND`, which
   it ignored: `claude` or `codex` pins the specialists' CLI instead of the
   credential-ranked choice, and `deepseek` runs them, and the onboarding of an
   autonomous branch's agent, on the harness (the `deepseek` extra, the

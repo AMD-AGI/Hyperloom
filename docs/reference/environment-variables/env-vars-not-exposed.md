@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Variables intentionally not exposed in Hyperloom: internal-only environment variables that Hyperloom sets for the processes it starts, and that should not be set by hand."
-        "keywords": "Hyperloom, environment variables, internal variables, handoff, not exposed, diagnostic, HYPERLOOM_GPU_CARD, INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"
+        "keywords": "Hyperloom, environment variables, internal variables, handoff, not exposed, diagnostic, HYPERLOOM_GPU_CARD, HYPERLOOM_CURRENT_SESSION_DIR"
 ---
 # Hyperloom Variables intentionally not exposed
 
@@ -23,7 +23,7 @@ agents and tools), which reads them back. Do not set them by hand:
 
 Three of them carry state a session or its measurement backend owns:
 
-* `INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`: the session directory a test's rounds read. The measurement backend
+* `HYPERLOOM_CURRENT_SESSION_DIR`: the session directory a test's rounds read. The measurement backend
   sets it for each test to a fresh directory holding only that test's base launch and server pins, and session-path
   resolution prefers it over `USER_DATA_PATH`.
 * `HYPERLOOM_GPU_CARD`: the card the session read, as JSON (`name`, `device_id`, `gfx`, `compute_units`,

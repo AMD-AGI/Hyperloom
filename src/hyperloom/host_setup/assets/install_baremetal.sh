@@ -147,7 +147,7 @@ matching runtime credential rules. A dual-protocol gateway such as DeepSeek
 additionally sets OPENAI_BASE_URL+OPENAI_API_KEY on the same host.
 Env overrides honored: REPO_ROOT,
 USER_DATA_PATH, HYPERLOOM_CACHE_DIR,
-PYTHON, INFERENCE_OPTIMIZER_FORCE_PYTHON,
+PYTHON, HYPERLOOM_FORCE_PYTHON,
 SGLANG_REPO, SGLANG_REF, SGLANG_ROOT, SGLANG_ROCM_PYPI_VERSION,
 SGLANG_ROCM_EXTRA, SGLANG_BUILD_RUST_EXTS, AITER_REPO, AITER_REF, AITER_ROOT, ROCM_PATH, HIP_PATH,
 LD_LIBRARY_PATH, ROCM_SDK_INDEX_URL, VLLM_VERSION, VLLM_ROCM_VARIANT, VLLM_ROCM_INDEX,
@@ -209,9 +209,9 @@ vllm/vllm-openai-rocm:v0.35.0-rocm101), then re-run."
 is_interactive() { [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; }
 
 # Resolve a Python interpreter, mirroring install.sh: prefer the canonical ROCm
-# venv (/opt/venv) unless INFERENCE_OPTIMIZER_FORCE_PYTHON=1 pins $PYTHON.
+# venv (/opt/venv) unless HYPERLOOM_FORCE_PYTHON=1 pins $PYTHON.
 resolve_python() {
-  if [ -x "/opt/venv/bin/python" ] && [ "${INFERENCE_OPTIMIZER_FORCE_PYTHON:-0}" != "1" ]; then
+  if [ -x "/opt/venv/bin/python" ] && [ "${HYPERLOOM_FORCE_PYTHON:-0}" != "1" ]; then
     echo "/opt/venv/bin/python"; return 0
   fi
   if [ -n "${PYTHON:-}" ] && [ -x "${PYTHON}" ]; then echo "$PYTHON"; return 0; fi
@@ -252,7 +252,7 @@ refuse_atom_beside_vllm_or_sglang() {
   done
   [ -n "$engines" ] || return 0
   [ "$incoming" = atom ] || _py_has "$py" atom || return 0
-  die "ATOM cannot share ${py} with ${engines}: those engines load ATOM's plugins by default, which replace their platform, model classes and loader code. Install ATOM in a separate container, or in a Python that imports neither vLLM nor SGLang (pin it with PYTHON and INFERENCE_OPTIMIZER_FORCE_PYTHON=1)."
+  die "ATOM cannot share ${py} with ${engines}: those engines load ATOM's plugins by default, which replace their platform, model classes and loader code. Install ATOM in a separate container, or in a Python that imports neither vLLM nor SGLang (pin it with PYTHON and HYPERLOOM_FORCE_PYTHON=1)."
 }
 
 # Print the serving framework to record for downstream skills, or nothing when
@@ -2635,7 +2635,7 @@ write_runtime_dotenv() {
 
   upsert_dotenv_var USER_DATA_PATH "$USER_DATA_PATH"
   [ -n "${PYTHON:-}" ] && upsert_dotenv_var PYTHON "$PYTHON"
-  [ -n "${INFERENCE_OPTIMIZER_FORCE_PYTHON:-}" ] && upsert_dotenv_var INFERENCE_OPTIMIZER_FORCE_PYTHON "$INFERENCE_OPTIMIZER_FORCE_PYTHON"
+  [ -n "${HYPERLOOM_FORCE_PYTHON:-}" ] && upsert_dotenv_var HYPERLOOM_FORCE_PYTHON "$HYPERLOOM_FORCE_PYTHON"
   [ -n "${VIRTUAL_ENV:-}" ] && upsert_dotenv_var VIRTUAL_ENV "$VIRTUAL_ENV"
   [ -n "${ROCM_PATH:-}" ] && upsert_dotenv_var ROCM_PATH "$ROCM_PATH"
   [ -n "${HIP_PATH:-}" ] && upsert_dotenv_var HIP_PATH "$HIP_PATH"

@@ -149,7 +149,7 @@ def test_a_sandboxed_gpu_task_gets_its_jit_caches_in_its_workspace_not_in_the_re
     prepare_launch(_bwrap(), place, ["claude"], env).release()
 
     cache = place.workspace / ".cache"
-    assert env["AITER_JIT_DIR"] == env["INFERENCE_OPTIMIZER_AITER_JIT_DIR"] == str(cache / "aiter_jit")
+    assert env["AITER_JIT_DIR"] == env["HYPERLOOM_AITER_JIT_DIR"] == str(cache / "aiter_jit")
     assert env["FLYDSL_RUNTIME_CACHE_DIR"] == str(cache / "flydsl")
     assert "TRITON_CACHE_DIR" not in env  # its default is under the sandbox's home
 

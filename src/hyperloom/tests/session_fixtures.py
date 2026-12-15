@@ -42,7 +42,7 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     an image that ships aiter they would strip the host install. Every discovery route (``find_spec``, the env
     overrides, the probe paths) is pointed at a sandbox; tests that model an install plant their own on top of it.
     """
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", raising=False)
+    monkeypatch.delenv("HYPERLOOM_CURRENT_SESSION_DIR", raising=False)
     monkeypatch.delenv(SESSION_CARD_ENV, raising=False)
     monkeypatch.setenv("HYPERLOOM_GPU_POWER_SAMPLING", "0")
 
@@ -53,7 +53,7 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     )
     monkeypatch.delitem(sys.modules, "aiter", raising=False)
     monkeypatch.syspath_prepend(str(aiter_sandbox))
-    for name in ("AITER_JIT_DIR", "INFERENCE_OPTIMIZER_AITER_JIT_DIR", "VLLM_VENV_ROOT"):
+    for name in ("AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR", "VLLM_VENV_ROOT"):
         monkeypatch.delenv(name, raising=False)
     # Not imported here: that would pull the executors (and their third-party deps) into every test, including the
     # packaging lint that runs on bare pytest. A test that reaches the module has imported it by collection time, and
@@ -72,7 +72,7 @@ def _isolate_framework_trees(monkeypatch) -> None:
     The CLI writes ``FRAMEWORK`` and ``FRAMEWORK_REPO_PATH`` into ``os.environ``, so one CLI test
     would otherwise point every later test at the host's live tree.
     """
-    for name in ("FRAMEWORK_REPO_PATH", "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"):
+    for name in ("FRAMEWORK_REPO_PATH", "HYPERLOOM_FRAMEWORK_SOURCE_ROOTS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FRAMEWORK", "sglang")
 

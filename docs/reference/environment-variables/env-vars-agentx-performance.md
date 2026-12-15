@@ -135,7 +135,7 @@ harness requests, on the round's `PORT`, which the harness is given.
 | `MLPERF_AGENTIC_HARDWARE` | The session's GPU type (`$GPU_TYPE`) | Hardware key passed to `run_agentic.sh`. With neither set, the point is refused in suite config. |
 
 Preflight also refuses a non-SGLang framework and a model path that is not
-Kimi. With `INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC` unset, the benchmark cap
+Kimi. With `HYPERLOOM_BENCHMARK_TIMEOUT_SEC` unset, the benchmark cap
 defaults to `trajectories × 26 s × 2 + 1800 s` (26 s per trajectory measured on
 8×MI355X at concurrency 16, doubled for a cold first round, plus boot), and never
 below the stock 7800 s: about 9600 s for smoke and 33,700 s for `full`.
@@ -149,7 +149,7 @@ fixed profiling window, so its round grows with the concurrency being measured
 while the window does not. That shape is fixed by `CANON_WARMUP_PER_LANE` and
 `CANON_PROFILING_WINDOW_SEC` in `hyperloom.rounds.agentx_workload`; Hyperloom
 composes only `CONC`, and the numbers below have to be re-measured when either moves. With
-`INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC` unset and a `CONC` pinned, the cap
+`HYPERLOOM_BENCHMARK_TIMEOUT_SEC` unset and a `CONC` pinned, the cap
 defaults to `(11 × CONC + 1) × 20 s + 3640 s + 300 s + 1800 s` (20 s per warmup
 request, sized to the slowest rung of one 8×MI355X sweep -- 18.8 s at `CONC` 20 --
 with about 6% over it, plus the `metric_window_s` window, metrics finalisation and

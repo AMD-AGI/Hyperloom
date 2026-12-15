@@ -29,7 +29,7 @@ from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
 @pytest.mark.parametrize("declared", [1800, 2400, 36000])
 def test_launch_replaces_stale_yaml_cap_with_invoking_policy(tmp_path, monkeypatch, declared):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "123.5")
+    monkeypatch.setenv("HYPERLOOM_BENCHMARK_TIMEOUT_SEC", "123.5")
     path = tmp_path / "benchmark.yaml"
     path.write_text(
         yaml.safe_dump(
@@ -67,7 +67,7 @@ def test_a_small_mlperf_run_never_tightens_the_stock_cap():
 
 
 def test_an_operator_cap_wins_over_the_mlperf_derivation():
-    env = _mlperf_env(MLPERF_AGENTIC_FLOW="full", INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC="1234")
+    env = _mlperf_env(MLPERF_AGENTIC_FLOW="full", HYPERLOOM_BENCHMARK_TIMEOUT_SEC="1234")
     assert resolve_benchmark_timeouts(env)[1] == 1234.0
 
 
@@ -109,7 +109,7 @@ def test_a_synthetic_replay_keeps_the_stock_cap_at_any_concurrency():
 
 
 def test_an_operator_cap_wins_over_the_canonical_derivation():
-    env = _canonical_env(CONC="28", INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC="1234")
+    env = _canonical_env(CONC="28", HYPERLOOM_BENCHMARK_TIMEOUT_SEC="1234")
     assert resolve_benchmark_timeouts(env)[1] == 1234.0
 
 
@@ -121,7 +121,7 @@ def granted_cap(tmp_path, monkeypatch):
     test asserts is what the base YAML, the recipe's base layer and the variant put into
     the composition between them -- which is all the rounds launch with.
     """
-    for name in ("CONC", "NUM_PROMPTS", "HYPERLOOM_AGENTX", "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"):
+    for name in ("CONC", "NUM_PROMPTS", "HYPERLOOM_AGENTX", "HYPERLOOM_BENCHMARK_TIMEOUT_SEC"):
         monkeypatch.delenv(name, raising=False)
     counter = iter(range(100))
 
@@ -177,7 +177,7 @@ def test_a_rung_cannot_grant_itself_time_through_its_config(granted_cap):
     What a rung's config carries under that name went through no such validation, so the
     grant ignores it rather than letting a rung buy time nobody granted it.
     """
-    variant = GridVariant("capped", extra_envs={"INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": "two hours"})
+    variant = GridVariant("capped", extra_envs={"HYPERLOOM_BENCHMARK_TIMEOUT_SEC": "two hours"})
     assert granted_cap({"CONC": "28"}, variant) == resolve_benchmark_timeouts(_canonical_env(CONC="28"))[1]
 
 
@@ -193,14 +193,14 @@ def test_a_workload_pin_the_grant_cannot_read_is_refused_rather_than_guessed(gra
 
 
 def test_the_operators_cap_holds_every_rung(granted_cap, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "1234")
+    monkeypatch.setenv("HYPERLOOM_BENCHMARK_TIMEOUT_SEC", "1234")
     variant = GridVariant("args_only", extra_server_args="--chunked-prefill-size 2048")
     assert granted_cap({"CONC": "28"}, variant) == 1234.0
 
 
 def test_a_rung_that_clears_the_operators_cap_falls_back_to_its_workloads_size(granted_cap, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "1234")
-    variant = GridVariant("uncapped", unset_envs=["INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"])
+    monkeypatch.setenv("HYPERLOOM_BENCHMARK_TIMEOUT_SEC", "1234")
+    variant = GridVariant("uncapped", unset_envs=["HYPERLOOM_BENCHMARK_TIMEOUT_SEC"])
     assert granted_cap({"CONC": "28"}, variant) == resolve_benchmark_timeouts(_canonical_env(CONC="28"))[1]
 
 

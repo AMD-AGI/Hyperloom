@@ -105,7 +105,7 @@ def _restore_provider_only_mode(provider_mode: str, snapshot: dict[str, str | No
             os.environ[key] = original
 
 
-_HOST_PYTHON_ENV_KEYS = frozenset({"PYTHON", "VIRTUAL_ENV", "INFERENCE_OPTIMIZER_FORCE_PYTHON"})
+_HOST_PYTHON_ENV_KEYS = frozenset({"PYTHON", "VIRTUAL_ENV", "HYPERLOOM_FORCE_PYTHON"})
 
 # Paths install.sh derives from USER_DATA_PATH. The checkout's .env is shared by every session run from it, so when the
 # caller names its own workspace these come from that root, not from whichever workspace last wrote .env (mirrors

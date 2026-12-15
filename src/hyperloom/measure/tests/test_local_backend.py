@@ -89,7 +89,7 @@ class _Grid:
             {
                 key: os.environ.get(key)
                 for key in (
-                    "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR",
+                    "HYPERLOOM_CURRENT_SESSION_DIR",
                     "INFERENCEX_PATH",
                     "HL_TEST_FLAG",
                 )
@@ -814,7 +814,7 @@ def test_a_sweep_needs_a_distinct_positive_level_on_every_point(grid, server, tm
 
 
 def test_the_session_is_a_fresh_empty_directory_and_the_environment_is_put_back(grid, tmp_path, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", "/the/real/session")
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", "/the/real/session")
     monkeypatch.delenv("HL_TEST_FLAG", raising=False)
     monkeypatch.delenv("INFERENCEX_PATH", raising=False)
     facts = SessionFacts(inferencex_path="/ix")
@@ -822,12 +822,12 @@ def test_the_session_is_a_fresh_empty_directory_and_the_environment_is_put_back(
     _run(_call(tmp_path, env_overrides={"HL_TEST_FLAG": "on"}, unset_envs=("A_PIN", "B_PIN"), session_facts=facts))
 
     seen = grid.env_seen[0]
-    assert seen["INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"] != "/the/real/session"
+    assert seen["HYPERLOOM_CURRENT_SESSION_DIR"] != "/the/real/session"
     assert (seen["HL_TEST_FLAG"], seen["INFERENCEX_PATH"]) == ("on", "/ix")
     assert grid.calls[0]["grid"][0].unset_envs == ["A_PIN", "B_PIN"]
-    assert os.environ["INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"] == "/the/real/session"
+    assert os.environ["HYPERLOOM_CURRENT_SESSION_DIR"] == "/the/real/session"
     assert "HL_TEST_FLAG" not in os.environ and "INFERENCEX_PATH" not in os.environ
-    assert not Path(seen["INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"] or "x").exists()
+    assert not Path(seen["HYPERLOOM_CURRENT_SESSION_DIR"] or "x").exists()
 
 
 def test_the_environment_is_put_back_when_the_test_raises(grid, tmp_path, monkeypatch):
@@ -847,7 +847,7 @@ def test_a_call_without_a_base_reads_an_empty_base_and_never_the_applications(tm
     real = tmp_path / "real"
     real.mkdir()
     freeze_session_base(real, args=("--from-the-application",))
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(real))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(real))
     seen: list[ServerBase] = []
 
     async def probe(**kwargs):
@@ -871,7 +871,7 @@ def test_the_test_session_holds_the_calls_frozen_base_and_never_the_applications
     real = tmp_path / "real"
     real.mkdir()
     freeze_session_base(real, args=("--from-the-application",))
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(real))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(real))
     seen = []
 
     async def probe(**kwargs):
@@ -900,7 +900,7 @@ def test_the_test_session_holds_the_server_pins_the_call_carries(tmp_path, monke
     seen = []
 
     async def probe(**kwargs):
-        session = Path(os.environ["INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"])
+        session = Path(os.environ["HYPERLOOM_CURRENT_SESSION_DIR"])
         seen.append((read_server_pins(session), server_pins_path(session).exists()))
         return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
 
@@ -915,7 +915,7 @@ def test_the_per_round_cap_comes_from_the_call(grid, tmp_path, monkeypatch):
     captured: list[str | None] = []
 
     async def look(**kwargs):
-        captured.append(os.environ.get("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"))
+        captured.append(os.environ.get("HYPERLOOM_BENCHMARK_TIMEOUT_SEC"))
         return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
 
     monkeypatch.setattr(local, "run_grid", look)
@@ -928,11 +928,11 @@ def test_the_per_round_cap_comes_from_the_call(grid, tmp_path, monkeypatch):
 @pytest.mark.parametrize(("budget", "named"), [(None, None), (14400.0, "14400.0")])
 def test_the_boot_budget_of_the_call_is_named_to_its_rounds(grid, tmp_path, monkeypatch, budget, named):
     """A round reads the test's boot budget from the environment and holds the framework's ready timeout past it."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC", raising=False)
+    monkeypatch.delenv("HYPERLOOM_BOOT_BUDGET_SEC", raising=False)
     captured: list[str | None] = []
 
     async def look(**kwargs):
-        captured.append(os.environ.get("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC"))
+        captured.append(os.environ.get("HYPERLOOM_BOOT_BUDGET_SEC"))
         return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
 
     monkeypatch.setattr(local, "run_grid", look)
@@ -940,13 +940,13 @@ def test_the_boot_budget_of_the_call_is_named_to_its_rounds(grid, tmp_path, monk
     _run(_call(tmp_path, timeout_sec=20000, boot_budget_sec=budget))
 
     assert captured == [named]
-    assert "INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC" not in os.environ, "the test puts the environment back"
+    assert "HYPERLOOM_BOOT_BUDGET_SEC" not in os.environ, "the test puts the environment back"
 
 
 @pytest.mark.parametrize("budget", [None, 14400.0])
 def test_the_round_reads_the_boot_budget_the_backend_names(grid, tmp_path, monkeypatch, budget):
     """The backend's side and the round's side agree on where the budget travels: a rename on one side alone fails."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC", raising=False)
+    monkeypatch.delenv("HYPERLOOM_BOOT_BUDGET_SEC", raising=False)
     read: list[float | None] = []
 
     async def look(**kwargs):
@@ -966,14 +966,14 @@ def test_an_exported_boot_budget_does_not_reach_a_test_without_one(grid, tmp_pat
     and the call's own budget wins over it, and the operator's value is back once the test ends."""
     overrides: dict[str, str] = {}
     if source == "operator":
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC", "9000")
+        monkeypatch.setenv("HYPERLOOM_BOOT_BUDGET_SEC", "9000")
     else:
-        monkeypatch.delenv("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC", raising=False)
-        overrides["INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC"] = "9000"
+        monkeypatch.delenv("HYPERLOOM_BOOT_BUDGET_SEC", raising=False)
+        overrides["HYPERLOOM_BOOT_BUDGET_SEC"] = "9000"
     captured: list[str | None] = []
 
     async def look(**kwargs):
-        captured.append(os.environ.get("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC"))
+        captured.append(os.environ.get("HYPERLOOM_BOOT_BUDGET_SEC"))
         return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
 
     monkeypatch.setattr(local, "run_grid", look)
@@ -982,7 +982,7 @@ def test_an_exported_boot_budget_does_not_reach_a_test_without_one(grid, tmp_pat
     _run(_call(tmp_path, timeout_sec=20000, boot_budget_sec=14400.0, env_overrides=overrides))
 
     assert captured == [None, "14400.0"]
-    assert os.environ.get("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC") == ("9000" if source == "operator" else None)
+    assert os.environ.get("HYPERLOOM_BOOT_BUDGET_SEC") == ("9000" if source == "operator" else None)
 
 
 def test_two_tests_in_one_process_do_not_overlap(monkeypatch, tmp_path):

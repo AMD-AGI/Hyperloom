@@ -372,7 +372,7 @@ def _discover_explicit_framework_root() -> tuple[str, ...]:
 
 
 def _env_source_roots() -> tuple[str, ...]:
-    """Roots named by ``$INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS``.
+    """Roots named by ``$HYPERLOOM_FRAMEWORK_SOURCE_ROOTS``.
 
     Written by install.sh's ``_probe_framework_source_roots`` so an operator can
     point a session at a tree that neither importlib nor the site-packages globs
@@ -382,7 +382,7 @@ def _env_source_roots() -> tuple[str, ...]:
         tuple[str, ...]: Normalised absolute roots; non-absolute entries are
             dropped with a warning.
     """
-    env = os.environ.get("INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS", "").strip()
+    env = os.environ.get("HYPERLOOM_FRAMEWORK_SOURCE_ROOTS", "").strip()
     kept: list[str] = []
     for raw in env.split(":") if env else ():
         entry = raw.strip()
@@ -469,7 +469,7 @@ def resolve_kernel_search_roots() -> tuple[str, ...]:
 
 
 def probe_framework_source_roots_for_env() -> str:
-    """Colon-separated roots for ``INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS``.
+    """Colon-separated roots for ``HYPERLOOM_FRAMEWORK_SOURCE_ROOTS``.
 
     Returns:
         str: The search roots joined by ``:`` (empty string when none exist).

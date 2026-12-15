@@ -245,7 +245,7 @@ class AiterBuild(_TargetedRecipe):
             **os.environ,
             "AITER_ROOT_DIR": str(self.aiter_home),
             "HOME": str(self.aiter_home),
-            "INFERENCE_OPTIMIZER_AITER_JIT_DIR": str(self.jit_dir),
+            "HYPERLOOM_AITER_JIT_DIR": str(self.jit_dir),
             "AITER_REBUILD": "1",
             "MAX_JOBS": str(self.default_max_jobs),
         }

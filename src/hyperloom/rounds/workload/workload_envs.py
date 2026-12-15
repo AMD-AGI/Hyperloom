@@ -536,7 +536,7 @@ def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, op
     # own artifact — so the default filename is a convention, not a contract.
     # When the operator configures nothing, derive a stable reference path
     # under ``session_dir()`` (pinned via
-    # ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR``) so baseline + variants
+    # ``$HYPERLOOM_CURRENT_SESSION_DIR``) so baseline + variants
     # resolve the same file.
     if not window.serves_requests:
         _qref = options.quality_ref or os.environ.get(QUALITY_REF_ENV, "").strip()
@@ -890,7 +890,7 @@ def materialize_benchmark_config(
             for key, value in _operator_extra_env().items()
             if key not in {"MODEL_PATH", "FRAMEWORK", "PRECISION", "TP", "EP", "CONC"}
             and key not in unset_envs
-            and not key.startswith(("HYPERLOOM_", "INFERENCE_OPTIMIZER_"))
+            and not key.startswith("HYPERLOOM_")
         },
         allow_predicate=is_allowed_variant_env_key,
     )

@@ -49,7 +49,7 @@ def test_build_specialist_env_inherits_provider_secrets_by_default(monkeypatch):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "aws-access-key-value")
     monkeypatch.setenv("GITHUB_TOKEN", "github-token-value")
     monkeypatch.setenv("KB_SERVICE_TOKEN", "kb-token-value")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", "/tmp/session")
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", "/tmp/session")
     monkeypatch.setenv("LD_PRELOAD", "/tmp/evil.so")
     monkeypatch.setenv("PATH", "/usr/bin")
     env = build_specialist_env()
@@ -59,7 +59,7 @@ def test_build_specialist_env_inherits_provider_secrets_by_default(monkeypatch):
     assert env["AWS_ACCESS_KEY_ID"] == "aws-access-key-value"
     assert "GITHUB_TOKEN" not in env
     assert "KB_SERVICE_TOKEN" not in env
-    assert "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR" not in env
+    assert "HYPERLOOM_CURRENT_SESSION_DIR" not in env
     assert "LD_PRELOAD" not in env
 
 

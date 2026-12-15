@@ -252,7 +252,7 @@ auto-selectable provider (`claude` runs Claude Code, `codex` runs Codex), the
 `--agent-backend` provider first as the primary. `deepseek` (the DeepSeek
 Harness) is not auto-selectable: it joins the relay only as the primary, when
 the campaign starts on it through `--agent-backend deepseek`,
-`FORGE_AGENT_BACKEND=deepseek` or `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`
+`FORGE_AGENT_BACKEND=deepseek` or `HYPERLOOM_AGENT_BACKEND=deepseek`
 (the last is how a Hyperloom run selects it). The campaign records only the
 members and the primary. Each session resolves every
 member's model: the primary takes `--model`; every member without one takes its

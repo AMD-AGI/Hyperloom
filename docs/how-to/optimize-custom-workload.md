@@ -130,7 +130,7 @@ margin, then require later legs to stay inside it) is the pattern that holds up.
 
 `--extra-env` carries the knobs your script reads: every test, the baseline
 included, gives the script each pin as given. The session keeps them in one
-blob the round renders from (`INFERENCE_OPTIMIZER_EXTRA_ENV`), never under
+blob the round renders from (`HYPERLOOM_EXTRA_ENV`), never under
 their own names, so no other process the session starts inherits them.
 
 Refused at start: a name the round, the measurement or the options above set,

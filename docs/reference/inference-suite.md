@@ -355,7 +355,7 @@ Pass a shorter file to send fewer.
 A round whose concurrency is above the file's prompt count never has
 that many requests in flight, and the client's stderr says so; at concurrency 1 the
 whole file is sent one request at a time, inside the same
-`INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC` as any round. A session
+`HYPERLOOM_BENCHMARK_TIMEOUT_SEC` as any round. A session
 with a dataset serves the model's own context window, as an AgentX session does, in
 place of `ISL` + `OSL` plus headroom, since the prompts carry their own lengths;
 `MAX_MODEL_LEN` still overrides it. A prompt the server answers with a 4xx status, as it

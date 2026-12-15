@@ -25,7 +25,7 @@ from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
 def _clean_framework_env(monkeypatch):
     """Reset every env var the helpers read."""
     for key in (
-        "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS",
+        "HYPERLOOM_FRAMEWORK_SOURCE_ROOTS",
         "VIRTUAL_ENV",
         "VLLM_VENV_ROOT",
         "FLYDSL_ROOT",
@@ -104,7 +104,7 @@ class TestResolveKernelSearchRoots:
         second.mkdir()
         monkeypatch.setattr(fp, "_discover_installed_framework_roots", lambda: ())
         monkeypatch.setenv(
-            "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS",
+            "HYPERLOOM_FRAMEWORK_SOURCE_ROOTS",
             f"{first}:{second}",
         )
         roots = fp.resolve_kernel_search_roots()
@@ -114,7 +114,7 @@ class TestResolveKernelSearchRoots:
     def test_drops_a_non_absolute_discovery_env_root(self, monkeypatch):
         """A relative root cannot name a tree, so it never becomes one."""
         monkeypatch.setattr(fp, "_discover_installed_framework_roots", lambda: ())
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS", "relative/path")
+        monkeypatch.setenv("HYPERLOOM_FRAMEWORK_SOURCE_ROOTS", "relative/path")
         assert not any("relative/path" in root for root in fp.resolve_kernel_search_roots())
 
     def test_includes_explicit_framework_checkout(self, monkeypatch, tmp_path):

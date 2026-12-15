@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Native and targeted build variables for Hyperloom: aiter JIT directory, GPU target architecture, and the build.env a session's native builds read."
-        "keywords": "Hyperloom, environment variables, targeted builds, native builds, PYTORCH_ROCM_ARCH, INFERENCE_OPTIMIZER_AITER_JIT_DIR, aiter"
+        "keywords": "Hyperloom, environment variables, targeted builds, native builds, PYTORCH_ROCM_ARCH, HYPERLOOM_AITER_JIT_DIR, aiter"
 ---
 # Hyperloom native and targeted builds
 

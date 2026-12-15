@@ -254,7 +254,7 @@ def require_writable_storage(env: Mapping[str, str], dirs: Mapping[str, Path]) -
 
 def require_session_environment(settings: RunSettings, env: Mapping[str, str]) -> None:
     """Raise ValueError when ``env`` contradicts the workload of ``settings``, names in
-    ``INFERENCE_OPTIMIZER_AGENT_BACKEND`` an agent backend the specialists cannot run (none there is, or the DeepSeek
+    ``HYPERLOOM_AGENT_BACKEND`` an agent backend the specialists cannot run (none there is, or the DeepSeek
     Harness without its SDK installed), or cannot price its dollar cap, and :class:`EnvironmentIncomplete` when the
     backend cannot reach the model its roles run on."""
 

@@ -225,7 +225,7 @@ stack.
 
 ```bash
 export PYTHON="${PYTHON:-$(command -v python3)}"
-export INFERENCE_OPTIMIZER_FORCE_PYTHON=1
+export HYPERLOOM_FORCE_PYTHON=1
 ```
 
 Setup checks the selected Python, ROCm torch and ATOM import/server readiness.

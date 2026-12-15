@@ -130,7 +130,7 @@ def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_an
         "AWS_ACCESS_KEY_ID": "a",
         "GITHUB_TOKEN": "g",
         "GH_TOKEN": "g",
-        "INFERENCE_OPTIMIZER_EXTRA_ENV": "HF_TOKEN=t",
+        "HYPERLOOM_EXTRA_ENV": "HF_TOKEN=t",
         "SGLANG_API_KEY": "k",
         "HIP_ACCESS_TOKEN": "t",
         "TRITON_PASSWORD": "p",

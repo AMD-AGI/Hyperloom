@@ -420,13 +420,13 @@ configure it. To run on it:
    model. The harness speaks the Anthropic Messages protocol to it: it drops a
    trailing `/v1` from `OPENAI_BASE_URL` and posts to `<root>/v1/messages`, so
    the gateway must answer Anthropic Messages requests there.
-3. Set `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`, and `DSH_MODEL` to the model
+3. Set `HYPERLOOM_AGENT_BACKEND=deepseek`, and `DSH_MODEL` to the model
    id the gateway serves.
 
 The backend then runs a session's specialists and its judge, Forge and
 quantization; see [Run a Hyperloom session](../how-to/run-multibranch.md).
 See [environment variables](../reference/environment-variables.md) for
-`INFERENCE_OPTIMIZER_AGENT_BACKEND`, `DSH_MODEL` and `HYPERLOOM_DSH_MAX_TOKENS`.
+`HYPERLOOM_AGENT_BACKEND`, `DSH_MODEL` and `HYPERLOOM_DSH_MAX_TOKENS`.
 
 ### Bare metal (source)
 

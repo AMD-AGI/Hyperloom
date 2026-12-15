@@ -364,13 +364,13 @@ def test_aiter_build_no_live_tree_mutation(monkeypatch, tmp_path):
     for env in install_envs:
         home = env.get("HOME", "")
         aiter_root = env.get("AITER_ROOT_DIR", "")
-        jit = env.get("INFERENCE_OPTIMIZER_AITER_JIT_DIR", "")
+        jit = env.get("HYPERLOOM_AITER_JIT_DIR", "")
         if aiter_root:
             assert os.path.expanduser("~/.aiter") not in aiter_root
         if jit:
             assert os.path.expanduser("~") not in jit or "attempt" in jit
         attempt_root = str(tmp_path / "attempt")
-        for key, val in [("HOME", home), ("AITER_ROOT_DIR", aiter_root), ("INFERENCE_OPTIMIZER_AITER_JIT_DIR", jit)]:
+        for key, val in [("HOME", home), ("AITER_ROOT_DIR", aiter_root), ("HYPERLOOM_AITER_JIT_DIR", jit)]:
             if val:
                 assert attempt_root in val
 

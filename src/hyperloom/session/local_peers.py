@@ -770,7 +770,7 @@ def specialist_model(env: Mapping[str, str]) -> str:
 
 def specialist_command(env: Mapping[str, str]) -> AgentCommand:
     """The agent CLI every specialist of a session runs, on :func:`specialist_model`: that of the backend
-    ``INFERENCE_OPTIMIZER_AGENT_BACKEND`` names in ``env``, else of the one ``env`` is
+    ``HYPERLOOM_AGENT_BACKEND`` names in ``env``, else of the one ``env`` is
     credentialed for, as that backend finds it
     (:meth:`~hyperloom.specialist.backends.base.AgentBackend.executable`). The DeepSeek Harness runs only
     when named. Raises :class:`PeersUnavailable` when that CLI is not installed, or the harness has no gateway, and

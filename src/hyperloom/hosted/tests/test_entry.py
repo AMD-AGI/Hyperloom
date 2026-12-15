@@ -364,7 +364,7 @@ def test_the_installer_installs_into_the_running_venv_and_the_command_finds_its_
     monkeypatch.setenv("PATH", f"/usr/bin{os.pathsep}{venv}/bin")  # the venv is on PATH, but not first
     run.installer.write_text(
         "#!/bin/bash\n"
-        f'printf "%s\\n" "$PYTHON" "$VIRTUAL_ENV" "$INFERENCE_OPTIMIZER_FORCE_PYTHON" "${{PATH%%:*}}" > {run.work}/installer-env\n'
+        f'printf "%s\\n" "$PYTHON" "$VIRTUAL_ENV" "$HYPERLOOM_FORCE_PYTHON" "${{PATH%%:*}}" > {run.work}/installer-env\n'
     )
     entry.main(["run"])
     assert (run.work / "installer-env").read_text().split("\n")[:-1] == [

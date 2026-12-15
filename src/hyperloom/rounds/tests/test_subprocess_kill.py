@@ -14,9 +14,7 @@ from hyperloom.rounds.round_stops import SESSION_TIME_EXHAUSTED_RETURNCODE
 from hyperloom.rounds.subprocess_kill import session_deadline_to_remaining_sec
 
 
-@pytest.mark.parametrize(
-    "name", ["INFERENCE_OPTIMIZER_BENCHMARK_SILENCE_TIMEOUT_SEC", "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"]
-)
+@pytest.mark.parametrize("name", ["HYPERLOOM_BENCHMARK_SILENCE_TIMEOUT_SEC", "HYPERLOOM_BENCHMARK_TIMEOUT_SEC"])
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "-inf", "bad", ""])
 def test_benchmark_timeouts_reject_invalid_overrides(name, value):
     from hyperloom.rounds import subprocess_kill as sk
@@ -29,7 +27,7 @@ def test_benchmark_timeouts_have_one_finite_positive_policy():
     from hyperloom.rounds import subprocess_kill as sk
 
     assert sk.resolve_benchmark_timeouts({}) == (600.0, 7800.0)
-    assert sk.resolve_benchmark_timeouts({"INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": "42.5"}) == (600.0, 42.5)
+    assert sk.resolve_benchmark_timeouts({"HYPERLOOM_BENCHMARK_TIMEOUT_SEC": "42.5"}) == (600.0, 42.5)
 
 
 class TestSessionDeadlineCrossesAProcessBoundary:

@@ -76,7 +76,7 @@ The trace tools are modules of the `hyperloom.trace_analysis` package, and
 KernelForge ships inside the Hyperloom wheel, so `install.sh` installs both (see
 [Install Hyperloom](../install/install.md)). The agent CLI that specialists and
 Forge run on follows the credentials ([Authentication and credentials](authentication.md))
-unless `INFERENCE_OPTIMIZER_AGENT_BACKEND` names one
+unless `HYPERLOOM_AGENT_BACKEND` names one
 ([credential variables](environment-variables/env-vars-credentials.md)).
 
 ## Where the digest is written

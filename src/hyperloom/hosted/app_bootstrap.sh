@@ -118,7 +118,7 @@ fi
 
 # The framework Python, chosen as install.sh's resolve_python does (that script is in the wheel, which is not
 # installed yet): the image's /opt/venv first, then an executable $PYTHON, then python3 on PATH.
-if [[ "${INFERENCE_OPTIMIZER_FORCE_PYTHON:-0}" != "1" && -x /opt/venv/bin/python ]]; then
+if [[ "${HYPERLOOM_FORCE_PYTHON:-0}" != "1" && -x /opt/venv/bin/python ]]; then
   framework_py=/opt/venv/bin/python
 elif [[ -n "${PYTHON:-}" && -x "${PYTHON}" ]]; then
   framework_py="$PYTHON"

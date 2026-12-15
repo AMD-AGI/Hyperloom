@@ -1953,8 +1953,8 @@ def test_a_dollar_cap_over_a_model_without_a_price_exits_two_before_creating_any
 @pytest.mark.parametrize(
     ("backend", "sdk_installed", "said"),
     [
-        ("gemini", True, "INFERENCE_OPTIMIZER_AGENT_BACKEND='gemini' not in"),
-        ("deepseek", False, "INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek requires the DeepSeek Harness SDK"),
+        ("gemini", True, "HYPERLOOM_AGENT_BACKEND='gemini' not in"),
+        ("deepseek", False, "HYPERLOOM_AGENT_BACKEND=deepseek requires the DeepSeek Harness SDK"),
     ],
     ids=["no-such-backend", "the-harness-without-its-sdk"],
 )
