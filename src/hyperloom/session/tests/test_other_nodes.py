@@ -267,17 +267,26 @@ async def test_each_node_is_asked_for_what_a_branch_reads_and_holds_there_a_cred
     gateway = {"ANTHROPIC_API_KEY": "a-value", "ANTHROPIC_BASE_URL": "https://gateway", "OPENAI_API_KEY": ""}
     gateway["OPENAI_BASE_URL"] = "https://team:a-password@other-gateway"
     gateway["HF_TOKEN"] = "a-lent-value"
+    programs = tmp_path / "venv" / "bin"
+    programs.mkdir(parents=True)
+    for name in ("python3", "claude"):
+        (programs / name).write_text("#!/bin/sh\n")
+        (programs / name).chmod(0o755)
+    gateway["PATH"] = str(programs)
 
     join_other_nodes(session, box, environ={**_environ(tmp_path, _node("node-b", 4)), **gateway}, prove=proofs)
 
     request = proofs.asked["node-b"][1]
     assert request.reads == (("the model", str(model)), bench[0]), "what is not there at home is asked of no node"
+    runs = (("the session's python3", str(programs / "python3")), ("the agent's CLI", str(programs / "claude")))
+    assert request.runs == runs, "the programs an agent's commands run by name, where this machine's PATH finds them"
     held = ("ANTHROPIC_API_KEY", "HF_TOKEN", "OPENAI_BASE_URL")
     assert request.credentials == held, "also a URL with a password, and what a measured server is lent"
     assert not any(value in request.to_json() for value in ("a-value", "a-password", "a-lent-value"))
     record = (directory / "toolbox" / NODES_DIR / NODES_RECORD).read_text()
     assert json.loads(record)["asked"] == {
         "reads": [list(read) for read in request.reads],
+        "runs": [list(run) for run in runs],
         "credentials": list(held),
     }
     assert json.loads(record)["not_asked"] == [list(bench[1])], "and the record says which, and that it was not asked"

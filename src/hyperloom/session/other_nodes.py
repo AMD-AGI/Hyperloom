@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -50,6 +51,7 @@ __all__ = [
     "END_GRACE_SECONDS",
     "NODES_DIR",
     "NODES_RECORD",
+    "NODE_PROGRAMS",
     "BranchNeeds",
     "LegSession",
     "NodePlaces",
@@ -71,6 +73,9 @@ NODES_RECORD = "nodes.json"
 END_GRACE_SECONDS = 10.0
 #: Paths a branch reads on its node as the session reads them at home, each after what it is.
 Reads = tuple[tuple[str, str], ...]
+#: The programs an agent's commands run by name, each after what it is: the interpreter an agent is installed and
+#: run with, and the agent's CLI.
+NODE_PROGRAMS = (("the session's python3", "python3"), ("the agent's CLI", "claude"))
 
 #: Asks one node for its facts and holds them to the session's: :func:`sweep_then_prove`.
 Prove = Callable[[Sandbox, NodeRequest, str], list[str]]
@@ -204,11 +209,12 @@ class BranchNeeds:
     """What a branch needs of a node beside the session's directory: ``reads``, the paths it reads there as the
     session reads them at home, each after what it is, and ``credentials``, the names of the credentials its commands
     are given by name. ``absent`` are the paths the session names that are not there at home, which no node is asked
-    for."""
+    for. ``runs`` are the programs its commands run by name, at the paths this machine finds them."""
 
     reads: Reads = ()
     credentials: tuple[str, ...] = ()
     absent: Reads = ()
+    runs: Reads = ()
 
 
 def bench_reads(canonical: Path, toolbox_dir: Path, timeout_sec: float) -> Reads:
@@ -228,14 +234,17 @@ def branch_needs(session: LegSession, environ: Mapping[str, str]) -> BranchNeeds
     not; and, by name, the credentials ``environ`` gives an agent's commands
     (:func:`~hyperloom.specialist.remote_sandbox.forwarded_env`) and those it holds that a measured server is lent
     (:data:`~hyperloom_common.credential_names.LENT_CREDENTIAL_ENV_NAMES`), which an agent's server on a node takes
-    from the node's own environment."""
+    from the node's own environment; and the programs of :data:`NODE_PROGRAMS` where ``environ``'s ``PATH`` finds
+    them, since a command on a node is given that ``PATH``."""
 
     model = session.workload.model
     places = (*((("the model", model),) if Path(model).is_absolute() else ()), *session.reads())
     here = tuple(read for read in places if Path(read[1]).exists())
     held = {name for name, value in forwarded_env(environ).items() if value and held_on_node(name, value)}
     lent = {name for name in LENT_CREDENTIAL_ENV_NAMES if environ.get(name)}
-    return BranchNeeds(here, tuple(sorted(held | lent)), tuple(read for read in places if read not in here))
+    found = ((what, shutil.which(name, path=environ.get("PATH", ""))) for what, name in NODE_PROGRAMS)
+    runs = tuple((what, path) for what, path in found if path)
+    return BranchNeeds(here, tuple(sorted(held | lent)), tuple(read for read in places if read not in here), runs)
 
 
 def _proofs(
@@ -255,7 +264,7 @@ def _proofs(
         request = NodeRequest(
             node.name, node.cards, workload.framework, str(session.directory), str(probe), workload.declared
         )
-        request = replace(request, reads=needs.reads, credentials=needs.credentials)
+        request = replace(request, reads=needs.reads, credentials=needs.credentials, runs=needs.runs)
         return prove(LaunchLineSandbox(node.name, node.launch), request, session.image_digest)
 
     with ThreadPoolExecutor(max_workers=len(nodes), thread_name_prefix="hl-prove-node") as pool:
@@ -263,7 +272,11 @@ def _proofs(
     record = {
         "home": home,
         "nodes": [{"name": node.name, "cards": list(node.cards), "problems": found[node.name]} for node in nodes],
-        "asked": {"reads": [list(read) for read in needs.reads], "credentials": list(needs.credentials)},
+        "asked": {
+            "reads": [list(read) for read in needs.reads],
+            "runs": [list(run) for run in needs.runs],
+            "credentials": list(needs.credentials),
+        },
         "not_asked": [list(read) for read in needs.absent],
     }
     (proofs / NODES_RECORD).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
