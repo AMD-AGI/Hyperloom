@@ -18,6 +18,7 @@ what the session built when it was made, and keeps between two phases what the l
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 from collections.abc import Awaitable, Callable, Iterable, Sequence
@@ -33,7 +34,7 @@ from hyperloom.contracts.blackboard.vocab import LineageKind
 from hyperloom.scheduling import agent_lines, session_flow
 from hyperloom.scheduling.branch_jobs import BranchJobs
 from hyperloom.scheduling.budget import explore_gpu_seconds
-from hyperloom.scheduling.decisions import Decision, DecisionKind
+from hyperloom.scheduling.decisions import ALIVE_SECONDS, Decision, DecisionKind, note_alive
 from hyperloom.scheduling.explore import ExploreWindow
 from hyperloom.scheduling.final import FinalCandidates, FinalUnfinished, FinalWindow, session_candidates
 from hyperloom.scheduling.policy import SCHEDULING_POLICY
@@ -234,10 +235,24 @@ class SessionPhases:
         jobs = Awaited({name: partial(self._as_job, name, entry, ended) for name, entry in entries.items()})
         # The session holds its directory by its own rules, so the flow's driver takes no lock of its own.
         before_sweep = partial(session_flow.sweep_is_next, flow)
-        code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs, None, before_sweep)))
+        alive = asyncio.ensure_future(self._alive())
+        try:
+            code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs, None, before_sweep)))
+        finally:
+            alive.cancel()
         if code not in (0, steps.HANDED_OVER, driver.EXIT_STOPPED) or not ended:
             raise RuntimeError(f"the session's flow ended with {code} before a phase ended the session")
         return ended[-1]
+
+    async def _alive(self) -> None:
+        """Write the session's clock beside its decision log, again and again while its flow is driven. A run that
+        takes the session up after a kill reckons the time it was down from there, and not from a last decision
+        that may be minutes old (:func:`~hyperloom.scheduling.decisions.downtime_until`)."""
+
+        while True:
+            with contextlib.suppress(OSError):
+                await asyncio.to_thread(note_alive, self._layout.decisions, self._clock.now())
+            await self._clock.sleep(ALIVE_SECONDS)
 
     async def _as_job(self, name: str, entry: Entry, ended: list[SessionOutcome], out: Path) -> int:
         """Run a phase as a job of the session's flow. A phase that ended the session leaves the reason in its
