@@ -100,7 +100,7 @@ from hyperloom.common.outside_facts import (
     PID_NAMESPACE_LINK,
 )
 from hyperloom.sandbox import drm_fdinfo
-from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
+from hyperloom.sandbox.launcher import runs_launcher
 
 __all__ = [
     "CARD_GUARD_ENV",
@@ -697,19 +697,11 @@ def own_sandbox_processes(
     while stat is not None and stat[1] > 1 and stat[1] not in seen:
         parent = stat[1]
         seen.add(parent)
-        if _is_launcher(procfs, parent):
+        if runs_launcher(parent, procfs=procfs):
             roots.add(parent)
         stat = _stat(procfs, parent)
     sandbox = environ.get(SANDBOX_TAG_ENV, "")
     return OwnProcesses(frozenset(roots), f"{SANDBOX_TAG_ENV}={sandbox}" if sandbox else "", procfs)
-
-
-def _is_launcher(procfs: Path, pid: int) -> bool:
-    try:
-        arguments = (procfs / str(pid) / "cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return False
-    return LAUNCHER_SOURCE.encode() in arguments
 
 
 def _stat(procfs: Path, pid: int) -> tuple[str, int] | None:
