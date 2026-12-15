@@ -68,7 +68,7 @@ unmatched_ignore_imports_alerting = error
 [importlinter:contract:kf-no-hyperloom]
 name = kernelforge does not depend on hyperloom
 type = forbidden
-# What the two packages share is the `hyperloom_common` package; nothing in the optimizer
+# What the two packages share is the `hyperloom_common` package; nothing in hyperloom
 # is KernelForge's to reach for.
 source_modules = kernelforge
 forbidden_modules = hyperloom

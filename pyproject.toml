@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hyperloom-inference_optimizer"
 version = "1.2.1"
-description = "Inference Optimizer — autonomous LLM inference optimization runtime for AMD GPU platforms, driven by an Orchestration agent. Kernel optimization is handled by programmatic Python handlers."
+description = "Hyperloom: autonomous agentic optimization of end-to-end LLM inference on AMD GPUs. A session runs a tree of branches: specialist agents propose changes, a toolbox measures each one, a rule gate decides what lands, and an LLM judge decides which branches to grow or stop."
 readme = "README.md"
 requires-python = ">=3.10"
 # PEP 639 SPDX expression. The former ``{ text = "MIT" }`` table is deprecated
