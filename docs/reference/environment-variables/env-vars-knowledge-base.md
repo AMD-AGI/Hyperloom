@@ -20,4 +20,4 @@ when both `KB_STORE_URL` and `KB_STORE_TOKEN` are set, refuses to start when onl
 its local Recipe KB in the `multibranch` sub-directory of `KNOWLEDGE_LOCAL_ROOT`. A hosted
 session without both variables has no Recipe KB. The local Recipe KB holds the KB Store's
 record shape (sessions, files, one champion per scope); see
-[Run a Hyperloom session](../../how-to/run-multibranch.md#local-recipe-kb).
+[Local Recipe KB](../integrate-kb.md#local-recipe-kb).

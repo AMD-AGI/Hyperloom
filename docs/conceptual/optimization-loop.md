@@ -51,7 +51,7 @@ PRELUDE roots the session and measures its baseline:
    - a profile test of the root, and its trace digest, so the first judge call and
      the specialists read where the time goes;
    - the replay of the Recipe KB champion for the session's scope, when the KB
-     has one (see [Local Recipe KB](../how-to/run-multibranch.md#local-recipe-kb)).
+     has one (see [Local Recipe KB](../reference/integrate-kb.md#local-recipe-kb)).
      The champions are also warm-start leads for the specialists.
 3. The longest root test is how long one test of this workload takes. It is
    FINAL's reserve.
