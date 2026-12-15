@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The one MCP service of a campaign: Streamable HTTP subset, token scopes, tool registration.
+"""The one MCP service of a campaign: Streamable HTTP subset, specialist tokens, tool registration.
 
 The service core knows nothing about the tools it serves. Whoever runs the campaign registers tools with
-:meth:`McpServer.register` and issues one token per specialist with :meth:`McpServer.issue_token`; a tool lists the
-token kinds that may call it, and its handler receives the :class:`CallContext` of the token that called.
+:meth:`McpServer.register` and issues one token per specialist with :meth:`McpServer.issue_token`; every token may call
+every tool, and a tool's handler receives the :class:`CallContext` of the token that called.
 
 Transport (design 4.12): ``POST /mcp`` takes one JSON-RPC request or a batch and answers ``application/json``;
 ``GET`` answers 405 because there is no server push stream; ``initialize`` answers an ``Mcp-Session-Id`` header the
@@ -38,7 +38,7 @@ import secrets
 import threading
 import traceback
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,8 +51,8 @@ logger = logging.getLogger(__name__)
 
 JSONRPC_VERSION = "2.0"
 MCP_PATH = "/mcp"
-SPECIALIST_KIND = "specialist"
-TOKEN_KINDS = frozenset({SPECIALIST_KIND})
+#: The service listens on the loopback interface only, on a port the system picks.
+_HOST = "127.0.0.1"
 MAX_BODY_BYTES = 1 << 20
 SESSION_HEADER = "Mcp-Session-Id"
 
@@ -77,11 +77,9 @@ class ToolError(Exception):
 class McpPrincipal:
     """Who a token speaks for: the specialist (``subject``) and its branch."""
 
-    kind: str
     subject: str = ""
     branch: str = ""
     campaign: str = ""
-    scopes: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -125,15 +123,6 @@ class RegisteredTool:
     description: str
     schema: Mapping[str, Any]
     handler: ToolHandler
-    scopes: frozenset[str]
-
-
-@dataclass(frozen=True)
-class McpServerConfig:
-    """Plain values from the caller."""
-
-    host: str = "127.0.0.1"
-    port: int = 0
 
 
 def _digest(token: str) -> bytes:
@@ -258,7 +247,6 @@ class McpServer:
 
     def __init__(
         self,
-        config: McpServerConfig,
         *,
         campaign: str,
         server_name: str = "hyperloom",
@@ -266,7 +254,6 @@ class McpServer:
     ) -> None:
         if not campaign:
             raise ValueError("a campaign name is required")
-        self._config = config
         self._campaign = campaign
         self._server_name = server_name
         self._tokens = _TokenRegistry()
@@ -286,28 +273,18 @@ class McpServer:
         *,
         schema: Mapping[str, Any],
         handler: ToolHandler,
-        scopes: Iterable[str],
         description: str = "",
     ) -> None:
-        """Offer ``name`` to the token kinds in ``scopes``; the handler may be a function or a coroutine function."""
-        granted = frozenset(scopes)
+        """Offer ``name`` to every token; the handler may be a function or a coroutine function."""
         if not name or name in self._tools:
             raise ValueError(f"tool name empty or already registered: {name!r}")
-        if not granted or not granted <= TOKEN_KINDS:
-            raise ValueError(f"scopes must be a non-empty subset of {sorted(TOKEN_KINDS)}")
-        self._tools[name] = RegisteredTool(name, description, dict(schema), handler, granted)
+        self._tools[name] = RegisteredTool(name, description, dict(schema), handler)
 
-    def issue_token(self, specialist: str, branch: str, scopes: Iterable[str] = (SPECIALIST_KIND,)) -> str:
-        """A token for one specialist on one branch, carrying ``scopes``."""
-        granted = frozenset(scopes)
+    def issue_token(self, specialist: str, branch: str) -> str:
+        """A token for one specialist on one branch."""
         if not specialist or not branch:
             raise ValueError("a specialist token needs a specialist id and a branch")
-        if not granted or not granted <= TOKEN_KINDS:
-            raise ValueError(f"issued scopes must be a non-empty subset of {sorted(TOKEN_KINDS)}")
-        principal = McpPrincipal(
-            SPECIALIST_KIND, subject=specialist, branch=branch, campaign=self._campaign, scopes=granted
-        )
-        return self._tokens.issue(principal)
+        return self._tokens.issue(McpPrincipal(subject=specialist, branch=branch, campaign=self._campaign))
 
     def attach_heartbeat(self, specialist: str, beat: Callable[[], None]) -> None:
         """Call ``beat()`` every heartbeat interval while a request of one of ``specialist``'s tokens is served.
@@ -350,11 +327,10 @@ class McpServer:
 
     # -- JSON-RPC ----------------------------------------------------------------------------------------------
 
-    def _definitions(self, principal: McpPrincipal) -> list[dict[str, Any]]:
+    def _definitions(self) -> list[dict[str, Any]]:
         return [
             {"name": tool.name, "description": tool.description, "inputSchema": dict(tool.schema)}
             for tool in self._tools.values()
-            if principal.scopes & tool.scopes
         ]
 
     async def _call_tool(
@@ -363,8 +339,6 @@ class McpServer:
         tool = self._tools.get(name)
         if tool is None:
             raise InvalidParamsError("unknown tool")
-        if not principal.scopes & tool.scopes:
-            raise ToolForbidden("this token may not call this tool")
         problem = first_problem(arguments, tool.schema)
         if problem:
             raise InvalidParamsError(self.scrub(f"invalid arguments: {problem}", presented))
@@ -414,7 +388,7 @@ class McpServer:
                 str(message["method"]),
                 params,
                 server_name=self._server_name,
-                tool_definitions=self._definitions(principal),
+                tool_definitions=self._definitions(),
                 handle_tool_call=handle,
             )
         except NotImplementedError as exc:
@@ -483,7 +457,7 @@ class McpServer:
         except (UnicodeDecodeError, json.JSONDecodeError):
             return PostReply(HTTPStatus.BAD_REQUEST, _rpc_error(None, _ERR_PARSE, "Parse error"))
         notes = None
-        if self._annotator is not None and principal.kind == SPECIALIST_KIND:
+        if self._annotator is not None:
             notes = _ReplyNotes(self._annotator, self._tokens, presented)
         with self._call_heartbeat(principal):
             reply = asyncio.run(self._answer_all(principal, presented, payload, notes))
@@ -498,7 +472,7 @@ class McpServer:
         """Serve on a daemon thread; returns once the socket is listening."""
         if self._httpd is not None:
             raise RuntimeError("the MCP server is already running")
-        self._httpd = ThreadingHTTPServer((self._config.host, self._config.port), _make_handler(self))
+        self._httpd = ThreadingHTTPServer((_HOST, 0), _make_handler(self))
         self._httpd.daemon_threads = True
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="hyperloom-mcp", daemon=True)
         self._thread.start()
@@ -520,7 +494,7 @@ class McpServer:
 
     @property
     def url(self) -> str:
-        return f"http://{self._config.host}:{self.port}{MCP_PATH}"
+        return f"http://{_HOST}:{self.port}{MCP_PATH}"
 
 
 def _tool_result(text: str, *, is_error: bool) -> dict[str, Any]:
@@ -613,12 +587,10 @@ def _make_handler(server: McpServer) -> type[BaseHTTPRequestHandler]:
 
 
 __all__ = [
-    "SPECIALIST_KIND",
     "CallContext",
     "InvalidParamsError",
     "McpPrincipal",
     "McpServer",
-    "McpServerConfig",
     "PostReply",
     "ReplyAnnotator",
     "ReplyCall",

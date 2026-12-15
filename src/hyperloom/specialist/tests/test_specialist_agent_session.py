@@ -138,7 +138,7 @@ class _Tokens:
     def __init__(self) -> None:
         self.issued, self.revoked = [], []
 
-    def issue(self, branch, scopes):
+    def issue(self, branch):
         self.issued.append(branch)
         return SpecialistGrant("http://127.0.0.1:9/mcp", TOKEN_ENV, f"token-of-{branch}")
 
@@ -557,7 +557,7 @@ async def test_a_build_item_reaches_the_next_tool_reply_unless_that_reply_carrie
     box, driver = _building(rig)
     request_id = await box.submit_test(_native_test(rig))
     annotate = reply_inbox(lambda branch: rig.blackboard)
-    principal = McpPrincipal("specialist", BRANCH, BRANCH)
+    principal = McpPrincipal(BRANCH, BRANCH)
 
     def call(tool: str, **arguments) -> ReplyCall:
         return ReplyCall(principal, tool, arguments, is_error=False)

@@ -22,7 +22,7 @@ from hyperloom.measure.runner.rounds import ROUNDS_FILE, write_rounds
 from hyperloom.measure.socket import RoundOutcome, SandboxFacts, TestOutcome
 from hyperloom.rounds.grid.grid_base import variant_slot
 from hyperloom.rounds.suite.rounds import _next_run_dir
-from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BaselineRecord, ToolResultPointer
@@ -148,7 +148,7 @@ async def _stack(
     # b1's head holds a recipe of its own: a profile of it is not the parent's (a profile is keyed by recipe).
     rig.repo.recipes[HEAD] = apply(rig.repo.recipes[PARENT], delta("--head-of-b1"))
     await rig.toolbox.start()
-    server = McpServer(McpServerConfig(), campaign="analysis")
+    server = McpServer(campaign="analysis")
     root = tmp_path
 
     def blackboards(branch: str) -> LocalBlackboard:
@@ -391,7 +391,7 @@ async def test_a_toolbox_without_a_tool_executor_refuses_by_name(stack_without_t
 
 async def test_without_an_analysis_starter_the_route_refuses_by_name(tmp_path: Path) -> None:
     rig = build(tmp_path)
-    server = McpServer(McpServerConfig(), campaign="analysis")
+    server = McpServer(campaign="analysis")
     register_specialist_tools(
         server,
         toolbox=rig.toolbox,

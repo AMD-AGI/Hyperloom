@@ -98,7 +98,7 @@ from hyperloom.contracts.blackboard.records import (
 from hyperloom.contracts.blackboard.exhausted import exhausted_refusal
 from hyperloom.contracts.blackboard.vocab import InboxKind, UsageSource
 from hyperloom.contracts.repo import ExperimentRepo
-from hyperloom.contracts.toolbox import SCOPE_SPECIALIST, SpecialistGrant, SpecialistTokens
+from hyperloom.contracts.toolbox import SpecialistGrant, SpecialistTokens
 from hyperloom.specialist.backends import BACKENDS, AgentBackend
 from hyperloom.specialist.following import (
     REROOT,
@@ -322,7 +322,7 @@ class AgentSession:
 
     async def run(self) -> None:
         try:
-            grant = self._setup.tokens.issue(self._start.branch, frozenset({SCOPE_SPECIALIST}))
+            grant = self._setup.tokens.issue(self._start.branch)
             self._requested = await self._branch_requests()
             last_end = ""
             while not self._stopped.is_set():

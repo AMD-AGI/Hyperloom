@@ -22,7 +22,7 @@ import pytest
 
 from hyperloom.contracts.measurement import FailureClass, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import Recipe, RecipeDelta, apply
-from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.toolbox import REJECTION_CODES, CancelOutcome, RequestRejected
 from hyperloom.blackboard import LocalBlackboard
@@ -310,7 +310,7 @@ async def stack(tmp_path: Path) -> AsyncIterator[Stack]:
     executor = gated()
     rig = build(tmp_path, executor=executor)
     await rig.toolbox.start()
-    server = McpServer(McpServerConfig(), campaign="profile")
+    server = McpServer(campaign="profile")
 
     def blackboards(branch: str) -> LocalBlackboard:
         return LocalBlackboard(tmp_path / "blackboard", Writer(Role.SPECIALIST_RUNTIME, branch, branch))

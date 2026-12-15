@@ -53,7 +53,7 @@ from hyperloom.contracts.measurement import (
     Validity,
 )
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.tests.session_fixtures import MI355X_CARD, publish_card
 from hyperloom.contracts.fork import AdmissionStatus, ForkAdmission, ForkRequest, RepairRequest
@@ -506,7 +506,7 @@ class Stage:
         runtime.refusing = self.refusing
         self.toolbox, self.repo, self.setup = toolbox, repo, setup
         self.briefs = SessionBriefs(self.handle(Role.OBSERVER), repo=repo, learnings=self.learnings)
-        mcp = McpServer(McpServerConfig(), campaign=setup.layout.session_id)
+        mcp = McpServer(campaign=setup.layout.session_id)
         gate = session_gate(self.handle(Role.GATE), toolbox, rule)
         digest = toolbox.config.image_digest
         return Peers(

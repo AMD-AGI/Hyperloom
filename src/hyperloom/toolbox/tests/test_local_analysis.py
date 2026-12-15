@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestResult, Validity
-from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.measure.local import SUPPORTED_KINDS
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.test_hosted_real_runner import _point
@@ -90,7 +90,7 @@ async def serve(tmp_path: Path, campaign: str, trace: _Analysis, **options: Any)
     repo.heads["b1"] = PARENT
     toolbox = _toolbox(tmp_path, blackboard, repo, **options)
     await toolbox.start()
-    server = McpServer(McpServerConfig(), campaign=campaign)
+    server = McpServer(campaign=campaign)
     register_specialist_tools(
         server,
         toolbox=toolbox,

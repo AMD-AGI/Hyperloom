@@ -60,7 +60,7 @@ cat > /dev/null
 
 
 class _Tokens:
-    def issue(self, branch, scopes):
+    def issue(self, branch):
         return SpecialistGrant("http://127.0.0.1:9/mcp", TOKEN_ENV, f"token-of-{branch}")
 
     def revoke(self, branch):

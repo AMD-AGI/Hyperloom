@@ -18,7 +18,7 @@ import pytest
 from hyperloom_common.proctree import descendants, running
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.sandbox.reaper import ONE_REAP_SEC
 from hyperloom.contracts.fork import AdmissionStatus, ForkRequest
@@ -168,7 +168,7 @@ class Stage:
             self.reserved,
         )
         self.branches = BranchControl(context, self.runtime, self.toolbox, self.repo, SessionBriefs(self.blackboard))
-        self.mcp = McpServer(McpServerConfig(), campaign="stops")
+        self.mcp = McpServer(campaign="stops")
         self.stopper = SessionStopper(context, self.branches, self.toolbox, self.mcp)
 
     async def opened(self) -> Stage:

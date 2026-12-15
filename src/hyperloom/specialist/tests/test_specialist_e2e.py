@@ -24,7 +24,7 @@ import pytest
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.measure.compile import LocalBlobStore, PackageBase
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.specialist.launch import launch_env
@@ -635,7 +635,7 @@ async def _lands_a_source_change(tmp_path, monkeypatch, command: AgentCommand, e
     def blackboard_for(branch: str) -> LocalBlackboard:
         return LocalBlackboard(blackboard_root, Writer(Role.SPECIALIST_RUNTIME, branch, branch))
 
-    server = McpServer(McpServerConfig(), campaign="e2e")
+    server = McpServer(campaign="e2e")
     setup = AgentSetup(
         command=command,
         role=role_prompt(RoleWorkload("qwen3-8b on vllm, TP 1, ISL 1024, OSL 1024, concurrency 64")),

@@ -61,7 +61,6 @@ from hyperloom.contracts.blackboard.records import BranchLogRecord, LlmUsage, Ll
 from hyperloom.contracts.blackboard.vocab import LeaseKind, UsageSource
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.contracts.toolbox import (
-    SCOPE_SPECIALIST,
     BranchLease,
     LeaseCharge,
     QueueState,
@@ -810,7 +809,6 @@ def register_dev_sandbox_tools(
             description=tool.description,
             schema=tool.schema,
             handler=_handler(home, tool.call),
-            scopes=frozenset({SCOPE_SPECIALIST}),
         )
 
 

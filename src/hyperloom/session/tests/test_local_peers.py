@@ -88,7 +88,7 @@ from hyperloom.blackboard.tests.factories import (
     result,
 )
 from hyperloom.blackboard.tests.sessions import scripted_session
-from hyperloom.contracts.toolbox import SCOPE_SPECIALIST, SpecialistGrant, WorkloadKind
+from hyperloom.contracts.toolbox import SpecialistGrant, WorkloadKind
 from hyperloom.repo.git_repo import GitExperimentRepo
 from hyperloom.rulegate.fix_case import FIX_CASE_ID, FixCase, read_case
 from hyperloom.rulegate.gate import RuleGate
@@ -1611,7 +1611,7 @@ async def test_the_real_peers_live_inside_the_session_directory(built: _Built) -
     state = await peers.toolbox.queue_state()
     assert (state.queued, state.running) == (0, 0)
     assert isinstance(wiring.tokens, McpSpecialistTokens)
-    grant = wiring.tokens.issue("b01", frozenset({SCOPE_SPECIALIST}))
+    grant = wiring.tokens.issue("b01")
     assert grant.url == peers.mcp.url
     reply = await asyncio.to_thread(_call_tool, grant, "queue_state")
     assert reply["result"]["isError"] is False
@@ -1648,7 +1648,7 @@ async def test_a_plain_explore_runs_no_accuracy_eval_while_confirm_and_integrati
 
 
 async def test_a_session_that_lends_no_dev_sandboxes_serves_no_dev_sandbox_tools(built: _Built) -> None:
-    grant = built.wiring.tokens.issue("b01", frozenset({SCOPE_SPECIALIST}))
+    grant = built.wiring.tokens.issue("b01")
 
     tools = await asyncio.to_thread(_list_tools, grant)
 
@@ -1667,7 +1667,7 @@ async def test_a_session_lending_dev_sandboxes_leases_the_toolbox_cards_to_a_spe
         scheduler = LocalBlackboard(built.layout.blackboard, Writer(Role.SCHEDULER, "test-scheduler"))
         await scheduler.record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))
         await scheduler.record_lineage(LineageEvent(LineageKind.OPEN, "b01", from_commit="c0"))
-        grant = built.wiring.tokens.issue("b01", frozenset({SCOPE_SPECIALIST}))
+        grant = built.wiring.tokens.issue("b01")
         assert DEV_SANDBOX_TOOLS <= await asyncio.to_thread(_list_tools, grant)
 
         leased = await asyncio.to_thread(_call_tool, grant, "dev_sandbox_lease", {"cards": 1, "minutes": 5})
@@ -2450,7 +2450,7 @@ def test_the_specialists_source_base_holds_aiter_beside_the_framework_only_from_
 
 
 async def test_a_fix_case_a_specialist_declares_is_stored_in_the_session_blob_store(built: _Built) -> None:
-    grant = built.wiring.tokens.issue("b01", frozenset({SCOPE_SPECIALIST}))
+    grant = built.wiring.tokens.issue("b01")
     case = FixCase("#!/bin/bash\nexit 0\n", "fp8 scales overflow at 8k context; clamp them before the cast")
 
     reply = await asyncio.to_thread(

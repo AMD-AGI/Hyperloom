@@ -70,7 +70,6 @@ from hyperloom.measure.compile import LOADABLE_KERNEL_KINDS
 from hyperloom.contracts.blackboard.interfaces import Blackboard, BlackboardError, StartupBriefProvider
 from hyperloom.contracts.blackboard.records import InboxItem
 from hyperloom.contracts.toolbox import (
-    SCOPE_SPECIALIST,
     BranchSlots,
     SpecialistGrant,
     Backpressure,
@@ -106,7 +105,6 @@ _NULL = "null"
 _ARRAY = "array"
 _INTEGER = "integer"
 _BOOLEAN = "boolean"
-_SPECIALIST_SCOPES = frozenset({SCOPE_SPECIALIST})
 _NO_ARGUMENTS: dict[str, Any] = {"type": _OBJECT, "properties": {}, "additionalProperties": False}
 _REQUEST_ID: dict[str, Any] = {
     "type": _OBJECT,
@@ -393,25 +391,24 @@ BriefingFor = Callable[[str], StartupBriefProvider]
 class McpSpecialistTokens:
     """:class:`~hyperloom.contracts.toolbox.SpecialistTokens` on the campaign's MCP service.
 
-    One token per branch, kept in memory: asking again for a branch with a live token of the same scopes returns it,
+    One token per branch, kept in memory: asking again for a branch with a live token returns it,
     so a restarted specialist keeps working with the token its environment already has.
     """
 
     def __init__(self, server: McpServer) -> None:
         self._server = server
         self._lock = threading.Lock()
-        self._live: dict[str, tuple[frozenset[str], SpecialistGrant]] = {}
+        self._live: dict[str, SpecialistGrant] = {}
 
-    def issue(self, branch: str, scopes: frozenset[str]) -> SpecialistGrant:
+    def issue(self, branch: str) -> SpecialistGrant:
         with self._lock:
             held = self._live.get(branch)
-            if held is not None and held[0] == scopes:
-                return held[1]
-            self._server.revoke_specialist(branch)
-            token = self._server.issue_token(branch, branch, scopes)
+            if held is not None:
+                return held
+            token = self._server.issue_token(branch, branch)
             sink = functools.partial(self._server.attach_heartbeat, branch)
             grant = SpecialistGrant(self._server.url, SPECIALIST_TOKEN_ENV, token, sink)
-            self._live[branch] = (scopes, grant)
+            self._live[branch] = grant
             return grant
 
     def revoke(self, branch: str) -> None:
@@ -534,7 +531,6 @@ def _register_put_kernel_artifact(server: McpServer, toolbox: Toolbox, home: asy
         ),
         schema=_PUT_KERNEL_ARTIFACT,
         handler=_put_kernel_artifact(toolbox, home),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -954,7 +950,6 @@ def _register_submit_test(
         description=description,
         schema=_SUBMIT_TEST,
         handler=_submit_test(toolbox, home, reviews),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -971,7 +966,6 @@ def _register_test_queries(
         description=(_TEST_RESULT_READS_NATIVE if options.native_server else _TEST_RESULT_READS) + _TEST_RESULT_GUIDE,
         schema=_REQUEST_ID,
         handler=_test_result(blackboards, options.native_server),
-        scopes=_SPECIALIST_SCOPES,
     )
     server.register(
         "wait_test",
@@ -983,21 +977,18 @@ def _register_test_queries(
         ),
         schema=_WAIT_TEST,
         handler=_wait_test(toolbox, blackboards, home, options),
-        scopes=_SPECIALIST_SCOPES,
     )
     server.register(
         "cancel_test",
         description="Take back a test of this branch that has not finished.",
         schema=_REQUEST_ID,
         handler=_cancel_test(toolbox, blackboards, home),
-        scopes=_SPECIALIST_SCOPES,
     )
     server.register(
         "queue_state",
         description="Queue lengths by priority, running tests by branch, and the sandbox cold start time.",
         schema=_NO_ARGUMENTS,
         handler=_queue_state(toolbox, home),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -1010,7 +1001,6 @@ def _register_start_analysis(
         description=_start_analysis_description(served),
         schema=_start_analysis_schema(served),
         handler=_start_analysis(analysis, home),
-        scopes=_SPECIALIST_SCOPES,
     )
     if analysis is None or not served:
         return
@@ -1026,7 +1016,6 @@ def _register_start_analysis(
         ),
         schema=_ANALYSIS_RESULT,
         handler=_analysis_result(analysis, home),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -1040,7 +1029,6 @@ def _register_poll_inbox(server: McpServer, blackboards: BlackboardFor) -> None:
         ),
         schema=_POLL_INBOX,
         handler=_poll_inbox(blackboards),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -1109,7 +1097,6 @@ def _register_option_review(server: McpServer, reviews: OptionReviews) -> None:
         ),
         schema=_OPTION_REVIEW,
         handler=_option_review(reviews),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -1124,7 +1111,6 @@ def _register_blackboard_tools(server: McpServer, blackboards: BlackboardFor, op
             handler=_blackboard_handler(
                 tool.name, blackboards, options.claim_ttl_seconds, options.learnings, options.briefing_for
             ),
-            scopes=_SPECIALIST_SCOPES,
         )
 
 

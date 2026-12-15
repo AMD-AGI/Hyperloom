@@ -464,7 +464,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     (:func:`~hyperloom.session.launch_isolation.announce_launch_isolation`).
     """
 
-    from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+    from hyperloom.hosted.mcp_server import McpServer
     from hyperloom.toolbox.mcp_tools import McpSpecialistTokens, SpecialistToolOptions
     from hyperloom.measure.points import CANONICAL_FILE
     from hyperloom.specialist.blocked import BlockedCandidates, register_blocked_tools
@@ -488,7 +488,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
             layout.blackboard, Writer(Role.SPECIALIST_RUNTIME, branch, branch), briefs=BriefTriggers()
         )
 
-    mcp = McpServer(McpServerConfig(), campaign=layout.session_id)
+    mcp = McpServer(campaign=layout.session_id)
     briefs = _specialist_briefs(setup, repo)
     _serve_specialist_tools(mcp, toolbox, runtime_blackboard, briefs, served)
     sandboxes = branch_sandboxes(host.backend, setup, lambda branch: built.worktrees(branch))

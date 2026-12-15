@@ -10,7 +10,7 @@ import os
 import time
 from pathlib import Path
 
-from hyperloom.hosted.mcp_server import SPECIALIST_KIND, McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.specialist.launch.agent_runner import LOST_AFTER_SEC
 from hyperloom.specialist.backends.base import McpEndpoint
 from hyperloom.specialist.launch.tests._agent_fixtures import TOKEN_ENV, make_runner, make_spec
@@ -33,12 +33,9 @@ pathlib.Path("specialist_done.json").write_text("{}")
 
 
 async def test_the_mcp_services_beat_keeps_a_session_in_a_call_from_being_judged_lost(tmp_path: Path) -> None:
-    server = McpServer(McpServerConfig(), campaign="camp", heartbeat_seconds=0.1)
+    server = McpServer(campaign="camp", heartbeat_seconds=0.1)
     server.register(
-        "block",
-        schema={"type": "object"},
-        handler=lambda arguments, ctx: time.sleep(1.2) or {"done": True},
-        scopes={SPECIALIST_KIND},
+        "block", schema={"type": "object"}, handler=lambda arguments, ctx: time.sleep(1.2) or {"done": True}
     )
     server.start()
     workspace = tmp_path / "w"

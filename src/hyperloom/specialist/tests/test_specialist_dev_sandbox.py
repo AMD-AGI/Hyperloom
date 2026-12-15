@@ -154,10 +154,10 @@ class _Logs:
 
 class _Server:
     def __init__(self) -> None:
-        self.handlers, self.scopes = {}, {}
+        self.handlers = {}
 
-    def register(self, name, *, description, schema, handler, scopes):
-        self.handlers[name], self.scopes[name] = handler, scopes
+    def register(self, name, *, description, schema, handler):
+        self.handlers[name] = handler
 
     async def call(self, name: str, branch: str = B1, **arguments):
         return await self.handlers[name](arguments, SimpleNamespace(principal=SimpleNamespace(branch=branch)))
@@ -196,7 +196,6 @@ async def test_the_tools_are_the_specialists_own(rig):
         "dev_sandbox_read",
         "dev_sandbox_release",
     }
-    assert all(scopes == frozenset({"specialist"}) for scopes in server.scopes.values())
 
 
 async def test_a_session_without_dev_leases_refuses_every_lease(rig):
@@ -1029,7 +1028,7 @@ class _CrashingRunner:
 
 
 class _Tokens:
-    def issue(self, branch, scopes):
+    def issue(self, branch):
         from hyperloom.contracts.toolbox import SpecialistGrant
 
         return SpecialistGrant("http://127.0.0.1:9/mcp", "TOKEN", "token")

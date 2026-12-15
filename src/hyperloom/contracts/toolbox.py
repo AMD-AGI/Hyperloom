@@ -305,10 +305,6 @@ class BranchLease:
     remaining_cards: int
 
 
-#: The scope name of a specialist's MCP tokens and tools.
-SCOPE_SPECIALIST = "specialist"
-
-
 @dataclass(frozen=True)
 class SpecialistGrant:
     """What a specialist's CLI needs to reach the campaign's MCP service: the address, and the token with the name of
@@ -324,12 +320,11 @@ class SpecialistGrant:
 class SpecialistTokens(Protocol):
     """Issues and takes back the MCP tokens of the branches' specialists; the specialist runtime calls it.
 
-    The token belongs to the branch: a second ``issue`` for a branch whose token is live with the same ``scopes``
-    returns the same grant, so a specialist restarted after it was lost keeps its token. ``revoke`` ends the branch's
+    The token belongs to the branch: a second ``issue`` for a branch whose token is live returns the same grant, so a specialist restarted after it was lost keeps its token. ``revoke`` ends the branch's
     token for good; after it, the next ``issue`` makes a new one. Neither is a coroutine: both are local and quick.
     """
 
-    def issue(self, branch: str, scopes: frozenset[str]) -> SpecialistGrant: ...
+    def issue(self, branch: str) -> SpecialistGrant: ...
 
     def revoke(self, branch: str) -> None: ...
 
@@ -389,7 +384,6 @@ class Toolbox(Protocol):
 
 __all__ = [
     "LAUNCH_CONFIG_ONLY_CODE",
-    "SCOPE_SPECIALIST",
     "REJECTION_CODES",
     "Backpressure",
     "BranchLease",

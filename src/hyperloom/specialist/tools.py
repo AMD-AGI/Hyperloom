@@ -21,7 +21,6 @@ from hyperloom.hosted.mcp_server import CallContext, InvalidParamsError, McpServ
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_source
 from hyperloom.contracts.repo import ExperimentRepo
-from hyperloom.contracts.toolbox import SCOPE_SPECIALIST
 from hyperloom.specialist.precheck import CheckFailed, check_change, compile_change
 from hyperloom.specialist.worktree import BranchWorktree, component_upstream
 
@@ -80,7 +79,6 @@ def register_worktree_tools(
     repo: ExperimentRepo,
     worktrees: WorktreeFor,
 ) -> None:
-    own = {"scopes": frozenset({SCOPE_SPECIALIST})}
     server.register(
         "worktree_sync",
         description=(
@@ -89,14 +87,12 @@ def register_worktree_tools(
         ),
         schema=_NO_ARGUMENTS,
         handler=_sync(repo, worktrees),
-        **own,
     )
     server.register(
         "worktree_check",
         description="Check your worktree's change to one component: its files compile and the package imports with it.",
         schema=_PATCH,
         handler=_check(worktrees),
-        **own,
     )
     server.register(
         "worktree_patch",
@@ -106,7 +102,6 @@ def register_worktree_tools(
         ),
         schema=_PATCH,
         handler=_patch(repo, worktrees),
-        **own,
     )
 
 
