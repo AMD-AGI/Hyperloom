@@ -226,11 +226,7 @@ def session_standings(
 
     profile = _profile(snapshot)
     lessons = pool.lessons()
-    latest = {
-        lesson_id: max(lesson.heads, key=lambda head: head.written_at)
-        for lesson_id, lesson in lessons.items()
-        if lesson.heads
-    }
+    latest = {lesson_id: lesson.latest for lesson_id, lesson in lessons.items() if lesson.heads}
     live = {lesson_id: head for lesson_id, head in latest.items() if lessons[lesson_id].retired is None}
     shown = {pair: at for pair, at in first_shown(log, PAST).items() if pair[1] in latest}
     tests: dict[str, list[TestRecord]] = defaultdict(list)

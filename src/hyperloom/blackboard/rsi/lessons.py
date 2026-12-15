@@ -202,6 +202,12 @@ class Lesson:
     heads: tuple[LessonRevision, ...]
     retired: LessonRetirement | None = None
 
+    @property
+    def latest(self) -> LessonRevision:
+        """The newest of the lesson's heads."""
+
+        return max(self.heads, key=lambda head: head.written_at)
+
 
 def read_record(path: Path, kind: type[Kept], name: str) -> Kept:
     """The ``kind`` record of format ``name`` that :func:`publish_record` published at ``path``; raises ``OSError`` or
@@ -469,7 +475,7 @@ def _show(pool: LessonPool, args: argparse.Namespace) -> int:
 def _human_revision(lesson: Lesson, author: str, content: str, merged: Sequence[Lesson] = ()) -> LessonRevision:
     """A person's new text for ``lesson``, replacing its heads, with the evidence of the lessons ``merged`` into it."""
 
-    head, now = max(lesson.heads, key=lambda item: item.written_at), time.time()
+    head, now = lesson.latest, time.time()
     evidence = tuple(dict.fromkeys(item for one in (lesson, *merged) for kept in one.heads for item in kept.evidence))
     return LessonRevision(
         revision_id_for("human", author, lesson.lesson_id, f"{now:.6f}"),

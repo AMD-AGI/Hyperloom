@@ -97,18 +97,14 @@ class _Offer:
     standings: tuple[SessionStandings, ...]
 
 
-def _latest(lesson: Lesson) -> LessonRevision:
-    return max(lesson.heads, key=lambda head: head.written_at)
-
-
 def _alike(first: Lesson, second: Lesson) -> bool:
-    return task_similarity(_latest(first).conditions, _latest(second).conditions) >= MIN_SIMILARITY
+    return task_similarity(first.latest.conditions, second.latest.conditions) >= MIN_SIMILARITY
 
 
 def _near(mine: Sequence[Lesson], live: Mapping[str, Lesson]) -> list[str]:
     """The live lessons that say nearly what one of ``mine`` says, under alike conditions."""
 
-    said = {lesson.lesson_id: words(_latest(lesson).content) for lesson in live.values()}
+    said = {lesson.lesson_id: words(lesson.latest.content) for lesson in live.values()}
     found = []
     for lesson in mine:
         for other in live.values():
@@ -144,7 +140,7 @@ def offer(session_id: str, lessons: Mapping[str, Lesson], standings: Sequence[Se
 
 
 def _lesson_lines(lesson: Lesson, found: _Offer) -> list[str]:
-    head = _latest(lesson)
+    head = lesson.latest
     standing = standing_of(found.standings, lesson.lesson_id)
     about = f" about {head.target} / {head.mechanism}" if head.target or head.mechanism else ""
     retirable = "; retirable" if lesson.lesson_id in found.retirable else ""
@@ -245,7 +241,7 @@ class _Writer:
     at: float
 
     def revise(self, lesson: Lesson, step: CurationStep, merged: Sequence[Lesson] = ()) -> bool:
-        head = _latest(lesson)
+        head = lesson.latest
         evidence = tuple(dict.fromkeys(item for one in (lesson, *merged) for h in one.heads for item in h.evidence))
         revision = LessonRevision(
             revision_id_for(self.session_id, "curator", lesson.lesson_id),
