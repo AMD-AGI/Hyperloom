@@ -42,9 +42,11 @@ session:
 | `launch` | The line that starts a step on a node; see [Where a step runs](#where-a-step-runs) |
 | `keep` | The keys of a step's result that `status` shows and the run's state keeps; `["status"]` when not named |
 | `measure.job_hours` | The longest a step of a kind may run, in hours, as `{"session": 30}`; 26 for a kind not named. A step past it is stopped and ends with 124 |
+| `handover` | `"again"` has a step that hands itself over launched again in the same run; without it the run ends there with 75 |
 
 - **The order:** the steps run one after the other. A step that `needs` an earlier one does not run when that one
-  did not end with 0: it ends with that step's exit code, and its result says `not_run`. A step that needs none
+  did not end with 0: it ends with that step's exit code, and its result says `not_run`. When the needed step
+  handed itself over and has not ended, the step ends with 1, not with that step's 75. A step that needs none
   runs whatever the steps before it did.
 - **A flow can be written before any step has run:** a step finds what the one before it left at a path the flow
   file names, or in the folder of the step it needs.
@@ -101,9 +103,15 @@ Runs `hyperloom run`.
 
 - **Leaves:** `session_dir`, `status` (the stop reason the session's report gives) and `final` (what FINAL chose).
 - **Exit codes:** the command's: 0 the session ran its course; 1 it failed or was stopped; 2 usage; 3 another
-  process holds it.
+  process holds it; 75 it handed itself over.
 - **`time_exhausted` is the ordinary end:** a session that ran its course under `--max-hours` leaves that stop
   reason as its `status`. A flow goes by the exit code, which is 0 for it.
+- **A session over several jobs:** a session that is told when its job is over (`HYPERLOOM_LEG_UNTIL`, with
+  `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`; see
+  [A session across several legs](run-multibranch.md#a-session-across-several-legs)) hands itself over before that
+  time, and so does one in a leg that reaches the review of its agent map. Its command ends with 75 and the step's
+  `status` is `leg_time_exhausted` or `review_awaited`. The step has not ended. Set the three variables in the
+  environment `hyperloom workflow run` is started in: they reach every step.
 
 See [Run a Hyperloom session](run-multibranch.md) for the command's options.
 
@@ -202,6 +210,11 @@ every step's record:
 - **A step that was running is looked at,** not started a second time: a step is launched once, whatever happened
   to the `run` that launched it. A step whose launch was lost is booked failed.
 - **A session step launched again continues its session** (`hyperloom run --resume`) and starts no second one.
+- **A step that hands itself over ends the run:** when a step's command ends with 75, `run` ends there with 75 and
+  runs no step after it. The flow has not ended: `hyperloom workflow run FLOW` again, in the next job, launches
+  that step again and it goes on, a session with the session it began. The step's folder keeps each earlier launch
+  as `handover-<n>.json`, `handover-<n>.rc` and `handover-<n>.log`. A flow file that says `"handover": "again"` has
+  the step launched again in the same run instead, sixteen times at most.
 - **An enablement or a quantization that was cut starts over:** both commands begin a new run each time.
 - **A started step is not changed.** `run` refuses a flow file whose started step has another kind or config
   (exit 2). Give another request a new `workdir`.
@@ -217,12 +230,13 @@ every step's record:
 | 3 | The flow waits for a go-ahead |
 | 4 | Another `run` holds the `workdir` |
 | 6 | No node is left for the steps that wait: the launch line failed on every one |
-| 75 | A step handed itself over, and the flow says to stop there |
+| 75 | A step handed itself over: the flow has not ended, and `run` again carries it on |
 
 - **A step's own code can be one of these numbers too:** 2 from a step is its command's usage error. `status`
   tells the two apart: it gives a step an exit code only when the step ended.
-- **Two codes are the runner's, given to a step:** 124 for a step stopped at its bound (`measure.job_hours`), and
-  125 for a step whose launch was lost.
+- **Three codes are the runner's, given to a step:** 124 for a step stopped at its bound (`measure.job_hours`),
+  125 for a step whose launch was lost, and 76 for a step that handed itself over more often than the runner
+  allows (only with `"handover": "again"`).
 
 ## Other planners
 
