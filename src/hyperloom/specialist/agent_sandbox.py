@@ -10,15 +10,15 @@ carries the marker or descends from a launcher, whichever session or process gro
 its environment (a Claude CLI runs each of its shell commands in a session of its own, and an agent's model starts its
 servers through one), and so does the session's watch (:mod:`agent_watch`) once the session's process is gone.
 :meth:`LocalProcess.kill` ends one command's alone, selected by
-:data:`~hyperloom.specialist.agent_watch.PROCESS_MARKER` and its launcher's tree. The pod
-forbids a PID namespace, so an agent's ``pkill``, ``pgrep`` and ``killall`` would otherwise reach the whole host; an
-agent that stops its server with ``docker exec C pkill -TERM -f sglang.launch_server`` would, through the docker shim,
-stop MB's measurement servers too. The sandbox puts wrappers for them first on ``PATH`` that match only the processes
-carrying the caller's marker and never the caller or its ancestors, as a ``docker exec`` from outside a container would
-not: a shell that waits with ``until ! pgrep -f X`` carries ``X`` in its own command line. Nor do they match a launcher,
-which would leave what it holds to init. ``killall NAME`` is ``pkill -x`` on the name's first 15 characters, all the
-kernel keeps of a name, and takes no option but a signal and ``-q``: its others select by user, age or regex, which an
-agent confined to its own processes has no use for.
+:data:`~hyperloom.specialist.agent_watch.PROCESS_MARKER` and its launcher's tree. The pod forbids a PID namespace, so an
+agent's ``pkill``, ``pgrep`` and ``killall`` would otherwise reach the whole host; an agent that stops its server with
+``docker exec C pkill -TERM -f sglang.launch_server`` would, through the docker shim, stop the session's measurement
+servers too. The sandbox puts wrappers for them first on ``PATH`` that match only the processes carrying the caller's
+marker and never the caller or its ancestors, as a ``docker exec`` from outside a container would not: a shell that
+waits with ``until ! pgrep -f X`` carries ``X`` in its own command line. Nor do they match a launcher, which would leave
+what it holds to init. ``killall NAME`` is ``pkill -x`` on the name's first 15 characters, all the kernel keeps of a
+name, and takes no option but a signal and ``-q``: its others select by user, age or regex, which an agent confined to
+its own processes has no use for.
 
 ``ROCR_VISIBLE_DEVICES`` holds the cards and ``HIP_VISIBLE_DEVICES`` numbers them from 0, so a HIP-level mask a command
 sets indexes into the cards and reaches no other card of the host; the watch kills a command that sets a ROCr-level
