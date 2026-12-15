@@ -17,10 +17,19 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hyperloom.agent_runtime.agent_backend import ISOLATED, AgentConfigError, AgentLaunchSpec, Wiring
+from hyperloom_common.env import is_truthy
 from hyperloom_common.fs_utils import write_text_nofollow
-from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, resolve_forge_llm_model
-from hyperloom.specialist.backends.base import AgentBackend, SingleCall
+from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, has_anthropic_credential, resolve_forge_llm_model
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation, NoIsolation, isolation_required
+from hyperloom.specialist.backends.base import (
+    ISOLATED,
+    AgentBackend,
+    AgentConfigError,
+    AgentLaunchSpec,
+    SingleCall,
+    Wiring,
+)
+from hyperloom.specialist.backends.cli_config import SpecialistAgentUnavailableError
 
 if TYPE_CHECKING:
     from hyperloom.common.isolation.agent_isolation import AgentIsolation
@@ -40,6 +49,29 @@ INSTALLED_CLI_DIR = os.path.join(".local", "bin")
 #: The variables that set a Claude CLI's prompt-cache TTL: its own, and its subagents'.
 PROMPT_CACHE_TTL_ENV = ("CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL")
 STREAM_JSON = "stream-json"
+#: The variable that has a claude CLI log in to Bedrock.
+BEDROCK_ENV = "CLAUDE_CODE_USE_BEDROCK"
+_BEDROCK_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
+#: The files a Bedrock-backed claude CLI may take its AWS credentials from; bound read-only, never masked.
+BEDROCK_FILE_VARIABLES = ("AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE")
+_CLAUDE_LOGIN_FILE = (
+    "the agent's bubblewrap sandbox cannot show it its login file without showing that file to the agent"
+)
+_CLAUDE_LOGIN_GIVEN = (
+    "give it ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token` prints one), or "
+    "CLAUDE_CODE_USE_BEDROCK=1 with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or with AWS_SHARED_CREDENTIALS_FILE or "
+    "AWS_CONFIG_FILE naming a file, which the sandbox then reads"
+)
+#: Why a claude CLI with no login in its environment runs unconfined where its launch need not be isolated.
+CLAUDE_LOGIN_UNCONFINED = (
+    f"a claude CLI with no login in its environment runs unconfined: {_CLAUDE_LOGIN_FILE}; {_CLAUDE_LOGIN_GIVEN}, "
+    "to run it confined"
+)
+#: Why a claude CLI with no login in its environment is refused where its launch must be isolated.
+CLAUDE_LOGIN_REFUSAL = (
+    f"a claude CLI with no login in its environment cannot run here, where it must be isolated: {_CLAUDE_LOGIN_FILE}; "
+    f"{_CLAUDE_LOGIN_GIVEN}"
+)
 #: The built-in tools an onboarding run has at all; what Bash may run is :data:`ALLOWED_TOOLS`.
 TOOLS = ("Read", "Glob", "Grep", "Bash")
 #: Shell commands that only print. ``find`` (``-delete``, ``-exec``) and ``git log``/``git show`` (``--output``) are not
@@ -61,6 +93,36 @@ def anthropic_single_call(env: Mapping[str, str]) -> SingleCall:
     """The Anthropic line as ``env`` configures it: ``CLAUDE_MODEL``, else the model the configured Anthropic endpoint
     serves, else the default Claude model, asked with the process's own credential."""
     return SingleCall(resolve_forge_llm_model(AGENT_BACKEND_CLAUDE, env=env))
+
+
+def bedrock_files(env: Mapping[str, str]) -> tuple[Path, ...]:
+    """The AWS files a Bedrock-backed claude CLI takes its credentials from, as ``env`` names them (absolute and
+    present); none unless ``CLAUDE_CODE_USE_BEDROCK`` is on. A sandbox binds them read-only and does not mask them."""
+    if not is_truthy(env.get(BEDROCK_ENV)):
+        return ()
+    named = (env.get(name, "") for name in BEDROCK_FILE_VARIABLES)
+    return tuple(Path(value) for value in named if os.path.isabs(value) and os.path.isfile(value))
+
+
+def claude_login_isolation(isolation: AgentIsolation, env: Mapping[str, str]) -> AgentIsolation:
+    """How to isolate a claude CLI launched with ``env`` where ``isolation`` was chosen: as chosen, unless that is a
+    bubblewrap sandbox and the CLI has no login it can read there. Its own login file (under the app's home or
+    ``CLAUDE_CONFIG_DIR``) is not bound, and binding it would show it to the agent; a token in ``env`` logs it in, and
+    so does Bedrock with its keys in ``env`` or a credentials file ``env`` names (:func:`bedrock_files`). Without one,
+    a launch that must be isolated (a hosted run, or ``HYPERLOOM_SPECIALIST_USER`` set) is refused, and any other
+    runs unconfined, as on a host without bubblewrap (:data:`CLAUDE_LOGIN_UNCONFINED`), which :func:`~hyperloom.specialist.launch.launch_env.prepare_launch`
+    says and counts for the session report.
+
+    Raises:
+        SpecialistAgentUnavailableError: :data:`CLAUDE_LOGIN_REFUSAL`.
+    """
+    if not isinstance(isolation, BwrapIsolation) or has_anthropic_credential(env):
+        return isolation
+    if is_truthy(env.get(BEDROCK_ENV)) and (all(env.get(name) for name in _BEDROCK_KEYS) or bedrock_files(env)):
+        return isolation
+    if isolation_required():
+        raise SpecialistAgentUnavailableError(CLAUDE_LOGIN_REFUSAL)
+    return NoIsolation((CLAUDE_LOGIN_UNCONFINED,))
 
 
 class Claude(AgentBackend):
@@ -124,10 +186,7 @@ class Claude(AgentBackend):
 
     def isolation(self, isolation: AgentIsolation, env: Mapping[str, str]) -> AgentIsolation:
         """Unconfined where a sandbox could not log the CLI in and need not be used, refused where it must be
-        (:func:`~hyperloom.agent_runtime.launch_env.claude_login_isolation`)."""
-        from hyperloom.agent_runtime.agent_cli_config import SpecialistAgentUnavailableError
-        from hyperloom.agent_runtime.launch_env import claude_login_isolation
-
+        (:func:`claude_login_isolation`)."""
         try:
             return claude_login_isolation(isolation, env)
         except SpecialistAgentUnavailableError as exc:
@@ -158,6 +217,10 @@ class Claude(AgentBackend):
 
 __all__ = [
     "ALLOWED_TOOLS",
+    "BEDROCK_ENV",
+    "BEDROCK_FILE_VARIABLES",
+    "CLAUDE_LOGIN_REFUSAL",
+    "CLAUDE_LOGIN_UNCONFINED",
     "CONFIG_DIRNAME",
     "CONFIG_ENV",
     "Claude",
@@ -166,4 +229,6 @@ __all__ = [
     "STATE_DIRNAME",
     "TOOLS",
     "anthropic_single_call",
+    "bedrock_files",
+    "claude_login_isolation",
 ]

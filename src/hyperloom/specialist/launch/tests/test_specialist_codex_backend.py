@@ -13,7 +13,7 @@ import pytest
 
 from hyperloom_common.llm import llm_config
 
-import hyperloom.agent_runtime.agent_cli_config as agent_cli_config
+import hyperloom.specialist.backends.cli_config as agent_cli_config
 
 AGENT_BACKEND_CLAUDE = llm_config.AGENT_BACKEND_CLAUDE
 AGENT_BACKEND_CODEX = llm_config.AGENT_BACKEND_CODEX

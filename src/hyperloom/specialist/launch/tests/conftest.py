@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Fixtures for the agent runtime's tests."""
+"""Fixtures for the agent launch tests."""
 
 from __future__ import annotations
 
 import pytest
 
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
-from hyperloom.agent_runtime.tests._isolation import isolate_agent_isolation
+from hyperloom.specialist.launch.tests._isolation import isolate_agent_isolation
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
 

@@ -15,8 +15,8 @@ from unittest import mock
 
 from hyperloom.common.env_safety import resolve_run_as
 from hyperloom.common.isolation.agent_isolation import AccountIsolation
-from hyperloom.agent_runtime.launch_env import LaunchPlace, prepare_launch
-from hyperloom.agent_runtime.agent_cli_config import build_specialist_env
+from hyperloom.specialist.launch.launch_env import LaunchPlace, prepare_launch
+from hyperloom.specialist.backends.cli_config import build_specialist_env
 
 
 def init_git_repo(path: Path) -> None:
@@ -173,7 +173,7 @@ _demote_skip = pytest.mark.skipif(
 
 
 def test_the_codex_config_is_not_written_through_a_planted_link(tmp_path: Path):
-    from hyperloom.agent_runtime.agent_cli_config import write_private_codex_config
+    from hyperloom.specialist.backends.cli_config import write_private_codex_config
 
     home = tmp_path / ".codex"
     home.mkdir()

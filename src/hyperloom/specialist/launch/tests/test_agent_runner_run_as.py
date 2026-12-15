@@ -22,16 +22,15 @@ from hyperloom.common.env_safety import RunAs
 from hyperloom.common.tests.test_run_as import _account_exists
 from hyperloom.common.isolation import agent_isolation
 from hyperloom_common.proctree import REAP_MARK_ENV
-from hyperloom.agent_runtime import agent_runner
-from hyperloom.agent_runtime.agent_backend import AgentConfigError, McpEndpoint
-from hyperloom.agent_runtime.launch_env import (
-    CLAUDE_LOGIN_REFUSAL,
-    CLAUDE_LOGIN_UNCONFINED,
+from hyperloom.specialist.launch import agent_runner
+from hyperloom.specialist.backends.base import AgentConfigError, McpEndpoint
+from hyperloom.specialist.backends.claude import CLAUDE_LOGIN_REFUSAL, CLAUDE_LOGIN_UNCONFINED
+from hyperloom.specialist.launch.launch_env import (
     LaunchPlace,
     LaunchStatus,
     SandboxedProcess,
 )
-from hyperloom.agent_runtime.tests._agent_fixtures import TOKEN_ENV, make_runner, make_spec, wait_finished
+from hyperloom.specialist.launch.tests._agent_fixtures import TOKEN_ENV, make_runner, make_spec, wait_finished
 
 _USER_ENV = "HYPERLOOM_SPECIALIST_USER"
 _TODAYS_KWARGS = {"stdin", "stdout", "stderr", "env", "cwd", "start_new_session"}
@@ -385,7 +384,7 @@ async def test_a_demoted_child_runs_as_the_user_writes_its_worktree_and_reads_on
     import shutil
     import tempfile
 
-    from hyperloom.agent_runtime.tests._agent_fixtures import wait_finished
+    from hyperloom.specialist.launch.tests._agent_fixtures import wait_finished
 
     monkeypatch.setenv(_USER_ENV, _LIVE_USER)
     base = Path(tempfile.mkdtemp(prefix="agent-runas."))

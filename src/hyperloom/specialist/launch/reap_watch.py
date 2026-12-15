@@ -12,7 +12,7 @@ from pathlib import Path
 
 from hyperloom_common.proctree import boot_unix, descendants, running
 
-from .dsh_launch import dsh_home
+from hyperloom.specialist.backends.dsh_launch import dsh_home
 
 PROCESS_LOG_NAME = "process.log"
 

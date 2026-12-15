@@ -16,7 +16,7 @@ from hyperloom_common.llm.llm_config import AGENT_BACKEND_DEEPSEEK, resolve_forg
 from hyperloom.specialist.backends.base import BackendUnavailable, BridgeBackend, SingleCall
 
 if TYPE_CHECKING:
-    from hyperloom.agent_runtime.agent_backend import Wiring
+    from hyperloom.specialist.backends.base import Wiring
 
 #: The module a session runs as its CLI: ``python -m`` this.
 MODULE = "hyperloom.specialist.backends.dsh_cli"
@@ -43,7 +43,7 @@ class DeepSeekHarness(BridgeBackend):
     def wire(self, wiring: Wiring) -> None:
         """Name the task's private harness home, where the runtime keeps the conversation a later launch resumes, and
         hand the bridge the MCP config, which it turns into rows of the runtime's own configuration."""
-        from hyperloom.agent_runtime.dsh_launch import dsh_home
+        from hyperloom.specialist.backends.dsh_launch import dsh_home
 
         wiring.env[HOME_ENV] = str(dsh_home(wiring.spec.workspace))
         wiring.name_mcp_config()
@@ -51,7 +51,7 @@ class DeepSeekHarness(BridgeBackend):
     def version(self, probe: Callable[[], str]) -> str:
         """The installed SDK's: the launch's program is the Python that runs the bridge, and the runtime it boots is
         the SDK's."""
-        from hyperloom.agent_runtime.dsh_launch import dsh_sdk_version
+        from hyperloom.specialist.backends.dsh_launch import dsh_sdk_version
 
         return dsh_sdk_version()
 

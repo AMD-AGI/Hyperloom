@@ -52,13 +52,17 @@ from hyperloom_common.fs_utils import (
     append_text_nofollow,
     create_nofollow,
     read_bytes_nofollow,
-    read_text_nofollow,
     rewrite_lines_nofollow,
     write_text_nofollow,
 )
 
-from .agent_backend import AgentConfigError, AgentLaunchSpec, Wiring
-from .agent_cli_config import codex_mcp_config, write_private_codex_config
+from hyperloom.contracts.blackboard.records import (
+    CONTAINER_RECORD_KIND,
+    RESOURCES_RELATIVE_PATH,
+    SPECIALIST_RECORD_KIND,
+)
+
+from hyperloom.specialist.backends.base import AgentConfigError, AgentLaunchSpec, Wiring
 from .launch_env import (
     SPECIALIST_MCP_CONFIG_FILENAME,
     LaunchPlace,
@@ -73,13 +77,8 @@ from .launch_env import (
 )
 from .reap import ExecutionCleanupUnconfirmed, ReapKillUnconfirmed, ReapPolicy, kill_tree_of, reap
 from .reap_watch import PROCESS_LOG_NAME, ReapWatch, cli_alive, newest_activity
-from .resources import (
-    CONTAINER_RECORD_KIND,
-    RESOURCES_RELATIVE_PATH,
-    SPECIALIST_RECORD_KIND,
-    ProcessTreeSampler,
-    read_container_cgroup,
-)
+
+from .resources import ProcessTreeSampler, read_container_cgroup
 
 log = logging.getLogger(__name__)
 
@@ -93,7 +92,6 @@ __all__ = [
     "Liveness",
     "LocalAgentRunner",
     "RunnerHost",
-    "wire_codex_mcp",
 ]
 
 #: How long a CLI may stay silent. Past it with no tool call in flight, the reap loop ends the CLI and ``poll`` reports
@@ -109,8 +107,6 @@ STATE_LOST = "lost"
 UTF8 = "utf-8"
 PRIVATE_FILE_MODE = 0o600
 AGENT_RUNTIME_FILENAME = "agent_runtime.json"
-_MCP_BLOCK_BEGIN = "# >>> hyperloom agent_runner mcp"
-_MCP_BLOCK_END = "# <<< hyperloom agent_runner mcp"
 _SERVER_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -211,40 +207,6 @@ def _write_mcp_json(spec: AgentLaunchSpec) -> Path:
     )
 
 
-def _strip_mcp_block(text: str) -> str:
-    """Remove a block this module wrote on an earlier launch, so a relaunch does not duplicate tables."""
-    out: list[str] = []
-    skipping = False
-    for line in text.splitlines():
-        if line.strip() == _MCP_BLOCK_BEGIN:
-            skipping = True
-        elif line.strip() == _MCP_BLOCK_END:
-            skipping = False
-        elif not skipping:
-            out.append(line)
-    return "\n".join(out)
-
-
-def wire_codex_mcp(spec: AgentLaunchSpec, env: dict[str, str], mcp_json: Path) -> None:
-    """Append the ``[mcp_servers.*]`` tables to the task's private Codex home and add the private header variables."""
-    lines, additions = codex_mcp_config(
-        str(mcp_json), source=dict(env), child_env=dict(env), protected_env_names=frozenset()
-    )
-    codex_home = Path(env["CODEX_HOME"])
-    config = codex_home / "config.toml"
-    existing = _strip_mcp_block(read_text_nofollow(config)) if config.exists() else ""
-    for endpoint in spec.mcp_servers:
-        if re.search(rf"^\[mcp_servers\.{re.escape(endpoint.name)}[.\]]", existing, re.MULTILINE):
-            raise AgentConfigError(f"Codex config already defines MCP server {endpoint.name!r}")
-    block = [_MCP_BLOCK_BEGIN, *lines, _MCP_BLOCK_END]
-    write_private_codex_config(
-        codex_home=codex_home,
-        developer_instructions="",
-        mcp_lines=[*existing.splitlines(), "", *block],
-    )
-    env.update(additions)
-
-
 def _read_init_message(process_log: Path) -> dict[str, Any] | None:
     """The first ``system``/``init`` row of a Claude ``stream-json`` log, if any."""
     try:
@@ -334,7 +296,7 @@ class RunnerHost:
 class Liveness:
     """When a session counts as alive: CPU work of ``activity_cpu_seconds`` in one sampling period beats its heartbeat,
     and ``lost_after_seconds`` is how long its CLI may be silent. ``poll`` and the reap loop apply
-    :func:`~hyperloom.agent_runtime.reap_watch.cli_alive` over that window, the CLI's output or a tool call it
+    :func:`~hyperloom.specialist.launch.reap_watch.cli_alive` over that window, the CLI's output or a tool call it
     started after that output; ``poll`` also counts a beat, which the reap loop does not read."""
 
     activity_cpu_seconds: float = ACTIVITY_CPU_SECONDS
@@ -712,7 +674,7 @@ class LocalAgentRunner:
 
     def _beat(self, session: _Session) -> None:
         """Refresh the mtime of the heartbeat file, which ``poll`` reads; the reap loop reads only the CLI's own output
-        (:func:`~hyperloom.agent_runtime.reap_watch.specialist_activity_paths`)."""
+        (:func:`~hyperloom.specialist.launch.reap_watch.specialist_activity_paths`)."""
         if session.finished_mono is not None:
             return
         now = self._wall()

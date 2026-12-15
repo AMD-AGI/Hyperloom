@@ -14,8 +14,8 @@ import pytest
 
 from hyperloom_common.proctree import REAP_MARK_ENV, running
 from hyperloom.common.isolation.agent_isolation import AccountIsolation
-from hyperloom.agent_runtime import launch_env
-from hyperloom.agent_runtime.launch_env import LaunchPlace, PreparedLaunch, prepare_launch, stamp_reap_mark
+from hyperloom.specialist.launch import launch_env
+from hyperloom.specialist.launch.launch_env import LaunchPlace, PreparedLaunch, prepare_launch, stamp_reap_mark
 
 
 class _SameUidRunAs:

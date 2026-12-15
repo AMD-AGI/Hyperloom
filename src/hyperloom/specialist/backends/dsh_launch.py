@@ -30,7 +30,7 @@ from hyperloom_common.llm.deepseek_session import (
 )
 from hyperloom_common.fs_utils import write_text_nofollow
 
-from .agent_cli_config import (
+from .cli_config import (
     McpServer,
     SpecialistAgentUnavailableError,
     _private_mcp_env_name,

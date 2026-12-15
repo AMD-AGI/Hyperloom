@@ -20,21 +20,21 @@ import pytest
 
 from hyperloom.common.deadline import Deadline
 from hyperloom_common.proctree import descendants
-from hyperloom.agent_runtime import agent_runner
-from hyperloom.agent_runtime import reap_watch
-from hyperloom.agent_runtime import resources
-from hyperloom.agent_runtime import reap as reap_module
-from hyperloom.agent_runtime.reap import ReapPolicy, reap
-from hyperloom.agent_runtime.reap_watch import ReapWatch
-from hyperloom.agent_runtime.agent_runner import LOST_AFTER_SEC, AgentEnded, Liveness
-from hyperloom.agent_runtime.agent_backend import AgentConfigError
-from hyperloom.agent_runtime.tests._agent_fixtures import (
+from hyperloom.specialist.launch import agent_runner
+from hyperloom.specialist.launch import reap_watch
+from hyperloom.specialist.launch import resources
+from hyperloom.specialist.launch import reap as reap_module
+from hyperloom.specialist.launch.reap import ReapPolicy, reap
+from hyperloom.specialist.launch.reap_watch import ReapWatch
+from hyperloom.specialist.launch.agent_runner import LOST_AFTER_SEC, AgentEnded, Liveness
+from hyperloom.specialist.backends.base import AgentConfigError
+from hyperloom.specialist.launch.tests._agent_fixtures import (
     child_argv,
     make_runner,
     make_spec,
     wait_finished,
 )
-from hyperloom.agent_runtime.tests.test_resource_sampling import write_cgroup
+from hyperloom.specialist.launch.tests.test_resource_sampling import write_cgroup
 
 HOUR = 3600.0
 

@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MIT
 
 """What a session asks of the backend it runs on, whichever that is: the agent CLI its specialists run, and where the
-questions that take one reply each are sent."""
+questions that take one reply each are sent; and a launch as the agent runner is asked for it.
+
+The runner isolates, launches and supervises a CLI. What one CLI needs on its command line, in its environment and in
+its workspace is its backend's to say, so the runner decides nothing by a backend's name."""
 
 from __future__ import annotations
 
@@ -14,10 +17,9 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 if TYPE_CHECKING:
-    from hyperloom.agent_runtime.agent_backend import AgentLaunchSpec, Wiring
     from hyperloom.common.isolation.agent_isolation import AgentIsolation
     from hyperloom.specialist.agent_session import AgentCommand
 
@@ -28,6 +30,84 @@ MESSAGES, CHAT_COMPLETIONS = "messages", "chat_completions"
 #: The directory this app's packages are imported from, and the variable that names a Python's other import paths.
 PACKAGES = Path(__file__).resolve().parents[3]
 IMPORT_PATH_ENV = "PYTHONPATH"
+
+
+MCP_CONFIG_FLAG = "--mcp-config"
+
+ISOLATED = "isolated"
+
+#: Refreshes a session's liveness; safe to call from any thread, a no-op once the session is over.
+Beat = Callable[[], None]
+
+#: Receives the session's ``beat`` at launch. The MCP service calls it periodically while a call made with
+#: that session's token is in flight, so ``poll`` does not judge a session lost while it waits on the call. The reap loop
+#: does not read the beat. An error it raises fails the launch, once the CLI it started is ended.
+HeartbeatSink = Callable[[Beat], None]
+
+
+class AgentConfigError(ValueError):
+    """The launch spec cannot be turned into a safe session."""
+
+
+@dataclass(frozen=True)
+class McpEndpoint:
+    name: str
+    """Server name in the CLI configuration."""
+    url: str
+    """MCP service address."""
+    token_env: str
+    """Environment variable holding the bearer token; the token itself lives only there."""
+
+
+@dataclass(frozen=True)
+class AgentLaunchSpec:
+    task_id: str
+    workspace: Path
+    """Holds prompt.md (stdin), system_prompt.md, worktree/, and the per-session CLI config."""
+    argv: tuple[str, ...]
+    env: Mapping[str, str]
+    cwd: Path
+    gpus: int
+    deadline_unix: float
+    """Absolute wall-clock end of the session."""
+    done_paths: tuple[Path, ...]
+    heartbeat_path: Path
+    backend: AgentBackend
+    """The agent CLI ``argv`` runs: what it needs wired before it starts, and how it is recorded."""
+    mcp_servers: tuple[McpEndpoint, ...] = ()
+    claude_config_dir: Literal["isolated", "inherit"] = ISOLATED
+    heartbeat_sink: HeartbeatSink | None = None
+    """Called once at launch with the session's ``beat`` function; an error it raises fails the launch."""
+    stdin_open: bool = False
+    """Keep the CLI's stdin open after prompt.md, so
+    :meth:`~hyperloom.specialist.launch.agent_runner.LocalAgentRunner.send` reaches the same session later; the
+    CLI ends once :meth:`~hyperloom.specialist.launch.agent_runner.LocalAgentRunner.close_stdin` closes it."""
+    readable: tuple[Path, ...] = ()
+    """Paths the CLI reads besides its toolchain (references, a model, a lease area): bound read-only when it runs in
+    a bubblewrap sandbox; nothing changes in another tier."""
+    git_admin: Path | None = None
+    """The admin directory of ``cwd`` when that is a linked worktree, as the repository it was added from records it
+    (:func:`~hyperloom_common.git_safety.recorded_admin_dir`): a bubblewrap sandbox shows that repository read-only,
+    and no git metadata without it."""
+
+
+@dataclass
+class Wiring:
+    """One launch as its backend wires it: the environment and the command line its CLI starts with, both changed in
+    place, the MCP config written for the launch (``None`` when it names no server) and how the CLI is isolated."""
+
+    spec: AgentLaunchSpec
+    env: dict[str, str]
+    argv: list[str]
+    mcp_json: Path | None
+    isolation: AgentIsolation
+
+    def name_mcp_config(self) -> None:
+        """Name the MCP config on the command line of a CLI that reads ``--mcp-config``."""
+        if self.mcp_json is not None:
+            if MCP_CONFIG_FLAG in self.argv:
+                raise AgentConfigError("argv already carries --mcp-config; pass the servers through spec.mcp_servers")
+            self.argv.extend([MCP_CONFIG_FLAG, str(self.mcp_json)])
 
 
 class BackendUnavailable(RuntimeError):
@@ -103,7 +183,7 @@ class AgentBackend(ABC):
 
     def isolation(self, isolation: AgentIsolation, env: Mapping[str, str]) -> AgentIsolation:
         """How to isolate the CLI launched with ``env`` where launches are isolated as ``isolation``; raises
-        :class:`~hyperloom.agent_runtime.agent_backend.AgentConfigError` when the CLI cannot run as it must."""
+        :class:`AgentConfigError` when the CLI cannot run as it must."""
         return isolation
 
     def private_dir(self, spec: AgentLaunchSpec) -> Path | None:
@@ -168,12 +248,20 @@ class BridgeBackend(AgentBackend):
 __all__ = [
     "CHAT_COMPLETIONS",
     "IMPORT_PATH_ENV",
+    "ISOLATED",
+    "MCP_CONFIG_FLAG",
     "MESSAGES",
     "PACKAGES",
     "AgentBackend",
+    "AgentConfigError",
+    "AgentLaunchSpec",
     "BackendUnavailable",
+    "Beat",
     "BridgeBackend",
+    "HeartbeatSink",
+    "McpEndpoint",
     "SingleCall",
+    "Wiring",
     "bridge_env",
     "other_imports",
 ]

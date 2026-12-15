@@ -38,7 +38,7 @@ from hyperloom.session.local_peers import (
 )
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.agent_session import DONE_FILE, AgentCommand
-from hyperloom.agent_runtime.agent_backend import AgentLaunchSpec
+from hyperloom.specialist.backends.base import AgentLaunchSpec
 from hyperloom.specialist.worktree import Upstream
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom.toolbox.tests.fake_model import FakeToolboxConfig

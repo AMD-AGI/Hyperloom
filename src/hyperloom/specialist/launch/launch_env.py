@@ -13,9 +13,9 @@ In a sandbox (:func:`specialist_confinement`) the specialist writes its workspac
 state and compiler caches are pointed, and its own ``/tmp`` and ``/dev/shm``; it reads its toolchain, its worktree's
 git metadata, its model and references; the credential locations inside what it reads are hidden; a GPU task gets
 the GPU devices. Its network is its own (:mod:`.sandbox_network`): it reaches the LLM endpoints and MCP servers its
-launch names, and nothing else listening on this host or beyond. The claude CLI cannot read its own login file there, so it runs in one only with a login in its
-environment; without one it runs unconfined, said and counted, unless it must be isolated, which refuses it
-(:func:`claude_login_isolation`).
+launch names, and nothing else listening on this host or beyond. The claude CLI cannot read its own login file
+there, so it runs in one only with a login in its environment; without one it runs unconfined, said and counted,
+unless it must be isolated, which refuses it (:func:`~hyperloom.specialist.backends.claude.claude_login_isolation`).
 
 bubblewrap ends its sandbox at once on a SIGTERM of its own, without passing it on, and exits before the agent ran
 when it cannot set the sandbox up. So the process a sandboxed launch gives (:class:`SandboxedProcess`) asks the agent
@@ -37,7 +37,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
 
 from hyperloom.common.isolation.bwrap import NESTED_SAFE, BwrapPolicy, BwrapPolicyError, BwrapStatus, Scratch
-from hyperloom_common.env import is_truthy
 from hyperloom.common.hf_cache import default_hf_home
 from hyperloom_common.fs_utils import read_bytes_nofollow, read_text_nofollow, write_text_nofollow
 from hyperloom.common.isolation.agent_isolation import (
@@ -47,7 +46,6 @@ from hyperloom.common.isolation.agent_isolation import (
     IsolationRefused,
     NoIsolation,
     choose_agent_isolation,
-    isolation_required,
     unconfined_launch,
 )
 from hyperloom.common.isolation.confinement import (
@@ -70,9 +68,9 @@ from hyperloom_common.proctree import (
     signal_processes,
 )
 from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
-from hyperloom_common.llm.llm_config import has_anthropic_credential
 
-from .agent_cli_config import SpecialistAgentUnavailableError, load_mcp_servers
+from hyperloom.specialist.backends.claude import bedrock_files
+from hyperloom.specialist.backends.cli_config import SpecialistAgentUnavailableError, load_mcp_servers
 from .sandbox_network import SANDBOX_DROPPED, SOCKET_DIR, NetworkBridge, Reach, specialist_reach
 
 log = logging.getLogger(__name__)
@@ -109,28 +107,6 @@ HF_VARIABLES = ("HF_HOME", "HF_HUB_CACHE")
 TEMP_VARIABLES = ("TMPDIR", "TMP", "TEMP")
 #: The app's own trees, masked wherever a sandbox's binds would show them.
 APP_ONLY_VARIABLES = ("HYPERLOOM_BUILD_STORE", "HYPERLOOM_BUILD_TRUST")
-_BEDROCK = "CLAUDE_CODE_USE_BEDROCK"
-_BEDROCK_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
-#: The files a Bedrock-backed claude CLI may take its AWS credentials from; bound read-only, never masked.
-BEDROCK_FILE_VARIABLES = ("AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE")
-_CLAUDE_LOGIN_FILE = (
-    "the agent's bubblewrap sandbox cannot show it its login file without showing that file to the agent"
-)
-_CLAUDE_LOGIN_GIVEN = (
-    "give it ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token` prints one), or "
-    "CLAUDE_CODE_USE_BEDROCK=1 with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or with AWS_SHARED_CREDENTIALS_FILE or "
-    "AWS_CONFIG_FILE naming a file, which the sandbox then reads"
-)
-#: Why a claude CLI with no login in its environment runs unconfined where its launch need not be isolated.
-CLAUDE_LOGIN_UNCONFINED = (
-    f"a claude CLI with no login in its environment runs unconfined: {_CLAUDE_LOGIN_FILE}; {_CLAUDE_LOGIN_GIVEN}, "
-    "to run it confined"
-)
-#: Why a claude CLI with no login in its environment is refused where its launch must be isolated.
-CLAUDE_LOGIN_REFUSAL = (
-    f"a claude CLI with no login in its environment cannot run here, where it must be isolated: {_CLAUDE_LOGIN_FILE}; "
-    f"{_CLAUDE_LOGIN_GIVEN}"
-)
 _BWRAP_LINE = "bwrap:"
 _POLL_SEC = 0.05
 #: Bounds the scan for an account's marked processes; walking a few thousand /proc entries takes well under a second.
@@ -653,36 +629,6 @@ def _stdio_servers(mcp_config: str | None) -> tuple[str, ...]:
 @functools.lru_cache(maxsize=64)
 def _log_once(level: int, message: str) -> None:
     log.log(level, "%s", message)
-
-
-def bedrock_files(env: Mapping[str, str]) -> tuple[Path, ...]:
-    """The AWS files a Bedrock-backed claude CLI takes its credentials from, as ``env`` names them (absolute and
-    present); none unless ``CLAUDE_CODE_USE_BEDROCK`` is on. A sandbox binds them read-only and does not mask them."""
-    if not is_truthy(env.get(_BEDROCK)):
-        return ()
-    named = (env.get(name, "") for name in BEDROCK_FILE_VARIABLES)
-    return tuple(Path(value) for value in named if os.path.isabs(value) and os.path.isfile(value))
-
-
-def claude_login_isolation(isolation: AgentIsolation, env: Mapping[str, str]) -> AgentIsolation:
-    """How to isolate a claude CLI launched with ``env`` where ``isolation`` was chosen: as chosen, unless that is a
-    bubblewrap sandbox and the CLI has no login it can read there. Its own login file (under the app's home or
-    ``CLAUDE_CONFIG_DIR``) is not bound, and binding it would show it to the agent; a token in ``env`` logs it in, and
-    so does Bedrock with its keys in ``env`` or a credentials file ``env`` names (:func:`bedrock_files`). Without one,
-    a launch that must be isolated (a hosted run, or ``HYPERLOOM_SPECIALIST_USER`` set) is refused, and any other
-    runs unconfined, as on a host without bubblewrap (:data:`CLAUDE_LOGIN_UNCONFINED`), which :func:`prepare_launch`
-    says and counts for the session report.
-
-    Raises:
-        SpecialistAgentUnavailableError: :data:`CLAUDE_LOGIN_REFUSAL`.
-    """
-    if not isinstance(isolation, BwrapIsolation) or has_anthropic_credential(env):
-        return isolation
-    if is_truthy(env.get(_BEDROCK)) and (all(env.get(name) for name in _BEDROCK_KEYS) or bedrock_files(env)):
-        return isolation
-    if isolation_required():
-        raise SpecialistAgentUnavailableError(CLAUDE_LOGIN_REFUSAL)
-    return NoIsolation((CLAUDE_LOGIN_UNCONFINED,))
 
 
 def stage_mcp_config(isolation: AgentIsolation, workspace: Path, cmd: list[str]) -> None:

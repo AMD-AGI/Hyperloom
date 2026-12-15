@@ -27,8 +27,8 @@ from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe, R
 from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
 from hyperloom.measure.compile import LocalBlobStore, PackageBase
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
-from hyperloom.agent_runtime import launch_env
-from hyperloom.agent_runtime.agent_runner import LocalAgentRunner
+from hyperloom.specialist.launch import launch_env
+from hyperloom.specialist.launch.agent_runner import LocalAgentRunner
 from hyperloom_common.llm.llm_config import deepseek_harness_sdk_installed
 from hyperloom.common.tests._bwrap_host import usable_bwrap
 from hyperloom.contracts.fork import AdmissionStatus

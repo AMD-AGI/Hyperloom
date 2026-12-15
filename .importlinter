@@ -54,7 +54,7 @@ layers =
     hyperloom.rounds
     hyperloom.agents
     hyperloom.contracts
-    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service | hyperloom.agent_runtime
+    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
@@ -228,7 +228,6 @@ source_modules =
     hyperloom.trace_analysis
     hyperloom.recipe_kb
     hyperloom.experience_kb_service
-    hyperloom.agent_runtime
     hyperloom.launch
     hyperloom.frameworks
     hyperloom.model_facts

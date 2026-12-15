@@ -23,14 +23,14 @@ import pytest
 from hyperloom.common.tests._bwrap_host import unavailable, usable_bwrap
 from hyperloom.common.isolation import confinement
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
-from hyperloom.agent_runtime import agent_runner, launch_env
-from hyperloom.agent_runtime.agent_backend import McpEndpoint
-from hyperloom.agent_runtime.launch_env import (
+from hyperloom.specialist.launch import agent_runner, launch_env
+from hyperloom.specialist.backends.base import McpEndpoint
+from hyperloom.specialist.launch.launch_env import (
     LaunchPlace,
     SandboxedProcess,
     prepare_launch,
 )
-from hyperloom.agent_runtime.tests._agent_fixtures import (
+from hyperloom.specialist.launch.tests._agent_fixtures import (
     TOKEN_ENV,
     make_runner,
     make_spec,

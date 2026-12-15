@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 
-import hyperloom.agent_runtime.dsh_launch as dsh_launch
+import hyperloom.specialist.backends.dsh_launch as dsh_launch
 
 
 _PROVIDER_ENV_KEYS: tuple[str, ...] = (

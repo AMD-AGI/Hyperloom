@@ -21,7 +21,7 @@ import hyperloom
 #: these layers is covered the day it lands.
 _GUARDED = (
     "common/deadline.py",
-    "agent_runtime/*.py",
+    "specialist/launch/*.py",
 )
 
 #: A name holding a duration or an instant is one this rule covers. Matched as

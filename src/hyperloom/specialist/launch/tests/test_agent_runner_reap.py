@@ -20,13 +20,13 @@ from typing import Any, Iterator
 import pytest
 
 from hyperloom_common.proctree import REAP_MARK_ENV, proc_identity, running
-from hyperloom.agent_runtime import agent_runner
-from hyperloom.agent_runtime.agent_runner import Liveness
-from hyperloom.agent_runtime import reap as reap_module
-from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed
-from hyperloom.agent_runtime import launch_env
+from hyperloom.specialist.launch import agent_runner
+from hyperloom.specialist.launch.agent_runner import Liveness
+from hyperloom.specialist.launch import reap as reap_module
+from hyperloom.specialist.launch.reap import ExecutionCleanupUnconfirmed
+from hyperloom.specialist.launch import launch_env
 from hyperloom.common.isolation.agent_isolation import AccountIsolation
-from hyperloom.agent_runtime.tests._agent_fixtures import make_runner, make_spec, wait_finished
+from hyperloom.specialist.launch.tests._agent_fixtures import make_runner, make_spec, wait_finished
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="procfs and sessions are POSIX-only")
 

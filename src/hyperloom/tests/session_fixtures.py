@@ -18,7 +18,7 @@ import sys
 import pytest
 
 from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
-from hyperloom.agent_runtime.tests._isolation import isolate_agent_isolation
+from hyperloom.specialist.launch.tests._isolation import isolate_agent_isolation
 
 MI355X_CARD = GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, 8000.0, 2400)
 MI325X_CARD = GpuCard("AMD Instinct MI325X", "74a5", "gfx942", 304, 262128, 6144.0, 2100)

@@ -17,7 +17,7 @@ def isolate_agent_isolation(monkeypatch) -> None:
 
     from hyperloom.common.isolation.bwrap import BwrapProbe
     from hyperloom.common.isolation import agent_isolation
-    from hyperloom.agent_runtime import launch_env
+    from hyperloom.specialist.launch import launch_env
 
     absent = BwrapProbe(None, None, ("bubblewrap: not found on PATH",))
 

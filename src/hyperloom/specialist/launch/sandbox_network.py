@@ -40,6 +40,7 @@ from hyperloom_common.env import is_truthy
 from hyperloom_common.fs_utils import read_bytes_nofollow
 from hyperloom_common.llm.llm_config import DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL
 from hyperloom.common.proxy_names import PROXY_ENV_NAMES
+from hyperloom.specialist.backends.claude import BEDROCK_ENV
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +54,6 @@ _BASE_URL_SUFFIX = "_BASE_URL"
 _CONFIG_FLAGS = frozenset({"-c", "--config"})
 _CODEX_BASE_URL = re.compile(r"model_providers\.[A-Za-z0-9_-]+\.base_url=(.+)", re.DOTALL)
 _END_OF_OPTIONS = "--"
-_BEDROCK = "CLAUDE_CODE_USE_BEDROCK"
 #: The region variables a Bedrock-backed claude CLI reads; the first two name its region, the last its small model's.
 _AWS_REGION_VARIABLES = ("AWS_REGION", "AWS_DEFAULT_REGION", "ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION")
 _AWS_DEFAULT_REGION = "us-east-1"
@@ -295,7 +295,7 @@ def _launch_urls(cmd: Sequence[str], env: Mapping[str, str], mcp_config: str | N
     for name, default in _DEFAULT_APIS.items():
         if not env.get(name):
             yield default
-    if is_truthy(env.get(_BEDROCK)):
+    if is_truthy(env.get(BEDROCK_ENV)):
         yield from _bedrock_urls(env)
     yield from _mcp_urls(mcp_config)
     options = _options(cmd)
