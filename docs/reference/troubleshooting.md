@@ -122,9 +122,9 @@ the baseline benchmark fails with VRAM allocation errors.
 
 **Cause**: One of:
 
-* `TP` is too small for the model's weights.
+* `--tp` is too small for the model's weights.
 * `MAX_MODEL_LEN` is set higher than the KV cache budget allows at
-  the current `CONC`.
+  the current `--conc`.
 * A previous server process leaked memory and didn't release it.
 
 **Fix**:
@@ -132,12 +132,12 @@ the baseline benchmark fails with VRAM allocation errors.
 1. Confirm no zombie inference server is holding VRAM:
    `hyperloom check "$MODEL_PATH"` marks such a card `BUSY`; then kill
    stragglers with `pkill -f sglang.launch_server` (or `vllm`).
-2. Bump `TP` (for example, 4 → 8) so weights and KV cache fit.
+2. Raise `--tp` (for example, 4 → 8) so weights and KV cache fit.
 3. Lower `MAX_MODEL_LEN` to the smallest length your workload actually
    needs. When unset it is auto-derived as ISL + OSL + headroom, clamped
    to the model's native context; pin a smaller value by exporting
    `MAX_MODEL_LEN` before `hyperloom run`.
-4. Lower `CONC` to reduce simultaneous KV cache pressure.
+4. Lower `--conc` to reduce simultaneous KV cache pressure.
 
 Inspect the failed test's server log and result under
 `$SESSION_DIR/MB-toolbox/tests/<request_id>/attempt-<n>/` for the first
