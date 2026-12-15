@@ -498,6 +498,22 @@ def dossier_name(spec: AgentSpec) -> str:
     return directory_name(identity(spec))
 
 
+def carried_dossier_rule(spec: AgentSpec, checkout: Path) -> list[str]:
+    """The rule that tells Arbor's agent where the campaign's dossier is in ``checkout``, among its ``directives``:
+    the one MB carried there, or the one an earlier start of the branch wrote; none when the checkout holds none at
+    Arbor's place for the campaign. Arbor's own start says a dossier is to be written there, whether one is or not,
+    and its lookup lists every dossier of the checkout, the ones Arbor ships among them: an agent that skips the
+    lookup, or reads only its end, works without the one it has."""
+
+    place = f"{DOSSIER_DIR}/{dossier_name(spec)}"
+    if not (checkout / place / DOSSIER_INDEX).is_file():
+        return []
+    return [
+        f"{HOST_RULE}: this campaign's dossier is in your checkout, at {place}, from this session's own runs. Read"
+        " it before your first change and add to it there; look for no other, and write no second one."
+    ]
+
+
 def validator_script(pack: Path, key: str, default: str) -> str:
     """The script ``pack``'s pack.yaml names for ``key`` under ``validator:`` (``bench``, ``correctness``), relative to
     the pack; ``default`` when it names none, or the file does not read (Arbor then refuses the pack itself)."""
@@ -573,7 +589,7 @@ def arbor_config(spec: AgentSpec, checkout: Path, run: ComponentRun) -> dict[str
         "port": spec.port,
         "gpu_ids": list(range(len(spec.cards))),
         **_operating_point(spec.workload),
-        "directives": host_rules(spec),
+        "directives": [*host_rules(spec), *carried_dossier_rule(spec, checkout)],
         "policy": dict(ACCURACY_POLICY),
         "component": component,
     }
@@ -1070,6 +1086,7 @@ __all__ = [
     "arbor_config",
     "arbor_manifest",
     "bench_command",
+    "carried_dossier_rule",
     "carry_dossier",
     "declared_keys",
     "dossier_name",

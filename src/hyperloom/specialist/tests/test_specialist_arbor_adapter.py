@@ -406,13 +406,19 @@ def test_a_branch_given_the_session_s_dossier_finds_it_in_its_checkout_where_arb
     spec, checkout = _spec(tmp_path, dossier=str(dossier)), _write(tmp_path / "checkout", CHECKOUT_FILES)
     monkeypatch.setattr(arbor_adapter, "locate_installed_package", _located(tmp_path / "none"))
 
+    bare = arbor_config(spec, checkout, BRANCH_RUN)["directives"]
     arbor_manifest(spec, AgentCheckout("arbor", "abc123", checkout), BRANCH_RUN)
     (dossier / "README.md").write_text("# edited after\n")
-    arbor_manifest(spec, AgentCheckout("arbor", "abc123", checkout), BRANCH_RUN)
+    told = arbor_manifest(spec, AgentCheckout("arbor", "abc123", checkout), BRANCH_RUN).config["directives"]
 
     carried = checkout / DOSSIER_DIR / dossier_name(spec)
     assert (carried / "README.md").read_text() == "# the pass's\n"  # a copy there stays
     assert [path.name for path in (checkout / DOSSIER_DIR).iterdir()] == [carried.name], "under Arbor's name alone"
+    # The agent is told where it is: Arbor's start does not say a dossier is there, and its lookup lists them all.
+    assert bare == host_rules(spec), "no dossier in the checkout yet: no rule for one"
+    assert told[:-1] == bare and told[-1].startswith(arbor_adapter.HOST_RULE)
+    assert f"at {DOSSIER_DIR}/{carried.name}, from this session's own runs" in told[-1]
+    assert "Read it before your first change" in told[-1] and "write no second one" in told[-1]
 
 
 @pytest.mark.parametrize("model", [MODEL, "/models/Org--Some_Model-v1.5 (FP8).", "/models/..."])
