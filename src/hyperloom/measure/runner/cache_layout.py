@@ -47,6 +47,12 @@ for 3.14); every other version uses ``src/inference_suite/runner.lock``. The ent
 ``source.tar``), which the manifest pins, so the builder and the sandbox always pick the same file. The sandbox also
 refuses an entry whose wheels are for another Python than its own interpreter.
 
+Where a source keeps its packages is read from that source. A commit's tree keeps each package in ``src`` or in a
+directory one level below ``hyperloom``, and the locks are in the suite's own directory wherever that is
+(:func:`lock_file`); the paths above are those of a tree that keeps the suite in ``src``. The directories the runner
+imports the app from are the ones the unpacked source keeps packages in (:func:`source_packages`), so an entry is read
+by the layout of its own commit, whatever the layout of the commit that reads it.
+
 This module is the script's checker as well: the start-up script embeds this file's text and runs it with the sandbox's
 own interpreter before it does anything else, so it uses nothing but the standard library and runs on every Python a
 framework image has (3.10 to 3.14). That interpreter must have tarfile's extraction filters (Python 3.10.12, 3.11.4, 3.12
@@ -73,11 +79,14 @@ __all__ = [
     "BOOTSTRAP_NAME",
     "CACHE_ENV",
     "DEFAULT_CACHE_DIR",
+    "FRAME_DIR",
     "LOCAL_SOURCE_DIR",
     "LOCAL_WHEELS_DIR",
     "LOCK_FILE",
     "MANIFEST_NAME",
     "MANIFEST_PIN_ENV",
+    "PACKAGES",
+    "PACKAGES_DIR",
     "REQUIREMENTS_FILE",
     "SDISTS_DIR",
     "SOURCE_ARCHIVE",
@@ -100,6 +109,7 @@ __all__ = [
     "parse_lock",
     "requirement_line",
     "requirements_text",
+    "source_packages",
     "stage_entry",
     "tree_digest",
 ]
@@ -123,9 +133,18 @@ LOCAL_WHEELS_DIR = "hl-wheels"
 WHEELS_DIR = "wheels"
 #: The source distributions of the wheels the builder built, below an entry; only the builder reads them.
 SDISTS_DIR = "sdists"
-#: The lock of every Python version that has none of its own (see :func:`lock_file`).
+#: The lock of every Python version that has none of its own, in a source tree that keeps the suite in ``src`` (see
+#: :func:`lock_file`).
 LOCK_FILE = "src/inference_suite/runner.lock"
-_VERSION_LOCK = "src/inference_suite/runner-cp{digits}.lock"
+_RUNNER_LOCK = "runner.lock"
+_VERSION_LOCK = "runner-cp{digits}.lock"
+#: The app's packages, and where a source tree keeps a package: in :data:`PACKAGES_DIR`, or one directory below
+#: :data:`FRAME_DIR`. The rule of ``hyperloom_common.checkout``, which this file cannot import: it is run alone. The
+#: start-up script follows the same rule for the source it unpacked, and takes the three from here.
+PACKAGES = ("hyperloom", "hyperloom_common", "hyperloom_kb", "inference_suite", "kernelforge")
+PACKAGES_DIR = "src"
+FRAME_DIR = "hyperloom"
+_SUITE = "inference_suite"
 _SCHEMA = 1
 _UTF8 = "utf-8"
 _SHOWN = 5
@@ -233,13 +252,40 @@ def _copy_hashed(path: Path, sink: BinaryIO) -> FileDigest:
     return FileDigest(size, digest.hexdigest())
 
 
+def _package_dir(source: Path, name: str) -> Path | None:
+    """The directory of the package ``name`` in the source tree ``source``: ``src/<name>``, else the first
+    ``hyperloom/<directory>/<name>``; ``None`` when the tree has no such package. Only a directory with an
+    ``__init__.py`` is a package, so the directory ``hyperloom`` at a tree's root is none."""
+    try:
+        directories = sorted(entry for entry in (source / FRAME_DIR).iterdir() if entry.is_dir())
+    except OSError:
+        directories = []
+    for directory in (source / PACKAGES_DIR, *directories):
+        if (directory / name / "__init__.py").is_file():
+            return directory / name
+    return None
+
+
+def source_packages(source: Path) -> list[str]:
+    """The directories the source tree ``source`` keeps the app's packages in, as paths in the tree, in the order of
+    the packages and each once: what a process puts on its import path to run that source. ``src`` for a tree in
+    which none is found, as for one that keeps them all there."""
+    found = (_package_dir(source, name) for name in PACKAGES)
+    names = dict.fromkeys(package.parent.relative_to(source).as_posix() for package in found if package is not None)
+    return list(names) or [PACKAGES_DIR]
+
+
 def lock_file(source: Path, python_version: str | None) -> str:
     """The lock, as a path in the source tree ``source``, whose pins are the wheels of Python ``python_version``
-    (``"3.14"``, as a wheel target records it): ``src/inference_suite/runner-cpXY.lock`` when the tree has one for that
-    version, :data:`LOCK_FILE` otherwise and when no version is named."""
+    (``"3.14"``, as a wheel target records it): ``runner-cpXY.lock`` in the suite's directory when the tree has one for
+    that version, ``runner.lock`` there otherwise and when no version is named. The suite's directory is where the
+    tree keeps the package (:func:`_package_dir`), and ``src/inference_suite`` in a tree that has no such package, so
+    for a tree that keeps the suite in ``src`` the second is :data:`LOCK_FILE`."""
+    suite = _package_dir(source, _SUITE)
+    where = f"{PACKAGES_DIR}/{_SUITE}" if suite is None else suite.relative_to(source).as_posix()
     digits = (python_version or "").replace(".", "")
-    own = _VERSION_LOCK.format(digits=digits)
-    return own if digits.isdigit() and (source / own).is_file() else LOCK_FILE
+    own = f"{where}/{_VERSION_LOCK.format(digits=digits)}"
+    return own if digits.isdigit() and (source / own).is_file() else f"{where}/{_RUNNER_LOCK}"
 
 
 def _python_problems(manifest: Manifest, python_version: str) -> list[str]:

@@ -22,7 +22,8 @@ runner. The steps, each of which ends the script with ``runner_start_failed`` wh
 2. A virtual environment, ``$HYPERLOOM_SCRATCH_DIR/hl-venv``, made by ``HYPERLOOM_BASE_PYTHON`` (``python3``). In the
    framework image ``python3`` is ``/opt/venv``, and a venv made with ``--system-site-packages`` does not see what is
    installed there (torch, sglang, aiter), so the script drops a ``.pth`` file into the new venv that adds the checked
-   copy of the source (``hl-source/src``) and then the base interpreter's site directories, with their own ``.pth``
+   copy of the source (``hl-source/src``; for a source that keeps its packages elsewhere, each directory it keeps
+   one in) and then the base interpreter's site directories, with their own ``.pth``
    files processed, as ``site.addsitedir`` does. The venv's own packages come first.
 3. ``pip install --isolated --no-index --find-links $HYPERLOOM_SCRATCH_DIR/hl-wheels --only-binary=:all:
    --require-hashes --no-deps -r runner-wheels.lock`` into that venv, after the ``.pth`` is in place: a pin the base
@@ -211,10 +212,18 @@ export HYPERLOOM_CODE_REVISION=$SHA
 export PYTHONPYCACHEPREFIX=$SCRATCH/pycache
 
 step venv "$BASE_PY" -m venv --clear "$VENV"
-step base-packages "$VENV/bin/python" - "$BASE_PY" "$SRC/src" <<'PY'
+step base-packages "$VENV/bin/python" - "$BASE_PY" "$SRC" <<'PY'
 import json, os, subprocess, sys, sysconfig
 
 base_python, source = sys.argv[1:3]
+# The directories the unpacked source keeps the app's packages in, each once: the first of the source's
+# @PACKAGES_DIR@ and the directories one level below its @FRAME_DIR@ that holds a package, for each package; and
+# @PACKAGES_DIR@ when none does (the rule of cache_layout.source_packages).
+frame = os.path.join(source, "@FRAME_DIR@")
+kept = [os.path.join(source, "@PACKAGES_DIR@")]
+kept += sorted(os.path.join(frame, name) for name in (os.listdir(frame) if os.path.isdir(frame) else ()))
+held = (next((d for d in kept if os.path.isfile(os.path.join(d, name, "__init__.py"))), "") for name in @PACKAGES@)
+sources = list(dict.fromkeys(filter(None, held))) or kept[:1]
 probe = (
     "import json, site, sysconfig; paths = sysconfig.get_paths(); "
     "print(json.dumps([*site.getsitepackages(), paths['purelib'], paths['platlib']]))"
@@ -223,7 +232,7 @@ found = subprocess.run([base_python, "-c", probe], check=True, capture_output=Tr
 base_dirs = [path for path in dict.fromkeys(json.loads(found)) if os.path.isdir(path)]
 if not base_dirs:
     sys.exit("the base interpreter reports no site-packages directory")
-lines = [source, *(f"import site; site.addsitedir({path!r})" for path in base_dirs)]
+lines = [*sources, *(f"import site; site.addsitedir({path!r})" for path in base_dirs)]
 with open(os.path.join(sysconfig.get_path("purelib"), "hyperloom-runner.pth"), "w") as pth:
     pth.write("\n".join(lines) + "\n")
 PY
@@ -243,6 +252,9 @@ BOOTSTRAP_SCRIPT = (
     .replace("@REQUIREMENTS_FILE@", cache_layout.REQUIREMENTS_FILE)
     .replace("@LOCAL_SOURCE@", cache_layout.LOCAL_SOURCE_DIR)
     .replace("@LOCAL_WHEELS@", cache_layout.LOCAL_WHEELS_DIR)
+    .replace("@PACKAGES_DIR@", cache_layout.PACKAGES_DIR)
+    .replace("@FRAME_DIR@", cache_layout.FRAME_DIR)
+    .replace("@PACKAGES@", repr(cache_layout.PACKAGES))
     .replace("@CACHE_CHECK@", Path(cache_layout.__file__).read_text(encoding="utf-8").rstrip("\n"))
 )
 

@@ -102,6 +102,40 @@ def test_the_runner_sees_the_base_and_what_the_lock_installs_comes_first(rig: Ri
     assert (tmp_path / "scratch" / LOCAL_WHEELS_DIR / _LOCK_WHEEL).read_bytes() == (
         rig.source.parent / "wheels" / _LOCK_WHEEL
     ).read_bytes()
+    # The one directory this source keeps its packages in leads what the venv is told to import from.
+    assert _imported_from(tmp_path)[0] == str(tmp_path / "scratch" / LOCAL_SOURCE_DIR / "src")
+
+
+def _imported_from(work: Path) -> list[str]:
+    """The lines of the ``.pth`` file the script wrote into the venv."""
+    return next((work / "scratch" / "hl-venv").rglob("hyperloom-runner.pth")).read_text().splitlines()
+
+
+def test_a_commit_that_keeps_its_packages_below_hyperloom_is_run_from_each_of_their_directories(
+    rig: Rig, tmp_path: Path
+) -> None:
+    def move_the_packages(repo: Path) -> None:
+        (repo / "hyperloom").mkdir()
+        (repo / "hyperloom" / "README.md").write_text("what is where\n")
+        for package, directory in (("hyperloom", "scheduler"), ("inference_suite", "tools")):
+            (repo / "hyperloom" / directory).mkdir()
+            (repo / "src" / package).rename(repo / "hyperloom" / directory / package)
+        (repo / "src").rmdir()
+
+    (tmp_path / "variant").mkdir()
+    # The builder finds the lock in the suite's directory, wherever the commit keeps the suite.
+    cache = commit_variant(rig, tmp_path / "variant", move_the_packages)
+
+    done = _run(rig, tmp_path, cache=cache)
+
+    assert done.returncode == 0, done.stderr
+    source = tmp_path / "scratch" / LOCAL_SOURCE_DIR
+    probe = read_probe(tmp_path / "out")
+    assert probe["runner_file"] == str(source / "hyperloom/scheduler" / _RUNNER_MAIN.removeprefix("src/"))
+    assert probe["revision"] == cache.sha
+    # Each directory the source keeps a package in, in the packages' order, ahead of the base's.
+    assert _imported_from(tmp_path)[:2] == [str(source / "hyperloom/scheduler"), str(source / "hyperloom/tools")]
+    assert probe["lock_origin"] == "lock" and probe["sdist_origin"] == "sdist"
 
 
 def test_the_runner_gets_its_directories_and_its_own_arguments(rig: Rig, tmp_path: Path) -> None:

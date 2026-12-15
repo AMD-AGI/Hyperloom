@@ -25,18 +25,19 @@ import logging
 import os
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import inference_suite
+from hyperloom.measure.runner.cache_layout import source_packages
 from hyperloom.measure.runner.tools import INFERENCE_SUITE_DIR, ToolError, fill_inferencex_store
+from hyperloom_common.checkout import import_roots
 
 __all__ = ["SuitePublishError", "publish_inference_suite", "publish_own_inference_suite"]
 
 log = logging.getLogger(__name__)
 
 _TAIL = 2000
-#: Below an entry's source: the packages the commit's ``inference_suite`` imports from.
-_SOURCE_PACKAGES = "src"
 
 
 class SuitePublishError(Exception):
@@ -45,12 +46,13 @@ class SuitePublishError(Exception):
 
 def publish_inference_suite(source: Path, cache_root: Path) -> Path:
     """Publish the staging of the inference_suite in the commit source tree ``source`` below ``cache_root``; returns
-    the published directory.
+    the published directory. The commit's ``inference_suite`` imports from the directories that tree keeps the app's
+    packages in (:func:`~hyperloom.measure.runner.cache_layout.source_packages`).
 
     Raises:
         SuitePublishError: The publish command failed (its ``staging_missing`` line is in the message).
     """
-    return _publish(source / _SOURCE_PACKAGES, cache_root)
+    return _publish([source / name for name in source_packages(source)], cache_root)
 
 
 def publish_own_inference_suite(cache_root: Path) -> Path:
@@ -60,13 +62,13 @@ def publish_own_inference_suite(cache_root: Path) -> Path:
     Raises:
         SuitePublishError: The publish command failed (its ``staging_missing`` line is in the message).
     """
-    return _publish(Path(inference_suite.__file__).resolve().parents[1], cache_root)
+    return _publish(import_roots(Path(inference_suite.__file__).resolve().parent), cache_root)
 
 
-def _publish(packages: Path, cache_root: Path) -> Path:
+def _publish(packages: Sequence[Path], cache_root: Path) -> Path:
     argv = [sys.executable, "-m", "inference_suite", "publish", "--stagings", str(cache_root / INFERENCE_SUITE_DIR)]
     # The entry is checked file by file on reuse, so running its source must not write bytecode into it.
-    env = {**os.environ, "PYTHONPATH": str(packages), "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, packages)), "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         done = subprocess.run(argv, capture_output=True, text=True, check=False, env=env)
     except OSError as exc:

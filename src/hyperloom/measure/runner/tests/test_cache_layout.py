@@ -32,14 +32,17 @@ from hyperloom.measure.runner.cache_layout import (
     check_cache,
     check_entry,
     file_sha256,
+    lock_file,
     manifest_from_json,
     manifest_to_json,
     parse_lock,
     requirements_text,
+    source_packages,
     stage_entry,
     tree_digest,
 )
 from hyperloom.measure.runner.tests.bootstrap_rig import CacheRef, Rig
+from hyperloom_common import checkout
 
 _REPO_ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").is_file())
 _HASH = "a" * 64
@@ -73,9 +76,81 @@ def test_the_lock_parser_refuses_what_is_not_a_pin_or_a_hash_and_names_the_line(
 
 
 def test_the_parser_reads_the_lock_of_this_repository() -> None:
-    pins = parse_lock((_REPO_ROOT / LOCK_FILE).read_text(encoding="utf-8"))
+    pins = parse_lock((_REPO_ROOT / lock_file(_REPO_ROOT, None)).read_text(encoding="utf-8"))
     assert len(pins) > 20
     assert all(pin.hashes for pin in pins)
+
+
+#: Where a source tree keeps the app's packages: all in ``src``, each one directory below ``hyperloom``, some in each.
+_IN_SRC = dict.fromkeys(cache_layout.PACKAGES, "src")
+_IN_FRAME = {
+    "hyperloom": "hyperloom/scheduler",
+    "hyperloom_common": "hyperloom/libs",
+    "hyperloom_kb": "hyperloom/knowledge",
+    "inference_suite": "hyperloom/tools",
+    "kernelforge": "hyperloom/libs",
+}
+_IN_BOTH = {**_IN_FRAME, "hyperloom": "src"}
+_SOURCES = pytest.mark.parametrize("places", [_IN_SRC, _IN_FRAME, _IN_BOTH], ids=["src", "frame", "both"])
+
+
+def _source(root: Path, places: dict[str, str], *locks: str) -> Path:
+    """A source tree at ``root`` with each package of ``places`` in the directory named for it, a page in the
+    directory ``hyperloom``, and the suite's ``locks``."""
+    (root / "hyperloom").mkdir(parents=True)
+    (root / "hyperloom" / "README.md").write_text("what is where\n", encoding="utf-8")
+    for name, directory in places.items():
+        (root / directory / name).mkdir(parents=True)
+        (root / directory / name / "__init__.py").write_text("", encoding="utf-8")
+    for lock in locks:
+        (root / places["inference_suite"] / "inference_suite" / lock).write_text("", encoding="utf-8")
+    return root
+
+
+@_SOURCES
+def test_the_lock_is_in_the_suite_s_directory_wherever_the_source_keeps_the_suite(
+    tmp_path: Path, places: dict[str, str]
+) -> None:
+    source = _source(tmp_path / "source", places, "runner.lock", "runner-cp314.lock")
+    suite = f"{places['inference_suite']}/inference_suite"
+
+    # A Python with a lock of its own has that one; every other version, and no version, the shared one.
+    assert lock_file(source, "3.14") == f"{suite}/runner-cp314.lock"
+    assert lock_file(source, "3.12") == lock_file(source, None) == f"{suite}/runner.lock"
+
+
+def test_a_source_that_keeps_the_suite_in_src_has_the_locks_it_always_had(tmp_path: Path) -> None:
+    # With the suite as a package, and as the bare directory of locks some trees have.
+    package = _source(tmp_path / "package", _IN_SRC, "runner.lock", "runner-cp314.lock")
+    bare = tmp_path / "bare"
+    (bare / "src" / "inference_suite").mkdir(parents=True)
+    (bare / "src" / "inference_suite" / "runner-cp314.lock").write_text("", encoding="utf-8")
+
+    for source in (package, bare):
+        assert lock_file(source, None) == lock_file(source, "3.12") == LOCK_FILE == "src/inference_suite/runner.lock"
+        assert lock_file(source, "3.14") == "src/inference_suite/runner-cp314.lock"
+    assert lock_file(tmp_path / "no-such-source", "3.14") == LOCK_FILE
+
+
+@_SOURCES
+def test_a_source_names_the_directories_it_keeps_packages_in_as_the_checkout_s_module_does(
+    tmp_path: Path, places: dict[str, str]
+) -> None:
+    source = _source(tmp_path / "source", places)
+
+    named = source_packages(source)
+
+    # This file is run alone and cannot import the module, so it has the rule a second time: the two must agree.
+    assert cache_layout.PACKAGES == checkout.PACKAGES
+    assert [source / name for name in named] == list(checkout.package_roots(source))
+    assert named == list(dict.fromkeys(places[name] for name in cache_layout.PACKAGES))
+
+
+def test_a_source_in_which_no_package_is_found_is_taken_to_keep_them_in_src(tmp_path: Path) -> None:
+    (tmp_path / "source" / "src" / "inference_suite").mkdir(parents=True)
+
+    assert source_packages(tmp_path / "source") == ["src"]
+    assert source_packages(tmp_path / "no-such-source") == ["src"]
 
 
 def _make_tree(root: Path) -> Path:
