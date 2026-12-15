@@ -16,11 +16,8 @@ the measurement improves.
 Before running a campaign, ensure you have the following.
 
 - Hyperloom installed (`pip install -e ".[forge]"`; see {doc}`Quickstart </components/kernelforge/quickstart>`).
-- Agent credentials, for Claude or Codex:
-  - Claude: a logged-in `claude` CLI, or `CLAUDE_CODE_OAUTH_TOKEN` /
-    `ANTHROPIC_API_KEY` / a gateway's `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`.
-  - Codex: `OPENAI_BASE_URL` + `OPENAI_API_KEY`, selected with
-    `--agent-backend codex` or by configuring only the OpenAI side.
+- Agent credentials for Claude or Codex; see
+  {doc}`Authentication and credentials </reference/authentication>`.
 - A ROCm environment with the target GPU (for example `gfx950`).
 - A git workspace holding the kernel and its driver.
 
