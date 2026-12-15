@@ -27,6 +27,7 @@ from hyperloom.launch.context_length import resolve_run_max_model_len
 from hyperloom.cli import pin_options as cli_pin_options, power_options as cli_power_options
 from hyperloom.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom.contracts.toolbox import WorkloadKind
+from hyperloom.hosted.campaign import MEASUREMENT_HOSTED, MEASUREMENT_LOCAL
 from hyperloom.enablement.settings import EnablementSettings
 from hyperloom.inspector import cli as inspector_cli
 from hyperloom.cli.operator_options import OPERATOR_OPTIONS, operator_script
@@ -81,8 +82,6 @@ SEQUENCE_LENGTHS = ("isl", "osl")
 REPEATABLE = "append"
 #: The argparse action of a switch, an option that takes no value and is on when given.
 SWITCH = "store_true"
-#: Where ``run`` measures: this machine's cards, or the sandboxes of a grant handed to it.
-LOCAL_MEASUREMENT, HOSTED_MEASUREMENT = "local", "hosted"
 #: The command that runs FINAL and CLOSE alone over a session directory.
 FINAL_ONLY_COMMAND = "final-only"
 #: The command that runs the concurrency sweep of a closed session.
@@ -479,8 +478,8 @@ def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
     _add_conc_sweep_options(run, concs=(), parallel=DEFAULT_CONC_SWEEP_PARALLEL)
     run.add_argument(
         "--measurement",
-        choices=(LOCAL_MEASUREMENT, HOSTED_MEASUREMENT),
-        default=LOCAL_MEASUREMENT,
+        choices=(MEASUREMENT_LOCAL, MEASUREMENT_HOSTED),
+        default=MEASUREMENT_LOCAL,
         help=(
             "Where tests run: this machine's cards, or the sandboxes of the grant the environment hands over"
             " (E2B_API_URL, E2B_SANDBOX_URL, HYPERLOOM_SANDBOX_KEY_MEASUREMENT, HYPERLOOM_SANDBOX_TEMPLATES,"
@@ -1009,7 +1008,7 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
     return [
         *refused,
         *_limit_errors(args),
-        *cli_power_options.run_errors(args, hosted=args.measurement == HOSTED_MEASUREMENT),
+        *cli_power_options.run_errors(args, hosted=args.measurement == MEASUREMENT_HOSTED),
     ]
 
 
@@ -1184,7 +1183,6 @@ __all__ = [
     "ENCODING",
     "FINAL_ONLY_COMMAND",
     "HOSTED_COMMAND",
-    "HOSTED_MEASUREMENT",
     "PROG",
     "SEQUENCE_LENGTHS",
     "build_parser",

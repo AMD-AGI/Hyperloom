@@ -175,7 +175,7 @@ from typing import Any, TypedDict
 from hyperloom_common.llm.llm_config import expand_custom_header_env_refs
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom_common.shared_storage import open_shared_append
-from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_LOCAL, CampaignSpec
+from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_HOSTED, MEASUREMENT_LOCAL, CampaignSpec
 from hyperloom.hosted.host_info import HostGroup, HostInfo, take_host_info
 from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.pins import PinnedImage
@@ -187,7 +187,6 @@ from hyperloom.cli.options import (
     ENCODING,
     FINAL_ONLY_COMMAND,
     HOSTED_COMMAND,
-    HOSTED_MEASUREMENT,
     PROG,
     build_parser,
     enablement_settings,
@@ -874,7 +873,7 @@ def main(argv: list[str] | None = None) -> int:
             persisted = resumable_run(args.resume, args.extend_hours)
             settings = persisted.settings
         else:
-            grant = _handed_grant(args) if args.measurement == HOSTED_MEASUREMENT else None
+            grant = _handed_grant(args) if args.measurement == MEASUREMENT_HOSTED else None
             settings = _run_settings(args, grant)
         require_session_environment(settings, os.environ)
         if swept is None:

@@ -24,6 +24,7 @@ FLOW_MULTIBRANCH = "multibranch"
 #: Sweep a closed multi-branch session over its concurrencies; ``conc_sweep.session_dir`` names it.
 FLOW_CONC_SWEEP = "conc_sweep"
 MULTIBRANCH_SECTION = "multibranch"
+#: Where a run measures: this machine's cards, or the sandboxes of a grant handed to it.
 MEASUREMENT_LOCAL = "local"
 MEASUREMENT_HOSTED = "hosted"
 #: The profile whose application container has cards of its own, the only one a run measures locally on.
