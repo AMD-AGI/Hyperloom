@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
-from hyperloom.measure.archive import ResultArchive
+from hyperloom.measure.archive import DirResultArchive
 from hyperloom.measure.framework.base import SESSION_SNAPSHOT_DIR, framework_envs
 from hyperloom.measure.hosted import HostedConfig, HostedMeasurementBackend
 from hyperloom.measure.hosted_spec import SpecContext
@@ -211,7 +211,7 @@ class HostedOptions:
     """
 
     policy: QueuePolicy | None = None
-    archive: ResultArchive | None = None
+    archive: DirResultArchive | None = None
     timeout_sec: int = DEFAULT_TEST_TIMEOUT_SEC
     boot_budget_sec: int | None = None
     max_infra_retries: int = DEFAULT_MAX_INFRA_RETRIES

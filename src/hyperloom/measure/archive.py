@@ -8,8 +8,7 @@ A bundle is stored under ``<request_id>/<manifest_sha256>/``, laid out exactly a
 :func:`hyperloom.measure.bundle.verify_bundle`. The archive only adds: nothing here updates, replaces or deletes a
 stored bundle, and a bundle becomes visible under its final name in one step, so a reader never sees half of one.
 
-:class:`DirResultArchive` is the local-directory implementation used by the local sandbox backend and by tests; the S3
-implementation follows the same :class:`ResultArchive` protocol. Below storage set up to be shared
+:class:`DirResultArchive` keeps the bundles in a directory tree. Below storage set up to be shared
 (:func:`~hyperloom_common.shared_storage.parent_is_shared`), where a later leg of a run may be another account of the
 group, the directories it makes on the way are the group's (``2775``) and the directories of a stored bundle are
 ``2750``, which the group reads and only their writer changes, whatever the umask; anywhere else the umask decides and a
@@ -25,7 +24,6 @@ import shutil
 import stat
 import uuid
 from pathlib import Path
-from typing import Protocol
 
 from hyperloom_common.shared_storage import make_shared_dirs, open_directory, parent_is_shared, read_directory
 from hyperloom.measure import fsafe
@@ -46,17 +44,6 @@ class ArchiveError(Exception):
     error_class = ARCHIVE_FAILED
 
 
-class ResultArchive(Protocol):
-    def put_bundle(self, request_id: str, manifest_sha256: str, staging_dir: Path) -> str:
-        """Store the bundle in ``staging_dir`` and return where it is stored; storing it again is a success."""
-
-    def bundle_path(self, request_id: str, manifest_sha256: str) -> Path:
-        """A readable directory holding the stored bundle, laid out as it was staged.
-
-        Raises :class:`ArchiveError` when nothing is stored under the key or the archive cannot be reached.
-        """
-
-
 class DirResultArchive:
     """Archive into a local directory tree."""
 
@@ -69,12 +56,17 @@ class DirResultArchive:
         return self._root / request_id / manifest_sha256
 
     def bundle_path(self, request_id: str, manifest_sha256: str) -> Path:
+        """A readable directory holding the stored bundle, laid out as it was staged.
+
+        Raises :class:`ArchiveError` when nothing is stored under the key.
+        """
         path = self.bundle_dir(request_id, manifest_sha256)
         if not path.is_dir():
             raise ArchiveError("no bundle is archived under this request and manifest hash")
         return path
 
     def put_bundle(self, request_id: str, manifest_sha256: str, staging_dir: Path) -> str:
+        """Store the bundle in ``staging_dir`` and return where it is stored; storing it again is a success."""
         final = self.bundle_dir(request_id, manifest_sha256)
         listing = _read_staging(Path(staging_dir), manifest_sha256)
         try:

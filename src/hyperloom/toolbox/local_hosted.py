@@ -53,7 +53,7 @@ from hyperloom_common.fs_utils import VENV_MARKER, lies_within, local_path, path
 from hyperloom.common.isolation.confinement import credential_paths
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, rule_pack_identity
-from hyperloom.measure.archive import ResultArchive
+from hyperloom.measure.archive import DirResultArchive
 from hyperloom.measure.hosted import FILES_ROOT, HostedConfig, HostedMeasurementBackend
 from hyperloom.measure.hosted_log import STATE_FINISHED
 from hyperloom.measure.hosted_spec import SpecContext
@@ -406,7 +406,7 @@ class LocalOptions:
 
     policy: QueuePolicy | None = None
     runner_envs: Mapping[str, str] | None = None
-    archive: ResultArchive | None = None
+    archive: DirResultArchive | None = None
     python: str = sys.executable
     timeout_sec: int = DEFAULT_TEST_TIMEOUT_SEC
     boot_budget_sec: int | None = None

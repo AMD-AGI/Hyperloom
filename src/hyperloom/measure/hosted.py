@@ -30,7 +30,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from hyperloom.contracts.measurement import AccuracyValue, FailureClass, SandboxFacts
 from hyperloom.measure import bundle as bundle_mod
-from hyperloom.measure.archive import ARCHIVE_FAILED, MANIFEST_NAME as ARCHIVED_MANIFEST, ArchiveError, ResultArchive
+from hyperloom.measure.archive import ARCHIVE_FAILED, MANIFEST_NAME as ARCHIVED_MANIFEST, ArchiveError, DirResultArchive
 from hyperloom.measure.bundle import (
     BundleExpectation,
     MaterializeError,
@@ -176,7 +176,7 @@ class HostedConfig:
     run_id: str
     spec: SpecContext
     runner_templates: Mapping[int, str]
-    archive: ResultArchive
+    archive: DirResultArchive
     runner_start_timeout_sec: float = DEFAULT_RUNNER_START_TIMEOUT_SEC
     timeout_slack_sec: int = DEFAULT_TIMEOUT_SLACK_SEC
     poll_interval_sec: float = 5.0
