@@ -604,8 +604,8 @@ class DevLeases:
         for ledger, now in spent.items():
             before = held.charged.get(ledger, (0.0, TokenCounts()))
             # A ledger whose total fell was restarted by a rerun in the same directory: all it holds is new.
-            new = now if _fell(now, before) else (now[0] - before[0], _less(now[1], before[1]))
-            cost, tokens = cost + new[0], _plus(tokens, new[1])
+            new = now if _fell(now, before) else (now[0] - before[0], now[1].less(before[1]))
+            cost, tokens = cost + new[0], tokens + new[1]
         if cost <= 0 and tokens == TokenCounts():
             return
         held.charged.update(spent)
@@ -666,14 +666,6 @@ def forge_spend(root: Path) -> dict[Path, Spend]:
 def _ordinal(place: int) -> str:
     digits = f"0{place}"
     return f"{place}{'th' if digits[-2] == '1' else {'1': 'st', '2': 'nd', '3': 'rd'}.get(digits[-1], 'th')}"
-
-
-def _less(total: TokenCounts, before: TokenCounts) -> TokenCounts:
-    return TokenCounts(**{item.name: getattr(total, item.name) - getattr(before, item.name) for item in fields(total)})
-
-
-def _plus(one: TokenCounts, other: TokenCounts) -> TokenCounts:
-    return TokenCounts(**{item.name: getattr(one, item.name) + getattr(other, item.name) for item in fields(one)})
 
 
 def _fell(now: Spend, before: Spend) -> bool:
