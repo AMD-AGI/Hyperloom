@@ -19,6 +19,10 @@ needs no session of the branch, so it is made whether the specialist's stop succ
 process's to make; an end that is not confirmed is a failed step of the stop, and is asked again as the session
 stops.
 
+A node where an agent could not be started is said to the places as well (:meth:`Places.could_not_start`), when the
+runtime ran the start in the branch's sandbox there and it failed: what failed there for one agent fails for the
+next, so the node takes no further branch. A start that failed before anything ran on the node says nothing of it.
+
 :class:`Places` is what the scheduler asks, and the session's account of its nodes' cards is what answers.
 :class:`HomeOnly` is the answer of a session on one node: always the home node, where a lease waits for its cards as it
 always did, so such a session opens its branches exactly as before.
@@ -45,6 +49,11 @@ class Places(Protocol):
         of the branch is still alive. It needs no session of the branch, so it also ends what a branch that
         another run of the session started left there, and may be asked again."""
 
+    def could_not_start(self, node: str, why: str) -> None:
+        """An agent placed on ``node``, another node than the session's, could not be started there, for ``why``,
+        though its runtime ran the start in the node's sandbox: the node takes no further branch from now on. It
+        raises nothing, and is never told of the session's own node."""
+
 
 class HomeOnly:
     """The places of a session on one node."""
@@ -54,6 +63,9 @@ class HomeOnly:
 
     async def end_on_node(self, branch: str, node: str) -> None:
         """Nothing: no branch of a session on one node is on another."""
+
+    def could_not_start(self, node: str, why: str) -> None:
+        """Nothing: a session on one node placed no agent on another."""
 
 
 __all__ = ["HOME", "HomeOnly", "Places"]

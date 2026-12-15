@@ -615,7 +615,8 @@ class Explorer:
     async def _stop_given_up(self) -> bool:
         """Stop every live branch whose specialist gave up and has no candidate waiting for its confirm: nothing of
         it is left to measure but that confirm, which the rule gate judges without the specialist. True when one
-        stopped."""
+        stopped. An agent the runtime could not start in its branch's sandbox is said to the session's places first,
+        so the node it was placed on takes no further branch."""
 
         states = await self._specialist_states()
         given_up = [(branch, state) for branch, state in states.items() if state.gave_up]
@@ -625,6 +626,8 @@ class Explorer:
         stopped = False
         for branch, state in given_up:
             if held.get(branch) is not HoldReason.PENDING_CONFIRM:
+                if state.failed_in_sandbox:
+                    self._branches.agent_unstarted(branch, state.unready)
                 await self._stop(branch, gave_up_reason(state), StopCause.GAVE_UP)
                 stopped = True
         return stopped

@@ -438,13 +438,15 @@ class GivenPlaces:
     """The places of a session in the tests (:class:`~hyperloom.scheduling.placement.Places`): each ask is answered
     with the next of ``answers``, and every ask past them with the last; ``asked`` counts the asks. ``None`` is a
     session with no room for an agent's branch on any node. ``ended`` keeps each branch whose end on a node was
-    asked, with the node; a node in ``unreached`` does not confirm it. A test double, not a placeholder."""
+    asked, with the node; a node in ``unreached`` does not confirm it. ``unstarted`` keeps each node an agent was
+    said not to start on, with why. A test double, not a placeholder."""
 
     def __init__(self, *answers: str | None) -> None:
         self._answers = answers
         self.asked = 0
         self.ended: list[tuple[str, str]] = []
         self.unreached: set[str] = set()
+        self.unstarted: list[tuple[str, str]] = []
 
     async def node_for_agent(self) -> str | None:
         self.asked += 1
@@ -454,6 +456,9 @@ class GivenPlaces:
         self.ended.append((branch, node))
         if node in self.unreached:
             raise RuntimeError(f"{node} was not reached")
+
+    def could_not_start(self, node: str, why: str) -> None:
+        self.unstarted.append((node, why))
 
 
 async def _no_pass(_start: DossierStart) -> DossierOutcome:

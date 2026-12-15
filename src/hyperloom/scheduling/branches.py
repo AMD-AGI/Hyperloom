@@ -493,6 +493,16 @@ class BranchControl:
         await asyncio.gather(*(self._end_on_node(branch, node) for branch, node in unended))
         return tuple(sorted(self._unended.items()))
 
+    def agent_unstarted(self, branch: str, why: str) -> None:
+        """Tell the session's places that the agent of ``branch`` could not be started in its sandbox, for ``why``,
+        when the branch was placed on another node than the session's: that node then takes no further branch
+        (:meth:`~hyperloom.scheduling.placement.Places.could_not_start`). A branch at home tells them nothing: the
+        session's own node is never left out."""
+
+        node = self._roster.entry(branch).node
+        if node:
+            self._places.could_not_start(node, f"the agent of {branch} could not be started there: {why}")
+
     async def _end_on_node(self, branch: str, node: str) -> None | BaseException:
         """End what ``branch`` has on ``node``, another node than the session's, through the session's places,
         within :data:`SPECIALIST_CALL_SECONDS`: asked by the scheduler itself, whatever became of the stop of the
