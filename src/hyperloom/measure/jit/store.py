@@ -55,7 +55,6 @@ __all__ = [
     "DirJitStore",
     "Fetched",
     "JitStoreError",
-    "Published",
     "Snapshot",
     "SnapshotInvalid",
     "StoredFile",
@@ -175,16 +174,6 @@ class Fetched:
     files: int = 0
     bytes: int = 0
     problems: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class Published:
-    """What a publication added: the snapshot's name, the blobs and bytes that were new, and whether it was there already."""
-
-    snapshot_sha256: str
-    new_blobs: int
-    new_bytes: int
-    existed: bool
 
 
 def read_staged_snapshot(staging: Path) -> tuple[Snapshot, str]:
@@ -336,7 +325,7 @@ class DirJitStore:
 
     # -- writing ---------------------------------------------------------------------------------------------------
 
-    def publish(self, staging: Path, expected_sha256: str) -> Published:
+    def publish(self, staging: Path, expected_sha256: str) -> None:
         """Store what a test staged: ``staging/manifest.json`` must be the list whose hash was signed, and every file it
         lists must be stored already or staged under ``staging/blobs/<sha256>``; nothing stored is replaced."""
         snapshot, actual = read_staged_snapshot(staging)
@@ -345,17 +334,15 @@ class DirJitStore:
         incoming = self._root / f"{INCOMING_PREFIX}{uuid.uuid4().hex}"
         try:
             incoming.mkdir(parents=True, mode=0o700)
-            new_blobs, new_bytes = self._store_blobs(snapshot, Path(staging), incoming)
-            existed = self._store_snapshot(snapshot, actual)
+            self._store_blobs(snapshot, Path(staging), incoming)
+            self._store_snapshot(snapshot, actual)
         except OSError as exc:
             raise JitStoreError(f"the cache could not be written: {type(exc).__name__}") from None
         finally:
             shutil.rmtree(incoming, ignore_errors=True)
-        return Published(actual, new_blobs, new_bytes, existed)
 
-    def _store_blobs(self, snapshot: Snapshot, staging: Path, incoming: Path) -> tuple[int, int]:
+    def _store_blobs(self, snapshot: Snapshot, staging: Path, incoming: Path) -> None:
         """Store the blobs the list names that are not stored (or are stored damaged and are staged sound)."""
-        new_blobs = new_bytes = 0
         staged_fd = fsafe.open_root(staging)
         try:
             for relative, stored in snapshot.files.items():
@@ -365,10 +352,8 @@ class DirJitStore:
                 ):
                     continue
                 store_blob(staged_fd, relative, stored, incoming, final)
-                new_blobs, new_bytes = new_blobs + 1, new_bytes + stored.size
         finally:
             os.close(staged_fd)
-        return new_blobs, new_bytes
 
     @staticmethod
     def _is_stored(final: Path, stored: StoredFile, relative: str, staged: bool) -> bool:
@@ -383,11 +368,11 @@ class DirJitStore:
             return True
         return file_sha256(final) == stored.sha256
 
-    def _store_snapshot(self, snapshot: Snapshot, name: str) -> bool:
+    def _store_snapshot(self, snapshot: Snapshot, name: str) -> None:
         directory = self._root / SNAPSHOTS_DIR / snapshot.kind / snapshot.key
         final = directory / f"{name}.json"
         if final.exists():
-            return True
+            return
         directory.mkdir(parents=True, exist_ok=True)
         pending = self._root / f"{INCOMING_PREFIX}{uuid.uuid4().hex}.json"
         try:
@@ -400,7 +385,6 @@ class DirJitStore:
         finally:
             pending.unlink(missing_ok=True)
         fsync_directory(directory)
-        return False
 
 
 def file_sha256(path: Path) -> str | None:
