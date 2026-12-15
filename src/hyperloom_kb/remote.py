@@ -17,25 +17,19 @@ import urllib.error
 import uuid
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, BinaryIO, TypeAlias, TypeVar
 
 from hyperloom_common.paths import user_cache_root
-from hyperloom_kb.files import file_ref
-from hyperloom_kb.identity import derive_experience_id
 from hyperloom_kb.observability import REQUEST_ID_HEADER
 from hyperloom_kb.schema import (
     Experience,
     ExperienceDeclaration,
-    ExperienceStatus,
-    FieldValue,
     FileRef,
     JsonValue,
-    Provenance,
     RenderedRef,
 )
 
@@ -62,8 +56,6 @@ _T = TypeVar("_T")
 
 #: Where each file a record names is read from on this host, by its sha256.
 LocalFiles: TypeAlias = Mapping[str, Path]
-#: A field value an SDK caller gives: a ``Path`` stands for a local file, which the record names by its ``FileRef``.
-SessionValue: TypeAlias = FieldValue | Path | tuple[str | FileRef | Path, ...] | list[str | FileRef | Path]
 
 
 def is_loopback(url: str) -> bool:
@@ -567,111 +559,10 @@ class RemoteClient:
         return self._request(_GET, f"/v1/exclusions{self._schema_query(schema_ref)}")
 
 
-def _attached(values: Mapping[str, SessionValue] | None, files: dict[str, Path]) -> dict[str, FieldValue]:
-    """``values`` as a record holds them: each ``Path`` becomes the ``FileRef`` of its file, noted in ``files``."""
-
-    def one(value: str | int | float | bool | FileRef | Path) -> str | int | float | bool | FileRef:
-        if not isinstance(value, Path):
-            return value
-        ref = file_ref(value)
-        files[ref.sha256] = value
-        return ref
-
-    return {
-        name: tuple(one(item) for item in value) if isinstance(value, (list, tuple)) else one(value)  # type: ignore[misc]
-        for name, value in (values or {}).items()
-    }
-
-
-class RemoteExperienceSession:
-    """Lifecycle builder that publishes one complete remote Experience.
-
-    Each stage takes the fields of its categories as the schema declares them; a file field takes the ``Path`` of a
-    local file, which the record names by its ``FileRef`` and the publish sends.
-    """
-
-    def __init__(
-        self,
-        client: RemoteClient,
-        declaration: ExperienceDeclaration,
-        experience: Experience,
-        files: dict[str, Path],
-    ) -> None:
-        self._client = client
-        self._declaration = declaration
-        self._experience = experience
-        self._files = files
-
-    @property
-    def record(self) -> Experience:
-        return self._experience
-
-    def decide(
-        self,
-        *,
-        change: Mapping[str, SessionValue],
-        rationale: Mapping[str, SessionValue] | None = None,
-        rendered_refs: tuple[RenderedRef, ...] = (),
-    ) -> Experience:
-        self._experience = replace(
-            self._experience,
-            rationale=_attached(rationale, self._files),
-            change=_attached(change, self._files),
-            rendered_refs=tuple(rendered_refs),
-        )
-        self._declaration.validate(self._experience)
-        return self._experience
-
-    def complete(
-        self,
-        *,
-        outcome: Mapping[str, SessionValue],
-        reflection: Mapping[str, SessionValue] | None = None,
-        completed_at: datetime | None = None,
-        notes: Mapping[str, str] | None = None,
-        raw_logs: Sequence[str | FileRef | Path] | None = None,
-    ) -> Experience:
-        """Finish the record. ``raw_logs`` are the local files that produced it. ``notes`` are labelled texts no
-        schema declares, searched and shown to agents.
-        """
-
-        self._experience = replace(
-            self._experience,
-            status=ExperienceStatus.COMPLETE,
-            outcome=_attached(outcome, self._files),
-            reflection=_attached(reflection, self._files),
-            raw_logs=_attached({"raw_logs": list(raw_logs or ())}, self._files)["raw_logs"],  # type: ignore[arg-type]
-            completed_at=completed_at or datetime.now(timezone.utc),
-            notes=dict(notes or {}),
-        )
-        self._declaration.validate(self._experience)
-        return self._experience
-
-    def publish(self) -> RemoteWriteResult:
-        return self._client.publish(self._experience, declaration=self._declaration, files=self._files)
-
-
-@dataclass(frozen=True)
-class ExperienceStart:
-    """What a producer states when it opens an Experience: its run and step, objective, origin, and starting point."""
-
-    run_id: str
-    seq: int
-    objective: str
-    provenance: Provenance
-    identity: Mapping[str, FieldValue] | None = None
-    baseline: Mapping[str, SessionValue] | None = None
-    parent_id: str = ""
-    supersedes: str = ""
-    created_at: datetime | None = None
-
-
 class RemoteExperienceKB:
-    """Write-SDK-compatible facade backed by the Experience HTTP service."""
+    """One schema's writes and reads on the Experience HTTP service."""
 
     enabled = True
-    degraded = False
-    reason = ""
 
     def __init__(
         self,
@@ -696,23 +587,11 @@ class RemoteExperienceKB:
             return None
         return cls(RemoteClient(config), declaration)
 
-    def begin(self, start: ExperienceStart) -> RemoteExperienceSession:
-        files: dict[str, Path] = {}
-        experience = Experience(
-            id=derive_experience_id(start.provenance.producer, start.run_id, start.seq),
-            run_id=start.run_id,
-            seq=start.seq,
-            created_at=start.created_at or datetime.now(timezone.utc),
-            objective=start.objective,
-            provenance=start.provenance,
-            schema_ref=self.declaration.schema_ref,
-            identity=dict(start.identity or {}),
-            baseline=_attached(start.baseline, files),
-            parent_id=start.parent_id,
-            supersedes=start.supersedes,
-        )
-        self.declaration.validate(experience)
-        return RemoteExperienceSession(self.client, self.declaration, experience, files)
+    def publish(self, experience: Experience, files: LocalFiles) -> RemoteWriteResult:
+        """Write one complete Experience under this KB's declaration, with the local file of each ``FileRef`` it
+        names, by sha256."""
+
+        return self.client.publish(experience, declaration=self.declaration, files=files)
 
     def read(
         self,
@@ -726,7 +605,6 @@ class RemoteExperienceKB:
 
 
 __all__ = [
-    "ExperienceStart",
     "ListPage",
     "LocalFiles",
     "ReadQuery",
@@ -734,9 +612,7 @@ __all__ = [
     "RemoteClientError",
     "RemoteConfig",
     "RemoteExperienceKB",
-    "RemoteExperienceSession",
     "RemoteReadResult",
     "RemoteWriteResult",
-    "SessionValue",
     "is_loopback",
 ]
