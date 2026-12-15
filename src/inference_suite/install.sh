@@ -16,9 +16,9 @@ fi
 package_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 import_path="$package_root"
 # The suite imports hyperloom_common. That package is beside the suite in an installed copy and in a checkout that
-# keeps its packages in one directory. Else it is elsewhere in the checkout this suite is in, the directory with a
-# pyproject.toml that holds this very suite in src/ or one directory below hyperloom/: in src/, or one directory
-# below hyperloom/.
+# keeps its packages in one directory. Else it is elsewhere in the checkout this suite is in (the directory with a
+# pyproject.toml that holds this very suite in src/ or one directory below hyperloom/), and it is looked for in the
+# same two places there: src/, then each directory below hyperloom/.
 if [ ! -f "$package_root/hyperloom_common/__init__.py" ]; then
     checkout="$package_root"
     while [ "$checkout" != "/" ]; do
