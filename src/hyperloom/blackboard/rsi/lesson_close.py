@@ -62,7 +62,8 @@ from hyperloom.blackboard.rsi.lessons import (
     revision_id_for,
     specialist_author,
 )
-from hyperloom.blackboard.rsi.menu import explored, record_family
+from hyperloom.blackboard.families import record_family
+from hyperloom.blackboard.rsi.menu import explored
 from hyperloom.blackboard.rsi.similarity import task_conditions
 
 NEW, REVISED, RETIRED, DUPLICATE, CAPPED, FAILED = "new", "revised", "retired", "duplicate", "capped", "failed"
@@ -218,7 +219,7 @@ def _outcome(head: LessonRevision, later: Sequence[TestRecord], snapshot: Blackb
     family = note_family(head.target, head.mechanism, head.layer, head.content)
     if family is None or (head.kind is not LearningKind.PITFALL and head.kind not in _SAYS_IT_PAYS):
         return ""
-    tried = [record for record in later if (found := record_family(snapshot, record)) and family.covers(found)]
+    tried = [record for record in later if (found := record_family(record, snapshot.intents)) and family.covers(found)]
     if not tried:
         return ""
     committed = any(record.commit_id is not None for record in tried)

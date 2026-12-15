@@ -34,7 +34,8 @@ from hyperloom.blackboard.families import Family
 from hyperloom.blackboard.rsi.archive import SearchTree, TreeArchive, session_record_path
 from hyperloom.blackboard.rsi.family_stats import FamilyStat, family_stats
 from hyperloom.blackboard.rsi.lessons import publish_record, published_records
-from hyperloom.blackboard.rsi.menu import LoggedMenu, explored, in_control, record_family
+from hyperloom.blackboard.families import record_family
+from hyperloom.blackboard.rsi.menu import LoggedMenu, explored, in_control
 from hyperloom.blackboard.rsi.report import table
 
 #: Fewer tests of the session's model type than this make a family one to explore.
@@ -209,7 +210,7 @@ def specialist_outcomes(
         if branch not in group:
             continue
         add(branch, GroupOutcome(gpu_seconds=record.result.gpu_seconds if record.result is not None else 0.0))
-        family = record_family(snapshot, record) if explored(record) else None
+        family = record_family(record, snapshot.intents) if explored(record) else None
         if family is not None:
             exploring = tried.get(family.label, 0.0) < EXPLORE_TRIALS
             shown = _last_menu(menus, branch, record.requested_at)

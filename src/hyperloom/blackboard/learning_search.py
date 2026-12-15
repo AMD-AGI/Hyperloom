@@ -34,7 +34,7 @@ from hyperloom.contracts.intent import Intent
 from hyperloom.contracts.measurement import Validity
 from hyperloom.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot, TestRecord
 from hyperloom.blackboard.codec import key_sorted
-from hyperloom.blackboard.families import Family, family_of, note_family
+from hyperloom.blackboard.families import Family, note_family, record_family
 
 log = logging.getLogger(__name__)
 
@@ -227,9 +227,8 @@ def family_of_learning(
     tests = {test.request_id: test for test in records if test.request_id in learning.request_ids}
     for request_id in learning.request_ids:
         test = tests.get(request_id)
-        intent = intents.get(test.request.intent_fingerprint or "") if test is not None else None
-        if test is not None and intent is not None:
-            return family_of(intent.target, intent.mechanism, intent.layer, test.request.delta)
+        if test is not None and (test.request.intent_fingerprint or "") in intents:
+            return record_family(test, intents)
     return note_family(learning.target, learning.mechanism, learning.layer, learning.content)
 
 

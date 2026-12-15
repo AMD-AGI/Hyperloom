@@ -38,7 +38,8 @@ from hyperloom.contracts.blackboard.records import (
 )
 from hyperloom.contracts.blackboard.vocab import ClaimStatus
 from hyperloom.blackboard.families import direction_names_op, family_of, op_family
-from hyperloom.blackboard.rsi.menu import profiled_commit, record_family
+from hyperloom.blackboard.families import record_family
+from hyperloom.blackboard.rsi.menu import profiled_commit
 from hyperloom.blackboard.rsi.playbook import CRASHED_OUT_FACTOR, H0, Playbook
 
 #: How many ops the open areas list at most.
@@ -196,7 +197,7 @@ def _working(snapshot: BlackboardSnapshot) -> dict[str, set[str]]:
             working.setdefault(family_of(intent.target, intent.mechanism, intent.layer).target, set()).add(claim.holder)
     latest = {}
     for record in sorted(snapshot.records, key=lambda item: item.requested_at):
-        if record.request.branch in running and (family := record_family(snapshot, record)) is not None:
+        if record.request.branch in running and (family := record_family(record, snapshot.intents)) is not None:
             latest[record.request.branch] = family.target
     for branch, target in latest.items():
         working.setdefault(target, set()).add(branch)
