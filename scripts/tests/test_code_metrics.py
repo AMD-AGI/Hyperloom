@@ -242,9 +242,11 @@ def test_raising_the_tuple_limit_or_dropping_a_vocabulary_root_is_loosening(repo
     base = repo.commit()
     pyproject = repo.path / "pyproject.toml"
     text = pyproject.read_text(encoding="utf-8")
-    assert "tuple-return-max-elements = 2\n" in text and 'vocabulary-roots = ["src"]\n' in text
+    assert "tuple-return-max-elements = 2\n" in text and 'vocabulary-roots = ["src", "hyperloom"]\n' in text
     text = text.replace("tuple-return-max-elements = 2\n", "tuple-return-max-elements = 4\n")
-    pyproject.write_text(text.replace('vocabulary-roots = ["src"]\n', "vocabulary-roots = []\n"), encoding="utf-8")
+    pyproject.write_text(
+        text.replace('vocabulary-roots = ["src", "hyperloom"]\n', "vocabulary-roots = []\n"), encoding="utf-8"
+    )
     code, report = repo.gate("--base-ref", base)
     assert code == 1
     loosened = section(report, "### Gate configuration loosened")
@@ -560,7 +562,9 @@ def test_a_pending_metric_may_lack_a_threshold_and_is_then_not_measured(monkeypa
 )
 def test_scope_entries_must_be_plain_paths(entry: str) -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    text = text.replace('roots = ["src", "scripts"]', f'roots = ["src", "scripts", {json.dumps(entry)}]')
+    text = text.replace(
+        'roots = ["src", "hyperloom", "scripts"]', f'roots = ["src", "hyperloom", "scripts", {json.dumps(entry)}]'
+    )
     assert entry in text
     with pytest.raises(collect.ToolError, match="plain repository paths"):
         code_metrics.parse_config(text)
@@ -587,7 +591,9 @@ def test_scope_that_measures_fewer_files_than_the_base_is_loosened(repo: Repo) -
     text = pyproject.read_text(encoding="utf-8")
     # Replacing a root by narrower ones loses no root by name that the base listed twice,
     # yet stops measuring src/b; only the file sets show it.
-    pyproject.write_text(text.replace('roots = ["src", "scripts"]', 'roots = ["src/a", "scripts", "src/c"]'))
+    pyproject.write_text(
+        text.replace('roots = ["src", "hyperloom", "scripts"]', 'roots = ["src/a", "scripts", "src/c"]')
+    )
     code, report = repo.gate("--base-ref", base)
     assert code == 1
     assert "scope no longer measures `src/b/y.py`" in section(report, "### Gate configuration loosened")
@@ -599,7 +605,7 @@ def test_widening_the_scope_is_not_loosening(repo: Repo) -> None:
     (repo.path / "src/a/x.py").write_text("x = 1\n", encoding="utf-8")
     pyproject = repo.path / "pyproject.toml"
     text = pyproject.read_text(encoding="utf-8")
-    pyproject.write_text(text.replace('roots = ["src", "scripts"]', 'roots = ["src/a"]'))
+    pyproject.write_text(text.replace('roots = ["src", "hyperloom", "scripts"]', 'roots = ["src/a"]'))
     base = repo.commit()
     pyproject.write_text(text)
     code, report = repo.gate("--base-ref", base)
@@ -843,9 +849,13 @@ def test_every_package_under_src_is_measured() -> None:
     config = code_metrics.parse_config((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert config is not None
     production, _tests = collect.list_files(ROOT, config.roots, config.exclude)
+    # A package is a folder of ``src`` or of one folder of ``hyperloom``: its name is the part after that.
+    homes = {"src": 1, "hyperloom": 2}
     packages = {p.parent.name for p in (ROOT / "src").glob("*/__init__.py")}
+    packages |= {p.parent.name for p in (ROOT / "hyperloom").glob("*/*/__init__.py")}
     assert {"hyperloom", "kernelforge", "hyperloom_kb"} <= packages
-    assert packages <= {Path(path).parts[1] for path in production if path.startswith("src/")}
+    measured = {Path(path).parts[homes[Path(path).parts[0]]] for path in production if Path(path).parts[0] in homes}
+    assert packages <= measured
 
 
 # --- touched-file scope, the comparison with the base, the override label ----
@@ -1214,7 +1224,7 @@ def test_the_base_is_the_tree_at_the_merge_base_measured_with_this_trees_config(
     (tmp_path / "src/a.py").write_text("head = 1\n", encoding="utf-8")
     (tmp_path / "src/new.py").write_text("x = 1\n", encoding="utf-8")
     config = code_metrics.parse_config((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert config is not None and config.roots == ("src", "scripts")
+    assert config is not None and config.roots == ("src", "hyperloom", "scripts")
     seen = {}
 
     def measure(root: Path, config, units) -> dict:

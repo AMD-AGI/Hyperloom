@@ -27,6 +27,9 @@ _UNPACKAGED_ASSETS = (
     # The gemm-tune subpackage's own docs describe the source tree (how to run the tuner from a checkout), not the
     # installed package.
     "kernelforge/workflows/gemm_tune/*.md",
+    # The page of a folder of packages itself (hyperloom/libs/README.md): it says what the folder holds and is in
+    # no package. The pattern matches a path of one part only, so no file inside a package is exempt by it.
+    "README.md",
 )
 
 try:  # tomllib is stdlib from 3.11; the ``ci`` extra pins tomli for 3.10.

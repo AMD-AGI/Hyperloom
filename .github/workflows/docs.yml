@@ -23,12 +23,14 @@ on:
     paths:
       - "docs/**"
       - "src/**"
+      - "hyperloom/**"
       - "examples/**"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
       - "src/**"
+      - "hyperloom/**"
       - "examples/**"
       - ".github/workflows/docs.yml"
   # Allow manual runs (e.g. to republish after changing Pages settings).

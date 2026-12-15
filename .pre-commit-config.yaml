@@ -101,7 +101,7 @@ repos:
     hooks:
       - id: check-broad-suppress
         name: check for unjustified contextlib.suppress(Exception)
-        entry: python scripts/check_broad_suppress.py src scripts
+        entry: python scripts/check_broad_suppress.py src hyperloom scripts
         language: system
         pass_filenames: false
         types: [python]
@@ -117,8 +117,8 @@ repos:
     hooks:
       - id: import-linter
         name: import-linter (architecture contracts)
-        entry: env PYTHONPATH=src lint-imports --no-cache
+        entry: env PYTHONPATH=src:hyperloom/libs lint-imports --no-cache
         language: python
         additional_dependencies: ["import-linter==2.15"]
         pass_filenames: false
-        files: ^(src/.*\.py|\.importlinter)$
+        files: ^((src|hyperloom)/.*\.py|\.importlinter)$

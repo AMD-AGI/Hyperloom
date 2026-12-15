@@ -180,7 +180,7 @@ arbor = "hyperloom.specialist.arbor_adapter:ADAPTER"
 include-package-data = false
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["src", "hyperloom/libs"]
 # Test trees are not part of the distribution: their fixture data is not
 # package-data, so a shipped copy could never run. Singular/gerund spellings
 # are covered too; test_packaging_lint.py fails if a new one escapes.
@@ -223,9 +223,9 @@ exclude = [
 ".claude/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
 ".cursor/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
 # Operates any Experience KB service with the hyperloom-kb CLI: labels, restores, exclusions.
-".agents/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
-".claude/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
-".cursor/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
+".agents/skills/hyperloom-kb" = ["hyperloom/libs/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
+".claude/skills/hyperloom-kb" = ["hyperloom/libs/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
+".cursor/skills/hyperloom-kb" = ["hyperloom/libs/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 # Demo run skills chained from /hyperloom-setup.
 ".agents/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
 ".claude/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
@@ -300,9 +300,10 @@ asyncio_mode = "auto"
 # tests are collected by nobody and fail in silence.
 testpaths = [
     "src/**/tests",
+    "hyperloom/**/tests",
     "scripts/tests",
 ]
-pythonpath = ["src", ".", "scripts"]
+pythonpath = ["src", "hyperloom/libs", ".", "scripts"]
 markers = [
     "targeted_build_e2e: end-to-end tests that run a real AITER compile on a ROCm host; skip with '-m \"not targeted_build_e2e\"' in CI.",
     "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"' in CI.",
@@ -319,7 +320,7 @@ source = [
     "src/hyperloom_common",
     "src/hyperloom",
     "src/kernelforge",
-    "src/hyperloom_kb",
+    "hyperloom/libs/hyperloom_kb",
     "src/inference_suite",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
@@ -437,7 +438,7 @@ total_shards = 6
 # ``scripts``. Plain repository paths only; pathspec magic and globs are refused.
 # Files under a ``tests/`` directory are exempt from every dimension but
 # duplication, as in the style guide's "Size and complexity".
-roots = ["src", "scripts"]
+roots = ["src", "hyperloom", "scripts"]
 # Same shipped-example trees as ``[tool.ruff] extend-exclude``.
 exclude = [
     "src/kernelforge/examples",
@@ -458,7 +459,7 @@ module-lines-warning = 800
 import-contracts = ".importlinter"
 # A10 compares against the values of the enums defined here; A12 counts the
 # implementations of a new ABC or Protocol here.
-vocabulary-roots = ["src"]
+vocabulary-roots = ["src", "hyperloom"]
 # A9: a function returning a tuple of more elements than this fails; past two,
 # positions stop naming themselves (the review rule's NamedTuple/dataclass line).
 tuple-return-max-elements = 2
@@ -598,7 +599,7 @@ ignorelist = ["aiter"]
 # ``subprocess.run(input=...)`` and ``BaseHTTPRequestHandler.log_message(format, ...)``.
 # Renaming them would break keyword callers / the override.
 "src/kernelforge/utils/git.py" = ["A002"]
-"src/hyperloom_kb/http_service.py" = ["A002"]
+"hyperloom/libs/hyperloom_kb/http_service.py" = ["A002"]
 # Naive local-time timestamps are part of these files' on-disk / directory-name
 # formats (persisted ``isoformat()`` strings, log-clock parsing); making them
 # timezone-aware would change what existing readers parse and compare.

@@ -69,7 +69,7 @@ def _is_test_path(path: pathlib.Path) -> bool:
 def main(argv: list[str] | None = None) -> int:
     roots = [pathlib.Path(p) for p in (argv if argv is not None else sys.argv[1:])]
     if not roots:
-        roots = [pathlib.Path("src"), pathlib.Path("scripts")]
+        roots = [pathlib.Path("src"), pathlib.Path("hyperloom"), pathlib.Path("scripts")]
 
     files = []
     for root in roots:
