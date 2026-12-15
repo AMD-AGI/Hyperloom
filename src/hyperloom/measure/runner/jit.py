@@ -27,6 +27,7 @@ import yaml
 
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_DIR
+from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.measure.failures import PREFLIGHT_MISMATCH, SPEC_REJECTED
 from hyperloom.measure.farm import (
     Farm,
@@ -90,7 +91,6 @@ __all__ = [
 
 JIT_CACHE_ENV = "HYPERLOOM_JIT_CACHE"
 STAGING_DIR = "jit-cache"
-_TABLE_PREFIX = "AITER_CONFIG_"
 FRAMEWORK_PYTHON_ENV = "HYPERLOOM_FRAMEWORK_PYTHON"
 _PYTHONPATH, _FRAMEWORK_PYTHON = "PYTHONPATH", FRAMEWORK_PYTHON_ENV
 _DIRECTORY = "dir"
@@ -438,7 +438,9 @@ def _touched(inputs: _Inputs, base: Path, effective: Path) -> Touched | str:
         for entry in root.entries
     )
     tables = effective != base or any(
-        name.startswith(_TABLE_PREFIX) and value.strip() for server in inputs.servers for name, value in server.items()
+        name.startswith(AITER_VARIABLE_PREFIX) and value.strip()
+        for server in inputs.servers
+        for name, value in server.items()
     )
     try:
         before, after = read_config(config_path(base)), read_config(config_path(effective))
@@ -475,7 +477,7 @@ def _build_environment(environment: Mapping[str, str], farm: Farm | None) -> dic
 def _table_content(names: Iterable[str], environment: Mapping[str, str]) -> dict[str, str]:
     """For each tuned-table variable the server sets, the content of the files it names: what a code generator reads."""
     content = {}
-    for name in sorted(name for name in names if name.startswith(_TABLE_PREFIX) and environment.get(name)):
+    for name in sorted(name for name in names if name.startswith(AITER_VARIABLE_PREFIX) and environment.get(name)):
         content[name] = ":".join(file_identity(part) for part in environment[name].split(os.pathsep) if part)
     return content
 
