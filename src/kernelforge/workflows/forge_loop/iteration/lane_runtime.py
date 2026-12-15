@@ -30,7 +30,11 @@ from kernelforge.workflows.forge_loop.iteration.iteration_types import (
     _append_finding,
     _IterationFrame,
 )
-from kernelforge.workflows.forge_loop.policy.round_budget import MEASUREMENT_SEC, lane_round_timeout_sec
+from kernelforge.workflows.forge_loop.policy.round_budget import (
+    MEASUREMENT_SEC,
+    MERGE_RESERVE_SEC,
+    lane_round_timeout_sec,
+)
 
 log = logging.getLogger(__name__)
 
@@ -126,7 +130,9 @@ class LaneRuntimeMixin:
             self._file_lane(iteration, lane)
             filed_lanes.add(lane.lane_id)
 
-        reserve_sec = MEASUREMENT_SEC + (float(self.ic.build_timeout_sec) if self.ic.build_command else 0.0)
+        reserve_sec = (
+            MEASUREMENT_SEC + MERGE_RESERVE_SEC + (float(self.ic.build_timeout_sec) if self.ic.build_command else 0.0)
+        )
         round_timeout_sec = lane_round_timeout_sec(
             remaining_sec=self._time_remaining(),
             measurement_reserve_sec=reserve_sec,

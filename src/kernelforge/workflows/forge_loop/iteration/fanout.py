@@ -321,7 +321,13 @@ class LaneRound:
         tasks = list(seat_by_task)
         if timeout_sec is None:
             return list(await asyncio.gather(*tasks))
-        _done, pending = await asyncio.wait(tasks, timeout=max(0.0, float(timeout_sec)))
+        try:
+            _done, pending = await asyncio.wait(tasks, timeout=max(0.0, float(timeout_sec)))
+        except asyncio.CancelledError:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
         if pending:
             log.warning(
                 "round deadline (%.1fs) reached with %d/%d lane(s) still running; cancelling stragglers to harvest completed lanes",
@@ -333,7 +339,46 @@ class LaneRound:
                 self._timed_out_lanes.add(seat_by_task[task].assignment.lane_id)
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
-        return [task.result() for task in tasks]
+        return await self._collect_lane_results(tasks, seat_by_task, on_lane_complete=on_lane_complete)
+
+    async def _collect_lane_results(
+        self,
+        tasks: Sequence[asyncio.Task[LaneResult]],
+        seat_by_task: dict[asyncio.Task[LaneResult], LaneSeat],
+        *,
+        on_lane_complete: Callable[[LaneResult], None] | None = None,
+    ) -> list[LaneResult]:
+        """Collect task outcomes, converting deadline-cancelled tasks (e.g. cancelled during teardown reap) into timed-out results."""
+        results: list[LaneResult] = []
+        for task in tasks:
+            seat = seat_by_task[task]
+            if task.cancelled():
+                if seat.assignment.lane_id not in self._timed_out_lanes:
+                    raise asyncio.CancelledError
+                reaped = await reap_processes_under(seat.lane_dir, description=f"left running in lane {seat.lane_dir}")
+                result = LaneResult(
+                    assignment=seat.assignment,
+                    lane_dir=seat.lane_dir,
+                    error="TimeoutError: lane timed out at round deadline",
+                    reaped=reaped,
+                )
+                self._notify_lane_complete(on_lane_complete, result)
+                results.append(result)
+            else:
+                results.append(task.result())
+        return results
+
+    @staticmethod
+    def _notify_lane_complete(
+        on_lane_complete: Callable[[LaneResult], None] | None,
+        result: LaneResult,
+    ) -> None:
+        if on_lane_complete is None:
+            return
+        try:
+            on_lane_complete(result)
+        except Exception:  # isolation boundary: filing one lane must not discard sibling lanes
+            log.warning("lane %s completion callback failed", result.lane_id, exc_info=True)
 
     async def _run_lane(
         self,
@@ -365,11 +410,7 @@ class LaneRound:
         except Exception as error:  # isolation boundary: one lane of a round
             log.warning("lane %s lost: %s", seat.assignment.lane_id, error, exc_info=True)
             result.error = f"{type(error).__name__}: {error}"
-        if on_lane_complete is not None:
-            try:
-                on_lane_complete(result)
-            except Exception:  # isolation boundary: filing one lane must not discard sibling lanes
-                log.warning("lane %s completion callback failed", seat.assignment.lane_id, exc_info=True)
+        self._notify_lane_complete(on_lane_complete, result)
         return result
 
     def close(self) -> None:

@@ -18,6 +18,9 @@ DISPATCH_FLOOR_SEC = 1176.0
 # What the canonical validation and benchmark of a round's candidate are priced at.
 MEASUREMENT_SEC = 600.0
 
+# Time held back for a multi-lane merge session before canonical validation runs.
+MERGE_RESERVE_SEC = 300.0
+
 # Cap the harvest reserve at a quarter of what remains so short budgets still give lanes time to run.
 MAX_HARVEST_RESERVE_FRACTION = 0.25
 
@@ -49,16 +52,29 @@ def admit_dispatch(*, remaining_sec: float) -> DispatchAdmission:
 def lane_round_timeout_sec(
     *,
     remaining_sec: float,
-    measurement_reserve_sec: float = MEASUREMENT_SEC,
+    measurement_reserve_sec: float = MEASUREMENT_SEC + MERGE_RESERVE_SEC,
     max_reserve_fraction: float = MAX_HARVEST_RESERVE_FRACTION,
 ) -> float:
     """Wall-clock ceiling for a round's parallel lane sessions, holding back room to merge and validate winners.
 
-    Reserves ``measurement_reserve_sec`` (default: :data:`MEASUREMENT_SEC`, or a caller-provided estimate such as
-    ``MEASUREMENT_SEC + build_timeout_sec`` for native compiled backends), capped at ``max_reserve_fraction`` of
-    ``remaining_sec`` so short budgets still let lanes run. Returns ``0.0`` when ``remaining_sec <= 0``.
+    Reserves ``measurement_reserve_sec`` (default: :data:`MEASUREMENT_SEC` + :data:`MERGE_RESERVE_SEC`, or a
+    caller-provided estimate adding ``build_timeout_sec`` for native compiled backends), capped at
+    ``max_reserve_fraction`` of ``remaining_sec`` so short budgets still let lanes run. Returns ``0.0`` when
+    ``remaining_sec <= 0``.
     """
     if remaining_sec <= 0:
         return 0.0
     reserve = min(max(0.0, measurement_reserve_sec), remaining_sec * max(0.0, min(1.0, max_reserve_fraction)))
     return max(0.0, remaining_sec - reserve)
+
+
+def merge_session_timeout_sec(
+    *,
+    remaining_sec: float,
+    measurement_reserve_sec: float = MEASUREMENT_SEC,
+) -> float:
+    """Wall-clock ceiling for the post-round merge session, leaving ``measurement_reserve_sec`` for canonical scoring.
+
+    Returns ``0.0`` when the remaining budget can only pay for canonical measurement of the best already-applied lane.
+    """
+    return max(0.0, float(remaining_sec) - max(0.0, float(measurement_reserve_sec)))

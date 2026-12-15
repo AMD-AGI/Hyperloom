@@ -10,8 +10,10 @@ from kernelforge.workflows.forge_loop.policy.round_budget import (
     DISPATCH_SESSION_SEC,
     MAX_HARVEST_RESERVE_FRACTION,
     MEASUREMENT_SEC,
+    MERGE_RESERVE_SEC,
     admit_dispatch,
     lane_round_timeout_sec,
+    merge_session_timeout_sec,
 )
 
 
@@ -33,7 +35,7 @@ def test_a_rounds_price_does_not_depend_on_how_many_lanes_it_runs():
 
 
 def test_lane_round_timeout_holds_back_measurement_and_native_build_reserve():
-    assert lane_round_timeout_sec(remaining_sec=3600.0) == 3600.0 - MEASUREMENT_SEC
+    assert lane_round_timeout_sec(remaining_sec=3600.0) == 3600.0 - (MEASUREMENT_SEC + MERGE_RESERVE_SEC)
     assert lane_round_timeout_sec(remaining_sec=7200.0, measurement_reserve_sec=MEASUREMENT_SEC + 900.0) == 5700.0
 
 
@@ -41,3 +43,9 @@ def test_lane_round_timeout_caps_reserve_on_short_budgets_and_floors_at_zero():
     assert lane_round_timeout_sec(remaining_sec=100.0) == 100.0 * (1.0 - MAX_HARVEST_RESERVE_FRACTION)
     assert lane_round_timeout_sec(remaining_sec=0.0) == 0.0
     assert lane_round_timeout_sec(remaining_sec=-5.0) == 0.0
+
+
+def test_merge_session_timeout_leaves_measurement_reserve():
+    assert merge_session_timeout_sec(remaining_sec=1000.0) == 1000.0 - MEASUREMENT_SEC
+    assert merge_session_timeout_sec(remaining_sec=MEASUREMENT_SEC) == 0.0
+    assert merge_session_timeout_sec(remaining_sec=100.0) == 0.0
