@@ -11,7 +11,7 @@ import pytest
 
 from hyperloom.common.gain_math import AGENTX_ERROR_RATE_THRESHOLD_PCT
 from hyperloom.common.agentx_objective import AgentXObjective
-from hyperloom.common.round_measurement import (
+from hyperloom.rounds.round_measurement import (
     AGENTX_CONTEXT_OVERFLOW_SKIPPED,
     LATENCY_SOURCE,
     agentx_report_field,

@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from typing import Any, Mapping
 
-from hyperloom.common.agentx_workload import is_agentx_client_key, pin_mlperf_round_concurrency
+from hyperloom.rounds.agentx_workload import is_agentx_client_key, pin_mlperf_round_concurrency
 
 
 def agentx_env_for_conc(conc: int | None = None) -> "Mapping[str, str]":
@@ -48,7 +48,7 @@ def apply_agentx_switch(
     ``conc`` is the concurrency this round will run at; the inner benchmark cap
     and the client's warmup grace are derived from it (see :func:`agentx_env_for_conc`).
     """
-    from hyperloom.common.agentx_workload import is_mlperf_backend
+    from hyperloom.rounds.agentx_workload import is_mlperf_backend
 
     if not active or not is_mlperf_backend():
         return
@@ -58,7 +58,7 @@ def apply_agentx_switch(
     if not framework or framework_registry.is_scriptable(framework):
         return
     envs = bench.setdefault("envs", {})
-    from hyperloom.common.agentx_workload import (
+    from hyperloom.rounds.agentx_workload import (
         BACKEND_ENV,
         MLPERF_PORT,
         MLPERF_SERVED_MODEL,

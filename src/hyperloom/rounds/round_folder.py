@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.common.round_measurement import round_measurement
+from hyperloom.rounds.round_measurement import round_measurement
 from hyperloom_common.jsonio import read_json_strict
 from inference_suite.contracts import Report, RunLayout
 from inference_suite.contracts.launch import Launch

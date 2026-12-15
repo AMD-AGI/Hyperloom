@@ -173,6 +173,7 @@ source_modules = hyperloom.common
 forbidden_modules =
     hyperloom.*
     kernelforge
+    inference_suite
 ignore_imports =
     hyperloom.**.tests.** -> **
     hyperloom.tests.** -> **

@@ -55,7 +55,7 @@ def default_benchmark_timeout_sec(env: Mapping[str, str] | None = None) -> float
     :class:`~hyperloom_common.env.EnvValueError` here rather than sizing the
     grant for a workload the round will refuse to start.
     """
-    from hyperloom.common.agentx_workload import (
+    from hyperloom.rounds.agentx_workload import (
         canonical_benchmark_timeout_sec,
         is_mlperf_backend,
         mlperf_benchmark_timeout_sec,

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.common.agentx_workload import CANON_WARMUP_PER_LANE
+from hyperloom.rounds.agentx_workload import CANON_WARMUP_PER_LANE
 from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.suite.config import MEASURED_SEED, WARMUP_SEED, suite_config
 from hyperloom.rounds.suite.rounds import (

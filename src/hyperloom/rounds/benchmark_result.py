@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from hyperloom.common.agentx_workload import find_aiperf_artifact
+from hyperloom.rounds.agentx_workload import find_aiperf_artifact
 from hyperloom_common.coerce import to_int
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT
 from inference_suite.contracts import Report

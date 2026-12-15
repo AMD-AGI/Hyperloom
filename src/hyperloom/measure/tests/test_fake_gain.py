@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common.tests.test_round_measurement import _agentx, _agentx_result
+from hyperloom.rounds.tests.test_round_measurement import _agentx, _agentx_result
 from hyperloom.measure.fake_gain import PREFIX_CACHE_OFF_ERROR_CLASS, RoundUnreadable, baseline_prefix_cache_refusal
 from inference_suite.contracts import ProfileResult, Report, RunLayout
 from inference_suite.contracts.base_launch import Workload

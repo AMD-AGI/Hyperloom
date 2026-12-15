@@ -105,7 +105,7 @@ from hyperloom_common import gpu_card  # noqa: E402
 from hyperloom_common.coerce import to_float  # noqa: E402
 from hyperloom_common.jsonio import read_json_strict  # noqa: E402
 from hyperloom_common.visible_devices import pin_cards  # noqa: E402
-from hyperloom.common.round_measurement import round_measurement  # noqa: E402
+from hyperloom.rounds.round_measurement import round_measurement  # noqa: E402
 from hyperloom.common.gpu_partition import (  # noqa: E402
     MODE_PARTITION_COUNTS,
     PARTITION_COUNT_ENV,
@@ -157,7 +157,7 @@ _BUSY_MARKERS = ("amdsmi_status_busy", "device busy", "resident process", "try a
 _NO_PROCESS_MARKER = "no running processes"
 
 #: Throughput fields summed across partitions, in preference order for the
-#: headline figure. Named to match ``hyperloom.common.round_measurement``.
+#: headline figure. Named to match ``hyperloom.rounds.round_measurement``.
 _THROUGHPUT_FIELDS = ("output_throughput", "total_token_throughput", "request_throughput")
 
 #: The per-request latency every round measurement carries.

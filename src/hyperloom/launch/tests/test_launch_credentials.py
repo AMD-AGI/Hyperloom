@@ -15,7 +15,7 @@ import pytest
 
 from hyperloom.common.env_safety import credential_arg_indices
 from hyperloom_common.credential_names import is_credential_env_name
-from hyperloom.common.launch_credentials import credentials_in_the_clear
+from hyperloom.launch.launch_credentials import credentials_in_the_clear
 from hyperloom.measure.tests.bundle_factory import base_launch
 from inference_suite.contracts import GoldenAcceptance, GoldenCurve
 

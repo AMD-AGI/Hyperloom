@@ -27,7 +27,7 @@ from typing import Any
 
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
-from hyperloom.common.launch_credentials import credentials_in_the_clear
+from hyperloom.launch.launch_credentials import credentials_in_the_clear
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure.checkpoint import CheckpointPlan

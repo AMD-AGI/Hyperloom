@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.common.agentx_workload import agentx_warmup_requests
+from hyperloom.rounds.agentx_workload import agentx_warmup_requests
 from hyperloom_common.env import EnvValueError
 from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,

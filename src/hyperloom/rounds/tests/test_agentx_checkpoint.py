@@ -84,7 +84,7 @@ def test_checkpoint_median_waits_for_the_window_to_close(tmp_path):
 
 
 def test_an_inference_suite_agentx_round_carries_the_checkpoint_median(tmp_path):
-    from hyperloom.common.tests.test_round_measurement import _agentx
+    from hyperloom.rounds.tests.test_round_measurement import _agentx
     from inference_suite.contracts import RunLayout
 
     run_dir = tmp_path / "run-1"

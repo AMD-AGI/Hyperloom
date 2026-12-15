@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common.round_measurement import round_measurement
+from hyperloom.rounds.round_measurement import round_measurement
 from hyperloom.rounds.grid import round_report
 from hyperloom.rounds.gpu.gpu_metrics import GPU_ARTIFACT_NAME
 from hyperloom.rounds.round_folder import RoundFolder

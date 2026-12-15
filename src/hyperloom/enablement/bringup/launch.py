@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from hyperloom.common.launch_credentials import (
+from hyperloom.launch.launch_credentials import (
     credentials_in_the_clear,
     env_no_source_may_set,
     redact_credential_env,

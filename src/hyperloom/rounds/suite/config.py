@@ -36,7 +36,7 @@ from typing import Any
 import yaml
 
 from hyperloom_common.env import is_truthy
-from hyperloom.common.agentx_workload import (
+from hyperloom.rounds.agentx_workload import (
     AGENTX_TRACE_ENV,
     CANON_WARMUP_PER_LANE,
     agentx_trace,

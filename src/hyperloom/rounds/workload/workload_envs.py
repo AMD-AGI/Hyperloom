@@ -40,7 +40,7 @@ from hyperloom.common.outside_facts import (
     ENV_OSL,
     ENV_TP,
 )
-from hyperloom.common.agentx_workload import is_agentx_client_key, is_agentx_client_script
+from hyperloom.rounds.agentx_workload import is_agentx_client_key, is_agentx_client_script
 from hyperloom_common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list

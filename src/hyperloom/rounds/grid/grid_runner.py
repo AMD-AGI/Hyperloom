@@ -48,7 +48,7 @@ from ..workload.launch_evidence import (
     persist_measurement_evidence,
 )
 from ..spec_decode_pin import SpeculativeDecodingPinnedError, refuse_unpinned_speculative_change
-from hyperloom.common.agentx_workload import pin_mlperf_round_concurrency
+from hyperloom.rounds.agentx_workload import pin_mlperf_round_concurrency
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom_common.coerce import to_str_list
 from hyperloom.launch import speculative
