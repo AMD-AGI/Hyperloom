@@ -19,7 +19,7 @@ from hyperloom_common.llm.llm_headers import parse_unexpanded_headers
 # TOML bare-key charset.
 _TOML_BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _EXACT_ENV_REF_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
-#: The child-only variables a Codex process reads its generated gateway header values from start with this.
+#: The prefix of the child-only variables that hold the header values of a Codex provider.
 PRIVATE_HEADER_ENV_PREFIX = "HYPERLOOM_CODEX_HTTP_HEADER_"
 
 
@@ -33,8 +33,10 @@ class CodexProviderConfig:
 
 
 def toml_string(value: str) -> str:
-    """Encode a string as a TOML basic string, for a Codex ``-c key=value`` override or config file."""
-    return json.dumps(str(value), ensure_ascii=False)
+    """``value`` as a TOML basic string, for a Codex ``-c key=value`` override or its ``config.toml``: JSON's string
+    syntax with every character past ASCII kept as it is, since JSON escapes one past the Basic Multilingual Plane as
+    a surrogate pair, which TOML refuses."""
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _private_header_env_name(index: int, *, source: Mapping[str, str], additions: Mapping[str, str]) -> str:

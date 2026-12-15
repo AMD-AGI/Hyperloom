@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ import pytest
 from hyperloom_common.llm import llm_config
 
 import hyperloom.specialist.backends.cli_config as cli_config
-from hyperloom.specialist.backends.codex import codex_mcp_config
+from hyperloom.specialist.backends.codex import codex_mcp_config, write_private_codex_config
 
 AGENT_BACKEND_CLAUDE = llm_config.AGENT_BACKEND_CLAUDE
 AGENT_BACKEND_CODEX = llm_config.AGENT_BACKEND_CODEX
@@ -170,3 +171,12 @@ def test_load_mcp_servers_validates_without_naming_any_cli(tmp_path: Path) -> No
 def test_load_mcp_servers_rejects_what_no_cli_may_run(tmp_path: Path, server: dict[str, Any], message: str) -> None:
     with pytest.raises(cli_config.SpecialistAgentUnavailableError, match=message):
         cli_config.load_mcp_servers(_write_mcp_config(tmp_path, {"srv": server}))
+
+
+def test_a_role_past_ascii_reads_back_whole_from_the_codex_config(tmp_path: Path) -> None:
+    """A character past the Basic Multilingual Plane would be a JSON surrogate-pair escape, which TOML refuses."""
+    role = 'Be naïve 😀 about "quotes" and \\ backslashes\nacross lines.'
+
+    config = write_private_codex_config(codex_home=tmp_path / ".codex", developer_instructions=role, mcp_lines=[])
+
+    assert tomllib.loads(config.read_text(encoding="utf-8"))["developer_instructions"] == role
