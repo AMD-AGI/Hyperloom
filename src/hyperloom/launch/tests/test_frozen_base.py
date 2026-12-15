@@ -27,20 +27,31 @@ from hyperloom.launch.frozen_base import (
     server_base_at,
     session_server_base,
 )
+from hyperloom_common.checkout import import_roots
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.contracts import ClientLaunch, GoldenAcceptance, GoldenCurve, Redacted, SourcePointLaunch
 
 from ._frozen_base import freeze_base, freeze_session_base, session_base
 
-_SRC = Path(__file__).resolve().parents[3]
+#: The folders the packages are imported from: one, or several where a checkout keeps the packages apart.
+_ROOTS = import_roots(Path(__file__).resolve().parents[2])
+#: The packages the scan must reach, named here and not taken from the code that finds their folders.
+_PACKAGES = ("hyperloom", "hyperloom_common", "hyperloom_kb", "inference_suite", "kernelforge")
 _REFERENCE_FIELDS = {"reference_server_args", "reference_envs", "reference_launch_controls", "reference_model"}
 
 
 def _modules():
-    for path in sorted(_SRC.rglob("*.py")):
-        relative = path.relative_to(_SRC)
-        if "tests" not in relative.parts:
-            yield relative, ast.parse(path.read_text(encoding="utf-8"))
+    for root in _ROOTS:
+        for path in sorted(root.rglob("*.py")):
+            relative = path.relative_to(root)
+            if "tests" not in relative.parts:
+                yield relative, ast.parse(path.read_text(encoding="utf-8"))
+
+
+def test_the_scan_reaches_every_first_party_package():
+    """A scan that reads only some of the folders the packages are in passes on the packages it still sees."""
+    missing = [name for name in _PACKAGES if not any((root / name / "__init__.py").is_file() for root in _ROOTS)]
+    assert missing == [], f"the scan of {[str(root) for root in _ROOTS]} does not reach {missing}"
 
 
 def _attribute_reads(tree: ast.AST, names: set[str]) -> list[int]:

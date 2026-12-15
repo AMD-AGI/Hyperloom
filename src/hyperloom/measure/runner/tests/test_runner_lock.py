@@ -25,6 +25,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from hyperloom.measure.runner.cache_layout import LOCK_FILE
+from hyperloom_common.checkout import checkout_root
 
 try:  # tomllib is stdlib from 3.11; the ``ci`` extra pins tomli for 3.10.
     import tomllib
@@ -32,15 +33,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only on py3.10
     import tomli as tomllib  # type: ignore[no-redef]
 
 
-def _find_repo_root() -> Path | None:
-    """Walk up for the checkout's ``pyproject.toml``; ``None`` when the tests run from an installed package."""
-    for parent in Path(__file__).resolve().parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "src").is_dir():
-            return parent
-    return None
-
-
-_ROOT = _find_repo_root()
+#: The checkout the packages are imported from; ``None`` when the tests run from an installed package.
+_ROOT = checkout_root()
 _LOCK_DIR = Path(LOCK_FILE).parent
 pytestmark = pytest.mark.skipif(_ROOT is None, reason="the lock tests need the source checkout")
 
@@ -110,7 +104,10 @@ def _runner_extra() -> list[str]:
 
 
 def _locks() -> list[str]:
-    return sorted(path.name for path in (_ROOT / _LOCK_DIR).glob("runner*.lock")) if _ROOT else ["runner.lock"]
+    """The checkout's locks by name. Where none is found (the folder moved and ``LOCK_FILE`` did not follow), the
+    shared lock is still named: its tests then fail on the file that is missing, and are not left out."""
+    found = sorted(path.name for path in (_ROOT / _LOCK_DIR).glob("runner*.lock")) if _ROOT else []
+    return found or ["runner.lock"]
 
 
 @pytest.mark.parametrize("name", _locks())

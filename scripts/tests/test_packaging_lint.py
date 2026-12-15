@@ -14,10 +14,12 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.checkout import checkout_root, package_dir, package_roots
+
 # Directory names whose contents never ship.
 _TEST_DIR_NAMES = frozenset({"tests", "test", "testing"})
 
-# Files under src/ that intentionally stay out of the wheel.
+# Files in a folder of packages that intentionally stay out of the wheel, each by its path below that folder.
 _UNPACKAGED_ASSETS = (
     # Developer-only tooling, meaningless in an installed package.
     "**/.gitignore",
@@ -32,19 +34,12 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only on py3.10
     import tomli as tomllib  # type: ignore[no-redef]
 
 
-def _find_repo_root() -> Path | None:
-    """Walk up for the pyproject.toml; returns None when installed from a wheel."""
-    for parent in Path(__file__).resolve().parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "src").is_dir():
-            return parent
-    return None
-
-
-_REPO_ROOT = _find_repo_root()
+#: The checkout the packages are imported from; ``None`` when they are installed from a wheel.
+_REPO_ROOT = checkout_root()
 
 pytestmark = pytest.mark.skipif(
     _REPO_ROOT is None,
-    reason="packaging lint needs the source checkout (pyproject.toml + src/)",
+    reason="packaging lint needs the source checkout (pyproject.toml and the packages it builds)",
 )
 
 
@@ -53,21 +48,31 @@ def _pyproject() -> dict:
     return tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
 
-def _src() -> Path:
+def _roots() -> tuple[Path, ...]:
+    """The folders this checkout holds its packages in, each relative to the checkout's root."""
     assert _REPO_ROOT is not None
-    return _REPO_ROOT / "src"
+    return tuple(root.relative_to(_REPO_ROOT) for root in package_roots(_REPO_ROOT))
+
+
+def _in_packages(dotted: str) -> Path | None:
+    """Where this checkout has the dotted name ``dotted``: a package's folder, or a module's file less its suffix.
+    ``None`` when the checkout holds no package of the name's first part."""
+    assert _REPO_ROOT is not None
+    top, *rest = dotted.split(".")
+    package = package_dir(_REPO_ROOT, top)
+    return None if package is None else package.joinpath(*rest)
 
 
 def test_package_data_globs_all_match_at_least_one_file():
     cfg = _pyproject()["tool"]["setuptools"]["package-data"]
     dead: list[str] = []
     for package, patterns in cfg.items():
-        package_dir = _src() / package.replace(".", "/")
-        if not package_dir.is_dir():
-            dead.append(f"{package}: package directory {package_dir} does not exist")
+        folder = _in_packages(package)
+        if folder is None or not folder.is_dir():
+            dead.append(f"{package}: this checkout has no package directory for it ({folder})")
             continue
         for pattern in patterns:
-            if not list(package_dir.glob(pattern)):
+            if not list(folder.glob(pattern)):
                 dead.append(f"{package}: '{pattern}' matches no file")
     assert not dead, "dead package-data declarations (setuptools ignores these silently): " + "; ".join(dead)
 
@@ -99,7 +104,9 @@ def test_the_experience_kb_runtime_ships_inside_this_distribution() -> None:
 
 
 def _module_path(dotted: str) -> Path | None:
-    base = _src() / dotted.replace(".", "/")
+    base = _in_packages(dotted)
+    if base is None:
+        return None
     for candidate in (base.with_suffix(".py"), base / "__init__.py"):
         if candidate.is_file():
             return candidate
@@ -129,7 +136,7 @@ def test_console_script_targets_resolve():
         module, _, attribute = target.partition(":")
         path = _module_path(module)
         if path is None:
-            broken.append(f"{script}: module '{module}' not found under src/")
+            broken.append(f"{script}: module '{module}' not found in this checkout's packages")
         elif not _defines_top_level(path, attribute):
             broken.append(f"{script}: '{module}' does not define '{attribute}'")
     assert not broken, f"[project.scripts] entry points do not resolve: {broken}"
@@ -137,12 +144,14 @@ def test_console_script_targets_resolve():
 
 def _discovered_packages() -> list[str]:
     """Dotted names setuptools would discover (packages.find defaults to namespaces=true)."""
+    assert _REPO_ROOT is not None
     names: list[str] = []
-    for path in sorted(_src().rglob("*")):
-        if not path.is_dir() or "__pycache__" in path.parts:
-            continue
-        if any(child.suffix == ".py" for child in path.iterdir() if child.is_file()):
-            names.append(str(path.relative_to(_src())).replace("/", "."))
+    for root in _roots():
+        for path in sorted((_REPO_ROOT / root).rglob("*")):
+            if not path.is_dir() or "__pycache__" in path.parts:
+                continue
+            if any(child.suffix == ".py" for child in path.iterdir() if child.is_file()):
+                names.append(str(path.relative_to(_REPO_ROOT / root)).replace("/", "."))
     return names
 
 
@@ -173,34 +182,39 @@ def _shipped_by_glob() -> Callable[[Path, str], bool]:
 
 
 def _declared_asset_paths() -> set[str]:
-    """Every src-relative non-Python file some declaration ships."""
+    """Every non-Python file some declaration ships, by its path below the folder of packages it is in."""
     assert _REPO_ROOT is not None
     cfg = _pyproject()["tool"]["setuptools"]
     ships = _shipped_by_glob()
     declared: set[str] = set()
     for package, patterns in cfg["package-data"].items():
-        package_dir = _src() / package.replace(".", "/")
+        folder = _in_packages(package)
+        if folder is None:  # reported by the test of the package-data globs
+            continue
+        below = Path(*package.split("."))
         for pattern in patterns:
             declared.update(
-                str(match.relative_to(_src()))
-                for match in package_dir.glob(pattern)
-                if ships(match.relative_to(package_dir), pattern)
+                str(below / match.relative_to(folder))
+                for match in folder.glob(pattern)
+                if ships(match.relative_to(folder), pattern)
             )
-    # data-files sources are repo-relative; only src/ ones matter here.
+    # data-files sources are repo-relative; only the ones in a folder of packages matter here.
     for sources in cfg["data-files"].values():
         for source in sources:
-            path = _REPO_ROOT / source
-            if path.is_relative_to(_src()):
-                declared.add(str(path.relative_to(_src())))
+            declared.update(
+                str(Path(source).relative_to(root)) for root in _roots() if Path(source).is_relative_to(root)
+            )
     return declared
 
 
-def _tracked_src_assets() -> list[str]:
-    """Git-tracked non-Python files under src/, excluding test trees."""
+def _tracked_package_assets() -> list[str]:
+    """Git-tracked non-Python files in the folders of packages, excluding test trees: each by its path below its
+    folder of packages."""
     assert _REPO_ROOT is not None
+    roots = _roots()
     try:
         result = subprocess.run(
-            ["git", "ls-files", "src"],
+            ["git", "ls-files", *(root.as_posix() for root in roots)],
             cwd=_REPO_ROOT,
             capture_output=True,
             text=True,
@@ -211,7 +225,7 @@ def _tracked_src_assets() -> list[str]:
     listing = result.stdout.split()
     assets = []
     for entry in listing:
-        relative = Path(entry).relative_to("src")
+        relative = next(Path(entry).relative_to(root) for root in roots if Path(entry).is_relative_to(root))
         if relative.suffix == ".py" or _TEST_DIR_NAMES.intersection(relative.parts):
             continue
         assets.append(str(relative))
@@ -223,11 +237,11 @@ def test_no_undeclared_assets_under_src():
     declared = _declared_asset_paths()
     orphans = [
         asset
-        for asset in _tracked_src_assets()
+        for asset in _tracked_package_assets()
         if asset not in declared and not any(fnmatchcase(asset, pattern) for pattern in _UNPACKAGED_ASSETS)
     ]
     assert not orphans, (
-        "assets under src/ that no package-data or data-files entry ships; declare them "
+        "assets in the folders of packages that no package-data or data-files entry ships; declare them "
         f"or add a justified entry to _UNPACKAGED_ASSETS: {orphans}"
     )
 

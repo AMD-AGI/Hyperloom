@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.checkout import checkout_root
+
 # Rules
 
 _RULES: dict[str, str] = {
@@ -195,19 +197,12 @@ def _scan_source(text: str, path: str) -> list[_Violation]:
 # Tree walk
 
 
-def _find_repo_root() -> Path | None:
-    """Walk up for the pyproject.toml; returns None when installed from a wheel."""
-    for parent in Path(__file__).resolve().parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "src").is_dir():
-            return parent
-    return None
-
-
-_REPO_ROOT = _find_repo_root()
+#: The checkout the packages are imported from; ``None`` when they are installed from a wheel.
+_REPO_ROOT = checkout_root()
 
 pytestmark = pytest.mark.skipif(
     _REPO_ROOT is None,
-    reason="LLM architecture guard needs the source checkout (pyproject.toml + src/)",
+    reason="LLM architecture guard needs the source checkout (pyproject.toml and the packages it builds)",
 )
 
 
@@ -228,8 +223,8 @@ def _scan_tree() -> list[_Violation]:
     found: list[_Violation] = []
     for root_name in _SCAN_ROOTS:
         root = _REPO_ROOT / root_name
-        if not root.is_dir():
-            continue
+        # Passed over, a root that moved would leave the guard green on what is left of the scan.
+        assert root.is_dir(), f"{root_name} is not a folder of this checkout: _SCAN_ROOTS must follow a move"
         try:
             paths = sorted(root.rglob("*.py"))
         except OSError:

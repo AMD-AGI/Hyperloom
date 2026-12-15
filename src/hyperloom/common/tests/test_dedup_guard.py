@@ -6,25 +6,19 @@
 from __future__ import annotations
 
 import ast
-from pathlib import Path
 
 import pytest
 
+from hyperloom_common.checkout import checkout_root, package_roots
+
 _PRUNED_DIR_NAMES = frozenset({"__pycache__", "build", "dist", "tests"})
 
-
-def _find_repo_root() -> Path | None:
-    for parent in Path(__file__).resolve().parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "src").is_dir():
-            return parent
-    return None
-
-
-_REPO_ROOT = _find_repo_root()
+#: The checkout the packages are imported from; ``None`` when they are installed from a wheel.
+_REPO_ROOT = checkout_root()
 
 pytestmark = pytest.mark.skipif(
     _REPO_ROOT is None,
-    reason="guard needs the source checkout (pyproject.toml + src/)",
+    reason="guard needs the source checkout (pyproject.toml and the packages it builds)",
 )
 
 
@@ -50,7 +44,7 @@ def _bare_now_iso_aliases(text: str, path: str) -> list[str]:
 def test_no_module_aliases_now_iso() -> None:
     assert _REPO_ROOT is not None
     found: list[str] = []
-    for path in sorted((_REPO_ROOT / "src").rglob("*.py")):
+    for path in sorted(path for root in package_roots(_REPO_ROOT) for path in root.rglob("*.py")):
         relative = path.relative_to(_REPO_ROOT)
         if any(part in _PRUNED_DIR_NAMES for part in relative.parts) or relative.name.startswith("test_"):
             continue

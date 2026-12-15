@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import kernelforge
+from hyperloom_common.checkout import checkout_of
 
 #: Root of the installed package. Everything under it is read-only at runtime:
 #: it may live in a root-owned site-packages and is replaced wholesale on
@@ -36,24 +37,16 @@ def _src_root_on_child_pythonpath() -> None:
         os.environ["PYTHONPATH"] = os.pathsep.join([str(SRC_ROOT), *parts])
 
 
-def _find_repo_root() -> Path | None:
-    """Walk up for the pyproject.toml; returns None when installed from a wheel."""
-    for parent in Path(__file__).resolve().parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "src").is_dir():
-            return parent
-    return None
-
-
 #: Repository root, or ``None`` under a wheel install. Tests that genuinely need
 #: repository metadata must skip when this is ``None`` rather than guess a depth.
-REPO_ROOT = _find_repo_root()
+REPO_ROOT = checkout_of(PACKAGE_ROOT)
 
 
 @pytest.fixture
 def repo_root() -> Path:
     """Repository root; skips the test under a wheel install."""
     if REPO_ROOT is None:
-        pytest.skip("needs the source checkout (pyproject.toml + src/)")
+        pytest.skip("needs the source checkout (pyproject.toml and the package it builds)")
     return REPO_ROOT
 
 
