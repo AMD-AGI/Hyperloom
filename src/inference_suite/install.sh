@@ -14,4 +14,25 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 package_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PYTHONPATH="${package_root}${PYTHONPATH:+:${PYTHONPATH}}" exec "${PYTHON:-python3}" -m inference_suite stage --tool-cache "$1"
+import_path="$package_root"
+# The suite imports hyperloom_common. That package is beside the suite in an installed copy and in a checkout that
+# keeps its packages in one directory. Else it is elsewhere in the checkout this suite is in, the directory with a
+# pyproject.toml that holds this very suite in src/ or one directory below hyperloom/: in src/, or one directory
+# below hyperloom/.
+if [ ! -f "$package_root/hyperloom_common/__init__.py" ]; then
+    checkout="$package_root"
+    while [ "$checkout" != "/" ]; do
+        checkout="$(dirname "$checkout")"
+        [ -f "$checkout/pyproject.toml" ] || continue
+        for suite in "$checkout/src/inference_suite" "$checkout"/hyperloom/*/inference_suite; do
+            [ "$suite" -ef "$package_root/inference_suite" ] || continue
+            for packages in "$checkout/src" "$checkout"/hyperloom/*; do
+                if [ -f "$packages/hyperloom_common/__init__.py" ]; then
+                    import_path="$package_root:$packages"
+                    break 3
+                fi
+            done
+        done
+    done
+fi
+PYTHONPATH="${import_path}${PYTHONPATH:+:${PYTHONPATH}}" exec "${PYTHON:-python3}" -m inference_suite stage --tool-cache "$1"

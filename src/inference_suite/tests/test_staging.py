@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -892,6 +893,71 @@ def test_install_sh_stages_with_the_inference_suite_beside_it_and_refuses_a_dama
 
     assert done.returncode == cli.EXIT_REFUSED, done.stderr
     assert done.stderr.strip() == f"{FailedStep.STAGING_MISSING.value}: {task} (changed since staging)"
+
+
+def _import_path_of_a_copy(tree: Path, suite: str, common: str | None, inherited: str = "") -> str:
+    """The import path a copy of install.sh in ``tree/<suite>/inference_suite`` runs its Python with, when the
+    package hyperloom_common is in ``tree/<common>`` (nowhere for ``None``) and the caller's path is ``inherited``."""
+    package = tree / suite / "inference_suite"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copy(_SUITE_INSTALL_SH, package / "install.sh")
+    if common is not None:
+        (tree / common / "hyperloom_common").mkdir(parents=True, exist_ok=True)
+        (tree / common / "hyperloom_common" / "__init__.py").write_text("", encoding="utf-8")
+    python = tree / "python"
+    python.write_text('#!/bin/sh\nprintf "%s" "$PYTHONPATH"\n', encoding="utf-8")
+    python.chmod(0o755)
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    env.update({"PYTHON": str(python)}, **({"PYTHONPATH": inherited} if inherited else {}))
+    done = subprocess.run(
+        ["bash", str(package / "install.sh"), str(tree / "cache")],
+        env=env,
+        cwd="/",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout
+
+
+@pytest.mark.parametrize(
+    "suite, common, root_file, expected",
+    [
+        # The packages side by side: a checkout that keeps them in one directory, and an installed copy.
+        ("src", "src", True, ["src"]),
+        ("site-packages", "site-packages", False, ["site-packages"]),
+        # A checkout that keeps them in several directories, and one between the two layouts.
+        ("hyperloom/tools", "hyperloom/libs", True, ["hyperloom/tools", "hyperloom/libs"]),
+        ("hyperloom/tools", "src", True, ["hyperloom/tools", "src"]),
+        ("src", "hyperloom/libs", True, ["src", "hyperloom/libs"]),
+        # A copy that is in no checkout takes nothing from a checkout it is installed below, or from nowhere.
+        ("workspace", "src", True, ["workspace"]),
+        ("hyperloom/tools", "hyperloom/libs", False, ["hyperloom/tools"]),
+        ("site-packages", None, False, ["site-packages"]),
+    ],
+)
+def test_install_sh_imports_the_suite_from_beside_it_and_what_it_imports_from_its_checkout(
+    tmp_path: Path, suite: str, common: str | None, root_file: bool, expected: list[str]
+) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    if root_file:
+        (tree / "pyproject.toml").write_text("", encoding="utf-8")
+
+    path = _import_path_of_a_copy(tree, suite, common)
+
+    assert path.split(os.pathsep) == [str(tree / folder) for folder in expected]
+
+
+def test_install_sh_keeps_the_caller_s_import_path_after_its_own(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "pyproject.toml").write_text("", encoding="utf-8")
+
+    path = _import_path_of_a_copy(tree, "hyperloom/tools", "hyperloom/libs", inherited="/opt/other")
+
+    assert path.split(os.pathsep) == [str(tree / "hyperloom/tools"), str(tree / "hyperloom/libs"), "/opt/other"]
 
 
 @pytest.fixture
