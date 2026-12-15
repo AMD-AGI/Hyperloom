@@ -10,9 +10,8 @@ from typing import Any
 
 
 from hyperloom.contracts.blackboard.records import MAX_OP_SHARES
-from hyperloom.toolbox.tools.base import JobStatus, ToolJobs, ToolRequest
+from hyperloom.toolbox.tools.base import JobStatus, ToolJobs, ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.trace import trace_tool
-from hyperloom.toolbox.tools.executor_tool import ScratchHandlerTool
 from hyperloom.toolbox.tools.op_shares import KERNEL_SHARES_KEY
 from hyperloom.toolbox.tools.tests.sinks import RecordingSink
 
@@ -84,10 +83,13 @@ async def test_a_trace_that_did_not_come_from_a_profile_test_has_no_request_id(t
 async def test_another_tool_keeps_the_pointer_defaults_even_beside_a_table(tmp_path: Path) -> None:
     report = _report(tmp_path, {"silu": 5.0})
 
-    async def handler(payload: dict, *, session_dir: Path) -> dict:
-        return {"status": "ok", "hot_kernels": ["silu"], **report}
+    class Other:
+        name = "other"
 
-    tool = ScratchHandlerTool("other", handler, ok_text="done", required=("trace_input",))
+        async def run(self, request: ToolRequest, workdir: Path) -> ToolOutput:
+            return ToolOutput(result={"status": "ok", "hot_kernels": ["silu"], **report}, summary="done")
+
+    tool = Other()
     sink = RecordingSink()
     jobs = ToolJobs([tool], sink, tmp_path / "jobs", push_delay_seconds=0)
     job = jobs.submit(ToolRequest("other", "b1", {"trace_input": "/t", **_IDS}))
