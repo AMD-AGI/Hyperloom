@@ -108,10 +108,9 @@ def test_the_summary_says_how_many_misreported_events_the_shares_leave_out(tmp_p
     assert quiet.summary == "trace analysed" and quiet.op_shares
 
 
-def test_a_hollow_kernel_table_gives_no_shares_and_says_why(tmp_path: Path) -> None:
-    table = tmp_path / "kernel_shares.csv"
-    table.write_text("name,Percentage (%)\nCijk_gemm,61.5\npaged_attention,20.0\n", encoding="utf-8")
-    result = {"kernel_shares_path": str(table), "window_degraded_reason": "kernels fill 0.6% of the span"}
+def test_a_hollow_kernel_table_gives_no_shares_and_says_why() -> None:
+    # The digest names no table for a degraded window (phase_mix), only why.
+    result = {"kernel_shares_path": "", "window_degraded_reason": "kernels fill 0.6% of the span"}
     request = ToolRequest(tool="trace", branch="b1", params={"commit_id": "c1", "profile_request_id": "p1"})
 
     withheld = with_op_shares(ToolOutput(result=result, summary="analysed"), request)
