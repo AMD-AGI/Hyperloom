@@ -15,7 +15,7 @@ from hyperloom_common.coerce import to_int
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT
 from inference_suite.contracts import Report
 
-from .gpu.gpu_metrics import gpu_metrics_from_report
+from .gpu.gpu_metrics import gpu_metrics
 from .round_folder import RoundFolder
 
 log = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ def _round_gpu_power(report: Report) -> dict[str, Any]:
 
     if report.power is not None:
         return round_power_fields(report.power)
-    monitored = gpu_metrics_from_report(report.to_document())
+    monitored = gpu_metrics(report.gpu_monitor)
     return {"gpu_power_avg_w": monitored.get("avg_power_w"), "gpu_power_by_gpu_w": None}
 
 

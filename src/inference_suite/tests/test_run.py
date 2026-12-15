@@ -57,7 +57,7 @@ from inference_suite.contracts import (
 )
 from inference_suite.contracts.base_launch import LaunchSource, SourceKind, Workload
 from inference_suite.contracts.launch import Launch, LayerSource, VersionCheck
-from inference_suite.contracts.report import Report
+from inference_suite.contracts.report import GPU_METRIC_KEYS, Report
 from inference_suite.eval.definition import EvalPlan
 from inference_suite.framework_probe import FrameworkInstall, FrameworkProbeError
 from inference_suite.load import agentx as agentx_load
@@ -453,6 +453,7 @@ def test_power_json_bounds_each_phase_by_its_mark_and_the_report_carries_its_ene
     }
     blocks = result.report.gpu_monitor
     assert [block.gpu for block in blocks] == list(range(8))
+    assert all(getattr(block, key) is not None for block in blocks for key in GPU_METRIC_KEYS), blocks
 
 
 def test_a_fixed_client_whose_timed_run_disagrees_with_its_duration_invalidates_the_energy(rig, monkeypatch):

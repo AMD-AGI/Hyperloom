@@ -20,7 +20,7 @@ from inference_suite.contracts import Report, RunLayout
 from inference_suite.contracts.launch import Launch
 from inference_suite.contracts.layout import REPORT_FILE
 
-from .gpu.gpu_metrics import write_gpu_metrics_from_report
+from .gpu.gpu_metrics import write_gpu_metrics
 
 
 def is_round_folder(path: Path) -> bool:
@@ -60,7 +60,7 @@ class RoundFolder:
 
     def write_gpu_metrics(self, round_dir: Path) -> str | None:
         """Write ``gpu_metrics.json`` from the report's ``gpu_monitor`` into ``round_dir``; the path, or ``None``."""
-        return write_gpu_metrics_from_report(round_dir, self.report.to_document(), source=REPORT_FILE)
+        return write_gpu_metrics(round_dir, self.report.gpu_monitor, source=REPORT_FILE)
 
 
 __all__ = ["RoundFolder", "is_round_folder", "read_round_launch"]

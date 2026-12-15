@@ -4,9 +4,7 @@
 """``report.json`` (``inference-suite-report/4``): what one round measured, or the one step it failed at.
 
 Every key table here is fixed: a metric nobody measured is written ``null``, never 0, and a reader never meets a
-key it was not told about. ``gpu_monitor`` blocks use the names Hyperloom's ``gpu_metrics_from_report`` reads, so
-the GPU artifact is derived from this report unchanged. Results are recorded raw; what passes a gate is decided by
-the caller's mapper (D2).
+key it was not told about. Results are recorded raw; what passes a gate is decided by the caller's mapper (D2).
 """
 
 from __future__ import annotations
@@ -157,7 +155,7 @@ class MetricStats:
         return cls(fields["min"], fields["max"], fields["avg"])
 
 
-#: The per-card metrics, named as ``gpu_metrics_from_report`` reads them.
+#: The per-card metrics of a ``gpu_monitor`` block.
 GPU_METRIC_KEYS = ("power_watts", "temperature_c", "gpu_clock_mhz", "mem_clock_mhz", "gpu_util_pct", "vram_pct")
 
 

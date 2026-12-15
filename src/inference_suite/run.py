@@ -37,10 +37,10 @@ from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.gpu_telemetry import (
     GpuPhase,
     PowerRecorder,
+    PowerRecording,
     RecorderScope,
     RecorderTiming,
     TokenCounts,
-    gpu_monitor,
 )
 from hyperloom_common.io import atomic_write_json
 from inference_suite import framework_version, parser_check, staging
@@ -61,7 +61,9 @@ from inference_suite.contracts.report import (
     ExitCodes,
     FailedStep,
     FixedMetrics,
+    GPU_METRIC_KEYS,
     GpuMonitorBlock,
+    MetricStats,
     MlperfResult,
     PowerSummary,
     ProbeOutcome,
@@ -226,8 +228,22 @@ def _finish_power(recorder: PowerRecorder | None, round_: _Round) -> _PowerSecti
     if recorder is None:
         return _PowerSections()
     recording, document = recorder.finish(_token_counts(round_.sections), aborted=round_.stop is not None)
-    blocks = tuple(GpuMonitorBlock.from_document(block.as_dict()) for block in gpu_monitor(recording))
-    return _PowerSections(blocks, PowerSummary.of(document))
+    return _PowerSections(_gpu_monitor(recording), PowerSummary.of(document))
+
+
+def _gpu_monitor(recording: PowerRecording) -> tuple[GpuMonitorBlock, ...]:
+    """One block per card whose energy is the round's, over the measured phase."""
+    sampled = set(recording.sampled_gpus())
+    return tuple(_monitor_block(gpu, recording) for gpu in recording.energy_scope() if gpu in sampled)
+
+
+def _monitor_block(gpu: int, recording: PowerRecording) -> GpuMonitorBlock:
+    stats = recording.monitor_stats(gpu)
+    metrics = {
+        key: None if (read := stats[key]) is None else MetricStats(read.min, read.max, read.avg)
+        for key in GPU_METRIC_KEYS
+    }
+    return GpuMonitorBlock(gpu, stats["sample_count"], **metrics)
 
 
 def _load_base(config: SuiteConfig) -> BaseLaunch | Stop:
