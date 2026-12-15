@@ -497,7 +497,7 @@ constants in `tune_context` -- left the gemm_tune suite exactly as green as the 
 **Not a finding when:** the property cannot be observed at runtime and the test's docstring says
 it is a source-level rule -- T5's AST ordering check, an import boundary import-linter cannot
 express, a repo-wide banned shape such as
-`src/hyperloom/agent_runtime/tests/test_no_falsy_budget_tests.py`; or the text is itself
+`src/hyperloom/specialist/launch/tests/test_no_falsy_budget_tests.py`; or the text is itself
 the contract: documented CLI output, a persisted field, a prompt key a parser reads.
 **Evidence:** over the changed tests at the head, then break the behaviour a hit names locally and
 confirm the test still passes:
