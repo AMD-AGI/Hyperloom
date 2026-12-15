@@ -191,6 +191,19 @@ TOTAL 30 3 90.00%
     assert report.per_tree_totals("No data to report.") == {"src/hyperloom": "n/a"}
 
 
+def test_a_package_below_the_checkout_s_own_folder_hyperloom_is_not_in_the_session_package_s_row() -> None:
+    """The checkout has a folder named ``hyperloom`` at its root that holds other packages: a row of one of them has
+    ``/hyperloom/`` in its path and is no row of the session package."""
+    text = """Name Stmts Miss Cover
+----------------------------------------
+src/hyperloom/a.py 10 2 80.00%
+hyperloom/knowledge/hyperloom_kb/a.py 10 9 10.00%
+/checkout/hyperloom/tools/inference_suite/a.py 10 9 10.00%
+TOTAL 30 20 33.33%
+"""
+    assert report.per_tree_totals(text) == {"src/hyperloom": "80.00%"}
+
+
 @pytest.mark.parametrize(
     ("statements", "covered", "precision", "threshold", "expected", "total"),
     [
