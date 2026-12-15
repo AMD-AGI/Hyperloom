@@ -99,11 +99,14 @@ _RULES: tuple[_Rule, ...] = (
         _QUOTE_KEPT,
         False,
     ),
+    # The value sits on the flag's own line and is not the next flag; a tokenizer's special-token flag
+    # (``--eos-token </s>``) names no secret.
     _Rule(
         "credential flag",
         re.compile(
-            r"(?i)((?:^|[\s\"'=])--?[^\s=\"']*(?:api[-_]?key|token|secret|password|credential)(?:=|\s+))"
-            r"(\\?[\"'])?[^\s\"'\\]+"
+            r"(?i)((?:^|[\s\"'=])--?[^\s=\"']*"
+            r"(?:api[-_]?key|(?<![-_](?:eos|bos|pad|unk)[-_])token|secret|password|credential)(?:=|[ \t]+))"
+            r"(\\?[\"'])?(?!-)[^\s\"'\\]+"
         ),
         _QUOTE_KEPT,
         False,

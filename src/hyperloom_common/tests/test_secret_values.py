@@ -45,6 +45,18 @@ def test_prose_counts_only_token_formats() -> None:
     assert find_secret_value("see Bearer abcdefghijklmnop", prose=True) == "bearer token"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "serve --use-auth-token --model /m",
+        "serve --hf-token\nTraceback (most recent call last)",
+        "serve --eos-token </s>",
+    ],
+)
+def test_a_credential_flag_masks_no_next_flag_next_line_or_special_token(text: str) -> None:
+    assert redact_secret_values(text) == text
+
+
 def test_benchmark_flags_and_keys_are_not_secrets() -> None:
     text = "--max-num-batched-tokens 8192 max_completion_tokens=12 TOKENIZERS_PARALLELISM=false"
 
