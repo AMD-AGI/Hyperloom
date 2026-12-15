@@ -148,7 +148,8 @@ Requirements:
   image, not the host.
 
 In this scenario, `/hyperloom-setup` writes `.env` only and does **not** start a
-container. The selected demo skill owns the container lifecycle.
+container. The `hyperloom-run` skill's *Docker container* section owns the
+container: the image, starting it, setup inside it and stopping it.
 
 ## Run a Demo
 
