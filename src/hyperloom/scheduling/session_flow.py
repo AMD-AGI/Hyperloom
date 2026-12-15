@@ -55,9 +55,11 @@ NODE = "session"
 #: What a phase leaves in its folder: that it ended the session, or why EXPLORE ended.
 RESULT = "result.json"
 ENDED, FAILED = "ended", "failed"
-#: A session bounds its phases itself, by its deadline, and a sweep its points: the runner stops none of them.
+#: The bound of each kind of job, which the runner reads from its planner by this name. A session bounds its phases
+#: itself, by its deadline, and a sweep its points: the runner stops none of them.
 JOB_HOURS = dict.fromkeys((*PHASES, SWEEP), math.inf)
-#: A phase hands itself over once a leg, and a session has as many legs as its time takes.
+#: How often a job may hand itself over, which the runner reads from its planner by this name. A phase hands itself
+#: over once a leg, and a session has as many legs as its time takes.
 MAX_HANDOVERS = math.inf
 #: The keys of a block's result that the flow's state keeps: of a phase, and of the sweep (how its report ended,
 #: and how many points it left for want of time).
@@ -270,7 +272,9 @@ def render(st: dict, title: str = "") -> str:
 __all__ = [
     "EXPLORE",
     "FINAL",
+    "JOB_HOURS",
     "MAP",
+    "MAX_HANDOVERS",
     "PHASES",
     "PRELUDE",
     "SWEEP",

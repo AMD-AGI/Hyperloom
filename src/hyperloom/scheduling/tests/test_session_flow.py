@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -24,16 +25,19 @@ WHY = "time_exhausted"
 
 class _Phases:
     """Phases that only note that they ran. The one named ``ends`` ends the session, ``fails`` ends with an exit
-    code that is not 0, and ``raises`` raises; EXPLORE, when it does none of these, leaves why it ended."""
+    code that is not 0, ``raises`` raises, and ``hands_over`` hands itself over each time it is entered; EXPLORE,
+    when it does none of these, leaves why it ended."""
 
-    def __init__(self, ends: str = FINAL, fails: str = "", raises: str = "") -> None:
+    def __init__(self, ends: str = FINAL, fails: str = "", raises: str = "", hands_over: str = "") -> None:
         self.ran: list[str] = []
-        self._ends, self._fails, self._raises = ends, fails, raises
+        self._ends, self._fails, self._raises, self._hands_over = ends, fails, raises, hands_over
 
     async def _enter(self, name: str, out: Path) -> int:
         self.ran.append(name)
         if name == self._raises:
             raise RuntimeError(f"{name} was cut")
+        if name == self._hands_over:
+            return steps.HANDED_OVER
         if name == self._ends:
             session_flow.leave_ending(out, WHY, "what went wrong")
         elif name == EXPLORE:
@@ -101,6 +105,25 @@ async def test_a_flow_stands_at_the_phase_that_was_cut_and_the_next_run_goes_on_
     assert await _drive(flow, phases) == 0
     assert phases.ran == list(session_flow.PHASES[session_flow.PHASES.index(cut) :]), "nothing before it runs again"
     assert len(flow.blocks) == 4 and session_flow.standing(flow) == Standing(None, None)
+
+
+async def test_a_phase_hands_itself_over_as_often_as_the_session_has_legs_and_the_runner_bounds_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner reads both from the flow's planner, by name (``MAX_HANDOVERS``, ``JOB_HOURS``): with its own it
+    would book a phase failed after its own count of legs, and stop one that ran past its own bound."""
+    monkeypatch.setattr(steps, "MAX_HANDOVERS", 1)
+    flow, phases = session_flow.open_flow(tmp_path), _Phases(hands_over=EXPLORE)
+
+    for _ in range(3):
+        assert await _drive(flow, phases) == steps.HANDED_OVER
+
+    assert phases.ran == [PRELUDE, MAP, EXPLORE, EXPLORE, EXPLORE], "each leg goes on with the phase it was in"
+    assert session_flow.standing(flow) == Standing(EXPLORE, None) and _ending(flow) is None
+    booked = [job["state"] for job in steps.latest_state(flow)[1]["jobs"]]
+    assert booked == ["ended", "ended"], "EXPLORE is booked neither ended nor failed: it is pending still"
+    hours = flow.constant("JOB_HOURS")
+    assert [hours[kind] for kind in (*session_flow.PHASES, session_flow.SWEEP)] == [math.inf] * 5
 
 
 async def test_a_session_taken_up_after_its_last_round_was_over_gets_a_round_of_its_own(tmp_path: Path) -> None:
