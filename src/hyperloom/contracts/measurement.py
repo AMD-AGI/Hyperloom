@@ -61,6 +61,8 @@ _FAILURE_CLASS = "failure_class"
 REPRODUCED = "reproduced"
 NOT_REPRODUCED = "not_reproduced"
 REPRO_VERDICTS = (REPRODUCED, NOT_REPRODUCED)
+#: The entry point of a repro case: a bash script at the top of the case's attachment directory.
+REPRO_CASE_SCRIPT = "repro.sh"
 #: What a test's server did with one kernel table the test loaded: some of its rows were hit, none was although hits
 #: were logged, or the logs cannot say. "Not exercised" and "not observable" are different findings: the first says the
 #: table changed nothing the test ran, the second says nothing about it.
@@ -1099,6 +1101,7 @@ class TestResult:
 
 
 __all__ = [
+    "REPRO_CASE_SCRIPT",
     "CARD_CLEAN",
     "CARD_FOREIGN",
     "CARD_OCCUPANCY_STATES",

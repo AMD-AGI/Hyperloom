@@ -29,10 +29,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import IO
 
-from hyperloom.contracts.measurement import NOT_REPRODUCED, REPRO_VERDICTS, REPRODUCED
+from hyperloom.contracts.measurement import NOT_REPRODUCED, REPRO_CASE_SCRIPT, REPRO_VERDICTS, REPRODUCED
 
 __all__ = [
-    "CASE_SCRIPT",
     "LOG_FILE",
     "REPRO_DIR",
     "VERDICT_FILE",
@@ -46,8 +45,6 @@ __all__ = [
 REPRO_DIR = "repro"
 VERDICT_FILE = "verdict.json"
 LOG_FILE = "case.log"
-#: The entry point of a case: a script at the top of one attachment directory.
-CASE_SCRIPT = "repro.sh"
 _EXIT_VERDICTS = {0: NOT_REPRODUCED, 1: REPRODUCED}
 _KIB = 1024
 _MIB = _KIB * _KIB
@@ -68,12 +65,12 @@ def find_case(attach_dir: Path, attachment_ids: Sequence[str]) -> Path:
     found = [
         script
         for attachment_id in attachment_ids
-        if (script := Path(attach_dir) / attachment_id / CASE_SCRIPT).is_file()
+        if (script := Path(attach_dir) / attachment_id / REPRO_CASE_SCRIPT).is_file()
     ]
     if not found:
-        raise ReproError(f"no attachment holds {CASE_SCRIPT} at its top")
+        raise ReproError(f"no attachment holds {REPRO_CASE_SCRIPT} at its top")
     if len(found) > 1:
-        raise ReproError(f"more than one attachment holds {CASE_SCRIPT}")
+        raise ReproError(f"more than one attachment holds {REPRO_CASE_SCRIPT}")
     return found[0]
 
 
@@ -132,14 +129,14 @@ def run_case(script: Path, *, base_url: str, model: str, timeout_sec: float, out
                 preexec_fn=_limit_file_size,
             )
         except OSError as exc:
-            raise ReproError(f"{CASE_SCRIPT} could not be started: {type(exc).__name__}") from exc
+            raise ReproError(f"{REPRO_CASE_SCRIPT} could not be started: {type(exc).__name__}") from exc
         code = _wait(process, timeout_sec)
         _write_log(output_dir, _tail(sink))
     if code is None:
-        raise ReproError(f"{CASE_SCRIPT} did not finish within {timeout_sec:.0f} s")
+        raise ReproError(f"{REPRO_CASE_SCRIPT} did not finish within {timeout_sec:.0f} s")
     verdict = _EXIT_VERDICTS.get(code)
     if verdict is None:
-        raise ReproError(f"{CASE_SCRIPT} exited with {code}: neither 0 (not reproduced) nor 1 (reproduced)")
+        raise ReproError(f"{REPRO_CASE_SCRIPT} exited with {code}: neither 0 (not reproduced) nor 1 (reproduced)")
     (Path(output_dir) / REPRO_DIR / VERDICT_FILE).write_text(
         json.dumps({"verdict": verdict, "exit_code": code}), encoding="utf-8"
     )

@@ -50,7 +50,7 @@ from hyperloom.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom.contracts.sources import NativeTree
 from hyperloom.contracts.toolbox import LAUNCH_CONFIG_ONLY_CODE, WorkloadKind
 from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
-from hyperloom.rulegate.fix_case import CASE_SCRIPT
+from hyperloom.contracts.measurement import REPRO_CASE_SCRIPT
 from hyperloom.rulegate.power import (
     GPU_POWER_BUDGET_EXCEEDED,
     GPU_POWER_MAX_W,
@@ -463,7 +463,7 @@ request_ids, then call decline_repair; it is refused until such a learning exist
 A correctness fix removes a defect your branch head shows (wrong or failed outputs, a crash, a hang). It counts only \
 when the head reproduces the defect, your change removes it, and its trigger is reachable under the session's \
 workload. Declare it with its reproduction case:
-- Write {CASE_SCRIPT}, a bash script the toolbox runs against the test's server, at $HL_BASE_URL serving $HL_MODEL: \
+- Write {REPRO_CASE_SCRIPT}, a bash script the toolbox runs against the test's server, at $HL_BASE_URL serving $HL_MODEL: \
 exit 1 when the defect occurs and 0 when it does not. Any other exit is a broken case, never a fix.
 - Call fix_case with the script and your diagnosis (the defect, its trigger, why the change removes it), then \
 submit_test the fix as any candidate, passing the attachment fix_case returned in attachments.
