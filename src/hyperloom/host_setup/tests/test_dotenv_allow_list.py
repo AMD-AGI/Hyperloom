@@ -349,11 +349,10 @@ def test_preflight_lends_none_of_a_planted_shared_dotenv(capsys, tmp_path, how):
         with mock.patch.dict(os.environ, _launch_env(checkout, root / "workspace"), clear=True):
             for key in (*values, "HF_HUB_OFFLINE"):
                 os.environ.pop(key, None)
-            result = preflight_env.load_dotenv()
+            preflight_env.load_dotenv()
             loaded = {key: os.environ.get(key) for key in (*values, "HF_HUB_OFFLINE")}
         err = capsys.readouterr().err
 
-        assert result["status"] == "applied"
         assert loaded == {**dict.fromkeys(values), "HF_HUB_OFFLINE": "1"}
         for key in values:
             assert f"ignoring .env key {key} from {checkout}/.env, which another account can write" in err

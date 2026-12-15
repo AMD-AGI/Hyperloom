@@ -14,7 +14,6 @@ import stat
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from hyperloom.common.preflight import PreflightRefused
 from hyperloom.common.dep_checkouts import repo_root
@@ -28,7 +27,7 @@ from hyperloom_common.env import env_bool
 from hyperloom_common.llm.llm_config import is_anthropic_only, is_openai_only, provider_model_defaults
 
 
-PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
+_PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
     "OPENAI_BASE_URL",
     "OPENAI_API_KEY",
     "OPENAI_CUSTOM_HEADERS",
@@ -37,15 +36,12 @@ PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
     "SAFE_API_KEY",
 )
 
-ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
+_ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_CUSTOM_HEADERS",
 )
-
-#: The status of a loading step that found nothing to load.
-_SKIPPED = "skipped"
 
 
 def _resolve_dotenv_file() -> Path | None:
@@ -71,25 +67,34 @@ def provider_only_mode() -> str:
     return ""
 
 
-def apply_gateway_model_defaults() -> dict[str, Any]:
+def load_operator_env_files() -> None:
+    """Fill what the process environment leaves unset from the checkout's ``.env`` (:func:`load_dotenv`), then from
+    the kernel-agent env file install.sh wrote (:func:`load_kernel_agent_env_if_written`), the process's own variables
+    winning. A single-provider environment, as ``.env`` left it, takes no other provider's credentials from the
+    kernel-agent env file, and a gateway that serves only its own models supplies the model ids it implies. Raises
+    :class:`PreflightRefused` naming a file that is refused, and ValueError naming a ``.env`` line that cannot be
+    read."""
+    load_dotenv()
+    provider_mode = provider_only_mode()
+    snapshot = {key: os.environ.get(key) for key in (*_PROVIDER_FALLBACK_KEYS, *_ANTHROPIC_FALLBACK_KEYS)}
+    load_kernel_agent_env_if_written()
+    _restore_provider_only_mode(provider_mode, snapshot)
+    _apply_gateway_model_defaults()
+
+
+def _apply_gateway_model_defaults() -> None:
     """Set the model ids a gateway that serves only its own models implies, where none is configured."""
-    model_defaults = provider_model_defaults()
-    for key, value in model_defaults.items():
+    for key, value in provider_model_defaults().items():
         os.environ[key] = value
         print(f"Preflight: {key} <unset> -> {value} (implied by the configured gateway)")
-    return {
-        "status": "applied" if model_defaults else _SKIPPED,
-        "skip_reason": None if model_defaults else "no_gateway_model_default",
-        "detail": {"keys_set": sorted(model_defaults)},
-    }
 
 
-def restore_provider_only_mode(provider_mode: str, snapshot: dict[str, str | None]) -> None:
+def _restore_provider_only_mode(provider_mode: str, snapshot: dict[str, str | None]) -> None:
     """Undo cross-provider credentials injected by the installer env file."""
     if provider_mode == "anthropic":
-        keys: tuple[str, ...] = PROVIDER_FALLBACK_KEYS
+        keys: tuple[str, ...] = _PROVIDER_FALLBACK_KEYS
     elif provider_mode == "openai":
-        keys = ANTHROPIC_FALLBACK_KEYS
+        keys = _ANTHROPIC_FALLBACK_KEYS
     else:
         return
     for key in keys:
@@ -156,16 +161,12 @@ def _shell_lines(text: str) -> str:
     return "\n".join(line.removesuffix("\r") for line in text.split("\n"))
 
 
-def load_dotenv() -> dict[str, Any]:
+def load_dotenv() -> None:
     """Source missing vars from ``$REPO_ROOT/.env``; env always wins (no-clobber). Raises :class:`PreflightRefused`
     when the credentials it moved to the kernel-agent env file cannot be read from there."""
     env_file = _resolve_dotenv_file()
     if env_file is None:
-        return {
-            "status": _SKIPPED,
-            "skip_reason": "dotenv_missing",
-            "detail": {"vars_loaded": 0, "source": None},
-        }
+        return
     parsed = _parse_env_assignments(_read_dotenv_text(env_file))
     # A .env that keeps no credentials lends none: another account may have written them, and a gateway URL or headers
     # of its own would carry this account's key there. They come from the shell or the kernel-agent env file alone
@@ -185,20 +186,11 @@ def load_dotenv() -> dict[str, Any]:
     if os.environ.get("USER_DATA_PATH", "").strip():
         safe_vars = {key: value for key, value in safe_vars.items() if key not in _WORKSPACE_DERIVED_ENV_KEYS}
     names = _load_missing_env_vars(safe_vars)
-    loaded = len(names)
     if names:
         # The names, never their values, sorted as install.sh's line sorts them (LC_ALL=C), so both loaders agree.
-        print(f"Preflight: loaded {loaded} missing var(s) from {env_file} (env wins): {', '.join(sorted(names))}")
-    detail: dict[str, Any] = {"vars_loaded": loaded, "source": str(env_file)}
-    moved = None if elsewhere is None else _load_moved_dotenv_credentials(env_file, elsewhere)
-    if moved is not None:
-        detail["credentials"] = moved
-        loaded += moved["vars_loaded"]
-    return {
-        "status": "applied" if loaded else "already_present",
-        "skip_reason": None,
-        "detail": detail,
-    }
+        print(f"Preflight: loaded {len(names)} missing var(s) from {env_file} (env wins): {', '.join(sorted(names))}")
+    if elsewhere is not None:
+        _load_moved_dotenv_credentials(env_file, elsewhere)
 
 
 def _allowed_dotenv_vars(env_file: Path, parsed: Mapping[str, str]) -> dict[str, str]:
@@ -229,7 +221,7 @@ def _allowed_dotenv_vars(env_file: Path, parsed: Mapping[str, str]) -> dict[str,
     return safe_vars
 
 
-def _load_moved_dotenv_credentials(env_file: Path, elsewhere: str) -> dict[str, Any]:
+def _load_moved_dotenv_credentials(env_file: Path, elsewhere: str) -> None:
     """Fill the credentials ``env_file`` no longer carries, ``elsewhere`` saying why, from the kernel-agent env file.
 
     install_agent_tools.sh ``write_env_file`` keeps them out of a ``.env`` another account can write
@@ -245,7 +237,6 @@ def _load_moved_dotenv_credentials(env_file: Path, elsewhere: str) -> dict[str, 
             f"Preflight: loaded {loaded} missing credential(s) from {env_path} (env wins): {env_file} keeps none, "
             f"as {elsewhere}"
         )
-    return {"why": elsewhere, "vars_loaded": loaded, "source": str(env_path) if env_path else None}
 
 
 _SHELL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -514,17 +505,13 @@ def _written_kernel_agent_env() -> Path | None:
     return Path(candidate) if candidate and os.path.lexists(candidate) else None
 
 
-def load_kernel_agent_env_if_written() -> dict[str, Any]:
+def load_kernel_agent_env_if_written() -> None:
     """Auto-source the kernel-agent env file install.sh wrote in this container (see ``_kernel_agent_env_candidate``),
     skipped when nothing is at its path; raises :class:`PreflightRefused` when the file there is refused or sets no
     supported variable."""
     env_path = _written_kernel_agent_env()
     if env_path is None:
-        return {
-            "status": _SKIPPED,
-            "skip_reason": "kernel_agent_env_missing",
-            "detail": {"vars_loaded": 0, "env_file": None},
-        }
+        return
     _check_kernel_agent_env_path(env_path)
     parsed_file_vars = _parse_env_assignments(_kernel_agent_env_text(env_path))
     file_vars, dropped_file_vars = filter_untrusted_env_mapping(
@@ -546,8 +533,3 @@ def load_kernel_agent_env_if_written() -> dict[str, Any]:
         )
     loaded = len(_load_missing_env_vars(file_vars))
     print(f"Preflight: loaded {loaded} kernel-agent var(s) from {env_path} (env wins)")
-    return {
-        "status": "applied" if loaded else "already_present",
-        "skip_reason": None,
-        "detail": {"vars_loaded": loaded, "env_file": str(env_path)},
-    }

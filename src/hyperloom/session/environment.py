@@ -20,15 +20,7 @@ from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, 
 from hyperloom.common.preflight import PreflightRefused
 from hyperloom.common.preflight.credentials import check_credentials
 from hyperloom.common.preflight.model_catalog import require_model_in_catalog
-from hyperloom.common.preflight.preflight_env import (
-    ANTHROPIC_FALLBACK_KEYS,
-    PROVIDER_FALLBACK_KEYS,
-    apply_gateway_model_defaults,
-    load_dotenv,
-    load_kernel_agent_env_if_written,
-    provider_only_mode,
-    restore_provider_only_mode,
-)
+from hyperloom.common.preflight.preflight_env import load_operator_env_files
 from hyperloom_common.env import EnvValueError, knowledge_local_root
 from hyperloom.recipe_kb.kb_store_local import LocalKBStore
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, expand_custom_header_env_refs, resolve_agent_backend
@@ -138,22 +130,15 @@ def recipe_kb_or_local() -> RemoteRecipeClient:
 
 
 def load_operator_env() -> None:
-    """Fill what the process environment leaves unset from the checkout's ``.env`` and, where install.sh wrote one in
-    this container, the kernel-agent env file, by the rules of :mod:`hyperloom.common.preflight`: the process's own
-    variables win, a single-provider environment takes no other provider's credentials from the kernel-agent env file,
-    a gateway that serves only its own models supplies the model ids it implies, and the credential references of the
-    gateway headers are expanded, since the specialists' agent CLI sends the headers it inherits as written. What the
-    loaders report goes to stderr: stdout carries the session directory alone. Raises :class:`EnvironmentIncomplete`
-    naming a file that is refused, and ValueError naming a ``.env`` line that cannot be read."""
+    """Fill what the process environment leaves unset from the operator's env files
+    (:func:`~hyperloom.common.preflight.preflight_env.load_operator_env_files`), then expand the credential references
+    of the gateway headers, since the specialists' agent CLI sends the headers it inherits as written. What the loaders
+    report goes to stderr: stdout carries the session directory alone. Raises :class:`EnvironmentIncomplete` naming a
+    file that is refused, and ValueError naming a ``.env`` line that cannot be read."""
 
     with contextlib.redirect_stdout(sys.stderr):
         try:
-            load_dotenv()
-            provider_mode = provider_only_mode()
-            snapshot = {key: os.environ.get(key) for key in (*PROVIDER_FALLBACK_KEYS, *ANTHROPIC_FALLBACK_KEYS)}
-            load_kernel_agent_env_if_written()
-            restore_provider_only_mode(provider_mode, snapshot)
-            apply_gateway_model_defaults()
+            load_operator_env_files()
         except PreflightRefused as exc:
             raise EnvironmentIncomplete(str(exc).strip()) from exc
     expand_custom_header_env_refs()
