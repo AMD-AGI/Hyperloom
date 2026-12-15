@@ -449,3 +449,28 @@ async def test_what_an_earlier_leg_left_below_the_session_s_directory_is_ended_a
     assert marked_pids(str(one.root)) == [] and marked_pids(str(other.root)) == []
     assert marked_pids(str(elsewhere.root)) != []
     await elsewhere.stop()
+
+
+async def test_on_a_node_python3_in_a_branch_s_command_is_the_session_s_interpreter_and_not_the_image_s(
+    tmp_path, monkeypatch
+):
+    """What the first session with a branch on another node met: an agent's install runs ``python3 -m pip``, which on
+    the node was the image's interpreter, whose packages the session's account cannot write. A node's container is
+    what this host's is, so a command there is given this host's PATH before the container's own."""
+    session, image = tmp_path / "venv" / "bin", tmp_path / "image" / "bin"
+    for where, whose in ((session, "session"), (image, "image")):
+        where.mkdir(parents=True)
+        (where / "python3").write_text(f"#!/bin/sh\necho the {whose}\n")
+        (where / "python3").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{session}{os.pathsep}{os.environ['PATH']}")
+    node = LaunchLineSandbox("node-b", ("env", "-i", f"PATH={image}{os.pathsep}/usr/bin{os.pathsep}/bin"))
+    remote = RemoteAgentSandbox(node, tmp_path / "sandbox", (), cards=1, node_cards=(3,))
+    shimmed = {"PATH": f"{tmp_path / 'shim'}{os.pathsep}{os.environ['PATH']}"}
+
+    plain = await remote.run("python3", tmp_path, {}, timeout=20)
+    given = await remote.run('python3; echo "${PATH%%:*}"', tmp_path, shimmed, timeout=20)
+
+    assert plain.output.strip() == "the session"
+    assert given.output.split("\n")[:2] == ["the session", str(tmp_path / "shim")], "a caller's own come first"
+    platform = RemoteAgentSandbox(SubprocessSandbox(), tmp_path / "platform", (), cards=1)
+    assert platform.env({"PATH": os.environ["PATH"]})["HL_PATH_PREFIX"] == "", "a platform's sandbox keeps its own"

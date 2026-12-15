@@ -297,7 +297,10 @@ class RemoteAgentSandbox:
 
     def env(self, env: Mapping[str, str]) -> dict[str, str]:
         """The environment a command runs with on top of the sandbox's own, ``env`` added; a ``PATH`` in ``env`` is
-        this host's with directories added, and only those go before the sandbox's own ``PATH``."""
+        this host's with directories added, and only those go before the sandbox's own ``PATH``. In a node's
+        container all of it does, and this host's own when ``env`` has none: the container is what this host's is, at
+        the same paths, so ``python3`` in a command there is the session's interpreter as it is here, and not the
+        image's, whose packages the session's account cannot write."""
 
         home = self.root / HOME_DIR
         merged = {
@@ -321,13 +324,16 @@ class RemoteAgentSandbox:
         }
         merged.update({name: value for name, value in env.items() if name != "PATH"})
         merged = {name: value for name, value in merged.items() if name not in GPU_MASK_ENV_NAMES}
+        path = env.get("PATH", "")
         if self.node_cards:
             # A node's container shows every card of the node: the branch's own are named, numbered from 0 inside.
             pin_cards(merged, self.node_cards)
+            before = [entry for entry in (path or os.environ.get("PATH", "")).split(os.pathsep) if entry]
         else:
             # Every card of the sandbox, numbered from 0 as HIP numbers them: the docker shim indexes a mask into it.
             merged["HIP_VISIBLE_DEVICES"] = ",".join(map(str, range(self.cards)))
-        merged["HL_PATH_PREFIX"] = os.pathsep.join(_added_path(env.get("PATH", "")))
+            before = _added_path(path)
+        merged["HL_PATH_PREFIX"] = os.pathsep.join(before)
         merged["HL_PYTHONPATH"] = os.pathsep.join(map(str, self.python_path))
         merged["HL_ROOT"] = str(self.root)
         if (umask := child_umask(self.root)) != -1:
