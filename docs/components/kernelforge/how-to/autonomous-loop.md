@@ -24,8 +24,7 @@ kernelforge forge-loop \
     --max-hours 8
 ```
 
-`forge-loop` runs one campaign as a standalone, hard-killable subprocess (the
-entry the Hyperloom forge backend shells out to). The campaign's immutable
+`forge-loop` runs one campaign as a standalone, hard-killable subprocess. The campaign's immutable
 inputs are snapshotted into `<workspace>/forge_experiments/campaign_config.json`,
 so `--resume` continues an interrupted run from the same workspace.
 
@@ -266,8 +265,8 @@ against.
 
 The final result and experiment tracker record expose the warm-start lookup under
 `kb_experience.read`. `read_reason` distinguishes a reusable candidate (`hit`)
-from expected skips or misses (`not_configured`, `missing_arch`,
-`kernel_page_not_found`, `no_same_arch`, `solution_pages_missing`, `resume`, or
+from expected skips or misses (`not_configured`, `disabled`, `missing_gpu_type`,
+`missing_canonical_id`, `no_prior_record`, `solution_pages_missing`, `resume`, or
 `deadline`) and failures (`read_error` or `warm_start_error`). `read_error` is
 empty for non-error outcomes; failures contain a bounded, credential-redacted
 exception summary. Apply decisions remain separate in `reference_reason`.
