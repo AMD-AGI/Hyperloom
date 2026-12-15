@@ -199,12 +199,6 @@ exclude = [
     "kernelforge.examples.*",
     "kernelforge.knowledge.local_wiki.resources",
     "kernelforge.knowledge.local_wiki.resources.*",
-    # Scripted rounds and a virtual clock: scaffolding a test drives, not a
-    # runtime component. Nothing in the shipped tree imports it, and the
-    # production boundary it substitutes (``inference_suite.run_round``) ships
-    # as normal.
-    "hyperloom.rounds.rehearsal",
-    "hyperloom.rounds.rehearsal.*",
 ]
 
 [tool.setuptools.data-files]
@@ -601,7 +595,6 @@ ignorelist = ["aiter"]
 "src/kernelforge/workflows/forge_loop/campaign/experiment.py" = ["DTZ005"]
 "src/kernelforge/workflows/forge_loop/campaign/schema.py" = ["DTZ005"]
 "src/kernelforge/agent_backends/usage_ledger.py" = ["DTZ005"]
-"src/hyperloom/rounds/rehearsal/scenario.py" = ["DTZ001"]
 # These call the root logger directly; a root-level call configures logging on
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.

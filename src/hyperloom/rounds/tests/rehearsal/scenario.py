@@ -214,9 +214,9 @@ def boot_log_for(stage: LadderStage | None, *, message: str = "") -> str:
 
 def _stamped(text: str) -> str:
     """Prefix every line of ``text`` with an increasing timestamp."""
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
 
-    base = datetime(*_LOG_EPOCH)
+    base = datetime(*_LOG_EPOCH, tzinfo=timezone.utc)
     out: list[str] = []
     for index, line in enumerate(text.splitlines()):
         stamp = (base + timedelta(seconds=index * _LINE_SPACING_SEC)).strftime("%Y-%m-%d %H:%M:%S")

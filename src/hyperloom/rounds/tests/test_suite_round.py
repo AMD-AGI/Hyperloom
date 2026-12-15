@@ -41,7 +41,7 @@ from hyperloom.rounds.suite.rounds import (
     suite_route,
 )
 from hyperloom.launch.server_pins import ServerPins, write_server_pins
-from hyperloom.rounds.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
+from hyperloom.rounds.tests.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
 from hyperloom.rounds.tests.test_suite_config import _base, _launch, _point, _seeded
 from inference_suite.compose import Refusal, RoundFacts, compose
 from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunStatus, SuiteConfig
