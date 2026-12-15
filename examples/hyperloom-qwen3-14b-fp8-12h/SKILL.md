@@ -5,8 +5,8 @@ description: Run a 12-hour Hyperloom Qwen3-14B-FP8 session with hyperloom run on
 
 # Hyperloom Qwen3-14B-FP8 12h Run
 
-This skill gives the workload preset, the model and the container for a 12-hour
-Qwen3-14B-FP8 demo. Load the `hyperloom-run` skill (source checkout:
+This skill gives the workload preset and the model for a 12-hour Qwen3-14B-FP8 demo,
+and the ATOM setup. Load the `hyperloom-run` skill (source checkout:
 `@src/hyperloom/skills/hyperloom-run/SKILL.md`) and follow it for the rest: its
 sections named below own the checks before the launch, the launch, the health check,
 watching the session, the report and resume.
@@ -25,55 +25,9 @@ output, reports or logs. Do not modify `USER_DATA_PATH`.
 
 ## Run Mode
 
-Resolve the run mode before launching:
-
-1. If `HYPERLOOM_RUN_MODE=baremetal` or it is unset, run this demo directly on the host.
-2. If `HYPERLOOM_RUN_MODE=docker`, this skill owns the Docker setup. Ask the user whether they want a `vllm` or `sglang` Docker image unless `HYPERLOOM_IMAGE` is already set. Use a ROCm image that already contains the selected framework; do not install the framework inside Docker.
-
-In docker mode:
-- If `hyperloom-setup` already ran, do **not** re-run setup on the host.
-- Read `HYPERLOOM_DOCKER_TARGET_HOST` from `.env` when present. If it names a
-  host different from `$(hostname)`, first SSH to that host and continue this
-  Docker setup there; do not start Docker on the login/current host.
-- Always run setup **inside the container** after `docker run`.
-- Pass `--install-framework none --yes` in the container (ROCm/framework comes from
-  the image). Do **not** use `--skip-base-check` — let Phase 1 preflight validate
-  the container environment.
-- Do not launch the session on the host.
-
-Before replacing a failed or abandoned demo run (`docker run`, `install.sh`, or a new
-launch), run the GPU probe in `hyperloom-run` § Before every launch on the **docker
-host** and the host check where the session runs; never skip the user-approval step
-when the GPU probe or the host check finds a prior workload.
-
-Suggested Docker images:
-
-- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101`
-- `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
-- `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
-- `atom`: see [ATOM Docker container](#atom-docker-container)
-
-In Docker mode, start the container on `HYPERLOOM_DOCKER_TARGET_HOST` (or the current
-host when it is unset) as `hyperloom-run` § Docker container says, before running
-setup or the session.
-
-Then run the setup backend inside the container:
-
-```bash
-docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" bash -lc \
-  'REPO_ROOT="$(pwd -P)"; PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework none --yes'
-```
-
-Setup inside the container writes the image's framework to `FRAMEWORK` in `.env`.
-Run every remaining command for this demo inside the same container with
-`docker exec -e CLAW_SESSION_ID -w "$REPO_ROOT" ...`; `hyperloom-run` § Launch says how to launch through
-`docker exec`.
-
-When the demo is finished, ask the user whether to stop the container. If they say yes, run:
-
-```bash
-docker stop "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}"
-```
+In `docker` mode (`HYPERLOOM_RUN_MODE=docker`), `hyperloom-run` § Docker container
+picks the image, starts the container, runs setup in it and stops it at the end; with
+`baremetal` or no run mode, this demo runs on the host.
 
 ## Workload Preset
 
@@ -133,7 +87,8 @@ PY
 
 Follow `hyperloom-run` in this order, in the run mode resolved above:
 
-1. § Before every launch: install, the GPU probe, the host check.
+1. In `docker` mode, § Docker container; then § Before every launch: install, the GPU
+   probe, the host check.
 2. Show the launch plan: model path and whether it is a local model or the downloaded
    default, run mode and container, the preset flags above, and `USER_DATA_PATH`. Get
    the user's go-ahead.

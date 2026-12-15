@@ -419,14 +419,21 @@ workflows, not to bypass checks in this local ATOM example.
 
 ### `docker`
 
-Do **not** run `hyperloom setup` on the host.
-The example (workload) skill will start the container and run setup inside it.
+Do **not** run `hyperloom setup` on the host. Once `hyperloom-run` § Docker container
+has started the container, run setup inside it. ROCm and the framework come from the
+image, so it installs none; do not add `--skip-base-check`, so its base check
+validates the container:
+
+```bash
+docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" bash -lc \
+  'REPO_ROOT="$(pwd -P)"; PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework none --yes'
+```
 
 After writing `.env`, tell the user:
 
 - setup on the host is skipped in docker mode;
-- the demo skill starts the container as hyperloom-run's Docker container section says,
-  and runs setup inside it with `docker exec`;
+- the demo starts the container as `hyperloom-run` § Docker container says, and runs
+  setup inside it with the command above;
 - `FRAMEWORK` being unset after this skill is expected.
 
 This skill does not start a container. `HYPERLOOM_RUN_MODE` is recorded so the

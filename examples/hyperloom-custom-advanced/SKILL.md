@@ -20,54 +20,9 @@ Start every shell, inside Docker too, with `hyperloom-run` § Execution shell. I
 re-enter setup values that are already present. Do not copy secret values into the
 prompt, terminal output, reports or logs. Do not modify `USER_DATA_PATH`.
 
-When `HYPERLOOM_RUN_MODE=baremetal` or it is unset, run this demo directly in
-the current environment.
-
-When `HYPERLOOM_RUN_MODE=docker`, this skill owns the Docker setup. Use
-`HYPERLOOM_IMAGE` when it is set. Otherwise choose a recommended ROCm image for
-the selected framework. The image must already contain the framework; do not
-install the framework inside Docker.
-
-In docker mode:
-- If `hyperloom-setup` already ran, do **not** re-run setup on the host.
-- Read `HYPERLOOM_DOCKER_TARGET_HOST` from `.env` when present. If it names a
-  host different from `$(hostname)`, first SSH to that host and continue this
-  Docker setup there; do not start Docker on the login/current host.
-- Always run setup **inside the container** after `docker run`.
-- Pass `--install-framework none --yes` in the container because ROCm and the
-  framework must come from the image. Do **not** use `--skip-base-check`.
-- Do not launch the session on the host.
-
-Before replacing a failed or abandoned run (`docker run`, `install.sh`, or a new
-launch), run the GPU probe in `hyperloom-run` § Before every launch on the **docker
-host** and the host check where the session runs; never skip the user-approval step
-when the GPU probe or the host check finds a prior workload.
-
-Suggested Docker images:
-
-- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101`
-- `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
-- `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
-
-In Docker mode, start the container on `HYPERLOOM_DOCKER_TARGET_HOST` (or the current
-host when it is unset) as `hyperloom-run` § Docker container says, before running
-setup or the session.
-
-Then run the setup backend inside the container:
-
-```bash
-docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" bash -lc \
-  'REPO_ROOT="$(pwd -P)"; PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework none --yes'
-```
-
-After that, run all remaining commands for this run inside the same container
-with `docker exec -e CLAW_SESSION_ID -w "$REPO_ROOT" ...`; `hyperloom-run` § Launch says how to launch
-through `docker exec`. When the run is finished, ask the user whether to stop the container. If
-they say yes, run:
-
-```bash
-docker stop "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}"
-```
+In `docker` mode (`HYPERLOOM_RUN_MODE=docker`), `hyperloom-run` § Docker container
+picks the image for the chosen framework, starts the container, runs setup in it and
+stops it at the end; with `baremetal` or no run mode, this run is on the host.
 
 ## Workload Choices
 
@@ -178,7 +133,8 @@ RUN_FLAGS=(--framework "${FRAMEWORK:?FRAMEWORK missing}" --tp 2 --conc 32 --isl 
 
 Then follow `hyperloom-run` in this order, in the run mode resolved above:
 
-1. § Before every launch: install, the GPU probe, the host check.
+1. In `docker` mode, § Docker container; then § Before every launch: install, the GPU
+   probe, the host check.
 2. Show the launch plan: model path and its source, run mode and container, every flag
    in `RUN_FLAGS` with the defaults the session will take for the rest, and
    `USER_DATA_PATH`. Get the user's go-ahead.

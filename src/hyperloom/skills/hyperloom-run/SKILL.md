@@ -58,16 +58,32 @@ Do not modify `USER_DATA_PATH`, and never print the values of keys, tokens or cu
 headers from `.env`.
 
 In `docker` mode (`HYPERLOOM_RUN_MODE=docker`) start the container as
-[Docker container](#docker-container) says, with the image the demo skill chose. Run
-install, the host check and the launch inside it; run the GPU probe below on the docker
-host. Every `docker exec` that runs a block of this skill passes `-e CLAW_SESSION_ID`:
+[Docker container](#docker-container) says. Run setup, install, the host check and the
+launch inside it; run the GPU probe below on the docker host. Every `docker exec` that runs a block of this skill passes `-e CLAW_SESSION_ID`:
 the container does not inherit it, and it names `RUN_ENV`, the file later blocks find
 the session through, and the session's owner.
 
 ## Docker container
 
-In `docker` mode, start one long-running container on the docker host, from the
-workspace, with `HYPERLOOM_IMAGE` set to the image the demo skill chose:
+This section owns the container of every demo. With `HYPERLOOM_RUN_MODE` unset or
+`baremetal` there is none: everything runs on this host. With `docker`:
+
+- **Where.** When `.env` names a `HYPERLOOM_DOCKER_TARGET_HOST` other than
+  `$(hostname)`, SSH to that host first and run everything below there; never start
+  the container on a login host.
+- **Which image.** Keep `HYPERLOOM_IMAGE` when it is set. Otherwise ask the user for a
+  `vllm` or `sglang` image and set `HYPERLOOM_IMAGE` to one of these, matching the
+  cards for SGLang; for ATOM, the `hyperloom-qwen3-14b-fp8-12h` demo's ATOM section
+  picks the image. The framework comes from the image: never install one inside the
+  container.
+  - `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101`
+  - `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
+  - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
+- **Before `docker run`** in place of a failed or abandoned run, run the GPU probe of
+  [Before every launch](#before-every-launch) on the docker host, and never skip its
+  approval step.
+
+Start one long-running container on the docker host, from the workspace:
 
 ```bash
 export REPO_ROOT="$(pwd -P)"
@@ -96,6 +112,19 @@ workspace, add matching `-v host_path:host_path` mounts. The container trusts th
 this host trusts: the host's `SSL_CERT_FILE` if it names a file, else the system bundle,
 is mounted read-only; `SSL_CERT_FILE` points the Python clients of the LLM gateway and
 the KB service at it, `NODE_EXTRA_CA_CERTS` the Claude CLI.
+
+Then run setup inside the container as `hyperloom-setup` § Step 4 `docker` says (ATOM:
+as the 12h demo's ATOM section says), even when setup already ran on the host, and never
+run it on the host again. It writes the
+image's framework to `FRAMEWORK` in `.env`. Every later block of this skill and the demo
+runs in this container through `docker exec -e CLAW_SESSION_ID -w "$REPO_ROOT"`;
+[Launch](#launch) says how a launch goes through it.
+
+When the run is finished, ask the user whether to stop the container, and only on a yes:
+
+```bash
+docker stop "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}"
+```
 
 ## Before every launch
 
