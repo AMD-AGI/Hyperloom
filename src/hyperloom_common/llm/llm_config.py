@@ -53,6 +53,9 @@ class OpenAIClientConfig:
 
 _OPENAI_BASE_URL_ENV = "OPENAI_BASE_URL"
 
+#: The prefixes of the two LLM gateways' settings (``ANTHROPIC_BASE_URL``, ``OPENAI_API_KEY``, ...).
+LLM_GATEWAY_ENV_PREFIXES: tuple[str, ...] = ("ANTHROPIC_", "OPENAI_")
+
 # Subscription credential minted by ``claude setup-token``.
 CLAUDE_OAUTH_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 
@@ -949,6 +952,7 @@ __all__ = [
     "ANTHROPIC_CONNECT_RETRIES",
     "ANTHROPIC_CREDENTIAL_ENV_ORDER",
     "ANTHROPIC_SYNTHESIZABLE_KEY_ENVS",
+    "LLM_GATEWAY_ENV_PREFIXES",
     "ANTHROPIC_TRANSPORT_HTTP",
     "ANTHROPIC_TRANSPORT_SDK",
     "AnthropicMessageResult",

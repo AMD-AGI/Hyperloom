@@ -13,10 +13,10 @@ from pathlib import Path
 
 from hyperloom.common.preflight.preflight_env import dotenv_is_authoritative
 from hyperloom.host_setup import ASSETS_DIR
+from hyperloom_common.llm.llm_config import LLM_GATEWAY_ENV_PREFIXES
 
 _INSTALL_BAREMETAL_SH = ASSETS_DIR / "install_baremetal.sh"
 
-_AMBIENT_LLM_ENV_PREFIXES = ("ANTHROPIC_", "OPENAI_")
 _AMBIENT_LLM_ENV_KEYS = {
     "LLM_GATEWAY_KEY",
     "CLAUDE_MODEL",
@@ -52,11 +52,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def _scrub_ambient_setup_env(env: dict[str, str]) -> None:
     """Keep the setup skill's freshly-written .env authoritative."""
     for key in list(env):
-        if (
-            key in _AMBIENT_LLM_ENV_KEYS
-            or key in _AMBIENT_RUNTIME_ENV_KEYS
-            or key.startswith(_AMBIENT_LLM_ENV_PREFIXES)
-        ):
+        if key in _AMBIENT_LLM_ENV_KEYS or key in _AMBIENT_RUNTIME_ENV_KEYS or key.startswith(LLM_GATEWAY_ENV_PREFIXES):
             env.pop(key, None)
 
 

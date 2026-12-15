@@ -52,6 +52,7 @@ from pathlib import Path, PurePosixPath
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_SECRET_ENV_NAMES, agent_cli_inherits_secrets
 from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.llm.llm_config import LLM_GATEWAY_ENV_PREFIXES
 from hyperloom_common.shared_storage import child_umask, create_shared_file, make_shared_dirs, write_shared_text
 from hyperloom.sandbox import RunSettings, Sandbox, SandboxGone, SandboxUnavailable
 from hyperloom.frameworks.traits import sandbox_env
@@ -76,9 +77,6 @@ LAUNCHER, PROCS = "hl-launch.sh", "hl-procs.sh"
 _SCRIPT_MODE = 0o755
 #: How long a start waits, in tenths of a second, for the launcher to write its pid.
 _START_TENTHS = 100
-
-#: Prefixes of the LLM gateway's settings a command takes from this host's environment besides the agent CLI's names.
-FORWARDED_PREFIXES = ("ANTHROPIC_", "OPENAI_")
 
 LAUNCH_SCRIPT = f"""#!/bin/bash
 # hl-launch.sh RUN N LOG CWD: run $HL_COMMAND in CWD, in a session of its own, its output appended to LOG; write
@@ -144,7 +142,7 @@ def forwarded_env(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def _forwarded(name: str, secrets: bool) -> bool:
-    gateway = name.startswith(FORWARDED_PREFIXES)
+    gateway = name.startswith(LLM_GATEWAY_ENV_PREFIXES)
     if name in AGENT_CLI_SECRET_ENV_NAMES or (gateway and is_credential_env_name(name)):
         return secrets
     return gateway or name in AGENT_CLI_ENV_NAMES
