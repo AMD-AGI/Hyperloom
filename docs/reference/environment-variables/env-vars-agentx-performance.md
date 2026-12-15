@@ -91,7 +91,7 @@ output-throughput grading.
 | Variable                       | Default                       | Description                                                                                                                                                                                       |
 |--------------------------------|-------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `HYPERLOOM_PERF_NOISE_PCT`     | `5.0`                         | Noise band in percent applied to the guards. A candidate whose slow tail, total token throughput or decode speed sits within this band of the anchor is not considered worse on that axis; the median has its own fixed bar and is not subject to the band. The default is the top of the 1–5% run-to-run noise upstream records for this workload. An unparseable value raises `EnvValueError` naming the variable, rather than grading against a band nobody chose. |
-| `HYPERLOOM_AGENTX_EARLY_STOP`  | `shadow`                      | AgentX checkpoint after 1800 s of profiling: the round's median interactivity over the requests finished by then, against the reference's own first 1800 s. The ruling is written to `agentx_checkpoint.json` in the round's slot. `enforce` stops an explore test that trails by more than 2%; `shadow` only writes the ruling; `off` skips the checkpoint. Any other value raises `EnvValueError`. A reference measured without a checkpoint median is never compared. A session reads it once at start, keeps the mode in `MB-manifest.json`, and judges only explore tests under `p50_interactivity`; see [Run a multi-branch session](../../how-to/run-multibranch.md#environment). |
+| `HYPERLOOM_AGENTX_EARLY_STOP`  | `shadow`                      | AgentX checkpoint after 1800 s of profiling: the round's median interactivity over the requests finished by then, against the reference's own first 1800 s. The ruling is written to `agentx_checkpoint.json` in the round's slot. `enforce` stops an explore test that trails by more than 2%; `shadow` only writes the ruling; `off` skips the checkpoint. Any other value raises `EnvValueError`. A reference measured without a checkpoint median is never compared. A session reads it once at start, keeps the mode in `MB-manifest.json`, and judges only explore tests under `p50_interactivity`; see [Run a Hyperloom session](../../how-to/run-multibranch.md#environment). |
 
 ## MLPerf agentic backend
 
@@ -112,7 +112,7 @@ every candidate to the harness's inline accuracy (`scores.json` `score`) against
 baseline's smoke score, within the usual accuracy tolerance. A round with
 unscored turns, or over the 10% error-rate ceiling, fails that gate. A baseline
 without a fully scored inline accuracy stops the session
-(`baseline_accuracy_failed`), so the gate is never left without a reference.
+(`prelude_baseline_failed`), so the gate is never left without a reference.
 
 Search runs the 150-trajectory smoke set. The canonical 613-trajectory
 submission is not run by Hyperloom: run `run_agentic.sh full` and upstream

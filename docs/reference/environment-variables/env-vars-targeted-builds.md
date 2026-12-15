@@ -1,23 +1,22 @@
 ---
 myst:
     html_meta:
-        "description": "Targeted build (Rung 5) variables for Hyperloom: aiter JIT directory, GPU target architecture, and framework Python interpreter."
-        "keywords": "Hyperloom, environment variables, targeted builds, Rung 5, PYTORCH_ROCM_ARCH, aiter"
+        "description": "Native and targeted build variables for Hyperloom: aiter JIT directory, GPU target architecture, and the build.env a session's native builds read."
+        "keywords": "Hyperloom, environment variables, targeted builds, native builds, PYTORCH_ROCM_ARCH, INFERENCE_OPTIMIZER_AITER_JIT_DIR, aiter"
 ---
-# Hyperloom Targeted builds (Rung 5)
+# Hyperloom native and targeted builds
 
-These variables control the Rung-5 compiled-component acquisition
-step (AITER FP4/MLA/NSA kernels, sgl-kernel, and vLLM from source).  All are
-optional; defaults are safe for standard single-node deployments.
+These variables control how compiled components (AITER FP4/MLA/NSA kernels,
+sgl-kernel, and vLLM from source) are built. All are optional.
 
 | Variable | Default | Description |
 |---|---|---|
 | `INFERENCE_`<br>`OPTIMIZER_`<br>`AITER_JIT_DIR` | Aiter default | Per-attempt override set automatically to `<attempt_root>/aiter_jit` by each targeted build.  Override manually only when you need the global JIT cache to point at a pre-built location; leaving it unset lets each build use its own isolated directory. |
 | `PYTORCH_ROCM_ARCH` | Detected | Explicit GPU target architecture (e.g. `gfx942`, `gfx950`) injected into each compile.  Set automatically to the arch of the session's card; operator-override applies to bare-metal installs outside the session.  **Compile target only — it does not participate in architecture detection.**  It names the archs a wheel is *built* for, not the installed device, so provenance ignores it entirely and resolves `gfx_arch` from `HYPERLOOM_GFX_ARCH`, then the session's card (see [GPU card](env-vars-gpu-card.md)). |
 
-A multi-branch session's native builds read these from the `build.env` that
+A session's native builds read these from the `build.env` that
 `python -m hyperloom.toolbox.build_setup` writes; source it before
-`hyperloom-multibranch run` rather than setting them by hand:
+`hyperloom run` rather than setting them by hand:
 
 | Variable | Default | Description |
 |---|---|---|
