@@ -276,16 +276,18 @@ AGENTX_JUDGE_SYSTEM_PROMPT = _TEMPLATE.format(**asdict(_WITHOUT_PLAYBOOK), slots
 AGENTX_PLAYBOOK_JUDGE_PROMPT = _TEMPLATE.format(**asdict(_WITH_PLAYBOOK), slots=_AGENTX_SLOTS)
 
 
-def _version(system: str) -> str:
+def prompt_version(system: str) -> str:
+    """The version of the judge prompt whose system prompt is ``system``, derived from its text."""
+
     return hashlib.sha256(f"{system}\n{REPLY_FORMAT}\n{LAUNCH_CONFIG_ONLY}".encode()).hexdigest()[:VERSION_HEX]
 
 
 #: The judge prompt's version in the session's manifest fingerprint, derived from its text as the specialist prompts';
 #: the second is that of a session that plays a playbook, the last two those of an AgentX session.
-JUDGE_PROMPT_VERSION = _version(JUDGE_SYSTEM_PROMPT)
-PLAYBOOK_JUDGE_PROMPT_VERSION = _version(PLAYBOOK_JUDGE_PROMPT)
-AGENTX_JUDGE_PROMPT_VERSION = _version(AGENTX_JUDGE_SYSTEM_PROMPT)
-AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION = _version(AGENTX_PLAYBOOK_JUDGE_PROMPT)
+JUDGE_PROMPT_VERSION = prompt_version(JUDGE_SYSTEM_PROMPT)
+PLAYBOOK_JUDGE_PROMPT_VERSION = prompt_version(PLAYBOOK_JUDGE_PROMPT)
+AGENTX_JUDGE_PROMPT_VERSION = prompt_version(AGENTX_JUDGE_SYSTEM_PROMPT)
+AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION = prompt_version(AGENTX_PLAYBOOK_JUDGE_PROMPT)
 
 
 __all__ = [
@@ -299,5 +301,6 @@ __all__ = [
     "PLAYBOOK_JUDGE_PROMPT",
     "PLAYBOOK_JUDGE_PROMPT_VERSION",
     "REPLY_FORMAT",
+    "prompt_version",
     "PromptParts",
 ]

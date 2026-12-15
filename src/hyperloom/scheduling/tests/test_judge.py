@@ -24,7 +24,7 @@ from hyperloom.contracts.blackboard.records import (
     TestRecord,
 )
 from hyperloom.contracts.blackboard.vocab import FrontierBasis, MergeOutcome
-from hyperloom.contracts.toolbox import BuildStatus
+from hyperloom.contracts.toolbox import BuildStatus, WorkloadKind
 from hyperloom.contracts.judgement import Verdict
 from hyperloom.blackboard import STALL_TESTS, LocalBlackboard
 from hyperloom.blackboard.rsi.frontier import (
@@ -55,6 +55,7 @@ from hyperloom.scheduling.judge import (
     envelope_holds,
     held_branches,
     hold_decision,
+    judge_prompt_version,
     parse_decision,
     queued_intents,
     render_prompt,
@@ -627,6 +628,23 @@ def test_prompt_weighs_an_early_stop_against_the_explore_time_left() -> None:
 
     assert "refill the free slots rather than stop the session" in prose
     assert "an early stop is your judgement that the time left cannot be spent at all" in prose
+
+
+@pytest.mark.parametrize(
+    ("kind", "playbook", "version"),
+    [
+        (WorkloadKind.INFERENCEX, False, JUDGE_PROMPT_VERSION),
+        (WorkloadKind.INFERENCEX, True, PLAYBOOK_JUDGE_PROMPT_VERSION),
+        (WorkloadKind.AGENTX, False, AGENTX_JUDGE_PROMPT_VERSION),
+        (WorkloadKind.AGENTX, True, AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION),
+        (WorkloadKind.SCRIPTABLE, False, JUDGE_PROMPT_VERSION),
+        (WorkloadKind.SCRIPTABLE, True, PLAYBOOK_JUDGE_PROMPT_VERSION),
+    ],
+)
+def test_the_recorded_judge_prompt_version_is_that_of_the_system_prompt_the_session_is_judged_with(
+    kind: WorkloadKind, playbook: bool, version: str
+) -> None:
+    assert judge_prompt_version(kind, playbook=playbook) == version
 
 
 def test_the_prompt_version_is_derived_from_the_prompt_text() -> None:
