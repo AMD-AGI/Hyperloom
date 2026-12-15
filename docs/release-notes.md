@@ -22,6 +22,104 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A hosted grant states all four totals or `max_runtime_sec` alone.** **Breaking:** `HYPERLOOM_GRANT_LIMITS` states
+  `max_sandboxes`, `max_gpus`, `max_runtime_sec` (each at least 1) and `gpu_hours` (above 0), or `max_runtime_sec`
+  alone for a run measured on the app container's own cards; any other set, or a smaller total, stops the run at
+  start-up, naming the variable. A session measured in the grant's sandboxes refuses a runtime-only grant. See
+  [Upgrade](reference/upgrade.md#required-hyperloom_grant_limits-states-all-four-totals-or-max_runtime_sec-alone).
+
+- **The inference suite has no golden use setting.** **Breaking:** a suite `config.yaml` has no `server.golden` and a
+  `launch.json` no `golden_use`; one an earlier release wrote with the key is refused as an unknown key. A round
+  applies the base's golden layer whenever the base has one, as before. See
+  [Upgrade](reference/upgrade.md#required-an-inference-suite-config-or-launch-names-no-golden-use).
+
+- **The sealed runner installs from `src/inference_suite/runner.lock`.** The duplicate `requirements/runner.lock` and
+  `requirements/runner-cp314.lock` are deleted; each runner cache entry is rebuilt once, on the first session that
+  uses it. See [Upgrade](reference/upgrade.md#required-the-sealed-runners-lock-is-srcinference_suiterunnerlock).
+
+- **A hosted campaign spec's `multibranch` fields are checked with the rest of the spec.** The scalar fields of
+  `multibranch` are typed by the spec validator and `contracts/campaign_spec.v1.schema.json`: a malformed one is
+  refused at the entry, before the installer, together with every other problem of the spec and in the validator's
+  wording. A whole-number field may be written `8.0`, and `multibranch.conc_sweep_concs` is passed to `run` sorted
+  and without duplicates. See
+  [Upgrade](reference/upgrade.md#recommended-a-hosted-campaign-specs-multibranch-fields-are-checked-with-the-rest-of-the-spec).
+
+- **The session reads its own inputs only in the form it writes.** **Breaking** for a writer outside Hyperloom: an
+  AgentX benchmark point turns AgentX on only with `agentx: {enabled: true, ...}` (`agentx: true` and enabling words
+  no longer do) and is refused when it carries `agentx.concurrency` or `agentx.failed_request_threshold`; the trace
+  tool no longer reads `capture_folder` or `graph_capture_path` from a request; a `server_ready_at` stamp counts only
+  as `<ready_unix> <boot_sec>`. See
+  [Upgrade](reference/upgrade.md#required-the-session-reads-its-own-inputs-only-in-the-form-it-writes).
+
+- **Session files and messages that changed.** A new session directory has no empty `MB-final/`; the AgentX
+  checkpoint tally counts a committed explore test as `COMMITTED` (was `KEEP`); a cancelled round's record says
+  "the session cancelled this action ..." (its `error_class` stays `orchestrator_cancelled`); `power.json` names a
+  failed amd-smi call in `AmdSmiError`'s words; the disk preflight error says `need=<N>GB`; `--max-latency-ms` help
+  and the latency-budget stop explanation say "candidate"; the preflight and `install.sh` warnings no longer name
+  the Orchestration agent; and a rule pack naming the kind `arg_value` or `kernel_table` is refused as an unknown
+  kind. See [Upgrade](reference/upgrade.md#recommended-session-files-and-messages-that-changed).
+
+- **The session profile reads more model configs and drops the legacy roofline ceiling.** The model summary reads
+  experts per token from `num_experts_per_token` (Kimi-K3), `top_k_experts` (Gemma-4) and `moe_topk` as well as
+  `num_experts_per_tok`. `roofline_ceiling` is empty when the card has no vendor compute peak at the checkpoint's
+  precision or the config lacks the attention sizes; the top-down decode ceiling that answered then is gone. See
+  [Upgrade](reference/upgrade.md#recommended-session-files-and-messages-that-changed).
+
+- **An enablement's SGLang wheel build may take 90 minutes.** Provisioning runs its ROCm probes with a 30-second
+  timeout and an SGLang checkout's wheel build with a 90-minute limit, instead of 30 minutes for every command, so a
+  wheel build of 30 to 90 minutes no longer fails the provision.
+
+- **Credential redaction masks more.** Persisted diagnostics also mask PEM private key blocks, `ASIA` AWS keys,
+  presigned-URL signatures, `ocp-apim-subscription-key=` and `x-authorization=` assignments and the value after a
+  `--*-key`, `--*-token`, `--*-secret`, `--*-password` or `--*-credential` flag. Argv redaction judges a
+  `--flag=value` word by the name before the `=`. Experience KB collection screens with the same rule table. See
+  [Upgrade](reference/upgrade.md#recommended-credential-redaction-masks-more).
+
+- **Codex overrides keep characters past ASCII; inherited attribution headers parse as the clients parse them.**
+  Codex `-c` provider overrides carry such characters raw instead of `\u`-escaped (one past the Basic Multilingual
+  Plane was an escape TOML refuses). Attribution inherited from `*_CUSTOM_HEADERS` reads no header map from a JSON
+  list and skips an empty-named key. See
+  [Upgrade](reference/upgrade.md#optional-codex-overrides-and-inherited-attribution-headers).
+
+- **`HYPERLOOM_RESOLVED_FRAMEWORK` and `HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON` are no longer read.** Framework, aiter
+  and torch versions and source roots come from the session's own interpreter, `$VIRTUAL_ENV` and the install-parent
+  globs. See [Upgrade](reference/upgrade.md#recommended-drop-variables-hyperloom-no-longer-reads).
+
+- **The Experience KB SDK publishes a complete Experience in one call.** **Breaking** for Python that uses
+  `hyperloom_kb`: the staged write (`RemoteExperienceKB.begin`, `ExperienceStart`, `RemoteExperienceSession`,
+  `NoOpExperienceSession`) is replaced by `RemoteExperienceKB.publish(experience, files)`; `RemoteExperienceKB.from_env`,
+  the read trace sink, `RetrievalResult`, the `ExperienceStore` and `QueryViewStore` protocols and the test-only
+  `to_dict`/`from_dict` methods are removed, and a malformed schema ref is refused. See
+  [Upgrade](reference/upgrade.md#required-the-experience-kb-sdk-publishes-a-complete-experience-in-one-call).
+
+- **The agent runtime is part of `hyperloom.specialist`.** **Breaking** for out-of-tree Python:
+  `hyperloom.agent_runtime` is gone; its launch modules are `hyperloom.specialist.launch` and each backend's launch
+  code is its own module under `hyperloom.specialist.backends` (`base`, `cli_config`, `claude`, `codex`, `dsh`).
+  `hyperloom.agents.framework` is removed (`hyperloom.build_runtime.isolation`,
+  `hyperloom.toolbox.tools.github_search`), and `hyperloom.sandbox` no longer re-exports `hyperloom.sandbox.socket`.
+  Persisted names are unchanged. See
+  [Upgrade](reference/upgrade.md#recommended-the-agent-runtime-is-hyperloomspecialistlaunch-and-hyperloomspecialistbackends)
+  and [Upgrade](reference/upgrade.md#required-session-scheduling-toolbox-sandbox-and-blackboard-names-moved-or-removed).
+
+- **Python names moved to their one owner or removed.** **Breaking** for out-of-tree Python; no command, flag,
+  policy key or persisted name changes. `hyperloom.common.round_measurement` and `.agentx_workload` moved to
+  `hyperloom.rounds`, `.launch_credentials` to `hyperloom.launch` and `.bringup` to
+  `hyperloom.enablement.bringup.boot_observation`; the roofline ceiling is `decode_ceiling_tok_per_sec`;
+  `AnthropicCompletionRequest` and `aanthropic_completion` are in `hyperloom_common.llm.claude_oneshot`;
+  `hyperloom.rounds.stop_attribution` is `round_stops`; the rejection codes are `RejectionCode` members; the `MB_`
+  code constants drop the prefix (the `"MB_*"` policy keys stay); and many internal names moved or went. See
+  [Upgrade](reference/upgrade.md#required-hyperloom_common-names-moved-or-removed),
+  [Upgrade](reference/upgrade.md#required-hyperloomcommon-enablement-and-roofline-names-moved-or-removed),
+  [Upgrade](reference/upgrade.md#required-inference_suite-measure-and-round-names-moved-or-removed) and
+  [Upgrade](reference/upgrade.md#required-session-scheduling-toolbox-sandbox-and-blackboard-names-moved-or-removed).
+
+- **Docs: pages moved, and the reference matches the code.** `experience-kb-framework.md` is
+  `reference/experience-kb-publication.md`, the Local Recipe KB section is in `reference/integrate-kb.md`, the
+  KernelForge long-horizon state page is `components/kernelforge/reference/campaign-state.md`, and the KernelForge
+  deployment-modes and fusion-lane variable pages are removed. The environment-variable reference no longer lists
+  variables nothing reads, and the demo skills leave the Docker container steps to `hyperloom-run` and
+  `hyperloom-setup`. See [Upgrade](reference/upgrade.md#optional-documentation-pages-that-moved).
+
 - **The multi-branch modules are part of `hyperloom`; module paths changed.** **Breaking:** the
   `hyperloom_multibranch` package is gone and its modules are `hyperloom`'s (`hyperloom_multibranch.scheduling` is
   `hyperloom.scheduling`, but the modules a session is built from are `hyperloom.session`'s, `hyperloom_multibranch.cli` is `hyperloom.cli.session`, the former `hyperloom.cli` module
