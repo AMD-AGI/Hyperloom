@@ -94,7 +94,7 @@ from hyperloom.measure.framework.table_modules import named_table_modules
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.measure.user_tree import UserTreeError, session_tree
 from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
-from hyperloom_common.tunableop import DEVICE_ORDINALS
+from hyperloom_common.tunableop import DEVICE_ORDINALS, device_table_path
 
 
 #: ``KernelArtifact.metadata["load"] = {"via": ..., ...}`` says how the service picks an artifact up. Only one form is supported:
@@ -106,10 +106,9 @@ LOAD_VIA_ENV_FILE = "env_file"
 LOAD_ROWS_ONLY_KEY = "rows_only"
 #: Kernel kinds whose artifacts are loaded as files through a variable; others have no loading convention yet.
 LOADABLE_KERNEL_KINDS = frozenset({KernelKind.GEMM})
-#: Variables whose value PyTorch turns into one file per device: TunableOp reads ``<stem><ordinal><extension>`` (``x.csv``
-#: is read as ``x0.csv`` on device 0, ``x1.csv`` on device 1; the ordinal counts the devices the process sees, so a test
-#: on N cards reads 0..N-1). A table loaded through one of them is placed under the name the variable holds and under the
-#: name of each of the ``DEVICE_ORDINALS`` of a node, so a test on any number of its cards finds its file.
+#: Variables whose value PyTorch turns into one file per device (:func:`hyperloom_common.tunableop.device_table_path`). A
+#: table loaded through one of them is placed under the name the variable holds and under the name of each of the
+#: ``DEVICE_ORDINALS`` of a node, so a test on any number of its cards finds its file.
 PER_DEVICE_TABLE_ENVS = frozenset({TUNABLEOP_TABLE_ENV})
 TABLE_EXTENSION = ".csv"
 #: Directories an editable-installed source tree may live in and still count as part of the image.
@@ -724,7 +723,8 @@ def _table_attachments(artifact: KernelArtifact, env_name: str) -> tuple[Attachm
     stem = f"k-{artifact.sha256[:16]}"
     if env_name not in PER_DEVICE_TABLE_ENVS:
         return (AttachmentRef(stem, "file", artifact.sha256),)
-    names = [stem + TABLE_EXTENSION, *(f"{stem}{ordinal}{TABLE_EXTENSION}" for ordinal in DEVICE_ORDINALS)]
+    named = stem + TABLE_EXTENSION
+    names = [named, *(device_table_path(named, ordinal).name for ordinal in DEVICE_ORDINALS)]
     return tuple(AttachmentRef(name, "file", artifact.sha256) for name in names)
 
 
