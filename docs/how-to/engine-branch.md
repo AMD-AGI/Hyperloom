@@ -79,6 +79,12 @@ see [Run a Hyperloom session](run-multibranch.md).
 8. **FINAL and CLOSE** are the session's, as in any session: FINAL reproduces the integration head and the best
    branch head alike, whoever's keeps they hold.
 
+A session taken up again (`hyperloom run --resume`, or the next leg of a session run as a chain of jobs) lets each
+engine go on warm: its new branch opens from the integration head on the directions its last branch had not
+closed, with that branch's dossier, and no map is made or reviewed again. An engine that closed every direction it
+was given gets no new branch. The engine's own session is not taken up: it is a new branch and a new engine. The
+other cases are under [Resuming a stopped session](run-multibranch.md#resuming-a-stopped-session).
+
 A map you already have is given with `--agent-directions` (and its dossier with `--agent-dossier`); a session that
 should stop once the map is made, for a review offline, takes `--stop-after-map`. All of these are described under
 [Options of `run`](run-multibranch.md#options-of-run).
