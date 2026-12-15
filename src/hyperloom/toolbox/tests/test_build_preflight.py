@@ -516,6 +516,18 @@ def test_the_toolbox_interpreter_and_tree_are_among_what_65534_must_reach(ready:
     assert checked["the sgl_kernel checkout"] == ready.sources / "sgl_kernel" / ("3" * 40)
 
 
+def test_the_other_directories_the_builder_imports_from_are_among_what_65534_must_reach(
+    ready: PreflightSite, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def others() -> list[Path | None]:
+        return [path for what, path, _ in preflight._reach_items(ready, []) if what == "the toolbox's other packages"]
+
+    monkeypatch.setattr(preflight, "BESIDE_SOURCE", ())
+    assert others() == []
+    monkeypatch.setattr(preflight, "BESIDE_SOURCE", (tmp_path / "libs", tmp_path / "tools"))
+    assert others() == [tmp_path / "libs", tmp_path / "tools"]
+
+
 # --- what no other user may change ----------------------------------------------------------------------------------
 
 

@@ -58,9 +58,9 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.common.isolation.bwrap import SYSTEM_ROOTS, BwrapPolicy, BwrapPolicyError
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.cpu_list import cpu_list, runnable_cpus
 
-import hyperloom
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation, NoIsolation, bwrap_isolation
 from hyperloom.common.isolation.confinement import (
     Confinement,
@@ -84,6 +84,7 @@ from hyperloom.measure.runner.native.recipes import confined_environment
 from hyperloom.measure.runner.native.service import Build, Staged
 
 __all__ = [
+    "BESIDE_SOURCE",
     "BUILD_CPUS_ENV",
     "BUILD_CPUS_KEY",
     "ChildInterpreter",
@@ -122,8 +123,12 @@ BUILD_CPUS_KEY = "build_cpus"
 _LOWEST_PRIORITY = "19"
 #: The level of a stand-in that runs the compile as this process's own user (a test's; never a deployment's).
 _NOT_ISOLATED = "none"
-#: The directory this process imports ``hyperloom`` from: the child imports the builder from the same tree.
-SOURCE_ROOT = Path(hyperloom.__file__).resolve().parent.parent
+#: The directory this process imports ``hyperloom`` from: the child imports the builder from the same tree. It is
+#: told by this file's own place, which is this package's whatever importing the package's name gives.
+SOURCE_ROOT = Path(__file__).resolve().parents[4]
+#: The other directories this process imports the app's packages from: the builder imports from them too. None
+#: where the packages are side by side.
+BESIDE_SOURCE = import_roots(Path(__file__).resolve().parents[3])[1:]
 _PROBE_TIMEOUT_SEC = 10
 #: What the child runs under ``python -I``: the builder of ``argv[1]``'s tree, refused if it resolves anywhere else.
 _CHILD_BOOTSTRAP = """\
@@ -135,6 +140,19 @@ from hyperloom.measure.runner.native import child
 if not Path(child.__file__).resolve().is_relative_to(source):
     sys.exit(f"the build child resolved the builder to {child.__file__}, not to the tree under test {source}")
 sys.exit(child.main(sys.argv[2:]))
+"""
+#: The same for a tree that keeps what the builder imports in other directories too: ``argv[2]`` names them, joined
+#: as an import path is, and they follow the builder's own.
+_CHILD_BOOTSTRAP_BESIDE = """\
+import os
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).resolve()
+sys.path[:0] = [str(source), *sys.argv[2].split(os.pathsep)]
+from hyperloom.measure.runner.native import child
+if not Path(child.__file__).resolve().is_relative_to(source):
+    sys.exit(f"the build child resolved the builder to {child.__file__}, not to the tree under test {source}")
+sys.exit(child.main(sys.argv[3:]))
 """
 _WORK = "work"
 _MARGIN_SEC = 300
@@ -285,11 +303,13 @@ def local_isolation(network_probe: Callable[[str], bool] = private_network) -> I
 class ChildInterpreter:
     """What runs the build child: ``python`` under ``-I``, importing the builder from ``source`` (by default this process's
     own interpreter and the tree it runs from), at the lowest CPU priority and, when ``cpus`` names any (the site's
-    build CPUs, :func:`build_cpus`), only on those."""
+    build CPUs, :func:`build_cpus`), only on those. ``beside`` names the other directories the builder imports from,
+    after its own (by default this process's; none where the app's packages are side by side)."""
 
     python: str = sys.executable
     source: Path = SOURCE_ROOT
     cpus: str = ""
+    beside: tuple[Path, ...] = BESIDE_SOURCE
 
     def command(self, work: Path) -> list[str]:
         """The child's command line for the laid tree in ``work``.
@@ -297,7 +317,10 @@ class ChildInterpreter:
         Raises:
             BuildInfraError: ``nice``, or ``taskset`` where there are CPUs to pin to, is not on ``PATH``.
         """
-        return [*_cpu_prefix(self.cpus), self.python, "-I", "-c", _CHILD_BOOTSTRAP, str(self.source), str(work)]
+        program = [_CHILD_BOOTSTRAP, str(self.source)]
+        if self.beside:
+            program = [_CHILD_BOOTSTRAP_BESIDE, str(self.source), os.pathsep.join(map(str, self.beside))]
+        return [*_cpu_prefix(self.cpus), self.python, "-I", "-c", *program, str(work)]
 
 
 def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ: Mapping[str, str]) -> BwrapPolicy:
@@ -331,6 +354,7 @@ def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ:
         *toolchain_paths(environ, child.python, writable=writable),
         *toolchain_paths(environ, laid.machine.python, writable=writable),
         child.source,
+        *child.beside,
         *(path for path in (laid.image_root, laid.tracked) if not _laid_in(work, path)),
         *laid.linked,
         *laid.recipe.reads,
