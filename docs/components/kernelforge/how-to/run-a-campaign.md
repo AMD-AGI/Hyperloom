@@ -17,9 +17,8 @@ Before running a campaign, ensure you have the following.
 
 - Hyperloom installed (`pip install -e ".[forge]"`; see {doc}`Quickstart </components/kernelforge/quickstart>`).
 - Agent credentials, for Claude or Codex:
-  - Claude: a logged-in `claude` CLI for in-session mode, or
-    `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` / a gateway's
-    `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` for headless runs.
+  - Claude: a logged-in `claude` CLI, or `CLAUDE_CODE_OAUTH_TOKEN` /
+    `ANTHROPIC_API_KEY` / a gateway's `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`.
   - Codex: `OPENAI_BASE_URL` + `OPENAI_API_KEY`, selected with
     `--agent-backend codex` or by configuring only the OpenAI side.
 - A ROCm environment with the target GPU (for example `gfx950`).
@@ -71,8 +70,8 @@ The flags that decide what a campaign is:
 - `--driver` — the measurement driver. The loop treats it as a black box,
   talks to it over stdout, and blocks edits to it.
 - `--kernel-backend` — which backend's domain knowledge is injected into the agent's
-  prompt: one of `assembly`, `ck`, `flydsl`, `triton`, `gluon`, `aiter`, `hip`,
-  `hipblaslt`, or `ave`, written as the bare `<backend>` key.
+  prompt, written as the bare `<backend>` key; the
+  {doc}`architecture </components/kernelforge/conceptual/architecture>` lists them.
 - `--snr-threshold` — the correctness gate in dB, fixed for the campaign.
 - `--max-hours` — the wall-clock budget (minimum 1.0). The campaign is
   time-driven; it does not stop at a fixed iteration count. It stops opening
@@ -95,8 +94,8 @@ For a multi-file operator or a whole repository (for example AITER), add
 knowledge-base identity; `--kernel` stays the anchor.
 
 To optimize compiler-emitted ASM, use `--kernel-backend assembly` with the original
-Python launcher as the anchor. Automatic capture currently supports a single explicit
-FlyDSL compile call. It can follow a source-language campaign as an optional second stage. See
+Python launcher as the anchor. Automatic capture takes one direct FlyDSL compile call,
+one Triton or Gluon `kernel[grid](...)` launch, or one `compile_hip` call. It can follow a source-language campaign as an optional second stage. See
 {doc}`Assembly candidates </components/kernelforge/how-to/assembly>` for the compiler,
 launcher, and measurement contract.
 
@@ -139,10 +138,7 @@ ls  "$W/forge_experiments/lessons/"            # per-iteration factual records
 git -C "$W" log --oneline forge-optimize       # the commits the loop kept
 ```
 
-Lessons distilled from the run accumulate under
-`knowledge_base/<backend>/learned/`, rooted at `$KERNELFORGE_PROJECT_ROOT`
-(default `~/.cache/hyperloom/kernelforge`) -- not in the installed package.
-
-For the two ways to launch and bill a run — Claude Code in-session and the
-unattended autonomous loop — see
-{doc}`Deployment modes </components/kernelforge/reference/deployment-modes>`.
+Lessons distilled from the run are written per iteration to
+`forge_experiments/lessons/`, summed up in `forge_experiments/insights.md`, and
+recorded in the {doc}`experience store </components/kernelforge/reference/experience-store>`
+when one is configured -- never in the installed package.
