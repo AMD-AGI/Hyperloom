@@ -13,11 +13,15 @@ name: Beta 1 checks
 #
 # Each push gets its own run: nothing here cancels a run for the one after it, so a commit keeps its verdict.
 #
+# The name is a pattern, here and in the four triggers: a branch cut from this one, named with its name and more
+# after it, is held to the same runs with no line of its own, so nothing is left to take out when it is merged
+# back.
+#
 # This file and the branch's name in the four triggers go when the branch is merged: main has both checks in its
 # own workflows.
 on:
   push:
-    branches: [Hyperloom2.0-beta1]
+    branches: ["Hyperloom2.0-beta1*"]
 
 permissions:
   contents: read
