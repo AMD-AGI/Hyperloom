@@ -15,7 +15,7 @@ from hyperloom.contracts.measurement import AttachmentRef
 from hyperloom.measure.attachments import AttachmentError, safe_members
 from hyperloom.measure.spec import ATTACHMENT_ID_RE
 from hyperloom.measure.hosted_spec import MAX_ATTACHMENT_BYTES, SpecRefused, dir_entries
-from hyperloom.contracts.toolbox import RequestRejected
+from hyperloom.contracts.toolbox import RejectionCode, RequestRejected
 
 
 def store_attachment(blobs: Any, attachment_id: str, kind: Literal["file", "dir"], data: bytes) -> AttachmentRef:
@@ -25,7 +25,7 @@ def store_attachment(blobs: Any, attachment_id: str, kind: Literal["file", "dir"
     if len(data) > MAX_ATTACHMENT_BYTES:
         raise RequestRejected(
             f"attachment {attachment_id} is {len(data)} bytes, the cap is {MAX_ATTACHMENT_BYTES}",
-            "attachment_too_large",
+            RejectionCode.ATTACHMENT_TOO_LARGE,
         )
     if not ATTACHMENT_ID_RE.fullmatch(attachment_id):
         raise RequestRejected(f"attachment id {attachment_id!r} must match {ATTACHMENT_ID_RE.pattern}")
@@ -35,17 +35,18 @@ def store_attachment(blobs: Any, attachment_id: str, kind: Literal["file", "dir"
             _vet_members(ref, data)
             dir_entries(ref, data)
         except SpecRefused as exc:
-            raise RequestRejected(exc.detail, exc.reason) from None
+            raise RequestRejected(exc.detail, RejectionCode(exc.reason)) from None
         except (EOFError, zlib.error, OSError) as exc:  # a truncated or corrupt compressed archive
             raise RequestRejected(
-                f"attachment {attachment_id}: {type(exc).__name__}", "attachment_unreadable"
+                f"attachment {attachment_id}: {type(exc).__name__}", RejectionCode.ATTACHMENT_UNREADABLE
             ) from None
         except tarfile.TarError as exc:
             raise RequestRejected(
-                f"attachment {attachment_id}: not an uncompressed tar ({type(exc).__name__})", "attachment_unreadable"
+                f"attachment {attachment_id}: not an uncompressed tar ({type(exc).__name__})",
+                RejectionCode.ATTACHMENT_UNREADABLE,
             ) from None
         except AttachmentError as exc:
-            raise RequestRejected(str(exc), "attachment_unsafe") from None
+            raise RequestRejected(str(exc), RejectionCode.ATTACHMENT_UNSAFE) from None
     if blobs.put(data) != ref.sha256:
         raise RuntimeError("the blob store returned an address that is not the sha256 of the data")
     return ref

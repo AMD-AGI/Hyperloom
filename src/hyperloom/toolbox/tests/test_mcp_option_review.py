@@ -15,11 +15,14 @@ from pathlib import Path
 import pytest
 
 from hyperloom.blackboard.tests.factories import FakeClock
-from hyperloom.contracts.toolbox import REJECTION_CODES
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.toolbox.mcp_tools import SpecialistToolOptions
 from hyperloom.toolbox.option_reviews import NOTE_CHARS, OptionReviews, ReviewStanding
 from hyperloom.toolbox.tests.test_mcp_tools import Rig, _running, seeded  # noqa: F401
 from hyperloom.toolbox.tests.test_option_reviews import reviewed_toolbox
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 NOTE = "read in the source"
 
@@ -133,7 +136,7 @@ def test_a_test_that_changes_server_arguments_waits_for_its_branchs_review_of_ev
         "rejected (options_unreviewed): 3 option(s) the launch leaves unset have no verdict in your branch's option "
         "review (first: --threads, --no-jinja, --keep): record them with option_review, then submit again"
     )
-    assert "options_unreviewed" in REJECTION_CODES and rig.toolbox.submitted == []
+    assert "options_unreviewed" in _CODES and rig.toolbox.submitted == []
     rig.ok(token, "option_review", entries=EVERY_UNSET[:2])
     assert "1 option(s)" in rig.failed(token, "submit_test", **SUBMIT, delta=change)
     rig.ok(token, "option_review", entries=EVERY_UNSET[2:])

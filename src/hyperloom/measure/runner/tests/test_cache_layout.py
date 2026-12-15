@@ -22,6 +22,7 @@ from hyperloom.measure.runner import cache_layout
 from hyperloom.measure.runner.cache_layout import (
     LOCAL_SOURCE_DIR,
     LOCAL_WHEELS_DIR,
+    LOCK_FILE,
     MANIFEST_NAME,
     REQUIREMENTS_FILE,
     SOURCE_ARCHIVE,
@@ -72,7 +73,7 @@ def test_the_lock_parser_refuses_what_is_not_a_pin_or_a_hash_and_names_the_line(
 
 
 def test_the_parser_reads_the_lock_of_this_repository() -> None:
-    pins = parse_lock((_REPO_ROOT / "requirements" / "runner.lock").read_text(encoding="utf-8"))
+    pins = parse_lock((_REPO_ROOT / LOCK_FILE).read_text(encoding="utf-8"))
     assert len(pins) > 20
     assert all(pin.hashes for pin in pins)
 

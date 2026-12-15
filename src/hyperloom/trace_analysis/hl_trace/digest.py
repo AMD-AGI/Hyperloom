@@ -248,16 +248,14 @@ def _gemm_shapes(rows: Iterable[OpRow]) -> tuple[dict[str, Any], ...]:
     )
 
 
-def analyse(
-    trace_input: Path, *, workload: Workload | None, card: GpuCard | None, capture: Path | None = None
-) -> TraceDigest:
-    """The digest of the rank trace of ``trace_input`` (a trace or a directory of them), its capture folder ``capture`` or
-    the one beside it, the graded wave weighted by ``workload`` and the rooflines measured against ``card``.
+def analyse(trace_input: Path, *, workload: Workload | None, card: GpuCard | None) -> TraceDigest:
+    """The digest of the rank trace of ``trace_input`` (a trace or a directory of them), the capture folder beside it,
+    the graded wave weighted by ``workload`` and the rooflines measured against ``card``.
 
     Raises :class:`TraceInputError` when the input holds no trace with GPU kernels or the trace cannot be read.
     """
     trace, raw = read_rank_trace(trace_input)
-    folder = capture or discover_capture_folder(trace_input, [trace])
+    folder = discover_capture_folder(trace_input, [trace])
     launched = read_launched_trace(raw, trace, folder)
     launches = graph_launches(raw)
     events = _labelled_by_name(launched.events, launches)

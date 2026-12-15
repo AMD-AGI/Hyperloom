@@ -12,20 +12,17 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import os
-import queue
 import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, TextIO
+from typing import Any
 
-from hyperloom.agent_runtime.agent_cli_config import SpecialistAgentUnavailableError
-from hyperloom.agent_runtime.dsh_launch import DshSessionHome, dsh_sdk_version, prepare_session_home
+from hyperloom.specialist.backends.cli_config import SpecialistAgentUnavailableError
 from hyperloom_common.fs_utils import write_text_nofollow
 from hyperloom_common.llm.deepseek_session import (
     COMPACTION_PATCH,
@@ -44,12 +41,29 @@ from hyperloom_common.llm.deepseek_session import (
 )
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_DEEPSEEK, resolve_forge_llm_model
 from hyperloom_common.llm.reasoning_effort import DEFAULT_REASONING_EFFORT, harness_reasoning_effort
+from hyperloom.specialist.backends.bridge import (
+    CONTEXT_EXCEEDED_STOP,
+    MODEL_REQUEST,
+    SYSTEM,
+    TEXT,
+    TOOL_CALL,
+    USAGE_NAMES,
+    Refused,
+    Rows,
+    arguments,
+    runtime_env,
+    runtime_home,
+    say_calls_in_flight,
+    serve,
+    text_of,
+)
 from hyperloom.specialist.backends.dsh import (
     CACHE_TTL_ENV,
     HOME_ENV,
-    IMPORT_PATH_ENV,
     MODULE,
-    other_imports,
+    DshSessionHome,
+    dsh_sdk_version,
+    prepare_session_home,
 )
 
 SESSION_PROFILE, READING_PROFILE = "sdk", "sdk-minimal"
@@ -67,11 +81,7 @@ READING_PATCH_NAME = "reading_patch.yml"
 SYSTEM_PROMPT_ENV = "DSH_SYSTEM_PROMPT"
 FULL_ACCESS, READ_ONLY = "danger-full-access", "read-only"
 REQUEST_TIMEOUT_S = 300.0
-IN_FLIGHT_ROW_S = 60.0
-IN_FLIGHT_MAX_S = 3600.0
-MODEL_REQUEST, TOOL_CALL = "model_request", "tool_call"
 CONTEXT_EXCEEDED_CODE = "CONTEXT_WINDOW_EXCEEDED"
-CONTEXT_EXCEEDED_STOP = "model_context_window_exceeded"
 MAX_TOKENS_FINISH, MAX_TOKENS_STOP = "max-tokens", "max_tokens"
 HOUR_TTL, HOUR_RETENTION = "1h", "long"
 _ASSISTANT_MESSAGE, _ASSISTANT_ATTEMPT = "assistant/message", "assistant/attempt"
@@ -79,12 +89,7 @@ _COMPACTION_SUMMARY = "compaction/summary"
 _CALL_OPENS = frozenset({"step/start", "llm/retry-started", "compaction/start"})
 _CALL_CLOSES = frozenset({_ASSISTANT_MESSAGE, _ASSISTANT_ATTEMPT, "step/end", "turn/end", "compaction/end"})
 _TOOL_STARTS, _TOOL_RESULT, _TURN_END = "tool/call", "tool/result", "turn/end"
-_SYSTEM, _TEXT = "system", "text"
 _clock = time.monotonic
-
-
-class Refused(RuntimeError):
-    """The runtime cannot serve the conversation the command line asks for."""
 
 
 @dataclass(frozen=True)
@@ -98,21 +103,6 @@ class Options:
     mcp_config: str | None = None
     one_shot: bool = False
     reading: bool = False
-
-
-class Rows:
-    """The launch's stdout: one JSON row a line, each flushed as it is written, from any thread."""
-
-    def __init__(self, out: TextIO) -> None:
-        self._out, self._lock = out, threading.Lock()
-        self.written_at = _clock()
-
-    def write(self, row: Mapping[str, object]) -> None:
-        line = json.dumps(row, ensure_ascii=False) + "\n"
-        with self._lock:
-            self._out.write(line)
-            self._out.flush()
-            self.written_at = _clock()
 
 
 @dataclass
@@ -195,7 +185,7 @@ class Turn:
         if kind == _ASSISTANT_MESSAGE:
             message = data.get("message")
             if isinstance(message, dict):
-                self._final_response = _text(message.get("content"))
+                self._final_response = text_of(message.get("content"))
         elif kind == _TURN_END:
             reason = data.get("reason") if isinstance(data.get("reason"), dict) else {}
             error = reason.get("error")
@@ -273,7 +263,7 @@ class Turn:
             return None
         self.calls += 1
         return {
-            "type": _SYSTEM,
+            "type": SYSTEM,
             "subtype": "compact_boundary",
             "compact_metadata": {"trigger": "auto", "pre_tokens": data.get("shadowedTokenCount")},
             "model": str(data.get("model") or ""),
@@ -281,17 +271,13 @@ class Turn:
         }
 
     def _spent(self, reported: Mapping[str, int] | None) -> dict[str, object]:
-        usage = {name: count for name, count in (reported or {}).items() if name in _USAGE_NAMES}
+        usage = {name: count for name, count in (reported or {}).items() if name in USAGE_NAMES}
         for name, count in usage.items():
             self.usage[name] = self.usage.get(name, 0) + count
         return self.row_usage(usage)
 
     def row_usage(self, usage: Mapping[str, int]) -> dict[str, object]:
         return _hour_long_writes(usage) if self.hour_cache else dict(usage)
-
-
-#: The token counts of a row, by the names an Anthropic ``usage`` block gives them.
-_USAGE_NAMES = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
 def _hour_long_writes(usage: Mapping[str, int]) -> dict[str, object]:
@@ -303,8 +289,8 @@ def _content(blocks: object) -> list[dict[str, object]]:
     out: list[dict[str, object]] = []
     for block in blocks if isinstance(blocks, list) else []:
         kind = block.get("type") if isinstance(block, dict) else None
-        if kind == _TEXT:
-            out.append({"type": _TEXT, "text": str(block.get("text") or "")})
+        if kind == TEXT:
+            out.append({"type": TEXT, "text": str(block.get("text") or "")})
         elif kind == "reasoning":
             out.append({"type": "thinking", "thinking": str(block.get("text") or "")})
         elif kind == "tool-call":
@@ -313,27 +299,10 @@ def _content(blocks: object) -> list[dict[str, object]]:
                     "type": "tool_use",
                     "id": str(block.get("id") or ""),
                     "name": str(block.get("name") or ""),
-                    "input": _arguments(block.get("arguments")),
+                    "input": arguments(block.get("arguments")),
                 }
             )
     return out
-
-
-def _arguments(raw: object) -> object:
-    if isinstance(raw, str):
-        with contextlib.suppress(json.JSONDecodeError):
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                return parsed
-    return {"arguments": raw}
-
-
-def _text(blocks: object) -> str:
-    return "".join(
-        str(block.get("text") or "")
-        for block in (blocks if isinstance(blocks, list) else [])
-        if isinstance(block, dict) and block.get("type") == _TEXT
-    )
 
 
 def _tool_result(data: Mapping[str, object]) -> dict[str, object] | None:
@@ -343,7 +312,7 @@ def _tool_result(data: Mapping[str, object]) -> dict[str, object] | None:
     block = {
         "type": "tool_result",
         "tool_use_id": str(message.get("toolCallId") or ""),
-        "content": _text(message.get("content")),
+        "content": text_of(message.get("content")),
         "is_error": message.get("isError") is True,
     }
     return {"type": "user", "message": {"role": "user", "content": [block]}}
@@ -353,7 +322,7 @@ def _retry(data: Mapping[str, object]) -> dict[str, object]:
     failure = data.get("failure")
     failure = failure if isinstance(failure, dict) else {}
     return {
-        "type": _SYSTEM,
+        "type": SYSTEM,
         "subtype": "api_retry",
         "attempt": data.get("retry"),
         "max_retries": data.get("maxRetries"),
@@ -373,7 +342,7 @@ def result_row(turn: Turn, outcome: Any, seconds: float) -> dict[str, object]:
         "num_turns": turn.calls,
         "result": outcome.error or outcome.text,
         "session_id": turn.session_id,
-        "usage": turn.row_usage({name: turn.usage.get(name, 0) for name in _USAGE_NAMES}),
+        "usage": turn.row_usage({name: turn.usage.get(name, 0) for name in USAGE_NAMES}),
     }
     if outcome.finish_reason == MAX_TOKENS_FINISH:
         row["stop_reason"] = MAX_TOKENS_STOP
@@ -383,29 +352,6 @@ def result_row(turn: Turn, outcome: Any, seconds: float) -> dict[str, object]:
     if outcome.error and isinstance(status, int) and not isinstance(status, bool):
         row["api_error_status"] = status
     return row
-
-
-def prompt_of(line: str) -> str:
-    try:
-        row = json.loads(line)
-    except json.JSONDecodeError:
-        return line.strip()
-    message = row.get("message") if isinstance(row, dict) else None
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, str):
-        return content
-    return _text(content) if isinstance(content, list) else line.strip()
-
-
-def _runtime_env(env: Mapping[str, str]) -> dict[str, str]:
-    return {**env, IMPORT_PATH_ENV: os.pathsep.join(other_imports(env))}
-
-
-def _home() -> Path:
-    value = os.environ.get(HOME_ENV, "").strip()
-    if not os.path.isabs(value):
-        raise Refused(f"{HOME_ENV} must name the runtime's home, an absolute path the launcher sets")
-    return Path(value)
 
 
 def _mcp_servers(config: str | None) -> list[dict[str, str]]:
@@ -445,7 +391,7 @@ def _launch(options: Options, home: Path, cwd: Path) -> HarnessLaunch:
             patch, profile = boot.patch, SESSION_PROFILE
     except (DeepSeekSessionError, SpecialistAgentUnavailableError, OSError) as error:
         raise Refused(str(error)) from error
-    env = _runtime_env({**env, "DSH_TELEMETRY_MODE": "DISABLED"})
+    env = runtime_env({**env, "DSH_TELEMETRY_MODE": "DISABLED"})
     return HarnessLaunch(
         home,
         cwd,
@@ -478,7 +424,7 @@ class Bridge:
     def start(self, cwd: Path) -> None:
         """Open a fresh or restored conversation and write its init row."""
         options = self._options
-        launch = _launch(options, _home(), cwd)
+        launch = _launch(options, runtime_home(HOME_ENV, "the runtime's"), cwd)
         self._turn.hour_cache = _hour_cache(options, launch.env)
         try:
             sdk = load_harness_sdk()
@@ -498,7 +444,7 @@ class Bridge:
             raise Refused(f"{what}: {error}") from error
         self._rows.write(
             {
-                "type": _SYSTEM,
+                "type": SYSTEM,
                 "subtype": "init",
                 "session_id": self._session_id,
                 "cwd": str(cwd),
@@ -510,7 +456,8 @@ class Bridge:
         )
         self._listener = threading.Thread(target=self._listen, name="dsh-session-notifications", daemon=True)
         self._listener.start()
-        threading.Thread(target=self._say_calls_in_flight, name="dsh-calls-in-flight", daemon=True).start()
+        in_flight = (self._closed, self._rows, self._session_id, self._turn.in_flight)
+        threading.Thread(target=say_calls_in_flight, args=in_flight, name="dsh-calls-in-flight", daemon=True).start()
 
     def turn(self, prompt: str) -> bool:
         """Run one prompt and write its result row once the root and the sub-agents it started are idle."""
@@ -553,45 +500,6 @@ class Bridge:
                 self._listener_error = error
                 self._turn.fail(error)
 
-    def _say_calls_in_flight(self) -> None:
-        while not self._closed.wait(IN_FLIGHT_ROW_S / 4):
-            if _clock() - self._rows.written_at < IN_FLIGHT_ROW_S:
-                continue
-            vouched = [(what, waited) for what, waited in self._turn.in_flight().items() if waited <= IN_FLIGHT_MAX_S]
-            if vouched:
-                what, waited = vouched[0]
-                row = {"type": _SYSTEM, "subtype": what, "session_id": self._session_id, "waited_s": int(waited)}
-                self._rows.write(row)
-
-
-def _whole(stream: TextIO) -> Iterator[str]:
-    yield stream.read()
-
-
-def _messages(stream: TextIO) -> Iterator[str]:
-    for line in stream:
-        if line.strip():
-            yield prompt_of(line)
-
-
-class Inbox:
-    """Read stdin concurrently so launch cannot block on a full pipe."""
-
-    def __init__(self, stream: TextIO, prompts: Callable[[TextIO], Iterator[str]]) -> None:
-        self._brought: queue.Queue[str | None] = queue.Queue()
-        threading.Thread(target=self._fill, args=(stream, prompts), name="dsh-stdin", daemon=True).start()
-
-    def _fill(self, stream: TextIO, prompts: Callable[[TextIO], Iterator[str]]) -> None:
-        # A stream closed under the reader as the process ends is the end of what it brings.
-        with contextlib.suppress(OSError, ValueError):
-            for prompt in prompts(stream):
-                self._brought.put(prompt)
-        self._brought.put(None)
-
-    def __iter__(self) -> Iterator[str]:
-        while (prompt := self._brought.get()) is not None:
-            yield prompt
-
 
 def parse(argv: Sequence[str] | None) -> Options:
     parser = argparse.ArgumentParser(prog=f"python -m {MODULE}", description=__doc__.split("\n\n", 1)[0])
@@ -619,20 +527,7 @@ def parse(argv: Sequence[str] | None) -> Options:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run stdin as one conversation."""
     options = parse(argv)
-    inbox = Inbox(sys.stdin, _whole if options.one_shot else _messages)
-    bridge = Bridge(options, Rows(sys.stdout))
-    try:
-        bridge.start(Path.cwd())
-        for prompt in inbox:
-            succeeded = bridge.turn(prompt)
-            if options.one_shot:
-                return 0 if succeeded else 1
-        return 0
-    except Refused as refused:
-        print(f"dsh: {refused}", file=sys.stderr, flush=True)
-        return 1
-    finally:
-        bridge.close()
+    return serve(Bridge(options, Rows(sys.stdout)), one_shot=options.one_shot, program="dsh")
 
 
 if __name__ == "__main__":

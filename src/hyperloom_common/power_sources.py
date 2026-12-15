@@ -16,9 +16,7 @@ amd-smi numbers cards in PCI order and the DRM card numbers follow probe order. 
 
 from __future__ import annotations
 
-import json
-import subprocess  # nosec B404 - fixed read-only amd-smi invocations.
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,13 +29,11 @@ __all__ = [
     "GpuFiles",
     "NodeFiles",
     "SysfsNode",
-    "amd_smi_query",
     "bdf_by_gpu",
     "energy_by_gpu",
     "flatten_metric",
 ]
 
-_QUERY_TIMEOUT_SEC = 30.0
 _MICRO = 1e6
 _MILLI = 1e3
 
@@ -105,24 +101,6 @@ def _channel_file(label_file: Path, stem: str, column: str) -> Path:
     reading = label_file.with_name(f"{stem}_input")
     average = label_file.with_name(f"{stem}_average")
     return average if column in _AVERAGE_COLUMNS and not reading.exists() and average.exists() else reading
-
-
-def amd_smi_query(*args: str, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> Any:
-    """The parsed ``amd-smi <args> --json`` output.
-
-    Raises:
-        OSError, subprocess.SubprocessError, RuntimeError, ValueError: amd-smi could not run, failed, or printed no JSON.
-    """
-    done = run(
-        ["amd-smi", *args, "--json"],
-        capture_output=True,
-        text=True,
-        timeout=_QUERY_TIMEOUT_SEC,
-        check=False,
-    )
-    if done.returncode != 0:
-        raise RuntimeError(f"amd-smi {' '.join(args)} exited {done.returncode}: {(done.stderr or '').strip()[:200]}")
-    return json.loads(done.stdout)
 
 
 def bdf_by_gpu(static: Any) -> dict[int, str]:

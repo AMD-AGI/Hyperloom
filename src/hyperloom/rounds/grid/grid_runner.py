@@ -19,28 +19,26 @@ from typing import Any, NamedTuple, NoReturn
 import yaml
 from inference_suite import stop
 from inference_suite.contracts import FailedStep, RunLayout
+from inference_suite.contracts.layout import SERVER_LOG
 from inference_suite.server_log import death_excerpt
 
 from hyperloom.common.deadline import Deadline
 from hyperloom_common.secret_values import redact_secret_values
 
 from hyperloom.rounds import failure_evidence
-from ..stop_attribution import (
-    ORCHESTRATOR_CANCELLED_CLASS,
+from ..round_stops import (
+    AGENTX_EARLY_STOP_ERROR_CLASS,
+    AGENTX_EARLY_STOP_RETURNCODE,
     PHASE_TIME_EXHAUSTED_CLASS,
     SESSION_TIME_EXHAUSTED_CLASS,
+    SESSION_TIME_EXHAUSTED_RETURNCODE,
+    STOPPED_BY_RETURNCODE,
     STOPPED_BY_THE_RUN,
     StoppedByTheRun,
 )
 from ..workload.benchmark_runtime import apply_runtime_benchmark_overrides
 from ..workload.agentx_checkpoint import AgentxCheckpoint, checkpoint_summary, read_checkpoint
-from ..subprocess_kill import (
-    AGENTX_EARLY_STOP_ERROR_CLASS,
-    AGENTX_EARLY_STOP_RETURNCODE,
-    ORCHESTRATOR_CANCELLED_RETURNCODE,
-    SESSION_TIME_EXHAUSTED_RETURNCODE,
-    composed_benchmark_timeout_sec,
-)
+from ..subprocess_kill import composed_benchmark_timeout_sec
 from ..benchmark_result import round_succeeded
 from ..suite.held_test import HeldPass, HeldTest, RoundPurpose, warms_up
 from ..suite.rounds import SuiteRoundRefused, suite_route
@@ -50,7 +48,7 @@ from ..workload.launch_evidence import (
     persist_measurement_evidence,
 )
 from ..spec_decode_pin import SpeculativeDecodingPinnedError, refuse_unpinned_speculative_change
-from hyperloom.common.agentx_workload import pin_mlperf_round_concurrency
+from hyperloom.rounds.agentx_workload import pin_mlperf_round_concurrency
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom_common.coerce import to_str_list
 from hyperloom.launch import speculative
@@ -186,19 +184,11 @@ class GridStop:
         )
 
 
-# The returncode side of :mod:`hyperloom.rounds.stop_attribution`: the same two causes, keyed by the sentinel a subprocess comes
-# back with.
-_STOPPED_BY_THE_RUN: dict[int, StoppedByTheRun] = {
-    SESSION_TIME_EXHAUSTED_RETURNCODE: STOPPED_BY_THE_RUN[SESSION_TIME_EXHAUSTED_CLASS],
-    ORCHESTRATOR_CANCELLED_RETURNCODE: STOPPED_BY_THE_RUN[ORCHESTRATOR_CANCELLED_CLASS],
-}
-
-
 def stopped_by_the_run(returncode: int | None) -> StoppedByTheRun | None:
     """Return how to record a round the run itself stopped, if it did."""
     if returncode is None:
         return None
-    return _STOPPED_BY_THE_RUN.get(int(returncode))
+    return STOPPED_BY_RETURNCODE.get(int(returncode))
 
 
 def _invalid_measurement_error(proc: SuiteRoundExit, *, death_excerpt: str) -> RoundError:
@@ -414,7 +404,7 @@ async def _run_warmup_round(run: _GridRun, at: _VariantSlot, rounds: _VariantRou
     )
     stopped = stopped_by_the_run(proc.returncode)
     if stopped is not None:
-        attempt = _RoundAttempt(at, proc.returncode, started_unix, warmup_slot / "server.log", test.stop())
+        attempt = _RoundAttempt(at, proc.returncode, started_unix, warmup_slot / SERVER_LOG, test.stop())
         _abort_on_round_stop(run, stopped, attempt, round_label="warmup")
     return _warmup_throughput(run, at, _BenchmarkPass(proc, started_unix), test)
 
@@ -434,7 +424,7 @@ def _warmup_throughput(run: _GridRun, at: _VariantSlot, pass_: _BenchmarkPass, t
         )
         return warmup_tput
     test.stop()
-    warmup_server_log = warmup_slot / "server.log"
+    warmup_server_log = warmup_slot / SERVER_LOG
     found = argv_refusal(measurement_server_log_path(warmup_server_log, workspace)) or RoundError(
         death_excerpt(str(warmup_server_log)) or redact_secret_values(pass_.proc.detail[-2000:])
         if returncode != 0
@@ -519,7 +509,7 @@ def _abort_on_early_stop(at: _VariantSlot, round_: _BenchmarkPass) -> NoReturn:
         _VariantFailure(AGENTX_EARLY_STOP_ERROR_CLASS, checkpoint_summary(ruling), halt=_Halt.CONTINUE),
         returncode=round_.proc.returncode,
         runtime_sec=round(max(0.0, time.time() - round_.started_unix), 2),
-        server_log_path=_existing_log_path(at.path / "server.log"),
+        server_log_path=_existing_log_path(at.path / SERVER_LOG),
         intvty_p50_checkpoint=ruling.get("candidate_p50"),
     )
 
@@ -530,7 +520,7 @@ def _refuse_reaped_round(run: _GridRun, at: _VariantSlot, round_: _BenchmarkPass
         _abort_on_early_stop(at, round_)
     stopped = stopped_by_the_run(returncode)
     if stopped is not None:
-        attempt = _RoundAttempt(at, returncode, round_.started_unix, at.path / "server.log", round_.server_survivors)
+        attempt = _RoundAttempt(at, returncode, round_.started_unix, at.path / SERVER_LOG, round_.server_survivors)
         _abort_on_round_stop(run, stopped, attempt, round_label="measured")
 
 
@@ -545,7 +535,7 @@ def _round_warnings(measurement: dict[str, Any], measured: _MeasuredVariant) -> 
 def _abort_on_failed_round(run: _GridRun, at: _VariantSlot, outcome: _VariantOutcome) -> NoReturn:
     returncode = outcome.measured.round.proc.returncode
     workspace = outcome.measured.round.proc.run_dir
-    server_log = at.path / "server.log"
+    server_log = at.path / SERVER_LOG
     found = argv_refusal(measurement_server_log_path(server_log, workspace)) or _invalid_measurement_error(
         outcome.measured.round.proc, death_excerpt=death_excerpt(str(server_log))
     )
@@ -716,7 +706,7 @@ def _attach_grid_launch_evidence(
         slot = variant_slot(output_root, idx, grid[idx].name)
         config_path = slot / VARIANT_CONFIG_FILE
         workspace = Path(result.workspace) if result.workspace else None
-        primary_log = Path(result.server_log_path) if result.server_log_path else slot / "server.log"
+        primary_log = Path(result.server_log_path) if result.server_log_path else slot / SERVER_LOG
         actual_log = measurement_server_log_path(primary_log, workspace, slot=slot)
         if not actual_log and ready_server_log:
             actual_log = _existing_log_path(Path(ready_server_log))
@@ -733,9 +723,6 @@ def _attach_grid_launch_evidence(
 
 __all__ = [
     "GridVariant",
-    "ORCHESTRATOR_CANCELLED_CLASS",
-    "SESSION_TIME_EXHAUSTED_CLASS",
-    "StoppedByTheRun",
     "VariantResult",
     "run_grid",
     "stopped_by_the_run",

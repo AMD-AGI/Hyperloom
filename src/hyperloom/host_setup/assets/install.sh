@@ -105,7 +105,6 @@ Installs:
     harness) at the pinned commit into INFERENCE_SUITE_TOOL_CACHE
   - Benchmark client deps and scriptable quality-gate deps (SSIM/LPIPS)
   - LLM gateway env for the kernel agent.
-  - src/hyperloom/agents/framework/ is part of this editable install (candidate records, pull-request search, isolation helpers).
 
 Options:
   --check-only           Verify only, do not install
@@ -517,25 +516,25 @@ EOF
 # ROCm pod silently pull plain `torch` from PyPI on `pip install -e .[test]`,
 # which is the NVIDIA CUDA wheel and crashes downstream RAG / baseline
 # steps with "Found no NVIDIA driver". Operators who really need a custom
-# interpreter can opt out with INFERENCE_OPTIMIZER_FORCE_PYTHON=1.
+# interpreter can opt out with HYPERLOOM_FORCE_PYTHON=1.
 #
 # bare-image bootstrap fallback: when nothing in the search order exists AND
 # apt-get is available (Debian/Ubuntu sandbox), try a best-effort
 # `apt-get install -y python3 python3-venv python3-pip` before giving up.
 # Gated by apt-get present, not --check-only / --dry-run, and
-# INFERENCE_OPTIMIZER_SKIP_APT_BOOTSTRAP unset.
+# HYPERLOOM_SKIP_APT_BOOTSTRAP unset.
 resolve_python() {
-  if [ "${INFERENCE_OPTIMIZER_FORCE_PYTHON:-0}" = "1" ]; then
+  if [ "${HYPERLOOM_FORCE_PYTHON:-0}" = "1" ]; then
     if [ -n "${PYTHON:-}" ] && [ -f "$PYTHON" ] && [ -x "$PYTHON" ]; then
       return 0
     fi
-    die "INFERENCE_OPTIMIZER_FORCE_PYTHON=1 requires an executable PYTHON; refusing interpreter fallback"
+    die "HYPERLOOM_FORCE_PYTHON=1 requires an executable PYTHON; refusing interpreter fallback"
     return 1
   fi
   if [ -x "/opt/venv/bin/python" ]; then
     if [ -n "${PYTHON:-}" ] && [ "${PYTHON}" != "/opt/venv/bin/python" ]; then
       log "preferring /opt/venv/bin/python over PYTHON=${PYTHON} (canonical ROCm stack)"
-      log "  set INFERENCE_OPTIMIZER_FORCE_PYTHON=1 to honor PYTHON verbatim"
+      log "  set HYPERLOOM_FORCE_PYTHON=1 to honor PYTHON verbatim"
     fi
     PYTHON="/opt/venv/bin/python"
     return 0
@@ -552,9 +551,9 @@ resolve_python() {
   # apt-get is missing (RHEL/Alpine/etc.) or the operator opted out.
   if command -v apt-get >/dev/null 2>&1 \
       && [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ] \
-      && [ -z "${INFERENCE_OPTIMIZER_SKIP_APT_BOOTSTRAP:-}" ]; then
+      && [ -z "${HYPERLOOM_SKIP_APT_BOOTSTRAP:-}" ]; then
     log "no python3 found; attempting bare-image apt bootstrap " \
-        "(set INFERENCE_OPTIMIZER_SKIP_APT_BOOTSTRAP=1 to disable)"
+        "(set HYPERLOOM_SKIP_APT_BOOTSTRAP=1 to disable)"
     export DEBIAN_FRONTEND=noninteractive
     if apt-get update -qq >/dev/null 2>&1 \
         && apt-get install -y --no-install-recommends \
@@ -622,10 +621,10 @@ PY
 )" || probe_rc=$?
   if [ "$probe_rc" -eq 124 ]; then
     warn "the torch probe did not finish within 180s (PYTHON=${PYTHON}) -- a wedged GPU driver or a stalled shared mount"
-    if [ "${INFERENCE_OPTIMIZER_SKIP_TORCH_GATE:-0}" != "1" ]; then
-      die "refusing to install: the torch probe hangs on this node (INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 to continue anyway)"
+    if [ "${HYPERLOOM_SKIP_TORCH_GATE:-0}" != "1" ]; then
+      die "refusing to install: the torch probe hangs on this node (HYPERLOOM_SKIP_TORCH_GATE=1 to continue anyway)"
     fi
-    warn "INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 set; continuing despite the hanging torch probe"
+    warn "HYPERLOOM_SKIP_TORCH_GATE=1 set; continuing despite the hanging torch probe"
     return 0
   fi
   if [ -z "$probe" ]; then
@@ -649,11 +648,11 @@ PY
     warn "Fixes (pick one):"
     warn "  * use the canonical ROCm stack:   unset PYTHON; install.sh will pick /opt/venv"
     warn "  * install the ROCm torch wheel:    \"\$PYTHON\" -m pip install --pre torch --index-url https://download.pytorch.org/whl/rocm6.x"
-    warn "  * opt out of this gate:            INFERENCE_OPTIMIZER_FORCE_PYTHON=1 INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 install.sh"
-    if [ "${INFERENCE_OPTIMIZER_SKIP_TORCH_GATE:-0}" != "1" ]; then
+    warn "  * opt out of this gate:            HYPERLOOM_FORCE_PYTHON=1 HYPERLOOM_SKIP_TORCH_GATE=1 install.sh"
+    if [ "${HYPERLOOM_SKIP_TORCH_GATE:-0}" != "1" ]; then
       die "refusing to install on ROCm pod with no working torch in PYTHON=${PYTHON}"
     fi
-    warn "INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 set; continuing despite no working torch"
+    warn "HYPERLOOM_SKIP_TORCH_GATE=1 set; continuing despite no working torch"
     return 0
   fi
   local hip; hip="$("$PYTHON" -c "import json,sys; d=json.loads(sys.argv[1]); print(d.get('hip') or '')" "$probe_json" 2>/dev/null || echo "")"
@@ -665,11 +664,11 @@ PY
     warn "Fixes (pick one):"
     warn "  * use the canonical ROCm stack:   unset PYTHON; install.sh will pick /opt/venv"
     warn "  * install the ROCm torch wheel:    \"\$PYTHON\" -m pip install --force-reinstall --pre torch --index-url https://download.pytorch.org/whl/rocm6.x"
-    warn "  * opt out of this gate:            INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 install.sh"
-    if [ "${INFERENCE_OPTIMIZER_SKIP_TORCH_GATE:-0}" != "1" ]; then
+    warn "  * opt out of this gate:            HYPERLOOM_SKIP_TORCH_GATE=1 install.sh"
+    if [ "${HYPERLOOM_SKIP_TORCH_GATE:-0}" != "1" ]; then
       die "refusing to install: torch=${tv} is CUDA-built on a ROCm pod"
     fi
-    warn "INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 set; continuing despite torch/GPU mismatch"
+    warn "HYPERLOOM_SKIP_TORCH_GATE=1 set; continuing despite torch/GPU mismatch"
     return 0
   fi
   log "torch=${tv} (hip=${hip}) -- ROCm-compatible OK"
@@ -1294,18 +1293,18 @@ ensure_rocprof_compute() {
 }
 
 # --- 1d. bubblewrap for Codex's workspace-write sandbox ---
-# Codex orchestration refuses to run without a working bwrap and never falls
+# Codex specialists refuse to run without a working bwrap and never fall
 # back to bypass; the stock vllm/sglang ROCm images ship none. Fail-soft: Claude
 # and bypass deployments do not need it, and preflight gates the Codex case.
 ensure_bubblewrap() {
   if command -v bwrap >/dev/null 2>&1; then
     log "bubblewrap already present at $(command -v bwrap)"
   elif [ "$CHECK_ONLY" -eq 1 ]; then
-    warn "bubblewrap not found (check-only; would install it). Codex workspace-write orchestration cannot start without it."
+    warn "bubblewrap not found (check-only; would install it). Codex workspace-write specialists cannot start without it."
   elif [ "$DRY_RUN" -eq 1 ]; then
     log "would run: apt-get install -y --no-install-recommends bubblewrap"
   elif ! command -v apt-get >/dev/null 2>&1; then
-    warn "bubblewrap: apt-get unavailable and bwrap not found; Codex workspace-write orchestration cannot start. Install bubblewrap in the image."
+    warn "bubblewrap: apt-get unavailable and bwrap not found; Codex workspace-write specialists cannot start. Install bubblewrap in the image."
   else
     log "installing bubblewrap via apt"
     export DEBIAN_FRONTEND=noninteractive
@@ -1313,7 +1312,7 @@ ensure_bubblewrap() {
     if ! apt-get install -y --no-install-recommends bubblewrap >"$apt_log" 2>&1; then
       apt-get update -qq >>"$apt_log" 2>&1 || true
       if ! apt-get install -y --no-install-recommends bubblewrap >>"$apt_log" 2>&1; then
-        warn "bubblewrap: apt install failed (needs root and a reachable mirror); Codex workspace-write orchestration cannot start."
+        warn "bubblewrap: apt install failed (needs root and a reachable mirror); Codex workspace-write specialists cannot start."
         # An unwritable TMPDIR leaves no log; under set -euo pipefail the tail must not abort this fail-soft step.
         if [ -f "$apt_log" ]; then
           tail -n 6 "$apt_log" 2>/dev/null | while IFS= read -r _ln; do warn "  apt| ${_ln}"; done || true
@@ -1622,7 +1621,7 @@ pin_framework_image_baselines() {
 FRAMEWORK_SOURCE_ROOTS=""
 
 _probe_framework_source_roots() {
-  log "probing framework source roots for INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"
+  log "probing framework source roots for HYPERLOOM_FRAMEWORK_SOURCE_ROOTS"
   local roots
   roots="$("$PYTHON" - <<'PY'
 from hyperloom.frameworks.framework_paths import probe_framework_source_roots_for_env
@@ -1648,17 +1647,17 @@ PY
     log "discovered framework roots: $roots_summary"
   fi
   if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
-    log "would append INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=$roots to ${KERNEL_AGENT_ENV}"
+    log "would append HYPERLOOM_FRAMEWORK_SOURCE_ROOTS=$roots to ${KERNEL_AGENT_ENV}"
     return 0
   fi
   runtime_env_private_kernel_agent_env "$KERNEL_AGENT_ENV" write || die "kernel-agent env file not updated"
-  if [ -f "$KERNEL_AGENT_ENV" ] && grep -q '^export INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=' "$KERNEL_AGENT_ENV" 2>/dev/null; then
-    sed -i "s|^export INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=.*|export INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=${roots}|" "$KERNEL_AGENT_ENV"
+  if [ -f "$KERNEL_AGENT_ENV" ] && grep -q '^export HYPERLOOM_FRAMEWORK_SOURCE_ROOTS=' "$KERNEL_AGENT_ENV" 2>/dev/null; then
+    sed -i "s|^export HYPERLOOM_FRAMEWORK_SOURCE_ROOTS=.*|export HYPERLOOM_FRAMEWORK_SOURCE_ROOTS=${roots}|" "$KERNEL_AGENT_ENV"
   else
     {
       echo ""
       echo "# Framework source roots for patch application + flag discovery (auto-probed)"
-      echo "export INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=${roots}"
+      echo "export HYPERLOOM_FRAMEWORK_SOURCE_ROOTS=${roots}"
     } >> "$KERNEL_AGENT_ENV"
   fi
 }

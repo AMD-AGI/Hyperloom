@@ -52,12 +52,14 @@ from pathlib import Path, PurePosixPath
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_SECRET_ENV_NAMES, agent_cli_inherits_secrets
 from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.llm.llm_config import LLM_GATEWAY_ENV_PREFIXES
 from hyperloom_common.shared_storage import child_umask, create_shared_file, make_shared_dirs, write_shared_text
-from hyperloom.sandbox import RunSettings, Sandbox, SandboxGone, SandboxUnavailable
+from hyperloom.sandbox.socket import RunSettings, Sandbox, SandboxGone, SandboxUnavailable
 from hyperloom.frameworks.traits import sandbox_env
 from hyperloom.repo.isolated_git import AGENT_IDENTITY
 from hyperloom.specialist.agent_onboarding import ENCODING, CommandResult
-from hyperloom.specialist.agent_sandbox import TIMED_OUT, read_tail
+from hyperloom.specialist.agent_sandbox import HOME_DIR, TIMED_OUT, read_tail
+from hyperloom.specialist.backends.claude import CONFIG_ENV, STATE_DIRNAME
 from hyperloom.specialist.agent_watch import GRACE_SECONDS, MARKER, PROCESS_MARKER
 
 logger = logging.getLogger(__name__)
@@ -70,15 +72,12 @@ PROBE_SECONDS = 30.0
 CONTROL_SECONDS = 60.0
 #: The sandbox's temporary directory, on its local disk.
 SANDBOX_TMP = "/tmp/hl"
-BIN_DIR, LOG_DIR, RUN_DIR, HOME_DIR, CACHE_DIR = "bin", "logs", "run", "home", "cache"
+BIN_DIR, LOG_DIR, RUN_DIR, CACHE_DIR = "bin", "logs", "run", "cache"
 LAUNCHER, PROCS = "hl-launch.sh", "hl-procs.sh"
 #: The scripts' mode: run by the sandbox's account, rewritten by none (a new leg's account replaces them by rename).
 _SCRIPT_MODE = 0o755
 #: How long a start waits, in tenths of a second, for the launcher to write its pid.
 _START_TENTHS = 100
-
-#: Prefixes of the LLM gateway's settings a command takes from this host's environment besides the agent CLI's names.
-FORWARDED_PREFIXES = ("ANTHROPIC_", "OPENAI_")
 
 LAUNCH_SCRIPT = f"""#!/bin/bash
 # hl-launch.sh RUN N LOG CWD: run $HL_COMMAND in CWD, in a session of its own, its output appended to LOG; write
@@ -144,7 +143,7 @@ def forwarded_env(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def _forwarded(name: str, secrets: bool) -> bool:
-    gateway = name.startswith(FORWARDED_PREFIXES)
+    gateway = name.startswith(LLM_GATEWAY_ENV_PREFIXES)
     if name in AGENT_CLI_SECRET_ENV_NAMES or (gateway and is_credential_env_name(name)):
         return secrets
     return gateway or name in AGENT_CLI_ENV_NAMES
@@ -152,7 +151,7 @@ def _forwarded(name: str, secrets: bool) -> bool:
 
 def claude_config_dir(root: Path) -> Path:
     """Where the Claude CLI of the sandbox at ``root`` keeps its state and transcripts."""
-    return root / HOME_DIR / ".claude"
+    return root / HOME_DIR / STATE_DIRNAME
 
 
 @dataclass
@@ -280,7 +279,7 @@ class RemoteAgentSandbox:
         merged = {
             **self.forwarded,
             "HOME": str(home),
-            "CLAUDE_CONFIG_DIR": str(claude_config_dir(self.root)),
+            CONFIG_ENV: str(claude_config_dir(self.root)),
             "XDG_CACHE_HOME": str(self.root / CACHE_DIR),
             "TMPDIR": SANDBOX_TMP,
             # On the sandbox's own disk, not :attr:`cache_root`: the shared storage refuses the directory renames a

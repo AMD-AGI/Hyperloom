@@ -223,13 +223,14 @@ def _caller_env(checkout: Path, shell: dict[str, str]) -> dict[str, str]:
     return {**base, "REPO_ROOT": str(checkout), **shell}
 
 
-def _preflight_env_file(checkout: Path, shell: dict[str, str]) -> str:
+def _preflight_env_file(checkout: Path, shell: dict[str, str]) -> str | None:
     """Run preflight's two env loaders, the ``.env`` and then the kernel-agent env file, and return the env file it
     loaded."""
     with mock.patch.dict(os.environ, _caller_env(checkout, shell), clear=True):
         preflight_env.load_dotenv()
-        outcome = preflight_env.load_kernel_agent_env_if_written()
-    return outcome["detail"]["env_file"]
+        env_file = preflight_env._written_kernel_agent_env()
+        preflight_env.load_kernel_agent_env_if_written()
+    return None if env_file is None else str(env_file)
 
 
 def test_preflight_finds_the_env_file_of_an_exported_runtime_dir(tmp_path, sessions):
@@ -377,13 +378,14 @@ def test_install_preflight_and_the_documented_source_line_select_the_same_env_fi
     assert looked_for == expected
 
 
-def _preflight_loads(checkout: Path, shell: dict[str, str]) -> tuple[str, str | None]:
+def _preflight_loads(checkout: Path, shell: dict[str, str]) -> tuple[str | None, str | None]:
     """The env file preflight loaded for this shell, and the ``ANTHROPIC_BASE_URL`` it left in the environment."""
     env = {key: value for key, value in _caller_env(checkout, shell).items() if not key.startswith("ANTHROPIC_")}
     with mock.patch.dict(os.environ, env, clear=True):
         preflight_env.load_dotenv()
-        outcome = preflight_env.load_kernel_agent_env_if_written()
-        return outcome["detail"]["env_file"], os.environ.get("ANTHROPIC_BASE_URL")
+        env_file = preflight_env._written_kernel_agent_env()
+        preflight_env.load_kernel_agent_env_if_written()
+        return None if env_file is None else str(env_file), os.environ.get("ANTHROPIC_BASE_URL")
 
 
 def test_the_env_file_is_written_0600_into_a_0700_directory_of_its_own_off_the_workspace(tmp_path, sessions):

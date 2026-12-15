@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
+import json
 
 from hyperloom.contracts import toolbox
 from hyperloom.contracts.toolbox import (
-    REJECTION_CODES,
+    RejectionCode,
     Backpressure,
     CancelOutcome,
     QueueState,
@@ -17,12 +18,13 @@ from hyperloom.contracts.toolbox import (
 
 
 def test_rejection_carries_the_reason_and_a_stable_code() -> None:
-    error = RequestRejected("patch patch/vllm/0001 does not apply on c0", "delta_not_applicable")
+    error = RequestRejected("patch patch/vllm/0001 does not apply on c0", RejectionCode.DELTA_NOT_APPLICABLE)
     assert isinstance(error, ToolboxError)
     assert error.reason == "patch patch/vllm/0001 does not apply on c0"
     assert error.code == "delta_not_applicable"
-    assert "delta_not_applicable" in str(error)
-    assert RequestRejected("bad").code in REJECTION_CODES
+    assert str(error) == "delta_not_applicable: patch patch/vllm/0001 does not apply on c0"
+    assert json.dumps({"code": error.code}) == '{"code": "delta_not_applicable"}', "the code crosses MCP as its name"
+    assert RequestRejected("bad").code is RejectionCode.INVALID_REQUEST
 
 
 def test_backpressure_is_not_a_rejection() -> None:

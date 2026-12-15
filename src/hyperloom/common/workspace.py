@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 DEFAULT_SESSION_DIR = Path("/workspace/hyperloom")
 ENV_USER_DATA_PATH = "USER_DATA_PATH"
 POD_LOCAL_WORKSPACE = Path("/workspace")
-ENV_CURRENT_SESSION_DIR = "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"
+ENV_CURRENT_SESSION_DIR = "HYPERLOOM_CURRENT_SESSION_DIR"
 
 # One-shot guard so the "USER_DATA_PATH unset" fallback warning fires at most once per process (workspace_root() is on
 # a hot path).

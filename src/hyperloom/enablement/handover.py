@@ -18,7 +18,8 @@ import shutil
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
-from hyperloom.enablement.bringup.launch import BASE_LAUNCH_FILE, HANDOVER_DIR, PATCHES_DIR
+from hyperloom.enablement.bringup.launch import HANDOVER_DIR, PATCHES_DIR
+from hyperloom.launch.frozen_base import BASE_LAUNCH_FILE
 from hyperloom.measure.compile import BlobStore
 from hyperloom_common.io import atomic_write_json
 from hyperloom.enablement.driver import Ending

@@ -20,6 +20,10 @@ from typing import Literal, Protocol
 
 __all__ = [
     "ASYNC_KEY",
+    "NODE_NAME_ENV",
+    "SANDBOX_ROOT_ENV",
+    "SANDBOX_TAG_ENV",
+    "SIGNING_KEY_FILE_ENV",
     "AVOID_NODES_KEY",
     "IDEMPOTENCY_KEY",
     "NODE_NAME_KEY",
@@ -46,6 +50,14 @@ __all__ = [
     "checked_extra_metadata",
     "parse_extra_metadata",
 ]
+
+#: The variables the platform sets in every sandbox: the node it runs on, a tag every process of it carries whatever it
+#: did to its parentage since, the root a local sandbox's processes find ``in/``, ``out/`` and ``work/`` under, and the
+#: signing key of a signing template.
+NODE_NAME_ENV = "NODE_NAME"
+SANDBOX_TAG_ENV = "E2B_SANDBOX_ID"
+SANDBOX_ROOT_ENV = "HYPERLOOM_SANDBOX_ROOT"
+SIGNING_KEY_FILE_ENV = "HYPERLOOM_SIGNING_KEY_FILE"
 
 #: Which key a caller uses: a measurement runner or a dev sandbox.
 Role = Literal["measurement", "dev"]

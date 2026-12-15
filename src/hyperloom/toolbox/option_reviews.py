@@ -30,6 +30,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 from hyperloom.common.path_segment import fs_safe_id
@@ -39,8 +40,6 @@ from hyperloom.contracts.toolbox import RequestRejected
 
 __all__ = [
     "NOTE_CHARS",
-    "OPTION_BY_ENV_CODE",
-    "OPTIONS_UNREVIEWED_CODE",
     "OptionReviews",
     "OptionVerdict",
     "ReviewEntry",
@@ -50,8 +49,6 @@ __all__ = [
 
 _REVIEWS_DIR = "option-reviews"
 NOTE_CHARS = 240
-OPTIONS_UNREVIEWED_CODE = "options_unreviewed"
-OPTION_BY_ENV_CODE = "option_set_by_env"
 _SCHEMA = 1
 #: How many of the options still without a verdict a refusal names; its count says how many there are.
 _FIRST_NAMED = 5
@@ -214,7 +211,7 @@ class OptionReviews:
             raise RequestRejected(
                 f"{', '.join(named)}: the server reads an option from each of these variables; set the option as a "
                 "server argument, where its review and the checks of a launch's arguments read it",
-                OPTION_BY_ENV_CODE,
+                RejectionCode.OPTION_SET_BY_ENV,
             )
         if not _changes_arguments(request.delta):
             return
@@ -224,7 +221,7 @@ class OptionReviews:
             raise RequestRejected(
                 f"{len(remaining)} option(s) the launch leaves unset have no verdict in your branch's option review "
                 f"(first: {first}): record them with option_review, then submit again",
-                OPTIONS_UNREVIEWED_CODE,
+                RejectionCode.OPTIONS_UNREVIEWED,
             )
 
     def _path(self, branch: str) -> Path:

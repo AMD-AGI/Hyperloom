@@ -10,13 +10,13 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 from hyperloom.measure.runner.native.server_options import (
     build_inventory,
 )
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.toolbox.option_reviews import (
-    OPTION_BY_ENV_CODE,
     OptionReviews,
     OptionVerdict,
     ReviewEntry,
@@ -115,7 +115,7 @@ def test_an_explore_that_sets_an_option_through_the_variable_the_server_reads_it
     with pytest.raises(RequestRejected) as refused:
         reviews.check(_sets(LLAMA_ARG_JINJA="0", GGML_SCHED_DEBUG="1"))
 
-    assert refused.value.code == OPTION_BY_ENV_CODE
+    assert refused.value.code == RejectionCode.OPTION_SET_BY_ENV
     assert "LLAMA_ARG_JINJA (--no-jinja)" in refused.value.reason and "GGML_SCHED_DEBUG" not in refused.value.reason
     assert "as a server argument" in refused.value.reason
     reviews.check(_sets(GGML_SCHED_DEBUG="1"))

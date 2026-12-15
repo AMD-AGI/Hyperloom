@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from hyperloom.common.agentx_workload import is_agentx_client_script, pin_mlperf_round_concurrency
+from hyperloom.rounds.agentx_workload import is_agentx_client_script, pin_mlperf_round_concurrency
 from hyperloom.common.workspace import session_dir
 from hyperloom.launch.frozen_base import session_cards
 

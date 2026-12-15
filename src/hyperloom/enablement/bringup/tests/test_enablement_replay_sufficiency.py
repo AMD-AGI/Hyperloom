@@ -13,9 +13,8 @@ from hyperloom.enablement.bringup.credentials import (
     classify_credential_value,
     detect_credential_channels,
     sanitize_command_text,
-    url_userinfo,
 )
-from hyperloom.common.url_userinfo import strip_url_userinfo
+from hyperloom.common.url_userinfo import split_url_userinfo
 from hyperloom.enablement.bringup.setup_ledger import SetupExecution, build_execution_row, command_digest
 
 NO_FS = "/nonexistent-probe-root"
@@ -126,8 +125,7 @@ def test_an_unparseable_command_still_redacts_a_credentialed_url():
     ],
 )
 def test_malformed_url_userinfo_is_detected_and_stripped(url, userinfo, stripped):
-    assert url_userinfo(url) == userinfo
-    assert strip_url_userinfo(url) == stripped
+    assert split_url_userinfo(url) == (userinfo, stripped)
     assert classify_credential_value(url) is not None
 
 
@@ -139,8 +137,7 @@ def test_malformed_url_userinfo_is_detected_and_stripped(url, userinfo, stripped
     ],
 )
 def test_direct_reference_url_userinfo_is_detected_and_stripped(url, stripped):
-    assert url_userinfo(url) == "user:tok"
-    assert strip_url_userinfo(url) == stripped
+    assert split_url_userinfo(url) == ("user:tok", stripped)
     assert classify_credential_value(url) == "opaque_credential"
 
 

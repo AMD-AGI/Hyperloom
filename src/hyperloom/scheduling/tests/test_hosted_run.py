@@ -8,7 +8,6 @@ through the command in ``test_cli``."""
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import logging
 import os
@@ -27,11 +26,11 @@ from hyperloom.common.isolation.bwrap import BwrapProbe
 from hyperloom.common.tests._bwrap_host import usable_bwrap
 from hyperloom.common.isolation.agent_isolation import HOST_LAYER_ENV
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV, RunAs
-from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
+from hyperloom.hosted.campaign import CampaignError, CampaignSpec, parse_campaign
 from hyperloom.hosted.host_info import HostInfo, read_host_info
 from hyperloom.cli.options import build_parser, settings_from
 from hyperloom.scheduling import hosted_run as hosted_run_module
-from hyperloom.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS
+from hyperloom.scheduling.budget import CLOSE_GRACE_CAP_SECONDS
 from hyperloom.scheduling.hosted_run import (
     GRANT_MARGIN_SECONDS,
     GrantDeadline,
@@ -92,7 +91,7 @@ def _host(tmp_path: Path, **grant: int) -> HostInfo:
         "HYPERLOOM_STATE_DIR": str(tmp_path),
     }
     if grant:
-        env["HYPERLOOM_GRANT_LIMITS"] = json.dumps(grant)
+        env["HYPERLOOM_GRANT_LIMITS"] = json.dumps({"max_sandboxes": 4, "max_gpus": 8, "gpu_hours": 100.0, **grant})
     return read_host_info(env, require=())
 
 
@@ -102,19 +101,19 @@ def test_the_session_ends_a_close_grace_and_a_margin_before_the_grant_and_is_sto
     deadline = grant_deadline(_host(tmp_path, max_runtime_sec=7200), CREATED + timedelta(seconds=3600))
 
     assert deadline == GrantDeadline(3600.0)
-    assert deadline.stop_after_sec == 3600 - MB_CLOSE_GRACE_CAP_SECONDS
-    assert deadline.session_hours(8.0) == (3600 - MB_CLOSE_GRACE_CAP_SECONDS - GRANT_MARGIN_SECONDS) / 3600
+    assert deadline.stop_after_sec == 3600 - CLOSE_GRACE_CAP_SECONDS
+    assert deadline.session_hours(8.0) == (3600 - CLOSE_GRACE_CAP_SECONDS - GRANT_MARGIN_SECONDS) / 3600
     assert deadline.session_hours(0.5) == 0.5, "a spec asking less than the grant has left keeps its hours"
     assert deadline.session_hours(0.0) == deadline.session_hours(8.0), "no limit of its own is what the grant leaves"
 
 
-def test_a_grant_that_states_no_runtime_leaves_the_specs_hours_and_stops_nothing(tmp_path: Path) -> None:
-    deadline = grant_deadline(_host(tmp_path, max_gpus=8), CREATED + timedelta(days=30))
+def test_a_run_without_a_grant_keeps_the_specs_hours_and_stops_nothing(tmp_path: Path) -> None:
+    deadline = grant_deadline(_host(tmp_path), CREATED + timedelta(days=30))
 
     assert (deadline.session_hours(8.0), deadline.stop_after_sec) == (8.0, None)
 
 
-@pytest.mark.parametrize("left", [-10.0, 0.0, MB_CLOSE_GRACE_CAP_SECONDS + GRANT_MARGIN_SECONDS])
+@pytest.mark.parametrize("left", [-10.0, 0.0, CLOSE_GRACE_CAP_SECONDS + GRANT_MARGIN_SECONDS])
 def test_a_grant_without_time_for_a_session_refuses_it(left: float) -> None:
     with pytest.raises(HostedRefused, match="CLOSE grace"):
         GrantDeadline(left).session_hours(8.0)
@@ -151,10 +150,8 @@ def test_a_spec_without_a_launch_section_maps_onto_run() -> None:
 
 @pytest.mark.parametrize("path", [7, ["/data/launch.sh"], "", "  "])
 def test_a_reference_script_that_is_no_path_is_refused_naming_the_field(path: object) -> None:
-    spec = _spec("hosted", multibranch={"workload": "inferencex", "reference_script": path})
-
-    with pytest.raises(HostedRefused, match="multibranch.reference_script must be the path of a launch script"):
-        run_argv(spec, 1.0, 1)
+    with pytest.raises(CampaignError, match="multibranch.reference_script must be a non-empty string"):
+        _spec("hosted", multibranch={"workload": "inferencex", "reference_script": path})
 
 
 @pytest.mark.parametrize(
@@ -522,22 +519,19 @@ def test_a_hosted_run_with_no_account_and_a_real_layer_bubblewrap_measures_here_
 
 def test_the_operator_asks_for_the_conc_sweep_and_its_points_in_the_spec() -> None:
     section = {"workload": "inferencex", "conc_sweep": True, "conc_sweep_concs": [64, 4]}
-    argv = run_argv(dataclasses.replace(_spec("hosted"), multibranch=section), 1.0, 8)
+    argv = run_argv(_spec("hosted", multibranch=section), 1.0, 8)
 
-    assert "--enable-conc-sweep" in argv and "--conc-sweep-concs=64,4" in argv
+    assert "--enable-conc-sweep" in argv and "--conc-sweep-concs=4,64" in argv
     unset = run_argv(_spec("hosted"), 1.0, 8)
     assert "--enable-conc-sweep" not in unset and "--no-enable-conc-sweep" not in unset
-    off = run_argv(
-        dataclasses.replace(_spec("hosted"), multibranch={"workload": "inferencex", "conc_sweep": False}), 1.0, 8
-    )
+    off = run_argv(_spec("hosted", multibranch={"workload": "inferencex", "conc_sweep": False}), 1.0, 8)
     assert "--no-enable-conc-sweep" in off
 
 
 @pytest.mark.parametrize("given", [{"conc_sweep": "yes"}, {"conc_sweep_concs": [0]}, {"conc_sweep_concs": "4,8"}])
 def test_a_conc_sweep_field_of_the_wrong_type_is_refused(given: dict[str, object]) -> None:
-    spec = dataclasses.replace(_spec("hosted"), multibranch={"workload": "inferencex", **given})
-    with pytest.raises(HostedRefused, match="multibranch.conc_sweep"):
-        run_argv(spec, 1.0, 8)
+    with pytest.raises(CampaignError, match="multibranch.conc_sweep"):
+        _spec("hosted", multibranch={"workload": "inferencex", **given})
 
 
 def test_a_spec_that_pins_server_flags_holds_them_as_run_pin_server_args_does() -> None:
@@ -645,9 +639,8 @@ def test_a_spec_forwards_the_gpu_settings_it_declares_and_one_that_declares_none
     ],
 )
 def test_a_declared_gpu_setting_of_the_wrong_kind_is_refused_naming_it(given: dict[str, object], refusal: str) -> None:
-    spec = _spec("hosted", multibranch={"workload": "inferencex", **given})
-    with pytest.raises(HostedRefused, match=refusal):
-        run_argv(spec, 1.0, 8)
+    with pytest.raises(CampaignError, match=refusal):
+        _spec("hosted", multibranch={"workload": "inferencex", **given})
 
 
 def test_a_spec_forwards_the_power_budget_it_names_and_one_that_names_none_forwards_none() -> None:
@@ -663,9 +656,8 @@ def test_a_spec_forwards_the_power_budget_it_names_and_one_that_names_none_forwa
 @pytest.mark.parametrize("field", ["max_power_w", "max_per_gpu_power_w"])
 @pytest.mark.parametrize("value", ["2800", True, [2800], {"0": 700}], ids=["text", "flag", "list", "per-card"])
 def test_a_power_ceiling_of_the_wrong_kind_is_refused_naming_it(field: str, value: object) -> None:
-    spec = _spec("hosted", multibranch={"workload": "inferencex", field: value})
-    with pytest.raises(HostedRefused, match=f"multibranch.{field} must be a number"):
-        run_argv(spec, 1.0, 8)
+    with pytest.raises(CampaignError, match=f"multibranch.{field} must be a number"):
+        _spec("hosted", multibranch={"workload": "inferencex", field: value})
 
 
 @pytest.mark.parametrize(
@@ -692,20 +684,19 @@ def test_an_inferencex_spec_with_an_agentx_field_is_refused_naming_it(given: dic
     ("given", "refusal"),
     [
         *(
-            ({field: value}, f"multibranch.{field} must be a positive whole number of seconds")
+            ({field: value}, f"multibranch.{field} must be an integer >= 1")
             for field in ("agentx_duration_sec", "boot_budget_sec")
-            for value in ("3600", 3600.0, True, 0, -60, [3600])
+            for value in ("3600", True, 0, -60, [3600])
         ),
-        ({"agentx_objective": "output_throughput"}, "multibranch.agentx_objective must be one of p50_interactivity"),
+        ({"agentx_objective": "output_throughput"}, "multibranch.agentx_objective must be one of 'p50_interactivity'"),
         ({"agentx_objective": 1}, "multibranch.agentx_objective must be one of"),
     ],
 )
 def test_an_agentx_field_or_boot_budget_of_the_wrong_kind_is_refused_naming_it(
     given: dict[str, object], refusal: str
 ) -> None:
-    spec = _spec("hosted", workload=AGENTX_WORKLOAD, multibranch={"workload": "agentx", **given})
-    with pytest.raises(HostedRefused, match=refusal):
-        run_argv(spec, 1.0, 8)
+    with pytest.raises(CampaignError, match=refusal):
+        _spec("hosted", workload=AGENTX_WORKLOAD, multibranch={"workload": "agentx", **given})
 
 
 @pytest.fixture

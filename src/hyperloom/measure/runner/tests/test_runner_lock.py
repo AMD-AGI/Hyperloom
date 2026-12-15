@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``requirements/runner.lock`` is the ``runner`` extra compiled with hashes, which is all the sealed runner installs.
+"""``src/inference_suite/runner.lock`` is the ``runner`` extra compiled with hashes, which is all the sealed runner
+installs.
 
-A Python with a lock of its own (``requirements/runner-cpXY.lock``, :func:`hyperloom.measure.runner.cache_layout.lock_file`)
-is held to the same, and to the shared lock's pins but for those its header says it moved.
+A Python with a lock of its own (``src/inference_suite/runner-cpXY.lock``,
+:func:`hyperloom.measure.runner.cache_layout.lock_file`) is held to the same, and to the shared lock's pins but for
+those its header says it moved.
 
 CI has no framework image to resolve in, so these tests hold the file to what the install relies on: every entry is an
 exact pin that carries hashes (so ``pip install --require-hashes`` has nothing to resolve), the entries that
@@ -22,6 +24,8 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+from hyperloom.measure.runner.cache_layout import LOCK_FILE
+
 try:  # tomllib is stdlib from 3.11; the ``ci`` extra pins tomli for 3.10.
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover - exercised only on py3.10
@@ -37,6 +41,7 @@ def _find_repo_root() -> Path | None:
 
 
 _ROOT = _find_repo_root()
+_LOCK_DIR = Path(LOCK_FILE).parent
 pytestmark = pytest.mark.skipif(_ROOT is None, reason="the lock tests need the source checkout")
 
 #: Torch, its Triton and the serving engines come from the framework image; PyPI has no ROCm build of them.
@@ -105,13 +110,13 @@ def _runner_extra() -> list[str]:
 
 
 def _locks() -> list[str]:
-    return sorted(path.name for path in (_ROOT / "requirements").glob("runner*.lock")) if _ROOT else ["runner.lock"]
+    return sorted(path.name for path in (_ROOT / _LOCK_DIR).glob("runner*.lock")) if _ROOT else ["runner.lock"]
 
 
 @pytest.mark.parametrize("name", _locks())
 def test_the_lock_is_the_runner_extra_pinned_with_hashes_and_holds_no_framework_package(name):
     assert _ROOT is not None
-    lock = (_ROOT / "requirements" / name).read_text(encoding="utf-8")
+    lock = (_ROOT / _LOCK_DIR / name).read_text(encoding="utf-8")
 
     assert _problems(lock, _runner_extra()) == []
 
@@ -124,9 +129,9 @@ def test_a_pythons_own_lock_is_the_shared_lock_but_for_the_pins_its_header_says_
     assert _ROOT is not None
     own_locks = [name for name in _locks() if _OWN_LOCK.fullmatch(name)]
     assert own_locks, "no runner-cpXY.lock: the CPython 3.14 images need one"
-    shared = {pin.name: pin.version for pin in _parse((_ROOT / "requirements" / "runner.lock").read_text())[0]}
+    shared = {pin.name: pin.version for pin in _parse((_ROOT / _LOCK_DIR / "runner.lock").read_text())[0]}
     for name in own_locks:
-        text = (_ROOT / "requirements" / name).read_text(encoding="utf-8")
+        text = (_ROOT / _LOCK_DIR / name).read_text(encoding="utf-8")
         moved = _MOVED.search("\n".join(text.splitlines()[:12]))
         assert moved, f"{name}'s header does not say which pins it moved"
         allowed = {canonicalize_name(moved_name) for moved_name in moved["names"].split("|")}
@@ -147,8 +152,7 @@ def test_the_ci_extras_datasets_is_the_runner_locks():
     ci = [Requirement(spec) for spec in document["project"]["optional-dependencies"]["ci"]]
     (datasets,) = [requirement for requirement in ci if canonicalize_name(requirement.name) == "datasets"]
     locked = {
-        canonicalize_name(pin.name): pin.version
-        for pin in _parse((_ROOT / "requirements" / "runner.lock").read_text())[0]
+        canonicalize_name(pin.name): pin.version for pin in _parse((_ROOT / _LOCK_DIR / "runner.lock").read_text())[0]
     }
     assert str(datasets.specifier) == f"=={locked['datasets']}"
 
@@ -156,7 +160,7 @@ def test_the_ci_extras_datasets_is_the_runner_locks():
 @pytest.mark.parametrize("name", _locks())
 def test_the_header_says_how_the_lock_is_regenerated(name):
     assert _ROOT is not None
-    header = (_ROOT / "requirements" / name).read_text(encoding="utf-8").splitlines()[:12]
+    header = (_ROOT / _LOCK_DIR / name).read_text(encoding="utf-8").splitlines()[:12]
 
     assert any("pip-compile" in line and "--generate-hashes" in line for line in header)
 

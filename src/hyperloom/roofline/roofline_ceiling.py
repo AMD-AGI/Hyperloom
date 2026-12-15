@@ -64,13 +64,11 @@ def apply_runtime_dtype(meta: ModelMeta, weight_dtype_bytes: float) -> ModelMeta
     )
 
 
-def _compute_peak(target: ComputeTarget) -> tuple[float, str]:
-    """Per-GPU ``(TFLOPS, convention)``: the card's vendor peak, else ``(0.0, "unknown")``."""
+def _compute_peak(target: ComputeTarget) -> float:
+    """Per-GPU TFLOPS at the target's precision: the card's vendor peak, else ``0.0``."""
     precision = _PRECISION_TAGS.get(target.precision_tag.strip().lower())
-    if precision is None:
-        return 0.0, "unknown"
-    vendor = target.card.peak_tflops(precision) if target.card is not None else None
-    return (vendor, "vendor") if vendor else (0.0, "unknown")
+    vendor = target.card.peak_tflops(precision) if precision is not None and target.card is not None else None
+    return vendor or 0.0
 
 
 def _bandwidth_bytes_per_sec(card: GpuCard | None, num_gpus: int) -> float:
@@ -146,7 +144,7 @@ def compute_compute_bound_ceiling_tok_per_sec(
     target: ComputeTarget, *, active_weight_bytes: int, weight_bytes: int, weight_dtype_bytes: float
 ) -> float:
     """Decode-only compute-bound ceiling for ``output_throughput``."""
-    peak_tflops, _ = _compute_peak(target)
+    peak_tflops = _compute_peak(target)
     if peak_tflops <= 0 or weight_dtype_bytes <= 0:
         return 0.0
     # B=1 per-token figure; fall back to dense weight_bytes when active is missing.
@@ -160,30 +158,10 @@ def compute_compute_bound_ceiling_tok_per_sec(
     return peak_flops_total / flops_per_token
 
 
-@dataclass(frozen=True)
-class RooflineBreakdown:
-    """Decode roofline ceiling plus memory/compute side projections (PerfModel peak sums per-op max(t_mem,t_cmp), may differ from min(T_mem,T_cmp)). ``bound_kind`` ∈ {memory, compute, unknown} (unknown ⇒ peak 0)."""
-
-    mem_tok_per_sec: float
-    cmp_tok_per_sec: float
-    peak_tok_per_sec: float
-    bound_kind: str
-
-
-_EMPTY_BREAKDOWN = RooflineBreakdown(0.0, 0.0, 0.0, "unknown")
-
-
-def select_peak_and_bound(t_mem: float, t_cmp: float) -> tuple[float, str]:
-    """Pick the dominant (lower) ceiling and its label from the memory- and compute-bound projections."""
-    if t_mem <= 0 and t_cmp <= 0:
-        return 0.0, "unknown"
-    if t_cmp <= 0:
-        return t_mem, "memory"
-    if t_mem <= 0:
-        return t_cmp, "compute"
-    if t_cmp < t_mem:
-        return t_cmp, "compute"
-    return t_mem, "memory"
+def _lower_known(t_mem: float, t_cmp: float) -> float:
+    """The lower of the memory- and compute-bound projections; one that could not be computed (0) never wins."""
+    known = [side for side in (t_mem, t_cmp) if side > 0]
+    return min(known) if known else 0.0
 
 
 def _activation_kv_dtype_bytes(meta: ModelMeta) -> float:
@@ -191,17 +169,17 @@ def _activation_kv_dtype_bytes(meta: ModelMeta) -> float:
     return max(float(meta.weight_dtype_bytes or 2.0), 2.0)
 
 
-def compute_roofline_breakdown(
+def decode_ceiling_tok_per_sec(
     model_path: str, *, card: GpuCard | None, precision: str, tp: int, shape: DecodeShape
-) -> RooflineBreakdown:
-    """The decode ceiling of the model at ``model_path`` served on ``tp`` of ``card`` at ``shape``, with its T_mem and
-    T_cmp sides; empty without the card's memory bandwidth or a readable checkpoint."""
+) -> float:
+    """The decode output-throughput ceiling of the model at ``model_path`` served on ``tp`` of ``card`` at ``shape``;
+    ``0.0`` without the card's memory bandwidth or a readable checkpoint."""
     # Without the memory side, the compute side alone would pass a memory-bound run off as compute-bound.
     if card is None or not card.memory_bandwidth_gbps:
-        return _EMPTY_BREAKDOWN
+        return 0.0
     meta = load_model_meta(model_path, precision_hint=precision)
     if meta is None:
-        return _EMPTY_BREAKDOWN
+        return 0.0
     weight_bytes = _served_weight_bytes(meta)
     meta = apply_runtime_dtype(meta, weight_bytes)
     target = ComputeTarget(card=card, num_gpus=tp, precision_tag=_compute_tag_for_bytes(weight_bytes))
@@ -218,22 +196,8 @@ def compute_roofline_breakdown(
         weight_bytes=meta.weight_bytes,
         weight_dtype_bytes=meta.weight_dtype_bytes,
     )
-    if mem <= 0 and cmp <= 0:
-        return _EMPTY_BREAKDOWN
-    peak, bound_kind = select_peak_and_bound(mem, cmp)
-    legacy = RooflineBreakdown(mem, cmp, peak, bound_kind)
-
     # Prefer the bottom-up PerfModel peak; legacy is the fallback.
-    pm_bd = compute_roofline_from_perfmodel(meta=meta, target=target, shape=shape)
-    if pm_bd is not None and pm_bd.decode_tok_per_s > 0:
-        return RooflineBreakdown(
-            mem_tok_per_sec=pm_bd.decode_mem_tok_per_s,
-            cmp_tok_per_sec=pm_bd.decode_cmp_tok_per_s,
-            peak_tok_per_sec=pm_bd.decode_tok_per_s,
-            bound_kind=pm_bd.bound_kind,
-        )
-
-    return legacy
+    return perfmodel_decode_tok_per_sec(meta=meta, target=target, shape=shape) or _lower_known(mem, cmp)
 
 
 # PerfModel per-op (bottom-up) roofline breakdown.
@@ -268,47 +232,6 @@ def _fused_moe_bytes(shape: _MoeShape, *, weight_bpe: float, act_bpe: float | No
         + e_active * N * K * weight_bpe  # down weight reads
         + M * K * act_bpe  # output write
     )
-
-
-@_dc.dataclass(frozen=True)
-class OpBreakdown:
-    """Per-operator roofline result from the PerfModel."""
-
-    name: str
-    flops: float  # total FLOPs across all layers
-    bytes_moved: float  # total bytes across all layers
-    ai: float  # arithmetic intensity = flops / bytes_moved
-    time_s: float  # roofline time (s) across all layers
-    bound: str  # "compute" | "memory"
-    pct_time: float  # fraction of total forward time (0–1)
-
-
-def _repeated_op_row(name: str, fl: float, by: float, rep: int, timing: tuple[float, str, float, float]) -> OpBreakdown:
-    """The breakdown row for an op that runs ``rep`` times per forward, from one run's roofline timing."""
-    t, side, _t_mem, _t_cmp = timing
-    return OpBreakdown(
-        name=name,
-        flops=fl * rep,
-        bytes_moved=by * rep,
-        ai=(fl / by if by else 0.0),
-        time_s=t * rep,
-        bound=side,
-        pct_time=0.0,  # filled after total is known
-    )
-
-
-@_dc.dataclass(frozen=True)
-class PerfModelBreakdown:
-    """Bottom-up per-op roofline breakdown via the PerfModel."""
-
-    decode_tok_per_s: float
-    prefill_tok_per_s: float
-    decode_mem_tok_per_s: float
-    decode_cmp_tok_per_s: float
-    ops: list[OpBreakdown]
-    bound_kind: str  # "compute" | "memory" | "unknown"
-    hbm_bw_gbps: float
-    peak_tflops: float
 
 
 def _gemm_flops(*, M: int, N: int, K: int) -> float:
@@ -365,15 +288,14 @@ def _sdpa_bytes(shape: _SdpaShape, bpe: float) -> float:
     return float(elems) * bpe
 
 
-def compute_roofline_from_perfmodel(
-    *, meta: "ModelMeta", target: ComputeTarget, shape: DecodeShape
-) -> "PerfModelBreakdown | None":
-    """Bottom-up decode + prefill roofline using inlined GEMM/SDPA formulas."""
+def perfmodel_decode_tok_per_sec(*, meta: ModelMeta, target: ComputeTarget, shape: DecodeShape) -> float:
+    """Bottom-up decode roofline using inlined GEMM/SDPA/MoE formulas: each op takes the slower of its memory and compute
+    time; ``0.0`` when the card has no bandwidth or compute peak or the config lacks an attention size."""
     n_gpus = max(target.num_gpus, 1)
     bw_gbps = _bandwidth_bytes_per_sec(target.card, n_gpus) / 1e9
-    f_peak_tflops = _compute_peak(target)[0] * n_gpus
+    f_peak_tflops = _compute_peak(target) * n_gpus
     if bw_gbps <= 0 or f_peak_tflops <= 0:
-        return None
+        return 0.0
     bpe = float(meta.weight_dtype_bytes or 2.0)
     # Routed-expert weights may be a distinct precision (e.g. DeepSeek-V4 fp4 experts under fp8 attention); size the
     # MoE reads with it.
@@ -390,17 +312,17 @@ def compute_roofline_from_perfmodel(
     n_layers = meta.num_layers
 
     if not all((hidden, n_q_heads, n_kv_heads, hd, n_layers)):
-        return None
+        return 0.0
 
     q_out = n_q_heads * hd
     kv_out = n_kv_heads * hd
 
-    # Linear projections per layer: (name, K_in, N_out, repeat_per_forward).
-    linears: list[tuple[str, int, int, int]] = [
-        ("q_proj", hidden, q_out, n_layers),
-        ("k_proj", hidden, kv_out, n_layers),
-        ("v_proj", hidden, kv_out, n_layers),
-        ("o_proj", q_out, hidden, n_layers),
+    # Linear projections per forward: (K_in, N_out, repeat_per_forward) of q, k, v and o.
+    linears: list[tuple[int, int, int]] = [
+        (hidden, q_out, n_layers),
+        (hidden, kv_out, n_layers),
+        (hidden, kv_out, n_layers),
+        (q_out, hidden, n_layers),
     ]
     is_moe = meta.num_experts > 0 and meta.moe_intermediate_size > 0
     # A MoE checkpoint still runs a dense FFN in its ``first_k_dense_replace`` prefix, so the two are not mutually
@@ -412,76 +334,36 @@ def compute_roofline_from_perfmodel(
         n_moe_layers = 0
         n_dense_ffn_layers = meta.dense_ffn_layers or n_layers
     if ffn and n_dense_ffn_layers > 0:
+        # gate, up and down.
         linears += [
-            ("gate_proj", hidden, ffn, n_dense_ffn_layers),
-            ("up_proj", hidden, ffn, n_dense_ffn_layers),
-            ("down_proj", ffn, hidden, n_dense_ffn_layers),
+            (hidden, ffn, n_dense_ffn_layers),
+            (hidden, ffn, n_dense_ffn_layers),
+            (ffn, hidden, n_dense_ffn_layers),
         ]
     if vocab:
-        linears.append(("lm_head", hidden, vocab, 1))
+        linears.append((hidden, vocab, 1))  # lm_head
 
-    def _roofline_time(fl: float, by: float) -> tuple[float, str, float, float]:
-        """Roofline time for one op given its FLOPs and byte traffic."""
-        t_cmp = fl / (f_peak_tflops * 1e12)
-        t_mem = by / (bw_gbps * 1e9)
-        return max(t_cmp, t_mem), "compute" if t_cmp >= t_mem else "memory", t_mem, t_cmp
+    def _seconds(flops: float, bytes_moved: float) -> float:
+        """Roofline time of one op: the slower of its compute and its memory traffic."""
+        return max(flops / (f_peak_tflops * 1e12), bytes_moved / (bw_gbps * 1e9))
 
-    def _forward(batch: int, s_q: int, s_kv: int) -> tuple[float, float, float, list[OpBreakdown]]:
-        """Roofline-model one forward pass for the given shapes."""
-        total_t = 0.0
-        total_mem_t = 0.0
-        total_cmp_t = 0.0
-        op_rows: list[OpBreakdown] = []
-        M = batch * s_q
-        for name, K, N, rep in linears:
-            fl = _gemm_flops(M=M, N=N, K=K)
-            by = _gemm_bytes(M=M, N=N, K=K, weight_bpe=bpe, act_bpe=act_bpe)
-            timing = _roofline_time(fl, by)
-            t, _side, t_mem, t_cmp = timing
-            total_t += t * rep
-            total_mem_t += t_mem * rep
-            total_cmp_t += t_cmp * rep
-            op_rows.append(_repeated_op_row(name, fl, by, rep, timing))
-        # MoE FFN: FusedMoE formula with batch-aware coupon E_active.
-        if n_moe_layers > 0:
-            # Latent-MoE decoders run the experts below the residual width.
-            moe_hidden = meta.moe_hidden_size or hidden
-            moe = _MoeShape(
-                M=M, K=moe_hidden, N=meta.moe_intermediate_size, num_experts=meta.num_experts, topk=meta.experts_per_tok
-            )
-            fl_moe = _fused_moe_flops(moe)
-            by_moe = _fused_moe_bytes(moe, weight_bpe=expert_bpe, act_bpe=act_bpe)
-            timing_moe = _roofline_time(fl_moe, by_moe)
-            t_moe, _side_moe, t_mem_moe, t_cmp_moe = timing_moe
-            total_t += t_moe * n_moe_layers
-            total_mem_t += t_mem_moe * n_moe_layers
-            total_cmp_t += t_cmp_moe * n_moe_layers
-            op_rows.append(_repeated_op_row("moe_fused", fl_moe, by_moe, n_moe_layers, timing_moe))
-        # SDPA
-        attn = _SdpaShape(B=batch, N_Q=s_q, H_Q=n_q_heads, N_KV=s_kv, H_KV=n_kv_heads, d_h_qk=hd, d_h_v=hd)
-        fl_s = _sdpa_flops(attn, causal=s_q == s_kv)
-        by_s = _sdpa_bytes(attn, act_bpe)
-        timing_s = _roofline_time(fl_s, by_s)
-        t_s, _side_s, t_mem_s, t_cmp_s = timing_s
-        total_t += t_s * n_layers
-        total_mem_t += t_mem_s * n_layers
-        total_cmp_t += t_cmp_s * n_layers
-        op_rows.append(_repeated_op_row("sdpa", fl_s, by_s, n_layers, timing_s))
-        op_rows = [_dc.replace(op, pct_time=op.time_s / total_t) for op in op_rows]
-        return total_t, total_mem_t, total_cmp_t, op_rows
-
-    # Every guard above leaves positive sizes, bandwidth and peak, so every forward time below is positive.
+    # One decode step of ``batch`` sequences, each attending over the average KV length (isl + half of osl).
     batch = max(shape.concurrency, 1)
-    prefill_len = max(int(shape.isl), 1)
-    t_dec, t_dec_mem, t_dec_cmp, ops_dec = _forward(batch, 1, max(int(shape.isl) + int(shape.osl) // 2, 1))
-    t_pre, _, _, _ = _forward(1, prefill_len, prefill_len)
-    return PerfModelBreakdown(
-        decode_tok_per_s=batch / t_dec,
-        prefill_tok_per_s=prefill_len / t_pre,
-        decode_mem_tok_per_s=batch / t_dec_mem,
-        decode_cmp_tok_per_s=batch / t_dec_cmp,
-        ops=ops_dec,
-        bound_kind="memory" if t_dec_mem >= t_dec_cmp else "compute",
-        hbm_bw_gbps=bw_gbps,
-        peak_tflops=f_peak_tflops,
+    s_kv = max(int(shape.isl) + int(shape.osl) // 2, 1)
+    step = sum(
+        _seconds(_gemm_flops(M=batch, N=N, K=K), _gemm_bytes(M=batch, N=N, K=K, weight_bpe=bpe, act_bpe=act_bpe)) * rep
+        for K, N, rep in linears
     )
+    # MoE FFN: FusedMoE formula with batch-aware coupon E_active.
+    if n_moe_layers > 0:
+        # Latent-MoE decoders run the experts below the residual width.
+        moe_hidden = meta.moe_hidden_size or hidden
+        moe = _MoeShape(
+            M=batch, K=moe_hidden, N=meta.moe_intermediate_size, num_experts=meta.num_experts, topk=meta.experts_per_tok
+        )
+        moe_bytes = _fused_moe_bytes(moe, weight_bpe=expert_bpe, act_bpe=act_bpe)
+        step += _seconds(_fused_moe_flops(moe), moe_bytes) * n_moe_layers
+    attn = _SdpaShape(B=batch, N_Q=1, H_Q=n_q_heads, N_KV=s_kv, H_KV=n_kv_heads, d_h_qk=hd, d_h_v=hd)
+    step += _seconds(_sdpa_flops(attn, causal=s_kv == 1), _sdpa_bytes(attn, act_bpe)) * n_layers
+    # Every guard above leaves positive sizes, bandwidth and peak, so the step time is positive.
+    return batch / step

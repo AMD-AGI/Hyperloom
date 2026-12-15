@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "Understand who runs kernel optimization in a Hyperloom session. Covers the specialists and KernelForge, communication operators, trace analysis, toolkit installation and where the trace digest is written."
-        "keywords": "Hyperloom, kernel optimization, Forge, kernel execution, AMD GPU, ROCm, specialist, trace digest, rewrite controller"
+        "description": "Understand who runs kernel optimization in a Hyperloom session. Covers the specialists and KernelForge, communication operators, trace analysis, installation and where the trace digest is written."
+        "keywords": "Hyperloom, kernel optimization, Forge, kernel execution, AMD GPU, ROCm, specialist, trace digest, collectives"
 ---
 
 # Hyperloom kernel optimization execution path
@@ -27,15 +27,9 @@ toolbox's `trace` tool (see [Trace analysis](#trace-analysis)).
 Collectives are ordinary rewrite targets. The trace digest lists a collective
 kernel in its op table (`ops.csv`) like any other op row, in the
 `Communication` category. A vendor RCCL/NCCL kernel has no rewritable source:
-the library is an opaque binary. The controller's opportunity analysis reads the other rows
-like any candidate, locates their source itself, and decides whether to publish
-a task for them.
-
-What separates such a task is only its measurement harness: it declares
-`world_size`, the controller forwards `--nproc-per-node` to forge-loop, and the
-task preparer authors a driver that launches its own ranks, checks correctness
-against the matching `torch.distributed` collective, and reduces latency and SNR
-across ranks before reporting.
+the library is an opaque binary. A specialist that rewrites a collective runs
+`forge-loop --nproc-per-node N`, whose driver launches its own ranks; the
+options are in KernelForge's [CLI reference](../components/kernelforge/reference/cli.md).
 
 ## Trace analysis
 
@@ -76,41 +70,14 @@ with `hl_trace/` (the digest) beneath it.
   digest warns, or lacks what a reader needs, the model reading it (a
   specialist or Forge) reads the raw trace itself.
 
-## Toolkit installation
-
-Shell paths in this section follow the recommended `pip install --target .` layout.
-In a source checkout, replace the `hyperloom/` prefix with `src/hyperloom/`.
+## Installation
 
 The trace tools are modules of the `hyperloom.trace_analysis` package, and
-KernelForge's tools run as `python -m kernelforge.cli <command>`. Install
-everything using:
-
-```bash
-export REPO_ROOT="$(pwd -P)"    # workspace holding the hyperloom package
-# Pin the artifact root so the env file below has a known path. Left unset, the
-# CLI picks /workspace/hyperloom when writable and session/ under $PWD otherwise.
-export USER_DATA_PATH="${USER_DATA_PATH:-$REPO_ROOT/session}"
-bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
-```
-
-`install.sh` is idempotent. It writes the
-env file. The session loads that file in process; do not source it over
-the launching shell's selections. Re-run installation after a venv rebuild or
-when the prepared runtime is no longer valid.
-
-Required env vars:
-
-| Variable | Set by | Purpose |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | operator | Anthropic-side key |
-| `ANTHROPIC_BASE_URL` | operator | Anthropic-side endpoint (point it at your gateway) |
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | operator | OpenAI-side key and endpoint; with only this side configured, Forge runs on Codex. The DeepSeek Harness (`INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) authenticates on this side too |
-| `INFERENCE_OPTIMIZER_AGENT_BACKEND` | operator | `claude`, `codex` or `deepseek`: the agent CLI specialists and Forge run on, instead of the credential-ranked choice. Quantization honours only `deepseek`. With `deepseek`, specialists run on the `dsh` CLI with `DSH_PERMISSION_MODE=danger-full-access` |
-
-Forge needs no path variable: it ships inside the Hyperloom wheel. The
-optional dev override is `KERNELFORGE_PROJECT_ROOT` (a writable root whose
-resource subtrees take precedence over the packaged copies); see
-[environment variables](environment-variables.md).
+KernelForge ships inside the Hyperloom wheel, so `install.sh` installs both (see
+[Install Hyperloom](../install/install.md)). The agent CLI that specialists and
+Forge run on follows the credentials ([Authentication and credentials](authentication.md))
+unless `HYPERLOOM_AGENT_BACKEND` names one
+([credential variables](environment-variables/env-vars-credentials.md)).
 
 ## Where the digest is written
 

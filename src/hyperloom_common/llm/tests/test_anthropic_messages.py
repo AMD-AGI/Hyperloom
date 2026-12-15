@@ -14,8 +14,9 @@ from typing import Any
 import httpx
 import pytest
 
-from hyperloom_common.llm import llm_config
-from hyperloom_common.llm.llm_config import AnthropicCompletionRequest, aanthropic_messages, anthropic_messages
+from hyperloom_common.llm import claude_oneshot
+from hyperloom_common.llm.claude_oneshot import AnthropicCompletionRequest
+from hyperloom_common.llm.llm_config import aanthropic_messages, anthropic_messages
 
 #: A reply as the Messages API streams it: a thinking block, a ping, a text block in two deltas, then the stop.
 REPLY: tuple[dict[str, Any], ...] = (
@@ -207,8 +208,8 @@ def test_timeout_s_bounds_the_whole_reply_on_the_http_transport() -> None:
 
 @pytest.mark.asyncio
 async def test_timeout_s_bounds_the_whole_reply_on_the_async_http_transport(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(llm_config, "get_async_anthropic_client", lambda **_: _async_client(_apings(3.0)))
+    monkeypatch.setattr(claude_oneshot, "get_async_anthropic_client", lambda **_: _async_client(_apings(3.0)))
     request = AnthropicCompletionRequest(model="claude", messages=MESSAGES, max_tokens=8, timeout_s=0.2)
 
     with pytest.raises(asyncio.TimeoutError):
-        await llm_config.aanthropic_completion(request=request, env={"ANTHROPIC_API_KEY": "k"})
+        await claude_oneshot.aanthropic_completion(request=request, env={"ANTHROPIC_API_KEY": "k"})

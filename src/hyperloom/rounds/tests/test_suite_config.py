@@ -246,7 +246,7 @@ def test_a_point_naming_a_prompt_dataset_sends_its_prompts_and_keeps_the_names_o
 def test_a_prompt_dataset_the_operator_exports_reaches_the_materialized_point(tmp_path, monkeypatch) -> None:
     session = tmp_path / "session"
     base = freeze_base(session, _base("sglang"))
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(session))
     monkeypatch.setenv("DATASET_PATH", "/data/prompts.jsonl")
     source = tmp_path / "recipe.yaml"
     source.write_text(yaml.safe_dump(_point("sglang")), encoding="utf-8")
@@ -588,7 +588,7 @@ def test_a_point_of_a_session_whose_base_occupies_more_cards_than_its_tp_is_pinn
     session = tmp_path / "session"
     base = _base("sglang")
     freeze_base(session, replace(base, args=(*base.args, "--dp-size", "2")))
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(session))
     monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
     recipe = _point("sglang")
     del recipe["benchmark"]["envs"]["ROCR_VISIBLE_DEVICES"]
@@ -611,7 +611,7 @@ def _materialized_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layer:
     """The launch a round composes from a point materialized on the session's frozen base."""
     session = tmp_path / "session"
     base = freeze_base(session, _base("sglang"))
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(session))
     recipe = _point("sglang")
     del recipe["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
     source = tmp_path / "recipe.yaml"

@@ -19,6 +19,8 @@ from typing import TypeVar
 __all__ = ["ContractFields", "field_names"]
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+_MAX_PORT = 65535
 _E = TypeVar("_E", bound=Enum)
 
 
@@ -59,6 +61,16 @@ class ContractFields:
 
     def optional_sha256(self, value: object, what: str) -> str | None:
         return None if value is None else self.sha256(value, what)
+
+    def commit(self, value: object, what: str) -> str:
+        """A full git commit: 40 lowercase hex digits."""
+        return self.matching(_COMMIT, value, what)
+
+    def port(self, value: object, what: str) -> int:
+        port = self.integer(value, what, minimum=1)
+        if port > _MAX_PORT:
+            raise self.error(f"{what} must be at most {_MAX_PORT}, got {port}")
+        return port
 
     def integer(self, value: object, what: str, *, minimum: int) -> int:
         if isinstance(value, bool) or not isinstance(value, int) or value < minimum:

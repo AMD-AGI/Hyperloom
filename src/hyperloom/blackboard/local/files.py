@@ -60,8 +60,8 @@ def publish_once(path: Path, data: bytes, *, group_read: bool = False) -> bool:
     if group_read and mode == OWNER_ONLY_MODE:
         make_shared_dirs(path.parent)
         mode = group_read_mode(path.parent.stat().st_mode)
-        return publish_shared_bytes(path, data, mode=mode, make_parents=True, exact_mode=True)
-    return publish_shared_bytes(path, data, mode=mode, make_parents=True)
+        return publish_shared_bytes(path, data, mode=mode, exact_mode=True)
+    return publish_shared_bytes(path, data, mode=mode)
 
 
 __all__ = ["OWNER_ONLY_MODE", "PUBLISHED_MODE", "encode_json", "publish_once", "session_file_mode"]

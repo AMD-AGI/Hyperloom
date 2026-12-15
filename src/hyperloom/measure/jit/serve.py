@@ -48,7 +48,8 @@ from pathlib import Path
 from typing import IO
 
 from hyperloom.measure import fsafe
-from hyperloom.measure.docs import SHA256_RE, DocumentError, Reader, canonical_json, parse_json_object
+from hyperloom.measure.docs import SHA256_RE, DocumentError, Reader, parse_json_object
+from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.jit.store import (
     BLOBS_DIR,
     MAX_SNAPSHOT_BYTES,
@@ -108,6 +109,7 @@ WAIT_PHASE = "jit_wait"
 #: :data:`MAX_WAIT_SEC` in all.
 WAIT_SEC = 300.0
 MAX_WAIT_SEC = 1800.0
+_POLL_SEC = 0.5
 #: The bounds of what crosses: a want is a few hundred bytes; the host holds a kind's whole tar in memory while it
 #: writes it in parts (:data:`PART_BYTES`), so a kind whose tar is larger is not served (it builds cold); the most files
 #: one tar holds. A DeepSeek aiter JIT cache passes 256 MiB, so a kind may send up to 1 GiB.
@@ -334,7 +336,7 @@ def _write_member(dest: Path, name: str, source: IO[bytes], size: int) -> None:
         os.close(directory)
 
 
-def _wait_for_done(served: Path, poll_sec: float = 0.5) -> bool:
+def _wait_for_done(served: Path) -> bool:
     """Wait until the host writes ``DONE``; False when :data:`WAIT_SEC` passes with no new file served, or
     :data:`MAX_WAIT_SEC` in all."""
     started = time.monotonic()
@@ -349,7 +351,7 @@ def _wait_for_done(served: Path, poll_sec: float = 0.5) -> bool:
             seen, deadline = count, min(now + WAIT_SEC, started + MAX_WAIT_SEC)
         if now >= deadline:
             return False
-        time.sleep(poll_sec)
+        time.sleep(_POLL_SEC)
     return True
 
 

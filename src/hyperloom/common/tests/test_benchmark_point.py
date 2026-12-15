@@ -113,14 +113,14 @@ def test_a_ready_timeout_that_is_not_a_number_is_none(carried: object) -> None:
 
 @pytest.mark.parametrize(
     ("agentx", "enabled"),
-    [("enable", True), (True, True), ({"enabled": False}, False), ({}, True), ("off", False)],
+    [({"enabled": True, "mode": "canonical"}, True), ({"enabled": False}, False), ({}, True)],
 )
-def test_agentx_follows_the_operator_spelling(agentx: object, enabled: bool) -> None:
+def test_agentx_follows_the_block_the_session_writes(agentx: object, enabled: bool) -> None:
     assert is_agentx({"agentx": agentx}) is enabled
     assert BenchmarkPoint.from_document({"benchmark": {"agentx": agentx}}).agentx is enabled
 
 
-@pytest.mark.parametrize("agentx", [None, False, "", "no", 1, ["enabled"]])
+@pytest.mark.parametrize("agentx", [None, False, True, "", "enable", 1, ["enabled"]])
 def test_agentx_is_off_unless_turned_on(agentx: object) -> None:
     assert is_agentx({} if agentx is None else {"agentx": agentx}) is False
 
@@ -211,7 +211,7 @@ def test_the_operator_config_is_refused_through_the_same_check(tmp_path: Path) -
 
 
 def test_a_block_reads_as_the_document_holding_it() -> None:
-    block = {"framework": "sglang", "envs": {"TP": 2}, "agentx": "enable"}
+    block = {"framework": "sglang", "envs": {"TP": 2}, "agentx": {"enabled": True}}
 
     assert BenchmarkPoint.from_block(block) == BenchmarkPoint.from_document({"benchmark": block})
 
@@ -220,7 +220,7 @@ def test_a_block_reads_as_the_document_holding_it() -> None:
     ("block", "cold"),
     [
         ({"envs": {"DATASET_PATH": "/data/prompts.jsonl"}}, True),
-        ({"agentx": True}, True),
+        ({"agentx": {"enabled": True}}, True),
         ({"envs": {"DATASET_PATH": " "}}, False),
         ({"envs": {"TP": 1}}, False),
     ],
@@ -236,7 +236,7 @@ def test_a_sweep_runs_each_level_on_a_cold_server_when_every_level_sends_the_sam
     ("block", "sends"),
     [
         ({"envs": {"DATASET_PATH": "/data/prompts.jsonl"}}, True),
-        ({"agentx": True, "envs": {"DATASET_PATH": "/data/prompts.jsonl"}}, False),
+        ({"agentx": {"enabled": True}, "envs": {"DATASET_PATH": "/data/prompts.jsonl"}}, False),
         ({"envs": {"DATASET_PATH": ""}}, False),
         ({"envs": {"TP": 1}}, False),
     ],

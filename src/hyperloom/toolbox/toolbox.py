@@ -20,6 +20,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import (
     AttachmentRef,
     FailureClass,
@@ -55,13 +56,7 @@ from hyperloom.contracts.toolbox import (
     UnknownTestRequest,
 )
 from hyperloom.contracts.gate import ResultUnverified
-from hyperloom.toolbox.analysis import (
-    ANALYSIS_TOOLS,
-    CODE_NO_EXECUTOR,
-    CODE_TOOL_UNAVAILABLE,
-    AnalysisAsk,
-    analysis_request,
-)
+from hyperloom.toolbox.analysis import ANALYSIS_TOOLS, AnalysisAsk, analysis_request
 from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup, check_kind
 from hyperloom.toolbox.attachments import store_attachment
 from hyperloom.toolbox.attempts import (
@@ -382,7 +377,7 @@ class RealToolbox:
         end on their own (the hosted one's sandboxes) keeps them that long; cards of this machine stay until released.
         """
 
-        raise RequestRejected("this toolbox's backend has no cards to lease", "unsupported_kind")
+        raise RequestRejected("this toolbox's backend has no cards to lease", RejectionCode.UNSUPPORTED_KIND)
 
     async def release_branch_sandbox(self, lease_id: str) -> None:
         """Return the cards of a lease; idempotent, and safe to call from several tasks at once."""
@@ -391,7 +386,9 @@ class RealToolbox:
         """Keep ``data`` in the session's blob store for a repro request to carry; see the interface."""
 
         if self.blobs is None:
-            raise RequestRejected("this toolbox has no blob store for attachments", "attachments_unsupported")
+            raise RequestRejected(
+                "this toolbox has no blob store for attachments", RejectionCode.ATTACHMENTS_UNSUPPORTED
+            )
         return store_attachment(self.blobs, attachment_id, kind, data)
 
     async def put_kernel_artifact(
@@ -400,7 +397,9 @@ class RealToolbox:
         """Keep a tuned table in the session's blob store, the one the experiment repository reads; see the interface."""
 
         if self.blobs is None:
-            raise RequestRejected("this toolbox has no blob store for kernel artifacts", "attachments_unsupported")
+            raise RequestRejected(
+                "this toolbox has no blob store for kernel artifacts", RejectionCode.ATTACHMENTS_UNSUPPORTED
+            )
         artifact = self._kernel_variables.put(kind, target, env, data, rows_only)
         self.blobs.put(data)
         return artifact
@@ -506,7 +505,7 @@ class RealToolbox:
         """
 
         if self._tools is None:
-            raise RequestRejected("this toolbox serves no asynchronous tools", CODE_NO_EXECUTOR)
+            raise RequestRejected("this toolbox serves no asynchronous tools", RejectionCode.NO_TOOL_EXECUTOR)
         job_id = self._tools.submit(request, job_id=job_id)
         self._held_by(request.branch, job_id)
         return job_id
@@ -528,9 +527,11 @@ class RealToolbox:
 
     def _analysis_jobs(self, tool: str) -> ToolJobs:
         if self._tools is None:
-            raise RequestRejected("this toolbox serves no asynchronous tools", CODE_NO_EXECUTOR)
+            raise RequestRejected("this toolbox serves no asynchronous tools", RejectionCode.NO_TOOL_EXECUTOR)
         if tool in ANALYSIS_TOOLS and tool not in self.analysis_tools:
-            raise RequestRejected(f"{tool!r} is not run by this toolbox's backend", CODE_TOOL_UNAVAILABLE)
+            raise RequestRejected(
+                f"{tool!r} is not run by this toolbox's backend", RejectionCode.TOOL_UNAVAILABLE_ON_BACKEND
+            )
         return self._tools
 
     async def submit_analysis(

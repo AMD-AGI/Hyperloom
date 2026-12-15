@@ -37,9 +37,10 @@ from inference_suite.contracts.config import ScriptableRunEnv, ScriptableWorkloa
 from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import FailedStep, ScriptableResult
 from inference_suite.frameworks import Framework, framework_facts
-from inference_suite.load import exit_stop, inherited_env, read_result, server_tp
+from inference_suite.load import exit_stop, read_result, server_tp
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.process import spawn
+from inference_suite.runtime.server import inherited_env
 from inference_suite.runtime.watch import RoundGate, Stop, wait_child
 
 SCRIPTS_DIR = Path(__file__).with_name("scripts")

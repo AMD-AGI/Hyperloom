@@ -21,14 +21,15 @@ What the families of past sessions came to is :mod:`rsi.family_stats`'s.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import TypeVar
 
 from hyperloom.contracts.recipe import KernelKind, RecipeDelta
 from hyperloom.contracts.intent import IntentLayer
-from hyperloom.contracts.blackboard.records import REPLAY_TARGET, MapDirection
+from hyperloom.contracts.blackboard.records import REPLAY_TARGET, MapDirection, TestRecord
+from hyperloom.contracts.intent import Intent
 
 #: The op families a target names, each with what its words or op names look like, the more specific first. A short
 #: name counts where no letter adjoins it, as op names join their words with ``_``; ``ck`` only standing alone, as CK
@@ -268,7 +269,17 @@ def direction_names_op(direction: MapDirection, op: str) -> bool:
     return names_op(f"{direction.id} {direction.title} {direction.why}", op)
 
 
+def record_family(record: TestRecord, intents: Mapping[str, Intent]) -> Family | None:
+    """The family of a test, read off its intent and its change; ``None`` when ``intents`` lacks its intent."""
+
+    intent = intents.get(record.request.intent_fingerprint or "")
+    if intent is None:
+        return None
+    return family_of(intent.target, intent.mechanism, intent.layer, record.request.delta)
+
+
 __all__ = [
+    "record_family",
     "ANY_LAYER",
     "COMPONENTS",
     "MECHANISMS",

@@ -80,7 +80,7 @@ from hyperloom.measure.jit.store import SnapshotInvalid, read_bounded
 from hyperloom.measure.runner.native.builder import LaidTree, children_cpu_seconds
 from hyperloom.measure.runner.native.planning import NativePlanner, PlannedBuild
 from hyperloom.measure.runner.native.process_group import run_in_group
-from hyperloom.measure.runner.native.recipes import CHILD_PASSED_ENV_NAMES
+from hyperloom.measure.runner.native.recipes import confined_environment
 from hyperloom.measure.runner.native.service import Build, Staged
 
 __all__ = [
@@ -420,7 +420,7 @@ class IsolatedBuilds:
     def _command(self, isolation: Isolation, work: Path, laid: LaidTree) -> tuple[list[str], dict[str, str]]:
         """The child's command line under ``isolation`` and its environment; the work directory is given to the
         compile's user first, when it has one of its own."""
-        env, command = _child_environment(work), self._child.command(work)
+        env, command = confined_environment(work), self._child.command(work)
         if isolation.bwrap is None:
             if isolation.uid is not None:
                 _give(work, isolation.uid)
@@ -471,25 +471,6 @@ def _give(work: Path, uid: int) -> None:
     for directory, names, files in os.walk(work):
         for name in (*names, *files):
             os.lchown(os.path.join(directory, name), uid, uid)
-
-
-def _child_environment(work: Path) -> dict[str, str]:
-    """The child's whole environment: ``PATH``, a home and temporary directory in ``work``, and this process's
-    :data:`~hyperloom.measure.runner.native.recipes.CHILD_PASSED_ENV_NAMES` where they are set (``LD_LIBRARY_PATH``
-    and the ROCm root variables); no other variable of this process (none of its credentials, proxies, key paths or
-    preloads).
-
-    The image's torch may load a library only that search path names (a ROCm SDK's ``libamd_smi.so`` beside the
-    image's packages): without it the child's preflight cannot import torch, nor can the compile. The ROCm root
-    variables are read, not bound: they name the toolchain of an image that installs ROCm as Python packages (no
-    ``/opt/rocm``), which resolves under the image's system roots the sandbox already binds."""
-    return {
-        "PATH": os.environ.get("PATH", os.defpath),
-        "HOME": str(work),
-        "TMPDIR": str(work),
-        "LC_ALL": "C.UTF-8",
-        **{name: os.environ[name] for name in CHILD_PASSED_ENV_NAMES if os.environ.get(name)},
-    }
 
 
 def staged_record(work: Path, timing: tuple[float, float]) -> Staged:

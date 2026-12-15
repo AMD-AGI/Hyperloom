@@ -19,7 +19,7 @@ from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.long_context.build import build_entry
 from hyperloom.measure.long_context.plan import LENGTH_BOUND, LongContextPlan
 from hyperloom.measure.long_context.tests.support import LENGTH, encode, staged_plan
-from hyperloom.measure.long_context.staging import CACHE_ENV
+from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.toolbox import long_context as long_context_module
 from hyperloom.toolbox.local_hosted import LocalHostedToolbox, runner_cache_dir

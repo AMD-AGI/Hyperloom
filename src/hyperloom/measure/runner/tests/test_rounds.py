@@ -9,7 +9,8 @@ import json
 from pathlib import Path
 
 from hyperloom.contracts.measurement import AccuracyValue, SandboxFacts
-from hyperloom.measure.runner.rounds import ROUNDS_FILE, WARMUP_DIR, rounds_document, write_rounds
+from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR
+from hyperloom.measure.runner.rounds import ROUNDS_FILE, rounds_document, write_rounds
 from hyperloom.measure.socket import RoundOutcome, TestOutcome
 
 
@@ -21,12 +22,12 @@ def test_each_round_is_listed_with_its_phase_and_a_directory_relative_to_the_fil
     files = tmp_path / "files"
     variant = files / "variant_00_test"
     outcome = _outcome(
-        RoundOutcome(0, "warmup", variant / WARMUP_DIR, 0),
+        RoundOutcome(0, "warmup", variant / WARMUP_ROUND_DIR, 0),
         RoundOutcome(0, "measure", variant / "benchmark_sglang_1", 0),
         RoundOutcome(1, "accuracy", variant / "benchmark_sglang_1", 3),
     )
     assert rounds_document(outcome, files) == [
-        {"point": 0, "phase": "warmup", "dir": f"variant_00_test/{WARMUP_DIR}", "returncode": 0},
+        {"point": 0, "phase": "warmup", "dir": f"variant_00_test/{WARMUP_ROUND_DIR}", "returncode": 0},
         {"point": 0, "phase": "measure", "dir": "variant_00_test/benchmark_sglang_1", "returncode": 0},
         {"point": 1, "phase": "accuracy", "dir": "variant_00_test/benchmark_sglang_1", "returncode": 3, "accuracy": []},
     ]

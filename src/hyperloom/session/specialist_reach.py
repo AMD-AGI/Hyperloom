@@ -27,7 +27,7 @@ from pathlib import Path
 
 from hyperloom.common.isolation.agent_isolation import AccountIsolation, IsolationRefused
 from hyperloom.common.env_safety import RunAs, RunAsError
-from hyperloom.agent_runtime.launch_env import resolve_launch_isolation
+from hyperloom.specialist.launch.launch_env import resolve_launch_isolation
 from hyperloom_common.shared_storage import ownership
 from hyperloom.session.environment import EnvironmentIncomplete
 
@@ -81,7 +81,7 @@ def run_as_account(run_as: RunAs, argv: Sequence[str]) -> ProbeResult:
 
 def require_specialist_reach(branches: Path) -> None:
     """Refuse a session whose specialists run as an account (as the agent runner chooses it,
-    :func:`~hyperloom.agent_runtime.launch_env.resolve_launch_isolation`) that cannot search the way to
+    :func:`~hyperloom.specialist.launch.launch_env.resolve_launch_isolation`) that cannot search the way to
     ``branches``, the session's branch directory, or write and read a file in a directory below it shared with its
     group as a launch shares a workspace, asked by running a probe as the account (:func:`run_as_account`). Nothing is
     asked when specialists do not run as an account, or when no tier works: the start of the session reports that

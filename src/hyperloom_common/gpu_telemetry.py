@@ -28,21 +28,20 @@ import subprocess  # nosec B404 - the exceptions amd-smi reads raise.
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.amd_smi import NPM_ENABLED, gpu_rows
+from hyperloom_common.amd_smi import NPM_ENABLED, gpu_rows, read_amd_smi_json
 from hyperloom_common.io import JsonFormat, atomic_write_json
 from hyperloom_common.power_energy import MAX_SAMPLE_GAP_S, TimedRun, TokenCounts
-from hyperloom_common.power_recording import MEASURED, MetricStats, PowerRecording, RecorderScope, throttle_fraction
+from hyperloom_common.power_recording import MEASURED, PowerRecording, RecorderScope, throttle_fraction
 from hyperloom_common.power_sources import (
     CpuDomain,
     GpuFiles,
     NodeFiles,
     SysfsNode,
-    amd_smi_query,
     bdf_by_gpu,
     energy_by_gpu,
     flatten_metric,
@@ -54,9 +53,7 @@ __all__ = [
     "DEFAULT_INTERVAL_SEC",
     "MAX_INTERVAL_SEC",
     "MIN_INTERVAL_SEC",
-    "GpuMonitorBlock",
     "GpuPhase",
-    "MetricStats",
     "PowerRecorder",
     "PowerRecording",
     "RecorderScope",
@@ -64,7 +61,6 @@ __all__ = [
     "RecorderTiming",
     "TokenCounts",
     "fast_interval",
-    "gpu_monitor",
     "publish_power",
 ]
 
@@ -131,33 +127,8 @@ class RecorderTiming:
 class RecorderSources:
     """Where readings come from: ``amd-smi`` and the sysfs tree."""
 
-    query: Callable[..., Any] = amd_smi_query
+    query: Callable[..., Any] = read_amd_smi_json
     sysfs: SysfsNode = field(default_factory=SysfsNode)
-
-
-@dataclass(frozen=True)
-class GpuMonitorBlock:
-    """One card's measured-phase telemetry, under the ``gpu_monitor`` keys a benchmark report already carries."""
-
-    gpu: int
-    sample_count: int
-    power_watts: MetricStats | None
-    temperature_c: MetricStats | None
-    gpu_clock_mhz: MetricStats | None
-    mem_clock_mhz: MetricStats | None
-    gpu_util_pct: MetricStats | None
-    vram_pct: MetricStats | None
-
-    def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-def gpu_monitor(recording: PowerRecording) -> tuple[GpuMonitorBlock, ...]:
-    """One block per card whose energy is the round's, over the measured phase."""
-    sampled = set(recording.sampled_gpus())
-    return tuple(
-        GpuMonitorBlock(gpu=gpu, **recording.monitor_stats(gpu)) for gpu in recording.energy_scope() if gpu in sampled
-    )
 
 
 class PowerRecorder:

@@ -63,7 +63,7 @@ def store(tmp_path: Path, key) -> BuildStore:
 
 
 def _driver(store: BuildStore, key, runner: Runner) -> StoreBuildDriver:
-    return StoreBuildDriver(store, Signer(key), RECIPES, lambda request, env: (), runner)
+    return StoreBuildDriver(store, Signer(key), RECIPES, lambda accepted: (), runner)
 
 
 def _publish(store: BuildStore, key, inputs: BuildInputs, wall: float, status: str = READY) -> None:

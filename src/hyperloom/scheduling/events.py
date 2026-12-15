@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import Purpose, TestKind, Validity
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.interfaces import RecordSearch, SnapshotQuery
@@ -66,9 +67,9 @@ if TYPE_CHECKING:
     from hyperloom.toolbox.toolbox import RealToolbox
 
 #: A merge moves the integration head when its gain is at least this many times the bar it was judged against.
-MB_BIG_GAIN_BARS = 2
+BIG_GAIN_BARS = 2
 #: The bottleneck moves when the largest op changes, or its share falls by more than this many percentage points.
-MB_BOTTLENECK_SHIFT_PP = 10
+BOTTLENECK_SHIFT_PP = 10
 #: Clock seconds between two looks at the analysis of a profile.
 ANALYSIS_POLL_SECONDS = 5.0
 PROFILE_UNAVAILABLE = "profile not available on this backend"
@@ -84,10 +85,6 @@ TRACE_UNUSABLE = "integration head profiled, its trace holds nothing to analyse"
 #: nothing but CUDA-graph capture sidecars.
 UNUSABLE_TRACE_CLASSES = frozenset({"trace_without_gpu_kernels", "trace_without_serving_steps"})
 PROFILE_EXISTS = "integration head already profiled"
-#: The toolbox's refusal of a test kind its backend does not run, a PROFILE on a backend that cannot profile.
-UNSUPPORTED_KIND = "unsupported_kind"
-#: The toolbox's refusal of a second profile of a commit and recipe that already has a live one.
-PROFILE_EXISTS_CODE = "profile_exists"
 
 
 class EventKind(str, Enum):
@@ -107,12 +104,12 @@ class SessionEvent:
 
 
 def integration_moved(report: MergeReport) -> SessionEvent | None:
-    """The event ``report`` makes when it merged a foundation fix or a gain of at least :data:`MB_BIG_GAIN_BARS`
+    """The event ``report`` makes when it merged a foundation fix or a gain of at least :data:`BIG_GAIN_BARS`
     bars; else ``None``."""
 
     if report.outcome is not MergeOutcome.MERGED or report.gain_pct is None or report.threshold_pct is None:
         return None
-    if not report.foundation_fix and report.gain_pct < MB_BIG_GAIN_BARS * report.threshold_pct:
+    if not report.foundation_fix and report.gain_pct < BIG_GAIN_BARS * report.threshold_pct:
         return None
     moved_by = "a foundation fix moved the integration head" if report.foundation_fix else "the integration head moved"
     reason = f"{moved_by} {report.gain_pct:+.2f}%, the bar was {report.threshold_pct:.2f}%"
@@ -128,12 +125,12 @@ def integration_moved(report: MergeReport) -> SessionEvent | None:
 
 def bottleneck_moved(before: OpShares | None, after: OpShares | None) -> SessionEvent | None:
     """The event of the integration head's op shares going from ``before`` to ``after``: its largest op changed, or
-    that op's share fell by more than :data:`MB_BOTTLENECK_SHIFT_PP` points; ``None`` without both to compare."""
+    that op's share fell by more than :data:`BOTTLENECK_SHIFT_PP` points; ``None`` without both to compare."""
 
     if before is None or after is None or not before.shares or not after.shares:
         return None
     [(old_op, old_share)], [(new_op, new_share)] = before.largest(1), after.largest(1)
-    if new_op == old_op and old_share - after.shares.get(old_op, 0.0) <= MB_BOTTLENECK_SHIFT_PP:
+    if new_op == old_op and old_share - after.shares.get(old_op, 0.0) <= BOTTLENECK_SHIFT_PP:
         return None
     reason = f"the bottleneck moved from {old_op} at {old_share:.1f}% to {new_op} at {new_share:.1f}%"
     detail = {
@@ -309,7 +306,7 @@ class IntegrationProfiler:
                 request, lambda request_id: self._analysed(head, request_id, before, baseline)
             )
         except RequestRejected as rejected:
-            if rejected.code == PROFILE_EXISTS_CODE:
+            if rejected.code == RejectionCode.PROFILE_EXISTS:
                 return await self._reused(head, rejected, before)
             return _refused(head, rejected)
 
@@ -394,16 +391,14 @@ def _facts(head: str, rejected: RequestRejected) -> dict[str, object]:
 def _refused(head: str, rejected: RequestRejected) -> ProfileOutcome:
     """The outcome of a profile or an analysis of ``head`` the toolbox refused; a refusal no profile expects raises."""
 
-    from hyperloom.toolbox.analysis import (
-        CODE_NO_EXECUTOR,
-        CODE_PROFILE_UNVERIFIED,
-        CODE_PROFILE_WITHOUT_TRACE,
-        CODE_TOOL_UNAVAILABLE,
-    )
-
-    if rejected.code == CODE_PROFILE_UNVERIFIED:
+    if rejected.code == RejectionCode.PROFILE_REQUEST_UNVERIFIED:
         return ProfileOutcome(HEAD_MOVED_DURING_PROFILE, _facts(head, rejected))
-    if rejected.code in (UNSUPPORTED_KIND, CODE_PROFILE_WITHOUT_TRACE, CODE_NO_EXECUTOR, CODE_TOOL_UNAVAILABLE):
+    if rejected.code in (
+        RejectionCode.UNSUPPORTED_KIND,
+        RejectionCode.PROFILE_WITHOUT_TRACE,
+        RejectionCode.NO_TOOL_EXECUTOR,
+        RejectionCode.TOOL_UNAVAILABLE_ON_BACKEND,
+    ):
         return ProfileOutcome(PROFILE_UNAVAILABLE, _facts(head, rejected), available=False)
     raise rejected
 
@@ -544,15 +539,13 @@ class SessionEvents:
 __all__ = [
     "ANALYSIS_POLL_SECONDS",
     "HEAD_MOVED_DURING_PROFILE",
-    "MB_BIG_GAIN_BARS",
-    "MB_BOTTLENECK_SHIFT_PP",
+    "BIG_GAIN_BARS",
+    "BOTTLENECK_SHIFT_PP",
     "PROFILED",
     "PROFILE_NOT_ANALYSED",
     "PROFILE_EXISTS",
-    "PROFILE_EXISTS_CODE",
     "PROFILE_UNAVAILABLE",
     "TRACE_UNUSABLE",
-    "UNSUPPORTED_KIND",
     "UNUSABLE_TRACE_CLASSES",
     "EventKind",
     "IntegrationProfiler",

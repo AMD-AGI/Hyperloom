@@ -22,12 +22,12 @@ from hyperloom_common.io import atomic_write_json
 from inference_suite.contracts.config import MlperfWorkload, SuiteConfig
 from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import FailedStep, MlperfResult
-from inference_suite.load import exit_stop, inherited_env
+from inference_suite.load import exit_stop
 from inference_suite.load.fixed import OutputActivity
 from inference_suite.load.mlperf_report import MlperfReportError, map_mlperf
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.process import ChildPlace, spawn
-from inference_suite.runtime.server import Server
+from inference_suite.runtime.server import Server, inherited_env
 from inference_suite.runtime.watch import RoundGate, Stop, wait_child
 
 HARNESS_SCRIPT = Path("utility") / "run_agentic.sh"

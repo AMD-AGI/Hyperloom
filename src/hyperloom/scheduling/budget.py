@@ -8,7 +8,7 @@ grace for EXPLORE to wind down so that FINAL starts before the deadline, the tes
 run concurrently. FINAL waits for the validation tests it started, past the deadline and the hard stop if need be, so
 its reserve is the time it is expected to take, not a bound on it. CLOSE keeps nothing before the deadline: the deadline
 plus the CLOSE grace is the hard stop, and a FINAL that ends later leaves CLOSE one CLOSE grace from its end. A GPU-hour
-budget keeps FINAL its share (:data:`MB_FINAL_SHARE`): EXPLORE ends once the tests' GPU time plus the card time any
+budget keeps FINAL its share (:data:`FINAL_SHARE`): EXPLORE ends once the tests' GPU time plus the card time any
 lease holds has used the rest of it. A session that runs inside a limit of its own caller, such as a hosted run's grant,
 may be given a cap (:data:`ExploreCap`): EXPLORE then ends no later than the cap says, so that FINAL ends inside that
 limit too.
@@ -24,13 +24,13 @@ from dataclasses import dataclass
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.session.clock import Clock
 
-MB_DEFAULT_MAX_HOURS = 2.0
+DEFAULT_MAX_HOURS = 2.0
 # 14 days: what a budget of 0, which means unlimited, runs under
-MB_UNLIMITED_HOURS = 14 * 24
-MB_EXPLORE_SHARE = 85
-MB_FINAL_SHARE = 5
-MB_CLOSE_GRACE_CAP_SECONDS = 120.0
-MB_CLOSE_GRACE_FRACTION = 0.02
+UNLIMITED_HOURS = 14 * 24
+EXPLORE_SHARE = 85
+FINAL_SHARE = 5
+CLOSE_GRACE_CAP_SECONDS = 120.0
+CLOSE_GRACE_FRACTION = 0.02
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +60,8 @@ ExploreCap = Callable[[FinalWork], float]
 
 
 def budget_seconds(max_hours: float) -> float:
-    """``--max-hours`` in seconds; 0 means :data:`MB_UNLIMITED_HOURS`."""
-    return (max_hours or MB_UNLIMITED_HOURS) * SECONDS_PER_HOUR
+    """``--max-hours`` in seconds; 0 means :data:`UNLIMITED_HOURS`."""
+    return (max_hours or UNLIMITED_HOURS) * SECONDS_PER_HOUR
 
 
 def explore_gpu_seconds(max_gpu_hours: float) -> float:
@@ -71,7 +71,7 @@ def explore_gpu_seconds(max_gpu_hours: float) -> float:
 
     if not max_gpu_hours:
         return math.inf
-    return max_gpu_hours * SECONDS_PER_HOUR * MB_EXPLORE_SHARE / (MB_EXPLORE_SHARE + MB_FINAL_SHARE)
+    return max_gpu_hours * SECONDS_PER_HOUR * EXPLORE_SHARE / (EXPLORE_SHARE + FINAL_SHARE)
 
 
 @dataclass(frozen=True)
@@ -92,7 +92,7 @@ class SessionBudget:
 
     @property
     def close_grace_seconds(self) -> float:
-        return min(MB_CLOSE_GRACE_CAP_SECONDS, self.total_seconds * MB_CLOSE_GRACE_FRACTION)
+        return min(CLOSE_GRACE_CAP_SECONDS, self.total_seconds * CLOSE_GRACE_FRACTION)
 
     @property
     def hard_stop_at(self) -> float:
@@ -162,12 +162,12 @@ class HardStop:
 
 
 __all__ = [
-    "MB_CLOSE_GRACE_CAP_SECONDS",
-    "MB_CLOSE_GRACE_FRACTION",
-    "MB_DEFAULT_MAX_HOURS",
-    "MB_EXPLORE_SHARE",
-    "MB_FINAL_SHARE",
-    "MB_UNLIMITED_HOURS",
+    "CLOSE_GRACE_CAP_SECONDS",
+    "CLOSE_GRACE_FRACTION",
+    "DEFAULT_MAX_HOURS",
+    "EXPLORE_SHARE",
+    "FINAL_SHARE",
+    "UNLIMITED_HOURS",
     "ExploreCap",
     "FinalWork",
     "HardStop",

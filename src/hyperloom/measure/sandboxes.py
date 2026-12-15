@@ -520,8 +520,8 @@ class SandboxPool:
             log.exception("sandbox %s could not be closed", sandbox.sandbox_id)
 
 
-def _one_line(text: str, limit: int = 300) -> str:
-    return " ".join(text.split())[:limit]
+def _one_line(text: str) -> str:
+    return " ".join(text.split())[:300]
 
 
 class _Wait:

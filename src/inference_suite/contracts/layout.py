@@ -140,11 +140,6 @@ class RunLayout:
         return self.root / BOOT_ACTIVE_STAMP
 
     @property
-    def server_pid(self) -> Path:
-        """An own round's pidfile; ``boot`` and ``reuse`` keep theirs in the lifecycle's ``pid_dir``."""
-        return self.root / SERVER_PID
-
-    @property
     def phase_marks(self) -> Path:
         return self.root / PHASE_MARKS
 

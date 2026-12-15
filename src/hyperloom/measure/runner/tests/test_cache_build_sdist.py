@@ -65,7 +65,7 @@ _RENAMED = "sdist_pkg-1.0-py2.py3-none-any.whl"
 #: The real ``lock_pkg`` wheel's names where the entry keeps a source distribution: a source distribution's two.
 _TAR_GZ, _ZIP = "lock_pkg-1.0.tar.gz", "lock_pkg-1.0.zip"
 #: A Python that has a lock of its own in a commit of the last test, and that lock.
-_CP314, _CP314_LOCK = WheelTarget(python_version="3.14"), "requirements/runner-cp314.lock"
+_CP314, _CP314_LOCK = WheelTarget(python_version="3.14"), "src/inference_suite/runner-cp314.lock"
 #: Why a reuse refuses a source distribution recorded with a hash the commit's lock does not list.
 _NOT_IN_THE_LOCK = (
     f"{SDISTS_DIR}/{_SDIST} is not the source distribution of {_SDIST_WHEEL} for sdist-pkg==1.0 that the manifest "
@@ -101,7 +101,7 @@ def planted(rig: Rig, tmp_path_factory: pytest.TempPathFactory) -> Planted:
     _, sdist_sha = build_sdist(house, "sdist_pkg", "1.0", "ORIGIN = 'planted'\n")
 
     def lock_of_the_planted_sdist(repo: Path) -> None:
-        (repo / "requirements" / "runner.lock").write_text(
+        (repo / LOCK_FILE).write_text(
             lock_text(
                 lock_pkg=("1.0", rig.lock_pkg_sha256),
                 already_pkg=("1.0", rig.already_pkg_sha256),

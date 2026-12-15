@@ -17,6 +17,18 @@ from itertools import accumulate
 from pathlib import Path
 from typing import Any, NamedTuple
 
+#: The line aiter writes as it starts building a JIT module, with or without the process tag it puts first (``[aiter]
+#: [pid=1234 pname=Process-1] start build [module_gemm_a8w8_bpreshuffle_cktile] under ...``), searched for anywhere in
+#: the line, as a reader may keep only the end of a long one. The module it names in brackets (aiter's own form) is the
+#: group; a path in place of the name gives none.
+_AITER_BUILD = re.compile(r"\[aiter\] (?:\[[^\]]*\] )*start build (?:\[([A-Za-z0-9_.-]+)\])?")
+#: How long a timer that ends a hang lets one aiter module build (:func:`module_build_limit_sec`): over twice the longest
+#: build of its kind before a server is ready, so only a hung build trips it.
+MODULE_BUILD_LIMIT_SEC = 600
+#: A CK-tile module, whose build is slowest when several tests build at once.
+CKTILE_MODULE_BUILD_LIMIT_SEC = 2700
+_CKTILE = "cktile"
+
 #: Runtime engine/worker bootstrap crashes: each says the engine died, never why.
 _ENGINE_BOOTSTRAP_MARKERS: tuple[str, ...] = (
     "WorkerProc initialization failed",
@@ -340,11 +352,36 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
     )
 
 
+def aiter_build_module(line: str) -> str | None:
+    """The module a line in which aiter says it started a build names; ``""`` for one it names by a path that is not a
+    module's name, ``None`` for a line that says no build started."""
+    found = _AITER_BUILD.search(line)
+    if found is None:
+        return None
+    return found.group(1) or ""
+
+
+def is_cktile_module(name: str) -> bool:
+    """Whether ``name`` (an entry of aiter's module config, or a name aiter makes from one) is one of aiter's CK-tile
+    modules, ``module_gemm_a8w8_bpreshuffle_cktile`` and the like: the slowest kind of build."""
+    return _CKTILE in name
+
+
+def module_build_limit_sec(name: str) -> int:
+    """How long a timer that ends a hang lets the aiter module ``name`` build before it counts the build as hung."""
+    return CKTILE_MODULE_BUILD_LIMIT_SEC if is_cktile_module(name) else MODULE_BUILD_LIMIT_SEC
+
+
 __all__ = [
+    "CKTILE_MODULE_BUILD_LIMIT_SEC",
+    "MODULE_BUILD_LIMIT_SEC",
     "READY_MARKERS",
     "WEIGHT_LOAD_BEGIN_MARKER",
     "WEIGHT_LOAD_END_MARKER",
     "LogCursor",
     "LogScan",
+    "aiter_build_module",
     "death_excerpt",
+    "is_cktile_module",
+    "module_build_limit_sec",
 ]

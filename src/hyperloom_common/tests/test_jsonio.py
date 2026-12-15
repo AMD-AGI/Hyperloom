@@ -8,11 +8,29 @@ import json
 import pytest
 
 from hyperloom_common.jsonio import (
+    canonical_json,
     extract_last_json_with_key,
     read_json,
     read_jsonl,
     read_json_strict,
 )
+
+
+class TestCanonicalJson:
+    def test_bytes_are_pinned(self):
+        text = canonical_json({"b": [1, 2.5, None], "a": "caf\u00e9", "c": {"z": True, "y": "x"}})
+
+        assert text == '{"a":"caf\u00e9","b":[1,2.5,null],"c":{"y":"x","z":true}}'
+        assert text.encode() == b'{"a":"caf\xc3\xa9","b":[1,2.5,null],"c":{"y":"x","z":true}}'
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), {"x": float("-inf")}])
+    def test_non_finite_numbers_are_refused(self, value):
+        with pytest.raises(ValueError):
+            canonical_json(value)
+
+    def test_a_value_json_cannot_hold_is_refused(self):
+        with pytest.raises(TypeError):
+            canonical_json({"x": object()})
 
 
 class TestReadJson:

@@ -18,10 +18,12 @@ from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 
+from inference_suite.contracts.layout import SERVER_LOG
+
 __all__ = ["LINE_CHARS", "LIVE_LOGS", "clean_line", "last_output", "last_output_below"]
 
 #: The logs of a running test that show whether it still makes progress; the one written last is reported.
-LIVE_LOGS = frozenset({"server.log", "benchmark_stderr.log", "benchmark_stdout.log"})
+LIVE_LOGS = frozenset({SERVER_LOG, "benchmark_stderr.log", "benchmark_stdout.log"})
 #: How much of the end of a log is read: a progress line has its newest figures last.
 _TAIL_BYTES = 64 * 1024
 LINE_CHARS = 300

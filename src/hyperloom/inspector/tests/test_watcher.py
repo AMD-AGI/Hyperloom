@@ -14,9 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.agent_runtime.resources import RESOURCES_RELATIVE_PATH
 from hyperloom.common.owner_scope import local_owner_scope
-from hyperloom_common.amd_smi import AmdSmiError
+from hyperloom.contracts.blackboard.records import RESOURCES_RELATIVE_PATH
 from hyperloom.inspector import artifacts, host
 from hyperloom.inspector import server as server_mod
 from hyperloom.inspector import watcher as watcher_mod
@@ -35,6 +34,7 @@ from hyperloom.inspector.watcher import (
 )
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.processes import SCHEDULER_BRANCH, ProcessRecord
+from hyperloom_common.amd_smi import AmdSmiError
 
 SAMPLES = 8
 

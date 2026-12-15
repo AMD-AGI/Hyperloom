@@ -12,12 +12,12 @@
 #      write ends the run here, naming it, instead of at its first write,
 #   3. builds the wheel for that commit in a directory of its own on the container's disk (never on the shared storage,
 #      where another account of the group could put a wheel of its own in its place before the install) and installs
-#      that wheel, and nothing else, into the framework Python's environment (the one the legacy flow's install.sh
+#      that wheel, and nothing else, into the framework Python's environment (the one install.sh
 #      installs into, with the image's torch and ROCm stack) when this account can write it, and otherwise into a
 #      virtual environment beside it, ${TMPDIR:-/tmp}/hyperloom-venv, that sees that stack (below). The runtime
 #      dependencies are not installed here: the entry runs the wheel's install.sh before it hands the run to
-#      hyperloom-multibranch, and install.sh resolves them in the environment the wheel went into, as the legacy
-#      launchers do,
+#      the session command, and install.sh resolves them in the environment the wheel went into, as it does when an
+#      operator runs it,
 #   4. sets HYPERLOOM_CODE_REVISION=<sha> and runs `python -m hyperloom hosted run` with the Python of that environment
 #      (the framework's, or the venv's, whose bin directory then leads PATH, ahead of the framework's).
 #
@@ -118,7 +118,7 @@ fi
 
 # The framework Python, chosen as install.sh's resolve_python does (that script is in the wheel, which is not
 # installed yet): the image's /opt/venv first, then an executable $PYTHON, then python3 on PATH.
-if [[ "${INFERENCE_OPTIMIZER_FORCE_PYTHON:-0}" != "1" && -x /opt/venv/bin/python ]]; then
+if [[ "${HYPERLOOM_FORCE_PYTHON:-0}" != "1" && -x /opt/venv/bin/python ]]; then
   framework_py=/opt/venv/bin/python
 elif [[ -n "${PYTHON:-}" && -x "${PYTHON}" ]]; then
   framework_py="$PYTHON"

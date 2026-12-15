@@ -24,7 +24,7 @@ from pathlib import Path
 
 from hyperloom_common.kb_store import MODEL_TYPE_LABEL
 from hyperloom.blackboard.rsi.archive import SearchTree
-from hyperloom.blackboard.rsi.authoring import PLAYBOOK_SYSTEM_PROMPT, read_change
+from hyperloom.blackboard.rsi.authoring import PLAYBOOK_SYSTEM_PROMPT, ledger_lines, number_line, read_change
 from hyperloom.blackboard.rsi.ladder import (
     JUDGED_SESSIONS,
     Complete,
@@ -111,27 +111,11 @@ def generation_prompt(evolution: Sequence[SearchTree], champion: Playbook, pool:
     set, the stop audits of those sessions, and the ledger of the changes tried so far."""
 
     replayed = compare(evolution, {champion.label: champion}, baseline=champion.label, drawn=Draws(runs=runs))
-    ledger = [
-        f"- {item.label} (of {item.parent}, changing {', '.join(changes(pool.named(item.parent) or H0, item))}): "
-        f"{item.hypothesis}; aims at {item.measure or 'n/a'}; "
-        + next(
-            (f"retired: {record.evidence}" for record in pool.retired() if record.label == item.label),
-            next(
-                (f"crowned: {record.evidence}" for record in pool.crowned() if record.label == item.label), "on trial"
-            ),
-        )
-        for item in pool.playbooks()
-    ]
-    numbers = [
-        f"- {name}: {'default' if getattr(champion.numbers, name) is None else getattr(champion.numbers, name)} "
-        f"(bounds {low:g} to {high:g})"
-        for name, (low, high) in BOUNDS.items()
-    ]
     return "\n".join(
         [
             "You are improving the playbook offline, on archived sessions replayed under it, not on a live session.",
             "The numbers, the champion's value of each and its bounds:",
-            *numbers,
+            *(number_line(name, champion) for name in BOUNDS),
             "",
             "The champion:",
             champion.render(),
@@ -141,7 +125,7 @@ def generation_prompt(evolution: Sequence[SearchTree], champion: Playbook, pool:
             stall_study(tuple(evolution)).render(),
             "",
             "The evidence ledger:",
-            *(ledger or ["- nothing tried yet"]),
+            *ledger_lines(pool),
         ]
     )
 

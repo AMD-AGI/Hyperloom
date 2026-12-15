@@ -63,7 +63,7 @@ def serving_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (package / "jit" / f"{standin.MODULE}.so").unlink()
     (package / "jit" / f"{MODULE}.so").write_bytes(module_of("a8w8_rowwise_retired"))
     (package / "configs" / "a8w8_tuned_gemm.csv").write_text(TABLE, encoding="utf-8")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(package / "jit"))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(package / "jit"))
     for name in ("GPU_ARCHS", "CU_NUM", "AITER_JIT_DIR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(aiter_jit, "card_target", lambda: (GFX, CU))

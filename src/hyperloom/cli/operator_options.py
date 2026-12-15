@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The options of ``hyperloom-multibranch run --framework custom`` that name the operator's own script: its checkout
+"""The options of ``hyperloom run --framework custom`` that name the operator's own script: its checkout
 (``--framework-path``), its directory (``--benchmark-scripts-dir``) and its pins (``--extra-env``), checked as the
 command line takes them (:func:`operator_script`)."""
 

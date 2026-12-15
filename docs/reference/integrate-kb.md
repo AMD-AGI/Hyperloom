@@ -22,11 +22,29 @@ A session selects one store when it starts, by the KB Store variables alone:
 | Only one of them set | Refused before anything is created. |
 | `--degraded-kb` given | None, and none of these variables is read. |
 
-The command names the store it uses on stderr when it starts (`Recipe KB: ...`).
-Each leg of a session (`hyperloom run`, `run --resume`, `final-only`) takes the
-Recipe KB its own environment names. The local Recipe KB keeps the KB Store's
-record shape; its layout, sharing and retirement are under
-[Local Recipe KB](../how-to/run-multibranch.md#local-recipe-kb).
+The command names the store it uses on stderr when it starts, before the session's own log is opened
+(`Recipe KB: the local one in ...`, or `Recipe KB: disabled (--degraded-kb)`). Each leg of a session
+(`hyperloom run`, `run --resume`, `final-only`) takes the Recipe KB its own environment names; `conc-sweep`, which
+runs no PRELUDE or CLOSE, reads none.
+
+## Local Recipe KB
+
+A session run on this machine's cards without `KB_STORE_URL` and `KB_STORE_TOKEN` keeps its Recipe KB in the
+`multibranch` sub-directory of `KNOWLEDGE_LOCAL_ROOT`. It answers what the KB Store would, with the same record
+shape. The command makes the directory when it starts, if it is missing, and refuses the session, naming
+`KNOWLEDGE_LOCAL_ROOT`, when it cannot be made or written.
+
+- Only the `multibranch` sub-directory is read and written; nothing else under `KNOWLEDGE_LOCAL_ROOT` is read.
+- The layout is one directory per part of the canonical id
+  (`multibranch/<scheme>/<model>/<hardware>/<framework>/<model type>/<architectures>/<framework version>/<precision>/`),
+  holding the identity's sessions (knowledge, file manifest and files) and one champion file per scope
+  (`champions/conc=64,isl=1024,osl=1024,tp=8.json`).
+- Several sessions, and several accounts of one group, can share the directory: a write holds the identity's lock and
+  replaces each file by rename, and a directory set up to be shared (`chmod 2775`) keeps what is written in it
+  group-writable.
+- Nothing expires. To retire an identity's records, for example after an image update whose champion no longer
+  applies, remove its directory; to retire one scope's champion, remove its file under `champions/`.
+- Back it up as you would the KB Store's data: it is the only copy.
 
 To choose an explicit local root:
 
@@ -34,11 +52,24 @@ To choose an explicit local root:
 export KNOWLEDGE_LOCAL_ROOT=/path/to/hyperloom-knowledge
 ```
 
-To run without the Recipe KB, for a cold comparison or a diagnosis:
+| Setup | Suggested path |
+|-------|----------------|
+| Single-user pod | `$USER_DATA_PATH/knowledge` |
+| Shared persistent mount | `/shared/hyperloom/knowledge` (set up with `chmod 2775` for a group) |
+
+## Running without a Recipe KB
+
+A comparison that must start cold, or must not be steered by another session's champion, runs each leg with
+`--degraded-kb`:
 
 ```bash
 hyperloom run --degraded-kb --model ...
 ```
+
+PRELUDE reads no warm-start leads, CLOSE writes nothing back (`close.kb_write_back` is `disabled`), and neither
+`KB_STORE_*` nor `KNOWLEDGE_LOCAL_ROOT` is read, with `--measurement hosted` too. Each leg takes its own: a
+`run --resume` or `final-only` without it has the Recipe KB its environment names (`final-only` runs CLOSE only).
+`conc-sweep` accepts the flag and reads no Recipe KB with or without it.
 
 ## What a session reads and writes
 
@@ -57,7 +88,7 @@ CLOSE writes the recipe FINAL chose, and its patch and kernel files, back when i
 beats the scope's champion. `close.kb_write_back` in
 `MB-reports/session_breakdown.json` records the outcome: `written`, `skipped`
 with its reason, `failed`, or `disabled` under `--degraded-kb`. A recipe is
-skipped when it names anything as unexpressed (`incomplete_recipe`), when it is
+skipped when it does not beat the champion (`not_better_than_champion`), when it names anything as unexpressed (`incomplete_recipe`), when it is
 not the recipe the blackboard recorded for the chosen commit
 (`recipe_digest_mismatch`), when the record would not carry one of its launch
 envs as the recipe has it (`env_not_publishable: NAME, ...`: a name outside
@@ -68,23 +99,11 @@ recognisably a token, never a guess at the name), and for an AgentX session grad
 workload, not objective. A session that sends a `DATASET_PATH` file is neither
 warm-started nor written back: `ISL` and `OSL` do not describe its requests.
 
-Recommended local roots:
-
-| Setup | Suggested path |
-|-------|----------------|
-| Single-user pod | `$USER_DATA_PATH/knowledge` |
-| Shared persistent mount | `/shared/hyperloom/knowledge` (set up with `chmod 2775` for a group) |
-| Hosted Primus-Claw sandbox | Platform-managed; don't override unless instructed. |
-
 ---
 
 ## FAQ
 
 These questions cover common knowledge base configuration scenarios.
-
-**Q: Should I set `INFERENCE_OPTIMIZER_KB_ROOT=skip`?**
-
-No. That variable isn't read. Use `--degraded-kb` to run without the Recipe KB.
 
 **Q: Does a missing KB Store fail the run?**
 

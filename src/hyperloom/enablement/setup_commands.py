@@ -22,7 +22,7 @@ from pathlib import Path
 from hyperloom.enablement.bringup.credentials import sanitize_command_text
 from hyperloom.enablement.bringup.setup_allowlist import is_allowlisted_setup_command
 from hyperloom.enablement.bringup.setup_ledger import CMD_SANITIZED_CHARS, SetupExecution, build_execution_row
-from hyperloom.common.bringup import redact
+from hyperloom.enablement.bringup.boot_observation import redact
 from hyperloom_common.child_env import without_control_plane_credentials
 
 log = logging.getLogger(__name__)

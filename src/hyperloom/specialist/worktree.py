@@ -38,11 +38,11 @@ from hyperloom.contracts.recipe import Recipe
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
-    ComponentLayout,
     PackageBase,
     UnsupportedComponentError,
     locate_source,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom.measure.user_tree import UserTree, session_tree
 from hyperloom.contracts.sources import NativeTree, SourceRoot, laid_sections, meta_sections, source_roots
@@ -157,13 +157,13 @@ def installed_upstream(package: PackageBase) -> Upstream | None:
     )
 
 
-def source_upstream(layout: ComponentLayout, source: PackageBase) -> Upstream | None:
+def source_upstream(layout: ComponentLayoutSpec, source: PackageBase) -> Upstream | None:
     """Where the component of ``layout`` found at ``source`` (:func:`~hyperloom.measure.compile.locate_source`) came
     from: the pinned checkout's ``HEAD`` and origin for a component built from one, the remote and commit the session's
     snapshot of the operator's checkout is pinned to, else :func:`installed_upstream`."""
-    if layout.spec.source_base == CHECKOUT_BASE:
+    if layout.source_base == CHECKOUT_BASE:
         return _checkout_upstream(source.path, _HEAD)
-    if layout.spec.source_base == TREE_BASE:
+    if layout.source_base == TREE_BASE:
         tree = session_tree()
         return Upstream(tree.repo_url, tree.ref)
     return installed_upstream(source)
@@ -481,13 +481,13 @@ class SourceBase:
         links: list[tuple[str, str]] = []
         for component in components:
             layout = self._layout(component)
-            if layout.spec.source_base == TREE_BASE:
+            if layout.source_base == TREE_BASE:
                 linked = self._lay_tree(session_tree())
                 links += linked
                 excluded += [f"/{path}" for path, _target in linked]
                 continue
             source = locate_source(layout)
-            if layout.spec.source_base == CHECKOUT_BASE:
+            if layout.source_base == CHECKOUT_BASE:
                 self._lay_checkout(source_roots(layout, source.path), source.path)
                 continue
             package, *metas = source_roots(layout, _with_checkout(component, source, layout))
@@ -589,7 +589,7 @@ class SourceBase:
         kept = [path.relative_to(inside).as_posix() for path in held if inside in path.parents]
         shutil.copytree(native.path, self.path / native.prefix, ignore=_ignore(native.path, kept), dirs_exist_ok=True)
 
-    def _layout(self, component: str) -> ComponentLayout:
+    def _layout(self, component: str) -> ComponentLayoutSpec:
         layout = COMPONENT_LAYOUTS.get(component)
         if layout is None:
             raise UnsupportedComponentError(f"{component} has no package layout; its source cannot be laid out")
@@ -733,7 +733,7 @@ def _ignore(root: Path, built: Sequence[str]) -> Callable[[str, list[str]], set[
     return ignore
 
 
-def _with_checkout(component: str, package: PackageBase, layout: ComponentLayout) -> Path:
+def _with_checkout(component: str, package: PackageBase, layout: ComponentLayoutSpec) -> Path:
     """Where ``package`` is installed, refused for a component whose meta trees the base lays out when its upstream
     commit cannot be resolved (:func:`installed_upstream`): a recipe pins a component to a full upstream commit."""
     if meta_sections(layout) and installed_upstream(package) is None:
@@ -811,13 +811,17 @@ class BranchWorktree:
         layout = COMPONENT_LAYOUTS.get(component)
         if layout is None:
             return False
-        if layout.spec.source_base == TREE_BASE or self._holds_tree:
+        if layout.source_base == TREE_BASE or self._holds_tree:
             return component in self._laid
         return (self.path / layout.upstream_prefix).is_dir()
 
+    def source_dir(self, component: str) -> Path:
+        """The directory a Python imports ``component``'s package in the worktree from: the one holding its tree."""
+        return self.path / PurePosixPath(COMPONENT_LAYOUTS[component].upstream_prefix).parent
+
     @functools.cached_property
     def _holds_tree(self) -> bool:
-        return any(COMPONENT_LAYOUTS[name].spec.source_base == TREE_BASE for name in self._laid)
+        return any(COMPONENT_LAYOUTS[name].source_base == TREE_BASE for name in self._laid)
 
     @functools.cached_property
     def _laid(self) -> frozenset[str]:
@@ -1003,7 +1007,7 @@ class BranchWorktree:
         """The trees of the other components that lie inside ``own``: a change there is theirs. A tree holds every
         path, so only the components the base laid out lie inside one."""
         names = [name for name in COMPONENT_LAYOUTS if name != component]
-        if COMPONENT_LAYOUTS[component].spec.source_base == TREE_BASE:
+        if COMPONENT_LAYOUTS[component].source_base == TREE_BASE:
             names = [name for name in names if name in self._laid]
         others = [COMPONENT_LAYOUTS[name].upstream_prefix for name in names]
         others += [tree.root.prefix for name, tree in self._native.items() if name != component]

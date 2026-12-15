@@ -111,13 +111,13 @@ ROOT = Recipe(
 )
 
 
-#: An agent in component mode, session in run/: every ``gap`` s it commits each of ``keeps`` (a file of its own
-#: at the first) and snapshots it to run/snaps, the outbox MB's config names: ``change.patch`` against its parent,
+#: An agent in component mode, session in run/: every ``gap`` s it commits each of ``keeps`` (a file of its own at the
+#: first) and snapshots it to run/snaps, the outbox the session's config names: ``change.patch`` against its parent,
 #: ``served.patch`` against the root, the launch, ``table`` as AITER_CONFIG_GEMM_A8W8's table after an image default
 #: (too large to copy with ``huge``, wrong digest with ``bad_sha``) and an AITER JIT link outside its tree; ``parts``
-#: gives the variable's value with ``table`` appended or replacing its last part, as a path list. LATEST
-#: names each keep, or the last only without ``latest_each``. ``skip`` gets no snapshot; ``stray`` is made on a commit
-#: MB never gave it; ``orphan`` on the root (``orphan_notes`` say so). It removes the last exit file, ends with ``exit``
+#: gives the variable's value with ``table`` appended or replacing its last part, as a path list. LATEST names each
+#: keep, or the last only without ``latest_each``. ``skip`` gets no snapshot; ``stray`` is made on a commit the session
+#: never gave it; ``orphan`` on the root (``orphan_notes`` say so). It removes the last exit file, ends with ``exit``
 #: after ``tail`` s or 0 on SIGTERM, writing ``reason`` to run/component_exit.json before an exit 0 only.
 COMPONENT_AGENT = """
 import hashlib, json, os, pathlib, signal, subprocess, sys, time
@@ -231,7 +231,7 @@ class Component:
     latest_each: bool = True
     envs: dict[str, str] = field(default_factory=dict)
     flags: str = "--max-num-seqs {seqs}"
-    #: The launch the config MB wrote starts the agent with, as its ``server_flags`` and ``server_env``.
+    #: The launch the config the session wrote starts the agent with, as its ``server_flags`` and ``server_env``.
     started: dict[str, object] | None = None
     table: str = ""
     huge: bool = False
@@ -463,7 +463,7 @@ def _replayed(blobs: LocalBlobStore) -> Recipe:
 MODEL = "/models/Qwen3-14B-FP8"
 
 
-#: The gate's client as MB builds it; it names the model by its hub name, which the server must answer to.
+#: The gate's client as the session builds it; it names the model by its hub name, which the server must answer to.
 CLIENT = FixedGateClient(
     "/opt/InferenceX/inferencex-e2e",
     "Qwen/Qwen3-14B-FP8",
@@ -491,7 +491,8 @@ DEADLINE = 1793244000.7
 CONFIG_FILE, SESSION_DIR = BRANCH_RUN.config_file, BRANCH_RUN.session_dir
 
 
-#: A start table as MB gives its variable: the private copies of the image's default tables, then the start's rows.
+#: A start table as the session gives its variable: the private copies of the image's default tables, then the
+#: start's rows.
 START_TABLE_PARTS = ("/mb/agent/start-tables/AITER_CONFIG_GEMM_A8W8/a8w8_tuned_gemm.csv", "/mb/start-tables/r.csv")
 
 

@@ -33,7 +33,8 @@ from hyperloom.session.layout import SessionLayout
 from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.forks import AdmittedBranch, ForkDesk
 from hyperloom.session.processes import ProcessRegistry
-from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster, StopCause
+from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import RosterCaps
 from hyperloom.scheduling.tests.peer_fakes import (
     BASE_IMAGE_DIGEST,

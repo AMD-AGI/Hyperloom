@@ -5,7 +5,7 @@
 made of that evaluation.
 
 The real local backend runs the test with ``run_grid`` replaced by a stand-in that lays out each round's directory
-the way the old flow does (a report in every round that benches, lm-eval's files where the round evaluated); the toolbox
+the way the round library does (a report in every round that benches, lm-eval's files where the round evaluated); the toolbox
 then turns the outcome into the rounds and accuracy of its result.
 """
 

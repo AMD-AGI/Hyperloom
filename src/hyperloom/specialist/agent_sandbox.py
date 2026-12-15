@@ -10,15 +10,15 @@ carries the marker or descends from a launcher, whichever session or process gro
 its environment (a Claude CLI runs each of its shell commands in a session of its own, and an agent's model starts its
 servers through one), and so does the session's watch (:mod:`agent_watch`) once the session's process is gone.
 :meth:`LocalProcess.kill` ends one command's alone, selected by
-:data:`~hyperloom.specialist.agent_watch.PROCESS_MARKER` and its launcher's tree. The pod
-forbids a PID namespace, so an agent's ``pkill``, ``pgrep`` and ``killall`` would otherwise reach the whole host; an
-agent that stops its server with ``docker exec C pkill -TERM -f sglang.launch_server`` would, through the docker shim,
-stop MB's measurement servers too. The sandbox puts wrappers for them first on ``PATH`` that match only the processes
-carrying the caller's marker and never the caller or its ancestors, as a ``docker exec`` from outside a container would
-not: a shell that waits with ``until ! pgrep -f X`` carries ``X`` in its own command line. Nor do they match a launcher,
-which would leave what it holds to init. ``killall NAME`` is ``pkill -x`` on the name's first 15 characters, all the
-kernel keeps of a name, and takes no option but a signal and ``-q``: its others select by user, age or regex, which an
-agent confined to its own processes has no use for.
+:data:`~hyperloom.specialist.agent_watch.PROCESS_MARKER` and its launcher's tree. The pod forbids a PID namespace, so an
+agent's ``pkill``, ``pgrep`` and ``killall`` would otherwise reach the whole host; an agent that stops its server with
+``docker exec C pkill -TERM -f sglang.launch_server`` would, through the docker shim, stop the session's measurement
+servers too. The sandbox puts wrappers for them first on ``PATH`` that match only the processes carrying the caller's
+marker and never the caller or its ancestors, as a ``docker exec`` from outside a container would not: a shell that
+waits with ``until ! pgrep -f X`` carries ``X`` in its own command line. Nor do they match a launcher, which would leave
+what it holds to init. ``killall NAME`` is ``pkill -x`` on the name's first 15 characters, all the kernel keeps of a
+name, and takes no option but a signal and ``-q``: its others select by user, age or regex, which an agent confined to
+its own processes has no use for.
 
 ``ROCR_VISIBLE_DEVICES`` holds the cards and ``HIP_VISIBLE_DEVICES`` numbers them from 0, so a HIP-level mask a command
 sets indexes into the cards and reaches no other card of the host; the watch kills a command that sets a ROCr-level
@@ -80,7 +80,13 @@ from hyperloom.common.isolation.agent_isolation import (
     choose_sandbox_isolation,
     unconfined_launch,
 )
-from hyperloom.common.isolation.confinement import Confinement, credential_paths, toolchain_paths
+from hyperloom.common.isolation.confinement import (
+    GPU_DEVICES,
+    Confinement,
+    credential_paths,
+    toolchain_paths,
+    within,
+)
 from hyperloom.common.env_safety import is_launch_provided_env_name
 from hyperloom_common.proctree import descendants, running
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, pin_cards
@@ -94,6 +100,7 @@ from hyperloom.frameworks.traits import read_only_components, sandbox_env
 from hyperloom.repo.isolated_git import AGENT_IDENTITY
 from hyperloom.specialist.agent_onboarding import CommandResult
 from hyperloom.specialist.agent_session import Processes
+from hyperloom.specialist.backends.claude import CONFIG_ENV, STATE_DIRNAME
 from hyperloom.specialist.agent_watch import (
     GRACE_SECONDS,
     MARKER,
@@ -147,10 +154,9 @@ SandboxIsolation = BwrapIsolation | NoIsolation
 UNCONFINED = NoIsolation(())
 #: Where a confined command finds its temporary directory: the sandbox's own, bound there for every command.
 CONFINED_TMP = Path("/tmp")
-#: A confined sandbox's home, below its root unless its factory names another (:attr:`SandboxPaths.home`), and where
-#: in it the Claude CLI keeps its state and transcripts, and Python its user base.
+#: A sandbox's home, below its root unless its factory names another (:attr:`SandboxPaths.home`), and where in it
+#: Python keeps its user base.
 HOME_DIR = "home"
-CLAUDE_DIR = ".claude"
 USER_BASE = ".local"
 #: Where in a confined home pip installs (``PIP_TARGET``), with every dependency an install brings: on no import path,
 #: so no inference server a command starts imports those ahead of the image's and runs other packages than the
@@ -159,8 +165,6 @@ USER_BASE = ".local"
 SITE_DIR = "site-packages"
 #: The programs a confined command may run besides those of its toolchain's trees: its shell and the agent CLIs.
 AGENT_PROGRAMS = ("bash", "claude", "codex")
-#: The cards' device nodes, bound into a confined sandbox where the host has them.
-GPU_DEVICES = (Path("/dev/kfd"), Path("/dev/dri"))
 #: What a confined command takes from the app's environment by name (:func:`confined_env`), besides its lease's and
 #: what its factory forwards: the search paths and locale, which a lease's environment leaves to the sandbox
 #: (:func:`~hyperloom.measure.local_templates.launch_env`).
@@ -824,7 +828,7 @@ class LocalAgentSandbox:
             IsolationRefused: In a hosted run, which refuses that.
         """
         home = self.paths.home or self.root / HOME_DIR
-        make_shared_dirs(home / CLAUDE_DIR)
+        make_shared_dirs(home / STATE_DIRNAME)
         lease = launch_env() if self.lease_env is None else self.lease_env
         env = confined_env(lease, self._base(), home, self.forwarded)
         scratch = Scratch.create()
@@ -859,7 +863,7 @@ class LocalAgentSandbox:
         trees = (*writable, Path(scratch.tmp), Path(scratch.shm))
         toolchain = [path for program in AGENT_PROGRAMS for path in toolchain_paths(env, program, writable=trees)]
         named = (*toolchain, *self.python_path, *self.paths.readable, *installed.read_only)
-        readable = tuple(path for path in dict.fromkeys(named) if not _within(path, writable))
+        readable = tuple(path for path in dict.fromkeys(named) if not within(path, writable))
         masked = credential_paths(env, allowed=(*readable, *writable), writable=trees)
         confinement = Confinement(writable=writable, readable=readable, masked=masked, devices=GPU_DEVICES)
         return dataclasses.replace(confinement.policy(scratch=scratch), die_with_parent=False)
@@ -974,7 +978,7 @@ def confined_env(
     kept.update(
         {
             "HOME": str(home),
-            "CLAUDE_CONFIG_DIR": str(home / CLAUDE_DIR),
+            CONFIG_ENV: str(home / STATE_DIRNAME),
             "XDG_CACHE_HOME": str(home / ".cache"),
             "PYTHONUSERBASE": str(home / USER_BASE),
             "PIP_TARGET": str(home / SITE_DIR),
@@ -1017,13 +1021,6 @@ def installed_frameworks() -> InstalledFrameworks:
             continue
         (writable if name in WRITABLE_FRAMEWORKS else read_only).append(path)
     return InstalledFrameworks(tuple(read_only), tuple(writable))
-
-
-def _within(path: Path, trees: tuple[Path, ...]) -> bool:
-    """Whether ``path``, as given, is one of ``trees`` or below one."""
-    given = Path(os.path.normpath(path))
-    normalized = [Path(os.path.normpath(tree)) for tree in trees]
-    return any(given == tree or tree in given.parents for tree in normalized)
 
 
 def _kill(pid: int) -> None:

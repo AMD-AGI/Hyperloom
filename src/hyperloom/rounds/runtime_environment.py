@@ -12,6 +12,9 @@ from typing import Any
 from hyperloom.common.env_safety import is_allowed_variant_env_key
 from hyperloom.common.overlay import is_safe_path_entry
 
+#: The interpreter a point's server is launched with, when the point names one.
+FRAMEWORK_PYTHON_ENV = "HYPERLOOM_FRAMEWORK_PYTHON"
+
 log = logging.getLogger(__name__)
 
 
@@ -61,11 +64,11 @@ def apply_runtime_override(envs: dict[str, str], override: dict[str, Any]) -> No
             envs[key] = str(raw_v)
     framework_python = str(override.get("framework_python") or "").strip()
     if framework_python:
-        envs["HYPERLOOM_FRAMEWORK_PYTHON"] = framework_python
+        envs[FRAMEWORK_PYTHON_ENV] = framework_python
     # runtime_python_exe takes priority over framework_python as the launch interpreter.
     rpe = str(override.get("runtime_python_exe") or "").strip()
     if rpe:
-        envs["HYPERLOOM_FRAMEWORK_PYTHON"] = rpe
+        envs[FRAMEWORK_PYTHON_ENV] = rpe
 
 
 def _coerce_prefix_list(value: Any) -> list[str]:

@@ -49,7 +49,7 @@ from dataclasses import dataclass, replace
 from functools import cache, partial
 from typing import TYPE_CHECKING, ClassVar, NamedTuple, Protocol
 
-from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, DATASET_PATH_ENV
+from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, DATASET_PATH_ENV
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import model_name_env, names, native_component, torch_profiled
@@ -69,7 +69,7 @@ from hyperloom.blackboard.rsi.briefing import SessionBriefs
 from hyperloom.blackboard.rsi.cases import CasePool, session_cases
 from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.lessons import LessonPool
-from hyperloom.blackboard.rsi.session import session_menus
+from hyperloom.blackboard.rsi.menu import session_menus
 from hyperloom.blackboard.knowledge.recall import ExperienceReader
 from hyperloom.repo.git_repo import GitExperimentRepo
 from hyperloom.rulegate.gate import RuleGate
@@ -99,7 +99,7 @@ if TYPE_CHECKING:
     from hyperloom.hosted.mcp_server import McpServer
     from hyperloom.rounds.workload.workload_envs import WorkloadShape
     from inference_suite.contracts import BaseLaunch
-    from hyperloom.measure.compile import ComponentLayout
+    from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.measure.pins import ActiveImage
     from hyperloom.measure.points import CanonicalMeasurement
@@ -120,18 +120,12 @@ TOOLBOX_WRITER = "toolbox"
 GATE_WRITER = "rule-gate"
 BRIEFS_READER = "briefs"
 CANONICAL_DIR = "canonical"
-#: The file :func:`hyperloom.measure.points.default_canonical` renders the canonical configuration to, in the
-#: directory it is given; that module exports no name for it.
-RENDERED_CANONICAL = "canonical.yaml"
 POINTS_DIR = "points"
 #: The AgentX benchmark of an AgentX session, under ``MB-toolbox``.
 BENCHMARK_FILE = "benchmark.yaml"
 #: A claim's lease on the specialist tools: the runtime renews it every 10 minutes.
 CLAIM_TTL_SECONDS = 1800.0
 _RUNTIME_PACING = RuntimePacing(claim_ttl_seconds=CLAIM_TTL_SECONDS)
-#: The switch the round library and the measurement renderer read an AgentX workload from
-#: (``hyperloom.common.benchmark_config.agentx_enabled``).
-AGENTX_ENV = "HYPERLOOM_AGENTX"
 #: What an AgentX test spends outside its trace window: the server's boot, which takes minutes for a large model at
 #: low tensor parallelism, the replay client's cold-cache warmup before the window opens, and the drain after it. An
 #: hour leaves room for both at their slowest; a hung server ends on the toolbox's boot and silence limits.
@@ -470,8 +464,9 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     (:func:`~hyperloom.session.launch_isolation.announce_launch_isolation`).
     """
 
-    from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+    from hyperloom.hosted.mcp_server import McpServer
     from hyperloom.toolbox.mcp_tools import McpSpecialistTokens, SpecialistToolOptions
+    from hyperloom.measure.points import CANONICAL_FILE
     from hyperloom.specialist.blocked import BlockedCandidates, register_blocked_tools
     from hyperloom.specialist.tools import register_worktree_tools
 
@@ -493,7 +488,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
             layout.blackboard, Writer(Role.SPECIALIST_RUNTIME, branch, branch), briefs=BriefTriggers()
         )
 
-    mcp = McpServer(McpServerConfig(), campaign=layout.session_id)
+    mcp = McpServer(campaign=layout.session_id)
     briefs = _specialist_briefs(setup, repo)
     _serve_specialist_tools(mcp, toolbox, runtime_blackboard, briefs, served)
     sandboxes = branch_sandboxes(host.backend, setup, lambda branch: built.worktrees(branch))
@@ -501,7 +496,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     announce_launch_isolation(isolation)
     leases = _lend_dev_sandboxes(mcp, setup, toolbox, runtime_blackboard, sandboxes)
     tokens = McpSpecialistTokens(mcp)
-    rendered = layout.toolbox / CANONICAL_DIR / RENDERED_CANONICAL
+    rendered = layout.toolbox / CANONICAL_DIR / CANONICAL_FILE
     wiring = SessionWiring(
         setup, repo, tokens, runtime_blackboard, briefs, toolbox, leases, rendered, native, sandboxes.agents, canonical
     )
@@ -775,7 +770,7 @@ def specialist_model(env: Mapping[str, str]) -> str:
 
 def specialist_command(env: Mapping[str, str]) -> AgentCommand:
     """The agent CLI every specialist of a session runs, on :func:`specialist_model`: that of the backend
-    ``INFERENCE_OPTIMIZER_AGENT_BACKEND`` names in ``env``, else of the one ``env`` is
+    ``HYPERLOOM_AGENT_BACKEND`` names in ``env``, else of the one ``env`` is
     credentialed for, as that backend finds it
     (:meth:`~hyperloom.specialist.backends.base.AgentBackend.executable`). The DeepSeek Harness runs only
     when named. Raises :class:`PeersUnavailable` when that CLI is not installed, or the harness has no gateway, and
@@ -806,7 +801,7 @@ def require_framework_package(framework: str) -> None:
     from hyperloom.measure.jit.native.config import BUILD_STORE_ENV
 
     layout = _framework_source(framework)
-    if layout.spec.source_base == CHECKOUT_BASE and not os.environ.get(BUILD_STORE_ENV, "").strip():
+    if layout.source_base == CHECKOUT_BASE and not os.environ.get(BUILD_STORE_ENV, "").strip():
         raise PeersUnavailable(
             f"{framework} is built from its checkout and this host has no build store ({BUILD_STORE_ENV}): source the"
             " build.env that hyperloom.toolbox.build_setup writes"
@@ -842,7 +837,7 @@ def specialist_env(workload: Workload, backend: AgentBackend) -> dict[str, str]:
     (``backend.prompt_cache_ttl_env``) and the environment lacks on an InferenceX workload; on an AgentX one, whose
     test outlasts even an hour's cache, the CLI keeps its own default."""
 
-    from hyperloom.agent_runtime.agent_cli_config import build_specialist_env
+    from hyperloom.specialist.backends.cli_config import build_specialist_env
 
     env = dict(build_specialist_env())
     for name in backend.operator_env:
@@ -948,13 +943,13 @@ def specialist_readable(
     """What every specialist of the session at ``session`` reads besides its own trees: the reference directories the
     session copied in, the directory its workload's model is served from when that is one here, what the
     session's ``base`` launch names of its models for a server built from its checkout
-    (:func:`~hyperloom.agent_runtime.model_dirs.launch_model_reads`), and the option inventory the session
+    (:func:`~hyperloom.specialist.launch.model_dirs.launch_model_reads`), and the option inventory the session
     laid in its toolbox directory, that file alone."""
 
     from pathlib import Path
 
     from hyperloom.measure.runner.native.server_options import inventory_path
-    from hyperloom.agent_runtime.model_dirs import launch_model_reads
+    from hyperloom.specialist.launch.model_dirs import launch_model_reads
     from hyperloom.session.layout import SessionLayout
 
     model = resolve_serving_model_path(workload.model)
@@ -1100,7 +1095,7 @@ def served_frameworks() -> tuple[str, ...]:
     return tuple(served)
 
 
-def _framework_source(framework: str) -> ComponentLayout:
+def _framework_source(framework: str) -> ComponentLayoutSpec:
     """The layout of ``framework``'s package, whose source this host holds; raises :class:`PeersUnavailable` when it
     has none, or its source cannot be a base."""
 
@@ -1134,7 +1129,6 @@ def peers_on(host: MeasurementHost, workload: Workload) -> PeerFactory:
 
 
 __all__ = [
-    "AGENTX_ENV",
     "CLAIM_TTL_SECONDS",
     "GATE_WRITER",
     "INFERENCEX_PROMPT_CACHE_TTL",

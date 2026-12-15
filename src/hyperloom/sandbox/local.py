@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
-from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV, CardReading
+from hyperloom.sandbox.card_occupancy import CardReading
 from hyperloom.sandbox.confined import RunnerPlan, SandboxConfiner, sandbox_confiner
 from hyperloom.sandbox.gpu_pool import GpuPool
 from hyperloom.sandbox.identity import generate_signing_identity
@@ -45,7 +45,11 @@ from hyperloom.sandbox.reaper import Leftovers, tag_in_use, wait_exited
 from hyperloom.sandbox.socket import (
     AVOID_NODES_KEY,
     IDEMPOTENCY_KEY,
+    NODE_NAME_ENV,
     NODE_NAME_KEY,
+    SANDBOX_ROOT_ENV,
+    SANDBOX_TAG_ENV,
+    SIGNING_KEY_FILE_ENV,
     PLATFORM_METADATA_KEYS,
     SAME_NODE_KEY,
     SIGNING_PUBLIC_KEY,
@@ -363,16 +367,16 @@ class LocalSandboxProvider:
             # One node: it cannot be avoided, so create anyway and say so, as Claw does.
             meta[SAME_NODE_KEY] = "true"
         envs = {
-            "NODE_NAME": self.hostname,
+            NODE_NAME_ENV: self.hostname,
             SANDBOX_TAG_ENV: sandbox_id,
-            "HYPERLOOM_SANDBOX_ROOT": str(directory / "fs"),
+            SANDBOX_ROOT_ENV: str(directory / "fs"),
         }
         if tpl.gpus:
             envs[ROCR_VISIBLE_DEVICES_ENV] = ",".join(str(c) for c in cards)
         if tpl.signing:
             identity = generate_signing_identity(directory / "private")
             meta[SIGNING_PUBLIC_KEY] = identity.public_key_pem
-            envs["HYPERLOOM_SIGNING_KEY_FILE"] = str(identity.private_key_file)
+            envs[SIGNING_KEY_FILE_ENV] = str(identity.private_key_file)
         return meta, envs
 
     def _on_end(self, sandbox: LocalSandbox, reaped: bool) -> None:

@@ -1,15 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Public names for main's refusals of a fake gain, so the multi-branch toolbox refuses the same requests.
+"""The round library's refusals of a fake gain, named in one place so the toolbox refuses the same requests.
 
-Main refuses six gains that a measurement can show without the candidate being better: a context-copying
-speculative draft on a synthetic benchmark, a model-based draft turned on there at another acceptance than InferenceX
-records for it, a simulated acceptance in place of a draft the base verifies, a change of a
-draft whose acceptance length is simulated, a benchmark-harness flag set otherwise than for the reference, and an
-AgentX baseline served with the prefix cache off. Its flow does that in the explore and baseline executors, and
-refuses the context-copying draft in the integrate bench and the PRELUDE warm replay too; a test launched through
-``hyperloom.measure`` never reaches them. This module re-exports the checks without copying their logic.
+Six gains a measurement can show without the candidate being better are refused: a context-copying speculative draft
+on a synthetic benchmark, a model-based draft turned on there at another acceptance than InferenceX records for it, a
+simulated acceptance in place of a draft the base verifies, a change of a draft whose acceptance length is simulated,
+a benchmark-harness flag set otherwise than for the reference, and an AgentX baseline served with the prefix cache
+off. This module re-exports the round library's checks without copying their logic.
 
 ``FAKE_GAINS`` is the catalog of the known fake gains. The rule: each newly found fake gain lands as a check, a row
 here and a test together; the test sends a minimal example through the real enforcement point named in the row.
@@ -40,6 +38,7 @@ from hyperloom.rounds.spec_decode_pin import (
     refuse_unpinned_speculative_change,
 )
 from inference_suite.argv import remove_server_args
+from inference_suite.contracts.layout import SERVER_LOG
 
 #: The ``RequestRejected`` code a candidate is refused under when it changes the draft or simulated acceptance its
 #: parent pins; main's grid records the same refusal as a candidate ``serve_flag`` failure.
@@ -116,10 +115,10 @@ def harness_flag_refusal(served: ServerBase, parent: LaunchConfig, candidate: La
 
 def _server_log(round_dir: Path) -> str | None:
     """The server log of a round: the one in its directory, else the newest below it (a warm-up round's launch)."""
-    direct = round_dir / "server.log"
+    direct = round_dir / SERVER_LOG
     if direct.is_file():
         return str(direct)
-    found = sorted(round_dir.rglob("server.log"), key=lambda path: path.stat().st_mtime)
+    found = sorted(round_dir.rglob(SERVER_LOG), key=lambda path: path.stat().st_mtime)
     return str(found[-1]) if found else None
 
 

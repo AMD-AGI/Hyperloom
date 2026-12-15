@@ -55,7 +55,8 @@ from shutil import which
 from urllib.parse import unquote, urlparse
 
 from hyperloom.common.isolation.agent_isolation import NoIsolation
-from hyperloom.measure.jit.native.config import BuildStoreConfigError
+from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV, BuildStoreConfigError
+from hyperloom.measure.runner.native.builder import BUILD_PYTHON_ENV
 from hyperloom.measure.runner.native.isolated import NOBODY, SOURCE_ROOT, account_problem, compile_bwrap, unisolated
 from hyperloom.frameworks.traits import image_components
 
@@ -303,8 +304,8 @@ def changeable_by_others(path: Path, owner: int, *, tree: bool = False, files: b
 def _guarded_items(site: PreflightSite, checkouts: Sequence[Path]) -> Iterator[tuple[str, Path, bool, bool]]:
     """What no other user may change: (what it is, its path, whether what is below it counts, files included)."""
     yield "HYPERLOOM_BUILD_SIGNING_KEY", site.key, False, False
-    yield "HYPERLOOM_BUILD_TRUST", site.trust, False, False
-    yield "HYPERLOOM_BUILD_STORE", site.store, True, False
+    yield BUILD_TRUST_ENV, site.trust, False, False
+    yield BUILD_STORE_ENV, site.store, True, False
     for checkout in checkouts:
         yield f"the {checkout.parent.name} checkout", checkout, True, True
 
@@ -333,7 +334,7 @@ def _reach_items(site: PreflightSite, checkouts: Sequence[Path]) -> Iterator[tup
     yield "the toolbox environment", Path(sysconfig.get_paths()["purelib"]), False
     yield "the toolbox standard library", Path(sysconfig.get_paths()["stdlib"]), False
     yield "the toolbox source tree", SOURCE_ROOT / "hyperloom" / "measure" / "runner" / "native" / "child.py", False
-    yield f"HYPERLOOM_BUILD_PYTHON {site.python!r}", _executable(site.python), True
+    yield f"{BUILD_PYTHON_ENV} {site.python!r}", _executable(site.python), True
     yield "HYPERLOOM_BUILD_IMAGE_ROOT", site.image_root, False
     for checkout in checkouts:
         yield f"the {checkout.parent.name} checkout", checkout, False

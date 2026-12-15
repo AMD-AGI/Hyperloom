@@ -32,12 +32,12 @@ from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
     BlobError,
     BlobStore,
-    ComponentLayout,
     PackageLocator,
     PatchApplyError,
     UnsupportedComponentError,
     locate_source,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom.contracts.repo import BranchMoved, BundleMerge, RepoMerge
 from hyperloom.contracts.sources import NativeTree, SourceRoot, source_roots
@@ -314,7 +314,7 @@ class GitExperimentRepo:
         return None
 
     @staticmethod
-    def _layout(component: ComponentPatches) -> ComponentLayout:
+    def _layout(component: ComponentPatches) -> ComponentLayoutSpec:
         layout = COMPONENT_LAYOUTS.get(component.component)
         if layout is None:
             raise UnsupportedComponentError(f"{component.component} has no package layout; its patches cannot apply")

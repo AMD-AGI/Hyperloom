@@ -30,7 +30,8 @@ import posixpath
 from pathlib import Path
 
 from hyperloom.measure import fsafe
-from hyperloom.measure.docs import DocumentError, canonical_json, parse_json_object
+from hyperloom.measure.docs import DocumentError, parse_json_object
+from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.jit_kinds import CacheKind
 
 __all__ = ["MAX_LOCATED_BYTES", "NotPortable", "localised", "portable", "read_located"]

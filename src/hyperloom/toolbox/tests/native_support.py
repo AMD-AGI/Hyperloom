@@ -20,7 +20,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.measure.compile import ComponentLayout, PackageBase
+from hyperloom.measure.compile import PackageBase
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.runner.native.preflight import Preflight
 from hyperloom.measure.runner.native.recipes import NativeRecipe
 from hyperloom.measure.tests._recipes import write_tree
@@ -33,7 +34,7 @@ BASE_PY = "SCALE = 1\n"
 #: The version the image records for its package: what a root over it is compiled against.
 VERSION = "1.0"
 FACTORY = f"{__name__}:stand_in_recipe"
-LAYOUT = ComponentLayout(
+LAYOUT = ComponentLayoutSpec.single(
     COMPONENT,
     f"native/python/{COMPONENT}",
     refuse=("*.so",),

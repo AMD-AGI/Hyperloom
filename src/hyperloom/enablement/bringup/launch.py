@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from hyperloom.common.launch_credentials import (
+from hyperloom.launch.launch_credentials import (
     credentials_in_the_clear,
     env_no_source_may_set,
     redact_credential_env,
@@ -28,10 +28,9 @@ from inference_suite.contracts import BaseLaunch, LaunchPoint
 from inference_suite.contracts.base_launch import SourcePointLaunch
 from inference_suite.contracts.launch import Launch, LayerSource
 
-#: The directory an enablement hands over in, and what it holds there: the base launch record, and the patches by
-#: component.
+#: The directory an enablement hands over in, and what it holds there beside the base launch record
+#: (:data:`~hyperloom.launch.frozen_base.BASE_LAUNCH_FILE`): the patches by component.
 HANDOVER_DIR = "handover"
-BASE_LAUNCH_FILE = "base_launch.json"
 PATCHES_DIR = "patches"
 
 #: The layers a later session reproduces: the frozen base and what the repair changed of it.
@@ -101,4 +100,4 @@ def _repaired_point(source: BaseLaunch, handed: BaseLaunch) -> LaunchPoint:
     return dataclasses.replace(source.point, source_launches=tuple(launches))
 
 
-__all__ = ["BASE_LAUNCH_FILE", "HANDOVER_DIR", "PATCHES_DIR", "LaunchNotHandedOver", "measured_base"]
+__all__ = ["HANDOVER_DIR", "PATCHES_DIR", "LaunchNotHandedOver", "measured_base"]

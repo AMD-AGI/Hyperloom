@@ -7,8 +7,10 @@ myst:
 
 # KernelForge knowledge stores
 
-KernelForge persists forge-loop experience pages and `optimizes` links through
-one local/remote store contract. This store is separate from the packaged
+KernelForge records what a campaign found -- the solution's files and a knowledge
+record of its speedup -- as a rewrite record under the kernel's identity, through
+one local/remote store contract. A later campaign on the same identity reads the
+records back to warm-start from them. This store is separate from the packaged
 `local_knowledge` prompt tree; `local_knowledge` stays read-only in its existing
 location and is never copied into the experience store.
 
@@ -37,25 +39,23 @@ must be non-empty; validation happens before `forge-loop` starts.
 
 ## Local layout
 
-KernelForge stores experiences below:
+Local mode keeps one directory per kernel identity: the scheme (`kernel`), then the
+six identity dimensions in order.
 
 ```text
 $KNOWLEDGE_LOCAL_ROOT/
 └── kernelforge/
-    └── experiences/
-        ├── .store.lock
-        ├── pages/
-        │   └── kernelforge-exp/
-        │       ├── <operator>__<framework>__<backend>.md
-        │       └── <operator>__<framework>__<backend>/
-        │           └── <experience-id>.md
-        └── links/
-            └── backlinks/
-                └── kernelforge-exp/<operator>__<framework>__<backend>.json
+    └── rewrite/
+        └── <scheme>/<producer>/<kernel_name>/<framework>/<framework_version>/<backend>/<gpu>/
+            ├── .lock
+            ├── champion.json          # the identity's best session
+            └── sessions/
+                └── <session-id>/
+                    ├── knowledge.json # the session's record, its speedup included
+                    └── files/         # the solution's source files
 ```
 
-Page slugs and page content remain the existing
-`kernelforge-exp/<op>...` format. Backlink JSON preserves the existing
-`solution -> kernel` `optimizes` semantics. Writes use same-directory temporary
-files, fsync, atomic replacement, and a process lock, so a persistent root is
-safe to reuse across runs and processes.
+`<producer>` is `forge-loop`, `fusion` or `flydsl`. Local mode reads only the exact
+identity; finding records of similar identities needs the remote KB Store. Writes
+stage beside their target, fsync and replace it atomically under the identity's
+lock, so a persistent root is safe to reuse across runs and processes.

@@ -656,7 +656,7 @@ load_dotenv_no_clobber() {
           continue
         fi
         if [ "${HYPERLOOM_RUN_MODE:-}" = docker ]; then
-          case "$key" in PYTHON|VIRTUAL_ENV|INFERENCE_OPTIMIZER_FORCE_PYTHON) continue ;; esac
+          case "$key" in PYTHON|VIRTUAL_ENV|HYPERLOOM_FORCE_PYTHON) continue ;; esac
         fi
       fi
       if [ "$caller_root" -eq 1 ] && [[ " $RUNTIME_ENV_WORKSPACE_DERIVED_KEYS " == *" $key "* ]]; then

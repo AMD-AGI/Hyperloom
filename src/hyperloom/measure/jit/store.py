@@ -41,7 +41,8 @@ from typing import Any
 
 from hyperloom_common.io import fsync_directory
 from hyperloom.measure import fsafe
-from hyperloom.measure.docs import SHA256_RE, DocumentError, Reader, canonical_json, parse_json_object, relative_path
+from hyperloom.measure.docs import SHA256_RE, DocumentError, Reader, parse_json_object, relative_path
+from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.jit.locations import MAX_LOCATED_BYTES, NotPortable, localised
 from hyperloom.measure.jit_kinds import KINDS, CacheKind, kind_named
 
@@ -55,7 +56,6 @@ __all__ = [
     "DirJitStore",
     "Fetched",
     "JitStoreError",
-    "Published",
     "Snapshot",
     "SnapshotInvalid",
     "StoredFile",
@@ -72,13 +72,11 @@ MAX_SNAPSHOT_BYTES = 4 * 1024**3
 MANIFEST_NAME = "manifest.json"
 BLOBS_DIR = "blobs"
 SNAPSHOTS_DIR = "snapshots"
-_MAX_MANIFEST_BYTES = 32 * 1024**2
 #: The most bytes a snapshot list may have.
-MAX_MANIFEST_BYTES = _MAX_MANIFEST_BYTES
+MAX_MANIFEST_BYTES = 32 * 1024**2
 _GENERATIONS_TRIED = 3
-_INCOMING = ".incoming-"
 #: The prefix of what a publication writes before it renames it into place; a leftover is a publisher that died.
-INCOMING_PREFIX = _INCOMING
+INCOMING_PREFIX = ".incoming-"
 _DAMAGED = ".damaged-"
 _FILE_MODE = 0o600
 #: A stored blob or snapshot is readable by its owner only and writable by none: the store is content-addressed and never
@@ -179,16 +177,6 @@ class Fetched:
     problems: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class Published:
-    """What a publication added: the snapshot's name, the blobs and bytes that were new, and whether it was there already."""
-
-    snapshot_sha256: str
-    new_blobs: int
-    new_bytes: int
-    existed: bool
-
-
 def read_staged_snapshot(staging: Path) -> tuple[Snapshot, str]:
     """The snapshot a test staged in ``staging/manifest.json`` and the hash of its bytes; the file is read symlink-proof."""
     try:
@@ -196,27 +184,27 @@ def read_staged_snapshot(staging: Path) -> tuple[Snapshot, str]:
     except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
         raise SnapshotInvalid(f"the staged contribution cannot be read: {exc}") from None
     try:
-        raw = _read_bounded(root_fd, MANIFEST_NAME)
+        raw = read_bounded(root_fd, MANIFEST_NAME)
     finally:
         os.close(root_fd)
     return Snapshot.parse(raw), hashlib.sha256(raw).hexdigest()
 
 
-def _read_bounded(root_fd: int, rel: str) -> bytes:
+def read_bounded(root_fd: int, rel: str) -> bytes:
     try:
         fd = fsafe.open_beneath(root_fd, rel)
     except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
         raise SnapshotInvalid(f"{rel} cannot be read: {exc}") from None
     try:
-        raw = os.read(fd, _MAX_MANIFEST_BYTES + 1)
-        while len(raw) <= _MAX_MANIFEST_BYTES:
-            more = os.read(fd, _MAX_MANIFEST_BYTES + 1 - len(raw))
+        raw = os.read(fd, MAX_MANIFEST_BYTES + 1)
+        while len(raw) <= MAX_MANIFEST_BYTES:
+            more = os.read(fd, MAX_MANIFEST_BYTES + 1 - len(raw))
             if not more:
                 break
             raw += more
     finally:
         os.close(fd)
-    if len(raw) > _MAX_MANIFEST_BYTES:
+    if len(raw) > MAX_MANIFEST_BYTES:
         raise SnapshotInvalid(f"{rel} is larger than a snapshot list may be")
     return raw
 
@@ -285,7 +273,7 @@ class DirJitStore:
         except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
             raise SnapshotInvalid(f"cannot be read: {exc}") from None
         try:
-            raw = _read_bounded(root_fd, path.name)
+            raw = read_bounded(root_fd, path.name)
         finally:
             os.close(root_fd)
         if hashlib.sha256(raw).hexdigest() != stem:
@@ -310,7 +298,7 @@ class DirJitStore:
                 target = dest / relative
                 if not target.parent.exists():
                     os.makedirs(target.parent, mode=0o700, exist_ok=True)
-                _copy_blob(root_fd, stored, target)
+                copy_blob(root_fd, stored, target)
                 made.append(target)
                 total += stored.size
             _localise(snapshot, Path(dest))
@@ -338,26 +326,24 @@ class DirJitStore:
 
     # -- writing ---------------------------------------------------------------------------------------------------
 
-    def publish(self, staging: Path, expected_sha256: str) -> Published:
+    def publish(self, staging: Path, expected_sha256: str) -> None:
         """Store what a test staged: ``staging/manifest.json`` must be the list whose hash was signed, and every file it
         lists must be stored already or staged under ``staging/blobs/<sha256>``; nothing stored is replaced."""
         snapshot, actual = read_staged_snapshot(staging)
         if actual != expected_sha256:
             raise SnapshotInvalid("the staged list is not the one whose hash the result signed")
-        incoming = self._root / f"{_INCOMING}{uuid.uuid4().hex}"
+        incoming = self._root / f"{INCOMING_PREFIX}{uuid.uuid4().hex}"
         try:
             incoming.mkdir(parents=True, mode=0o700)
-            new_blobs, new_bytes = self._store_blobs(snapshot, Path(staging), incoming)
-            existed = self._store_snapshot(snapshot, actual)
+            self._store_blobs(snapshot, Path(staging), incoming)
+            self._store_snapshot(snapshot, actual)
         except OSError as exc:
             raise JitStoreError(f"the cache could not be written: {type(exc).__name__}") from None
         finally:
             shutil.rmtree(incoming, ignore_errors=True)
-        return Published(actual, new_blobs, new_bytes, existed)
 
-    def _store_blobs(self, snapshot: Snapshot, staging: Path, incoming: Path) -> tuple[int, int]:
+    def _store_blobs(self, snapshot: Snapshot, staging: Path, incoming: Path) -> None:
         """Store the blobs the list names that are not stored (or are stored damaged and are staged sound)."""
-        new_blobs = new_bytes = 0
         staged_fd = fsafe.open_root(staging)
         try:
             for relative, stored in snapshot.files.items():
@@ -366,11 +352,9 @@ class DirJitStore:
                     final, stored, relative, fsafe.exists_beneath(staged_fd, f"{BLOBS_DIR}/{stored.sha256}")
                 ):
                     continue
-                self._store_blob(staged_fd, relative, stored, incoming, final)
-                new_blobs, new_bytes = new_blobs + 1, new_bytes + stored.size
+                store_blob(staged_fd, relative, stored, incoming, final)
         finally:
             os.close(staged_fd)
-        return new_blobs, new_bytes
 
     @staticmethod
     def _is_stored(final: Path, stored: StoredFile, relative: str, staged: bool) -> bool:
@@ -383,34 +367,15 @@ class DirJitStore:
             raise SnapshotInvalid(f"{relative}: the stored blob is not {stored.size} bytes")
         if not staged:
             return True
-        return _file_sha256(final) == stored.sha256
+        return file_sha256(final) == stored.sha256
 
-    @staticmethod
-    def _store_blob(staged_fd: int, relative: str, stored: StoredFile, incoming: Path, final: Path) -> None:
-        try:
-            source = fsafe.open_beneath(staged_fd, f"{BLOBS_DIR}/{stored.sha256}")
-        except (fsafe.MissingEntry, fsafe.UnsafeEntry):
-            raise SnapshotInvalid(f"{relative} is neither stored nor staged") from None
-        pending = incoming / stored.sha256
-        try:
-            _copy_checked(source, pending, stored, relative, mode=_BLOB_MODE)
-        finally:
-            os.close(source)
-        final.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.rename(pending, final)
-        except OSError:
-            if not final.is_file():  # another publisher stored the same hash first: its bytes are these
-                raise
-        fsync_directory(final.parent)
-
-    def _store_snapshot(self, snapshot: Snapshot, name: str) -> bool:
+    def _store_snapshot(self, snapshot: Snapshot, name: str) -> None:
         directory = self._root / SNAPSHOTS_DIR / snapshot.kind / snapshot.key
         final = directory / f"{name}.json"
         if final.exists():
-            return True
+            return
         directory.mkdir(parents=True, exist_ok=True)
-        pending = self._root / f"{_INCOMING}{uuid.uuid4().hex}.json"
+        pending = self._root / f"{INCOMING_PREFIX}{uuid.uuid4().hex}.json"
         try:
             with open(pending, "xb") as out:
                 out.write(snapshot.to_bytes())
@@ -421,10 +386,9 @@ class DirJitStore:
         finally:
             pending.unlink(missing_ok=True)
         fsync_directory(directory)
-        return False
 
 
-def _file_sha256(path: Path) -> str | None:
+def file_sha256(path: Path) -> str | None:
     try:
         root_fd = fsafe.open_root(path.parent)
     except (fsafe.MissingEntry, fsafe.UnsafeEntry):
@@ -465,7 +429,27 @@ def _rewrite(relative: str, dest: Path, kind: CacheKind) -> None:
         os.fsync(handle.fileno())
 
 
-def _copy_blob(root_fd: int, stored: StoredFile, target: Path) -> None:
+def store_blob(staged_fd: int, relative: str, stored: StoredFile, incoming: Path, final: Path) -> None:
+    """Copy the staged blob of ``stored`` to ``final`` through ``incoming``, checking its size and hash."""
+    try:
+        source = fsafe.open_beneath(staged_fd, f"{BLOBS_DIR}/{stored.sha256}")
+    except (fsafe.MissingEntry, fsafe.UnsafeEntry):
+        raise SnapshotInvalid(f"{relative} is neither stored nor staged") from None
+    pending = incoming / stored.sha256
+    try:
+        _copy_checked(source, pending, stored, relative, mode=_BLOB_MODE)
+    finally:
+        os.close(source)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.rename(pending, final)
+    except OSError:
+        if not final.is_file():  # another publisher stored the same hash first: its bytes are these
+            raise
+    fsync_directory(final.parent)
+
+
+def copy_blob(root_fd: int, stored: StoredFile, target: Path) -> None:
     try:
         source = fsafe.open_beneath(root_fd, f"{BLOBS_DIR}/{stored.sha256[:2]}/{stored.sha256}")
     except fsafe.MissingEntry:
@@ -529,10 +513,3 @@ def _copy_checked(source: int, target: Path, stored: StoredFile, shown: str, *, 
     if digest.hexdigest() != stored.sha256:
         target.unlink(missing_ok=True)
         raise SnapshotInvalid(f"{shown}: the bytes are not the {stored.size} bytes whose hash is listed")
-
-
-#: Public names of the blob and bounded-read primitives the native build store (``hyperloom.measure.jit.native``) shares.
-copy_blob = _copy_blob
-file_sha256 = _file_sha256
-read_bounded = _read_bounded
-store_blob = DirJitStore._store_blob

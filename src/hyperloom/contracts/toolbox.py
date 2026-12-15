@@ -32,15 +32,101 @@ class ToolboxError(Exception):
     """Base of every error the toolbox raises."""
 
 
+class RejectionCode(str, Enum):
+    """The checks the toolbox can refuse a request on, as the ``code`` of :class:`RequestRejected`: a stable name that
+    crosses the MCP boundary to the agent, which may react to one of them."""
+
+    INVALID_REQUEST = "invalid_request"  # the request breaks the contract of 3.7
+    UNKNOWN_PARENT = "unknown_parent"  # the parent commit is not in the experiment repository
+    PARENT_NOT_HEAD = (
+        "parent_not_head"  # an explore of a specialist branch names a parent commit that is not the branch's head
+    )
+    # the delta does not fit the parent recipe, a patch does not apply, or it changes the root's weight precision or
+    # makes the launch one the frameworks read in two ways
+    DELTA_NOT_APPLICABLE = "delta_not_applicable"
+    BASE_IMAGE_MISMATCH = "base_image_mismatch"  # the recipe's base image is not the active framework image
+    SURFACE_MISMATCH = "surface_mismatch"  # the measurement surface differs from the active canonical one
+    UNKNOWN_RETEST = "unknown_retest"  # ``retest_of`` names no accepted request
+    BRANCH_STOPPED = (
+        "branch_stopped"  # the queue policy lists the branches that may submit and this one is not among them
+    )
+    SPECULATIVE_CONTEXT_COPY_ON_SYNTHETIC = (
+        "speculative_context_copy_on_synthetic"  # an InferenceX candidate introduces or changes a context-copy draft
+    )
+    SPECULATIVE_DECODING_PINNED = "speculative_decoding_pinned"  # a candidate simulates the acceptance of a draft its parent verifies, or an AgentX one changes the draft or simulated acceptance its parent pins
+    SPECULATIVE_ACCEPTANCE_NOT_GOLDEN_ON_SYNTHETIC = "speculative_acceptance_not_golden_on_synthetic"  # an InferenceX candidate turns a model-based draft on without forcing the acceptance InferenceX records for it
+    HARNESS_FLAG_CHANGED = "harness_flag_changed"  # a benchmark-harness flag (--no-enable-prefix-caching) is in effect, over the session's base, for the candidate or its parent alone
+    UNSUPPORTED_KIND = "unsupported_kind"  # the toolbox's backend does not run this kind of test (a local backend: profile, repro), or has no cards to lease
+    PROFILE_EXISTS = "profile_exists"  # a PROFILE of this commit and recipe is already queued, running or measured: ``existing_request_id``
+    EMPTY_DELTA = "empty_delta"  # an explore test whose delta changes nothing
+    NO_EFFECTIVE_CHANGE = "no_effective_change"  # an explore test whose candidate recipe equals its parent's: the delta restates the parent
+    UPSTREAM_LABEL_UNSUPPORTED = (
+        "upstream_label_unsupported"  # a delta moves the upstream_ref or upstream_repo of a component the parent has
+    )
+    ONLINE_TUNING_UNSUPPORTED = "online_tuning_unsupported"  # the candidate runs TunableOp with tuning on: its test never ends in a bounded time
+    LAUNCH_CONFIG_ONLY = "launch_config_only"  # a candidate whose recipe holds a patch or a kernel artifact, in a session that keeps launch configuration only (``run --no-source-changes``)
+    CONTEXT_BELOW_EVAL = "context_below_eval"  # an accuracy test whose launch serves less context than its evaluation runs in (every request answers 400)
+    QUALITY_REFERENCE_MISSING = "quality_reference_missing"  # a scriptable test that compares with the quality reference before PRELUDE established it
+    RANKS_NOT_CARDS = (
+        "ranks_not_cards"  # the launch would start its framework on more or fewer ranks than the cards its test holds
+    )
+    ATTACHMENT_TOO_LARGE = (
+        "attachment_too_large"  # ``put_attachment``: the data, or what a directory archive expands to, passes the cap
+    )
+    ATTACHMENT_UNREADABLE = "attachment_unreadable"  # ``put_attachment``: a ``dir`` attachment is not a tar archive
+    ATTACHMENT_UNSAFE = "attachment_unsafe"  # ``put_attachment``: a ``dir`` archive has a path that escapes, a link, or too many entries
+    ATTACHMENTS_UNSUPPORTED = (
+        "attachments_unsupported"  # ``put_attachment``, ``put_kernel_artifact``: this toolbox has no blob store
+    )
+    KERNEL_ARTIFACT_INVALID = (
+        "kernel_artifact_invalid"  # ``put_kernel_artifact``: the table, target or variable cannot be loaded as given
+    )
+    KERNEL_VARIABLE_TAKEN = (
+        "kernel_variable_taken"  # ``put_kernel_artifact``: the variable already loads the table of another target
+    )
+    TARGET_REQUIRED = "target_required"  # ``put_kernel_artifact``: no target given and the variable is bound to none yet in this session
+    LEASE_LEAVES_NO_MEASUREMENT = "lease_leaves_no_measurement"  # ``lease_branch_sandbox``, ``start_analysis knob_tune``: leasing would leave fewer cards than one test needs
+    LEASE_EXISTS = "lease_exists"  # ``lease_branch_sandbox``: the branch already holds a lease
+    BUILD_AFTER_DEADLINE = "build_after_deadline"  # the native builds the stack still needs and one test of its kind would end past the branch's deadline
+    TEST_AFTER_DEADLINE = "test_after_deadline"  # a test that needs no new build: one test of its kind would end past the branch's deadline
+    OPTIONS_UNREVIEWED = "options_unreviewed"  # a specialist's explore changes server arguments while its branch's option review leaves an unset option without a verdict
+    OPTION_SET_BY_ENV = (
+        "option_set_by_env"  # a specialist's explore sets the environment variable the server reads an option from
+    )
+    TOOL_NOT_ALLOWED = "tool_not_allowed"  # ``start_analysis``: a tool a specialist may not start
+    SERVER_OWNED_PARAM = (
+        "server_owned_param"  # ``start_analysis``: a parameter the server sets from the branch or its profile test
+    )
+    COMMIT_UNKNOWN = "commit_unknown"  # ``start_analysis``: the branch's head commit cannot be read
+    PROFILE_REQUEST_UNVERIFIED = (
+        "profile_request_unverified"  # ``start_analysis``: the named request is no profile test of the branch's head
+    )
+    PROFILE_REQUIRED = "profile_required"  # ``start_analysis``: the tool reads a profile test and none is named
+    NO_TOOL_EXECUTOR = "no_tool_executor"  # ``start_analysis``: this toolbox runs no analysis tools
+    TOOL_UNAVAILABLE_ON_BACKEND = (
+        "tool_unavailable_on_backend"  # ``start_analysis``: the toolbox's backend does not run this tool
+    )
+    PROFILE_WITHOUT_TRACE = "profile_without_trace"  # ``start_analysis``: the profile test left no trace to analyse
+
+    def __str__(self) -> str:
+        return self.value
+
+
 class RequestRejected(ToolboxError):
     """The toolbox refused the request; it was not queued and nothing was written. ``reason`` says why.
 
     ``code`` is a short stable name of the refused check, for a caller that reacts to one of them
-    (:data:`REJECTION_CODES`); ``reason`` is the text for a person or a log. ``existing_request_id`` is set by the
+    (:class:`RejectionCode`); ``reason`` is the text for a person or a log. ``existing_request_id`` is set by the
     refusals that point at a request already accepted (``profile_exists``): the one the caller waits for instead.
     """
 
-    def __init__(self, reason: str, code: str = "invalid_request", *, existing_request_id: str | None = None) -> None:
+    def __init__(
+        self,
+        reason: str,
+        code: RejectionCode = RejectionCode.INVALID_REQUEST,
+        *,
+        existing_request_id: str | None = None,
+    ) -> None:
         super().__init__(f"{code}: {reason}")
         self.reason = reason
         self.code = code
@@ -70,52 +156,6 @@ class TestWithdrawn(ToolboxError):
         super().__init__(f"{request_id} was withdrawn: {reason}")
         self.request_id = request_id
         self.reason = reason
-
-
-#: The refusal of a candidate whose recipe holds a patch or a kernel artifact, in a session that keeps launch
-#: configuration only (``run --no-source-changes``).
-LAUNCH_CONFIG_ONLY_CODE = "launch_config_only"
-
-#: The checks acceptance can refuse on, as the ``code`` of :class:`RequestRejected`.
-REJECTION_CODES = (
-    "invalid_request",  # the request breaks the contract of 3.7
-    "unknown_parent",  # the parent commit is not in the experiment repository
-    "parent_not_head",  # an explore of a specialist branch names a parent commit that is not the branch's head
-    # the delta does not fit the parent recipe, a patch does not apply, or it changes the root's weight precision or
-    # makes the launch one the frameworks read in two ways
-    "delta_not_applicable",
-    "base_image_mismatch",  # the recipe's base image is not the active framework image
-    "surface_mismatch",  # the measurement surface differs from the active canonical one
-    "unknown_retest",  # ``retest_of`` names no accepted request
-    "branch_stopped",  # the queue policy lists the branches that may submit and this one is not among them
-    "speculative_context_copy_on_synthetic",  # an InferenceX candidate introduces or changes a context-copy draft
-    "speculative_decoding_pinned",  # a candidate simulates the acceptance of a draft its parent verifies, or an AgentX one changes the draft or simulated acceptance its parent pins
-    "speculative_acceptance_not_golden_on_synthetic",  # an InferenceX candidate turns a model-based draft on without forcing the acceptance InferenceX records for it
-    "harness_flag_changed",  # a benchmark-harness flag (--no-enable-prefix-caching) is in effect, over the session's base, for the candidate or its parent alone
-    "unsupported_kind",  # the toolbox's backend does not run this kind of test (a local backend: profile, repro), or has no cards to lease
-    "profile_exists",  # a PROFILE of this commit and recipe is already queued, running or measured: ``existing_request_id``
-    "empty_delta",  # an explore test whose delta changes nothing
-    "no_effective_change",  # an explore test whose candidate recipe equals its parent's: the delta restates the parent
-    "upstream_label_unsupported",  # a delta moves the upstream_ref or upstream_repo of a component the parent has
-    "online_tuning_unsupported",  # the candidate runs TunableOp with tuning on: its test never ends in a bounded time
-    LAUNCH_CONFIG_ONLY_CODE,
-    "context_below_eval",  # an accuracy test whose launch serves less context than its evaluation runs in (every request answers 400)
-    "quality_reference_missing",  # a scriptable test that compares with the quality reference before PRELUDE established it
-    "ranks_not_cards",  # the launch would start its framework on more or fewer ranks than the cards its test holds
-    "attachment_too_large",  # ``put_attachment``: the data, or what a directory archive expands to, passes the cap
-    "attachment_unreadable",  # ``put_attachment``: a ``dir`` attachment is not a tar archive
-    "attachment_unsafe",  # ``put_attachment``: a ``dir`` archive has a path that escapes, a link, or too many entries
-    "attachments_unsupported",  # ``put_attachment``, ``put_kernel_artifact``: this toolbox has no blob store
-    "kernel_artifact_invalid",  # ``put_kernel_artifact``: the table, target or variable cannot be loaded as given
-    "kernel_variable_taken",  # ``put_kernel_artifact``: the variable already loads the table of another target
-    "target_required",  # ``put_kernel_artifact``: no target given and the variable is bound to none yet in this session
-    "lease_leaves_no_measurement",  # ``lease_branch_sandbox``, ``start_analysis knob_tune``: leasing would leave fewer cards than one test needs
-    "lease_exists",  # ``lease_branch_sandbox``: the branch already holds a lease
-    "build_after_deadline",  # the native builds the stack still needs and one test of its kind would end past the branch's deadline
-    "test_after_deadline",  # a test that needs no new build: one test of its kind would end past the branch's deadline
-    "options_unreviewed",  # a specialist's explore changes server arguments while its branch's option review leaves an unset option without a verdict
-    "option_set_by_env",  # a specialist's explore sets the environment variable the server reads an option from
-)
 
 
 class WorkloadKind(str, Enum):
@@ -305,10 +345,6 @@ class BranchLease:
     remaining_cards: int
 
 
-#: The scope name of a specialist's MCP tokens and tools.
-SCOPE_SPECIALIST = "specialist"
-
-
 @dataclass(frozen=True)
 class SpecialistGrant:
     """What a specialist's CLI needs to reach the campaign's MCP service: the address, and the token with the name of
@@ -324,12 +360,11 @@ class SpecialistGrant:
 class SpecialistTokens(Protocol):
     """Issues and takes back the MCP tokens of the branches' specialists; the specialist runtime calls it.
 
-    The token belongs to the branch: a second ``issue`` for a branch whose token is live with the same ``scopes``
-    returns the same grant, so a specialist restarted after it was lost keeps its token. ``revoke`` ends the branch's
+    The token belongs to the branch: a second ``issue`` for a branch whose token is live returns the same grant, so a specialist restarted after it was lost keeps its token. ``revoke`` ends the branch's
     token for good; after it, the next ``issue`` makes a new one. Neither is a coroutine: both are local and quick.
     """
 
-    def issue(self, branch: str, scopes: frozenset[str]) -> SpecialistGrant: ...
+    def issue(self, branch: str) -> SpecialistGrant: ...
 
     def revoke(self, branch: str) -> None: ...
 
@@ -388,9 +423,7 @@ class Toolbox(Protocol):
 
 
 __all__ = [
-    "LAUNCH_CONFIG_ONLY_CODE",
-    "SCOPE_SPECIALIST",
-    "REJECTION_CODES",
+    "RejectionCode",
     "Backpressure",
     "BranchLease",
     "LeaseCharge",

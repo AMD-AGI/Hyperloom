@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from hyperloom.common import failure_signature as rules
-from hyperloom.common.bringup import (
+from hyperloom.enablement.bringup.boot_observation import (
     BootObservation,
     Excerpt,
     LadderStage,
@@ -33,7 +33,6 @@ EXCERPT_WIDTH = 480
 #: Stream names, in the order they are consulted.
 SERVER_LOG = "server_log"
 WRAPPER_STDERR = "wrapper_stderr"
-WRAPPER_STDOUT = "wrapper_stdout"
 
 #: Milestones witnessed by a line in the server's own log; case-insensitive
 #: substrings. A milestone with no line a framework prints exactly once per boot
@@ -227,12 +226,10 @@ class BootStreams:
     Attributes:
         server_log: Full text of the server child's log.
         wrapper_stderr: Launcher stderr, used only as fallback.
-        wrapper_stdout: Launcher stdout, used only as fallback.
     """
 
     server_log: str
     wrapper_stderr: str = ""
-    wrapper_stdout: str = ""
 
 
 def _classified_streams(streams: BootStreams) -> tuple[tuple[str, str, rules.FailureSignature], ...]:
@@ -241,7 +238,6 @@ def _classified_streams(streams: BootStreams) -> tuple[tuple[str, str, rules.Fai
     for name, text in (
         (SERVER_LOG, streams.server_log),
         (WRAPPER_STDERR, streams.wrapper_stderr),
-        (WRAPPER_STDOUT, streams.wrapper_stdout),
     ):
         if text.strip():
             out.append((name, text, rules.classify_failure(failure_region(text))))
@@ -375,7 +371,6 @@ __all__ = [
     "PRODUCER",
     "SERVER_LOG",
     "WRAPPER_STDERR",
-    "WRAPPER_STDOUT",
     "classify",
     "failure_region",
     "observation_summary",

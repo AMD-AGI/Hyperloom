@@ -27,7 +27,7 @@ from hyperloom.contracts.blackboard.vocab import ClaimStatus, CommitOrigin, Line
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.blackboard.rsi.open_areas import FocusHistory, OpenOp, open_areas, stopped_on_focus
 from hyperloom.blackboard.rsi.playbook import H0, replaced
-from hyperloom.blackboard.rsi.session import judge_open_areas
+from hyperloom.blackboard.rsi.open_areas import judge_open_areas
 from hyperloom.blackboard.rsi.tests.trees import branch, tree
 from hyperloom.blackboard.tests.factories import intent, request, result
 from hyperloom.blackboard.tests.sessions import METRIC
