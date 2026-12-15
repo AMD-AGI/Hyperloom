@@ -10,15 +10,15 @@ import contextlib
 import os
 import shutil
 import sys
-from abc import abstractmethod
-from collections.abc import Iterator, Mapping
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
-from hyperloom.agent_runtime.agent_backend import LaunchBackend
-
 if TYPE_CHECKING:
+    from hyperloom.agent_runtime.agent_backend import AgentLaunchSpec, Wiring
+    from hyperloom.common.isolation.agent_isolation import AgentIsolation
     from hyperloom.specialist.agent_session import AgentCommand
 
 
@@ -45,11 +45,13 @@ class SingleCall:
     protocol: str = MESSAGES
 
 
-class AgentBackend(LaunchBackend):
-    """One agent CLI a specialist can run. What is defined here is true of a CLI that is a program of its own, found
-    on ``PATH``, that takes message after message and needs nothing added to its environment."""
+class AgentBackend(ABC):
+    """One agent CLI a specialist can run, as the agent runner launches it and the session drives it. What is defined
+    here is true of a CLI that is a program of its own, found on ``PATH``, that takes message after message, needs
+    nothing added to its environment, logs in under any isolation, keeps nothing two live sessions could share, and
+    prints its version when asked."""
 
-    #: The name the backend is selected by, which is also its program's.
+    #: The name the backend is selected by and recorded by, which is also its program's.
     name: ClassVar[str]
     #: The operator's variables that reach the CLI besides the allowlisted ones.
     operator_env: ClassVar[tuple[str, ...]] = ()
@@ -98,6 +100,27 @@ class AgentBackend(LaunchBackend):
     def single_call(self, env: Mapping[str, str]) -> SingleCall:
         """Where a session of ``env`` sends its single questions; raises :class:`BackendUnavailable` when ``env``
         configures nothing the backend can tell will serve them."""
+
+    def isolation(self, isolation: AgentIsolation, env: Mapping[str, str]) -> AgentIsolation:
+        """How to isolate the CLI launched with ``env`` where launches are isolated as ``isolation``; raises
+        :class:`~hyperloom.agent_runtime.agent_backend.AgentConfigError` when the CLI cannot run as it must."""
+        return isolation
+
+    def private_dir(self, spec: AgentLaunchSpec) -> Path | None:
+        """The directory the launch gives its CLI that no other live session may use; ``None`` when it gives none."""
+        return None
+
+    @abstractmethod
+    def wire(self, wiring: Wiring) -> None:
+        """Add what the CLI needs to ``wiring.env`` and ``wiring.argv``, and write what it reads in the workspace."""
+
+    def version(self, probe: Callable[[], str]) -> str:
+        """The CLI's version, which ``probe`` reads from the launch's program; ``""`` when it cannot be told."""
+        return probe()
+
+    def config_dir_mode(self, spec: AgentLaunchSpec) -> str | None:
+        """How the launch treats the CLI's config dir, for the runtime record; ``None`` for a CLI given no choice."""
+        return None
 
 
 def other_imports(env: Mapping[str, str]) -> list[str]:

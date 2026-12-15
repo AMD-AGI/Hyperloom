@@ -10,14 +10,14 @@ its workspace is its backend's to say, so the socket decides nothing by a backen
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from hyperloom.common.isolation.agent_isolation import AgentIsolation
+    from hyperloom.specialist.backends.base import AgentBackend
 
 MCP_CONFIG_FLAG = "--mcp-config"
 
@@ -59,7 +59,7 @@ class AgentLaunchSpec:
     """Absolute wall-clock end of the session."""
     done_paths: tuple[Path, ...]
     heartbeat_path: Path
-    backend: LaunchBackend
+    backend: AgentBackend
     """The agent CLI ``argv`` runs: what it needs wired before it starts, and how it is recorded."""
     mcp_servers: tuple[McpEndpoint, ...] = ()
     claude_config_dir: Literal["isolated", "inherit"] = ISOLATED
@@ -97,35 +97,6 @@ class Wiring:
             self.argv.extend([MCP_CONFIG_FLAG, str(self.mcp_json)])
 
 
-class LaunchBackend(ABC):
-    """One agent CLI the socket can launch. What is defined here is true of a CLI that logs in under any isolation,
-    keeps nothing two live sessions could share, and prints its version when asked."""
-
-    #: The name the backend is recorded by.
-    name: ClassVar[str]
-
-    def isolation(self, isolation: AgentIsolation, env: Mapping[str, str]) -> AgentIsolation:
-        """How to isolate the CLI launched with ``env`` where launches are isolated as ``isolation``; raises
-        :class:`AgentConfigError` when the CLI cannot run as it must."""
-        return isolation
-
-    def private_dir(self, spec: AgentLaunchSpec) -> Path | None:
-        """The directory the launch gives its CLI that no other live session may use; ``None`` when it gives none."""
-        return None
-
-    @abstractmethod
-    def wire(self, wiring: Wiring) -> None:
-        """Add what the CLI needs to ``wiring.env`` and ``wiring.argv``, and write what it reads in the workspace."""
-
-    def version(self, probe: Callable[[], str]) -> str:
-        """The CLI's version, which ``probe`` reads from the launch's program; ``""`` when it cannot be told."""
-        return probe()
-
-    def config_dir_mode(self, spec: AgentLaunchSpec) -> str | None:
-        """How the launch treats the CLI's config dir, for the runtime record; ``None`` for a CLI given no choice."""
-        return None
-
-
 __all__ = [
     "ISOLATED",
     "MCP_CONFIG_FLAG",
@@ -133,7 +104,6 @@ __all__ = [
     "AgentLaunchSpec",
     "Beat",
     "HeartbeatSink",
-    "LaunchBackend",
     "McpEndpoint",
     "Wiring",
 ]
