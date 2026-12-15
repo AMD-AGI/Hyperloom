@@ -63,7 +63,7 @@ def test_a_package_installed_into_the_venv_shadows_the_interpreters_copy(tmp_pat
 def test_disk_preflight_passes_when_enough_free(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A 1MB floor is easily satisfied by a normal scratch mount."""
     monkeypatch.setattr(isolation, "DISK_MIN_GB", 0.001)
-    disk_preflight(tmp_path / "wd", n_candidates=2)
+    disk_preflight(tmp_path / "wd", 0.001)
 
 
 def test_disk_preflight_raises_when_short(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -72,16 +72,17 @@ def test_disk_preflight_raises_when_short(tmp_path: Path, monkeypatch: pytest.Mo
     impossible_gb = (usage.free / (1024**3)) + 10_000
     monkeypatch.setattr(isolation, "DISK_MIN_GB", impossible_gb)
     with pytest.raises(DiskPreflightError) as exc:
-        disk_preflight(tmp_path / "wd", n_candidates=1)
+        disk_preflight(tmp_path / "wd", 0.0)
     assert "insufficient disk" in str(exc.value)
     assert "required" in str(exc.value)
 
 
-def test_disk_preflight_n_candidates_scales_requirement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """required = max(floor, n * per_candidate) — large n breaches a low floor."""
+def test_disk_preflight_needs_what_the_build_asks_above_the_floor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """required = max(floor, need) -- a need past the free space breaches a low floor."""
     monkeypatch.setattr(isolation, "DISK_MIN_GB", 0.001)
     usage = shutil.disk_usage(str(tmp_path))
     free_gb = usage.free / (1024**3)
-    n = int(free_gb / 1.5) + 50
     with pytest.raises(DiskPreflightError):
-        disk_preflight(tmp_path / "wd", n_candidates=n, per_candidate_gb=1.5)
+        disk_preflight(tmp_path / "wd", free_gb + 75)

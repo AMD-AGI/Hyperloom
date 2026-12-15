@@ -22,9 +22,9 @@ def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyP
     usage = SimpleNamespace(free=2 * 1024**3)
     monkeypatch.setattr(isolation.shutil, "disk_usage", lambda _p: usage)
     monkeypatch.setattr(isolation, "DISK_MIN_GB", 1.0)
-    isolation.disk_preflight(tmp_path / "ok", n_candidates=1, per_candidate_gb=0.5)
+    isolation.disk_preflight(tmp_path / "ok", 0.5)
     with pytest.raises(isolation.DiskPreflightError, match="insufficient disk"):
-        isolation.disk_preflight(tmp_path / "bad", n_candidates=3, per_candidate_gb=1.0)
+        isolation.disk_preflight(tmp_path / "bad", 3.0)
 
     git_calls: list[tuple[list[str], Path | None]] = []
     monkeypatch.setattr(isolation, "_run_git", lambda args, cwd=None, timeout_sec=1800: git_calls.append((args, cwd)))

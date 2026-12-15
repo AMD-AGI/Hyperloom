@@ -34,7 +34,7 @@ def native_preflight(tools: Mapping[str, tuple[str, ...]], disk_gb: float, scrat
     """Disk for one candidate below ``scratch`` and each of ``tools`` (its name in the record, the command that prints
     its version) on this machine; the first line each prints is the toolchain's fact."""
     try:
-        disk_preflight(scratch, 1, per_candidate_gb=disk_gb)
+        disk_preflight(scratch, disk_gb)
     except DiskPreflightError as exc:
         return Preflight(f"preflight_disk: {exc}", {})
     toolchain: dict[str, str] = {}
