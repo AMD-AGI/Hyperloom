@@ -44,6 +44,7 @@ __all__ = [
     "RECIPE_FACTORIES",
     "CommitSource",
     "NativeRecipe",
+    "confined_environment",
     "llamacpp_recipe",
     "native_recipes",
     "rocm_variables",
@@ -195,18 +196,32 @@ class NativeRecipe:
         return commands
 
     def environment(self, gfx_arch: str, scratch: Path) -> dict[str, str]:
-        """The compile's whole environment: no variable of the service (none of its credentials) reaches it but
-        ``PATH`` and :data:`CHILD_PASSED_ENV_NAMES` where they are set, which the image's torch may need to load."""
+        """The compile's whole environment: :func:`confined_environment` in ``scratch``, and the recipe's own build
+        variables."""
         return {
-            "PATH": os.environ.get("PATH", os.defpath),
-            "HOME": str(scratch),
-            "TMPDIR": str(scratch),
-            "LC_ALL": "C.UTF-8",
-            **{name: os.environ[name] for name in CHILD_PASSED_ENV_NAMES if os.environ.get(name)},
+            **confined_environment(scratch),
             "MAX_JOBS": str(self.max_jobs),
             **self.variables(),
             self.gfx_variable: gfx_arch,
         }
+
+
+def confined_environment(home: Path) -> dict[str, str]:
+    """A child's whole environment: ``PATH``, a home and temporary directory in ``home``, and this process's
+    :data:`CHILD_PASSED_ENV_NAMES` where they are set (``LD_LIBRARY_PATH`` and the ROCm root variables); no other
+    variable of this process (none of its credentials, proxies, key paths or preloads).
+
+    The image's torch may load a library only that search path names (a ROCm SDK's ``libamd_smi.so`` beside the
+    image's packages): without it the child cannot import torch, nor can the compile. The ROCm root variables are
+    read, not bound: they name the toolchain of an image that installs ROCm as Python packages (no ``/opt/rocm``),
+    which resolves under the image's system roots the sandbox already binds."""
+    return {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "HOME": str(home),
+        "TMPDIR": str(home),
+        "LC_ALL": "C.UTF-8",
+        **{name: os.environ[name] for name in CHILD_PASSED_ENV_NAMES if os.environ.get(name)},
+    }
 
 
 def _relative(path: PurePosixPath) -> str:
