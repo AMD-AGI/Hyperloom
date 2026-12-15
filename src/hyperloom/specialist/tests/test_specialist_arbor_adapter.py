@@ -118,6 +118,7 @@ from hyperloom.tests.arbor_rig import (
 )
 from hyperloom.tests.base_records import MODEL_ID, TOKEN, base_record, frozen_credential_base, write_record
 from inference_suite.contracts import AgentxResult, Redacted, RunStatus
+from inference_suite.contracts.launch import unlaunchable_flags
 from inference_suite.contracts.report import AGENTX_COUNT_KEYS, AGENTX_LATENCY_KEYS, AGENTX_THROUGHPUT_KEYS
 
 
@@ -779,7 +780,11 @@ def test_arbor_is_given_mb_s_rules_as_directives_the_dossier_copies(
     agentx_rules = arbor_config(agentx, tmp_path / "checkout", BRANCH_RUN)["directives"]
 
     assert all(rule.startswith(arbor_adapter.HOST_RULE) for rule in (*rules, *agentx_rules))
-    fixed, kept, accuracy = rules
+    fixed, kept, launch, accuracy = rules
+    assert launch == agentx_rules[2]
+    assert "a flag is '-' or '--', a letter or digit, then letters, digits, '_', '.' and '-'" in launch
+    assert unlaunchable_flags(["--kernel-config.ir_op_priority.rms_norm+=native"]), "MB's own check refuses that word"
+    assert not unlaunchable_flags(["--kernel-config", '{"ir_op_priority": {"rms_norm": ["native"]}}'])
     assert "inferencex at concurrency 8, isl 1024, osl 1024" in fixed
     owned = fixed.split("A change never sets ")[1].split(": MB owns them")[0].split(", ")
     assert measurement_envs(owned) == owned and {"ISL", "CONC", "DATASET_PATH"} <= set(owned)
@@ -798,14 +803,14 @@ def test_arbor_is_given_mb_s_rules_as_directives_the_dossier_copies(
     assert "decode_speed_p50 (1000 / the median TPOT in ms) also within 5% of the root's" in agentx_kept
     assert "at least 0.5" in accuracy and "at most 0.05" in accuracy
     assert "the root it measures itself" in accuracy
-    assert len(agentx_rules) == 3 and "error rate stays at or under 10%" in agentx_rules[2]
+    assert len(agentx_rules) == 4 and "error rate stays at or under 10%" in agentx_rules[3]
     assert not [rule for rule in agentx_rules if "agentx." in rule or "run_status" in rule], "bench_read holds both"
     total = host_rules(replace(agentx, metric=TOTAL_TOKEN_THROUGHPUT))
     assert "e2e_norm_intvty_p90 and e2e_norm_intvty_p50 within 5% of the parent, and" in total[1]
     assert "output" not in total[1] and "the root's" not in total[1], "only the P50 objective guards the decode speed"
     assert not [rule for rule in total if "agentx." in rule]
     unmeasured = host_rules(replace(agentx, client=""))
-    assert len(unmeasured) == 3 and "error rate stays at or under 10%" in unmeasured[-1]
+    assert len(unmeasured) == 4 and "error rate stays at or under 10%" in unmeasured[-1]
 
 
 #: MB's AgentX round as the gate stages it, enough of it for the adapter.

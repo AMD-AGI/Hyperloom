@@ -496,10 +496,9 @@ def identity(spec: AgentSpec) -> str:
 
 
 def dossier_name(spec: AgentSpec) -> str:
-    """The directory under :data:`DOSSIER_DIR` Arbor gives the dossier of ``spec``'s campaign: the campaign's
-    identity as Arbor makes a directory name of it (lower case, each run of characters other than letters, digits
-    and the dot as one ``-``, none at either end). Arbor looks for a run's dossier there alone, and tells its agent
-    whether one is there."""
+    """The directory under :data:`DOSSIER_DIR` Arbor gives the dossier of ``spec``'s campaign: its identity as Arbor
+    makes a directory name of it (lower case, each run of characters other than letters, digits and the dot as one
+    ``-``, none at either end). Arbor looks for a run's dossier there alone, and tells its agent whether one is."""
 
     return _NOT_NAMED.sub("-", identity(spec).lower()).strip("-.") or "campaign"
 
@@ -764,8 +763,9 @@ def _operating_point(workload: Mapping[str, object]) -> dict[str, int]:
 def host_rules(spec: AgentSpec) -> list[str]:
     """MB's rules for ``spec``'s runs, as Arbor's ``directives`` (:data:`HOST_RULE`): the workload it holds fixed, the
     variables it owns and the benchmark-harness flags no keep may change (:data:`HARNESS_FLAGS`), how it keeps a
-    change, its accuracy rule and, when the spec says why, that no source change can be kept. MB refuses or rejects a
-    change that breaks one, whatever Arbor measured; the dossier lists them among the benchmark's rules."""
+    change, the form of a server argument its launch can carry, its accuracy rule and, when the spec says why, that
+    no source change can be kept. MB refuses or rejects a change that breaks one, whatever Arbor measured, and an
+    agent hears nothing of its gate; the dossier lists them among the benchmark's rules."""
 
     point = ", ".join(f"{key} {value}" for key, value in _operating_point(spec.workload).items())
     owned = ", ".join(sorted({*SURFACE_ENV_KEYS, DATASET_PATH_ENV, *POINT_ENV_KEYS, *REQUEST_ENV_KEYS}))
@@ -780,6 +780,11 @@ def host_rules(spec: AgentSpec) -> list[str]:
         " the benchmark harness's and no lever, and MB refuses a keep that changes it when it imports the keep.",
         f"{HOST_RULE}: MB keeps a change only on its own measurement of {spec.metric} on its own cards, a gain above"
         f" its bar {kept}; Arbor's numbers decide only Arbor's own KEEPs.",
+        f"{HOST_RULE}: MB refuses a keep, before it measures it, whose server arguments hold a word it cannot read as"
+        " a flag: a flag is '-' or '--', a letter or digit, then letters, digits, '_', '.' and '-'. Any other character"
+        " belongs in the flag's value: an option that appends or nests is given as its flag and one value (its JSON"
+        " object, say), spelled so that the server reads it the same. MB does not tell Arbor of a refusal, so every"
+        " KEEP's arguments hold to this form.",
     ]
     if kind == AGENTX:
         rules.append(
