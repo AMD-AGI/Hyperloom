@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import asyncio
+import functools
 import json
 import math
 import os
@@ -44,7 +45,7 @@ from hyperloom.specialist.judging import NOTICE
 from hyperloom.specialist.prompts import RoleWorkload, role_prompt
 from hyperloom.specialist.runtime import SessionCrashed, SessionStart
 from hyperloom.specialist import worktree as worktree_module
-from hyperloom.specialist.worktree import SourceBase
+from hyperloom.specialist.worktree import BranchWorktree, SourceBase
 from hyperloom.tests.branch_rig import branch_rig
 from hyperloom.tests.subprocess_sandbox import SubprocessSandbox
 from hyperloom.toolbox.hosted_leases import HostedBranchLease
@@ -1141,6 +1142,7 @@ def test_a_lease_of_a_worktree_holding_the_operators_checkout_reads_its_paths_an
     worktree = SimpleNamespace(
         path=tmp_path / "worktree", linked=(), admin=tmp_path / "admin", holds=lambda component: component == framework
     )
+    worktree.source_dir = functools.partial(BranchWorktree.source_dir, worktree)
     tree = UserTree(snapshot.parent, origin, "https://example.invalid/t.git", "0" * 40, "0" * 64, (), ())
     monkeypatch.setattr(dev_sandbox, "session_tree", lambda: tree)
     pins = {"PYTHONPATH": f"{origin}/src:/opt/lib", "DATA": f"{snapshot}/data", "STEPS": "4"}

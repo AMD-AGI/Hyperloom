@@ -26,10 +26,9 @@ import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.agent_runtime.launch_env import worktree_git_dirs
 from hyperloom.sandbox import Sandbox, SandboxGone
@@ -295,8 +294,7 @@ class AgentSessions:
         """The sandbox of a lease for ``holder`` in ``place``, the framework's source in its worktree imported first."""
 
         sandboxes = self._agent_sandboxes(holder)
-        layout = COMPONENT_LAYOUTS[self.spec.framework]
-        source = place.worktree.path / PurePosixPath(layout.upstream_prefix).parent
+        source = place.worktree.source_dir(self.spec.framework)
 
         def sandbox(lease: BranchLease) -> AgentSandbox:
             return sandboxes.sandbox(holder, place, source, lease)

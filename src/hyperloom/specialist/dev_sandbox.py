@@ -40,10 +40,10 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable, Coroutine, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Protocol
 
 from hyperloom.common.env_safety import operator_extra_env
@@ -781,11 +781,7 @@ def hosted_dev_sandboxes(worktrees: WorktreeFor, branch_dir: Callable[[str], Pat
 def _sources(worktree: BranchWorktree) -> tuple[Path, ...]:
     """The source directory of every component ``worktree`` holds, each once."""
 
-    sources: Iterable[Path] = (
-        worktree.path / PurePosixPath(layout.upstream_prefix).parent
-        for component, layout in COMPONENT_LAYOUTS.items()
-        if worktree.holds(component)
-    )
+    sources = (worktree.source_dir(component) for component in COMPONENT_LAYOUTS if worktree.holds(component))
     return tuple(dict.fromkeys(sources))
 
 

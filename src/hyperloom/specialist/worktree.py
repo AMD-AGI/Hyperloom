@@ -815,6 +815,10 @@ class BranchWorktree:
             return component in self._laid
         return (self.path / layout.upstream_prefix).is_dir()
 
+    def source_dir(self, component: str) -> Path:
+        """The directory a Python imports ``component``'s package in the worktree from: the one holding its tree."""
+        return self.path / PurePosixPath(COMPONENT_LAYOUTS[component].upstream_prefix).parent
+
     @functools.cached_property
     def _holds_tree(self) -> bool:
         return any(COMPONENT_LAYOUTS[name].source_base == TREE_BASE for name in self._laid)

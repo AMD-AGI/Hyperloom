@@ -5,7 +5,7 @@ import asyncio
 import os
 import shlex
 import tempfile
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,8 +35,16 @@ from hyperloom.specialist.prompts import RoleWorkload, role_prompt
 from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.specialist.runtime import SessionStart
 from hyperloom.specialist import worktree as worktree_module
-from hyperloom.specialist.worktree import SourceBase
+from hyperloom.specialist.worktree import BranchWorktree, SourceBase
 from hyperloom.toolbox.hosted_leases import HostedBranchLease
+
+
+@dataclass
+class _Worktree:
+    """A branch's worktree as a sandbox's factory reads it."""
+
+    path: Path
+    source_dir = BranchWorktree.source_dir
 
 
 def test_a_branch_s_sessions_and_its_worktree_tools_share_one_worktree_on_one_source_base(tmp_path, monkeypatch):
@@ -77,7 +85,7 @@ def _agent_sessions() -> AgentSessions:
 
 def test_an_agent_branch_waits_for_cards_while_it_would_still_run_the_session_s_least(tmp_path):
     agents = replace(_agent_sessions(), least_run_seconds=3780.0)
-    place = BranchPlace(SimpleNamespace(path=tmp_path / "worktree"), object(), tmp_path / "session")
+    place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")
 
     session = agents.session(SessionStart("a1", "c0", 1, BranchTask(agent="/agents/component")), place)
 
@@ -86,7 +94,7 @@ def test_an_agent_branch_waits_for_cards_while_it_would_still_run_the_session_s_
 
 def test_a_session_that_runs_no_agent_has_no_sandboxes_and_refuses_an_agent_branch_by_name(tmp_path):
     agents = replace(_agent_sessions(), sandboxes=None)
-    place = BranchPlace(SimpleNamespace(path=tmp_path / "worktree"), object(), tmp_path / "session")
+    place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")
 
     with pytest.raises(ValueError, match="a1 runs an agent, and the session has no sandboxes"):
         agents.session(SessionStart("a1", "c0", 1, BranchTask(agent="/agents/component")), place)
@@ -154,7 +162,7 @@ benchmark:
 
 def test_each_agent_s_spec_carries_its_branch_s_share_of_the_directions(tmp_path):
     agents = _agent_sessions()
-    place = BranchPlace(SimpleNamespace(path=tmp_path / "worktree"), object(), tmp_path / "session")
+    place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")
     tasks = (BranchTask(agent="/agents/component", plan="/shares/share-1.json"), BranchTask(agent="/agents/component"))
 
     specs = [
@@ -169,7 +177,7 @@ async def test_the_dossier_pass_runs_on_a_port_block_of_its_own_and_its_dossier_
     tmp_path, monkeypatch
 ):
     agents = _agent_sessions()
-    place = BranchPlace(SimpleNamespace(path=tmp_path / "worktree"), object(), tmp_path / "session")
+    place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")
     ran: list[DossierSetup] = []
 
     async def run(start: DossierStart, setup: DossierSetup) -> DossierOutcome:
@@ -188,7 +196,7 @@ async def test_the_dossier_pass_runs_on_a_port_block_of_its_own_and_its_dossier_
 
 def test_a_run_given_a_reviewed_dossier_gives_it_to_every_agent_branch(tmp_path):
     agents = replace(_agent_sessions(), dossier="/reviewed/dossier/qwen3-8b")
-    place = BranchPlace(SimpleNamespace(path=tmp_path / "worktree"), object(), tmp_path / "session")
+    place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "session")
 
     specs = [
         agents.session(SessionStart(branch, "c0", 1, BranchTask(agent="/agents/component")), place)._setup.spec
@@ -217,7 +225,7 @@ def test_each_agent_is_given_the_client_the_gate_measures_with_on_its_own_port(t
     canonical.write_text(CANONICAL, encoding="utf-8")
     agents = replace(_agent_sessions(), client=read_gate_client(canonical, tmp_path, 0))
     places = [
-        BranchPlace(SimpleNamespace(path=tmp_path / branch / "worktree"), object(), tmp_path / branch / "session")
+        BranchPlace(_Worktree(tmp_path / branch / "worktree"), object(), tmp_path / branch / "session")
         for branch in ("a1", "a2")
     ]
 
@@ -263,7 +271,7 @@ def test_each_agentx_agent_is_given_the_gate_s_replay_on_its_own_port_bounded_as
         client=read_gate_client(canonical, canonical.parent.parent, 4800),
     )
     places = [
-        BranchPlace(SimpleNamespace(path=tmp_path / branch / "worktree"), object(), tmp_path / branch / "session")
+        BranchPlace(_Worktree(tmp_path / branch / "worktree"), object(), tmp_path / branch / "session")
         for branch in ("a1", "a2")
     ]
 
@@ -282,7 +290,7 @@ def test_each_agentx_agent_is_given_the_gate_s_replay_on_its_own_port_bounded_as
 
 def test_a_hosted_agent_runs_in_its_lease_s_sandbox_found_again_by_the_lease_alone(tmp_path):
     sandboxes = RemoteAgentSandboxes()
-    place = BranchPlace(SimpleNamespace(path=tmp_path / "worktree"), object(), tmp_path / "a1" / "session")
+    place = BranchPlace(_Worktree(tmp_path / "worktree"), object(), tmp_path / "a1" / "session")
     handle = SimpleNamespace(sandbox_id="sbx-1")
     hosted = HostedBranchLease("lease-1", "a1", (0, 1), Path("/app/work"), {}, 6, "dev-2", 3600, handle)
 
