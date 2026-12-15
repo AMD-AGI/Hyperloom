@@ -91,7 +91,17 @@ _IN_FRAME = {
     "kernelforge": "hyperloom/libs",
 }
 _IN_BOTH = {**_IN_FRAME, "hyperloom": "src"}
-_SOURCES = pytest.mark.parametrize("places", [_IN_SRC, _IN_FRAME, _IN_BOTH], ids=["src", "frame", "both"])
+#: And with the suite two directories below ``hyperloom``, the others one below it or in ``src``.
+_IN_DEEPER = {
+    "hyperloom": "hyperloom/program",
+    "hyperloom_common": "hyperloom/libs",
+    "hyperloom_kb": "hyperloom/libs",
+    "inference_suite": "hyperloom/workload/agentx",
+    "kernelforge": "src",
+}
+_SOURCES = pytest.mark.parametrize(
+    "places", [_IN_SRC, _IN_FRAME, _IN_BOTH, _IN_DEEPER], ids=["src", "frame", "both", "deeper"]
+)
 
 
 def _source(root: Path, places: dict[str, str], *locks: str) -> Path:
@@ -151,6 +161,18 @@ def test_a_source_in_which_no_package_is_found_is_taken_to_keep_them_in_src(tmp_
 
     assert source_packages(tmp_path / "source") == ["src"]
     assert source_packages(tmp_path / "no-such-source") == ["src"]
+
+
+def test_what_is_three_directories_down_or_inside_a_package_is_no_package_of_the_source(tmp_path: Path) -> None:
+    source = _source(tmp_path / "source", {"hyperloom": "hyperloom/program"})
+    for inside in ("hyperloom/workload/agentx/more/inference_suite", "hyperloom/program/hyperloom/hyperloom_kb"):
+        (source / inside).mkdir(parents=True)
+        (source / inside / "__init__.py").write_text("", encoding="utf-8")
+
+    # The module's rule again: a package's own directories hold none, and the search ends two levels down.
+    assert source_packages(source) == ["hyperloom/program"]
+    assert [source / name for name in source_packages(source)] == list(checkout.package_roots(source))
+    assert lock_file(source, None) == LOCK_FILE
 
 
 def _make_tree(root: Path) -> Path:

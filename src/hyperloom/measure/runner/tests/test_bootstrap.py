@@ -119,8 +119,15 @@ def _imported_from(work: Path) -> list[str]:
         {"hyperloom": "src", "hyperloom_kb": "hyperloom/libs", "inference_suite": "src"},
         # And with the suite, whose directory holds the lock, below hyperloom while the runner's package is in src.
         {"hyperloom": "src", "inference_suite": "hyperloom/tools"},
+        # The suite two directories below hyperloom: with every package moved, and with the suite alone.
+        {
+            "hyperloom": "hyperloom/program",
+            "hyperloom_kb": "hyperloom/libs",
+            "inference_suite": "hyperloom/workload/agentx",
+        },
+        {"hyperloom": "src", "inference_suite": "hyperloom/workload/agentx"},
     ],
-    ids=["every-package", "one-other-package", "the-suite-alone"],
+    ids=["every-package", "one-other-package", "the-suite-alone", "the-suite-deeper", "the-suite-alone-deeper"],
 )
 def test_a_commit_that_keeps_packages_below_hyperloom_is_run_from_each_of_their_directories(
     rig: Rig, tmp_path: Path, places: dict[str, str]

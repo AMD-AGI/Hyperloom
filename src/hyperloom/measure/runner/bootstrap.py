@@ -217,12 +217,21 @@ import json, os, subprocess, sys, sysconfig
 
 base_python, source = sys.argv[1:3]
 # The directories the unpacked source keeps the app's packages in, each once: the first of the source's
-# @PACKAGES_DIR@ and the directories one level below its @FRAME_DIR@ that holds a package, for each package; and
-# @PACKAGES_DIR@ when none does (the rule of cache_layout.source_packages).
-frame = os.path.join(source, "@FRAME_DIR@")
-kept = [os.path.join(source, "@PACKAGES_DIR@")]
-kept += sorted(os.path.join(frame, name) for name in (os.listdir(frame) if os.path.isdir(frame) else ()))
-held = (next((d for d in kept if os.path.isfile(os.path.join(d, name, "__init__.py"))), "") for name in @PACKAGES@)
+# @PACKAGES_DIR@ and the directories one and two levels below its @FRAME_DIR@ that holds a package, for each
+# package; and @PACKAGES_DIR@ when none does (the rule of cache_layout.source_packages). A directory that is a
+# package itself holds none.
+def package(directory):
+    return os.path.isfile(os.path.join(directory, "__init__.py"))
+
+
+def directories(parent):
+    names = sorted(os.listdir(parent)) if os.path.isdir(parent) and not package(parent) else ()
+    return [d for d in (os.path.join(parent, name) for name in names) if os.path.isdir(d) and not package(d)]
+
+
+below = directories(os.path.join(source, "@FRAME_DIR@"))
+kept = [os.path.join(source, "@PACKAGES_DIR@"), *below, *(d for parent in below for d in directories(parent))]
+held = (next((d for d in kept if package(os.path.join(d, name))), "") for name in @PACKAGES@)
 sources = list(dict.fromkeys(filter(None, held))) or kept[:1]
 probe = (
     "import json, site, sysconfig; paths = sysconfig.get_paths(); "

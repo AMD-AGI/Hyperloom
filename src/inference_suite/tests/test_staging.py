@@ -931,8 +931,14 @@ def _import_path_of_a_copy(tree: Path, suite: str, common: str | None, inherited
         ("hyperloom/tools", "hyperloom/libs", True, ["hyperloom/tools", "hyperloom/libs"]),
         ("hyperloom/tools", "src", True, ["hyperloom/tools", "src"]),
         ("src", "hyperloom/libs", True, ["src", "hyperloom/libs"]),
-        # A copy that is in no checkout takes nothing from a checkout it is installed below, or from nowhere.
+        # Either of them two directories below hyperloom/.
+        ("hyperloom/workload/agentx", "hyperloom/libs", True, ["hyperloom/workload/agentx", "hyperloom/libs"]),
+        ("hyperloom/workload/agentx", "src", True, ["hyperloom/workload/agentx", "src"]),
+        ("hyperloom/tools", "hyperloom/libs/more", True, ["hyperloom/tools", "hyperloom/libs/more"]),
+        # A copy that is in no checkout takes nothing from a checkout it is installed below, or from nowhere: not one
+        # in a directory of its own, not one three directories below hyperloom/, not one with no root file above it.
         ("workspace", "src", True, ["workspace"]),
+        ("hyperloom/workload/agentx/more", "hyperloom/libs", True, ["hyperloom/workload/agentx/more"]),
         ("hyperloom/tools", "hyperloom/libs", False, ["hyperloom/tools"]),
         ("site-packages", None, False, ["site-packages"]),
     ],
@@ -958,6 +964,16 @@ def test_install_sh_keeps_the_caller_s_import_path_after_its_own(tmp_path: Path)
     path = _import_path_of_a_copy(tree, "hyperloom/tools", "hyperloom/libs", inherited="/opt/other")
 
     assert path.split(os.pathsep) == [str(tree / "hyperloom/tools"), str(tree / "hyperloom/libs"), "/opt/other"]
+
+
+def test_the_client_lock_s_first_lines_are_the_ones_its_published_stagings_are_keyed_by() -> None:
+    # The staging's key hashes the lock's bytes, its comments included (staging_key). These two lines name a module
+    # and a path. They are made again with the lock when a pin moves, and never put right to follow a move of the
+    # package: that alone would give every published staging a key no host asks for.
+    lines = staging.client_env.AGENTX_LOCK.read_text(encoding="utf-8").splitlines()
+
+    assert lines[3].startswith("#   python -m inference_suite.client_env lock --requirements ")
+    assert lines[4] == "#       > src/inference_suite/agentx-client.lock"
 
 
 @pytest.fixture

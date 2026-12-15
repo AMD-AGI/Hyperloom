@@ -48,7 +48,7 @@ for 3.14); every other version uses ``src/inference_suite/runner.lock``. The ent
 refuses an entry whose wheels are for another Python than its own interpreter.
 
 Where a source keeps its packages is read from that source. A commit's tree keeps each package in ``src`` or in a
-directory one level below ``hyperloom``, and the locks are in the suite's own directory wherever that is
+directory one or two levels below ``hyperloom``, and the locks are in the suite's own directory wherever that is
 (:func:`lock_file`); the paths above are those of a tree that keeps the suite in ``src``. The directories the runner
 imports the app from are the ones the unpacked source keeps packages in (:func:`source_packages`), so an entry is read
 by the layout of its own commit, whatever the layout of the commit that reads it.
@@ -138,13 +138,15 @@ SDISTS_DIR = "sdists"
 LOCK_FILE = "src/inference_suite/runner.lock"
 _RUNNER_LOCK = "runner.lock"
 _VERSION_LOCK = "runner-cp{digits}.lock"
-#: The app's packages, and where a source tree keeps a package: in :data:`PACKAGES_DIR`, or one directory below
-#: :data:`FRAME_DIR`. The rule of ``hyperloom_common.checkout``, which this file cannot import: it is run alone. The
-#: start-up script follows the same rule for the source it unpacked, and takes the three from here.
+#: The app's packages, and where a source tree keeps a package: in :data:`PACKAGES_DIR`, or one or two directories
+#: below :data:`FRAME_DIR`. The rule of ``hyperloom_common.checkout``, which this file cannot import: it is run alone.
+#: The start-up script follows the same rule for the source it unpacked, and takes the three from here.
 PACKAGES = ("hyperloom", "hyperloom_common", "hyperloom_kb", "inference_suite", "kernelforge")
 PACKAGES_DIR = "src"
 FRAME_DIR = "hyperloom"
 _SUITE = "inference_suite"
+#: The file that makes a directory a package.
+_PACKAGE_FILE = "__init__.py"
 _SCHEMA = 1
 _UTF8 = "utf-8"
 _SHOWN = 5
@@ -252,16 +254,27 @@ def _copy_hashed(path: Path, sink: BinaryIO) -> FileDigest:
     return FileDigest(size, digest.hexdigest())
 
 
+def _directories(parent: Path) -> list[Path]:
+    """The directories in ``parent`` that may hold packages, by name. A directory that is a package itself is not
+    one, and ``parent`` has none when it is a package or no directory: what is inside a package is never taken for a
+    package of its own."""
+    if (parent / _PACKAGE_FILE).is_file():
+        return []
+    try:
+        return sorted(entry for entry in parent.iterdir() if entry.is_dir() and not (entry / _PACKAGE_FILE).is_file())
+    except OSError:
+        return []
+
+
 def _package_dir(source: Path, name: str) -> Path | None:
     """The directory of the package ``name`` in the source tree ``source``: ``src/<name>``, else the first
-    ``hyperloom/<directory>/<name>``; ``None`` when the tree has no such package. Only a directory with an
-    ``__init__.py`` is a package, so the directory ``hyperloom`` at a tree's root is none."""
-    try:
-        directories = sorted(entry for entry in (source / FRAME_DIR).iterdir() if entry.is_dir())
-    except OSError:
-        directories = []
-    for directory in (source / PACKAGES_DIR, *directories):
-        if (directory / name / "__init__.py").is_file():
+    ``hyperloom/<directory>/<name>``, else the first ``hyperloom/<directory>/<directory>/<name>``; ``None`` when the
+    tree has no such package. Only a directory with an ``__init__.py`` is a package, so the directory ``hyperloom`` at
+    a tree's root is none."""
+    below = _directories(source / FRAME_DIR)
+    deeper = (directory for parent in below for directory in _directories(parent))
+    for directory in (source / PACKAGES_DIR, *below, *deeper):
+        if (directory / name / _PACKAGE_FILE).is_file():
             return directory / name
     return None
 
