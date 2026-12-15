@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.measure.failures import PROFILER_DIED
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
@@ -51,7 +52,6 @@ from hyperloom.scheduling.events import (
 from hyperloom.scheduling.integrator import MergeReport
 from hyperloom.session.requests import SessionTests, integration_test_request
 from hyperloom.session.settings import InferenceXShape, Workload
-from hyperloom.toolbox.analysis import CODE_NO_EXECUTOR, CODE_PROFILE_UNVERIFIED
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom.toolbox.tests import fake_model
 from hyperloom.toolbox.tests.fake_model import Fate, FakeToolboxConfig
@@ -617,7 +617,7 @@ async def test_one_profile_runs_at_a_time_and_does_not_hold_up_the_tick(log: Pat
 
 @pytest.mark.parametrize(
     "rejection",
-    [RequestRejected("no tool jobs", CODE_NO_EXECUTOR), None],
+    [RequestRejected("no tool jobs", RejectionCode.NO_TOOL_EXECUTOR), None],
     ids=["no_tool_executor", "profile_failed"],
 )
 async def test_a_backend_that_cannot_profile_is_tried_once_per_session(
@@ -720,7 +720,7 @@ async def test_a_profile_that_failed_unexpectedly_raises_once_from_stop(log: Pat
 async def test_a_merge_during_the_profile_is_recorded_and_the_next_move_profiles_again(log: Path) -> None:
     shares = _Shares()
     toolbox = _AnalysingToolbox(shares)
-    toolbox.rejection = RequestRejected("not on the head", CODE_PROFILE_UNVERIFIED)
+    toolbox.rejection = RequestRejected("not on the head", RejectionCode.PROFILE_REQUEST_UNVERIFIED)
     events = _events(_Health(), log, toolbox, shares)
     events.note_merges((_moved_onto("c-merged"),))
     await events.detect()
@@ -732,7 +732,10 @@ async def test_a_merge_during_the_profile_is_recorded_and_the_next_move_profiles
 
     await _until(lambda: len(toolbox.requests) == 2)
     [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
-    assert (profile["reason"], profile["detail"]["code"]) == (HEAD_MOVED_DURING_PROFILE, CODE_PROFILE_UNVERIFIED)
+    assert (profile["reason"], profile["detail"]["code"]) == (
+        HEAD_MOVED_DURING_PROFILE,
+        RejectionCode.PROFILE_REQUEST_UNVERIFIED,
+    )
 
 
 async def test_an_inferencex_merge_profiles_the_head_it_moved_at_once_and_a_branch_opened_on_it_profiles_nothing_more(

@@ -24,7 +24,7 @@ from hyperloom.contracts.measurement import FailureClass, Purpose, TestKind, Tes
 from hyperloom.contracts.recipe import Recipe, RecipeDelta, apply
 from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.contracts.blackboard import Role, Writer
-from hyperloom.contracts.toolbox import REJECTION_CODES, CancelOutcome, RequestRejected
+from hyperloom.contracts.toolbox import RejectionCode, CancelOutcome, RequestRejected
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.toolbox.mcp_tools import SpecialistToolOptions, register_specialist_tools
 from hyperloom.toolbox.queue import QueuePolicy
@@ -41,6 +41,9 @@ from hyperloom.toolbox.tests.helpers import (
     req,
     settle,
 )
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 OTHER_COMMIT = "c1"
 
@@ -74,7 +77,7 @@ async def refused(rig: Rig, request: TestRequest) -> RequestRejected:
 
 
 def test_profile_exists_is_in_the_closed_refusal_vocabulary() -> None:
-    assert "profile_exists" in REJECTION_CODES
+    assert "profile_exists" in _CODES
 
 
 async def test_a_second_profile_of_the_same_commit_is_refused_with_the_first_ones_id(tmp_path: Path) -> None:

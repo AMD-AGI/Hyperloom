@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
@@ -81,7 +82,6 @@ from hyperloom.scheduling.tests.peer_fakes import (
 )
 from hyperloom.tests.fakes import quick_polls  # noqa: F401
 from hyperloom.toolbox.tests.fake_model import Fate, FakeToolboxConfig
-from hyperloom.toolbox.analysis import CODE_TOOL_UNAVAILABLE
 from hyperloom.toolbox.attempts import TestJob
 from hyperloom.toolbox.tools.base import JobStatus
 
@@ -526,7 +526,9 @@ async def test_the_session_profile_records_the_partition_mode_the_workload_decla
 async def test_a_prelude_whose_backend_cannot_analyse_the_root_profile_records_it_and_goes_on(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     peers = _peers(layout)
-    peers.toolbox.analysis_refusal = RequestRejected("no trace digest on this backend", CODE_TOOL_UNAVAILABLE)
+    peers.toolbox.analysis_refusal = RequestRejected(
+        "no trace digest on this backend", RejectionCode.TOOL_UNAVAILABLE_ON_BACKEND
+    )
 
     result = await _run(_prelude(layout, peers))
 
@@ -534,7 +536,10 @@ async def test_a_prelude_whose_backend_cannot_analyse_the_root_profile_records_i
     assert await _blackboard(layout).op_shares(result.root_commit) is None
     assert result.root_profile_job == ""
     [unavailable] = [entry for entry in _logged(layout) if entry["kind"] == "profile"]
-    assert (unavailable["reason"], unavailable["detail"]["code"]) == (PROFILE_UNAVAILABLE, CODE_TOOL_UNAVAILABLE)
+    assert (unavailable["reason"], unavailable["detail"]["code"]) == (
+        PROFILE_UNAVAILABLE,
+        RejectionCode.TOOL_UNAVAILABLE_ON_BACKEND,
+    )
 
 
 async def test_the_recipe_kb_champions_for_the_profile_become_warm_start_leads_prepared_for_replay(

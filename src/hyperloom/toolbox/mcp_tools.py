@@ -46,6 +46,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.toolbox.tools.github_search import MAX_OR_TERMS
 from hyperloom.common.outside_facts import (
     TUNABLEOP_ENABLED_ENV,
@@ -80,15 +81,8 @@ from hyperloom.contracts.toolbox import (
     WorkloadKind,
 )
 from hyperloom.blackboard.tools import ERROR, blackboard_tools
-from hyperloom.toolbox.analysis import CODE_NO_EXECUTOR, AnalysisStarter
-from hyperloom.toolbox.option_reviews import (
-    NOTE_CHARS,
-    OPTIONS_UNREVIEWED_CODE,
-    OptionReviews,
-    OptionVerdict,
-    ReviewEntry,
-    ReviewRefused,
-)
+from hyperloom.toolbox.analysis import AnalysisStarter
+from hyperloom.toolbox.option_reviews import NOTE_CHARS, OptionReviews, OptionVerdict, ReviewEntry, ReviewRefused
 from hyperloom.toolbox.tools.knob_tune import KNOB_TUNE_TOOL
 from hyperloom.toolbox.tools.trace import TRACE_TOOL
 from hyperloom.toolbox.tools.upstream_pr import DEFAULT_LIMIT, MAX_LIMIT, UPSTREAM_PR_TOOL
@@ -539,7 +533,9 @@ def _start_analysis(
 ) -> Callable[[dict[str, Any], CallContext], Any]:
     async def handle(arguments: dict[str, Any], ctx: CallContext) -> dict[str, str]:
         if analysis is None:
-            raise ToolError(f"rejected ({CODE_NO_EXECUTOR}): this campaign runs no asynchronous tool executor")
+            raise ToolError(
+                f"rejected ({RejectionCode.NO_TOOL_EXECUTOR}): this campaign runs no asynchronous tool executor"
+            )
         call = analysis.submit_analysis(
             ctx.principal.branch,
             str(arguments["tool"]),
@@ -942,7 +938,7 @@ def _register_submit_test(
     )
     if reviews is not None:
         description += (
-            f" A test that changes server arguments is refused as {OPTIONS_UNREVIEWED_CODE} while your branch's "
+            f" A test that changes server arguments is refused as {RejectionCode.OPTIONS_UNREVIEWED} while your branch's "
             f"review ({_OPTION_REVIEW_TOOL}) leaves an option the launch does not set without a verdict."
         )
     server.register(

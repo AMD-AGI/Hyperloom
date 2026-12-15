@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from fractions import Fraction
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import (
     PRIORITY_HIGHEST,
     PRIORITY_LOWEST,
@@ -43,7 +44,6 @@ DEFAULT_PRIORITY: Mapping[Purpose, int] = {
 #: A queued test's slack, per K, before the branch's next submit is refused with backpressure.
 DEFAULT_QUEUE_FACTOR = 4
 DEFAULT_K = 2
-BRANCH_STOPPED = "branch_stopped"
 
 
 @dataclass(frozen=True)
@@ -228,10 +228,12 @@ class WorkQueue:
         open_branches = self.policy.open_branches
         if open_branches is not None:
             if request.branch_id not in open_branches:
-                raise RequestRejected(f"branch {request.branch_id!r} is closed to new tests", code=BRANCH_STOPPED)
+                raise RequestRejected(
+                    f"branch {request.branch_id!r} is closed to new tests", code=RejectionCode.BRANCH_STOPPED
+                )
             return
         if self.policy.listed_branches_only and request.branch_id not in self.policy.branch_k:
-            raise RequestRejected(f"branch {request.branch_id!r} has no quota", code=BRANCH_STOPPED)
+            raise RequestRejected(f"branch {request.branch_id!r} has no quota", code=RejectionCode.BRANCH_STOPPED)
 
     def check_backpressure(self, request: TestRequest) -> None:
         if exempt_from_k(request):

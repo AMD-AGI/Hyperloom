@@ -20,7 +20,7 @@ from hyperloom.measure.local import SUPPORTED_KINDS
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.test_hosted_real_runner import _point
 from hyperloom.contracts.blackboard import Role, Writer
-from hyperloom.contracts.toolbox import REJECTION_CODES, RequestRejected, WorkloadKind
+from hyperloom.contracts.toolbox import RejectionCode, RequestRejected, WorkloadKind
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.toolbox.acceptance import AcceptanceSetup, check_kind
 from hyperloom.toolbox.tests.fake import FakeToolbox
@@ -39,6 +39,9 @@ from hyperloom.toolbox.tests.helpers import IMAGE, PARENT, FakeRepo, req
 from hyperloom.toolbox.tests.test_analysis_route import SHARES, Stack, _Analysis
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom.toolbox.tools import op_shares as op_shares_module
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 LOCATION = "tests/p1/attempt-1/trace"
 _ATTACHMENT = AttachmentRef("case", "file", "a" * 64)
@@ -225,4 +228,4 @@ def test_a_backend_that_runs_fewer_kinds_refuses_the_rest_before_anything_is_que
     with pytest.raises(RequestRejected) as error:
         check_kind(request, ("test", "accuracy", "profile"))
 
-    assert error.value.code == "unsupported_kind" and "unsupported_kind" in REJECTION_CODES
+    assert error.value.code == "unsupported_kind" and "unsupported_kind" in _CODES

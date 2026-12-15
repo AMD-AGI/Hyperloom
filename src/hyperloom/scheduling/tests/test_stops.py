@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom_common.proctree import descendants, running
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, Recipe, RecipeDelta
@@ -59,7 +60,6 @@ from hyperloom.scheduling.tests.peer_fakes import (
     RecordedSessions,
     specialist_runtime,
 )
-from hyperloom.toolbox.queue import BRANCH_STOPPED
 
 NOW = 1_700_000_000.0
 HARD_STOP = NOW + 60.0
@@ -356,7 +356,7 @@ async def test_a_test_of_a_stopped_branch_is_refused(tmp_path: Path) -> None:
             TestRequest(TestKind.TEST, Purpose.EXPLORE, "b02", session.root, delta=_CHANGE)
         )
 
-    assert refused.value.code == BRANCH_STOPPED
+    assert refused.value.code == RejectionCode.BRANCH_STOPPED
 
 
 async def test_every_test_is_withdrawn_whatever_branch_it_is_of(tmp_path: Path) -> None:

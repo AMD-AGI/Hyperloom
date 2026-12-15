@@ -22,6 +22,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.common.outside_facts import TUNABLEOP_ENABLED_ENV, TUNABLEOP_TABLE_ENV, TUNABLEOP_TUNING_ENV
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta, RecipeError, apply, diff
@@ -33,11 +34,7 @@ from hyperloom.measure.compile import BaseImageMismatchError, BlobStore, Compile
 from hyperloom.measure.eval_context import EvalContextError
 from hyperloom.measure.points import AcceptedMeasurement, ProfileUnsupported
 from hyperloom.measure.fake_gain import (
-    GOLDEN_ACCEPTANCE_REFUSAL,
     GoldenLookup,
-    CONTEXT_COPY_REFUSAL,
-    HARNESS_FLAG_CHANGED,
-    SPECULATIVE_DECODING_PINNED,
     harness_flag_refusal,
     launch_golden_acceptance_refusal,
     launch_context_copy_refusal,
@@ -46,7 +43,7 @@ from hyperloom.measure.fake_gain import (
 from hyperloom.measure.surface import SurfaceViolation
 from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom.contracts.repo import ExperimentRepo
-from hyperloom.contracts.toolbox import LAUNCH_CONFIG_ONLY_CODE, RequestRejected, WorkloadKind
+from hyperloom.contracts.toolbox import RequestRejected, WorkloadKind
 from hyperloom.frameworks.traits import framework_traits
 from hyperloom.toolbox.agentx_checkpoint import CheckpointReferences
 from hyperloom.toolbox.check_triggers import blob_patch_files, no_patch_files
@@ -64,16 +61,6 @@ from inference_suite.argv import tokenize_server_args_preserving_json
 from inference_suite.contracts.launch import unlaunchable_flags
 
 
-#: PyTorch tunes a GEMM shape the first time a server runs it when TunableOp is switched on (the value ``1``, nothing else
-#: enables it) and tuning is not switched off (the value ``0``, nothing else disables it); the variables are named in
-#: ``hyperloom.common.outside_facts``.
-ONLINE_TUNING_CODE = "online_tuning_unsupported"
-CONTEXT_BELOW_EVAL_CODE = "context_below_eval"
-NO_EFFECTIVE_CHANGE_CODE = "no_effective_change"
-DELTA_NOT_APPLICABLE_CODE = "delta_not_applicable"
-PARENT_NOT_HEAD_CODE = "parent_not_head"
-QUALITY_REFERENCE_MISSING_CODE = "quality_reference_missing"
-RANKS_NOT_CARDS_CODE = "ranks_not_cards"
 #: The refusal of a candidate that patches aiter's ``csrc`` or ``hsa`` on a toolbox whose tests cannot build the modules
 #: the patch touches; the reason the toolbox gives (``AcceptanceSetup.aiter_builds_missing``) follows it.
 AITER_SOURCES_REASON = "aiter csrc/hsa patches need native builds; this toolbox has none configured"
@@ -100,7 +87,8 @@ def check_kind(request: TestRequest, supported: Collection[str] | None) -> None:
     """Refuse a request whose kind the backend does not run, before anything is queued; ``None`` accepts every kind."""
     if supported is not None and backend_kind(request.kind) not in supported:
         raise RequestRejected(
-            f"this toolbox's backend runs kinds {sorted(supported)}, not {request.kind.value!r}", "unsupported_kind"
+            f"this toolbox's backend runs kinds {sorted(supported)}, not {request.kind.value!r}",
+            RejectionCode.UNSUPPORTED_KIND,
         )
 
 
@@ -114,7 +102,9 @@ def _check_unmeasured(request: TestRequest) -> None:
 def _check_explore_changes_something(request: TestRequest) -> None:
     """An explore measures a change; with an empty delta it would re-measure the parent and record the intent as tried."""
     if request.purpose is Purpose.EXPLORE and request.delta.fingerprint() == RecipeDelta().fingerprint():
-        raise RequestRejected("an explore test must change something, and its delta is empty", "empty_delta")
+        raise RequestRejected(
+            "an explore test must change something, and its delta is empty", RejectionCode.EMPTY_DELTA
+        )
 
 
 def _restated_settings(delta: RecipeDelta) -> str:
@@ -140,7 +130,7 @@ def _check_explore_changes_the_parent(parent: Recipe, candidate: Recipe, request
         raise RequestRejected(
             f"the candidate recipe equals parent commit {request.parent_commit}'s: it already has "
             f"{_restated_settings(request.delta)}; change something the parent does not have",
-            NO_EFFECTIVE_CHANGE_CODE,
+            RejectionCode.NO_EFFECTIVE_CHANGE,
         )
 
 
@@ -148,7 +138,7 @@ def _check_online_tuning(candidate: Recipe) -> None:
     """Refuse a candidate that tunes GEMMs while its test runs: its length follows the shapes the test happens to meet."""
     envs = candidate.launch.envs
     if envs.get(TUNABLEOP_ENABLED_ENV) == "1" and envs.get(TUNABLEOP_TUNING_ENV) != "0":
-        raise RequestRejected(ONLINE_TUNING_REASON, ONLINE_TUNING_CODE)
+        raise RequestRejected(ONLINE_TUNING_REASON, RejectionCode.ONLINE_TUNING_UNSUPPORTED)
 
 
 def _check_launch_flags(candidate: Recipe) -> None:
@@ -163,7 +153,7 @@ def _check_launch_flags(candidate: Recipe) -> None:
             f"the candidate's server arguments hold {', '.join(map(repr, malformed))}, which no launch can carry as a "
             "flag: a flag is '-' or '--', a letter or digit, then letters, digits, '_', '.' and '-'; any other "
             "character belongs in a value, such as the flag's JSON object",
-            DELTA_NOT_APPLICABLE_CODE,
+            RejectionCode.DELTA_NOT_APPLICABLE,
         )
 
 
@@ -196,7 +186,7 @@ def _check_weight_precision(root_commit: str, root: LaunchConfig, candidate: Rec
             "write a dotted value with '=' (--flag.key=value), one that begins with '-' inside the flag's JSON value "
             "(--flag '{\"key\": \"-x\"}'), a level as -O3 or -O=3.0, and no word that begins with '-' right after "
             "such a word (the composed launch writes --flag=-0.5 as --flag -0.5)",
-            DELTA_NOT_APPLICABLE_CODE,
+            RejectionCode.DELTA_NOT_APPLICABLE,
         )
     changed = weight_precision_changes(root, candidate.launch)
     if changed:
@@ -213,7 +203,7 @@ def _check_weight_precision(root_commit: str, root: LaunchConfig, candidate: Rec
             "dtype, attention compute precision and activation quantization may change); a flag counts in every form "
             "its framework reads as that flag (a prefix of it, '_' for '-', '--flag.key value', '-qVALUE'), and the "
             "word after a '--flag.key' is its value, even one that begins with '-'",
-            DELTA_NOT_APPLICABLE_CODE,
+            RejectionCode.DELTA_NOT_APPLICABLE,
         )
 
 
@@ -234,7 +224,7 @@ def _check_launch_config_only(parent: Recipe, candidate: Recipe, session_dir: Pa
         raise RequestRejected(
             f"this session keeps launch configuration only (--no-source-changes) and the candidate's recipe holds "
             f"{' and '.join(carried)}: test a change to server arguments or environment variables alone",
-            LAUNCH_CONFIG_ONLY_CODE,
+            RejectionCode.LAUNCH_CONFIG_ONLY,
         )
 
 
@@ -250,7 +240,7 @@ def _check_aiter_sources(accepted: object, missing: str | None) -> None:
         entry.path for root in environment.roots if root.import_name == AITER_META_WHEEL_DIR for entry in root.entries
     ]
     if paths:
-        raise RequestRejected(f"{paths[0]}: {AITER_SOURCES_REASON}: {missing}", DELTA_NOT_APPLICABLE_CODE)
+        raise RequestRejected(f"{paths[0]}: {AITER_SOURCES_REASON}: {missing}", RejectionCode.DELTA_NOT_APPLICABLE)
 
 
 def _check_ranks(accepted: object) -> None:
@@ -262,7 +252,7 @@ def _check_ranks(accepted: object) -> None:
         envs = {name: str(value) for name, value in point.envs.items() if value is not None}
         reason = framework_traits(point.framework).ranks_not_cards(envs)
         if reason:
-            raise RequestRejected(reason, RANKS_NOT_CARDS_CODE)
+            raise RequestRejected(reason, RejectionCode.RANKS_NOT_CARDS)
 
 
 def _check_upstream_label(parent: Recipe, request: TestRequest) -> None:
@@ -281,7 +271,7 @@ def _check_upstream_label(parent: Recipe, request: TestRequest) -> None:
             raise RequestRejected(
                 f"{change.component} is built from the session's installed package; only patches, launch config and "
                 "kernels may change, so drop upstream_ref and upstream_repo from its change",
-                "upstream_label_unsupported",
+                RejectionCode.UPSTREAM_LABEL_UNSUPPORTED,
             )
 
 
@@ -426,7 +416,9 @@ class Acceptance:
         _check_unmeasured(request)
         _check_explore_changes_something(request)
         if not replay and request.retest_of is not None and not self._is_accepted(request.retest_of):
-            raise RequestRejected(f"retest_of {request.retest_of!r} names no accepted request", "unknown_retest")
+            raise RequestRejected(
+                f"retest_of {request.retest_of!r} names no accepted request", RejectionCode.UNKNOWN_RETEST
+            )
         recipe = await self._read_parent(request)
         self._check_image(recipe)
         if not replay:  # a request an earlier toolbox accepted is not withdrawn by a later rule
@@ -502,7 +494,7 @@ class Acceptance:
             raise RequestRejected(
                 f"the recipe of commit {request.parent_commit} already has a profile, request {existing}, queued, "
                 "running or measured; wait_test on it, or read the commit's op shares from the blackboard",
-                "profile_exists",
+                RejectionCode.PROFILE_EXISTS,
                 existing_request_id=existing,
             )
 
@@ -521,7 +513,8 @@ class Acceptance:
             return await self._repo.read_recipe(request.parent_commit)
         except KeyError:
             raise RequestRejected(
-                f"parent commit {request.parent_commit!r} is not in the experiment repository", "unknown_parent"
+                f"parent commit {request.parent_commit!r} is not in the experiment repository",
+                RejectionCode.UNKNOWN_PARENT,
             ) from None
 
     async def _check_parent_is_head(self, request: TestRequest) -> None:
@@ -545,7 +538,7 @@ class Acceptance:
                 f"parent commit {request.parent_commit} is not the head of branch {request.branch}, which is at "
                 f"{head}: a gain lands only while its branch is at the commit it was measured against, so this test "
                 f"could only be recorded; submit the change on {head}",
-                PARENT_NOT_HEAD_CODE,
+                RejectionCode.PARENT_NOT_HEAD,
             )
 
     def _check_image(self, recipe: Recipe) -> None:
@@ -555,7 +548,7 @@ class Acceptance:
         if self._image is not None and recipe.base_image_digest != self._image:
             raise RequestRejected(
                 f"recipe base image {recipe.base_image_digest} is not the active framework image {self._image}",
-                "base_image_mismatch",
+                RejectionCode.BASE_IMAGE_MISMATCH,
             )
 
     @staticmethod
@@ -564,7 +557,7 @@ class Acceptance:
             return apply(recipe, request.delta)
         except RecipeError as error:
             raise RequestRejected(
-                f"the delta does not fit the parent recipe: {error}", DELTA_NOT_APPLICABLE_CODE
+                f"the delta does not fit the parent recipe: {error}", RejectionCode.DELTA_NOT_APPLICABLE
             ) from error
 
     def _check_fake_gain(self, parent: Recipe, candidate: Recipe) -> None:
@@ -576,11 +569,11 @@ class Acceptance:
         benchmark, where a context-copy draft is refused as well (#1904).
         """
         refusals = (
-            (pinned_speculative_refusal, SPECULATIVE_DECODING_PINNED),
-            (partial(harness_flag_refusal, self._served_base), HARNESS_FLAG_CHANGED),
+            (pinned_speculative_refusal, RejectionCode.SPECULATIVE_DECODING_PINNED),
+            (partial(harness_flag_refusal, self._served_base), RejectionCode.HARNESS_FLAG_CHANGED),
         )
         if self._workload is WorkloadKind.INFERENCEX:
-            refusals = ((launch_context_copy_refusal, CONTEXT_COPY_REFUSAL), *refusals)
+            refusals = ((launch_context_copy_refusal, RejectionCode.SPECULATIVE_CONTEXT_COPY_ON_SYNTHETIC), *refusals)
         for refusal, code in refusals:
             reason = refusal(parent.launch, candidate.launch)
             if reason:
@@ -597,22 +590,24 @@ class Acceptance:
             launch_golden_acceptance_refusal, parent.launch, candidate.launch, self._golden
         )
         if reason:
-            raise RequestRejected(reason, GOLDEN_ACCEPTANCE_REFUSAL)
+            raise RequestRejected(reason, RejectionCode.SPECULATIVE_ACCEPTANCE_NOT_GOLDEN_ON_SYNTHETIC)
 
     def _plan(self, recipe: Recipe, request: TestRequest) -> object:
         try:
             return self._planner.plan(request, recipe)
         except SurfaceViolation as error:
             raise RequestRejected(
-                f"measurement surface differs from the canonical one: {error}", "surface_mismatch"
+                f"measurement surface differs from the canonical one: {error}", RejectionCode.SURFACE_MISMATCH
             ) from error
         except BaseImageMismatchError as error:
-            raise RequestRejected(str(error), "base_image_mismatch") from error
+            raise RequestRejected(str(error), RejectionCode.BASE_IMAGE_MISMATCH) from error
         except EvalContextError as error:
-            raise RequestRejected(str(error), CONTEXT_BELOW_EVAL_CODE) from error
+            raise RequestRejected(str(error), RejectionCode.CONTEXT_BELOW_EVAL) from error
         except ProfileUnsupported as error:
-            raise RequestRejected(str(error), "unsupported_kind") from error
+            raise RequestRejected(str(error), RejectionCode.UNSUPPORTED_KIND) from error
         except QualityReferenceMissing as error:
-            raise RequestRejected(str(error), QUALITY_REFERENCE_MISSING_CODE) from error
+            raise RequestRejected(str(error), RejectionCode.QUALITY_REFERENCE_MISSING) from error
         except RecipeError as error:
-            raise RequestRejected(f"the environment does not compile: {error}", DELTA_NOT_APPLICABLE_CODE) from error
+            raise RequestRejected(
+                f"the environment does not compile: {error}", RejectionCode.DELTA_NOT_APPLICABLE
+            ) from error

@@ -45,7 +45,7 @@ from hyperloom.sandbox.socket import (
     SandboxUnavailable,
 )
 from hyperloom.contracts.blackboard.records import LeaseStart
-from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, MeasurementCapacity, RequestRejected
+from hyperloom.contracts.toolbox import RejectionCode, BranchLease, LeaseCharge, MeasurementCapacity, RequestRejected
 from hyperloom.toolbox.branch_leases import LEASE_WAIT_SECONDS, lease_wait, refuse_unfit_cards
 from hyperloom.toolbox.lease_ledger import LeaseLedger
 
@@ -313,12 +313,12 @@ class HostedBranchLeases:
             if self._closed:
                 raise SandboxUnavailable(_CLOSING)
             if branch_id in self._promised:
-                raise RequestRejected(f"branch {branch_id!r} already holds a sandbox lease", "lease_exists")
+                raise RequestRejected(f"branch {branch_id!r} already holds a sandbox lease", RejectionCode.LEASE_EXISTS)
             refuse_unfit_cards(cards, self._capacity().measurement_cards, self._session.tp)
             if self._grant.max_sandboxes - len(self._promised) - 1 < 1:
                 raise RequestRejected(
                     f"the grant's {self._grant.max_sandboxes} sandboxes would not leave one for a test",
-                    "lease_leaves_no_measurement",
+                    RejectionCode.LEASE_LEAVES_NO_MEASUREMENT,
                 )
             self._promised[branch_id] = cards
 

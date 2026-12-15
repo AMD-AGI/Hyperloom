@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import Purpose, TestKind, Validity
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.interfaces import RecordSearch, SnapshotQuery
@@ -84,10 +85,6 @@ TRACE_UNUSABLE = "integration head profiled, its trace holds nothing to analyse"
 #: nothing but CUDA-graph capture sidecars.
 UNUSABLE_TRACE_CLASSES = frozenset({"trace_without_gpu_kernels", "trace_without_serving_steps"})
 PROFILE_EXISTS = "integration head already profiled"
-#: The toolbox's refusal of a test kind its backend does not run, a PROFILE on a backend that cannot profile.
-UNSUPPORTED_KIND = "unsupported_kind"
-#: The toolbox's refusal of a second profile of a commit and recipe that already has a live one.
-PROFILE_EXISTS_CODE = "profile_exists"
 
 
 class EventKind(str, Enum):
@@ -309,7 +306,7 @@ class IntegrationProfiler:
                 request, lambda request_id: self._analysed(head, request_id, before, baseline)
             )
         except RequestRejected as rejected:
-            if rejected.code == PROFILE_EXISTS_CODE:
+            if rejected.code == RejectionCode.PROFILE_EXISTS:
                 return await self._reused(head, rejected, before)
             return _refused(head, rejected)
 
@@ -394,16 +391,14 @@ def _facts(head: str, rejected: RequestRejected) -> dict[str, object]:
 def _refused(head: str, rejected: RequestRejected) -> ProfileOutcome:
     """The outcome of a profile or an analysis of ``head`` the toolbox refused; a refusal no profile expects raises."""
 
-    from hyperloom.toolbox.analysis import (
-        CODE_NO_EXECUTOR,
-        CODE_PROFILE_UNVERIFIED,
-        CODE_PROFILE_WITHOUT_TRACE,
-        CODE_TOOL_UNAVAILABLE,
-    )
-
-    if rejected.code == CODE_PROFILE_UNVERIFIED:
+    if rejected.code == RejectionCode.PROFILE_REQUEST_UNVERIFIED:
         return ProfileOutcome(HEAD_MOVED_DURING_PROFILE, _facts(head, rejected))
-    if rejected.code in (UNSUPPORTED_KIND, CODE_PROFILE_WITHOUT_TRACE, CODE_NO_EXECUTOR, CODE_TOOL_UNAVAILABLE):
+    if rejected.code in (
+        RejectionCode.UNSUPPORTED_KIND,
+        RejectionCode.PROFILE_WITHOUT_TRACE,
+        RejectionCode.NO_TOOL_EXECUTOR,
+        RejectionCode.TOOL_UNAVAILABLE_ON_BACKEND,
+    ):
         return ProfileOutcome(PROFILE_UNAVAILABLE, _facts(head, rejected), available=False)
     raise rejected
 
@@ -549,10 +544,8 @@ __all__ = [
     "PROFILED",
     "PROFILE_NOT_ANALYSED",
     "PROFILE_EXISTS",
-    "PROFILE_EXISTS_CODE",
     "PROFILE_UNAVAILABLE",
     "TRACE_UNUSABLE",
-    "UNSUPPORTED_KIND",
     "UNUSABLE_TRACE_CLASSES",
     "EventKind",
     "IntegrationProfiler",

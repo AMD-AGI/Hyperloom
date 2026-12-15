@@ -31,6 +31,7 @@ from dataclasses import asdict, astuple, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.common.outside_facts import UPSTREAM_PR_REPO_OF, kernel_knobs
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.launch.server_pins import ServerPins
@@ -48,7 +49,7 @@ from hyperloom.contracts.branch_log import BranchLogType
 from hyperloom.contracts.fork import RepairRequest
 from hyperloom.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom.contracts.sources import NativeTree
-from hyperloom.contracts.toolbox import LAUNCH_CONFIG_ONLY_CODE, WorkloadKind
+from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom.contracts.measurement import REPRO_CASE_SCRIPT
 from hyperloom.rulegate.power import (
@@ -800,7 +801,7 @@ _LAUNCH_CONFIG_ONLY = f"""
 Launch configuration only. This session was started with --no-source-changes: the recipe it hands on goes where no \
 patch and no kernel file can follow, so it may hold nothing but server arguments and environment variables. This \
 overrides everything above, and every direction, brief and runtime message, that tells you to change code:
-- The toolbox refuses, as {LAUNCH_CONFIG_ONLY_CODE}, every test whose recipe holds a patch or a kernel artifact, \
+- The toolbox refuses, as {RejectionCode.LAUNCH_CONFIG_ONLY}, every test whose recipe holds a patch or a kernel artifact, \
 whoever submits it. A patch, a fused or rewritten kernel, a tuned table, a port of a PR and a Forge run can never \
 land here: spend nothing of your branch on one. start_analysis offers no knob_tune in this session.
 - Claim config intents only, and submit deltas that change only config.
