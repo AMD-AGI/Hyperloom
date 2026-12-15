@@ -31,8 +31,6 @@ def _clean_framework_env(monkeypatch):
         "INFERENCE_OPTIMIZER_ATOM_ARG_UTILS",
         "VIRTUAL_ENV",
         "VLLM_VENV_ROOT",
-        "HYPERLOOM_RESOLVED_FRAMEWORK",
-        "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON",
         "FLYDSL_ROOT",
         "FLYDSL_EXTRA_SOURCE_DIRS",
     ):
@@ -239,26 +237,6 @@ class TestProbeFrameworkSourceRootsForEnv:
         result = fp.probe_framework_source_roots_for_env()
         for name in ("vllm", "sglang", "aiter", "aiter_meta"):
             assert f"{name}/" in result
-
-    def test_the_isolated_vllm_venv_preflight_resolved_is_discovered_first(self, tmp_path, monkeypatch):
-        # Isolated vLLM: main VIRTUAL_ENV has no vllm; preflight resolved the
-        # isolated venv holding vllm + split AITER, which must be discovered.
-        main_venv = tmp_path / "opt-venv"
-        (main_venv / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
-        iso_venv = tmp_path / "vllm-venv"
-        iso_site = iso_venv / "lib" / "python3.12" / "site-packages"
-        for name in ("vllm", "aiter", "aiter_meta"):
-            (iso_site / name).mkdir(parents=True)
-        monkeypatch.setattr(fp, "_find_spec_origin", lambda name: None)
-        monkeypatch.setattr(fp, "_glob_install_package_roots", lambda: ())
-        monkeypatch.setenv("VIRTUAL_ENV", str(main_venv))
-        monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", "vllm")
-        monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", str(iso_venv / "bin" / "python"))
-        result = fp._discover_installed_framework_roots()
-        assert result[0].startswith(str(iso_site))
-        assert any(r.endswith("/vllm/") for r in result)
-        assert any(r.endswith("/aiter/") for r in result)
-        assert any(r.endswith("/aiter_meta/") for r in result)
 
     def test_dedupes_origins_against_defaults(self, tmp_path, monkeypatch):
         shared = tmp_path / "shared"

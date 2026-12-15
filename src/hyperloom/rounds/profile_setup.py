@@ -289,11 +289,11 @@ VLLM_PROFILER_FIELDS: Mapping[str, str] = MappingProxyType(
 _VLLM_ANNOTATION_FIELD, _VLLM_ANNOTATION_SINCE = "detailed_trace_annotation", (0, 26)
 
 
-def vllm_annotation_fields(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
+def vllm_annotation_fields() -> dict[str, str]:
     """The profiler fields of an annotated vLLM profile: :data:`VLLM_PROFILER_FIELDS` and the detailed step annotation,
-    unless the vLLM preflight resolved to serve is older than 0.26 (an unread version is taken as a current one)."""
+    unless the vLLM installed here is older than 0.26 (an unread version is taken as a current one)."""
     try:
-        release = Version(framework_distribution_version(environ, "vllm")).release
+        release = Version(framework_distribution_version("vllm")).release
     except InvalidVersion:
         release = _VLLM_ANNOTATION_SINCE
     annotated = tuple(release[:2]) >= _VLLM_ANNOTATION_SINCE
