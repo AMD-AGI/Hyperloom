@@ -11,7 +11,6 @@ that adds or changes a policy constant adds it here in the same change.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -23,7 +22,7 @@ from hyperloom.scheduling.events import MB_BIG_GAIN_BARS, MB_BOTTLENECK_SHIFT_PP
 from hyperloom.scheduling.final import MB_SWEEP_DEGRADATION_PCT
 from hyperloom.scheduling.similarity import MB_SIMILARITY_THRESHOLD
 from hyperloom.scheduling.widening import MB_MIN_USEFUL_COLD_STARTS
-from hyperloom.specialist.prompts import VERSION_HEX
+from hyperloom.specialist.prompts import text_version
 
 SCHEDULING_POLICY: Mapping[str, float] = MappingProxyType(
     {
@@ -43,7 +42,7 @@ SCHEDULING_POLICY: Mapping[str, float] = MappingProxyType(
 def policy_version(policy: Mapping[str, float]) -> str:
     """The first hex digits of the sha256 of ``policy``'s values by name, the same length as the prompt versions."""
     text = json.dumps(dict(policy), sort_keys=True)
-    return hashlib.sha256(text.encode()).hexdigest()[:VERSION_HEX]
+    return text_version(text)
 
 
 __all__ = ["SCHEDULING_POLICY", "policy_version"]

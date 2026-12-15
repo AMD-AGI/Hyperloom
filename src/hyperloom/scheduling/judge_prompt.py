@@ -13,14 +13,13 @@ from its text, the reply format every user prompt ends with (:data:`REPLY_FORMAT
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import asdict, dataclass
 
 from hyperloom.blackboard import STALL_TESTS
 from hyperloom.blackboard.rsi.frontier import SETTLED_TESTS
 from hyperloom.scheduling.branches import REPAIR_BRANCH_SECONDS, REPAIR_PROTECTED_SECONDS
 from hyperloom.scheduling.events import MB_BIG_GAIN_BARS, MB_BOTTLENECK_SHIFT_PP
-from hyperloom.specialist.prompts import VERSION_HEX
+from hyperloom.specialist.prompts import text_version
 
 
 @dataclass(frozen=True)
@@ -279,7 +278,7 @@ AGENTX_PLAYBOOK_JUDGE_PROMPT = _TEMPLATE.format(**asdict(_WITH_PLAYBOOK), slots=
 def prompt_version(system: str) -> str:
     """The version of the judge prompt whose system prompt is ``system``, derived from its text."""
 
-    return hashlib.sha256(f"{system}\n{REPLY_FORMAT}\n{LAUNCH_CONFIG_ONLY}".encode()).hexdigest()[:VERSION_HEX]
+    return text_version(f"{system}\n{REPLY_FORMAT}\n{LAUNCH_CONFIG_ONLY}")
 
 
 #: The judge prompt's version in the session's manifest fingerprint, derived from its text as the specialist prompts';

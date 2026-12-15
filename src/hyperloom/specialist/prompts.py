@@ -556,6 +556,11 @@ _LATENCY_CAP = (
 )
 
 
+def text_version(text: str) -> str:
+    """The version of a prompt whose text is ``text``: the first :data:`VERSION_HEX` hex digits of its sha256."""
+    return hashlib.sha256(text.encode()).hexdigest()[:VERSION_HEX]
+
+
 def _scriptable_grading(latency_budget_ms: float) -> _Grading:
     """How a scriptable session is graded, ``latency_budget_ms`` its latency cap (0 for none); the round
     library's executors are imported here, not by the session's command."""
@@ -1119,7 +1124,7 @@ def prompt_versions() -> dict[str, str]:
         "specialist_role": "\n".join((role, *settings, _LAUNCH_CONFIG_ONLY)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),
     }
-    return {name: hashlib.sha256(text.encode()).hexdigest()[:VERSION_HEX] for name, text in texts.items()}
+    return {name: text_version(text) for name, text in texts.items()}
 
 
 def _fake_gains() -> str:
@@ -1160,6 +1165,7 @@ __all__ = [
     "SUMMARY_ENTRIES",
     "SUMMARY_ENTRY_CHARS",
     "VERSION_HEX",
+    "text_version",
     "IntegrationHeads",
     "Resume",
     "RoleServer",
