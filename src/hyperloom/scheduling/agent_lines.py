@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Which branches each component agent's work went through, kept by a session for the runs that take it up.
+
+A session taken up again opens new agent branches, and asks its peers first what each component agent goes on
+with (:mod:`hyperloom.specialist.warm_start`). The question names, for each agent, the branches its work went
+through, the newest first. The roster does not say which agent a branch was opened for, so the session records it
+as it opens them, in a file of its own under its agent plans (:data:`OPENINGS`):
+
+- **the agents' branches,** which EXPLORE opens at its start, one for each agent in the order it is given them:
+  the record says how many agents' branches the roster held before, and which of the session's agents each is
+  for, by the agent's index (:func:`note_agents`). The branches the roster got after that, in its own order, are
+  those agents', up to the next record: a branch the roster refused is the last of its batch, since EXPLORE
+  stops opening at the first refusal;
+- **a mapping branch's shares,** which the fork desk admits by name: the record says the branch and its place
+  (:func:`note_share`).
+
+A place is a component agent's position among the session's component agents, in the agents' order. Which of the
+session's agents are component agents is not asked when a branch opens, which would fetch their sources: the run
+that takes the session up knows it, and says so when it reads the lines (:func:`lines`). Nothing is guessed from
+the order of branches alone, so two agents never go on from one branch's work.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+
+from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
+from hyperloom.scheduling.roster import BranchEntry, BranchOrigin
+
+#: Where a session keeps what its warm starts need, under its agent plans: this record, and the plans a warm start
+#: writes.
+WARM_DIR = "warm"
+#: The record, in that directory: one JSON line an opening.
+OPENINGS = "openings.jsonl"
+_UTF8 = "utf-8"
+_BEFORE, _AGENTS, _BRANCH, _PLACE = "before", "agents", "branch", "place"
+
+
+def agents_before(entries: Sequence[BranchEntry]) -> int:
+    """How many agents' branches the roster ``entries`` hold, for :func:`note_agents`."""
+    return sum(1 for entry in entries if entry.origin is BranchOrigin.AGENT)
+
+
+def note_agents(directory: Path, before: int, agents: Sequence[int]) -> None:
+    """Record that EXPLORE is about to open one agent's branch for each of ``agents``, in that order, the roster
+    holding ``before`` agents' branches already. An agent is named by its index among the session's agents.
+    Nothing is recorded for an opening of no agent."""
+
+    if agents:
+        _append(directory, {_BEFORE: before, _AGENTS: list(agents)})
+
+
+def note_share(directory: Path, branch: str, place: int) -> None:
+    """Record that the share branch ``branch`` is the component agent ``place``'s. Nothing is recorded for a share
+    the fork desk refused, which has no branch (``""``)."""
+
+    if branch:
+        _append(directory, {_BRANCH: branch, _PLACE: place})
+
+
+def lines(directory: Path, entries: Sequence[BranchEntry], component: Sequence[int]) -> list[list[str]]:
+    """For each component agent, in their order: the branches its work went through, the newest first, as the
+    record in ``directory`` and the roster ``entries`` say. ``component`` names the session's component agents by
+    their indexes among its agents, in order; a branch opened for any other agent is in no line, and an agent with
+    no branch recorded has an empty line."""
+
+    rows = _read(directory)
+    named = {entry.branch: entry for entry in entries}
+    theirs = [entry for entry in entries if entry.origin is BranchOrigin.AGENT]
+    batches = [row for row in rows if _BEFORE in row]
+    places = {agent: place for place, agent in enumerate(component)}
+    placed: list[list[BranchEntry]] = [[] for _ in component]
+    for index, batch in enumerate(batches):
+        start = int(batch[_BEFORE])
+        ends = int(batches[index + 1][_BEFORE]) if index + 1 < len(batches) else len(theirs)
+        for entry, agent in zip(theirs[start:ends], batch[_AGENTS]):
+            if agent in places:
+                placed[places[agent]].append(entry)
+    for row in rows:
+        entry = named.get(str(row.get(_BRANCH)))
+        if entry is not None and int(row[_PLACE]) < len(placed):
+            placed[int(row[_PLACE])].append(entry)
+    return [[entry.branch for entry in sorted(line, key=_opened, reverse=True)] for line in placed]
+
+
+def _opened(entry: BranchEntry) -> float:
+    return entry.opened_at
+
+
+def _read(directory: Path) -> list[dict]:
+    try:
+        text = (directory / OPENINGS).read_text(encoding=_UTF8)
+    except OSError:
+        return []
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue  # a line a killed run left half written says nothing
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def _append(directory: Path, row: dict) -> None:
+    """Add ``row`` to the record, written whole as a file of the session's: a later leg, maybe another account of
+    the group, reads it and writes it again."""
+
+    rows = [*_read(directory), row]
+    make_shared_dirs(directory)
+    write_shared_text(directory / OPENINGS, "".join(json.dumps(each) + "\n" for each in rows))
+
+
+__all__ = ["OPENINGS", "WARM_DIR", "agents_before", "lines", "note_agents", "note_share"]

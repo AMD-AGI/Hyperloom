@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -30,7 +30,7 @@ from hyperloom.blackboard.rsi.archive import longest_root_test_seconds
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import LineageEvent
 from hyperloom.contracts.blackboard.vocab import LineageKind
-from hyperloom.scheduling import session_flow
+from hyperloom.scheduling import agent_lines, session_flow
 from hyperloom.scheduling.branch_jobs import BranchJobs
 from hyperloom.scheduling.budget import explore_gpu_seconds
 from hyperloom.scheduling.decisions import Decision, DecisionKind
@@ -42,6 +42,7 @@ from hyperloom.scheduling.review import ReviewAwaited, ReviewRejected
 from hyperloom.scheduling.roster import final_quota
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import HANDED_OVER_REASONS, SessionStopReason
+from hyperloom.specialist.model_sessions import SESSION_DIR
 from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import Awaited
 
@@ -54,6 +55,9 @@ logger = logging.getLogger(__name__)
 NO_CARDS_LEFT = "the toolbox has fewer usable cards than one test needs, so FINAL could not run"
 #: What the sweep's block of a round says when its sweep was not run: the session went on with a round more.
 NOT_SWEPT = "not run: the session went on with another round"
+#: The PRELUDE decision of a session taken up whose component agents go on from what their branches left: the
+#: branch each goes on from, the plan each opens on, and the agents opened as at the session's start.
+WARM_START = "the agents go on from what their last branches left"
 #: FINAL's decision in a leg whose time ends before its validation: nothing chosen, the steps left named.
 FINAL_LEFT = "FINAL has steps left that would have ended past the leg's time: the next leg carries it on"
 
@@ -255,14 +259,16 @@ class SessionPhases:
             return await self._stop_after_map(self._rooted)
         return await self._mapped(self._rooted)
 
-    async def _mapped(self, prelude: PreludeResult) -> SessionOutcome | None:
-        """Settle which agents open a branch and on what. A map a person rejected at its review ends the session; a
-        review no person has decided, in a leg that does not wait for one, hands the session over: the phase is
-        pending again, and the next leg reads the decision."""
+    async def _mapped(self, prelude: PreludeResult, taken_up: bool = False) -> SessionOutcome | None:
+        """Settle which agents open a branch and on what. In a session ``taken_up`` whose map an earlier run made,
+        the component agents go on from what their branches left when they can (:meth:`_warm_opening`), else every
+        agent opens as at the session's start. A map a person rejected at its review ends the session; a review no
+        person has decided, in a leg that does not wait for one, hands the session over: the phase is pending
+        again, and the next leg reads the decision."""
 
         self._prelude = prelude
         try:
-            self._opening = await self._agent_branches(prelude)
+            self._opening = (await self._warm_opening() if taken_up else None) or await self._fresh_opening(prelude)
         except ReviewRejected as exc:
             logger.info("the agent map was rejected at its review: %s", exc)
             return SessionOutcome(SessionStopReason.REVIEW_REJECTED, None, None, "")
@@ -271,13 +277,62 @@ class SessionPhases:
             return SessionOutcome(SessionStopReason.REVIEW_AWAITED, None, None, "")
         return None
 
+    async def _fresh_opening(self, prelude: PreludeResult) -> AgentBranches:
+        """The agents' branches as the session opens them at its start, each recorded by the agent it is for, for
+        the run that takes the session up (:mod:`.agent_lines`). With a mapping branch the component agents'
+        branches are its shares, which are recorded as they are admitted, and the agents opened here are none of
+        them."""
+
+        opening = await self._agent_branches(prelude)
+        if not opening.map_for:  # then every agent of the session opens, in the session's order
+            await self._note_agents(range(len(opening.agents)))
+        return opening
+
+    async def _note_agents(self, opened: Iterable[int]) -> None:
+        """Record that EXPLORE is about to open a branch for each agent of ``opened``: indexes into the session's
+        agents, in their order."""
+
+        before = agent_lines.agents_before(self._roster.entries())
+        directory = self._layout.agent_plans / agent_lines.WARM_DIR
+        await asyncio.to_thread(agent_lines.note_agents, directory, before, list(opened))
+
+    async def _warm_opening(self) -> AgentBranches | None:
+        """The agents' branches of a session taken up, when its component agents go on from what their branches
+        left. The session asks its peers with each component agent's line, the branches its work went through, and
+        opens each agent by the answer: on the plan it is given (the directions its last branch left open, or none
+        for an agent that maps again); with no branch when its work is done; and as at the session's start when it
+        has nothing to go on from. No mapping branch and no dossier pass run, and no person reviews again: the map
+        was reviewed when it was made. ``None`` when the session runs no component agent, or no agent's line holds
+        a run with a map: every agent then opens as at the session's start."""
+
+        adapted = await self._component_agents()
+        if not adapted or self._warm is None:
+            return None
+        indexes, directory = sorted(adapted), self._layout.agent_plans / agent_lines.WARM_DIR
+        named = await asyncio.to_thread(agent_lines.lines, directory, self._roster.entries(), indexes)
+        lines = [[self._layout.branch_dir(branch) / SESSION_DIR for branch in line] for line in named]
+        warm = await self._warm(lines, directory)
+        if warm is None:
+            return None
+        anew = [index for index, plan, after in zip(indexes, warm.plans, warm.branches) if plan is None and not after]
+        start = await self._first_shares() if anew else ()
+        plans = {index: plan for index, plan in zip(indexes, warm.plans) if plan is not None}
+        plans.update({index: start[index] for index in anew})
+        agents = self._settings.agents
+        plans.update(dict.fromkeys((index for index in range(len(agents)) if index not in adapted), ""))
+        opened = sorted(plans)
+        detail = {"branches": list(warm.branches), "plans": list(warm.plans), "opened_as_at_the_start": anew}
+        self._decisions.record(Decision(DecisionKind.PRELUDE, WARM_START, INTEGRATION_BRANCH, detail))
+        await self._note_agents(opened)
+        return AgentBranches(tuple(agents[index] for index in opened), tuple(plans[index] for index in opened))
+
     async def _enter_explore(self, budget: SessionBudget) -> SessionOutcome | None:
         """EXPLORE, up to the end the budget and the cap give it, and no later than one CLOSE grace before the
         leg's time is over. An EXPLORE that ran out of cards to measure on ends the session, and one that the leg's
         time ended hands the session over; any other leaves why it ended for FINAL."""
 
         if self._opening is None:  # the map is an earlier run's: the agents open again, as in every run taken up
-            rejected = await self._mapped(self._rooted)
+            rejected = await self._mapped(self._rooted, taken_up=True)
             if rejected is not None:
                 return rejected
         prelude, opening = self._prelude, self._opening

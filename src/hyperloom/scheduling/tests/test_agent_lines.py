@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The record of which of a session's agents each agent's branch was opened for, and the lines read back from it."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from hyperloom.scheduling import agent_lines
+from hyperloom.scheduling.roster import BranchEntry, BranchOrigin
+from hyperloom.session.settings import BranchKind
+
+ROOT = "c0"
+#: A session of two agents, both component agents, by their indexes; and one of three whose second is none.
+BOTH, FIRST_AND_THIRD = (0, 1), (0, 2)
+
+
+def _entry(branch: str, origin: BranchOrigin, opened_at: float) -> BranchEntry:
+    return BranchEntry(branch, BranchKind.SPECIALIST, origin, ROOT, 8, opened_at)
+
+
+def _agents(*branches: str, at: float = 0.0) -> list[BranchEntry]:
+    return [_entry(branch, BranchOrigin.AGENT, at + index) for index, branch in enumerate(branches)]
+
+
+def test_the_agents_branches_of_an_opening_are_theirs_in_the_order_they_were_opened(tmp_path: Path) -> None:
+    agent_lines.note_agents(tmp_path, 0, [0, 1, 2])
+    entries = _agents("b01", "b02", "b03")
+
+    assert agent_lines.lines(tmp_path, entries, FIRST_AND_THIRD) == [["b01"], ["b03"]], "b02 is no component agent's"
+    assert agent_lines.agents_before(entries) == len(entries)
+
+
+def test_a_later_opening_puts_its_branches_before_the_older_ones_of_each_line(tmp_path: Path) -> None:
+    agent_lines.note_agents(tmp_path, 0, [0, 1])
+    first = _agents("b01", "b02")
+    agent_lines.note_agents(tmp_path, agent_lines.agents_before(first), [1])  # the first agent's work was done
+    entries = [*first, *_agents("b03", at=100.0)]
+
+    assert agent_lines.lines(tmp_path, entries, BOTH) == [["b01"], ["b03", "b02"]]
+
+
+def test_an_opening_that_opened_fewer_branches_than_it_asked_takes_none_of_the_next_one(tmp_path: Path) -> None:
+    agent_lines.note_agents(tmp_path, 0, [0, 1])  # the roster refused the second: one branch opened
+    first = _agents("b01")
+    agent_lines.note_agents(tmp_path, agent_lines.agents_before(first), [1, 0])
+    entries = [*first, *_agents("b02", "b03", at=100.0)]
+
+    assert agent_lines.lines(tmp_path, entries, BOTH) == [["b03", "b01"], ["b02"]]
+
+
+def test_an_opening_of_no_agent_is_not_recorded_and_a_branch_opened_beside_an_opening_is_nobody_s(
+    tmp_path: Path,
+) -> None:
+    agent_lines.note_agents(tmp_path, 0, [])
+    assert not (tmp_path / agent_lines.OPENINGS).exists()
+
+    agent_lines.note_agents(tmp_path, 0, [0])
+    entries = [*_agents("b01"), _entry("b02", BranchOrigin.AGENT, 50.0)]  # b02: a mapping branch a round opened
+
+    assert agent_lines.lines(tmp_path, entries, (0,)) == [["b01"]]
+
+
+def test_a_share_is_its_agent_s_by_its_name_whatever_order_the_shares_opened_in(tmp_path: Path) -> None:
+    agent_lines.note_share(tmp_path, "b03", 0)
+    agent_lines.note_share(tmp_path, "b02", 1)
+    agent_lines.note_share(tmp_path, "b09", 1)  # asked for and never opened: the roster holds no such branch
+    agent_lines.note_share(tmp_path, "", 0)  # a share the fork desk refused has no branch, and no line
+    assert len((tmp_path / agent_lines.OPENINGS).read_text(encoding="utf-8").splitlines()) == 3
+    entries = [
+        _entry("b01", BranchOrigin.AGENT, 0.0),  # the mapping branch
+        _entry("b02", BranchOrigin.SHARE, 10.0),
+        _entry("b03", BranchOrigin.SHARE, 20.0),
+        _entry("b04", BranchOrigin.FIRST_BATCH, 30.0),
+    ]
+
+    assert agent_lines.lines(tmp_path, entries, BOTH) == [["b03"], ["b02"]]
+
+
+def test_with_no_record_every_line_is_empty_and_a_half_written_line_says_nothing(tmp_path: Path) -> None:
+    assert agent_lines.lines(tmp_path, _agents("b01"), BOTH) == [[], []]
+
+    agent_lines.note_agents(tmp_path, 0, [0])
+    with (tmp_path / agent_lines.OPENINGS).open("a", encoding="utf-8") as record:
+        record.write('{"before": 1, "age')
+
+    assert agent_lines.lines(tmp_path, _agents("b01"), (0,)) == [["b01"]]

@@ -68,6 +68,7 @@ from hyperloom.blackboard.rsi.playbook import (
 )
 from hyperloom.blackboard.rsi.archive import longest_root_test_seconds, named_archive
 from hyperloom.blackboard.rsi.session import archived_history
+from hyperloom.scheduling import agent_lines
 from hyperloom.scheduling.agent_map import SharedMap
 from hyperloom.scheduling.agent_plans import (
     AGENT_SOURCES_UNREAD,
@@ -261,7 +262,7 @@ class Session(SessionPhases):
             peers.reserved,
             peers.places or HomeOnly(),
         )
-        self._toolbox, self._dossier_pass = peers.toolbox, peers.dossier_pass
+        self._toolbox, self._dossier_pass, self._warm = peers.toolbox, peers.dossier_pass, peers.warm_start
         self._briefs = peers.briefs
         self._base_image_digest = peers.base_image_digest
         tests = self._tests = SessionTests(peers.toolbox, self._clock)
@@ -753,11 +754,23 @@ class Session(SessionPhases):
         plans = await agent_plans(map_for, map_file, work, *given)
         await self._hand_map(map_file, plans)
         answers = []
-        for agent, plan in zip(map_for, plans):
+        for place, (agent, plan) in enumerate(zip(map_for, plans)):
             admission = await self._desk.admit_share(ShareRequest(branch, start_commit, agent, plan))
             answers.append(f"{admission.branch or admission.reason} ({admission.status.value})")
+            # whose share it is, for the run that takes the session up (agent_lines)
+            agent_lines.note_share(work / agent_lines.WARM_DIR, admission.branch, place)
         split = "split" if any(plans) else "not split, each component agent maps its own"
         return f"{len(map_for)} share branches asked, the map {split}: {', '.join(answers)}"
+
+    async def _first_shares(self) -> tuple[str, ...]:
+        """Each agent's share of the directions the session was given, as its first run split them, for an agent
+        that a run taking the session up opens as at the session's start; no plan for any agent of a session that
+        was given no directions."""
+
+        settings = self._settings
+        if not settings.agent_directions:
+            return ("",) * len(settings.agents)
+        return await agent_plans(settings.agents, settings.agent_directions, self._layout.agent_plans)
 
     async def _hand_map(self, map_file: str, plans: tuple[str, ...]) -> None:
         """Keep the map ``plans`` were split from on the blackboard (:mod:`agent_map`), for the open areas, the briefs,
