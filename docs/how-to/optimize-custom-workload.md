@@ -106,7 +106,9 @@ fail-closed:
 
 ```{important}
 A report that carries no `quality_gate`, or one that fails, scores 0.0
-accuracy, and a candidate with that score is rejected.
+accuracy, and a candidate with that score is rejected. A baseline that scores
+0.0 is below the 0.5 floor, so the session ends in PRELUDE with
+`prelude_baseline_failed`.
 ```
 
 A gate with `passed` is taken as written. A gate without it is judged on the
@@ -204,6 +206,7 @@ denominator. For the full artifact schema, see
 | Entrypoint not resolved | The directory has no `custom_<gpu-type>.sh` and does not contain exactly one `.sh` |
 | Refused at start, naming the checkout | It is not the top of a git checkout with a remote, its tracked files changed, or the session directory, the scripts directory or a Python environment lies inside it |
 | Every candidate rejected on accuracy | The report carries no `quality_gate`, or it fails |
+| Session ends in PRELUDE with `prelude_baseline_failed`, `baseline accuracy 0.000 is below the floor 0.5` | The baseline's report carries no `quality_gate`, or it fails |
 | Session refuses to start, naming the LLM credentials | Credentials not exported from the launching shell or `.env`, or one provider's key paired with the other's endpoint |
 | An edit to the checkout is not measured | The session measures the snapshot it took at start; start a new session |
 | Baseline higher than expected | `--extra-env` pins optimization switches, so the search is incrementing on already-optimized code |
