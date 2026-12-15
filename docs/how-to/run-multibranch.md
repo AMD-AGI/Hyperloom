@@ -115,7 +115,7 @@ any test starts.
 The AgentX checkpoint judges only explore tests of a session graded on `p50_interactivity`: each one's median
 interactivity over the first 1800 s of profiling against the median its parent commit recorded. In `shadow` the test runs to its end and its result carries the ruling (`agentx_checkpoint`: both medians, the
 drop, and `trails`, whether `enforce` would have stopped it); `MB-report.md` says how many explores it judged, how many
-it would have stopped and how those ended (KEEP, REGRESSED, FLAT, ...), and how many ran unjudged for want of a parent
+it would have stopped and how those ended (COMMITTED, REGRESSED, FLAT, ...), and how many ran unjudged for want of a parent
 median. In `enforce` a test that trails by more than 2% is stopped, never retried, and judged REGRESSED with the
 refusal `checkpoint_trailed`; its gain covers the first 1800 s only and it records no value. The stop is charged to the candidate before any log
 is read, so a node that slows down within those 1800 s, or a parent median taken on another node, can make a sound
