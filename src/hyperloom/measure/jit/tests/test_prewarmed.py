@@ -76,7 +76,7 @@ def test_a_server_that_would_build_the_same_module_is_given_it(jit: Path, server
         "another-cu-count",
         "another-arch",
         "two-archs",
-        "an-orchestrator-only-clang",
+        "a-session-process-only-clang",
         "another-value",
         "another-meta",
     ],

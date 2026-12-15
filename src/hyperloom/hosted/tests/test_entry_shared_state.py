@@ -3,7 +3,7 @@
 
 """Two legs of one hosted run as two accounts of one group: the second starts on what the first left in the state
 directory, gets past the installer, reads the session the first named, and replaces every file the entry and the
-multibranch command write there, readable by the group."""
+session command write there, readable by the group."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 _SRC = str(Path(entry.__file__).parents[2])
 
 #: One leg: the entry, with the packaged installer stood in for, run as this account. The hand-over is stood in for by
-#: what ``hyperloom-multibranch hosted run`` writes in the state directory, with its own writers: it takes over the
+#: what ``hyperloom hosted run`` writes in the state directory, with its own writers: it takes over the
 #: session an earlier leg named in ``session.json``, else starts one, and ends the run with ``exit.json``.
 _LEG = """
 import json, os, sys
@@ -39,7 +39,7 @@ from hyperloom.scheduling.hosted_run import HostedExit, record_session, recorded
 
 entry.INSTALL_SCRIPT = Path(leg["installer"])
 
-def multibranch():
+def session():
     state = Path(os.environ["HYPERLOOM_STATE_DIR"])
     session = recorded_session(state) or Path(os.environ["USER_DATA_PATH"]) / "m" / "session"
     make_shared_dirs(session)
@@ -47,7 +47,7 @@ def multibranch():
     record_session(state, session)
     write_final_exit(state, HostedExit(returncode=0, stop_reason=leg["name"]))
 
-entry._exec_multibranch = multibranch
+entry._exec_session = session
 sys.exit(entry.main(["run"]))
 """
 

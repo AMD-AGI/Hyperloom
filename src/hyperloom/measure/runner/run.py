@@ -33,7 +33,12 @@ from hyperloom.measure.failures import (
     DISK_FULL,
     FOREIGN_PROCESS_ON_CARD,
     FRAMEWORK_VERSION_MISMATCH,
+    NODE_FAULT,
+    NO_SPEC,
+    PREFLIGHT_MISMATCH,
     RUNNER_ERROR,
+    RUNNER_START_FAILED,
+    SPEC_REJECTED,
     Disposition,
     FailureClassification,
     FailureEvidence,
@@ -41,6 +46,7 @@ from hyperloom.measure.failures import (
     is_disk_full,
 )
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
+from hyperloom.sandbox.socket import NODE_NAME_ENV, SIGNING_KEY_FILE_ENV
 from hyperloom.measure.manifest import encode_manifest, manifest_notes, ManifestFile, RESULT_SCHEMA
 from hyperloom.measure.phases import (
     BOOTSTRAP,
@@ -123,15 +129,10 @@ __all__ = ["run"]
 
 log = logging.getLogger(__name__)
 
-_START_FAILED = "runner_start_failed"
 #: Below the test's compile directory: what the host served of the compiled-code cache, read as the session's store.
 _SERVED_DIR = "jit-served"
-_SPEC_REJECTED = "spec_rejected"
-_NODE_FAULT = "node_fault"
 _FAILED = "failed"
-_PROFILE = "profile"
 _FILES_DIR = "files"
-_KEY_ENV = "HYPERLOOM_SIGNING_KEY_FILE"
 #: The unix times the start-up script began and ended, which the script sets (``measure.runner.bootstrap``).
 _BOOTSTRAP_STARTED_ENV = "HYPERLOOM_BOOTSTRAP_STARTED_UNIX"
 _BOOTSTRAP_ENDED_ENV = "HYPERLOOM_BOOTSTRAP_ENDED_UNIX"
@@ -187,19 +188,19 @@ def _visible(environ: MutableMapping[str, str]) -> list[int]:
 
 
 def _load_key(environ: MutableMapping[str, str]):
-    path = environ.pop(_KEY_ENV, "")
+    path = environ.pop(SIGNING_KEY_FILE_ENV, "")
     if not path:
-        raise RunnerFailure(_START_FAILED, f"{_KEY_ENV} is not set")
+        raise RunnerFailure(RUNNER_START_FAILED, f"{SIGNING_KEY_FILE_ENV} is not set")
     try:
         key = signing.load_private_key(Path(path))
     except (signing.SigningError, OSError) as exc:
-        raise RunnerFailure(_START_FAILED, f"signing key unusable: {exc}") from exc
+        raise RunnerFailure(RUNNER_START_FAILED, f"signing key unusable: {exc}") from exc
     # The key lives in this process from here on. A file left on disk would be readable by everything the test runs
     # as this account (the inference server, a repro case), which could then sign a result of its own.
     try:
         Path(path).unlink(missing_ok=True)
     except OSError as exc:
-        raise RunnerFailure(_START_FAILED, f"signing key file cannot be removed: {type(exc).__name__}") from exc
+        raise RunnerFailure(RUNNER_START_FAILED, f"signing key file cannot be removed: {type(exc).__name__}") from exc
     return key
 
 
@@ -207,7 +208,7 @@ def _parse(raw: bytes) -> MeasurementSpec:
     try:
         return MeasurementSpec.from_bytes(raw)
     except DocumentError as exc:
-        raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
+        raise RunnerFailure(SPEC_REJECTED, str(exc)) from exc
 
 
 _MEASURED = frozenset(item.value for item in Framework)
@@ -220,10 +221,10 @@ def _check_runs_on_inference_suite(spec: MeasurementSpec) -> None:
         try:
             framework = BenchmarkPoint.from_document(yaml.safe_load(point.yaml), source=f"point {index}").framework
         except BenchmarkPointError as exc:
-            raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
+            raise RunnerFailure(SPEC_REJECTED, str(exc)) from exc
         if framework.strip().lower() not in _MEASURED:
             raise RunnerFailure(
-                _SPEC_REJECTED, f"point {index}: {framework!r} is no framework a {SPEC_SCHEMA} sheet's rounds run"
+                SPEC_REJECTED, f"point {index}: {framework!r} is no framework a {SPEC_SCHEMA} sheet's rounds run"
             )
 
 
@@ -252,7 +253,7 @@ def _check_vram_free(ctx: _Context, visible: list[int]) -> None:
         ctx.notes.append("GPU memory use could not be read; the visible GPUs were not checked for free memory")
     elif busy:
         raise RunnerFailure(
-            _START_FAILED, f"GPU {', '.join(map(str, busy))} already holds memory: the card is not free"
+            RUNNER_START_FAILED, f"GPU {', '.join(map(str, busy))} already holds memory: the card is not free"
         )
 
 
@@ -277,7 +278,7 @@ def _preflight(ctx: _Context, spec: MeasurementSpec, visible: list[int]):
     ctx.notes.extend(check.notes)
     problems += check.problems
     if problems:
-        raise RunnerFailure("preflight_mismatch", "; ".join(problems))
+        raise RunnerFailure(PREFLIGHT_MISMATCH, "; ".join(problems))
     return facts
 
 
@@ -300,12 +301,12 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
             staged = ensure_inference_suite(runner_cache, spec.tools.staging)
             ctx.environ[TOOL_CACHE_ENV], ctx.staging = str(staged.tool_cache), staged.normalised
     except StagingMismatch as exc:
-        raise RunnerFailure("preflight_mismatch", str(exc)) from exc
+        raise RunnerFailure(PREFLIGHT_MISMATCH, str(exc)) from exc
     except ToolError as exc:
-        raise RunnerFailure(_START_FAILED, str(exc)) from exc
+        raise RunnerFailure(RUNNER_START_FAILED, str(exc)) from exc
     try:
         placed = place_attachments(spec.attachments, ctx.work / "attach", ctx.read_blob)
-        python = server_python(yaml.safe_load(spec.config[0].yaml) or {}, default="python3")
+        python = server_python(yaml.safe_load(spec.config[0].yaml) or {})
         inherited = inherited_environment(ctx.environ, spec.process_env, spec.unset_envs)
         farm_dir = ctx.work / "farm"
         farm = build_farm(
@@ -339,7 +340,7 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
         # Before the generic refusal: the sheet is sound, the image this sandbox runs is not the one it was compiled on.
         raise RunnerFailure(FRAMEWORK_VERSION_MISMATCH, str(exc)) from exc
     except (AttachmentError, FarmError, NativeLayError, UserTreeError, ValueError) as exc:
-        raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
+        raise RunnerFailure(SPEC_REJECTED, str(exc)) from exc
     return points, inferencex, farm
 
 
@@ -347,7 +348,7 @@ def _prepend_base_bins(environ: MutableMapping[str, str]) -> None:
     try:
         prepend_base_bins(environ)
     except FarmError as exc:
-        raise RunnerFailure(_START_FAILED, str(exc)) from exc
+        raise RunnerFailure(RUNNER_START_FAILED, str(exc)) from exc
 
 
 def _sheet_builds(spec: MeasurementSpec, environ: Mapping[str, str]) -> SheetBuilds | None:
@@ -369,7 +370,7 @@ def _call(ctx: _Context, spec: MeasurementSpec, points: list[Path], inferencex: 
     try:
         rounds = RoundPlan(warmup_rounds=p.warmup_rounds, measure_rounds=p.measure_rounds)
     except ValueError as exc:
-        raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
+        raise RunnerFailure(SPEC_REJECTED, str(exc)) from exc
     ctx.files.mkdir(parents=True, exist_ok=True)
     return TestCall(
         points=tuple(points),
@@ -421,7 +422,7 @@ def _execute(call: TestCall):
     except subprocess.TimeoutExpired:
         return None, True
     except TestCallRefused as exc:
-        raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
+        raise RunnerFailure(SPEC_REJECTED, str(exc)) from exc
 
 
 def _execute_watched(ctx: _Context, call: TestCall):
@@ -469,16 +470,16 @@ def _check_node(ctx: _Context, before, after, visible: list[int], facts) -> None
     if facts is not None:
         now = hardware.read_gpu_facts(visible)
         if now is None:
-            raise RunnerFailure(_NODE_FAULT, "the GPUs cannot be read after the test, as they could before it")
+            raise RunnerFailure(NODE_FAULT, "the GPUs cannot be read after the test, as they could before it")
         if len(now) < len(facts):
-            raise RunnerFailure(_NODE_FAULT, "fewer GPUs are visible after the test")
+            raise RunnerFailure(NODE_FAULT, "fewer GPUs are visible after the test")
     if before is None or after is None:
         unread = " and ".join(when for when, counts in (("before", before), ("after", after)) if counts is None)
         ctx.notes.append(f"ECC counts could not be read {unread} the test; there is no ECC verdict")
         return
     for gpu, was in before.items():
         if after.get(gpu) and after[gpu].uncorrectable > was.uncorrectable:
-            raise RunnerFailure(_NODE_FAULT, f"GPU {gpu} reported new uncorrectable ECC errors")
+            raise RunnerFailure(NODE_FAULT, f"GPU {gpu} reported new uncorrectable ECC errors")
 
 
 @dataclass(frozen=True)
@@ -525,7 +526,7 @@ def _write_bundle(ctx: _Context, signed: _Signed, outcome: dict, found: _Finding
             "runner": {
                 "sandbox_id": ctx.environ.get("E2B_SANDBOX_ID", ""),
                 "signing_key_fingerprint": signing.public_key_fingerprint(pem),
-                "node_name": ctx.environ.get("NODE_NAME"),
+                "node_name": ctx.environ.get(NODE_NAME_ENV),
                 "image_digest": spec.image.digest,
                 "gpu_model": (first.card.name or None) if first else None,
                 "power_cap_w": first.power_cap_w if first else None,
@@ -746,7 +747,7 @@ def run(
     try:
         guard = card_guard(environ)
     except ValueError as exc:
-        failure = RunnerFailure(_START_FAILED, str(exc))
+        failure = RunnerFailure(RUNNER_START_FAILED, str(exc))
         write_status(out_dir, state=_FAILED, error_class=failure.error_class, message=str(failure))
         return failure.exit_code
     watch = CardWatch(_visible(environ), own_sandbox_processes(environ), guard)
@@ -760,7 +761,7 @@ def run(
             _check_cards_free(ctx, _visible(environ))
             progress.phase("waiting_spec")
             if not wait_for_file(in_dir / "READY", spec_wait_sec):
-                write_status(out_dir, state=_FAILED, error_class="no_spec", message="no instruction sheet arrived")
+                write_status(out_dir, state=_FAILED, error_class=NO_SPEC, message="no instruction sheet arrived")
                 return 0
             _run_sheet(ctx, in_dir / "spec.json", key, progress)
         except RunnerFailure as failure:

@@ -23,7 +23,6 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from hyperloom_common.aiter_jit_cache import resolved_vllm_venv
 from hyperloom.frameworks import framework_registry as _reg
 
 log = logging.getLogger(__name__)
@@ -58,12 +57,6 @@ FRAMEWORK_SOURCE_PACKAGES: tuple[str, ...] = (
     *KERNEL_LIBRARY_PACKAGES,
     *(package for name in _reg.names() if (package := _reg.python_package(name))),
 )
-
-#: Packages an isolated vLLM venv may hold. Deliberately narrower than
-#: :data:`FRAMEWORK_SOURCE_PACKAGES`: that tree exists because vLLM needs its
-#: own interpreter, so only vLLM and the kernel library it links against are
-#: expected to live there.
-_VLLM_VENV_PACKAGES: tuple[str, ...] = ("vllm", "aiter", "aiter_meta")
 
 # Parents scanned for ``python*/{site,dist}-packages/<pkg>`` wheel layouts.
 _INSTALL_GLOB_PARENTS: tuple[Path, ...] = (
@@ -245,7 +238,7 @@ def _venv_package_dirs(venv_root: str, packages: Sequence[str]) -> list[Path]:
 def _discover_installed_framework_roots() -> tuple[str, ...]:
     """Runtime discovery via importlib and filesystem globs.
 
-    Combines the isolated vLLM venv preflight resolved, ``importlib`` spec origins for each framework package, a
+    Combines ``importlib`` spec origins for each framework package, a
     ``$VIRTUAL_ENV`` site-packages glob, and the common install-parent globs.
 
     Returns:
@@ -264,12 +257,6 @@ def _discover_installed_framework_roots() -> tuple[str, ...]:
         if root and root not in seen:
             seen.add(root)
             found.append(root)
-
-    # The isolated vLLM venv preflight resolved serves the session; it lives outside $VIRTUAL_ENV.
-    vllm_venv = resolved_vllm_venv()
-    if vllm_venv is not None:
-        for match in _venv_package_dirs(str(vllm_venv), _VLLM_VENV_PACKAGES):
-            add(match)
 
     for mod in FRAMEWORK_SOURCE_PACKAGES:
         origin = _find_spec_origin(mod)
@@ -385,7 +372,7 @@ def _discover_explicit_framework_root() -> tuple[str, ...]:
 
 
 def _env_source_roots() -> tuple[str, ...]:
-    """Roots named by ``$INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS``.
+    """Roots named by ``$HYPERLOOM_FRAMEWORK_SOURCE_ROOTS``.
 
     Written by install.sh's ``_probe_framework_source_roots`` so an operator can
     point a session at a tree that neither importlib nor the site-packages globs
@@ -395,7 +382,7 @@ def _env_source_roots() -> tuple[str, ...]:
         tuple[str, ...]: Normalised absolute roots; non-absolute entries are
             dropped with a warning.
     """
-    env = os.environ.get("INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS", "").strip()
+    env = os.environ.get("HYPERLOOM_FRAMEWORK_SOURCE_ROOTS", "").strip()
     kept: list[str] = []
     for raw in env.split(":") if env else ():
         entry = raw.strip()
@@ -482,7 +469,7 @@ def resolve_kernel_search_roots() -> tuple[str, ...]:
 
 
 def probe_framework_source_roots_for_env() -> str:
-    """Colon-separated roots for ``INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS``.
+    """Colon-separated roots for ``HYPERLOOM_FRAMEWORK_SOURCE_ROOTS``.
 
     Returns:
         str: The search roots joined by ``:`` (empty string when none exist).

@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import fnmatch
 import hashlib
 import json
 import logging
@@ -162,11 +161,8 @@ class _Redirect:
         variable = self._snapshot.variables.get(name)
         if variable is None:
             return None
-        pattern = f"*{variable.tuned}*.csv"
         models = [
-            str(self._configs / _MODEL_CONFIGS / model)
-            for model in self._model_order()
-            if fnmatch.fnmatchcase(model, pattern) and "untuned" not in model
+            str(self._configs / _MODEL_CONFIGS / model) for model in self._model_order() if variable.lists_model(model)
         ]
         default = self._configs / variable.default
         if not default.is_file():

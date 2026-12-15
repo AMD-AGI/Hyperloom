@@ -56,15 +56,18 @@ SIMULATED_FLAG_PREFIXES = ("spec-decode-acceptance", "spec-synth")
 GOLDEN_OWNED_FLAG_PREFIXES = (*SIMULATED_FLAG_PREFIXES, "speculative-acceptance")
 # InferenceX does not simulate acceptance once vLLM's adaptive verification is on, so turning it on
 # silently drops the golden acceptance length.
-_REJECTION_SAMPLER = "rejection_sample_method"
-_SYNTHETIC_LENGTH = "synthetic_acceptance_length"
+#: vLLM's ``--speculative-config`` key naming the rejection sampler, the sampler that forces acceptance, and the key
+#: holding the length it forces.
+REJECTION_SAMPLER_KEY = "rejection_sample_method"
+SYNTHETIC_SAMPLER = "synthetic"
+SYNTHETIC_LENGTH_KEY = "synthetic_acceptance_length"
 GOLDEN_OWNED_SPEC_CONFIG_KEYS = frozenset(
     {
         "method",
         "model",
         "num_speculative_tokens",
-        _REJECTION_SAMPLER,
-        _SYNTHETIC_LENGTH,
+        REJECTION_SAMPLER_KEY,
+        SYNTHETIC_LENGTH_KEY,
         "draft_sample_method",
         "enable_adaptive_verification",
     }
@@ -74,8 +77,7 @@ SIMULATED_ENV_PREFIXES = ("LLAMA_ARG_SPEC_SYNTH_",)
 GOLDEN_OWNED_ENV_PREFIXES = ("SGLANG_SIMULATE_ACC_", *SIMULATED_ENV_PREFIXES)
 #: vLLM's ``--speculative-config`` keys that simulate acceptance: the synthetic sampler and the length it forces.
 #: ``rejection_sample_method`` simulates only when it names the synthetic sampler.
-SIMULATED_SPEC_CONFIG_KEYS = (_REJECTION_SAMPLER, _SYNTHETIC_LENGTH)
-_SYNTHETIC_SAMPLER = "synthetic"
+SIMULATED_SPEC_CONFIG_KEYS = (REJECTION_SAMPLER_KEY, SYNTHETIC_LENGTH_KEY)
 
 
 #: The settings that turn a draft on, keyed as :func:`golden_owned_settings` keys them: SGLang's algorithm, ATOM's
@@ -120,8 +122,8 @@ def golden_owned_settings(occurrences: list[tuple[str, str]], envs: Mapping[str,
 
 def _simulates(key: str, value: object) -> bool:
     """Whether the speculative-config ``key`` set to ``value`` simulates acceptance."""
-    if key == _REJECTION_SAMPLER:
-        return value == _SYNTHETIC_SAMPLER
+    if key == REJECTION_SAMPLER_KEY:
+        return value == SYNTHETIC_SAMPLER
     return key in SIMULATED_SPEC_CONFIG_KEYS
 
 
@@ -172,9 +174,12 @@ __all__ = [
     "GOLDEN_OWNED_FLAGS",
     "GOLDEN_OWNED_FLAG_PREFIXES",
     "GOLDEN_OWNED_SPEC_CONFIG_KEYS",
+    "REJECTION_SAMPLER_KEY",
     "SGLANG_ALGORITHM_FLAGS",
     "SIMULATED_ENV_PREFIXES",
     "SIMULATED_SPEC_CONFIG_KEYS",
+    "SYNTHETIC_LENGTH_KEY",
+    "SYNTHETIC_SAMPLER",
     "golden_owned_settings",
     "is_golden_owned_flag",
     "real_acceptance",

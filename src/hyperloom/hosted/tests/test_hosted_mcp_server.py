@@ -22,7 +22,6 @@ import pytest
 from hyperloom.hosted.mcp_server import (
     CallContext,
     McpServer,
-    McpServerConfig,
     ReplyCall,
     ReplyNote,
     ToolError,
@@ -58,19 +57,17 @@ class Client:
 
 
 def _make_server(campaign: str = "camp-a") -> McpServer:
-    server = McpServer(McpServerConfig(), campaign=campaign)
+    server = McpServer(campaign=campaign)
     server.register(
         "whoami",
         description="Who is calling",
         schema={"type": "object", "properties": {}},
-        handler=lambda args, ctx: {"kind": ctx.principal.kind, "branch": ctx.principal.branch},
-        scopes={"specialist"},
+        handler=lambda args, ctx: {"subject": ctx.principal.subject, "branch": ctx.principal.branch},
     )
     server.register(
         "echo",
         schema={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
         handler=lambda args, ctx: {"text": args["text"]},
-        scopes={"specialist"},
     )
     return server
 
@@ -91,13 +88,13 @@ def test_valid_specialist_token_calls_a_specialist_tool(server: McpServer) -> No
     token = server.issue_token("spec-1", "branch-7")
     status, _, reply = Client(server).call(token, "whoami")
     assert status == 200
-    assert _text(reply) == {"kind": "specialist", "branch": "branch-7"}
+    assert _text(reply) == {"subject": "spec-1", "branch": "branch-7"}
 
 
 def test_valid_token_via_bearer_header(server: McpServer) -> None:
     token = server.issue_token("spec-1", "branch-7")
     status, _, reply = Client(server).rpc(token, "tools/call", {"name": "whoami"}, bearer=True)
-    assert status == 200 and _text(reply) == {"kind": "specialist", "branch": "branch-7"}
+    assert status == 200 and _text(reply) == {"subject": "spec-1", "branch": "branch-7"}
 
 
 def test_missing_and_wrong_token_get_401(server: McpServer) -> None:
@@ -158,7 +155,7 @@ def test_token_of_another_campaign_is_refused() -> None:
 def test_token_whose_principal_names_another_campaign_is_refused(server: McpServer) -> None:
     from hyperloom.hosted.mcp_server import McpPrincipal
 
-    token = server._tokens.issue(McpPrincipal("specialist", "s", "b", campaign="camp-other"))
+    token = server._tokens.issue(McpPrincipal("s", "b", campaign="camp-other"))
     assert Client(server).call(token, "whoami")[0] == 401
 
 
@@ -229,7 +226,7 @@ def test_handler_receives_the_context_and_can_forbid(server: McpServer) -> None:
         seen.append(ctx)
         raise ToolForbidden("not your branch")
 
-    server.register("guarded", schema={"type": "object"}, handler=handler, scopes={"specialist"})
+    server.register("guarded", schema={"type": "object"}, handler=handler)
     _, _, reply = Client(server).call(server.issue_token("spec-9", "branch-3"), "guarded")
     assert reply["error"] == {"code": -32001, "message": "not your branch"}
     assert (seen[0].principal.subject, seen[0].principal.branch, seen[0].tool) == ("spec-9", "branch-3", "guarded")
@@ -240,7 +237,7 @@ async def _async_handler(args: dict[str, Any], ctx: CallContext) -> dict[str, An
 
 
 def test_async_handlers_are_awaited(server: McpServer) -> None:
-    server.register("later", schema={"type": "object"}, handler=_async_handler, scopes={"specialist"})
+    server.register("later", schema={"type": "object"}, handler=_async_handler)
     assert _text(Client(server).call(server.issue_token("s", "b"), "later")[2]) == {"async": True}
 
 
@@ -250,7 +247,7 @@ def test_error_messages_and_logs_never_carry_a_token(server: McpServer, caplog: 
     def leaky(args: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         raise RuntimeError(f"upstream said {token}")
 
-    server.register("leaky", schema={"type": "object"}, handler=leaky, scopes={"specialist"})
+    server.register("leaky", schema={"type": "object"}, handler=leaky)
     with caplog.at_level(logging.DEBUG):
         client = Client(server)
         _, _, reply = client.call(token, "leaky")
@@ -270,14 +267,12 @@ def test_tokens_are_stored_as_digests_only(server: McpServer) -> None:
 
 def test_config_validation() -> None:
     with pytest.raises(ValueError, match="campaign"):
-        McpServer(McpServerConfig(), campaign="")
+        McpServer(campaign="")
 
 
-def test_register_rejects_bad_scope_and_duplicate(server: McpServer) -> None:
-    with pytest.raises(ValueError, match="scopes"):
-        server.register("x", schema={"type": "object"}, handler=lambda a, c: {}, scopes={"admin"})
+def test_register_rejects_a_duplicate(server: McpServer) -> None:
     with pytest.raises(ValueError, match="already registered"):
-        server.register("echo", schema={"type": "object"}, handler=lambda a, c: {}, scopes={"specialist"})
+        server.register("echo", schema={"type": "object"}, handler=lambda a, c: {})
 
 
 def test_string_results_pass_through_and_tool_errors_are_error_results(server: McpServer) -> None:
@@ -286,8 +281,8 @@ def test_string_results_pass_through_and_tool_errors_are_error_results(server: M
     def failing(args: dict[str, Any], ctx: CallContext) -> str:
         raise ToolError("refused: held by someone")
 
-    server.register("plain", schema={"type": "object"}, handler=lambda a, c: "hello", scopes={"specialist"})
-    server.register("bad", schema={"type": "object"}, handler=failing, scopes={"specialist"})
+    server.register("plain", schema={"type": "object"}, handler=lambda a, c: "hello")
+    server.register("bad", schema={"type": "object"}, handler=failing)
     client, token = Client(server), server.issue_token("s", "b")
     assert client.call(token, "plain")[2]["result"] == {
         "content": [{"type": "text", "text": "hello"}],
@@ -307,7 +302,7 @@ def test_a_result_that_cannot_be_serialized_is_an_internal_error_with_its_stack(
         result["self"] = result
         return result
 
-    server.register("cyclic", schema={"type": "object"}, handler=cyclic, scopes={"specialist"})
+    server.register("cyclic", schema={"type": "object"}, handler=cyclic)
     with caplog.at_level(logging.WARNING, logger="hyperloom.hosted.mcp_server"):
         status, _, reply = Client(server).call(server.issue_token("s", "b"), "cyclic")
 
@@ -320,14 +315,14 @@ def test_a_result_that_cannot_be_serialized_is_an_internal_error_with_its_stack(
 
 
 def _server_with_beat(beats: list[str], seconds: float = 0.1) -> McpServer:
-    server = McpServer(McpServerConfig(), campaign="camp", heartbeat_seconds=seconds)
+    server = McpServer(campaign="camp", heartbeat_seconds=seconds)
 
     def slow(args: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         time.sleep(args.get("seconds", 0.0))
         return {"ok": True}
 
     schema = {"type": "object", "properties": {"seconds": {"type": "number"}}}
-    server.register("slow", schema=schema, handler=slow, scopes={"specialist"})
+    server.register("slow", schema=schema, handler=slow)
     return server
 
 
@@ -379,10 +374,8 @@ def test_a_failing_beat_does_not_break_the_call() -> None:
     def broken() -> None:
         raise RuntimeError("beat down")
 
-    server = McpServer(McpServerConfig(), campaign="camp", heartbeat_seconds=0.05)
-    server.register(
-        "slow", schema={"type": "object"}, handler=lambda a, c: time.sleep(0.3) or {"ok": 1}, scopes={"specialist"}
-    )
+    server = McpServer(campaign="camp", heartbeat_seconds=0.05)
+    server.register("slow", schema={"type": "object"}, handler=lambda a, c: time.sleep(0.3) or {"ok": 1})
     server.attach_heartbeat("s", broken)
     server.start()
     try:
@@ -400,10 +393,8 @@ def test_a_beat_that_raises_once_keeps_beating() -> None:
         if len(beats) == 1:
             raise RuntimeError("beat down")
 
-    server = McpServer(McpServerConfig(), campaign="camp", heartbeat_seconds=0.05)
-    server.register(
-        "slow", schema={"type": "object"}, handler=lambda a, c: time.sleep(0.4) or {"ok": 1}, scopes={"specialist"}
-    )
+    server = McpServer(campaign="camp", heartbeat_seconds=0.05)
+    server.register("slow", schema={"type": "object"}, handler=lambda a, c: time.sleep(0.4) or {"ok": 1})
     server.attach_heartbeat("s", flaky)
     server.start()
     try:
@@ -411,13 +402,6 @@ def test_a_beat_that_raises_once_keeps_beating() -> None:
     finally:
         server.stop()
     assert len(beats) >= 3
-
-
-def test_issued_scopes_decide_which_tools_open(server: McpServer) -> None:
-    with pytest.raises(ValueError, match="issued scopes"):
-        server.issue_token("s", "b", scopes=("admin",))
-    with pytest.raises(ValueError, match="issued scopes"):
-        server.issue_token("s", "b", scopes=())
 
 
 class Feed:
@@ -447,12 +431,9 @@ def feed() -> Feed:
 @pytest.fixture
 def noted(feed: Feed) -> Iterator[McpServer]:
     server = _make_server()
-    server.register("refuse", schema={"type": "object"}, handler=_refuse, scopes={"specialist"})
+    server.register("refuse", schema={"type": "object"}, handler=_refuse)
     server.register(
-        "arrive",
-        schema={"type": "object"},
-        handler=lambda args, ctx: feed.items.append("during") or {"ok": True},
-        scopes={"specialist"},
+        "arrive", schema={"type": "object"}, handler=lambda args, ctx: feed.items.append("during") or {"ok": True}
     )
     server.attach_reply_annotator(feed.annotate)
     server.start()
@@ -477,7 +458,7 @@ def test_a_specialist_reply_carries_the_annotators_block_after_the_tools_own_con
     token = _primed(noted)
     feed.items += ["one", "two"]
     _, _, reply = Client(noted).call(token, "whoami")
-    assert _blocks(reply) == ['{"kind": "specialist", "branch": "branch-7"}', "one\ntwo"]
+    assert _blocks(reply) == ['{"subject": "spec-1", "branch": "branch-7"}', "one\ntwo"]
     assert len(_blocks(Client(noted).call(token, "whoami")[2])) == 1
 
 
@@ -556,7 +537,7 @@ def _hang_up_before_the_reply(server: McpServer, token: str, monkeypatch: pytest
         release.wait(10)
         return {"ok": True}
 
-    server.register("hold", schema={"type": "object"}, handler=hold, scopes={"specialist"})
+    server.register("hold", schema={"type": "object"}, handler=hold)
     answer = server.handle_post
 
     def watch(principal: Any, presented: str, body: bytes) -> Any:
@@ -613,7 +594,7 @@ def test_a_client_that_hung_up_costs_one_dropped_reply_and_one_info_line_without
     token = server.issue_token("spec-1", "b")
     with caplog.at_level(logging.INFO, logger="hyperloom.hosted.mcp_server"):
         drops = _hang_up_before_the_reply(server, token, monkeypatch)
-        assert _text(Client(server).call(token, "whoami")[2])["kind"] == "specialist"
+        assert _text(Client(server).call(token, "whoami")[2])["branch"] == "b"
     assert drops == ["hold"]
     (record,) = [r for r in caplog.records if "closed the connection" in r.getMessage()]
     assert record.levelno == logging.INFO and record.exc_info is None

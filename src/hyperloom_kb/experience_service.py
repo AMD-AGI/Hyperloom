@@ -19,6 +19,7 @@ from functools import cache, partial
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.database import Database, utc_now
 from hyperloom_kb.files import FileStore, file_sha256
 from hyperloom_kb.observability import (
@@ -32,7 +33,6 @@ from hyperloom_kb.knowledge_read import (
     QueryExecutor,
     ReadResult,
     ReadStatus,
-    ReadTrace,
 )
 from hyperloom_kb.query_view import (
     InMemoryQueryViewStore,
@@ -111,16 +111,6 @@ def code_digest() -> str:
             digest.update(f"{relative.as_posix()}\0".encode())
             digest.update(path.read_bytes())
     return digest.hexdigest()
-
-
-def _canonical(value: Any) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
 
 
 def _required_text(value: Any, name: str) -> str:
@@ -321,7 +311,7 @@ class ExperienceHTTPService:
                 INSERT INTO schemas(kb_id, schema_ref, declaration, registered_at) VALUES (?, ?, ?, ?)
                 ON CONFLICT DO NOTHING
                 """,
-                (self.kb_id, declaration.schema_ref, _canonical(declaration.to_dict()), utc_now()),
+                (self.kb_id, declaration.schema_ref, canonical_json(declaration.to_dict()), utc_now()),
             ).rowcount
         if registered:
             event(log, _AUDIT, action="register_schema", schema_ref=declaration.schema_ref)
@@ -496,15 +486,10 @@ class ExperienceHTTPService:
         declaration: ExperienceDeclaration,
         store: InMemoryExperienceStore,
         result: ReadResult,
-        traces: list[ReadTrace],
     ) -> dict[str, JsonValue]:
         """The response fields of a completed read, each rendered Experience summarized with its score."""
 
-        groups = {
-            experience_id: group
-            for group in (traces[-1].execution.groups if traces else ())
-            for experience_id in group.representative_ids
-        }
+        groups = {experience_id: group for group in result.groups for experience_id in group.representative_ids}
         experiences: list[JsonValue] = []
         for reference in result.rendered_refs:
             stored = store.get_experience(reference.id)
@@ -582,15 +567,10 @@ class ExperienceHTTPService:
             ),
             provider_refs=provider_refs,
         )
-        traces: list[ReadTrace] = []
-        result = KnowledgeReadService(
-            declaration,
-            executor,
-            configuration,
-            planner=self._planner,
-            trace_sink=traces.append,
-        ).read(decision, query.context)
-        response.update(self._completed_fields(declaration, store, result, traces))
+        result = KnowledgeReadService(declaration, executor, configuration, planner=self._planner).read(
+            decision, query.context
+        )
+        response.update(self._completed_fields(declaration, store, result))
         return response
 
     def _listed(self, experience: Experience, include_excluded: bool) -> bool:

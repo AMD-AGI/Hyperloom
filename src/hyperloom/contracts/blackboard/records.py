@@ -10,6 +10,7 @@ import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.common.agentx_objective import AgentXObjective
@@ -29,7 +30,8 @@ from hyperloom.contracts.blackboard.vocab import (
     Conclusion,
     DedupStatus,
     GAVE_UP_AFTER_CRASHES,
-    GAVE_UP_CAUSE,
+    StopCause,
+    split_stop_reason,
     FrontierBasis,
     InboxKind,
     LearningKind,
@@ -614,8 +616,8 @@ class BranchNode:
     def crashed_out(self) -> bool:
         """Whether the branch stopped because its specialist gave up after its process crashed again and again."""
 
-        cause, _, said = (self.stop_reason or "").partition(": ")
-        return cause == GAVE_UP_CAUSE and said.startswith(f"{GAVE_UP_AFTER_CRASHES} ")
+        cause, said = split_stop_reason(self.stop_reason or "")
+        return cause == StopCause.GAVE_UP and said.startswith(f"{GAVE_UP_AFTER_CRASHES} ")
 
 
 @dataclass(frozen=True)
@@ -1060,7 +1062,18 @@ class BlackboardSnapshot:
         return {node.commit_id: tuple(held[node.commit_id]) for node in self.lineage.commits if node.commit_id in held}
 
 
+#: ``<sd>/agents/resources.jsonl``, relative to the session directory: the agent runner's resource readings of each
+#: specialist's run and of the container, one JSON object a line.
+RESOURCES_RELATIVE_PATH = Path("agents") / "resources.jsonl"
+#: The ``kind`` of each line in :data:`RESOURCES_RELATIVE_PATH`: one specialist's run, and one reading of the container.
+SPECIALIST_RECORD_KIND = "specialist_resources"
+CONTAINER_RECORD_KIND = "container_resources"
+
+
 __all__ = [
+    "CONTAINER_RECORD_KIND",
+    "RESOURCES_RELATIVE_PATH",
+    "SPECIALIST_RECORD_KIND",
     "CLAIM_TOKEN_LENGTH",
     "ENVIRONMENT_FIELDS",
     "LESSON_ID",

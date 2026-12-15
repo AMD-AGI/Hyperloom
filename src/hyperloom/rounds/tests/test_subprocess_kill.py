@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """The round time budgets: the operator's benchmark caps, a session deadline handed to another process, and the
-sentinel returncodes of a round the run stopped."""
+sentinel returncodes of a round the run stopped (``round_stops``)."""
 
 from __future__ import annotations
 
@@ -10,12 +10,11 @@ import time
 
 import pytest
 
-from hyperloom.rounds.subprocess_kill import SESSION_TIME_EXHAUSTED_RETURNCODE, session_deadline_to_remaining_sec
+from hyperloom.rounds.round_stops import SESSION_TIME_EXHAUSTED_RETURNCODE
+from hyperloom.rounds.subprocess_kill import session_deadline_to_remaining_sec
 
 
-@pytest.mark.parametrize(
-    "name", ["INFERENCE_OPTIMIZER_BENCHMARK_SILENCE_TIMEOUT_SEC", "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"]
-)
+@pytest.mark.parametrize("name", ["HYPERLOOM_BENCHMARK_SILENCE_TIMEOUT_SEC", "HYPERLOOM_BENCHMARK_TIMEOUT_SEC"])
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "-inf", "bad", ""])
 def test_benchmark_timeouts_reject_invalid_overrides(name, value):
     from hyperloom.rounds import subprocess_kill as sk
@@ -28,7 +27,7 @@ def test_benchmark_timeouts_have_one_finite_positive_policy():
     from hyperloom.rounds import subprocess_kill as sk
 
     assert sk.resolve_benchmark_timeouts({}) == (600.0, 7800.0)
-    assert sk.resolve_benchmark_timeouts({"INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": "42.5"}) == (600.0, 42.5)
+    assert sk.resolve_benchmark_timeouts({"HYPERLOOM_BENCHMARK_TIMEOUT_SEC": "42.5"}) == (600.0, 42.5)
 
 
 class TestSessionDeadlineCrossesAProcessBoundary:
@@ -54,15 +53,15 @@ class TestSessionDeadlineCrossesAProcessBoundary:
 
 def _sentinel_returncodes() -> dict[int, set[str]]:
     """Map every sentinel returncode to the qualified names that claim it."""
-    from hyperloom.rounds import subprocess_kill
+    from hyperloom.rounds import round_stops
 
     assigned: dict[int, set[str]] = {}
-    for name, value in vars(subprocess_kill).items():
+    for name, value in vars(round_stops).items():
         if not isinstance(value, int) or isinstance(value, bool):
             continue
         if not (name.endswith(("_RETURNCODE", "_RC"))):
             continue
-        assigned.setdefault(value, set()).add(f"subprocess_kill.{name}")
+        assigned.setdefault(value, set()).add(f"round_stops.{name}")
     return assigned
 
 

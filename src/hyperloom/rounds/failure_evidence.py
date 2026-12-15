@@ -38,8 +38,7 @@ ENGINE_CAPACITY: str = "engine_capacity"
 # The class each inference_suite failed step is recorded under. A step that replaces a
 # failure Hyperloom names independently of the runner keeps that class, so readers of the
 # ledgers see one class per cause; a new step is its own.
-# The steps whose class an action module owns (the run's own stops, the speculative
-# pin) are mapped beside that owner in the grid runner.
+# The steps the run's own stops are reported at are mapped in ``round_stops``.
 FAILED_STEP_ERROR_CLASSES: Mapping[FailedStep, str] = {
     FailedStep.CONFIG_INVALID: YAML_BUILD_ERROR,
     FailedStep.BASE_DIGEST_MISMATCH: FailedStep.BASE_DIGEST_MISMATCH.value,

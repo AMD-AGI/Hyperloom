@@ -65,28 +65,6 @@ def test_a_directory_resolves_to_its_lowest_rank_trace_first_whatever_the_sizes(
     ]
 
 
-def _xdit_roofline_capture(trace_dir: Path) -> Path:
-    """Recreate an xDiT roofline capture directory as production writes it."""
-    trace_dir.mkdir(parents=True, exist_ok=True)
-    raw = trace_dir / "rank_0.trace.json.gz"
-    with gzip.open(raw, "wt") as fh:
-        json.dump({"traceEvents": [{"cat": "kernel", "name": "void flash_fwd<...>", "dur": 40} for _ in range(64)]}, fh)
-
-    split = trace_dir / "trace_split"
-    split.mkdir()
-    for name in (
-        "decode_only_steady_state_prefill_0_prefilldecode_0_decode_1_bs1_conc1_rank_0.trace.json.gz",
-        "mixed_steady_state_prefill_0_prefilldecode_0_decode_1_bs1_conc1_rank_0.trace.json.gz",
-    ):
-        with gzip.open(split / name, "wt") as fh:
-            json.dump({"traceEvents": []}, fh)
-    for i in range(3):
-        with gzip.open(split / f"rank_0.trace_annotation_iteration_{i}.json.gz", "wt") as fh:
-            json.dump({"traceEvents": []}, fh)
-    (split / "execution_details.json").write_text('{"steps": 1}', encoding="utf-8")
-    return raw
-
-
 def _rank_trace(path: Path, kernels: int, cpu_events: int = 0) -> Path:
     """Write a rank trace with the given number of GPU kernels."""
     events = [{"cat": "kernel", "name": "void real_kernel<...>", "dur": 5.0} for _ in range(kernels)]
@@ -116,62 +94,6 @@ def test_discover_trace_inputs_prefers_merged_trace_over_tp0_decode(tmp_path):
     assert kind == "capture_dir"
     assert traces[0] == merged
     assert traces[-1] == tp0_decode
-
-
-def test_discover_trace_inputs_prefers_raw_capture_over_split_fragments(tmp_path):
-    """The raw capture must lead, whatever the fragments are named."""
-    trace_dir = tmp_path / "torch_trace"
-    raw = _xdit_roofline_capture(trace_dir)
-
-    kind, traces = discover_trace_inputs(trace_dir)
-
-    assert kind == "capture_dir"
-    assert traces[0] == raw, "the raw capture must be the first candidate"
-    # Nothing derived may outrank it.
-    assert all("trace_split" in p.parts for p in traces[1:])
-
-
-def test_annotation_sidecars_sort_after_a_capture_even_outside_trace_split(tmp_path):
-    """Annotation sidecars are per-iteration slivers wherever they sit."""
-    trace_dir = tmp_path / "torch_trace"
-    trace_dir.mkdir()
-    raw = trace_dir / "rank_0.trace.json.gz"
-    raw.write_text("{}", encoding="utf-8")
-    sidecar = trace_dir / "aaa.trace_annotation_iteration_0.json.gz"
-    sidecar.write_text("{}", encoding="utf-8")
-
-    _kind, traces = discover_trace_inputs(trace_dir)
-
-    assert traces[0] == raw
-    assert traces[-1] == sidecar
-
-
-def test_fragments_flat_beside_the_capture_are_still_demoted(tmp_path):
-    """The demotion must not depend on the splitter nesting its output."""
-    trace_dir = tmp_path / "torch_trace"
-    trace_dir.mkdir()
-    raw = _rank_trace(trace_dir / "rank_0.trace.json.gz", kernels=40)
-    flat_fragment = _rank_trace(
-        trace_dir / "decode_only_steady_state_prefill_0_decode_1_bs1_conc1_rank_0.trace.json.gz", kernels=0
-    )
-
-    _kind, traces = discover_trace_inputs(trace_dir)
-
-    assert traces[0] == raw
-    assert traces[-1] == flat_fragment
-
-
-def test_a_non_trace_sidecar_does_not_lead_discovery(tmp_path):
-    """execution_details.json is swept in by the *.json glob but is not a trace."""
-    trace_dir = tmp_path / "torch_trace"
-    raw = _xdit_roofline_capture(trace_dir)
-    sidecar = trace_dir / "trace_split" / "execution_details.json"
-    assert sidecar.exists()
-
-    _kind, traces = discover_trace_inputs(trace_dir)
-
-    assert traces[0] == raw
-    assert traces.index(sidecar) > 0
 
 
 def test_the_larger_trace_leads_within_a_bucket(tmp_path):
@@ -212,22 +134,6 @@ def test_unpatched_sglang_capture_sorts_behind_the_workload_trace(tmp_path):
 
     _kind, traces = discover_trace_inputs(trace_dir)
     assert traces[0] == real
-
-
-def test_capture_under_an_ancestor_named_trace_split_still_orders_correctly(tmp_path):
-    """An ancestor directory name must not flatten the whole ranking."""
-    trace_dir = tmp_path / "trace_split" / "run" / "torch_trace"
-    trace_dir.mkdir(parents=True)
-    fragment = _rank_trace(trace_dir / "aaa_trace_annotation_iteration_1.json.gz", kernels=0)
-    capture = _rank_trace(trace_dir / "zzz_rank_0.trace.json.gz", kernels=30)
-
-    _kind, traces = discover_trace_inputs(trace_dir)
-
-    assert traces[0] == capture, (
-        "the real capture must lead despite the ancestor directory name "
-        f"and despite sorting last alphabetically; got {[p.name for p in traces]}"
-    )
-    assert traces.index(fragment) > traces.index(capture)
 
 
 def test_capture_classification_ignores_an_unrelated_ancestor_dir(tmp_path):

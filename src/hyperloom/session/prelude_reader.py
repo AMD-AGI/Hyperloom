@@ -3,7 +3,7 @@
 
 """The framework checkout a session runs on, read as its root :class:`~hyperloom.contracts.recipe.Recipe`.
 
-The root is the checkout the operator named in :data:`MB_FRAMEWORK_REPO_ENV`, at its ``HEAD``, launched as the main
+The root is the checkout the operator named in :data:`~hyperloom.frameworks.framework_paths.GENERIC_FRAMEWORK_ROOT_ENV`, at its ``HEAD``, launched as the main
 flow launches it, without a patch (:func:`launched_root`); a session that names no checkout, its framework installed as
 a package, is pinned to nothing. A base launch measured in an environment that holds what no recipe carries, such as
 patches an enablement left applied in place, names it as unexpressed, and so does the root: the session's recipes are
@@ -25,6 +25,7 @@ from hyperloom.recipe_kb.identity import (
     DEFAULT_FRAMEWORK_VERSION_SLUG,
     detect_framework_version,
 )
+from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
 from hyperloom.measure.user_tree import (
     GIT_TIMEOUT_SECONDS,
     UserTreeError,
@@ -33,10 +34,8 @@ from hyperloom.measure.user_tree import (
     session_tree,
 )
 
-#: The framework checkout the operator names.
-MB_FRAMEWORK_REPO_ENV = "FRAMEWORK_REPO_PATH"
 #: The framework version a session records when its command line names none, before it detects one.
-MB_FRAMEWORK_VERSION_ENV = "FRAMEWORK_VERSION"
+FRAMEWORK_VERSION_ENV = "FRAMEWORK_VERSION"
 
 
 class PreludeReadError(RuntimeError):
@@ -67,16 +66,16 @@ def launched_root(
             raise PreludeReadError(str(exc)) from exc
         pin: UpstreamPin | None = UpstreamPin(tree.repo_url, tree.ref)
     else:
-        pin = framework_pin(_checkout(env.get(MB_FRAMEWORK_REPO_ENV, "")))
+        pin = framework_pin(_checkout(env.get(GENERIC_FRAMEWORK_ROOT_ENV, "")))
     return root_recipe(framework, pin, base_image_digest, unexpressed)
 
 
 def launched_framework_version(framework: str, env: Mapping[str, str]) -> str:
     """The version of ``framework`` a session run with ``env`` records when its command line names
-    none: :data:`MB_FRAMEWORK_VERSION_ENV`, else the installed package's, ``""`` when that cannot be
+    none: :data:`FRAMEWORK_VERSION_ENV`, else the installed package's, ``""`` when that cannot be
     told. Blocks: detecting it imports the framework's package."""
 
-    named = env.get(MB_FRAMEWORK_VERSION_ENV, "").strip()
+    named = env.get(FRAMEWORK_VERSION_ENV, "").strip()
     if named:
         return named
     detected = detect_framework_version(framework)
@@ -137,8 +136,7 @@ def _git(root: Path, *args: str) -> str:
 
 
 __all__ = [
-    "MB_FRAMEWORK_REPO_ENV",
-    "MB_FRAMEWORK_VERSION_ENV",
+    "FRAMEWORK_VERSION_ENV",
     "PreludeReadError",
     "UpstreamPin",
     "framework_pin",

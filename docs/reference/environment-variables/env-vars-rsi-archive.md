@@ -1,12 +1,12 @@
 ---
 myst:
     html_meta:
-        "description": "Multi-branch RSI archive variables for Hyperloom: archive directory path, as-of timestamp for replay experiments, and write-only mode for runs beside the archive."
-        "keywords": "Hyperloom, environment variables, RSI archive, HYPERLOOM_RSI_ARCHIVE, HYPERLOOM_RSI_AS_OF, HYPERLOOM_RSI_WRITE_ONLY, multi-branch"
+        "description": "RSI archive variables for Hyperloom: archive directory path, as-of timestamp for replay experiments, and write-only mode for runs beside the archive."
+        "keywords": "Hyperloom, environment variables, RSI archive, HYPERLOOM_RSI_ARCHIVE, HYPERLOOM_RSI_AS_OF, HYPERLOOM_RSI_WRITE_ONLY"
 ---
-# Hyperloom Multi-branch RSI archive
+# Hyperloom RSI archive
 
-A multi-branch session reads its predecessors' search trees, lessons, scheduling playbooks and outcomes from this
+A session reads its predecessors' search trees, lessons, scheduling playbooks and outcomes from this
 archive, and writes its own into it at CLOSE. `python -m hyperloom.blackboard.rsi.lessons` (`list`, `show`,
 `revise`, `retire`, `merge`, `purge`) is a person's look at, and change to, the lesson pool beside it; its `--archive`
 names the archive in place of `HYPERLOOM_RSI_ARCHIVE`. Without `--archive` the command reads the pool of the archive

@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path, PurePath, PurePosixPath
 
 from hyperloom.common.outside_facts import SGLANG_IMAGE_AITER_CONFIGS, SGLANG_JIT_CACHE_ENV
+from hyperloom.frameworks.framework_registry import source_root
 from hyperloom.frameworks.traits.base import FrameworkTraits
 from inference_suite.frameworks import Framework
 
@@ -19,7 +20,7 @@ JIT_CACHE_DIRNAME = "sglang-jit"
 #: The native component SGLang's images build from the checkout they install SGLang from.
 IMAGE_COMPONENT = "sgl_kernel"
 #: Where SGLang's images keep that checkout.
-IMAGE_CHECKOUT = Path("/sgl-workspace/sglang")
+IMAGE_CHECKOUT = Path(source_root(Framework.SGLANG.value) or "")
 #: The variable naming :data:`IMAGE_COMPONENT`'s upstream commit for an image that names none.
 COMMIT_ENV = "HYPERLOOM_BUILD_SGLANG_REF"
 

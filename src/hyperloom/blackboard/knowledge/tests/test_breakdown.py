@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.contracts.measurement import BuildCharge, BuildPayment
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.launch.frozen_base import freeze_base
@@ -114,7 +115,7 @@ def test_the_close_section_holds_the_merge_statistics_the_scheduler_passes(snaps
     assert close["merges"] == merges and "merges" not in build_breakdown(snapshot)["close"]
 
 
-def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_the_legacy_flow_uses(
+def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_its_readers_expect(
     snapshot: BlackboardSnapshot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hosted = {
@@ -272,8 +273,10 @@ def test_the_card_holds_count_each_lease_to_the_snapshot_and_total_them_by_branc
     assert json.loads(json.dumps(breakdown))["card_holds"]["leases"][1]["lease"]["kind"] == "tool_job"
 
 
-def test_the_close_section_names_the_commit_final_selection_chose_and_how(snapshot: BlackboardSnapshot) -> None:
-    final = FinalRecipe("i1", FINAL_RECIPE, Path("files"), "output_tps", ImageSource.DECLARED)
+def test_the_close_section_names_the_commit_final_selection_chose_and_how(
+    snapshot: BlackboardSnapshot, tmp_path: Path
+) -> None:
+    final = FinalRecipe("i1", FINAL_RECIPE, "output_tps", ImageSource.DECLARED, LocalBlobStore(tmp_path))
     selection = {"candidates": ["i1", "c1"], "chosen": "i1", "reason": "the integration head held its gain"}
 
     close = build_breakdown(snapshot, CloseOutcome(final=final, selection=selection))["close"]

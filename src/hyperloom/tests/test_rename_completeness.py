@@ -18,8 +18,10 @@ _DELETED = ("hyperloom.inference_optimizer", "hyperloom.orchestrator")
 #: line beside the console script's (``hyperloom[-_]multibranch``), the modules that moved out of ``hyperloom`` and
 #: ``hyperloom_common``, the deleted packages, the round-library modules only the Coordinator reached, and the
 #: single-branch native-build entry, ``launch.session_base``, which shared ``session.base``'s name, and the retired
-#: native build check, accuracy round, launch layers, file client and hosted toolbox-inputs module. Bare names are
-#: word-bounded, so ``MLPERF_CLIENT_SCRIPT`` and ``rulegate``'s ``_guard_holds`` stay allowed.
+#: native build check, accuracy round, launch layers, file client and hosted toolbox-inputs module; and the classes,
+#: functions, constants and modules later removed or renamed, and the ``INFERENCE_OPTIMIZER_`` environment-variable
+#: prefix, now ``HYPERLOOM_`` (the distribution name ``hyperloom-inference_optimizer`` is lowercase). Bare names are word-bounded, so ``MLPERF_CLIENT_SCRIPT`` and ``rulegate``'s
+#: ``_guard_holds`` stay allowed, and a scheduling-policy key is quoted (``"MB_BIG_GAIN_BARS"``), which stays allowed.
 _PATTERN = re.compile(
     r"\bhyperloom_multibranch\b"
     r"|\[-_\]multibranch"
@@ -36,6 +38,24 @@ _PATTERN = re.compile(
     r"|\b(RunnerLayer|CLIENT_SCRIPT|CLIENT_ROOT_ENV|INFERENCE_SUITE_CLIENT_ROOT|apply_runner|MB_SECONDS_PER_HOUR)\b"
     r"|\bperf_metric\.guard_holds\b"
     r"|\bhyperloom[./]hosted[./]toolbox_inputs\b|\bgrant_limits_totals\b"
+    r"|\b(ExperienceStart|RemoteExperienceSession|NoOpExperienceSession|ReadTrace|trace_sink|RetrievalResult)\b"
+    r"|\b(fs_utils\.relative_posix|boot_watch\.building_module)\b"
+    r"|\b(parse_unified_diff|GoldenUse|golden_use|amd_smi_query)\b"
+    r"|\b(write_)?gpu_metrics_from_report\b|\brequirements/runner[\w.-]*\.lock\b"
+    r"|\b(stop_attribution|ORCHESTRATOR_CANCELLED_(CLASS|RETURNCODE)|STOPPED_RETURNCODE)\b"
+    r"|\b(ComponentLayout|EnvironmentRef|ResultArchive|SEED_FLAGS|RENDERED_CANONICAL)\b"
+    r"|\bhyperloom[./](agent_runtime|agents[./]framework|common[./]github_urls)\b"
+    r"|\b(DEFAULT_MCP_TOKEN_ENV|last_heartbeat_unix|LaunchBackend|PER_CANDIDATE_GB|per_candidate_gb)\b"
+    r"|(?<![\"'])\bMB_(CLOSE_GRACE_(CAP_SECONDS|FRACTION)|DEFAULT_MAX_HOURS|UNLIMITED_HOURS)\b"
+    r"|(?<![\"'])\bMB_(EXPLORE_SHARE|FINAL_SHARE)\b"
+    r"|(?<![\"'])\bMB_(BIG_GAIN_BARS|BOTTLENECK_SHIFT_PP|MIN_USEFUL_COLD_STARTS|SIMILARITY_THRESHOLD)\b"
+    r"|(?<![\"'])\bMB_(SWEEP_DEGRADATION_PCT|REPRODUCTION_TOLERANCE_PCT|LLM_(CONNECT|READ)_TIMEOUT_SECONDS)\b"
+    r"|\bMB_(RESOLVER_MAX_TOKENS|RESOLVER_READ_TIMEOUT_SECONDS|FRAMEWORK_VERSION_ENV|FRAMEWORK_REPO_ENV)\b"
+    r"|\b(REJECTION_CODES|LearningRecall|McpServerConfig|SCOPE_SPECIALIST|ScratchHandlerTool|toolbox_grant)\b"
+    r"|\b(_exec_multibranch|local_test_isolation|HYPERLOOM_RESOLVED_FRAMEWORK(_PYTHON)?)\b"
+    r"|\bhyperloom[./]common[./](round_measurement|agentx_workload|launch_credentials|bringup)\b"
+    r"|\bhyperloom[./]rounds[./]rehearsal\b"
+    r"|\bINFERENCE_OPTIMIZER_"
 )
 
 # Occurrences that are deliberate. Each entry is (path glob, line regex, why).

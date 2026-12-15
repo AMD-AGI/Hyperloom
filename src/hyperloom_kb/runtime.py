@@ -5,54 +5,23 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Mapping
-from datetime import datetime
 from pathlib import Path
 from typing import TypeAlias
 
 from hyperloom_kb.config import PACKAGED_DECLARATION, load_declaration
-from hyperloom_kb.knowledge_read import ReadResult, ReadStatus
+from hyperloom_kb.knowledge_read import ReadStatus
 from hyperloom_kb.remote import (
-    ExperienceStart,
+    LocalFiles,
     RemoteClient,
     RemoteClientError,
     RemoteConfig,
     RemoteExperienceKB,
-    SessionValue,
+    RemoteReadResult,
+    RemoteWriteResult,
 )
-from hyperloom_kb.schema import ExperienceDeclaration, JsonValue, RenderedRef
+from hyperloom_kb.schema import Experience, ExperienceDeclaration, JsonValue
 
 log = logging.getLogger(__name__)
-
-
-class NoOpExperienceSession:
-    """Session-shaped object that deliberately records nothing."""
-
-    @property
-    def record(self) -> None:
-        return None
-
-    def decide(
-        self,
-        *,
-        change: Mapping[str, SessionValue],
-        rationale: Mapping[str, SessionValue] | None = None,
-        rendered_refs: tuple[RenderedRef, ...] = (),
-    ) -> None:
-        return None
-
-    def complete(
-        self,
-        *,
-        outcome: Mapping[str, SessionValue],
-        reflection: Mapping[str, SessionValue] | None = None,
-        completed_at: datetime | None = None,
-        notes: Mapping[str, str] | None = None,
-        raw_logs: tuple[SessionValue, ...] | list[SessionValue] | None = None,
-    ) -> None:
-        return None
-
-    def publish(self) -> None:
-        return None
 
 
 class NoOpExperienceKB:
@@ -61,19 +30,18 @@ class NoOpExperienceKB:
     enabled = False
     schema_ref = ""
 
-    def __init__(self, reason: str = "not_configured", *, degraded: bool = False) -> None:
+    def __init__(self, reason: str = "not_configured") -> None:
         self.reason = reason
-        self.degraded = degraded
 
-    def begin(self, _start: ExperienceStart) -> NoOpExperienceSession:
-        return NoOpExperienceSession()
+    def publish(self, experience: Experience, files: LocalFiles) -> RemoteWriteResult:
+        return RemoteWriteResult("disabled", experience.id)
 
     def read(
         self,
         decision: str,
         context: Mapping[str, JsonValue],
-    ) -> ReadResult:
-        return ReadResult(ReadStatus.DISABLED, "", ())
+    ) -> RemoteReadResult:
+        return RemoteReadResult("", ReadStatus.DISABLED.value, "", (), ())
 
 
 ConfiguredExperienceKB: TypeAlias = NoOpExperienceKB | RemoteExperienceKB
@@ -107,6 +75,5 @@ def experience_kb_from_env(
 __all__ = [
     "ConfiguredExperienceKB",
     "NoOpExperienceKB",
-    "NoOpExperienceSession",
     "experience_kb_from_env",
 ]

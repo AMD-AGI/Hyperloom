@@ -23,7 +23,7 @@ from hyperloom.blackboard.rsi.frontier import FrontierPolicy
 from hyperloom.scheduling.branches import SPECIALIST_START_SECONDS, BranchFocus
 
 #: Sandbox cold starts a new branch waits through before its tests start paying off: its first test's, and one more.
-MB_MIN_USEFUL_COLD_STARTS = 2
+MIN_USEFUL_COLD_STARTS = 2
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,7 @@ def min_useful_seconds(frontier: FrontierPolicy, queue_state: QueueState) -> flo
     when they take longer."""
 
     cold_start = queue_state.cold_start_seconds
-    start_up = SPECIALIST_START_SECONDS + (MB_MIN_USEFUL_COLD_STARTS * cold_start if cold_start is not None else 0.0)
+    start_up = SPECIALIST_START_SECONDS + (MIN_USEFUL_COLD_STARTS * cold_start if cold_start is not None else 0.0)
     return max(frontier.window_seconds, start_up)
 
 
@@ -111,7 +111,7 @@ class Widening:
 
 
 __all__ = [
-    "MB_MIN_USEFUL_COLD_STARTS",
+    "MIN_USEFUL_COLD_STARTS",
     "Widening",
     "WideningSignals",
     "min_useful_seconds",

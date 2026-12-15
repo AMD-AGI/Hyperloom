@@ -14,12 +14,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, META_BASE, LayoutSection
-
-if TYPE_CHECKING:
-    from hyperloom.measure.compile import ComponentLayout
+from hyperloom.common.outside_facts.component_layout import (
+    CHECKOUT_BASE,
+    META_BASE,
+    ComponentLayoutSpec,
+    LayoutSection,
+)
 
 
 @dataclass(frozen=True)
@@ -44,20 +44,20 @@ class NativeTree:
     upstream_ref: str
 
 
-def meta_sections(layout: ComponentLayout) -> tuple[LayoutSection, ...]:
+def meta_sections(layout: ComponentLayoutSpec) -> tuple[LayoutSection, ...]:
     """The layout's sections that lie over the meta trees beside the package, not over the package itself."""
-    return tuple(section for section in layout.spec.sections if section.base == META_BASE)
+    return tuple(section for section in layout.sections if section.base == META_BASE)
 
 
-def laid_sections(layout: ComponentLayout) -> tuple[LayoutSection, ...]:
+def laid_sections(layout: ComponentLayoutSpec) -> tuple[LayoutSection, ...]:
     """The layout's sections laid out beside its first: the meta trees beside a package, or every other tree of a
     checkout."""
-    if layout.spec.source_base == CHECKOUT_BASE:
-        return layout.spec.sections[1:]
+    if layout.source_base == CHECKOUT_BASE:
+        return layout.sections[1:]
     return meta_sections(layout)
 
 
-def source_roots(layout: ComponentLayout, source: Path, native: NativeTree | None = None) -> tuple[SourceRoot, ...]:
+def source_roots(layout: ComponentLayoutSpec, source: Path, native: NativeTree | None = None) -> tuple[SourceRoot, ...]:
     """The trees of the component found at ``source`` (:func:`~hyperloom.measure.compile.locate_source`), then
     ``native``'s tree: the package installed there first, then each meta tree beside it, in the checkout it is
     installed from; or each tree of the checkout ``source`` a component built from one names.
@@ -65,8 +65,8 @@ def source_roots(layout: ComponentLayout, source: Path, native: NativeTree | Non
     The native tree may hold the package's upstream path too; a path is in the first root that holds it, so the
     package is read as installed.
     """
-    if layout.spec.source_base == CHECKOUT_BASE:
-        laid = tuple(SourceRoot(section.prefix, source / section.into) for section in layout.spec.sections)
+    if layout.source_base == CHECKOUT_BASE:
+        laid = tuple(SourceRoot(section.prefix, source / section.into) for section in layout.sections)
     else:
         metas = (SourceRoot(section.prefix, source.parent / section.into) for section in meta_sections(layout))
         laid = (SourceRoot(layout.upstream_prefix, source), *metas)

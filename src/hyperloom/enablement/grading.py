@@ -16,7 +16,7 @@ from pathlib import Path
 
 from hyperloom.enablement.bringup import observe_bringup, write_boot_observation
 from hyperloom.enablement.bringup.log_reader import read_bringup_log
-from hyperloom.common.bringup import BootObservation, LadderStage
+from hyperloom.enablement.bringup.boot_observation import BootObservation, LadderStage
 from hyperloom.common.failure_signature import ACCURACY_BELOW_FLOOR, UNKNOWN, FailureSignature
 from hyperloom.common.gain_math import DEFAULT_ENABLEMENT_ACCURACY_FLOOR, accuracy_meets_floor
 from hyperloom.common.perf_metric import GRADED_ERROR_RATE

@@ -37,15 +37,21 @@ from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.gpu_telemetry import (
     GpuPhase,
     PowerRecorder,
+    PowerRecording,
     RecorderScope,
     RecorderTiming,
     TokenCounts,
-    gpu_monitor,
 )
 from hyperloom_common.io import atomic_write_json
 from inference_suite import framework_version, parser_check, staging
 from inference_suite.compose import Refusal, RoundFacts, compose
-from inference_suite.contracts.base_launch import DIGEST_PREFIX, BaseLaunch, CredentialNotHeld, EnvValue, held_env
+from inference_suite.contracts.base_launch import (
+    BaseLaunch,
+    CredentialNotHeld,
+    EnvValue,
+    document_digest,
+    held_env,
+)
 from inference_suite.contracts.config import ConfigError, LifecycleMode, SuiteConfig, WorkloadKind
 from inference_suite.contracts.launch import ClientInvocation, Launch, LaunchError, VersionCheck
 from inference_suite.contracts.layout import RunLayout
@@ -55,7 +61,9 @@ from inference_suite.contracts.report import (
     ExitCodes,
     FailedStep,
     FixedMetrics,
+    GPU_METRIC_KEYS,
     GpuMonitorBlock,
+    MetricStats,
     MlperfResult,
     PowerSummary,
     ProbeOutcome,
@@ -68,7 +76,7 @@ from inference_suite.eval.definition import EvalPlan, EvalRefusal, StagedEval, p
 from inference_suite.framework_probe import FrameworkProbeError, probe_install
 from inference_suite.framework_version import VersionRefusal
 from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
-from inference_suite.load import agentx, inherited_env, mlperf
+from inference_suite.load import agentx, mlperf
 from inference_suite.load.agentx import AgentxRound, AgentxTool, DatasetPrep, run_agentx
 from inference_suite.load.fixed import (
     ClientTool,
@@ -97,7 +105,14 @@ from inference_suite.pins import LM_EVAL_DISTRIBUTION
 from inference_suite.runtime.gpus import GpuAssignmentError, amd_smi_cards, gpu_assignment
 from inference_suite.runtime.phases import Phase, PhaseClock, PhaseListener
 from inference_suite.runtime.process import spawn
-from inference_suite.runtime.server import Server, ServerLaunch, ServerLifecycle, server_process_env, server_url
+from inference_suite.runtime.server import (
+    Server,
+    ServerLaunch,
+    ServerLifecycle,
+    inherited_env,
+    server_process_env,
+    server_url,
+)
 from inference_suite.runtime.watch import POLL_SEC, Cancel, RoundGate, Stop, wait_child
 from inference_suite.telemetry.kv_poll import KvMetricsPoller
 from inference_suite.telemetry.kv_record import PHASES as KV_PHASES
@@ -139,14 +154,6 @@ class RoundResult:
 
 def _not_cancelled() -> str:
     return ""
-
-
-def _canonical(document: object) -> str:
-    return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-
-
-def _digest(document: object) -> str:
-    return DIGEST_PREFIX + hashlib.sha256(_canonical(document).encode()).hexdigest()
 
 
 def _file_sha256(path: Path) -> str | None:
@@ -228,8 +235,22 @@ def _finish_power(recorder: PowerRecorder | None, round_: _Round) -> _PowerSecti
     if recorder is None:
         return _PowerSections()
     recording, document = recorder.finish(_token_counts(round_.sections), aborted=round_.stop is not None)
-    blocks = tuple(GpuMonitorBlock.from_document(block.as_dict()) for block in gpu_monitor(recording))
-    return _PowerSections(blocks, PowerSummary.of(document))
+    return _PowerSections(_gpu_monitor(recording), PowerSummary.of(document))
+
+
+def _gpu_monitor(recording: PowerRecording) -> tuple[GpuMonitorBlock, ...]:
+    """One block per card whose energy is the round's, over the measured phase."""
+    sampled = set(recording.sampled_gpus())
+    return tuple(_monitor_block(gpu, recording) for gpu in recording.energy_scope() if gpu in sampled)
+
+
+def _monitor_block(gpu: int, recording: PowerRecording) -> GpuMonitorBlock:
+    stats = recording.monitor_stats(gpu)
+    metrics = {
+        key: None if (read := stats[key]) is None else MetricStats(read.min, read.max, read.avg)
+        for key in GPU_METRIC_KEYS
+    }
+    return GpuMonitorBlock(gpu, stats["sample_count"], **metrics)
 
 
 def _load_base(config: SuiteConfig) -> BaseLaunch | Stop:
@@ -666,7 +687,7 @@ class _Round:
             codes=self.codes,
             failed_step=None if stop is None else stop.step,
             failure_detail=None if stop is None else stop.detail,
-            workload_digest=None if workload is None else _digest(workload.to_document()),
+            workload_digest=None if workload is None else document_digest(workload.to_document()),
             concurrency=getattr(workload, "concurrency", None),
             server=self.server,
             gpu_monitor=power.gpu_monitor,

@@ -56,7 +56,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
-from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta, RecipeError, apply, delta_between
+from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeError, apply, delta_between
 from hyperloom.launch.server_args import INJECTED_LAUNCH_FLAGS, merge_server_args
 from hyperloom.recipe_kb.identity import recipe_canonical_id
 from hyperloom.measure.compile import LOADABLE_KERNEL_KINDS, BlobError, BlobStore
@@ -68,9 +68,8 @@ from hyperloom.recipe_kb.models import (
 )
 from hyperloom.recipe_kb.document import knowledge_to_warm_recipe
 from hyperloom_common.kb_store import FRAMEWORK_VERSION_LABEL, KBStoreError, labels_of
-from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import REPLAY_TOOL, SessionProfile, WarmReplay
-from hyperloom.blackboard.changes import same_recipe
+from hyperloom.blackboard.changes import delta_layer, same_recipe
 from hyperloom.blackboard.knowledge.lessons import listed
 from hyperloom.blackboard.knowledge.recipe_kb import from_recipe_kb_value, overlay_ref
 from hyperloom.blackboard.knowledge.recipe_writeback import recipe_identity, serving_identity
@@ -644,14 +643,6 @@ def _keep(blobs: BlobStore, path: Path, sha256: str) -> bytes:
     return data
 
 
-def delta_layer(delta: RecipeDelta) -> IntentLayer:
-    """The deepest layer ``delta`` reaches, the one a replay of it claims."""
-
-    if delta.add_kernels or delta.remove_kernels:
-        return IntentLayer.KERNEL
-    return IntentLayer.SOURCE if delta.components else IntentLayer.CONFIG
-
-
 __all__ = [
     "HEAD_FLAGS",
     "IMAGE_CHARS",
@@ -671,7 +662,6 @@ __all__ = [
     "WarmLead",
     "after_replay",
     "candidates",
-    "delta_layer",
     "identity_labels",
     "lead_of",
     "replay",

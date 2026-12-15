@@ -21,6 +21,8 @@ import asyncio
 import csv
 import json
 import math
+import shutil
+import tempfile
 import time
 from collections.abc import Mapping
 from dataclasses import replace
@@ -35,15 +37,14 @@ from hyperloom.trace_analysis.hl_trace.digest import TraceInputError, analyse, w
 from hyperloom.trace_analysis.hl_trace.kernel_shares import KERNEL_SHARES_FILE
 from hyperloom.trace_analysis.hl_trace.phase_mix import MEASURED_LENGTH_KEYS, Workload, mix_fields
 from hyperloom_common.gpu_card import session_card
-from hyperloom.toolbox.tools.base import ToolOutput, ToolRequest
-from hyperloom.toolbox.tools.executor_tool import ScratchHandlerTool
+from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
+from hyperloom.toolbox.tools.base import InvalidRequest, ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.op_shares import MODULE_SHARES_KEY, with_op_shares
 
 TRACE_TOOL = "trace"
 #: The workload the request carries: the request key and the benchmark environment variable of the profile test's own
 #: point it is read from (``toolbox/analysis.py``).
 WORKLOAD_HINTS = (("split_conc", ENV_CONC), ("split_isl", ENV_ISL), ("split_osl", ENV_OSL))
-_CAPTURE_KEYS = ("capture_folder", "graph_capture_path")
 #: How far above the trace input its ``profile`` directory may be (a trace file sits a level or two below it).
 _PROFILE_DEPTH = 3
 _ENCODING = "utf-8"
@@ -120,8 +121,7 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
     started = time.monotonic()
     trace_input = Path(str(payload["trace_input"])).expanduser().resolve()
     hints, workload = _workload(payload)
-    capture = next((Path(text).expanduser().resolve() for key in _CAPTURE_KEYS if (text := _text(payload, key))), None)
-    digest = analyse(trace_input, workload=workload, card=session_card(), capture=capture)
+    digest = analyse(trace_input, workload=workload, card=session_card())
     out_dir = session_dir / "trace"
     files = write_digest(digest, out_dir)
     return {
@@ -151,12 +151,38 @@ async def trace_handler(payload: dict, *, session_dir: Path) -> dict[str, Any]:
         return {"status": "failed", "tool": TRACE_TOOL, "error_class": exc.error_class, "error": str(exc)}
 
 
-class _TraceTool(ScratchHandlerTool):
-    """The tool's pointer carries the analysed profile's op shares, when the request names its commit, and the raw trace
-    to read when the digest warns."""
+_FAILED = frozenset({"failed", "error", "timeout", "cancelled"})
+
+
+class TraceTool:
+    """:func:`trace_handler` run as one tool in a local scratch directory, the files its result names copied back into
+    the job's working directory. Its pointer carries the analysed profile's op shares, when the request names its
+    commit, and the raw trace to read when the digest warns."""
+
+    name = TRACE_TOOL
+
+    def __init__(self) -> None:
+        self._handler = trace_handler
+
+    def validate(self, request: ToolRequest) -> None:
+        if not request.params.get("trace_input"):
+            raise InvalidRequest(f"{TRACE_TOOL} needs trace_input")
+
+    async def run(self, request: ToolRequest, workdir: Path) -> ToolOutput:
+        scratch = Path(tempfile.mkdtemp(prefix="hl-tool-"))
+        try:
+            result = await self._handler(dict(request.params), session_dir=scratch)
+            return self.output(_copy_back(result, scratch, workdir), request)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
 
     def output(self, result: Mapping[str, Any], request: ToolRequest) -> ToolOutput:
-        output = with_op_shares(super().output(result, request), request)
+        """The handler's ``result`` as the tool's output: its own failure when it failed, with the op shares and the
+        raw trace to read when the digest warns."""
+        failed = result.get("ok") is False or str(result.get("status") or "").lower() in _FAILED
+        reason = result.get("error") or result.get("error_class") or result.get("status") or "failed"
+        summary = str(reason) if failed else "trace digested"
+        output = with_op_shares(ToolOutput(result=result, summary=summary, ok=not failed), request)
         warnings = [str(w.get("message")) for w in result.get("trace_health_warnings") or [] if isinstance(w, dict)]
         if not (output.ok and warnings):
             return output
@@ -167,15 +193,49 @@ class _TraceTool(ScratchHandlerTool):
         return replace(output, summary=f"{output.summary} | {note}")
 
 
-def trace_tool() -> ScratchHandlerTool:
+def trace_tool() -> TraceTool:
     """Digest a torch trace that already exists. Params: ``trace_input`` (a trace directory or file); ``commit_id`` (the
     commit the trace was profiled on) and, when the trace came from a PROFILE test, ``profile_request_id``, which the
     pointer carries with the op shares."""
-    return _TraceTool(TRACE_TOOL, trace_handler, ok_text="trace digested", required=("trace_input",))
+    return TraceTool()
+
+
+def _copy_back(result: Mapping[str, Any], scratch: Path, workdir: Path) -> dict[str, Any]:
+    """Copy the files ``result`` names from ``scratch`` into ``workdir``, with the modes shared storage takes.
+
+    A file whose name holds a ``:``, which shared storage rejects, is never copied. Paths in the result are rewritten to
+    the copies.
+    """
+    moved: dict[str, str] = {}
+
+    def land(text: Any) -> Any:
+        if not isinstance(text, str) or not text.startswith(str(scratch) + "/"):
+            return text
+        source = Path(text).resolve()
+        if not source.is_relative_to(scratch.resolve()):
+            return text
+        if text not in moved:
+            moved[text] = text
+            if source.is_file() and ":" not in source.name:
+                target = workdir / source.relative_to(scratch.resolve())
+                make_shared_dirs(target.parent)  # the job's directory: a later leg, maybe another account, reads it
+                copy_shared_file(source, target)
+                moved[text] = str(target)
+        return moved[text]
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {k: walk(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [walk(v) for v in value]
+        return land(value)
+
+    return walk(result)
 
 
 __all__ = [
     "TRACE_TOOL",
+    "TraceTool",
     "WORKLOAD_HINTS",
     "split_hint",
     "trace_handler",

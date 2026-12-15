@@ -194,7 +194,7 @@ _AGENTX_POINT = {
 
 def test_an_agentx_server_reads_its_launch_not_the_benchmark_envs() -> None:
     assert dict(server_environment(_AGENTX_POINT)) == {"A": "launch"}
-    assert server_python(_AGENTX_POINT, default="python3") == "/venv/python"
+    assert server_python(_AGENTX_POINT) == "/venv/python"
     assert dict(server_environment({"benchmark": {"envs": {"A": "benchmark"}}})) == {"A": "benchmark"}
 
 
@@ -208,9 +208,8 @@ def test_the_server_environment_is_read_only_and_launch_environment_writes_the_p
     assert config["benchmark"]["envs"] == {"A": "1", "B": "2"}
 
 
-@pytest.mark.parametrize("agentx", [True, "yes"])
-def test_launch_environment_writes_the_launch_of_an_agentx_point_switched_on_by_a_word(agentx: object) -> None:
-    config = {"benchmark": {"envs": {"A": "benchmark"}, "agentx": agentx}}
+def test_launch_environment_writes_the_launch_of_an_agentx_point_that_has_none_yet() -> None:
+    config = {"benchmark": {"envs": {"A": "benchmark"}, "agentx": {"enabled": True}}}
 
     launch_environment(config)["B"] = "2"
 

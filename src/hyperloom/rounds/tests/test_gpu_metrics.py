@@ -1,49 +1,40 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Tests for the per-round GPU telemetry artifact.
-
-The blocks below are the pre-aggregated ``{min,max,avg}`` shape taken from production
-``benchmark_report.json`` files of archived v1 rounds rather than invented.
-"""
+"""Tests for the per-round GPU telemetry artifact."""
 
 from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+from dataclasses import replace
 
-from hyperloom.rounds.gpu.gpu_metrics import (
-    GPU_ARTIFACT_NAME,
-    gpu_metrics_from_report,
-    write_gpu_metrics_from_report,
+from hyperloom.rounds.gpu import gpu_metrics as gpu_metrics_module
+from hyperloom.rounds.gpu.gpu_metrics import GPU_ARTIFACT_NAME, gpu_metrics, write_gpu_metrics
+from inference_suite.contracts import GPU_METRIC_KEYS, GpuMonitorBlock, MetricStats
+
+# Two cards of one production round, so the weighting below is real. The monitor of that round sampled neither
+# utilization nor VRAM.
+BLOCK = GpuMonitorBlock(
+    gpu=0,
+    sample_count=35,
+    power_watts=MetricStats(min=253.0, max=943.0, avg=476.5),
+    temperature_c=MetricStats(min=56.0, max=63.0, avg=58.6),
+    gpu_clock_mhz=MetricStats(min=94, max=2402, avg=1030.1),
+    mem_clock_mhz=MetricStats(min=2000, max=2000, avg=2000.0),
+)
+BLOCK_2 = GpuMonitorBlock(
+    gpu=1,
+    sample_count=126,
+    power_watts=MetricStats(min=253.0, max=848.0, avg=471.6),
+    temperature_c=MetricStats(min=56.0, max=63.0, avg=58.8),
+    gpu_clock_mhz=MetricStats(min=94, max=2400, avg=1682.3),
+    mem_clock_mhz=MetricStats(min=2000, max=2000, avg=2000.0),
 )
 
-# Verbatim from a production single-node round. Note what is *not* here: no
-# utilization and no VRAM -- the v1 monitor sampled neither.
-V1_BLOCK: dict[str, Any] = {
-    "sample_count": 35,
-    "duration_sec": 70.55,
-    "temperature_c": {"min": 56.0, "max": 63.0, "avg": 58.6},
-    "gpu_clock_mhz": {"min": 94, "max": 2402, "avg": 1030.1},
-    "mem_clock_mhz": {"min": 2000, "max": 2000, "avg": 2000.0},
-    "power_watts": {"min": 253.0, "max": 943.0, "avg": 476.5},
-}
 
-# The second block from that same session, so the weighting below is real.
-V1_BLOCK_2: dict[str, Any] = {
-    "sample_count": 126,
-    "duration_sec": 259.37,
-    "temperature_c": {"min": 56.0, "max": 63.0, "avg": 58.8},
-    "gpu_clock_mhz": {"min": 94, "max": 2400, "avg": 1682.3},
-    "mem_clock_mhz": {"min": 2000, "max": 2000, "avg": 2000.0},
-    "power_watts": {"min": 253.0, "max": 848.0, "avg": 471.6},
-}
-
-
-def test_the_v1_block_yields_real_numbers():
-    """The regression this started from: this exact shape read as all zeros."""
-    out = gpu_metrics_from_report({"gpu_monitor": V1_BLOCK})
+def test_one_block_yields_its_numbers():
+    out = gpu_metrics((BLOCK,))
 
     assert out["avg_power_w"] == 476.5
     assert out["max_power_w"] == 943.0
@@ -57,7 +48,7 @@ def test_the_v1_block_yields_real_numbers():
 
 def test_means_are_weighted_by_sample_count():
     """A 35-sample block must not pull the round's mean as hard as a 126-sample one."""
-    out = gpu_metrics_from_report({"gpu_monitor": [V1_BLOCK, V1_BLOCK_2]})
+    out = gpu_metrics((BLOCK, BLOCK_2))
 
     # Weighted mean: (476.5*35 + 471.6*126) / 161
     assert out["avg_power_w"] == 472.67
@@ -67,13 +58,9 @@ def test_means_are_weighted_by_sample_count():
     assert out["blocks"] == 2
 
 
-def test_a_v1_report_has_no_utilization_or_vram():
-    """Single-node reality, and the reason those fields are tri-state.
-
-    Null, not 0.0: a 0% utilization reading asserts the GPU sat idle through the
-    round, which is the opposite of what an unsampled metric means.
-    """
-    out = gpu_metrics_from_report({"gpu_monitor": V1_BLOCK})
+def test_an_unread_metric_is_null_not_zero():
+    """A 0% utilization reading asserts the GPU sat idle through the round, the opposite of an unsampled metric."""
+    out = gpu_metrics((BLOCK,))
 
     assert out["avg_gpu_util_pct"] is None
     assert out["max_gpu_util_pct"] is None
@@ -82,124 +69,59 @@ def test_a_v1_report_has_no_utilization_or_vram():
 
 
 def test_a_measured_zero_is_not_a_missing_reading():
-    """The original defect in one line: ``_avg(a) or _avg(b)`` could not say this."""
-    out = gpu_metrics_from_report(
-        {"gpu_monitor": {"power_w": {"avg": 0.0, "max": 0.0}, "power": {"avg": 500.0, "max": 500.0}}}
-    )
+    out = gpu_metrics((replace(BLOCK, power_watts=MetricStats(min=0.0, max=0.0, avg=0.0)),))
 
     assert out["avg_power_w"] == 0.0
     assert out["max_power_w"] == 0.0
 
 
-def test_one_alias_wins_per_block_so_the_peak_cannot_fall_below_the_mean():
-    """Resolving per statistic lets the mean come from one key and the peak from
-    a stale sibling, which reports a maximum below the average."""
-    out = gpu_metrics_from_report(
-        {
-            "gpu_monitor": {
-                "power_watts": {"avg": 300.0, "max": 316.0},
-                "power_w": {"avg": 12.0, "max": 12.0},
-            }
-        }
-    )
+def test_every_metric_a_block_carries_is_read():
+    stats = MetricStats(min=1.0, max=3.0, avg=2.0)
+    out = gpu_metrics((GpuMonitorBlock(0, 10, **dict.fromkeys(GPU_METRIC_KEYS, stats)),))
 
-    assert out["avg_power_w"] == 300.0
-    assert out["max_power_w"] == 316.0
-
-
-def test_a_statistic_the_winning_alias_omits_stays_null():
-    """Not borrowed from another key: the producer did not report it."""
-    out = gpu_metrics_from_report({"gpu_monitor": {"power_watts": {"avg": 300.0}, "power_w": 12.0}})
-
-    assert out["avg_power_w"] == 300.0
-    assert out["max_power_w"] is None
-
-
-def test_absolute_vram_is_not_folded_into_the_percent_field():
-    """A MiB reading under a ``_pct`` name would be a units error, not a fallback."""
-    out = gpu_metrics_from_report({"gpu_monitor": {"vram_used_mb": 81920.0, "memory_used_bytes": 8.6e10}})
-
-    assert out["avg_vram_pct"] is None
-    assert out["max_vram_pct"] is None
-    # Nothing readable, so nothing is credited as measured.
-    assert out["blocks"] == 1
-    assert out["samples"] == 0
+    assert {key: value for key, value in out.items() if value is None} == {}
 
 
 def test_a_block_that_measured_nothing_is_not_counted_as_a_sample():
-    """``sample_count`` beside no recognised metric would put a large count next
-    to a row of nulls."""
-    out = gpu_metrics_from_report({"gpu_monitor": {"sample_count": 27000, "duration_sec": 10.0}})
+    """``sample_count`` beside no metric would put a large count next to a row of nulls."""
+    out = gpu_metrics((GpuMonitorBlock(gpu=0, sample_count=27000), BLOCK))
 
-    assert out["blocks"] == 1
-    assert out["samples"] == 0
-    assert out["avg_power_w"] is None
-
-
-def test_zero_sample_count_is_not_promoted_to_one():
-    """A monitor that started and sampled nothing reported zero, not one."""
-    out = gpu_metrics_from_report({"gpu_monitor": {"sample_count": 0, "power_watts": {"avg": 300.0, "max": 300.0}}})
-
-    assert out["samples"] == 0
+    assert out["blocks"] == 2
+    assert out["samples"] == 35
+    assert out["avg_power_w"] == 476.5
 
 
 def test_a_report_without_gpu_monitor_yields_nothing():
     """Absence of a block is a different answer from a block full of nulls."""
-    assert gpu_metrics_from_report({"throughput": {"avg": 1.0}}) == {}
-    assert gpu_metrics_from_report(None) == {}
+    assert gpu_metrics(()) == {}
 
 
 def test_the_artifact_is_written_into_the_round(tmp_path):
-    path = write_gpu_metrics_from_report(tmp_path, {"gpu_monitor": V1_BLOCK}, source="report.json")
+    path = write_gpu_metrics(tmp_path, (BLOCK,), source="report.json")
 
     assert path == str(tmp_path / GPU_ARTIFACT_NAME)
     payload = json.loads((tmp_path / GPU_ARTIFACT_NAME).read_text(encoding="utf-8"))
     assert payload["avg_power_w"] == 476.5
     assert payload["schema_version"] == 1
+    assert payload["source"] == "report.json"
 
 
 def test_a_report_without_telemetry_writes_no_artifact_and_stays_quiet(tmp_path, caplog):
     """An empty artifact would claim the question was answered; a warning here would drown the failed-write one."""
     with caplog.at_level(logging.WARNING):
-        assert write_gpu_metrics_from_report(tmp_path, {"throughput": {}}, source="report.json") is None
+        assert write_gpu_metrics(tmp_path, (), source="report.json") is None
     assert not (tmp_path / GPU_ARTIFACT_NAME).exists()
     assert caplog.text == ""
 
 
-def test_a_block_offering_only_min_contributes_nothing(tmp_path):
-    """``min`` is not among the statistics reported, so a block with only ``min`` measured nothing reportable.
-
-    Crediting its ``sample_count`` would put 27000 samples beside a row of nulls,
-    which reads as a large, well-sampled round that somehow measured nothing.
-    """
-    out = gpu_metrics_from_report({"gpu_monitor": {"sample_count": 27000, "power_watts": {"min": 100.0}}})
-
-    assert out["samples"] == 0
-    assert out["avg_power_w"] is None
-    assert out["max_power_w"] is None
-
-
-def test_a_min_only_block_does_not_inflate_a_real_one(tmp_path):
-    """The weighting must come from the blocks that actually reported."""
-    out = gpu_metrics_from_report({"gpu_monitor": [V1_BLOCK, {"sample_count": 27000, "power_watts": {"min": 100.0}}]})
-
-    assert out["samples"] == 35
-    assert out["avg_power_w"] == 476.5
-
-
 def test_a_failed_write_is_reported_not_swallowed(tmp_path, monkeypatch, caplog):
-    """Telemetry that was read but could not be written is a defect, and has to be audible.
-
-    The bug this artifact exists to fix went unnoticed for 101 sessions because
-    nothing said anything; a silent writer would repeat exactly that.
-    """
-    from hyperloom_common import io as common_io
+    """Telemetry that was read but could not be written is a defect, and has to be audible."""
 
     def explode(*_a, **_k):
         raise OSError("read-only workspace")
 
-    monkeypatch.setattr(common_io, "atomic_write_json", explode)
+    monkeypatch.setattr(gpu_metrics_module, "atomic_write_json", explode)
 
     with caplog.at_level(logging.WARNING):
-        assert write_gpu_metrics_from_report(tmp_path, {"gpu_monitor": V1_BLOCK}, source="report.json") is None
+        assert write_gpu_metrics(tmp_path, (BLOCK,), source="report.json") is None
     assert "could not be written" in caplog.text

@@ -113,10 +113,10 @@ def _prepend_pythonpath(path: Path, current: str | None) -> str:
     return prefix if not current else prefix + os.pathsep + current
 
 
-def _quark_py310_compat_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+def _quark_py310_compat_env() -> dict[str, str]:
     """Return child-process env exposing Quark's Python 3.10 shim."""
 
-    env = dict(os.environ if base_env is None else base_env)
+    env = dict(os.environ)
     compat_dir = _prepare_quark_py310_compat()
     env["PYTHONPATH"] = _prepend_pythonpath(compat_dir, env.get("PYTHONPATH"))
     env["PIP_IGNORE_REQUIRES_PYTHON"] = "1"

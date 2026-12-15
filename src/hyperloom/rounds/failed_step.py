@@ -10,15 +10,7 @@ from inference_suite.contracts import FailedStep
 from hyperloom.common.failure_signature import is_engine_capacity_error
 
 from hyperloom.rounds.failure_evidence import ENGINE_CAPACITY, FAILED_STEP_ERROR_CLASSES, server_death_class
-from .stop_attribution import ORCHESTRATOR_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
-
-# The failed steps whose class an action module owns; every other step is mapped in ``failure_evidence``. A round
-# inference_suite stopped on its deadline or on cancel was stopped by this run, so it is recorded as the run's own
-# stop rather than as a failure.
-_ACTION_OWNED_STEP_CLASSES: dict[FailedStep, str] = {
-    FailedStep.DEADLINE_EXHAUSTED: SESSION_TIME_EXHAUSTED_CLASS,
-    FailedStep.CANCELLED: ORCHESTRATOR_CANCELLED_CLASS,
-}
+from .round_stops import STOPPED_BY_FAILED_STEP
 
 
 def failed_step_error_class(step: FailedStep, detail: str = "") -> str:
@@ -32,7 +24,10 @@ def failed_step_error_class(step: FailedStep, detail: str = "") -> str:
         return ENGINE_CAPACITY
     if step is FailedStep.SERVER_DIED:
         return server_death_class(detail)
-    return _ACTION_OWNED_STEP_CLASSES.get(step) or FAILED_STEP_ERROR_CLASSES[step]
+    # A round inference_suite stopped on its deadline or on cancel was stopped by this run, so it is recorded as the
+    # run's own stop rather than as a failure.
+    stopped = STOPPED_BY_FAILED_STEP.get(step)
+    return FAILED_STEP_ERROR_CLASSES[step] if stopped is None else stopped.error_class
 
 
 __all__ = ["failed_step_error_class"]

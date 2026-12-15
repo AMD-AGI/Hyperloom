@@ -14,8 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common.bringup import BootObservation
-from hyperloom.enablement.bringup.launch import BASE_LAUNCH_FILE, PATCHES_DIR
+from hyperloom.enablement.bringup.boot_observation import BootObservation
+from hyperloom.enablement.bringup.launch import PATCHES_DIR
+from hyperloom.launch.frozen_base import BASE_LAUNCH_FILE
 from hyperloom.enablement.bringup.setup_ledger import command_digest
 from hyperloom.enablement.bringup.trees import TreeIdentity, read_trees, trees_path
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, PatchRef

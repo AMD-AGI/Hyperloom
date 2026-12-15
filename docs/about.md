@@ -1,7 +1,7 @@
 ---
 myst:
   html_meta:
-    "description": "About Hyperloom: project background, MIT license, security and conduct policies, and links to the repository and key resources."
+    "description": "About Hyperloom: who develops it, its security, conduct and contribution policies, and the repository."
     "keywords": "Hyperloom, AMD AGI, ROCm, LLM inference, MIT, open source, GPU, AI optimization"
 ---
 
@@ -10,7 +10,7 @@ myst:
 Hyperloom is developed by AMD AGI as part of the ROCm platform for autonomous
 LLM inference optimization on AMD GPUs.
 
-This page covers Hyperloom's background, licensing, policies, and external resources.
+Hyperloom is released under the MIT license; see {doc}`License <license>`.
 
 ## Policies
 
@@ -25,4 +25,3 @@ The following policies govern contributions and community behavior:
 The following resources are available if you use or contribute to Hyperloom:
 
 - [Hyperloom repository](https://github.com/AMD-AGI/Hyperloom)
-- LLM Gateway: obtain your API key from your organization's LLM gateway.

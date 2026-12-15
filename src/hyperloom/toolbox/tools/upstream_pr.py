@@ -19,9 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.agents.framework.models import Candidate
-from hyperloom.agents.framework.sources.github import PERF_TERMS, GitHubUnavailable, build_query, search_issues
-from hyperloom.common.github_urls import repo_slug
+from hyperloom.toolbox.tools.github_search import PERF_TERMS, GitHubUnavailable, build_query, repo_slug, search_issues
 from hyperloom.common.outside_facts import UPSTREAM_PR_REPOS
 from hyperloom.toolbox.tools.base import InvalidRequest, ToolFailure, ToolOutput, ToolRequest
 
@@ -48,6 +46,15 @@ class UpstreamSearch:
     def state_qualifier(self) -> str:
         """``is:open`` when the caller asked for open pull requests only; any other state searches them all."""
         return "is:open" if set(self.states) == {_OPEN} else ""
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One pull request a search found: ``PR:<number>``, its title and its page."""
+
+    ref: str
+    title: str = ""
+    html_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -80,7 +87,7 @@ def _phrases(keywords: tuple[str, ...]) -> tuple[str, ...]:
 
 def search_github(search: UpstreamSearch) -> Found:
     """The pull requests GitHub's search finds for ``search``: those that hold any one of its first
-    :data:`~hyperloom.agents.framework.sources.github.MAX_OR_TERMS` keywords, held to the caller's states.
+    :data:`~hyperloom.toolbox.tools.github_search.MAX_OR_TERMS` keywords, held to the caller's states.
 
     Raises:
         GitHubUnavailable: GitHub could not be asked or refused (never an empty list for that).

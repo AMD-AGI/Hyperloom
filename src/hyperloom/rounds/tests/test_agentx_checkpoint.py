@@ -23,11 +23,8 @@ from hyperloom.rounds.workload.agentx_checkpoint import (
 )
 from hyperloom.rounds.grid.grid_base import SuiteRoundExit
 from hyperloom.rounds.grid.grid_runner import GridRecipe, GridStop, GridVariant, run_grid
-from hyperloom.rounds.subprocess_kill import (
-    AGENTX_EARLY_STOP_ERROR_CLASS,
-    AGENTX_EARLY_STOP_RETURNCODE,
-    AgentxCheckpointMissed,
-)
+from hyperloom.rounds.round_stops import AGENTX_EARLY_STOP_ERROR_CLASS, AGENTX_EARLY_STOP_RETURNCODE
+from hyperloom.rounds.subprocess_kill import AgentxCheckpointMissed
 from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
 
 from hyperloom.rounds.tests._baseline_fakes import write_benchmark_yaml
@@ -87,7 +84,7 @@ def test_checkpoint_median_waits_for_the_window_to_close(tmp_path):
 
 
 def test_an_inference_suite_agentx_round_carries_the_checkpoint_median(tmp_path):
-    from hyperloom.common.tests.test_round_measurement import _agentx
+    from hyperloom.rounds.tests.test_round_measurement import _agentx
     from inference_suite.contracts import RunLayout
 
     run_dir = tmp_path / "run-1"

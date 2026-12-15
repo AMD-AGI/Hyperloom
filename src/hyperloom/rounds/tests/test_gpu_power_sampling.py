@@ -86,25 +86,3 @@ def test_a_recorder_refuses_an_interval_too_long_for_the_sample_gap_limit(tmp_pa
             scope=gpu_telemetry.RecorderScope(gpus=(0,)),
             timing=gpu_telemetry.RecorderTiming(fast_sec=2.0),
         )
-
-
-def test_the_gpu_monitor_block_is_read_whole_by_the_gpu_metrics_reader(tmp_path):
-    from hyperloom_common.gpu_telemetry import gpu_monitor
-    from hyperloom_common.power_recording import PowerRecording, RecorderScope
-    from hyperloom.rounds.gpu.gpu_metrics import gpu_metrics_from_report
-
-    fast = [(float(t), 0.0, 4, 700.0, 62.0, 50.0, 1730.0, 2000.0, 52790.0, 98.0, 30.0, 2.5e11, 1e7) for t in range(3)]
-    recording = PowerRecording(
-        host="h",
-        started_unix=0.0,
-        unix_offset=0.0,
-        ended_mono=3.0,
-        scope=RecorderScope(gpus=(4,)),
-        recorder={},
-        marks=[("measured", 0.0, 0.0)],
-        fast=fast,
-        vram_total_b={4: 3.0e11},
-    )
-    metrics = gpu_metrics_from_report({"gpu_monitor": [block.as_dict() for block in gpu_monitor(recording)]})
-    assert all(value is not None for value in metrics.values()), metrics
-    assert (metrics["avg_power_w"], metrics["max_temp_c"], metrics["avg_gpu_util_pct"]) == (700.0, 62.0, 98.0)

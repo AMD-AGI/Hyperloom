@@ -51,7 +51,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Protocol
 
-from hyperloom.sandbox import SandboxError
+from hyperloom.sandbox.socket import SandboxError
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom_common.shared_storage import (
     child_umask,

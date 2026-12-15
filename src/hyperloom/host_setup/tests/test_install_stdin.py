@@ -41,7 +41,7 @@ def test_commands_after_install_in_the_same_stdin_still_run(tmp_path: Path) -> N
         "REPO_ROOT": str(repo_root),
         "USER_DATA_PATH": str(tmp_path / "data"),
         "PYTHON": str(fake_python),
-        "INFERENCE_OPTIMIZER_FORCE_PYTHON": "1",
+        "HYPERLOOM_FORCE_PYTHON": "1",
         "STDIN_LOG": str(stdin_log),
     }
     launch = f'bash "{INSTALL_SH}"\necho "after install rc=$?"\n'

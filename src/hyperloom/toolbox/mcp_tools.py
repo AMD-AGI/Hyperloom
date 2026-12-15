@@ -46,7 +46,8 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from hyperloom.agents.framework.sources.github import MAX_OR_TERMS
+from hyperloom.contracts.toolbox import RejectionCode
+from hyperloom.toolbox.tools.github_search import MAX_OR_TERMS
 from hyperloom.common.outside_facts import (
     TUNABLEOP_ENABLED_ENV,
     TUNABLEOP_TABLE_ENV,
@@ -70,7 +71,6 @@ from hyperloom.measure.compile import LOADABLE_KERNEL_KINDS
 from hyperloom.contracts.blackboard.interfaces import Blackboard, BlackboardError, StartupBriefProvider
 from hyperloom.contracts.blackboard.records import InboxItem
 from hyperloom.contracts.toolbox import (
-    SCOPE_SPECIALIST,
     BranchSlots,
     SpecialistGrant,
     Backpressure,
@@ -81,15 +81,8 @@ from hyperloom.contracts.toolbox import (
     WorkloadKind,
 )
 from hyperloom.blackboard.tools import ERROR, blackboard_tools
-from hyperloom.toolbox.analysis import CODE_NO_EXECUTOR, AnalysisStarter
-from hyperloom.toolbox.option_reviews import (
-    NOTE_CHARS,
-    OPTIONS_UNREVIEWED_CODE,
-    OptionReviews,
-    OptionVerdict,
-    ReviewEntry,
-    ReviewRefused,
-)
+from hyperloom.toolbox.analysis import AnalysisStarter
+from hyperloom.toolbox.option_reviews import NOTE_CHARS, OptionReviews, OptionVerdict, ReviewEntry, ReviewRefused
 from hyperloom.toolbox.tools.knob_tune import KNOB_TUNE_TOOL
 from hyperloom.toolbox.tools.trace import TRACE_TOOL
 from hyperloom.toolbox.tools.upstream_pr import DEFAULT_LIMIT, MAX_LIMIT, UPSTREAM_PR_TOOL
@@ -106,7 +99,6 @@ _NULL = "null"
 _ARRAY = "array"
 _INTEGER = "integer"
 _BOOLEAN = "boolean"
-_SPECIALIST_SCOPES = frozenset({SCOPE_SPECIALIST})
 _NO_ARGUMENTS: dict[str, Any] = {"type": _OBJECT, "properties": {}, "additionalProperties": False}
 _REQUEST_ID: dict[str, Any] = {
     "type": _OBJECT,
@@ -393,25 +385,24 @@ BriefingFor = Callable[[str], StartupBriefProvider]
 class McpSpecialistTokens:
     """:class:`~hyperloom.contracts.toolbox.SpecialistTokens` on the campaign's MCP service.
 
-    One token per branch, kept in memory: asking again for a branch with a live token of the same scopes returns it,
+    One token per branch, kept in memory: asking again for a branch with a live token returns it,
     so a restarted specialist keeps working with the token its environment already has.
     """
 
     def __init__(self, server: McpServer) -> None:
         self._server = server
         self._lock = threading.Lock()
-        self._live: dict[str, tuple[frozenset[str], SpecialistGrant]] = {}
+        self._live: dict[str, SpecialistGrant] = {}
 
-    def issue(self, branch: str, scopes: frozenset[str]) -> SpecialistGrant:
+    def issue(self, branch: str) -> SpecialistGrant:
         with self._lock:
             held = self._live.get(branch)
-            if held is not None and held[0] == scopes:
-                return held[1]
-            self._server.revoke_specialist(branch)
-            token = self._server.issue_token(branch, branch, scopes)
+            if held is not None:
+                return held
+            token = self._server.issue_token(branch, branch)
             sink = functools.partial(self._server.attach_heartbeat, branch)
             grant = SpecialistGrant(self._server.url, SPECIALIST_TOKEN_ENV, token, sink)
-            self._live[branch] = (scopes, grant)
+            self._live[branch] = grant
             return grant
 
     def revoke(self, branch: str) -> None:
@@ -534,7 +525,6 @@ def _register_put_kernel_artifact(server: McpServer, toolbox: Toolbox, home: asy
         ),
         schema=_PUT_KERNEL_ARTIFACT,
         handler=_put_kernel_artifact(toolbox, home),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -543,7 +533,9 @@ def _start_analysis(
 ) -> Callable[[dict[str, Any], CallContext], Any]:
     async def handle(arguments: dict[str, Any], ctx: CallContext) -> dict[str, str]:
         if analysis is None:
-            raise ToolError(f"rejected ({CODE_NO_EXECUTOR}): this campaign runs no asynchronous tool executor")
+            raise ToolError(
+                f"rejected ({RejectionCode.NO_TOOL_EXECUTOR}): this campaign runs no asynchronous tool executor"
+            )
         call = analysis.submit_analysis(
             ctx.principal.branch,
             str(arguments["tool"]),
@@ -888,8 +880,8 @@ class SpecialistToolOptions:
     ``claim_ttl_seconds`` is how long a claim a specialist takes lives. ``toolbox_loop`` is the loop the toolbox was started on; every call to the toolbox is made on it. When omitted it is
     the running loop of the caller, so registering from the coroutine that started the toolbox is enough; without a
     running loop the toolbox is called on the loop of each request, which suits a toolbox that keeps no tasks.
-    ``learnings`` is the session's one finder of the specialists' learnings (the blackboard's ``LearningRecall``, which
-    adds past sessions' from the Experience KB); without it ``blackboard_learnings`` finds this session's only.
+    ``learnings`` is the session's one finder of the specialists' learnings (the blackboard's ``LessonRecall``, which
+    adds past sessions' lessons and learnings); without it ``blackboard_learnings`` finds this session's only.
     ``briefing_for`` gives the provider of the brief of a branch (the blackboard's ``SessionBriefs.for_branch``), called
     with the caller's branch from the token at every ``blackboard_brief``; without it the blackboard's own brief is returned.
     ``analysis`` starts ``start_analysis`` jobs (the real toolbox is one); without it that tool refuses by name.
@@ -946,7 +938,7 @@ def _register_submit_test(
     )
     if reviews is not None:
         description += (
-            f" A test that changes server arguments is refused as {OPTIONS_UNREVIEWED_CODE} while your branch's "
+            f" A test that changes server arguments is refused as {RejectionCode.OPTIONS_UNREVIEWED} while your branch's "
             f"review ({_OPTION_REVIEW_TOOL}) leaves an option the launch does not set without a verdict."
         )
     server.register(
@@ -954,7 +946,6 @@ def _register_submit_test(
         description=description,
         schema=_SUBMIT_TEST,
         handler=_submit_test(toolbox, home, reviews),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -971,7 +962,6 @@ def _register_test_queries(
         description=(_TEST_RESULT_READS_NATIVE if options.native_server else _TEST_RESULT_READS) + _TEST_RESULT_GUIDE,
         schema=_REQUEST_ID,
         handler=_test_result(blackboards, options.native_server),
-        scopes=_SPECIALIST_SCOPES,
     )
     server.register(
         "wait_test",
@@ -983,21 +973,18 @@ def _register_test_queries(
         ),
         schema=_WAIT_TEST,
         handler=_wait_test(toolbox, blackboards, home, options),
-        scopes=_SPECIALIST_SCOPES,
     )
     server.register(
         "cancel_test",
         description="Take back a test of this branch that has not finished.",
         schema=_REQUEST_ID,
         handler=_cancel_test(toolbox, blackboards, home),
-        scopes=_SPECIALIST_SCOPES,
     )
     server.register(
         "queue_state",
         description="Queue lengths by priority, running tests by branch, and the sandbox cold start time.",
         schema=_NO_ARGUMENTS,
         handler=_queue_state(toolbox, home),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -1010,7 +997,6 @@ def _register_start_analysis(
         description=_start_analysis_description(served),
         schema=_start_analysis_schema(served),
         handler=_start_analysis(analysis, home),
-        scopes=_SPECIALIST_SCOPES,
     )
     if analysis is None or not served:
         return
@@ -1026,7 +1012,6 @@ def _register_start_analysis(
         ),
         schema=_ANALYSIS_RESULT,
         handler=_analysis_result(analysis, home),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -1040,7 +1025,6 @@ def _register_poll_inbox(server: McpServer, blackboards: BlackboardFor) -> None:
         ),
         schema=_POLL_INBOX,
         handler=_poll_inbox(blackboards),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -1109,7 +1093,6 @@ def _register_option_review(server: McpServer, reviews: OptionReviews) -> None:
         ),
         schema=_OPTION_REVIEW,
         handler=_option_review(reviews),
-        scopes=_SPECIALIST_SCOPES,
     )
 
 
@@ -1124,7 +1107,6 @@ def _register_blackboard_tools(server: McpServer, blackboards: BlackboardFor, op
             handler=_blackboard_handler(
                 tool.name, blackboards, options.claim_ttl_seconds, options.learnings, options.briefing_for
             ),
-            scopes=_SPECIALIST_SCOPES,
         )
 
 

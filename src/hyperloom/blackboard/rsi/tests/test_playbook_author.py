@@ -39,7 +39,7 @@ from hyperloom.blackboard.rsi.playbook import (
     Retired,
     replaced,
 )
-from hyperloom.blackboard.rsi.session import ALREADY_RECORDED, FAILED, NO_PROFILE, WRITTEN, CloseStep
+from hyperloom.blackboard.rsi.knowledge_close import ALREADY_RECORDED, FAILED, NO_PROFILE, WRITTEN, CloseStep
 from hyperloom.blackboard.rsi.stops import stop_audit
 from hyperloom.blackboard.tests.sessions import METRIC
 

@@ -29,18 +29,16 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from hyperloom.blackboard.codec import decode
 from hyperloom.blackboard.rsi.archive import TreeArchive, written_by
 from hyperloom.blackboard.rsi.frontier import PROBATION_SHARE, PROBATION_TESTS, SETTLED_TESTS, StopRule
 from hyperloom.blackboard.rsi.history import MAX_STALL_TESTS, MIN_STALL_TESTS
-from hyperloom.blackboard.rsi.lessons import publish_record, published_records
+from hyperloom.blackboard.rsi.lessons import publish_record, published_records, read_record
 
 PLAYBOOK_FORMAT = "multibranch.scheduling-playbook"
 #: The key of the playbook a session played in its policy versions, as the scheduler records it.
@@ -251,13 +249,6 @@ class PlaybookConflict(FileExistsError):
     """Another playbook is registered under the label."""
 
 
-def _read(path: Path, kind: type, fmt: str) -> object:
-    document = json.loads(path.read_text(encoding=_ENCODING))
-    if document.get("format") != fmt:
-        raise ValueError(f"unsupported format {document.get('format')!r}")
-    return decode(kind, document.get("record"))
-
-
 class PlaybookPool:
     """The playbooks written for sessions like the archive's: ``<root>/playbooks``, beside its trees under
     ``<root>/trees``; with ``as_of``, read as it stood then, the playbooks registered, crowned and retired by then."""
@@ -270,7 +261,7 @@ class PlaybookPool:
     def beside(cls, archive: TreeArchive) -> PlaybookPool:
         """The pool beside ``archive``, read as of the time it is."""
 
-        return cls(archive.root.parent, archive.as_of)
+        return cls(archive.base, archive.as_of)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> PlaybookPool | None:
@@ -296,7 +287,7 @@ class PlaybookPool:
         path = self.root / f"{playbook.label}.json"
         if publish_record(path, PLAYBOOK_FORMAT, playbook):
             return playbook
-        held = _read(path, Playbook, PLAYBOOK_FORMAT)
+        held = read_record(path, Playbook, PLAYBOOK_FORMAT)
         if not isinstance(held, Playbook) or (held.numbers, held.rules) != (playbook.numbers, playbook.rules):
             raise PlaybookConflict(f"another playbook is registered as {playbook.label}")
         return held

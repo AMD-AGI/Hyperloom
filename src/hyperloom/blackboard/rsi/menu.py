@@ -70,6 +70,7 @@ from hyperloom.contracts.blackboard.records import (
 from hyperloom.contracts.blackboard.vocab import ClaimStatus
 from hyperloom.blackboard.codec import key_sorted
 from hyperloom.blackboard.families import (
+    record_family,
     ANY_LAYER,
     OP_FAMILIES,
     Component,
@@ -79,7 +80,7 @@ from hyperloom.blackboard.families import (
     family_of,
     op_family,
 )
-from hyperloom.blackboard.rsi.archive import SearchTree
+from hyperloom.blackboard.rsi.archive import SearchTree, TreeArchive, archived_history
 from hyperloom.blackboard.rsi.family_stats import (
     MAX_TRIALS,
     PRIOR_TRIALS,
@@ -161,15 +162,6 @@ def profiled_commit(snapshot: BlackboardSnapshot, commit: str) -> str:
     return next((item for item in (commit, *snapshot.lineage.ancestry(commit)) if item in snapshot.op_shares), "")
 
 
-def record_family(snapshot: BlackboardSnapshot, record: TestRecord) -> Family | None:
-    """The family of a test of the session, read off its intent and its change; ``None`` without its intent."""
-
-    intent = snapshot.intents.get(record.request.intent_fingerprint or "")
-    if intent is None:
-        return None
-    return family_of(intent.target, intent.mechanism, intent.layer, record.request.delta)
-
-
 @dataclass
 class _Seen:
     """What this session's explore tests of a family came to: commits, misses (one elsewhere counting less), the
@@ -184,7 +176,7 @@ class _Seen:
 def _seen(snapshot: BlackboardSnapshot, commit: str) -> dict[Family, _Seen]:
     found: dict[Family, _Seen] = {}
     for record in snapshot.records:
-        family = record_family(snapshot, record) if explored(record) else None
+        family = record_family(record, snapshot.intents) if explored(record) else None
         if family is None:
             continue
         seen = found.setdefault(family, _Seen())
@@ -347,7 +339,7 @@ def _marks(snapshot: BlackboardSnapshot, branch: str, commit: str) -> dict[Famil
 
     for record in snapshot.records:
         if record.request.parent_commit == commit:
-            mark(record_family(snapshot, record), TRIED_HERE)
+            mark(record_family(record, snapshot.intents), TRIED_HERE)
     for claim in snapshot.claims:
         if claim.status is ClaimStatus.HELD and claim.holder != branch:
             intent = claim.intent
@@ -357,7 +349,7 @@ def _marks(snapshot: BlackboardSnapshot, branch: str, commit: str) -> dict[Famil
     records = {record.request_id: record for record in snapshot.records}
     for item in snapshot.committed:
         if item.merged_into in line and item.request_id in records:
-            mark(record_family(snapshot, records[item.request_id]), ON_INTEGRATION)
+            mark(record_family(records[item.request_id], snapshot.intents), ON_INTEGRATION)
     return found
 
 
@@ -368,7 +360,7 @@ def _code_tests(snapshot: BlackboardSnapshot, commit: str) -> dict[tuple[str, Me
     found: dict[tuple[str, Mechanism], list[bool]] = {}
     for record in sorted(snapshot.records, key=lambda item: item.requested_at):
         here = explored(record) and record.request.parent_commit == commit
-        family = record_family(snapshot, record) if here else None
+        family = record_family(record, snapshot.intents) if here else None
         if family is not None and family.layer in CODE_LAYERS:
             found.setdefault((family.target, family.mechanism), []).append(record.commit_id is not None)
     return found
@@ -382,7 +374,7 @@ def _committed_on(snapshot: BlackboardSnapshot, commit: str) -> set[tuple[str, M
     found = set()
     for item in snapshot.committed:
         record = records.get(item.request_id) if item.commit_id in line else None
-        family = record_family(snapshot, record) if record is not None else None
+        family = record_family(record, snapshot.intents) if record is not None else None
         if family is not None and family.layer in CODE_LAYERS:
             found.add((family.target, family.mechanism))
     return found
@@ -630,7 +622,7 @@ def direction_note(
     here = sum(
         1
         for record in snapshot.records
-        if record.request.parent_commit == intent.parent_commit and record_family(snapshot, record) == family
+        if record.request.parent_commit == intent.parent_commit and record_family(record, snapshot.intents) == family
     )
     tried = f"; tests of it on this commit: {here}" if here else ""
     archived = evidence.archived.get(family)
@@ -756,7 +748,20 @@ class DirectionMenus:
         return direction_note(snapshot, intent, delta, self.evidence(snapshot), self._given.get(intent.branch))
 
 
+def session_menus(metric: str, reports: Path | None, source_changes: bool = True) -> DirectionMenus | None:
+    """The session's direction menus, for ``SessionBriefs(menus=...)``: over the archive a running session reads,
+    read once, each menu logged to ``<reports>/menus.jsonl`` for CLOSE to read, its code list only where the session
+    keeps ``source_changes``; ``None`` without an archive, where a session is briefed as one without the RSI."""
+
+    target = TreeArchive.read_from_env()
+    if target is None:
+        return None
+    log_to = MenuLog(reports / MENU_LOG) if reports is not None else None
+    return DirectionMenus(archived_history(target), metric, log_to, source_changes)
+
+
 __all__ = [
+    "session_menus",
     "CODE",
     "CODE_LAYER",
     "CODE_LAYERS",
@@ -787,5 +792,4 @@ __all__ = [
     "explored",
     "in_control",
     "profiled_commit",
-    "record_family",
 ]

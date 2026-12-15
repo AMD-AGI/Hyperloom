@@ -36,8 +36,9 @@ _PRIVATE_MODE = 0o600
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def _open_below(base: Path, parts: Sequence[str], *, create: bool) -> int:
-    """Open ``base`` then each of ``parts`` as a directory, never through a symlink; return the last fd.
+def _open_below(base: Path, parts: Sequence[str]) -> int:
+    """Open ``base`` then each of ``parts`` as a directory, made when missing, never through a symlink; return the
+    last fd.
 
     ``base`` itself is refused when it is a link (a link above it is followed): a less-privileged process that writes
     the directory holding it can swap it for a link to anywhere.
@@ -45,9 +46,8 @@ def _open_below(base: Path, parts: Sequence[str], *, create: bool) -> int:
     fd = os.open(base, _DIR_FLAGS)
     try:
         for name in parts:
-            if create:
-                with contextlib.suppress(FileExistsError):
-                    os.mkdir(name, 0o777, dir_fd=fd)
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(name, 0o777, dir_fd=fd)
             nxt = os.open(name, _DIR_FLAGS, dir_fd=fd)
             os.close(fd)
             fd = nxt
@@ -87,7 +87,7 @@ def create_nofollow(base: Path, rel: Sequence[str], *, mode: int = _PRIVATE_MODE
     ``O_EXCL``. ``mode`` (owner-only by default) is subject to the process umask.
     """
     *dirs, name = rel
-    dir_fd = _open_below(base, dirs, create=True)
+    dir_fd = _open_below(base, dirs)
     try:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(name, dir_fd=dir_fd)
@@ -152,12 +152,14 @@ def _stage_transformed(source: IO[str], dir_fd: int, staged: str, transform: Cal
     return changed
 
 
-def append_text_nofollow(base: Path, rel: Sequence[str], text: str, *, mode: int = _PRIVATE_MODE) -> None:
+def append_text_nofollow(base: Path, rel: Sequence[str], text: str) -> None:
     """Append ``text`` to the regular file ``base/<rel...>``, creating it; refuse a symlink or a multiply linked file."""
     *dirs, name = rel
-    dir_fd = _open_below(base, dirs, create=True)
+    dir_fd = _open_below(base, dirs)
     try:
-        fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=dir_fd)
+        fd = os.open(
+            name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, _PRIVATE_MODE, dir_fd=dir_fd
+        )
     finally:
         os.close(dir_fd)
     with os.fdopen(fd, "a", encoding="utf-8") as handle:
@@ -165,14 +167,6 @@ def append_text_nofollow(base: Path, rel: Sequence[str], text: str, *, mode: int
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise OSError(errno.EINVAL, "not a plain regular file", str(Path(base, *rel)))
         handle.write(text)
-
-
-def relative_posix(path: Path, root: Path) -> str:
-    """``path`` relative to ``root`` as a POSIX string, both resolved; ``str(path)`` when it is not under ``root``."""
-    try:
-        return path.resolve().relative_to(root.resolve()).as_posix()
-    except (ValueError, OSError):
-        return str(path)
 
 
 def file_sha256(path: Path) -> str:

@@ -7,7 +7,7 @@ A brief that only names a direction (target, mechanism, layer) leaves a speciali
 the line names the arguments and environment set or removed, the components moved or patched, and the kernels added
 or dropped, in the order :func:`hyperloom.contracts.recipe.apply` applies them.
 
-:func:`same_recipe` is the one rule for two recipes being the same, which a merge writes as a new commit: a replay
+:func:`delta_layer` is the one rule for the layer a delta reaches. :func:`same_recipe` is the one rule for two recipes being the same, which a merge writes as a new commit: a replay
 asks it of a champion and a head, FINAL of two candidates.
 """
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import PurePosixPath
 
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.recipe import (
     ArgsMode,
     ComponentChange,
@@ -92,4 +93,12 @@ def same_recipe(first: Recipe, second: Recipe) -> bool:
     return not (change.args or change.envs) and rest == RecipeDelta()
 
 
-__all__ = ["NO_CHANGE", "describe_change", "same_recipe"]
+def delta_layer(delta: RecipeDelta) -> IntentLayer:
+    """The deepest layer ``delta`` reaches, the one a replay of it claims."""
+
+    if delta.add_kernels or delta.remove_kernels:
+        return IntentLayer.KERNEL
+    return IntentLayer.SOURCE if delta.components else IntentLayer.CONFIG
+
+
+__all__ = ["NO_CHANGE", "delta_layer", "describe_change", "same_recipe"]

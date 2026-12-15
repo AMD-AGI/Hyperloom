@@ -10,28 +10,21 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from hyperloom.contracts.measurement import PhaseTiming
+from hyperloom.contracts.measurement import PhaseTiming, RoundPhase
 from hyperloom.measure import log_causes
 from hyperloom.measure.accuracy import read_accuracy
 from hyperloom.measure.boot_watch import BOOT_CANCEL_REASON, BootGuard
 from hyperloom.measure.failures import FailureClassification, FailureEvidence, StepFailure, classify_test_failure
 from hyperloom.measure.phases import PhaseRecorder
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC, SERVER_BOOT_TIMEOUT_RC
-from hyperloom.measure.round_marks import ROLE_WARMUP, step_failure
+from hyperloom.measure.round_marks import step_failure
 from hyperloom.measure.second_tracer import SecondTracer as _Tracer
 from hyperloom.measure.socket import RoundOutcome, TestCall
-from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
 from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
-from hyperloom.rounds.grid.grid_base import VariantResult
-from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
+from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR, VariantResult
+from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, stop_returncode
 
-#: Return codes of rounds the run itself stopped, keyed by the class the result carries.
-_STOP_RETURNCODES = {
-    SESSION_TIME_EXHAUSTED_CLASS: SESSION_TIME_EXHAUSTED_RETURNCODE,
-    ORCHESTRATOR_CANCELLED_CLASS: ORCHESTRATOR_CANCELLED_RETURNCODE,
-}
 _BOOT_ONLY_NOTE = "server_lifecycle_boot_only"
-ACCURACY = "accuracy"
 #: What ``run_grid`` writes on a point whose warmup round it discarded, with the throughput of that round.
 _WARMUP_DISCARDED = "run_grid_warmup_discarded_first"
 _WARMUP_TPUT = "warmup_round_tput"
@@ -65,7 +58,7 @@ class Run:
     def add(self, point: int, result: VariantResult) -> bool:
         """Record one result; say whether the test must go on."""
         self.results.append((point, result))
-        stop = _STOP_RETURNCODES.get(result.error_class)
+        stop = stop_returncode(result.error_class)
         if stop is not None:
             self.stopped_rc = stop
         return stop is None
@@ -92,7 +85,7 @@ def stamped_phases(run: Run) -> tuple[PhaseTiming, ...]:
 def _result_returncode(result: VariantResult) -> int:
     if result.returncode is not None:
         return int(result.returncode)
-    stop = _STOP_RETURNCODES.get(result.error_class)
+    stop = stop_returncode(result.error_class)
     if stop is not None:
         return stop
     return 1 if is_failure(result) else 0
@@ -113,7 +106,9 @@ def _warmup_round_outcome(point: int, result: VariantResult, workspace: Path) ->
         if result.output_throughput is not None:
             discarded.append(f"{_WARMUP_TPUT}:{float(result.output_throughput):.1f}")
         warnings = [*discarded, *warnings]
-    return RoundOutcome(point, ROLE_WARMUP, workspace, _result_returncode(result), nonfatal_warnings=tuple(warnings))
+    return RoundOutcome(
+        point, RoundPhase.WARMUP, workspace, _result_returncode(result), nonfatal_warnings=tuple(warnings)
+    )
 
 
 def _rounds(run: Run, point: int, result: VariantResult) -> list[RoundOutcome]:
@@ -122,14 +117,16 @@ def _rounds(run: Run, point: int, result: VariantResult) -> list[RoundOutcome]:
         return [_warmup_round_outcome(point, result, workspace)]
     if result is run.evaluation:  # no scores from an evaluation that failed
         scores, warnings = () if is_failure(result) else read_accuracy(workspace), tuple(result.nonfatal_warnings)
-        return [RoundOutcome(point, ACCURACY, workspace, _eval_returncode(result), scores, warnings)]
+        return [RoundOutcome(point, RoundPhase.ACCURACY, workspace, _eval_returncode(result), scores, warnings)]
     rounds = []
     if any(w == _WARMUP_DISCARDED for w in result.nonfatal_warnings):
-        rounds.append(RoundOutcome(point, ROLE_WARMUP, workspace.parent / "warmup_round", 0))
+        rounds.append(RoundOutcome(point, RoundPhase.WARMUP, workspace.parent / WARMUP_ROUND_DIR, 0))
     if result.note != _BOOT_ONLY_NOTE:
-        rounds.append(RoundOutcome(point, "measure", workspace, _result_returncode(result)))
+        rounds.append(RoundOutcome(point, RoundPhase.MEASURE, workspace, _result_returncode(result)))
     if run.call.accuracy and not run.evaluates_apart and not is_failure(result):
-        rounds.append(RoundOutcome(point, ACCURACY, workspace, _eval_returncode(result), read_accuracy(workspace)))
+        rounds.append(
+            RoundOutcome(point, RoundPhase.ACCURACY, workspace, _eval_returncode(result), read_accuracy(workspace))
+        )
     if rounds:
         rounds[0] = dataclasses.replace(rounds[0], nonfatal_warnings=tuple(result.nonfatal_warnings))
     return rounds
@@ -143,7 +140,7 @@ def _clean_returncode(run: Run) -> int:
 def _boot_timeout_detail(run: Run, failing: list[VariantResult]) -> str:
     """What the boot guard saw when it ended the test, or ``""`` when it did not: the limit, the time aiter's module builds
     were left out of it, and where the log stopped."""
-    if run.boot is None or run.boot.expired_after is None or run.stopped_rc != ORCHESTRATOR_CANCELLED_RETURNCODE:
+    if run.boot is None or run.boot.expired_after is None or run.stopped_rc != RUN_CANCELLED_RETURNCODE:
         return ""
     logs = [log_causes.log_tail(result.server_log_path) for result in failing]
     ends = log_causes.last_line(next((text for text in logs if text), ""))

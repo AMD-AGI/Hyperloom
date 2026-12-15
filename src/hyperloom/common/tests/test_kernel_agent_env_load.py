@@ -45,16 +45,16 @@ class TestKernelAgentEnvLoad:
         ):
             monkeypatch.delenv(var, raising=False)
 
-    def test_skipped_when_no_user_data_path(self):
-        outcome = cli_preflight_env.load_kernel_agent_env_if_written()
-        assert outcome["status"] == "skipped"
-        assert outcome["skip_reason"] == "kernel_agent_env_missing"
+    def test_skipped_when_no_user_data_path(self, capsys):
+        cli_preflight_env.load_kernel_agent_env_if_written()
+        assert "INFERENCEX_PATH" not in os.environ
+        assert capsys.readouterr().out == ""
 
-    def test_skipped_when_env_file_missing(self, tmp_path, monkeypatch):
+    def test_skipped_when_env_file_missing(self, tmp_path, monkeypatch, capsys):
         _installed_env_file(tmp_path, monkeypatch)
-        outcome = cli_preflight_env.load_kernel_agent_env_if_written()
-        assert outcome["status"] == "skipped"
-        assert outcome["detail"]["env_file"] is None
+        cli_preflight_env.load_kernel_agent_env_if_written()
+        assert "INFERENCEX_PATH" not in os.environ
+        assert capsys.readouterr().out == ""
 
     @pytest.mark.parametrize(
         "contents",
@@ -132,6 +132,6 @@ class TestKernelAgentEnvLoad:
         )
         monkeypatch.setenv("KERNEL_AGENT_ENV", str(custom))
         monkeypatch.setenv("USER_DATA_PATH", "/nonexistent/should-not-be-used")
-        outcome = cli_preflight_env.load_kernel_agent_env_if_written()
+        cli_preflight_env.load_kernel_agent_env_if_written()
 
-        assert outcome["detail"]["env_file"] == str(custom)
+        assert os.environ["INFERENCEX_PATH"] == "/file/InferenceX"

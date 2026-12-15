@@ -13,7 +13,7 @@ import pytest
 from hyperloom.contracts.measurement import Purpose, TestRequest, Validity
 from hyperloom.contracts.recipe import Recipe
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
-from hyperloom.contracts.toolbox import REJECTION_CODES, RequestRejected
+from hyperloom.contracts.toolbox import RejectionCode, RequestRejected
 from hyperloom.toolbox.tests.helpers import (
     IMAGE,
     PARENT,
@@ -23,6 +23,9 @@ from hyperloom.toolbox.tests.helpers import (
     req,
     settle,
 )
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 #: The commit branch ``b1`` moved to; ``PARENT`` is the commit it left.
 HEAD = "c1"
@@ -48,7 +51,7 @@ async def test_an_explore_on_a_commit_its_branch_has_left_is_refused_naming_the_
 
     refused = await _refusal(rig, req("b1"))
 
-    assert refused.code == CODE and CODE in REJECTION_CODES
+    assert refused.code == CODE and CODE in _CODES
     assert HEAD in refused.reason and PARENT in refused.reason
     assert rig.planner.calls == [], "nothing is compiled for a test that cannot land"
 

@@ -35,9 +35,9 @@ from hyperloom.common.isolation.agent_isolation import (
 )
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV, RunAs, RunAsError
 from hyperloom.hosted.campaign import parse_campaign
-from hyperloom.measure.local_templates import local_runner_template
-from hyperloom.agent_runtime import agent_runner
-from hyperloom.agent_runtime.launch_env import LaunchPlace, prepare_launch, resolve_launch_isolation
+from hyperloom.measure.local_templates import launch_env, local_runner_template
+from hyperloom.specialist.launch import agent_runner
+from hyperloom.specialist.launch.launch_env import LaunchPlace, prepare_launch, resolve_launch_isolation
 from hyperloom.sandbox.card_occupancy import CardGuard
 from hyperloom.contracts.toolbox import BranchLease
 from hyperloom.session import launch_isolation as launch_isolation_module
@@ -143,9 +143,27 @@ def _choosers_give(monkeypatch: pytest.MonkeyPatch, *, confined: bool) -> None:
         return BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ())) if confined else NoIsolation(SANDBOX_WHY)
 
     monkeypatch.setattr(launch_isolation_module, "choose_sandbox_isolation", sandbox)
-    monkeypatch.setattr(
-        launch_isolation_module, "local_test_isolation", lambda: (BWRAP, ()) if confined else (NONE, TEST_WHY)
-    )
+
+    def test() -> BwrapIsolation | NoIsolation:
+        return BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ())) if confined else NoIsolation(TEST_WHY)
+
+    monkeypatch.setattr(launch_isolation_module, "choose_test_isolation", test)
+
+
+def test_a_test_the_chooser_refuses_on_this_hosts_cards_is_recorded_refused_naming_why(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _runner_gives(monkeypatch, AccountIsolation(ACCOUNT_RUN_AS))
+    _choosers_give(monkeypatch, confined=True)
+
+    def refused() -> BwrapIsolation:
+        raise IsolationRefused(TEST_WHY)
+
+    monkeypatch.setattr(launch_isolation_module, "choose_test_isolation", refused)
+
+    isolation = launch_isolation(local=True)
+
+    assert (isolation.tests, isolation.reasons) == (REFUSED, TEST_WHY)
 
 
 def test_sandboxes_and_tests_on_this_hosts_cards_are_recorded_under_bubblewrap_where_their_choosers_give_it(
@@ -302,7 +320,7 @@ def test_the_record_of_the_tests_is_what_a_test_sandbox_on_this_host_reaches(tmp
 
     line = REACHES.format(pid=os.getpid())
     probe = ("/bin/sh", "-c", f'({line}) > "$HYPERLOOM_SANDBOX_ROOT/out/reached"')
-    template = replace(local_runner_template("runner-1", gpus=0), command=probe)
+    template = replace(local_runner_template("runner-1", gpus=0, envs=launch_env()), command=probe)
     session: Any = SimpleNamespace(session_dir=str(tmp_path / "session"), hostname="node-1")
     options = LocalOptions(framework_configs="", card_guard=CardGuard.OBSERVE)
     provider = local_hosted._provider(session, (0,), template, options, None)

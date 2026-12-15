@@ -44,17 +44,20 @@ from hyperloom.sandbox.tests.test_sandbox_e2b import (
 )
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import LeaseCharge
-from hyperloom.contracts.toolbox import REJECTION_CODES, BranchLease, MeasurementCapacity, RequestRejected
+from hyperloom.contracts.toolbox import RejectionCode, BranchLease, MeasurementCapacity, RequestRejected
+from hyperloom.hosted.host_info import GrantLimits
 from hyperloom.toolbox.hosted_leases import (
     LEASE_PURPOSE,
     LIFETIME_MARGIN_SEC,
     RUN_ID_KEY,
     DevSession,
-    GrantLimits,
     HostedBranchLeases,
     LeaseTuning,
     lease_shortfall,
 )
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 #: The ``dev`` templates by card count; the names are opaque, the cards are the keys.
 _BY_CARDS = {1: "run-dev-a1", 2: "run-dev-b7", 4: "run-dev-c3", 8: "run-dev-d0"}
@@ -195,7 +198,7 @@ async def test_a_lease_has_the_sessions_cards_and_nothing_is_created_for_another
     hosted = make(tp=2)
     with pytest.raises(RequestRejected) as refused:
         await hosted.leases.lease("b02", asked, charge=LeaseCharge(LeaseKind.DEV, "b02"))
-    assert refused.value.code == "invalid_request" and "invalid_request" in REJECTION_CODES
+    assert refused.value.code == "invalid_request" and "invalid_request" in _CODES
     assert hosted.provider.creates == [] and hosted.running() == []
     assert hosted.leases.capacity().leased_cards == 0
 
@@ -241,7 +244,7 @@ async def test_a_branch_that_holds_a_lease_cannot_take_a_second(make: Make) -> N
     await hosted.leases.lease("b02", 2, charge=LeaseCharge(LeaseKind.DEV, "b02"))
     with pytest.raises(RequestRejected) as refused:
         await hosted.leases.lease("b02", 2, charge=LeaseCharge(LeaseKind.DEV, "b02"))
-    assert refused.value.code == "lease_exists" and "lease_exists" in REJECTION_CODES
+    assert refused.value.code == "lease_exists" and "lease_exists" in _CODES
     assert len(hosted.running()) == 1 and hosted.leases.capacity().leased_cards == 2
 
 
@@ -252,7 +255,7 @@ async def test_a_lease_that_would_leave_less_than_one_test_needs_is_refused_befo
     first = await hosted.leases.lease("b02", 2, charge=LeaseCharge(LeaseKind.DEV, "b02"))
     with pytest.raises(RequestRejected) as refused:
         await hosted.leases.lease("b03", 2, charge=LeaseCharge(LeaseKind.DEV, "b03"))
-    assert refused.value.code == "lease_leaves_no_measurement" and "lease_leaves_no_measurement" in REJECTION_CODES
+    assert refused.value.code == "lease_leaves_no_measurement" and "lease_leaves_no_measurement" in _CODES
     assert len(hosted.provider.creates) == 1 and hosted.leases.capacity().leased_cards == 2
     await hosted.leases.release(first.lease_id)
     assert (await hosted.leases.lease("b03", 2, charge=LeaseCharge(LeaseKind.DEV, "b03"))).remaining_cards == 2

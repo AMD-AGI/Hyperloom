@@ -25,6 +25,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import (
     BuildCharge,
     BuildPayment,
@@ -51,8 +52,6 @@ from hyperloom.toolbox.submission_log import LogEntry
 
 logger = logging.getLogger(__name__)
 
-BUILD_AFTER_DEADLINE = "build_after_deadline"
-TEST_AFTER_DEADLINE = "test_after_deadline"
 _RESULT = "result"
 
 
@@ -176,9 +175,9 @@ class PendingBuilds:
         if unready:
             raise RequestRejected(
                 f"the {component} build (eta {eta:.0f} s) and one test ({test_seconds:.0f} s) {past}",
-                BUILD_AFTER_DEADLINE,
+                RejectionCode.BUILD_AFTER_DEADLINE,
             )
-        raise RequestRejected(f"one test ({test_seconds:.0f} s) {past}", TEST_AFTER_DEADLINE)
+        raise RequestRejected(f"one test ({test_seconds:.0f} s) {past}", RejectionCode.TEST_AFTER_DEADLINE)
 
     def wait(self, request_id: str, needs: tuple[BuildNeed, ...]) -> bool:
         """Start or join the builds ``request_id`` needs; whether it must wait for any (False: all ready now)."""
@@ -388,13 +387,11 @@ def build_failure_result(request_id: str, end: BuildEnd, builds: tuple[BuildChar
 
 
 __all__ = [
-    "BUILD_AFTER_DEADLINE",
     "BuildDriver",
     "BuildEnd",
     "BuildHooks",
     "BuildNeed",
     "PendingBuilds",
-    "TEST_AFTER_DEADLINE",
     "build_failure_result",
     "median_test_seconds",
 ]

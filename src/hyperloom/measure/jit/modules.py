@@ -45,22 +45,19 @@ from hyperloom.common.outside_facts import (
     AITER_META_MARKER_DIR,
 )
 from hyperloom.measure.jit.key import CONFIG_FILE, build_surface, entry_env_names, env_names_in, without_card_arch
+from inference_suite.server_log import is_cktile_module
 
 __all__ = [
-    "CKTILE_MODULE_BUILD_LIMIT_SEC",
     "CKTILE_MODULE_SECONDS",
     "CONFIG_FILE",
     "ESTIMATED_MODULE_SECONDS",
     "MAX_REBUILD_SECONDS",
-    "MODULE_BUILD_LIMIT_SEC",
     "TABLE_GEMM_MODULE_SECONDS",
     "SourceTree",
     "Touched",
     "build_env_names",
     "config_path",
     "env_touched_entries",
-    "is_cktile_module",
-    "module_build_limit_sec",
     "module_build_seconds",
     "prebuilt_names",
     "read_config",
@@ -81,12 +78,6 @@ CKTILE_MODULE_SECONDS = 680
 #: ``targeted_build`` gives aiter 40 minutes to build in; a patch whose touched modules would
 #: take longer than that to rebuild before its test starts is refused when the test is accepted.
 MAX_REBUILD_SECONDS = 40 * 60
-#: How long a timer that ends a hang lets one module build (:func:`module_build_limit_sec`): over twice the longest build
-#: of its kind before a server is ready, so only a hung build trips it.
-MODULE_BUILD_LIMIT_SEC = 600
-#: A CK-tile module, whose build is slowest when several tests build at once.
-CKTILE_MODULE_BUILD_LIMIT_SEC = 2700
-_CKTILE = "cktile"
 _TABLE_GENERATOR = "gen_instances"
 _TABLE_READS = ("AITER_CONFIGS.", "--tune_file")
 _PLACEHOLDERS = {
@@ -415,12 +406,6 @@ def env_touched_entries(
     return frozenset(touched)
 
 
-def is_cktile_module(name: str) -> bool:
-    """Whether ``name`` (an entry of the module config, or a name aiter makes from one) is one of aiter's CK-tile modules,
-    ``module_gemm_a8w8_bpreshuffle_cktile`` and the like: the slowest kind of build."""
-    return _CKTILE in name
-
-
 def module_build_seconds(name: str, config: Mapping[str, Any]) -> int:
     """What building the module ``name`` (an entry of ``config``, or a name aiter makes from one) typically takes on a
     card: a CK-tile module's, a tuned-table GEMM's, or any other module's (see the constants)."""
@@ -430,11 +415,6 @@ def module_build_seconds(name: str, config: Mapping[str, Any]) -> int:
     if owner is not None and _table_generated(config[owner]):
         return TABLE_GEMM_MODULE_SECONDS
     return ESTIMATED_MODULE_SECONDS
-
-
-def module_build_limit_sec(name: str) -> int:
-    """How long a timer that ends a hang lets the module ``name`` build before it counts the build as hung."""
-    return CKTILE_MODULE_BUILD_LIMIT_SEC if is_cktile_module(name) else MODULE_BUILD_LIMIT_SEC
 
 
 def _table_generated(entry: Any) -> bool:

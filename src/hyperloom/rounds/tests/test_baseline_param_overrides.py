@@ -94,7 +94,7 @@ def test_materialize_config_with_envs_keeps_the_point_script_without_override(tm
 
 def test_materialize_writes_operator_extra_env_but_not_its_credentials_into_vllm_yaml(tmp_path, monkeypatch):
     monkeypatch.setenv(
-        "INFERENCE_OPTIMIZER_EXTRA_ENV",
+        "HYPERLOOM_EXTRA_ENV",
         '{"VLLM_USE_BREAKABLE_CUDAGRAPH": "0", "KB_STORE_TOKEN": "kb-secret"}',
     )
     base = tmp_path / "base.yaml"
@@ -292,7 +292,7 @@ def _seed_reference(tmp_path, monkeypatch, *, server_args: str = "", envs: dict 
     sd = tmp_path / "session"
     sd.mkdir(parents=True, exist_ok=True)
     freeze_session_base(sd, args=server_args.split(), env=envs)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(sd))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(sd))
 
 
 def test_reference_base_seeds_lowest_priority(tmp_path, monkeypatch):

@@ -33,7 +33,7 @@ from hyperloom_kb.schema import (
     Provenance,
     RenderedRef,
 )
-from hyperloom_kb.remote import ExperienceStart, ReadQuery
+from hyperloom_kb.remote import ReadQuery
 from hyperloom_kb.knowledge_read import LLMQueryPlanner, PlannerConfiguration
 from hyperloom_kb.http_service import create_http_server
 from hyperloom_kb.identity import derive_experience_id
@@ -320,33 +320,22 @@ def test_a_file_field_is_kept_by_the_kb_and_a_read_renders_the_path_it_is_read_f
     artifact.write_bytes(content)
     app = _app(tmp_path / "service", schema)
 
+    ref = FileRef("profile.json", hashlib.sha256(content).hexdigest(), len(content))
+    record = replace(
+        _experience(schema, run_id="run-file"),
+        change={"knob": "page_size", "summary": "Test page_size.", "artifact": ref},
+        rationale={"reasoning": "The profile shows paged attention dominating decode."},
+    )
+
     with RunningServer(app) as url:
         client = _client(url, tmp_path)
-        session = RemoteExperienceKB(client, schema).begin(
-            ExperienceStart(
-                run_id="run-file",
-                seq=0,
-                objective="throughput@v1",
-                provenance=Provenance("service-test", "1"),
-                identity={"model": "qwen3", "gpu": "mi325x"},
-                baseline={"config": "default", "value": 100.0},
-                created_at=NOW,
-            )
-        )
-        session.decide(
-            change={"knob": "page_size", "summary": "Test page_size.", "artifact": artifact},
-            rationale={"reasoning": "The profile shows paged attention dominating decode."},
-        )
-        session.complete(outcome={"decision": "keep", "value": 110.0}, completed_at=NOW)
-        receipt = session.publish()
+        receipt = RemoteExperienceKB(client, schema).publish(record, {ref.sha256: artifact})
         artifact.unlink()
         read = client.read(ReadQuery(DECISION, _read_context()))
-        held = client.missing_files(session.record.files())
+        held = client.missing_files(record.files())
 
-    ref = FileRef("profile.json", hashlib.sha256(content).hexdigest(), len(content))
-    rendered = _record_json(read.prompt_block, session.record.id)["change"]["artifact"]
+    rendered = _record_json(read.prompt_block, record.id)["change"]["artifact"]
     assert receipt.status == "created"
-    assert session.record.change["artifact"] == ref
     assert rendered == {"file": "profile.json", "bytes": len(content), "path": str(app.file_path(ref))}
     assert Path(rendered["path"]).read_bytes() == content
     assert content.decode() not in read.prompt_block
@@ -361,33 +350,18 @@ def test_raw_logs_are_kept_by_the_kb_with_their_record_and_a_read_renders_where_
     log.write_bytes(content)
     app = _app(tmp_path / "service", schema)
 
+    ref = FileRef("benchmark.log", hashlib.sha256(content).hexdigest(), len(content))
+    record = replace(_experience(schema, run_id="run-log"), raw_logs=(ref,))
+
     with RunningServer(app) as url:
         client = _client(url, tmp_path)
-        session = RemoteExperienceKB(client, schema).begin(
-            ExperienceStart(
-                run_id="run-log",
-                seq=0,
-                objective="throughput@v1",
-                provenance=Provenance("service-test", "1"),
-                identity={"model": "qwen3", "gpu": "mi325x"},
-                baseline={"config": "default", "value": 100.0},
-                created_at=NOW,
-            )
-        )
-        session.decide(
-            change={"knob": "page_size", "summary": "Test page_size."},
-            rationale={"reasoning": "Prior evidence supports testing page_size."},
-        )
-        session.complete(outcome={"decision": "keep", "value": 110.0}, completed_at=NOW, raw_logs=[log])
-        receipt = session.publish()
+        receipt = RemoteExperienceKB(client, schema).publish(record, {ref.sha256: log})
         log.unlink()
         read = client.read(ReadQuery(DECISION, _read_context()))
         [exported] = client.export_page().items
 
-    ref = FileRef("benchmark.log", hashlib.sha256(content).hexdigest(), len(content))
-    rendered = _record_json(read.prompt_block, session.record.id)["raw_logs"]
+    rendered = _record_json(read.prompt_block, record.id)["raw_logs"]
     assert receipt.status == "created"
-    assert session.record.raw_logs == (ref,)
     assert exported["experience"]["raw_logs"] == [ref.to_dict()]
     assert rendered == [{"file": "benchmark.log", "bytes": len(content), "path": str(app.file_path(ref))}]
     assert Path(rendered[0]["path"]).read_bytes() == content
@@ -424,35 +398,15 @@ def test_notes_written_outside_the_schema_are_kept_and_rendered_like_other_text(
     schema = _declaration()
     observed = " ".join(["XGMI links saturate during the all-reduce."] * 60)
 
+    written = replace(_experience(schema, run_id="run-notes"), notes={"xgmi": observed})
+
     with RunningServer(_app(tmp_path / "service", schema)) as url:
         client = _client(url, tmp_path)
-        session = RemoteExperienceKB(client, schema).begin(
-            ExperienceStart(
-                run_id="run-notes",
-                seq=0,
-                objective="throughput@v1",
-                provenance=Provenance("service-test", "1"),
-                identity={"model": "qwen3", "gpu": "mi325x"},
-                baseline={"config": "default", "value": 100.0},
-                created_at=NOW,
-            )
-        )
-        session.decide(
-            change={"knob": "page_size", "summary": "P."},
-            rationale={"reasoning": "Prior evidence supports testing page_size."},
-        )
-        session.complete(
-            outcome={"decision": "keep", "value": 110.0},
-            reflection={"text": "Kept."},
-            completed_at=NOW,
-            notes={"xgmi": observed},
-        )
-        session.publish()
+        RemoteExperienceKB(client, schema).publish(written, {})
         read = client.read(ReadQuery(DECISION, _read_context()))
         [exported] = client.export_page().items
         schemas = client.health()["schemas"]
 
-    written = session.record
     assert schemas == {schema.schema_ref: 1}
     assert exported["experience"] == written.to_dict()
     assert _record_json(read.prompt_block, written.id)["notes"] == {"xgmi": observed}
@@ -912,42 +866,39 @@ def test_sdk_uses_only_url_and_token_with_packaged_declaration(
         kb = experience_kb_from_env({"HYPERLOOM_KB_URL": url, "HYPERLOOM_KB_TOKEN": TOKEN})
         assert isinstance(kb, RemoteExperienceKB)
         assert kb.client.config.spool_root == tmp_path / "home" / ".cache/hyperloom/kb-spool"
-        session = kb.begin(
-            ExperienceStart(
-                run_id="run-remote",
-                seq=0,
-                objective="e2e_throughput@v1",
-                provenance=Provenance("service-test", "1"),
-                identity={
-                    "model": "qwen3",
-                    "gpu": "mi325x",
-                    "framework": "vllm",
-                    "model_type": "dense",
-                    "architecture": "Qwen3ForCausalLM",
-                    "framework_version": "0.10.0",
-                    "precision": "bf16",
-                },
-                baseline={"baseline_fingerprint": "baseline-1", "value": 100.0},
-                created_at=NOW,
-            )
-        )
-        session.decide(
+        record = Experience(
+            id=derive_experience_id("service-test", "run-remote", 0),
+            run_id="run-remote",
+            seq=0,
+            created_at=NOW,
+            completed_at=NOW,
+            identity={
+                "model": "qwen3",
+                "gpu": "mi325x",
+                "framework": "vllm",
+                "model_type": "dense",
+                "architecture": "Qwen3ForCausalLM",
+                "framework_version": "0.10.0",
+                "precision": "bf16",
+            },
+            objective="e2e_throughput@v1",
+            baseline={"baseline_fingerprint": "baseline-1", "value": 100.0},
+            provenance=Provenance("service-test", "1"),
+            schema_ref=schema.schema_ref,
+            status=ExperienceStatus.COMPLETE,
+            rationale={"reasoning": "Prior evidence supports tuning page size."},
             change={
                 "change_family": "config_variant",
                 "change_fingerprint": "change-1",
                 "summary": "Tune page size.",
                 "content": '{"extra_server_args": "--page-size 32"}',
             },
-            rationale={"reasoning": "Prior evidence supports tuning page size."},
-        )
-        session.complete(
             outcome={"decision": "keep", "value": 110.0},
             reflection={"text": "The result improved."},
-            completed_at=NOW,
         )
-        receipt = session.publish()
+        receipt = kb.publish(record, {})
         read = kb.read(DECISION, _read_context(), outcome="keep")
 
     assert kb.declaration.schema_ref == app.declaration.schema_ref
     assert receipt.status == "created"
-    assert [item.id for item in read.rendered_refs] == [session.record.id]
+    assert [item.id for item in read.rendered_refs] == [record.id]

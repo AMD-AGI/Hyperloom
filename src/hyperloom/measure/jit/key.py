@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hyperloom.common.outside_facts import AITER_LOG_TUNED_CONFIG_ENV, AITER_META_MARKER_DIR
-from hyperloom.measure.docs import canonical_json
+from hyperloom_common.jsonio import canonical_json
 
 __all__ = [
     "AITER_PACKAGE",

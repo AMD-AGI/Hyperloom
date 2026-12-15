@@ -31,6 +31,7 @@ from dataclasses import asdict, astuple, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.common.outside_facts import UPSTREAM_PR_REPO_OF, kernel_knobs
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.launch.server_pins import ServerPins
@@ -48,9 +49,9 @@ from hyperloom.contracts.branch_log import BranchLogType
 from hyperloom.contracts.fork import RepairRequest
 from hyperloom.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom.contracts.sources import NativeTree
-from hyperloom.contracts.toolbox import LAUNCH_CONFIG_ONLY_CODE, WorkloadKind
+from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
-from hyperloom.rulegate.fix_case import CASE_SCRIPT
+from hyperloom.contracts.measurement import REPRO_CASE_SCRIPT
 from hyperloom.rulegate.power import (
     GPU_POWER_BUDGET_EXCEEDED,
     GPU_POWER_MAX_W,
@@ -463,7 +464,7 @@ request_ids, then call decline_repair; it is refused until such a learning exist
 A correctness fix removes a defect your branch head shows (wrong or failed outputs, a crash, a hang). It counts only \
 when the head reproduces the defect, your change removes it, and its trigger is reachable under the session's \
 workload. Declare it with its reproduction case:
-- Write {CASE_SCRIPT}, a bash script the toolbox runs against the test's server, at $HL_BASE_URL serving $HL_MODEL: \
+- Write {REPRO_CASE_SCRIPT}, a bash script the toolbox runs against the test's server, at $HL_BASE_URL serving $HL_MODEL: \
 exit 1 when the defect occurs and 0 when it does not. Any other exit is a broken case, never a fix.
 - Call fix_case with the script and your diagnosis (the defect, its trigger, why the change removes it), then \
 submit_test the fix as any candidate, passing the attachment fix_case returned in attachments.
@@ -554,6 +555,11 @@ _LATENCY_CAP = (
     "; or a mean end-to-end latency over the session's cap of {cap:g} ms (latency_budget_exceeded), or none reported "
     "(latency_unmeasured): either refuses a change, whatever it gains"
 )
+
+
+def text_version(text: str) -> str:
+    """The version of a prompt whose text is ``text``: the first :data:`VERSION_HEX` hex digits of its sha256."""
+    return hashlib.sha256(text.encode()).hexdigest()[:VERSION_HEX]
 
 
 def _scriptable_grading(latency_budget_ms: float) -> _Grading:
@@ -784,7 +790,7 @@ def role_prompt(
 
 def _laid_over(components: Sequence[str], base: str) -> tuple[str, ...]:
     """Those of ``components`` whose source lies over ``base``."""
-    return tuple(name for name in components if COMPONENT_LAYOUTS[name].spec.source_base == base)
+    return tuple(name for name in components if COMPONENT_LAYOUTS[name].source_base == base)
 
 
 _TREE = """
@@ -795,7 +801,7 @@ _LAUNCH_CONFIG_ONLY = f"""
 Launch configuration only. This session was started with --no-source-changes: the recipe it hands on goes where no \
 patch and no kernel file can follow, so it may hold nothing but server arguments and environment variables. This \
 overrides everything above, and every direction, brief and runtime message, that tells you to change code:
-- The toolbox refuses, as {LAUNCH_CONFIG_ONLY_CODE}, every test whose recipe holds a patch or a kernel artifact, \
+- The toolbox refuses, as {RejectionCode.LAUNCH_CONFIG_ONLY}, every test whose recipe holds a patch or a kernel artifact, \
 whoever submits it. A patch, a fused or rewritten kernel, a tuned table, a port of a PR and a Forge run can never \
 land here: spend nothing of your branch on one. start_analysis offers no knob_tune in this session.
 - Claim config intents only, and submit deltas that change only config.
@@ -897,7 +903,7 @@ def _checkout(component: str, test_outputs: Path, options: OptionList | None) ->
     )
     return _CHECKOUT.format(
         component=component,
-        trees=", ".join(f"{section.prefix}/" for section in COMPONENT_LAYOUTS[component].spec.sections),
+        trees=", ".join(f"{section.prefix}/" for section in COMPONENT_LAYOUTS[component].sections),
         refused=", ".join(NATIVE_BUILD_REFUSE),
         kernels=_CHECKOUT_KERNELS.format(component=component, dirs=", ".join(dirs)) if dirs else "",
         knobs=_CHECKOUT_KNOBS if knobs else "",
@@ -1124,11 +1130,11 @@ def prompt_versions() -> dict[str, str]:
         "specialist_role": "\n".join((role, *settings, _LAUNCH_CONFIG_ONLY)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),
     }
-    return {name: hashlib.sha256(text.encode()).hexdigest()[:VERSION_HEX] for name, text in texts.items()}
+    return {name: text_version(text) for name, text in texts.items()}
 
 
 def _fake_gains() -> str:
-    # Imported here: the catalog loads main's flow runtime, which importing the multi-branch command must not.
+    # Imported here: the catalog loads the stateful round modules, which importing the session command must not.
     from hyperloom.measure.fake_gain import FAKE_GAINS
 
     return "\n".join(f"- {row.shows_as} Refused as {row.refusal_code}." for row in FAKE_GAINS)
@@ -1165,6 +1171,7 @@ __all__ = [
     "SUMMARY_ENTRIES",
     "SUMMARY_ENTRY_CHARS",
     "VERSION_HEX",
+    "text_version",
     "IntegrationHeads",
     "Resume",
     "RoleServer",

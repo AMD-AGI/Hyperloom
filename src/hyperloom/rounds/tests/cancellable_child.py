@@ -11,14 +11,14 @@ from collections.abc import Sequence
 
 from hyperloom_common.proctree import collect_tree, kill_tree
 from hyperloom.common.deadline import cancel_scope_listener
-from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE
+from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE
 
 _POLL_SECONDS = 0.05
 _KILL_CONFIRM_SECONDS = 5.0
 
 
 def run_until_cancelled(cmd: Sequence[str], *, timeout_sec: float) -> int:
-    """Run ``cmd`` in a session of its own and return its returncode, or ``ORCHESTRATOR_CANCELLED_RETURNCODE`` once
+    """Run ``cmd`` in a session of its own and return its returncode, or ``RUN_CANCELLED_RETURNCODE`` once
     the published cancel scope is cancelled. Its process tree is killed, and seen gone, before this returns, while it
     still listens.
 
@@ -31,7 +31,7 @@ def run_until_cancelled(cmd: Sequence[str], *, timeout_sec: float) -> int:
             deadline = time.monotonic() + timeout_sec
             while proc.poll() is None:
                 if scope is not None and scope.cancelled:
-                    return ORCHESTRATOR_CANCELLED_RETURNCODE
+                    return RUN_CANCELLED_RETURNCODE
                 if time.monotonic() >= deadline:
                     raise subprocess.TimeoutExpired(list(cmd), timeout_sec)
                 time.sleep(_POLL_SECONDS)

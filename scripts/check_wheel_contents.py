@@ -61,7 +61,7 @@ def _check_no_excluded_packages(cfg: dict, names: list[str]) -> list[str]:
     the exclude patterns verbatim -- the same comparison ``test_packaging_lint``
     makes against the source tree, so the two cannot disagree about what a
     pattern covers. Reading literal directory *segments* out of the patterns
-    instead would put "hyperloom" and "orchestrator" in the leak vocabulary the
+    instead would put "hyperloom" and "rounds" in the leak vocabulary the
     moment a single subpackage was excluded, and condemn the whole wheel.
     """
     patterns = _excluded_package_patterns(cfg)

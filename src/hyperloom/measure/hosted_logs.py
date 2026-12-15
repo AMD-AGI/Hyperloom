@@ -30,7 +30,14 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.sandbox.socket import DirEntry, Sandbox, SandboxError, SandboxGone
-from inference_suite.contracts.layout import BOOT_ACTIVE_STAMP, PROFILE_DIR, PROFILE_TRACE_DIRS, READY_STAMP, SERVER_PID
+from inference_suite.contracts.layout import (
+    BOOT_ACTIVE_STAMP,
+    PROFILE_DIR,
+    PROFILE_TRACE_DIRS,
+    READY_STAMP,
+    SERVER_LOG,
+    SERVER_PID,
+)
 
 __all__ = [
     "DEADLINE_SEC",
@@ -74,7 +81,6 @@ ENTRIES = 5000
 #: How long one save may take, from its start: past it, the walk and the copy stop and the index lists what was kept.
 #: It runs after the attempt's own deadline and before its sandbox and cards are released.
 DEADLINE_SEC = 120.0
-_SERVER_LOG = "server.log"
 _TOTAL_REACHED = "total_bytes reached"
 
 
@@ -149,7 +155,7 @@ def save_runner_files(handle: Sandbox, root: str, output: Path) -> None:
 
 def _copy_order(item: _Found) -> tuple[bool, str]:
     """Each round's ``server.log`` first, then the rest in path order."""
-    return item.relative.rpartition("/")[2] != _SERVER_LOG, item.relative
+    return item.relative.rpartition("/")[2] != SERVER_LOG, item.relative
 
 
 class _Saver:

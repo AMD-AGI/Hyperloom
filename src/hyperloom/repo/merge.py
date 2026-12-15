@@ -51,7 +51,13 @@ from hyperloom.contracts.recipe import (
     diff,
 )
 from hyperloom.measure.framework.rows import cell
-from hyperloom.measure.compile import KernelLoadError, PatchApplyError, kernel_load_env, kernel_rows_only
+from hyperloom.measure.compile import (
+    KernelLoadError,
+    PatchApplyError,
+    kernel_load_env,
+    kernel_occupant,
+    kernel_rows_only,
+)
 from hyperloom.contracts.repo import PatchConflict, RebasedPatch, ReplacedPatch, RepoMerge, UnitedTable
 from hyperloom.repo.rebase import Files, merge_files, patch_between, renames, rewrites
 from hyperloom.toolbox.kernel_artifacts import (
@@ -285,24 +291,6 @@ def _removed_kernels(base: Recipe, candidate: Recipe, ours: Recipe) -> tuple[str
 
 def _in_slot(recipe: Recipe, slot: tuple[KernelKind, str]) -> KernelArtifact | None:
     return next((artifact for artifact in recipe.kernels if artifact.slot == slot), None)
-
-
-def kernel_occupant(recipe: Recipe, artifact: KernelArtifact) -> KernelArtifact | None:
-    """The artifact of ``recipe`` that ``artifact`` would replace or meet: the one in its slot, else the one loading
-    through the same variable, which no launch can set twice."""
-
-    in_slot = _in_slot(recipe, artifact.slot)
-    env = _load_env(artifact)
-    if in_slot is not None or env is None:
-        return in_slot
-    return next((current for current in recipe.kernels if _load_env(current) == env), None)
-
-
-def _load_env(artifact: KernelArtifact) -> str | None:
-    try:
-        return kernel_load_env(artifact)
-    except KernelLoadError:
-        return None
 
 
 def wider_table(wanted: KernelArtifact, current: KernelArtifact, table: TableBytes) -> KernelArtifact | None:
@@ -717,7 +705,6 @@ __all__ = [
     "TableBytes",
     "TableStore",
     "carry",
-    "kernel_occupant",
     "stack_kernel_slot",
     "wider_table",
 ]

@@ -19,12 +19,12 @@ from pathlib import Path, PurePosixPath
 from hyperloom.contracts.recipe import ComponentPatches, PatchRef
 from hyperloom.measure.compile import (
     BlobStore,
-    ComponentLayout,
     PackageBase,
-    PatchApplyError,
     apply_patch_stack,
+    decode_patch_text,
     patch_targets,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.contracts.sources import SourceRoot
 from hyperloom.repo.rebase import Files
 
@@ -61,7 +61,9 @@ def stack_files(
     for root, stack, touched in _by_root(component, roots, scratch):
         files.update({_upstream(root, path): _read(root.path / path) for path in touched})
         package = PackageBase(component.component, root.path, None, None)
-        applied = apply_patch_stack(stack, ComponentLayout(component.component, root.prefix), package, scratch)
+        applied = apply_patch_stack(
+            stack, ComponentLayoutSpec.single(component.component, root.prefix), package, scratch
+        )
         files.update(
             {
                 _upstream(root, entry.path): None if entry.blob is None else scratch.get(entry.blob)
@@ -84,7 +86,7 @@ def _by_root(
     parts: dict[str, list[PatchRef]] = {root.prefix: [] for root in roots}
     touched: dict[str, list[str]] = {root.prefix: [] for root in roots}
     for patch in component.patches:
-        for prefix, text in _split(_decode(scratch.get(patch.sha256), patch.path), roots, patch.path).items():
+        for prefix, text in _split(decode_patch_text(scratch.get(patch.sha256), patch.path), roots, patch.path).items():
             parts[prefix].append(PatchRef(patch.path, scratch.put(text.encode())))
             touched[prefix] += patch_targets(text, prefix, patch.path)
     return [
@@ -121,13 +123,6 @@ def _installed(roots: Sequence[SourceRoot], path: str) -> bytes | None:
 
 def _read(path: Path) -> bytes | None:
     return path.read_bytes() if path.is_file() else None
-
-
-def _decode(data: bytes, name: str) -> str:
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise PatchApplyError(f"{name} is not UTF-8 text") from error
 
 
 __all__ = ["ScratchBlobs", "stack_files"]

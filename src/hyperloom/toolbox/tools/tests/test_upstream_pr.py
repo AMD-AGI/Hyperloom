@@ -8,11 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.agents.framework.models import Candidate
 from hyperloom.frameworks import framework_registry
 from hyperloom.toolbox.tools.base import InvalidRequest, JobStatus, ToolJobs, ToolRequest
 from hyperloom.toolbox.tools.tests.sinks import RecordingSink
-from hyperloom.toolbox.tools.upstream_pr import Found, UpstreamPrSearch, UpstreamSearch, build_search, search_github
+from hyperloom.toolbox.tools.upstream_pr import (
+    Candidate,
+    Found,
+    UpstreamPrSearch,
+    UpstreamSearch,
+    build_search,
+    search_github,
+)
 
 REPO = "https://github.com/sgl-project/sglang"
 

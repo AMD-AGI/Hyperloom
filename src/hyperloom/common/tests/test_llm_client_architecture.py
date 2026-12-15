@@ -78,7 +78,6 @@ _PRUNED_DIR_NAMES = frozenset(
         "dist",
         "node_modules",
         "venv",
-        "_audit_artifacts",
         "_bypass_repo_scan_fixture",  # ephemeral kernel-resolver test fixture
         "InferenceX",
     }

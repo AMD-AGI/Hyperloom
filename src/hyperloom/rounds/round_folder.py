@@ -14,13 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.common.round_measurement import round_measurement
+from hyperloom.rounds.round_measurement import round_measurement
 from hyperloom_common.jsonio import read_json_strict
 from inference_suite.contracts import Report, RunLayout
 from inference_suite.contracts.launch import Launch
 from inference_suite.contracts.layout import REPORT_FILE
 
-from .gpu.gpu_metrics import write_gpu_metrics_from_report
+from .gpu.gpu_metrics import write_gpu_metrics
 
 
 def is_round_folder(path: Path) -> bool:
@@ -60,7 +60,7 @@ class RoundFolder:
 
     def write_gpu_metrics(self, round_dir: Path) -> str | None:
         """Write ``gpu_metrics.json`` from the report's ``gpu_monitor`` into ``round_dir``; the path, or ``None``."""
-        return write_gpu_metrics_from_report(round_dir, self.report.to_document(), source=REPORT_FILE)
+        return write_gpu_metrics(round_dir, self.report.gpu_monitor, source=REPORT_FILE)
 
 
 __all__ = ["RoundFolder", "is_round_folder", "read_round_launch"]

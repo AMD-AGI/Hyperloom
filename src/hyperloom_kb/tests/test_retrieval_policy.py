@@ -88,7 +88,7 @@ def _views(schema: ExperienceDeclaration, *records: Experience):
     return experiences, views.current_view(schema.schema_ref)
 
 
-def test_configuration_is_content_addressed_and_round_trips() -> None:
+def test_configuration_is_content_addressed() -> None:
     schema = _declaration()
     config = RetrievalConfiguration.create(
         schema.schema_ref,
@@ -97,7 +97,6 @@ def test_configuration_is_content_addressed_and_round_trips() -> None:
         shape=ResultShape(representative_policy=RepresentativePolicy.FIRST_MEMBER),
     )
 
-    assert RetrievalConfiguration.from_dict(config.to_dict()) == config
     assert set(config.capabilities) == set(RetrievalCapability)
     assert config.configuration_id.startswith("retrieval-config:sha256:")
 
@@ -117,14 +116,13 @@ def test_a_configuration_id_is_fixed_by_its_content() -> None:
     )
 
 
-def test_unbounded_render_budget_is_explicit_and_round_trips() -> None:
+def test_unbounded_render_budget_is_explicit() -> None:
     schema = _declaration()
     unbounded = RetrievalConfiguration.create(
         schema.schema_ref, "test-policy@v1", shape=ResultShape(render_budget_chars=None)
     )
 
     assert unbounded.render_budget_chars is None
-    assert RetrievalConfiguration.from_dict(unbounded.to_dict()) == unbounded
     with pytest.raises(RetrievalPolicyError, match="render_budget_chars"):
         RetrievalConfiguration.create(schema.schema_ref, "test-policy@v1", shape=ResultShape(render_budget_chars=0))
 
@@ -132,10 +130,11 @@ def test_unbounded_render_budget_is_explicit_and_round_trips() -> None:
 def test_configuration_cannot_silently_omit_fuzzy() -> None:
     schema = _declaration()
 
-    stored = RetrievalConfiguration.create(schema.schema_ref, "invalid@v1").to_dict()
+    stored = RetrievalConfiguration.create(schema.schema_ref, "invalid@v1")
+    without_fuzzy = (RetrievalCapability.EXACT, RetrievalCapability.FILTER, RetrievalCapability.SEMANTIC)
 
     with pytest.raises(RetrievalPolicyError, match="must enumerate"):
-        RetrievalConfiguration.from_dict({**stored, "capabilities": ["exact", "filter", "semantic"]})
+        replace(stored, capabilities=without_fuzzy)
 
 
 def test_fuzzy_finds_an_experience_by_its_notes() -> None:

@@ -28,9 +28,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from hyperloom.contracts.measurement import AccuracyValue, FailureClass, SandboxFacts
+from hyperloom.contracts.measurement import AccuracyValue, FailureClass, RoundPhase, SandboxFacts
 from hyperloom.measure import bundle as bundle_mod
-from hyperloom.measure.archive import MANIFEST_NAME as ARCHIVED_MANIFEST, ArchiveError, ResultArchive
+from hyperloom.measure.archive import ARCHIVE_FAILED, MANIFEST_NAME as ARCHIVED_MANIFEST, ArchiveError, DirResultArchive
 from hyperloom.measure.bundle import (
     BundleExpectation,
     MaterializeError,
@@ -41,9 +41,14 @@ from hyperloom.measure.bundle import (
 )
 from hyperloom.measure.failures import (
     RESULT_DOWNLOAD_INCOMPLETE,
+    RESULT_READ_FAILED,
+    RESULT_REJECTED,
     RUNNER_EXITED,
+    RUNNER_LOST,
     RUNNER_START_TIMEOUT,
     SANDBOX_ACQUIRE_TIMEOUT,
+    SANDBOX_CREATE_FAILED,
+    SPEC_REJECTED,
     Disposition,
     FailureClassification,
     FailureEvidence,
@@ -72,7 +77,10 @@ from hyperloom.measure.jit.store import DirJitStore
 from hyperloom.measure.manifest import JitCacheFacts, ResultManifest
 from hyperloom.measure.phases import ACQUIRED, LANDED, RUNNER_DONE, HostTimeline
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY, PRE_READY_SILENCE_SEC, PreReadySilence
-from hyperloom.measure.runner.rounds import ROUNDS_FILE, WARMUP_DIR
+from hyperloom.measure.runner.rounds import ROUNDS_FILE
+from hyperloom.measure.runner.service import PROGRESS_FILE, STATUS_FILE
+from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR
+from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS, RUN_CANCELLED_RETURNCODE
 from hyperloom.measure.returncodes import (
     HOSTED_INFRA_FAILURE_RC,
     HOSTED_RESULT_REJECTED_RC,
@@ -113,20 +121,12 @@ __all__ = [
     "HostedMeasurementBackend",
     "HostedStartError",
     "Reverified",
-    "STOPPED_RETURNCODE",
 ]
 
-#: ``ORCHESTRATOR_CANCELLED_RETURNCODE`` of the local flow; a stopped hosted test returns the same code.
-STOPPED_RETURNCODE = -917
-STOPPED_REASON = "orchestrator_cancelled"
-RUNNER_LOST = "runner_lost"
-#: The platform made a test's sandbox and it failed before it ran (``SandboxCreateFailed``); the reason carries the
-#: platform's message.
-SANDBOX_CREATE_FAILED = "sandbox_create_failed"
 HOSTED_DIR_NAME = "hosted"
 BACKEND_NAME = "hosted"
 READY_PATH, SPEC_PATH = "/in/READY", "/in/spec.json"
-STATUS_PATH, PROGRESS_PATH = "/out/status.json", "/out/progress.json"
+STATUS_PATH, PROGRESS_PATH = f"/out/{STATUS_FILE}", f"/out/{PROGRESS_FILE}"
 MANIFEST_PATH, SIGNATURE_PATH, FILES_ROOT = "/out/manifest.json", "/out/manifest.sig", "/out/files"
 _LOSS_POLLS = 3
 #: The steps of a landing, marked on the attempt's timeline when each ends. The journal line of the attempt's end says how
@@ -177,7 +177,7 @@ class HostedConfig:
     run_id: str
     spec: SpecContext
     runner_templates: Mapping[int, str]
-    archive: ResultArchive
+    archive: DirResultArchive
     runner_start_timeout_sec: float = DEFAULT_RUNNER_START_TIMEOUT_SEC
     timeout_slack_sec: int = DEFAULT_TIMEOUT_SLACK_SEC
     poll_interval_sec: float = 5.0
@@ -467,7 +467,9 @@ class HostedMeasurementBackend:
         timeline.mark(ACQUIRED)
         try:
             if stop.is_set():  # told to stop while it waited for the sandbox: nothing is sent to it
-                return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the test was stopped before it started")
+                return _refusal(
+                    call, RUN_CANCELLED_RETURNCODE, RUN_CANCELLED_CLASS, "the test was stopped before it started"
+                )
             if not runner.public_key_pem:
                 return _refusal(
                     call, HOSTED_RESULT_REJECTED_RC, "no_signing_key", "the platform reported no signing key"
@@ -503,7 +505,7 @@ class HostedMeasurementBackend:
         except SandboxDenied as exc:
             return _refusal(call, HOSTED_SPEC_REJECTED_RC, "sandbox_denied", str(exc))
         except PoolClosed:
-            return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the pool is closed")
+            return _refusal(call, RUN_CANCELLED_RETURNCODE, RUN_CANCELLED_CLASS, "the pool is closed")
 
     def _create_failed(self, call: TestCall, number: int, reason: str, message: str) -> TestOutcome:
         """A create that made no usable sandbox: the platform's message goes to the outcome and to the journal, the only
@@ -565,7 +567,7 @@ class HostedMeasurementBackend:
             if self._stops.withdrawn(call.task_id):  # nobody wants it: it is closed, where a closing run leaves it
                 self._pool.discard(str(previous.sandbox_id))
                 self._mark_finished(previous, {"verdict": "withdrawn"})
-            return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the pool is closed")
+            return _refusal(call, RUN_CANCELLED_RETURNCODE, RUN_CANCELLED_CLASS, "the pool is closed")
         timeline.mark(ACQUIRED)
         try:
             try:
@@ -648,7 +650,7 @@ class HostedMeasurementBackend:
                 )
             if attempt.stop.is_set():
                 self._save_logs(handle, call)
-                return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the run is stopping")
+                return _refusal(call, RUN_CANCELLED_RETURNCODE, RUN_CANCELLED_CLASS, "the run is stopping")
             silent = silence.silent_for(self._clock())
             if silent is not None:
                 self._save_logs(handle, call)
@@ -695,13 +697,13 @@ class HostedMeasurementBackend:
         verdict = classify_test_failure(returncode=0, error_class=error_class)
         self._save_logs(_handle(attempt.runner), call)
         rc = HOSTED_INFRA_FAILURE_RC if verdict.disposition is Disposition.FAILED else HOSTED_SPEC_REJECTED_RC
-        if verdict.disposition is Disposition.PROGRAM_ERROR and error_class != "spec_rejected":
+        if verdict.disposition is Disposition.PROGRAM_ERROR and error_class != SPEC_REJECTED:
             rc = HOSTED_RESULT_REJECTED_RC
         reported = runner_status(status)
         text = f"{error_class}: {reported['message']}"
         if rc == HOSTED_INFRA_FAILURE_RC:  # where it failed matters for the node; a refused sheet is the sheet's
             text = f"{text} ({where(*_place(attempt.runner))})"
-        elif error_class == "spec_rejected":  # a runner of an older version names only the versions it reads
+        elif error_class == SPEC_REJECTED:  # a runner of an older version names only the versions it reads
             text = f"{text} (the sheet is {SPEC_SCHEMA})"
         outcome = _outcome(call, rc, facts=_facts_of(attempt.runner, None), stderr=text, failure=verdict)
         self._finish_record(attempt, outcome, {"verdict": error_class, "runner_status": reported})
@@ -730,8 +732,8 @@ class HostedMeasurementBackend:
             # The sandbox is still up: keep the runner's logs, so a refused result can be diagnosed (best effort,
             # every failure of the save is caught and logged inside it, so the refusal stays the outcome).
             self._save_logs(_handle(attempt.runner), call)
-            outcome = _refusal(call, HOSTED_RESULT_REJECTED_RC, "result_rejected", str(exc))
-            extra = {"verdict": "result_rejected", "reject": exc.reason.value, "detail": bounded(exc.detail)}
+            outcome = _refusal(call, HOSTED_RESULT_REJECTED_RC, RESULT_REJECTED, str(exc))
+            extra = {"verdict": RESULT_REJECTED, "reject": exc.reason.value, "detail": bounded(exc.detail)}
             self._finish_record(attempt, outcome, extra)
             return outcome
         except DownloadIncomplete as exc:
@@ -741,7 +743,7 @@ class HostedMeasurementBackend:
             self._finish_record(attempt, outcome, {"verdict": RESULT_DOWNLOAD_INCOMPLETE, "detail": str(exc)})
             return outcome
         except (ArchiveError, MaterializeError, SandboxError, OSError, ValueError) as exc:
-            error_class = "archive_failed" if isinstance(exc, ArchiveError) else "result_read_failed"
+            error_class = ARCHIVE_FAILED if isinstance(exc, ArchiveError) else RESULT_READ_FAILED
             outcome = _infra(call, HOSTED_INFRA_FAILURE_RC, error_class, f"{type(exc).__name__}: {exc}")
             self._finish_record(attempt, outcome, {"verdict": error_class})
             return outcome
@@ -1138,7 +1140,7 @@ def _rounds_of(verified: VerifiedBundle, output: Path) -> tuple[RoundOutcome, ..
         rounds = tuple(
             RoundOutcome(
                 int(r["point"]),
-                r["phase"],
+                RoundPhase(r["phase"]),
                 output / r["dir"],
                 int(r["returncode"]),
                 tuple(AccuracyValue.from_document(v) for v in r.get("accuracy", ())),
@@ -1150,8 +1152,10 @@ def _rounds_of(verified: VerifiedBundle, output: Path) -> tuple[RoundOutcome, ..
             # The runner's outcome is its first failed round's code, so a success over a failed round is not its own.
             raise ResultRejected(RejectReason.MANIFEST_INVALID, "a round failed under an outcome that says success")
         return rounds
-    reports = sorted(path for path in listed if Path(path).name == REPORT_FILE and WARMUP_DIR not in Path(path).parts)
-    return tuple(RoundOutcome(0, "measure", output / Path(path).parent, returncode) for path in reports)
+    reports = sorted(
+        path for path in listed if Path(path).name == REPORT_FILE and WARMUP_ROUND_DIR not in Path(path).parts
+    )
+    return tuple(RoundOutcome(0, RoundPhase.MEASURE, output / Path(path).parent, returncode) for path in reports)
 
 
 def _already_landed(verified: VerifiedBundle, output: Path) -> bool:

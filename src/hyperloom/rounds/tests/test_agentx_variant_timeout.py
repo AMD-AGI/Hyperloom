@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.common.agentx_workload import agentx_warmup_requests
+from hyperloom.rounds.agentx_workload import agentx_warmup_requests
 from hyperloom_common.env import EnvValueError
 from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
@@ -29,7 +29,7 @@ from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
 @pytest.mark.parametrize("declared", [1800, 2400, 36000])
 def test_launch_replaces_stale_yaml_cap_with_invoking_policy(tmp_path, monkeypatch, declared):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "123.5")
+    monkeypatch.setenv("HYPERLOOM_BENCHMARK_TIMEOUT_SEC", "123.5")
     path = tmp_path / "benchmark.yaml"
     path.write_text(
         yaml.safe_dump(
@@ -67,7 +67,7 @@ def test_a_small_mlperf_run_never_tightens_the_stock_cap():
 
 
 def test_an_operator_cap_wins_over_the_mlperf_derivation():
-    env = _mlperf_env(MLPERF_AGENTIC_FLOW="full", INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC="1234")
+    env = _mlperf_env(MLPERF_AGENTIC_FLOW="full", HYPERLOOM_BENCHMARK_TIMEOUT_SEC="1234")
     assert resolve_benchmark_timeouts(env)[1] == 1234.0
 
 
@@ -94,7 +94,7 @@ def test_a_canonical_cap_grows_with_the_concurrency_it_measures():
 
 def test_a_yaml_bound_agentx_run_without_the_env_is_granted_the_agentx_cap(tmp_path):
     config = tmp_path / "benchmark.yaml"
-    config.write_text(yaml.safe_dump({"benchmark": {"agentx": True}}), encoding="utf-8")
+    config.write_text(yaml.safe_dump({"benchmark": {"agentx": {"enabled": True}}}), encoding="utf-8")
     env = {"HYPERLOOM_BENCHMARK_CONFIG": str(config), "CONC": "20"}
     assert resolve_benchmark_timeouts(env)[1] == resolve_benchmark_timeouts(_canonical_env(CONC="20"))[1] > 7800.0
 
@@ -109,7 +109,7 @@ def test_a_synthetic_replay_keeps_the_stock_cap_at_any_concurrency():
 
 
 def test_an_operator_cap_wins_over_the_canonical_derivation():
-    env = _canonical_env(CONC="28", INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC="1234")
+    env = _canonical_env(CONC="28", HYPERLOOM_BENCHMARK_TIMEOUT_SEC="1234")
     assert resolve_benchmark_timeouts(env)[1] == 1234.0
 
 
@@ -121,7 +121,7 @@ def granted_cap(tmp_path, monkeypatch):
     test asserts is what the base YAML, the recipe's base layer and the variant put into
     the composition between them -- which is all the rounds launch with.
     """
-    for name in ("CONC", "NUM_PROMPTS", "HYPERLOOM_AGENTX", "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"):
+    for name in ("CONC", "NUM_PROMPTS", "HYPERLOOM_AGENTX", "HYPERLOOM_BENCHMARK_TIMEOUT_SEC"):
         monkeypatch.delenv(name, raising=False)
     counter = iter(range(100))
 
@@ -177,7 +177,7 @@ def test_a_rung_cannot_grant_itself_time_through_its_config(granted_cap):
     What a rung's config carries under that name went through no such validation, so the
     grant ignores it rather than letting a rung buy time nobody granted it.
     """
-    variant = GridVariant("capped", extra_envs={"INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": "two hours"})
+    variant = GridVariant("capped", extra_envs={"HYPERLOOM_BENCHMARK_TIMEOUT_SEC": "two hours"})
     assert granted_cap({"CONC": "28"}, variant) == resolve_benchmark_timeouts(_canonical_env(CONC="28"))[1]
 
 
@@ -193,19 +193,19 @@ def test_a_workload_pin_the_grant_cannot_read_is_refused_rather_than_guessed(gra
 
 
 def test_the_operators_cap_holds_every_rung(granted_cap, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "1234")
+    monkeypatch.setenv("HYPERLOOM_BENCHMARK_TIMEOUT_SEC", "1234")
     variant = GridVariant("args_only", extra_server_args="--chunked-prefill-size 2048")
     assert granted_cap({"CONC": "28"}, variant) == 1234.0
 
 
 def test_a_rung_that_clears_the_operators_cap_falls_back_to_its_workloads_size(granted_cap, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "1234")
-    variant = GridVariant("uncapped", unset_envs=["INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"])
+    monkeypatch.setenv("HYPERLOOM_BENCHMARK_TIMEOUT_SEC", "1234")
+    variant = GridVariant("uncapped", unset_envs=["HYPERLOOM_BENCHMARK_TIMEOUT_SEC"])
     assert granted_cap({"CONC": "28"}, variant) == resolve_benchmark_timeouts(_canonical_env(CONC="28"))[1]
 
 
 def test_the_client_phase_wait_is_exported_at_the_rungs_own_cap():
-    """The client's phase wait and the orchestrator's watchdog have to agree per rung, not per grid."""
+    """The client's phase wait and the session's watchdog have to agree per rung, not per grid."""
     cap = resolve_benchmark_timeouts(_canonical_env(CONC="28"))[1]
     envs = {"AGENTX_PHASE_WAIT_TIMEOUT_S": "7800"}
     sync_agentx_phase_wait(envs, cap)

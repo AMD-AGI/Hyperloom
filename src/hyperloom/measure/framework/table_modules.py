@@ -42,7 +42,6 @@ _TABLE_FILE = re.compile(r"\{AITER_CONFIGS\.(AITER_CONFIG_[A-Za-z0-9_]+)_FILE\}"
 _CONFIGS_FILE = re.compile(r"\{AITER_ROOT_DIR\}/aiter/(configs/[^\s:{}'\"]+)")
 _TABLES_OBJECT = "AITER_CONFIGS"
 _CONFIGS_DIR, _MODEL_CONFIGS = "configs", "configs/model_configs"
-_UNTUNED = "untuned"
 _DIGEST_CHUNK = 1 << 20
 _COMMAND = "blob_gen_cmd"
 _GENERATOR = re.compile(r"\{AITER_CSRC_DIR\}/([^\s:{}'\"]+\.py)")
@@ -112,8 +111,8 @@ def _use(entry: Any) -> TableUse | None:
 def _per_model(package: Path, variable: TableVariable) -> Iterator[str]:
     """The per-model tables of ``variable`` in the aiter package at ``package``, in the order their directory lists them:
     the order ``AITER_CONFIG.get_config_file`` (``Path.glob``) merges them in."""
-    for path in (package / _MODEL_CONFIGS).glob(f"*{variable.tuned}*.csv"):
-        if path.is_file() and _UNTUNED not in path.name:
+    for path in (package / _MODEL_CONFIGS).glob("*.csv"):
+        if path.is_file() and variable.lists_model(path.name):
             yield str(path)
 
 
@@ -337,7 +336,7 @@ def _reads(use: TableUse, path: str, known: Mapping[str, TableVariable]) -> bool
         if variable is None or path == f"{_CONFIGS_DIR}/{variable.default}":
             return True
         model = path.removeprefix(f"{_MODEL_CONFIGS}/")
-        if model != path and fnmatch.fnmatchcase(model, f"*{variable.tuned}*.csv") and _UNTUNED not in model:
+        if model != path and variable.lists_model(model):
             return True
     return False
 

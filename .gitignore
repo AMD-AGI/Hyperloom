@@ -93,14 +93,10 @@ resume_kernel_forge.sh
 sample.script
 vllm_mi355x_kimik3.sh
 
-# Sky-segmentation model HY-World-2.0 downloads at run time. inference_utils
-# resolves it by relative path, so it lands in whatever CWD the bench ran from.
-skyseg.onnx
 # Local prompt-audit scratch (rendered prompts, session dumps, audit notes)
 .prompt-audit/
 # Scratch plan and revision files
 *.plan.md
-*.issue.md
 *.findings.md
 # Experiment and repro artefacts
 /prefix_cache_repro/

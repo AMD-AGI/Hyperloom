@@ -33,7 +33,7 @@ from inference_suite.contracts import (
     RunPaths,
     SuiteConfig,
 )
-from inference_suite.contracts.layout import WEIGHT_PREFETCH
+from inference_suite.contracts.layout import SERVER_PID, WEIGHT_PREFETCH
 from inference_suite.frameworks import Framework
 from inference_suite.runtime import process, server, watch
 from inference_suite.runtime.phases import Phase, PhaseClock
@@ -156,17 +156,17 @@ def test_own_round_tears_its_server_down_and_deletes_its_pidfile(tmp_path):
     acquired = lifecycle.acquire()
     assert isinstance(acquired, Server) and not acquired.reused
     layout = RunLayout(tmp_path / "r1")
-    record = ServerPidfile.read(layout.server_pid)
+    record = ServerPidfile.read(layout.root / SERVER_PID)
     assert record is not None and record.port == rig.port and record.launch_digest == _DIGEST
     assert record.pgid == record.pid and record.leader_alive
-    assert json.loads(layout.server_pid.read_text())["framework"] == "sglang"
+    assert json.loads((layout.root / SERVER_PID).read_text())["framework"] == "sglang"
     assert layout.read_ready_stamp() is not None
     assert acquired.check(time.monotonic()) is None
 
     released = lifecycle.release()
 
     assert released == server.Released(None, None, -signal.SIGTERM)
-    assert not layout.server_pid.exists()
+    assert not (layout.root / SERVER_PID).exists()
     assert _gone(record.pid) and _gone(rig.worker_pid())
     assert _READY_LINE in layout.server_log.read_text()
     assert [mark.phase for mark in clock.marks] == [Phase.SPAWN, Phase.READY, Phase.TEARDOWN]
@@ -192,7 +192,7 @@ def test_inherited_hrx_masks_cannot_narrow_the_loom_cards_at_spawn(tmp_path, mon
 
     try:
         assert isinstance(lifecycle.acquire(), Server)
-        record = ServerPidfile.read(RunLayout(tmp_path / "r1").server_pid)
+        record = ServerPidfile.read(tmp_path / "r1" / SERVER_PID)
         assert record is not None
         spawned = dict(
             item.split("=", 1) for item in Path(f"/proc/{record.pid}/environ").read_text().split("\0") if item
@@ -217,7 +217,7 @@ def test_the_server_starts_in_the_run_dir_not_the_callers_directory(tmp_path, mo
     lifecycle = rig.lifecycle(rig.config("r1"))
     assert isinstance(lifecycle.acquire(), Server)
     try:
-        record = ServerPidfile.read(RunLayout(tmp_path / "r1").server_pid)
+        record = ServerPidfile.read(tmp_path / "r1" / SERVER_PID)
         assert record is not None
         assert os.readlink(f"/proc/{record.pid}/cwd") == str(tmp_path / "r1")
     finally:

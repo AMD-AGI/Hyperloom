@@ -28,7 +28,7 @@ from pathlib import Path
 
 from inference_suite.argv import argv_flag_occurrences, speculative_config
 from inference_suite.contracts.base_launch import GoldenCurve
-from inference_suite.golden import real_acceptance
+from inference_suite.golden import REJECTION_SAMPLER_KEY, SYNTHETIC_LENGTH_KEY, SYNTHETIC_SAMPLER, real_acceptance
 from inference_suite.pins import INFERENCEX_TOOL, PINNED_TOOLS
 from inference_suite.recipe.golden_curve import GoldenLength, GoldenRequest, draft_request, launch_draft
 from inference_suite.recipe.inferencex import GOLDEN_DIR, INFERENCEX_REPO, MASTER
@@ -97,10 +97,10 @@ def _staged_text(root: Path, relative: str) -> str:
 def _forced_vllm_length(framework: str, args: Sequence[str]) -> float | None:
     """The length ``args`` force under vLLM's synthetic sampler, ``None`` when they force none there."""
     spec = speculative_config(argv_flag_occurrences(args))
-    if framework != "vllm" or spec.get("rejection_sample_method") != "synthetic":
+    if framework != "vllm" or spec.get(REJECTION_SAMPLER_KEY) != SYNTHETIC_SAMPLER:
         return None
     try:
-        return float(spec["synthetic_acceptance_length"])
+        return float(spec[SYNTHETIC_LENGTH_KEY])
     except (KeyError, TypeError, ValueError):
         return None
 

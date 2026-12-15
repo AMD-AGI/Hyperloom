@@ -140,14 +140,17 @@ The backend runs `install_baremetal.sh` in five phases:
 5. **Runtime env**: Persists bare-metal runtime vars (framework, ROCm/venv roots,
    etc.) into `.env`.
 
-A multi-branch session (`hyperloom-multibranch run`) on bare metal needs no image
+A session (`hyperloom run`) on bare metal needs no image
 named: it runs on the identity of the host's software stack (see
-[Run a multi-branch session](../how-to/run-multibranch.md)), which needs `hipcc`
+[Run a Hyperloom session](../how-to/run-multibranch.md)), which needs `hipcc`
 and `hipconfig` on `PATH` and the ROCm version file `.info/version` under the
 root `hipconfig --rocmpath` prints. It still looks for the framework
 only in the interpreter it runs under, in `site-packages` or as an editable
 tree inside the image roots, so a vLLM in the isolated framework venv is not
 found and the session is refused at its start.
+
+The wheel also installs `hyperloom-multibranch`; see
+[Starting a session with `hyperloom run`](../how-to/run-multibranch.md#starting-a-session-with-hyperloom-run).
 
 The installer never installs ROCm itself; the host or image provides the runtime
 and a ROCm-built torch. Two framework-install details are worth knowing:
@@ -188,9 +191,11 @@ Requirements:
   image, not the host.
 
 In this scenario, `/hyperloom-setup` writes `.env` only and does *not* start a
-container. The selected demo skill owns the container lifecycle.
+container. The `hyperloom-run` skill's § Docker container starts and owns the
+container, and `hyperloom-setup` § Step 4 `docker` gives the setup command to
+run inside it.
 
-The demo skill runs the setup backend inside the container, so Phase 3 applies
+The setup backend runs inside the container, so Phase 3 applies
 the ROCm profiler hotfix there too, but only for SGLang images: vLLM ROCm images
 ship their own profiler workaround. Setup reads the run mode from `.env`, so keep
 `HYPERLOOM_RUN_MODE=docker` for container runs even though the backend itself
@@ -415,13 +420,13 @@ configure it. To run on it:
    model. The harness speaks the Anthropic Messages protocol to it: it drops a
    trailing `/v1` from `OPENAI_BASE_URL` and posts to `<root>/v1/messages`, so
    the gateway must answer Anthropic Messages requests there.
-3. Set `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`, and `DSH_MODEL` to the model
+3. Set `HYPERLOOM_AGENT_BACKEND=deepseek`, and `DSH_MODEL` to the model
    id the gateway serves.
 
 The backend then runs a session's specialists and its judge, Forge and
 quantization; see [Run a Hyperloom session](../how-to/run-multibranch.md).
 See [environment variables](../reference/environment-variables.md) for
-`INFERENCE_OPTIMIZER_AGENT_BACKEND`, `DSH_MODEL` and `HYPERLOOM_DSH_MAX_TOKENS`.
+`HYPERLOOM_AGENT_BACKEND`, `DSH_MODEL` and `HYPERLOOM_DSH_MAX_TOKENS`.
 
 ### Bare metal (source)
 

@@ -73,10 +73,12 @@ def test_runtime_loader_fills_missing_values_and_drops_raw_paths(monkeypatch, tm
     assert child.stdout.splitlines() == ["/installed/forge"]
 
 
-def test_runtime_loader_skips_a_missing_env_file(monkeypatch, tmp_path):
+def test_runtime_loader_skips_a_missing_env_file(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(tmp_path / "missing.env.sh"))
 
-    assert cli_preflight_env.load_kernel_agent_env_if_written()["status"] == "skipped"
+    cli_preflight_env.load_kernel_agent_env_if_written()
+
+    assert capsys.readouterr().out == ""
 
 
 _BACKEND_MODEL_KEYS = {"claude": "CLAUDE_MODEL", "codex": "CODEX_MODEL", "deepseek": "DSH_MODEL"}

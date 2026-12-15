@@ -81,9 +81,8 @@ class RecallTier(str, Enum):
 class ExperienceReader(Protocol):
     """What recall needs of an Experience KB client, such as ``hyperloom_kb.RemoteExperienceKB``."""
 
-    def read(self, decision: str, context: Mapping[str, Any], *, limit: int | None = None) -> Any:
-        """Rank Experiences for ``decision``; the result has ``status``, ``read_id``, ``experiences``,
-        ``rendered_refs`` and ``warnings``."""
+    def read(self, decision: str, context: Mapping[str, Any], *, limit: int | None = None) -> RemoteReadResult:
+        """Rank Experiences for ``decision``."""
 
 
 class ExperienceExport(Protocol):
@@ -104,22 +103,18 @@ class SchemaReaders:
 
     def read(self, decision: str, context: Mapping[str, Any], *, limit: int | None = None) -> RemoteReadResult:
         results = [reader.read(decision, context, limit=limit) for reader in self.readers]
-        answering = [result for result in results if _status(result) == ReadStatus.COMPLETED.value] or results[:1]
+        answering = [result for result in results if result.status == ReadStatus.COMPLETED.value] or results[:1]
         turns = zip_longest(*(result.experiences for result in answering))
         experiences = tuple(item for turn in turns for item in turn if item is not None)[:limit]
         kept = {item.get("experience_id") for item in experiences}
         return RemoteReadResult(
             read_id=", ".join(str(result.read_id) for result in answering if result.read_id),
-            status=_status(answering[0]),
+            status=answering[0].status,
             prompt_block="\n".join(str(result.prompt_block) for result in answering if result.prompt_block),
             rendered_refs=tuple(ref for result in answering for ref in result.rendered_refs if ref.id in kept),
             warnings=tuple(str(warning) for result in results for warning in result.warnings),
             experiences=experiences,
         )
-
-
-def _status(result: Any) -> str:
-    return str(getattr(result.status, "value", result.status))
 
 
 @dataclass
@@ -397,7 +392,7 @@ def recall_experiences(
     objective = str(context["objective"]["id"])
     recalled = [_on_objective(classify(item, query, identities), objective, identities) for item in result.experiences]
     return Recall(
-        status=str(result.status),
+        status=result.status,
         read_id=str(result.read_id),
         experiences=tuple(sorted(recalled, key=lambda found: bool(found.objective))),
         rendered_refs=tuple(ref.id for ref in result.rendered_refs),

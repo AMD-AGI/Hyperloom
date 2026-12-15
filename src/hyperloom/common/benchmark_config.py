@@ -19,7 +19,8 @@ from hyperloom_common.env import env_bool
 BENCHMARK_CONFIG_ENV = "HYPERLOOM_BENCHMARK_CONFIG"
 #: The JSONL file of real prompts a fixed round sends in place of InferenceX's random ones.
 DATASET_PATH_ENV = "DATASET_PATH"
-_AGENTX_ENV = "HYPERLOOM_AGENTX"
+#: The switch the round library and the measurement renderer read an AgentX workload from (:func:`agentx_enabled`).
+AGENTX_ENV = "HYPERLOOM_AGENTX"
 
 _BLOCK = "benchmark"
 _AGENTX = "agentx"
@@ -73,6 +74,11 @@ class BenchmarkPoint:
     torch_profiler: bool
     server_ready_timeout_s: float | None
     rocprofv3_profiler: bool = False
+
+    @property
+    def server_envs(self) -> Mapping[str, Any]:
+        """The variables the server is launched with: an AgentX server's launch overrides, any other's ``envs``."""
+        return self.agentx_launch.env if self.agentx else self.envs
 
     @classmethod
     def from_document(cls, document: object, *, source: str = "the point") -> BenchmarkPoint:
@@ -212,18 +218,15 @@ def configured_benchmark(env: Mapping[str, str] | None = None) -> dict[str, Any]
 
 
 def is_agentx(benchmark: Mapping[str, Any]) -> bool:
-    """Whether a ``benchmark`` block turns AgentX on: ``agentx`` is true, an enabling word, or a mapping not disabled."""
+    """Whether a ``benchmark`` block turns AgentX on: its ``agentx`` mapping, as the session writes it, is not
+    disabled."""
     value = benchmark.get(_AGENTX)
-    if isinstance(value, dict):
-        value = value.get("enabled", True)
-    if isinstance(value, str):
-        return value.strip().lower() in {"true", "enabled", "enable", "yes", "1"}
-    return value is True
+    return isinstance(value, Mapping) and value.get("enabled", True) is True
 
 
 def agentx_enabled(env: Mapping[str, str] | None = None) -> bool:
     """Return whether CLI workload translation or a bound YAML selects AgentX."""
-    return is_agentx(configured_benchmark(env)) or env_bool(_AGENTX_ENV, env=env)
+    return is_agentx(configured_benchmark(env)) or env_bool(AGENTX_ENV, env=env)
 
 
 def prompt_dataset(env: Mapping[str, str] | None = None) -> str:
@@ -236,10 +239,10 @@ def prompt_dataset(env: Mapping[str, str] | None = None) -> str:
     return str((os.environ if env is None else env).get(DATASET_PATH_ENV) or bound or "").strip()
 
 
-def request_lengths_from_data(env: Mapping[str, str] | None = None) -> bool:
+def request_lengths_from_data() -> bool:
     """Whether a round's requests take their lengths from a corpus (AgentX traces, a prompt dataset), so that ISL and
     OSL do not bound them."""
-    return agentx_enabled(env) or bool(prompt_dataset(env))
+    return agentx_enabled() or bool(prompt_dataset())
 
 
 def is_agentx_mode(benchmark_mode: Any) -> bool:

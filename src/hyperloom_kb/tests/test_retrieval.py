@@ -23,7 +23,6 @@ from hyperloom_kb.schema import (
 from hyperloom_kb.query_view import (
     CapabilityState,
     InMemoryQueryViewStore,
-    QueryView,
     QueryViewBuilder,
     RetrievalCapability,
 )
@@ -35,7 +34,6 @@ from hyperloom_kb.retrieval import (
     LeaseExpired,
     LocalRetrievalService,
     ReadLeaseManager,
-    RetrievalResult,
     render_complete_experience,
 )
 from hyperloom_kb.tests.logs import LOG
@@ -126,13 +124,13 @@ def test_exact_filter_organize_and_explicit_render() -> None:
         view=ref,
         lease_id=lease.lease_id,
     )
-    filtered = read.query(
+    kept = read.exact(
         {"outcome.decision": "keep"},
         view=ref,
         lease_id=lease.lease_id,
     )
     groups = read.organize(
-        (exact, filtered),
+        (exact, kept),
         view=ref,
         lease_id=lease.lease_id,
     )
@@ -141,33 +139,17 @@ def test_exact_filter_organize_and_explicit_render() -> None:
         view=ref,
         lease_id=lease.lease_id,
     )
-    result = read.result(
-        RetrievalResult(
-            view=ref,
-            lease_id=lease.lease_id,
-            groups=groups,
-            rendered=rendered,
-            executed_capabilities=(
-                RetrievalCapability.EXACT,
-                RetrievalCapability.FILTER,
-            ),
-        )
-    )
 
     assert {hit.experience_id for hit in exact} == {first.id, repeated.id}
-    assert {hit.experience_id for hit in filtered} == {
+    assert {hit.experience_id for hit in kept} == {
         first.id,
         repeated.id,
         other.id,
     }
     assert len(groups) == 2
     assert groups[0].annotations.member_count in {1, 2}
-    assert "Annotations:" in result.rendered.text
-    assert result.rendered.rendered_refs[0].id == first.id
-    assert result.executed_capabilities == (
-        RetrievalCapability.EXACT,
-        RetrievalCapability.FILTER,
-    )
+    assert "Annotations:" in rendered.text
+    assert rendered.rendered_refs[0].id == first.id
 
 
 def test_fuzzy_and_semantic_are_independent_optional_capabilities() -> None:
@@ -213,7 +195,7 @@ def test_read_lease_pins_old_view_while_current_advances() -> None:
     experiences.insert_complete(new)
     current_ref = publish_view(schema, experiences, views)
 
-    old_hits = read.query({}, view=old_ref, lease_id=lease.lease_id)
+    old_hits = read.exact({}, view=old_ref, lease_id=lease.lease_id)
 
     assert current_ref != old_ref
     assert new.id not in {hit.experience_id for hit in old_hits}
@@ -230,12 +212,12 @@ def test_expired_or_released_lease_is_rejected(monkeypatch: pytest.MonkeyPatch) 
     clock[0] = 103.0
 
     with pytest.raises(LeaseExpired):
-        read.query({}, view=ref, lease_id=lease.lease_id)
+        read.exact({}, view=ref, lease_id=lease.lease_id)
 
     current = read.acquire_view(schema.schema_ref)
     leases.release(current.lease_id)
     with pytest.raises(LeaseExpired):
-        read.query({}, view=ref, lease_id=current.lease_id)
+        read.exact({}, view=ref, lease_id=current.lease_id)
 
 
 def test_a_render_budget_keeps_whole_records_and_names_only_those_it_shows() -> None:
@@ -360,11 +342,10 @@ def test_restricted_view_limits_recall_but_keeps_full_group_annotations() -> Non
     views.publish_view(restricted)
     read = LocalRetrievalService(experiences, views)
     lease = read.acquire_view(schema.schema_ref)
-    hits = read.query({"identity.model": "qwen3"}, view=restricted.ref, lease_id=lease.lease_id)
+    hits = read.exact({"identity.model": "qwen3"}, view=restricted.ref, lease_id=lease.lease_id)
 
     assert [hit.experience_id for hit in hits] == [kept.id]
     assert restricted.ref.view_id != full.ref.view_id
-    assert QueryView.from_dict(restricted.to_dict()) == restricted
     group = restricted.groups[restricted.experience_groups[kept.id]]
     assert set(group.member_ids) == {kept.id, reverted.id}
     assert group.annotations.decision_counts == {"keep": 1, "revert": 1}

@@ -280,10 +280,9 @@ def test_credentials_left_in_a_shared_dotenv_are_neither_used_nor_copied(tmp_pat
     _assert_only_what_it_lends_is_kept(checkout / ".env")
     assert not [secret for secret in _SECRETS if secret.decode() in proc.stdout + proc.stderr]
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        detail = preflight_env.load_dotenv()["detail"]
+        preflight_env.load_dotenv()
         loaded = {key: os.environ.get(key) for key in (*_CREDENTIAL_KEYS, "ANTHROPIC_AUTH_TOKEN")}
     assert loaded == dict.fromkeys(loaded)
-    assert detail["credentials"]["vars_loaded"] == 0
 
 
 def test_a_private_dotenv_with_the_marker_lends_no_credentials_to_either_loader(container):
@@ -849,6 +848,7 @@ def test_a_packaged_workspace_reads_its_own_dotenv_without_repo_root(tmp_path, m
     monkeypatch.setattr(dep_checkouts, "__file__", str(module))
     monkeypatch.chdir(tmp_path)
     with mock.patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True):
-        result = preflight_env.load_dotenv()
+        preflight_env.load_dotenv()
+        mode = os.environ.get("HYPERLOOM_RUN_MODE")
 
-    assert result["detail"]["source"] == str(workspace / ".env")
+    assert mode == "baremetal"

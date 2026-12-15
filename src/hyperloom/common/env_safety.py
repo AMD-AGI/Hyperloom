@@ -17,10 +17,11 @@ from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom_common.credential_names import (
     CONTROL_PLANE_CREDENTIAL_ENV_NAMES,
     is_credential_env_name,
+    is_credential_flag,
 )
 from hyperloom_common.env import env_bool
 from hyperloom.common.proxy_names import PROXY_ENV_NAMES
-from hyperloom_common.secret_values import redact_secret_values
+from hyperloom_common.secret_values import is_secret_value, redact_secret_values
 from hyperloom_common.git_safety import trusted_admin_dir
 
 from hyperloom.common.id_map import unmapped_ids
@@ -112,7 +113,7 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "HYPERLOOM_RUN_MODE",
         "HYPERLOOM_WHEEL_REPO",
         "HYPERLOOM_WHEEL_TAG",
-        "INFERENCE_OPTIMIZER_FORCE_PYTHON",
+        "HYPERLOOM_FORCE_PYTHON",
         # The Recipe KB: its service and token, or the root of a local one.
         "KB_STORE_TOKEN",
         "KB_STORE_URL",
@@ -141,7 +142,6 @@ DOTENV_PREFIX_ALLOWLIST: tuple[str, ...] = (
     "KERNELFORGE_",
     "HF_",
     "HYPERLOOM_",
-    "INFERENCE_OPTIMIZER_",
     "SGLANG_",
     "VLLM_",
 )
@@ -174,7 +174,7 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "ANTHROPIC_CUSTOM_HEADERS",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV",
-        "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS",
+        "HYPERLOOM_FRAMEWORK_SOURCE_ROOTS",
         "INFERENCEX_PATH",
         # KernelForge's writable-state root.
         "KERNELFORGE_PROJECT_ROOT",
@@ -346,22 +346,21 @@ def is_launch_provided_env_name(key: object) -> bool:
     return upper.startswith(LAUNCH_PROVIDED_ENV_PREFIXES)
 
 
-def _is_credential_flag(word: str) -> bool:
-    return word.startswith("-") and is_credential_env_name(word)
+def _is_credential_option(word: str) -> bool:
+    return word.startswith("-") and is_credential_flag(word)
 
 
 def credential_arg_indices(argv: Sequence[str]) -> list[int]:
     """The indices of the words of ``argv`` that hold a credential.
 
     A credential-named flag's value counts in both its ``--flag=value`` and ``--flag value`` forms, and so does any word
-    :func:`redact_secret_values` would change.
+    :func:`~hyperloom_common.secret_values.is_secret_value` recognises.
     """
     found = []
     for index, word in enumerate(argv):
-        flag, joined, _ = word.partition("=")
-        if (joined and _is_credential_flag(flag)) or redact_secret_values(word) != word:
+        if ("=" in word and _is_credential_option(word)) or is_secret_value(word):
             found.append(index)
-        elif index and _is_credential_flag(argv[index - 1]) and not word.startswith("-"):
+        elif index and _is_credential_option(argv[index - 1]) and not word.startswith("-"):
             found.append(index)
     return found
 
@@ -550,19 +549,13 @@ def ungrounded_env_file_reason(envs: Mapping[str, object] | None) -> str | None:
     return None
 
 
-def operator_extra_env(raw: str | None = None) -> dict[str, str]:
-    """Return the operator's ``--extra-env`` pins from the CLI handoff blob.
+def operator_extra_env() -> dict[str, str]:
+    """Return the operator's ``--extra-env`` pins from the CLI handoff blob in the environment.
 
-    The pins are also exported under their own names; this blob is what survives a state roundtrip and what a
-    resume reads to tell which names the previous launch set.
-
-    Args:
-        raw: The serialized blob, or ``None`` to read it from the environment.
-
-    Returns:
-        The pins; empty when unset or unparseable, because a malformed pin must not take the run down with it.
+    The pins are also exported under their own names; the blob is what tells a reader which names the operator set.
+    Empty when unset or unparseable, because a malformed pin must not take the run down with it.
     """
-    blob = (os.environ.get(OPERATOR_EXTRA_ENV_VAR, "") if raw is None else raw).strip()
+    blob = os.environ.get(OPERATOR_EXTRA_ENV_VAR, "").strip()
     if not blob:
         return {}
     try:

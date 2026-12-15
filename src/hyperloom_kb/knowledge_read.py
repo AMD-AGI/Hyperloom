@@ -10,12 +10,13 @@ import json
 import math
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
 from hyperloom_common.env import env_float, env_int
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_common.llm import llm_config
 from hyperloom_kb.query_view import QueryViewRef, RepeatAnnotations, RetrievalCapability
 from hyperloom_kb.retrieval import (
@@ -35,6 +36,7 @@ from hyperloom_kb.schema import (
     JsonScalar,
     JsonValue,
     RenderedRef,
+    is_schema_ref,
 )
 
 MAX_QUERY_SIGNALS = 8
@@ -111,7 +113,6 @@ The object satisfies this JSON Schema:
 PLANNER_PROMPT_HASH = hashlib.sha256(PLANNER_SYSTEM_PROMPT.encode()).hexdigest()
 # A planner call measured 4-6 s; a gateway slower than this fails the read rather than stalling the decision it feeds.
 DEFAULT_PLANNER_TIMEOUT_SECONDS = 20.0
-_SCHEMA_REF_PREFIX = "schema:sha256:"
 
 
 class KnowledgeReadError(RuntimeError):
@@ -136,7 +137,7 @@ _TRUNCATED = {PLANNER_ANTHROPIC: "max_tokens", PLANNER_OPENAI: "length"}
 
 @dataclass(frozen=True)
 class PlannerGatewayConfig:
-    """The gateway reads are planned through, resolved as the main flow's clients resolve theirs
+    """The gateway reads are planned through, resolved as Hyperloom's own LLM clients resolve theirs
     (:mod:`hyperloom_common.llm.llm_config`): the Anthropic side when it has a key, else the OpenAI side.
 
     ``base_url`` is empty on the OpenAI side when the SDK's default serves.
@@ -184,7 +185,7 @@ class PlannerGatewayConfig:
 
 
 class GatewayPlannerBackend:
-    """Plans through the main flow's gateway clients, with their headers, connect retries and usage ledger, in the
+    """Plans through Hyperloom's own gateway clients, with their headers, connect retries and usage ledger, in the
     environment ``config`` was resolved from."""
 
     def __init__(self, config: PlannerGatewayConfig) -> None:
@@ -244,18 +245,8 @@ class ReadStatus(str, Enum):
     FAILED = "failed"
 
 
-def _canonical(value: Any) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-
-
 def _content_id(prefix: str, value: Mapping[str, JsonValue]) -> str:
-    payload = f"{prefix}\0{_canonical(value)}".encode()
+    payload = f"{prefix}\0{canonical_json(value)}".encode()
     return f"{prefix}:sha256:{hashlib.sha256(payload).hexdigest()}"
 
 
@@ -270,7 +261,7 @@ def _json_object(value: Any, name: str) -> dict[str, JsonValue]:
     if not isinstance(value, dict):
         raise QueryPlanValidationError(f"{name} must be an object")
     try:
-        normalized = json.loads(_canonical(value))
+        normalized = json.loads(canonical_json(value))
     except (TypeError, ValueError) as exc:
         raise QueryPlanValidationError(f"{name} must contain JSON values") from exc
     if not isinstance(normalized, dict):
@@ -279,10 +270,9 @@ def _json_object(value: Any, name: str) -> dict[str, JsonValue]:
 
 
 def _schema_ref(value: Any) -> str:
-    text = _required_text(value, "schema_ref")
-    if not text.startswith(_SCHEMA_REF_PREFIX) or len(text) != len(_SCHEMA_REF_PREFIX) + 64:
+    if not is_schema_ref(value):
         raise QueryPlanValidationError("schema_ref is invalid")
-    return text
+    return value
 
 
 @dataclass(frozen=True)
@@ -640,7 +630,7 @@ class LLMQueryPlanner:
         request: ReadRequest,
         declaration: ExperienceDeclaration,
     ) -> WeightedQueryPlan:
-        payload = _canonical(
+        payload = canonical_json(
             {
                 "request": request.to_dict(),
                 "allowed_structured_fields": sorted(declaration.lookup_fields()),
@@ -695,7 +685,7 @@ class LLMQueryPlanner:
             self.configuration.configuration_id,
             self.configuration.model,
             self.configuration.prompt_hash,
-            hashlib.sha256(_canonical(request.to_dict()).encode()).hexdigest(),
+            hashlib.sha256(canonical_json(request.to_dict()).encode()).hexdigest(),
         )
         return WeightedQueryPlan.create(
             schema_ref,
@@ -1058,12 +1048,8 @@ class ReadResult:
     prompt_block: str
     rendered_refs: tuple[RenderedRef, ...]
     warnings: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class ReadTrace:
-    request: ReadRequest
-    execution: WeightedQueryExecution
+    #: The scored groups a completed read rendered from.
+    groups: tuple[WeightedGroupResult, ...] = ()
 
 
 class KnowledgeReadService:
@@ -1076,13 +1062,11 @@ class KnowledgeReadService:
         configuration: RetrievalConfiguration | None,
         *,
         planner: LLMQueryPlanner | None = None,
-        trace_sink: Callable[[ReadTrace], None] | None = None,
     ) -> None:
         self._declaration = declaration
         self._executor = executor
         self._configuration = configuration
         self._planner = planner
-        self._trace_sink = trace_sink
 
     def read(
         self,
@@ -1106,8 +1090,6 @@ class KnowledgeReadService:
                 self._configuration,
                 lease=lease,
             )
-            if self._trace_sink is not None:
-                self._trace_sink(ReadTrace(request, execution))
         except (RuntimeError, ValueError) as exc:
             return _empty_read(
                 ReadStatus.FAILED,
@@ -1124,6 +1106,7 @@ class KnowledgeReadService:
             _prompt_block(execution),
             execution.rendered.rendered_refs,
             warnings,
+            execution.groups,
         )
 
 
@@ -1174,7 +1157,6 @@ __all__ = [
     "ReadRequest",
     "ReadResult",
     "ReadStatus",
-    "ReadTrace",
     "WeightedGroupResult",
     "WeightedQueryExecution",
     "WeightedQueryPlan",

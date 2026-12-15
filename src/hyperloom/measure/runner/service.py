@@ -7,19 +7,28 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from hyperloom_common.io import JsonFormat, WriteOptions, atomic_write_json
 
 from hyperloom.measure.boot_watch import server_ready
-from hyperloom.measure.failures import FOREIGN_PROCESS_ON_CARD
+from hyperloom.measure.failures import (
+    FOREIGN_PROCESS_ON_CARD,
+    NODE_FAULT,
+    NO_SPEC,
+    PREFLIGHT_MISMATCH,
+    RUNNER_START_FAILED,
+    SPEC_REJECTED,
+)
 from hyperloom.measure.live_log import last_output
 from hyperloom.measure.boot_watch import SERVER_READY_KEY
 
 __all__ = [
     "EXIT_CODES",
+    "PROGRESS_FILE",
+    "STATUS_FILE",
     "Progress",
     "RunnerFailure",
     "join_notes",
@@ -27,13 +36,15 @@ __all__ = [
     "write_status",
 ]
 
+#: The runner's files in its output directory: ``status.json`` once it has ended, ``progress.json`` while it runs.
+STATUS_FILE, PROGRESS_FILE = "status.json", "progress.json"
 #: Exit code by ``error_class``; anything not listed exits 1.
 EXIT_CODES = {
-    "no_spec": 0,
-    "runner_start_failed": 2,
-    "spec_rejected": 3,
-    "preflight_mismatch": 4,
-    "node_fault": 5,
+    NO_SPEC: 0,
+    RUNNER_START_FAILED: 2,
+    SPEC_REJECTED: 3,
+    PREFLIGHT_MISMATCH: 4,
+    NODE_FAULT: 5,
     FOREIGN_PROCESS_ON_CARD: 6,
 }
 _REFRESH_SEC = 20.0
@@ -79,18 +90,16 @@ def join_notes(notes: Sequence[str]) -> str:
 def write_status(out_dir: Path, *, state: str, error_class: str | None = None, message: str = "") -> None:
     """Write ``status.json``; it is always the last file, so its presence says the runner has ended."""
     document = {"state": state, "error_class": error_class, "message": message[-_MESSAGE_LIMIT:]}
-    atomic_write_json(out_dir / "status.json", document, fmt=_COMPACT, options=_DURABLE)
+    atomic_write_json(out_dir / STATUS_FILE, document, fmt=_COMPACT, options=_DURABLE)
 
 
-def wait_for_file(
-    path: Path, timeout_sec: float, *, poll_sec: float = 0.5, sleep: Callable[[float], None] = time.sleep
-) -> bool:
+def wait_for_file(path: Path, timeout_sec: float, *, poll_sec: float = 0.5) -> bool:
     """Wait until ``path`` exists; False when ``timeout_sec`` passes first."""
     deadline = time.monotonic() + timeout_sec
     while not path.exists():
         if time.monotonic() >= deadline:
             return False
-        sleep(poll_sec)
+        time.sleep(poll_sec)
     return True
 
 
@@ -104,7 +113,7 @@ class Progress:
     """
 
     def __init__(self, out_dir: Path, *, refresh_sec: float = _REFRESH_SEC, files_dir: Path | None = None) -> None:
-        self._path = out_dir / "progress.json"
+        self._path = out_dir / PROGRESS_FILE
         self._files_dir = files_dir
         self._refresh_sec = refresh_sec
         self._lock = threading.Lock()

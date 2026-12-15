@@ -88,6 +88,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from hyperloom.common import kfd_topology
+from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
 from hyperloom_common.secret_values import redact_secret_values
 from hyperloom.common.kfd_topology import GpuNode, KfdUnreadable, list_names, read_number, render_minor, select_gpus
 from hyperloom.common.outside_facts import (
@@ -99,7 +100,7 @@ from hyperloom.common.outside_facts import (
     PID_NAMESPACE_LINK,
 )
 from hyperloom.sandbox import drm_fdinfo
-from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
+from hyperloom.sandbox.launcher import runs_launcher
 
 __all__ = [
     "CARD_GUARD_ENV",
@@ -111,7 +112,6 @@ __all__ = [
     "METHOD_PID_MATCH",
     "NEGLIGIBLE_VRAM",
     "PROC_PATH",
-    "SANDBOX_TAG_ENV",
     "UNACCOUNTED_VRAM_TOLERANCE",
     "CardGuard",
     "CardReading",
@@ -131,8 +131,6 @@ __all__ = [
 #: both at a tree of its own for every reader of the machine at once (a test of the toolbox must not see the cards of the
 #: host it runs on).
 PROC_PATH = Path("/proc")
-#: The environment variable every process of a sandbox carries, whatever it did to its parentage since.
-SANDBOX_TAG_ENV = "E2B_SANDBOX_ID"
 #: Names what the guard does with what the probe finds: the toolbox sets it for itself and for the runners it starts.
 CARD_GUARD_ENV = "HYPERLOOM_CARD_GUARD"
 #: How a reading told whose a holder is: by matching the kernel's process ids to ``/proc``; by counting the holders of a
@@ -699,19 +697,11 @@ def own_sandbox_processes(
     while stat is not None and stat[1] > 1 and stat[1] not in seen:
         parent = stat[1]
         seen.add(parent)
-        if _is_launcher(procfs, parent):
+        if runs_launcher(parent, procfs=procfs):
             roots.add(parent)
         stat = _stat(procfs, parent)
     sandbox = environ.get(SANDBOX_TAG_ENV, "")
     return OwnProcesses(frozenset(roots), f"{SANDBOX_TAG_ENV}={sandbox}" if sandbox else "", procfs)
-
-
-def _is_launcher(procfs: Path, pid: int) -> bool:
-    try:
-        arguments = (procfs / str(pid) / "cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return False
-    return LAUNCHER_SOURCE.encode() in arguments
 
 
 def _stat(procfs: Path, pid: int) -> tuple[str, int] | None:

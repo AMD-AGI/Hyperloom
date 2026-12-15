@@ -32,7 +32,6 @@ def conc_pair_comparison(
     optimized_points: list[dict[str, Any]],
     *,
     metric_key: str = "output_throughput",
-    guard_noise_pct: float | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Pair curve points by CONC (outer join), compute per-conc speedup on *metric_key*, and aggregate.
 
@@ -40,7 +39,7 @@ def conc_pair_comparison(
     session grades under. It is reported, not enforced: InferenceX publishes a 2-D frontier with no fixed
     interactivity target, so a rung that traded throughput for interactivity moved along that frontier rather than
     violating a constraint -- and a sweep exists to draw the frontier. Gating on the guard here would drop half the
-    curve. The KEEP path enforces it because a stack promotion at one concurrency is a different question.
+    curve. The rule gate enforces it because landing a candidate at one concurrency is a different question.
     """
     # The guard belongs to the interactivity objective; on the output axis there is no second axis to hold.
     guard_axis = GRADED_TOTAL if metric_key == GRADED_INTVTY else ""
@@ -61,7 +60,7 @@ def conc_pair_comparison(
         opt_axes = graded_axes_of(o)
         guard_holds: bool | None = None
         if base_axes.get(guard_axis) and opt_axes.get(guard_axis):
-            guard_holds = holds_within_band(opt_axes, base_axes, guard_axis, noise_pct=guard_noise_pct)
+            guard_holds = holds_within_band(opt_axes, base_axes, guard_axis)
         rows.append(
             {
                 "conc": c,
@@ -98,7 +97,7 @@ def conc_pair_comparison(
             {
                 "best_conc": best["conc"],
                 "best_speedup": round(best["speedup"], 4),
-                # The headline rung is the best on the objective alone. Whether the session's own KEEP rule would
+                # The headline rung is the best on the objective alone. Whether the session's rule gate would
                 # have accepted it is a second fact, and the two disagreeing is worth seeing rather than resolving.
                 "best_conc_guard_holds": best["guard_holds"],
                 "median_speedup": round(statistics.median(speedups), 4),

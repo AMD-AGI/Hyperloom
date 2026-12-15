@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from hyperloom.contracts.recipe import KernelArtifact, Recipe, RecipeDelta
-from hyperloom.measure.compile import KernelLoadError, kernel_load_env
+from hyperloom.measure.compile import kernel_occupant
 
 #: ``(wanted, current) -> stacked artifact``, or ``None`` when the pair cannot stack and the swap should stay.
 StackSlot = Callable[[KernelArtifact, KernelArtifact], KernelArtifact | None]
@@ -42,7 +42,7 @@ def stack_added_kernels(
     replaces: list[KernelArtifact] = []
     removed: list[str] = list(delta.remove_kernels)
     for artifact in delta.add_kernels:
-        current = _occupant(head, artifact)
+        current = kernel_occupant(head, artifact)
         if current is None or current == artifact:
             added.append(artifact)
             continue
@@ -58,24 +58,6 @@ def stack_added_kernels(
         if chosen.slot != current.slot and current.ref not in removed:
             removed.append(current.ref)
     return replace(delta, add_kernels=tuple(added), remove_kernels=tuple(removed)), tuple(replaces)
-
-
-def _occupant(head: Recipe, artifact: KernelArtifact) -> KernelArtifact | None:
-    """The head's table ``artifact`` meets, as a merge finds it (``repo.merge.kernel_occupant``): the one in its slot,
-    else the one loading through the same variable, which no launch can set twice."""
-
-    in_slot = next((item for item in head.kernels if item.slot == artifact.slot), None)
-    env = _load_env(artifact)
-    if in_slot is not None or env is None:
-        return in_slot
-    return next((item for item in head.kernels if _load_env(item) == env), None)
-
-
-def _load_env(artifact: KernelArtifact) -> str | None:
-    try:
-        return kernel_load_env(artifact)
-    except KernelLoadError:
-        return None
 
 
 __all__ = ["StackSlot", "stack_added_kernels"]

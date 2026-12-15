@@ -76,7 +76,6 @@ set it would run is still empty; what it leaves the integration branch at is the
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 from collections.abc import Awaitable, Callable, Sequence, Set
 from dataclasses import dataclass, field, replace
@@ -109,6 +108,7 @@ from hyperloom.common.agentx_objective import BELOW_THRESHOLD
 from hyperloom.rulegate.inferencex import GAIN_BELOW_THRESHOLD, GAIN_NOT_CONFIRMED
 from hyperloom.scheduling.candidates import NOT_STACKABLE_ANSWERS, Candidates, no_longer_offered
 from hyperloom.session.clock import Clock
+from hyperloom.specialist.prompts import text_version
 from hyperloom.scheduling.decisions import Decision, DecisionKind, DecisionLog
 from hyperloom.contracts.llm import STOPPED_AT_MAX_TOKENS, Completion, CompletionFailed, CompletionReply
 from hyperloom.session.requests import SessionChecks, integration_test_request
@@ -167,7 +167,7 @@ RESOLVER_SYSTEM_PROMPT = (
     f'{{"{PATCH_KEY}": null}} when the two changes cannot be combined.'
 )
 #: Names the resolver's prompts in the provenance of every patch it writes; it changes whenever they do.
-PROMPT_VERSION = hashlib.sha256(f"{RESOLVER_SYSTEM_PROMPT}\n{RETRY_FEEDBACK}".encode()).hexdigest()[:12]
+PROMPT_VERSION = text_version(f"{RESOLVER_SYSTEM_PROMPT}\n{RETRY_FEEDBACK}")
 
 
 @dataclass(frozen=True)

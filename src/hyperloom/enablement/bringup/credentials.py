@@ -15,9 +15,8 @@ import re
 import shlex
 from pathlib import Path
 from typing import Any, Iterable, Mapping
-from urllib.parse import urlsplit
 
-from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE, VCS_SCHEME_PREFIXES
+from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE, VCS_SCHEME_PREFIXES, split_url_userinfo
 from hyperloom_common.secret_values import redact_secret_values
 from hyperloom_common.credential_names import is_credential_env_name
 
@@ -185,32 +184,9 @@ def assignment_pairs(assignments: Iterable[str]) -> list[tuple[str, str, str]]:
     return triples
 
 
-def url_userinfo(token: str) -> str:
-    """Return the userinfo component of ``token``, or ``""``.
-
-    A ``git+``/``hg+``/``svn+`` prefix is stepped over first: without that the
-    scheme parse sees ``git+https`` and the userinfo is never reached.
-    """
-    text = str(token or "")
-    for prefix in VCS_SCHEME_PREFIXES:
-        if text.startswith(prefix):
-            text = text[len(prefix) :]
-            break
-    if "://" not in text:
-        return ""
-    try:
-        parts = urlsplit(text)
-    except ValueError:
-        parts = None
-    if parts is not None and "@" in parts.netloc:
-        return parts.netloc.rsplit("@", 1)[0]
-    match = CREDENTIALED_URL_RE.search(text)
-    return match.group("userinfo") if match else ""
-
-
 def _class_for_pair(option: str, operand: str, *, family: str) -> str:
     """Return the credential class an ``(option, operand)`` pair carries."""
-    if not url_userinfo(operand):
+    if not split_url_userinfo(operand).userinfo:
         return ""
     if option in _INDEX_URL_OPTIONS:
         return "index_url"

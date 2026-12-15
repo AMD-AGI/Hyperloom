@@ -134,7 +134,7 @@ def test_the_shipped_lock_pins_the_harness_with_one_wheel_hash_per_distribution(
 
 @pytest.mark.parametrize("lock", ["runner.lock", "runner-cp314.lock"])
 def test_the_lm_eval_wheel_pin_is_a_hash_the_sealed_runner_lock_installs(lock) -> None:
-    text = (_REPO / "requirements" / lock).read_text()
+    text = (Path(client_env.__file__).parent / lock).read_text()
     block = text[text.index(f"lm-eval=={LM_EVAL_VERSION}") :].split("# via")[0]
     assert f"--hash=sha256:{LM_EVAL_WHEEL_SHA256}" in block
 

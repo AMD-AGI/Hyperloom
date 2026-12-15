@@ -40,7 +40,6 @@ from inference_suite.contracts import (
     VersionBasis,
 )
 from inference_suite.contracts import Workload as LaunchWorkload
-from inference_suite.contracts.config import GoldenUse
 from inference_suite.contracts.launch import (
     FrameworkCheck,
     Launch,
@@ -180,7 +179,6 @@ def _landed_launch(directory: Path, recipe: Recipe) -> None:
     launch = Launch(
         base=base,
         config_sha256="0" * 64,
-        golden_use=GoldenUse.APPLY,
         entrypoint=("/usr/bin/python3", "-m", "sglang.launch_server"),
         args=(*args, LaunchArg("--port", ("30000",), LayerSource.GUARD)),
         env_sources=(*env, LaunchEnv("ROCR_VISIBLE_DEVICES", "0", LayerSource.GUARD)),

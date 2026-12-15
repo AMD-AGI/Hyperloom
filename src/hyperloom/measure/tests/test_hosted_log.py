@@ -9,7 +9,6 @@ import stat
 
 import pytest
 
-from hyperloom.measure.hosted import STOPPED_RETURNCODE
 from hyperloom.measure.hosted_log import (
     STATE_FINISHED,
     STATE_SENT,
@@ -69,12 +68,6 @@ def test_sheets_are_kept_per_attempt_and_the_request_id_cannot_climb_out(tmp_pat
     assert journal.load_spec("req-1", 2) == b"sheet"
     with pytest.raises(ValueError, match="not usable as a file name"):
         journal.save_spec("../escape", 1, b"x")
-
-
-def test_the_stop_code_is_the_one_the_local_flow_uses() -> None:
-    from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE
-
-    assert STOPPED_RETURNCODE == ORCHESTRATOR_CANCELLED_RETURNCODE
 
 
 def test_the_journal_a_restarted_leg_re_attaches_from_is_the_group_s(tmp_path) -> None:

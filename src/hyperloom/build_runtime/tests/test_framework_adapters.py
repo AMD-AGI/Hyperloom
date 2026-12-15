@@ -32,7 +32,7 @@ class _FakeRun:
         self.rules = [*(rules or []), ("named={'torch'", 0, _PINS, "")]
         self.calls: list[list[str]] = []
 
-    def __call__(self, argv, env, cwd):
+    def __call__(self, argv, **_options):
         self.calls.append(list(argv))
         joined = " ".join(argv)
         for needle, rc, out, err in self.rules:
@@ -340,10 +340,10 @@ def test_a_sglang_checkout_is_built_into_a_wheel_with_its_rocm_dependency_set(tm
     run = _FakeRun(rules=[_TORCH_PROBE])
     wrote = run.__call__
 
-    def writing(argv, env, cwd):
+    def writing(argv, **options):
         if "wheel" in argv:
             (dest / "sglang-0.5.9-py3-none-any.whl").write_bytes(b"wheel")
-        return wrote(argv, env, cwd)
+        return wrote(argv, **options)
 
     built = SglangAdapter(run=writing).checkout_wheel(attempt)
 

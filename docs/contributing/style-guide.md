@@ -123,7 +123,7 @@ The comment, broad-catch and literal checks are diff-only on purpose: the histor
 
 | Check | Fails when | Exempt |
 |-------|-----------|--------|
-| A1 Private name of another package | an added import, or attribute access through an imported name, of a private name (`_x`, not a dunder) or of a module under a private package, owned by another package unit. The units come from `.importlinter`: the root packages and every module a contract names as a layer or an independent module (`hyperloom.cli`, `hyperloom.scheduling`, `hyperloom.agents.framework`, `kernelforge.kernel_backends.hip`, ...); a module belongs to the longest unit that prefixes it, and `scripts/` is a unit of its own. The units are read from the merge base's contracts file, so a PR cannot redraw the units it is judged by, and moving `import-contracts` counts as loosening | same-unit use; dunders; third-party packages. Fix: make the name public in its owner, or move the caller there |
+| A1 Private name of another package | an added import, or attribute access through an imported name, of a private name (`_x`, not a dunder) or of a module under a private package, owned by another package unit. The units come from `.importlinter`: the root packages and every module a contract names as a layer or an independent module (`hyperloom.cli`, `hyperloom.scheduling`, `kernelforge.kernel_backends.hip`, ...); a module belongs to the longest unit that prefixes it, and `scripts/` is a unit of its own. The units are read from the merge base's contracts file, so a PR cannot redraw the units it is judged by, and moving `import-contracts` counts as loosening | same-unit use; dunders; third-party packages. Fix: make the name public in its owner, or move the caller there |
 | A8 Flag argument | a new function whose first statement is `if <flag>:` (or `if not <flag>:`, or a comparison of a two-value `Literal` parameter) with a branch ending in `return` or `raise`, where the flag is a `bool` (annotated, or defaulting to `True`/`False`) or two-value `Literal` parameter | `main`, click/typer commands (`@*.command`, `.group`, `.option`, ...), functions taking an `argparse.Namespace`. Fix: one function per value |
 | A9 Tuple return | a new function annotated to return `tuple[...]` (also `typing.Tuple`, and inside `Optional`/`Union`/`\|`) of more than `tuple-return-max-elements` (2) positions, or returning a tuple display that long | `tuple[X, ...]`; dunders (`__reduce__`), whose shape the protocol fixes. Fix: a dataclass or `NamedTuple` |
 | A10 Raw vocabulary comparison | an added `==`/`!=` against, `in` over a tuple/list/set display of, or `case` pattern of, a string that is the value of a member of exactly one `Enum` under `vocabulary-roots` (`src`), in a module that names that enum (imports or defines it), when the other side reads as a member: its `.value`, or a name whose words end like the enum's (`status` or `run_status` for `RunStatus`) | a value two enums share, or one compared in a module that never names its enum: that is another vocabulary using the same word; a comparison with raw input (`raw`, `v`, `str(x)`): that is the conversion to the member. Fix: compare with the member; convert outside input once, where it enters |
@@ -202,20 +202,22 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 
 | Contract | Rule |
 |----------|------|
-| `hl-top-layers` | `hyperloom.cli` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `hosted` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb`, `experience_kb_service`, `agent_runtime` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
+| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `hosted` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb`, `experience_kb_service` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
 | `kf-no-hyperloom` | `kernelforge` imports nothing from `hyperloom`; what the two packages share lives in `hyperloom_common` |
 | `kf-evaluation-foundation` | `kernelforge.evaluation` imports no kernelforge product or entry package |
 | `kf-tools-foundation` | `kernelforge.utils` imports no other kernelforge package |
 | `kf-mcp-servers-light` | the stdio MCP server module (`knowledge.pr_knowledge.mcp_server`) does not reach `agent_backends`, `cli` or the forge-loop beyond its roles, so a server starts without the agent runtime or the iteration loop |
 | `common-is-leaf` | `hyperloom_common` imports nothing else from the project: it is the floor both shipped packages stand on |
 | `hl-common-is-leaf` | `hyperloom.common` imports nothing from the project but `hyperloom_common`, `kernelforge` included |
-| `agents-independent` | `hyperloom.agents.*` packages do not import each other |
 | `kf-backends-independent` | `kernelforge.kernel_backends.*` packages do not import each other |
 | `kf-entry-protected` | every `hyperloom` package but `hyperloom.cli` and `hyperloom.hosted` does not import `kernelforge` directly; those two are the way in |
 | `kf-public-interfaces` | `hyperloom` imports a kernelforge package only through what its `__init__` exports (or `kernelforge.workflows.forge_loop.api` for the loop), never one of its modules |
-| `acyclic` | no import cycle between sibling packages anywhere under `hyperloom` or `kernelforge` |
+| `is-only-common` | `inference_suite` imports nothing from the project but `hyperloom_common` |
+| `is-public-interface` | `hyperloom` imports `inference_suite` only through its public modules: the package root, `contracts`, `argv`, `golden`, `server_log` and `frameworks` |
+| `is-layers` | `inference_suite.__main__` > `cli` > `run` > `load`, `eval`, `profile` > `runtime` > `telemetry` > `compose`, `golden_lookup` > `recipe`, `parser_check`, `framework_version` > `framework_probe`, `staging` > `client_env` > `contracts`, `aiperf_patch` > `golden`, `frameworks`, `pins`, `server_log` > `argv`: a module imports only from layers below it, and not from another module of its own layer |
+| `acyclic` | no import cycle between sibling packages anywhere under `hyperloom`, `hyperloom_common`, `kernelforge` or `inference_suite` |
 
-Imports inside functions count; imports under `if TYPE_CHECKING:` and test code do not. A new package under `hyperloom/agents/` or `kernelforge/kernel_backends/` is added to its independence list in the same PR, a new stdio MCP server module is added to the `kf-mcp-servers-light` sources, a new top-level kernelforge package or workflow under `kernelforge/workflows/` is added to the `kf-public-interfaces` list, and a new top-level `hyperloom` package is added to its layer of `hl-top-layers` and to the `kf-entry-protected` sources.
+Imports inside functions count; imports under `if TYPE_CHECKING:` and test code do not. A new package under `kernelforge/kernel_backends/` is added to its independence list in the same PR, a new stdio MCP server module is added to the `kf-mcp-servers-light` sources, a new top-level kernelforge package or workflow under `kernelforge/workflows/` is added to the `kf-public-interfaces` list, and a new top-level `hyperloom` package is added to its layer of `hl-top-layers` and to the `kf-entry-protected` sources.
 
 One contract carries the violations that existed when the gate landed, as exact `importer -> imported` lines under `ignore_imports`: `acyclic` lists the imports that break today's cycles. The baseline only shrinks. The contract fails on an `ignore_imports` line that no longer matches an import, so a PR that removes one of those imports deletes its line in the same commit. Do not add a line to get a new import through: move the code to the layer it belongs in, or invert the dependency (pass a callable or a protocol down instead of importing up). The baseline is per module pair, so another import between two modules already listed is not caught; do not lean on that.
 
@@ -228,11 +230,11 @@ PYTHONPATH=src lint-imports --no-cache
 
 ### Type checking (mypy)
 
-mypy is recommended locally, not yet a CI gate:
+mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `src/hyperloom_common`, `src/hyperloom` and `src/inference_suite`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
 
 ```bash
 pip install mypy
-mypy src/hyperloom
+mypy
 ```
 
 Guidelines:
@@ -241,11 +243,9 @@ Guidelines:
 - Use `TYPE_CHECKING` blocks for import-only types.
 - Do not silence mypy with broad `# type: ignore` — narrow the ignore or fix the type.
 
-When mypy is promoted to CI, configuration will live in `pyproject.toml` under `[tool.mypy]`.
-
 ### Security (Bandit)
 
-Bandit scans production code (`src/hyperloom`, `scripts/`). Tests are excluded.
+Bandit scans production code (`src/hyperloom_common`, `src/hyperloom`, `src/kernelforge`, `src/inference_suite` and `scripts/`) with `-c pyproject.toml`, which keeps the shipped sample kernels out. Tests are excluded. The CI job is advisory (`continue-on-error`).
 
 - `B101` (assert) is skipped repo-wide — asserts are allowed in tests and invariants.
 - Fix medium-and-higher findings before merge; do not add new `nosec` comments without a security review comment in the PR.
@@ -263,13 +263,16 @@ CI runs `pylint --errors-only` on core packages (fatal/error severity only). Fix
 | Async | `asyncio_mode = auto` |
 | Markers | Register new markers in `pyproject.toml`; use `@pytest.mark.<name>` |
 
-**E2E markers** (skipped in CI by default):
+**Markers CI deselects** (`pytest_ci_args` in `[tool.hyperloom.tests_coverage]`):
 
-- `targeted_build_e2e`
+- `targeted_build_e2e` -- a real AITER compile on a ROCm host
+- `upstream_sources` -- a recipe source's own code at a pinned commit fetched over the network
+
+Two more markers are registered and stay in the default selection: `claw_policy` (sandbox contract tests that need the Claw service's own policy, skipped against the local provider) and `agent_isolation` (launches a real bubblewrap sandbox, skipped where the host has none).
 
 **What to test:** Pin the **exported surface** — CLI flags, public functions, persisted schemas, artifact layouts — with tests that state the contract *and* its failure modes; those are what callers outside this repo depend on. Pick the boundary by what is being protected: a focused unit test for deterministic logic, or a CLI/filesystem/serialization integration test where that pins the contract more directly. Internal functions that only thread a business flow together do not each need one: per-function tests there assert the current implementation and break on the next refactor. Prefer covering those flows through their entry point, and unit-test an internal helper when it carries real logic of its own.
 
-When you replace a test, carry its contract and failure-mode assertions across, and keep them in the default CI selection — the `*_e2e` markers above are excluded from it, so they supplement that baseline rather than stand in for it. The 90% line-coverage floor cannot show that a specific assertion survived.
+When you replace a test, carry its contract and failure-mode assertions across, and keep them in the default CI selection — tests under a marker CI deselects supplement that selection rather than stand in for it. The 90% line-coverage floor cannot show that a specific assertion survived.
 
 **Coverage:** CI enforces 90% line coverage on measured trees (`[tool.coverage.report] fail_under`). CLI drivers, subprocess wrappers, and hardware-only paths are omitted from the denominator — see `[tool.coverage.run] omit`. Cover the logic you introduce as described under *What to test*; do not chase coverage on omitted paths, and do not pad internal plumbing with per-function tests to move the number.
 
@@ -339,9 +342,9 @@ pip install pre-commit ruff mypy reuse
 pre-commit install
 pre-commit run --all-files   # first-time baseline
 
-pytest -m "not targeted_build_e2e"
+pytest -m "not targeted_build_e2e and not upstream_sources"
 ruff check . && ruff format --check .
-mypy src/hyperloom
+mypy
 reuse lint
 ```
 
@@ -354,7 +357,8 @@ reuse lint
 | `.gitleaks.toml` | Secret-scan allowlists |
 | `REUSE.toml` | Default license annotation |
 | `.importlinter` | Architecture contracts (import-linter) |
-| `.github/workflows/lint.yml` | Ruff, import-linter, Bandit, Pylint (CI) |
+| `.github/workflows/lint.yml` | Ruff, import-linter, byte-compile, Bandit, Pylint, mypy (CI) |
+| `.github/workflows/code-metrics.yml` | Code-metrics gate (`scripts/code_metrics.py`) |
 | `.github/workflows/tests-coverage.yml` | Pytest + coverage gate |
 | `.github/workflows/secret-scan.yml` | Gitleaks |
 | `.github/workflows/reuse-lint.yml` | REUSE |

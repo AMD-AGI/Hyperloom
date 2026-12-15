@@ -20,6 +20,7 @@ import os
 import select
 import subprocess
 import time
+from pathlib import Path
 
 __all__ = ["LAUNCHER_SOURCE", "StatusPipe", "launcher_argv", "runs_launcher"]
 
@@ -66,13 +67,13 @@ def launcher_argv(python: str, status_fd: int, argv: list[str]) -> list[str]:
     return [python, "-I", "-c", LAUNCHER_SOURCE, str(status_fd), *argv]
 
 
-def runs_launcher(pid: int) -> bool:
-    """Whether process ``pid`` runs a launcher; ``False`` when it is gone."""
+def runs_launcher(pid: int, *, procfs: Path = Path("/proc")) -> bool:
+    """Whether process ``pid`` (of the ``/proc`` tree at ``procfs``) runs a launcher; ``False`` when it is gone."""
     try:
-        with open(f"/proc/{pid}/cmdline", "rb") as handle:
-            return LAUNCHER_SOURCE.encode() in handle.read().split(b"\0")
+        arguments = (procfs / str(pid) / "cmdline").read_bytes().split(b"\0")
     except OSError:
         return False
+    return LAUNCHER_SOURCE.encode() in arguments
 
 
 class StatusPipe:

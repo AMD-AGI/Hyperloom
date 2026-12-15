@@ -21,11 +21,8 @@ from hyperloom.measure.tests.test_spec import _validator
 from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.workload import agentx_checkpoint
 from hyperloom.rounds.workload.agentx_checkpoint import CheckpointJudge
-from hyperloom.rounds.subprocess_kill import (
-    AGENTX_EARLY_STOP_ERROR_CLASS,
-    AGENTX_EARLY_STOP_RETURNCODE,
-    AgentxCheckpointMissed,
-)
+from hyperloom.rounds.round_stops import AGENTX_EARLY_STOP_ERROR_CLASS, AGENTX_EARLY_STOP_RETURNCODE
+from hyperloom.rounds.subprocess_kill import AgentxCheckpointMissed
 from hyperloom.measure import local
 
 VALIDATOR: Draft202012Validator = _validator("measurement_spec.v2.schema.json")
