@@ -13,7 +13,7 @@ import pytest
 import hyperloom
 
 #: The layers an agent's wall-clock budget crosses on its way from the
-#: dispatcher's arithmetic to the reaper's kill. The rule is scoped here rather
+#: scheduler's arithmetic to the reaper's kill. The rule is scoped here rather
 #: than repo-wide on purpose: this
 #: is the path along which a duration is handed down layer by layer, and
 #: therefore the only path on which one layer's falsy test can silently undo

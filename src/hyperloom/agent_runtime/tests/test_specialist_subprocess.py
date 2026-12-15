@@ -143,7 +143,7 @@ _DEMOTE_USER = "nobody"
 
 
 def prepare_demote(run_as, workspace, worktree, env, private_files):
-    """The account tier's share of one launch, as the dispatcher prepares it; returns its ``Popen`` kwargs."""
+    """The account tier's share of one launch, as the agent runner prepares it; returns its ``Popen`` kwargs."""
     place = LaunchPlace(workspace, worktree, tuple(private_files))
     return prepare_launch(AccountIsolation(run_as), place, ["specialist"], env).popen_kwargs
 

@@ -105,7 +105,7 @@ def raise_if_cancelled(scope: CancelScope | None) -> None:
 async def _sleep_unless_cancelled(scope: CancelScope | None, seconds: float) -> None:
     """Sleep ``seconds``, raising within :data:`STOP_GATE_POLL_SECONDS` of ``scope`` being cancelled.
 
-    The dispatcher's cancel grace budgets that one poll for noticing a cancel, whatever interval the caller waits on.
+    Whoever cancels budgets that one poll for noticing the cancel, whatever interval the caller waits on.
     """
     until = time.monotonic() + seconds
     while (left := until - time.monotonic()) > 0:

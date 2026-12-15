@@ -125,7 +125,7 @@ def _silent_log(workspace: Path, *, age_sec: float) -> Path:
 
 
 def _cli(code: str) -> subprocess.Popen:
-    """An agent CLI stand-in in its own session, as the dispatcher launches one."""
+    """An agent CLI stand-in in its own session, as the agent runner launches one."""
     return subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
 
 
@@ -293,7 +293,7 @@ class _NeverExits:
 
 @pytest.mark.parametrize("done_file", [False, True])
 async def test_a_cancel_is_noticed_within_the_stop_gate_poll_not_the_reap_poll(tmp_path, done_file):
-    # The dispatcher's cancel grace budgets one STOP_GATE_POLL_SECONDS for noticing, so neither the reap poll nor the
+    # What stopping costs counts one STOP_GATE_POLL_SECONDS for noticing, so neither the reap poll nor the
     # done-file grace may hold a cancelled specialist longer than that before its teardown starts.
     from hyperloom_common.proctree import STOP_GATE_POLL_SECONDS
 

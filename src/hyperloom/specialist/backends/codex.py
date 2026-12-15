@@ -74,8 +74,7 @@ class Codex(BridgeBackend):
         return SingleCall(model, protocol=CHAT_COMPLETIONS)
 
     def wire(self, wiring: Wiring) -> None:
-        """Give the CLI a home private to the task, as the dispatcher does, with the MCP servers as tables of its
-        config."""
+        """Give the CLI a home private to the task, with the MCP servers as tables of its config."""
         from hyperloom.agent_runtime.agent_runner import wire_codex_mcp
 
         wiring.env[HOME_ENV] = str(wiring.spec.workspace / HOME_DIRNAME)

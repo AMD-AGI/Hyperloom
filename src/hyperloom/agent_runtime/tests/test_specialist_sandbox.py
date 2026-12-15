@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Specialists launched in a real bubblewrap sandbox, through the dispatcher and the agent runner: what the agent
+"""Specialists launched in a real bubblewrap sandbox, through the agent runner: what the agent
 reaches, how it is stopped, and how a sandbox that could not be set up reads."""
 
 from __future__ import annotations
