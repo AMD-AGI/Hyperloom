@@ -56,8 +56,10 @@ see [Run a Hyperloom session](run-multibranch.md).
 1. **PRELUDE** commits the root, measures the baseline and profiles it, as in any session.
 2. **A mapping branch** opens as EXPLORE starts, when the session has two or more engine branches, or one with the
    review on. The engine runs a dossier pass there (`--agent-dossier-minutes`, 90 by default, out of EXPLORE's
-   time): it studies the workload and writes a map of directions. A single engine branch with the review off opens
-   at once: the engine writes its own dossier and map first, then works its directions. With a map of yours (`--agent-directions`) no mapping branch runs: every
+   time): it studies the workload and writes a map of directions. A pass that wrote its map and ran out of time
+   before the engine's next step still gives its map, and each share finds the pass's dossier where its engine
+   looks for it. A single engine branch with the review off opens at once: the engine writes its own dossier and
+   map first, then works its directions. With a map of yours (`--agent-directions`) no mapping branch runs: every
    engine branch opens on its share of that map, and the review, when on, is of that map.
 3. **A person reviews the map,** unless `--no-review-gate`; only the mapping branch waits. See
    [Review the agent map](multibranch-review-gate.md).
