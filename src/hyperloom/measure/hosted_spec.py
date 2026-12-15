@@ -31,7 +31,8 @@ from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.measure.attachments import placeholder_ids
 from hyperloom.measure.compile import BlobError, CompiledEnvironment
 from hyperloom.measure.declared_hardware import DeclaredHardware
-from hyperloom.measure.docs import DocumentError, canonical_json
+from hyperloom.measure.docs import DocumentError
+from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.spec import DEFAULT_MAX_TOTAL_BYTES, PLATFORM_ENV_NAMES, SPEC_SCHEMA, MeasurementSpec
 from hyperloom.measure.socket import TestCall
 from inference_suite.contracts import BaseLaunch, SourceKind

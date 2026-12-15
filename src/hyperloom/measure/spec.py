@@ -48,12 +48,12 @@ from hyperloom.measure.docs import (
     SHA256_RE,
     DocumentError,
     Reader,
-    canonical_json,
     env_name,
     parse_json_object,
     relative_path,
     string_map,
 )
+from hyperloom_common.jsonio import canonical_json
 
 SPEC_SCHEMA = "hyperloom.measurement-spec/v2"
 #: The most bytes the carried base launch may take as canonical JSON; a resolved base is a few KiB, and the sheet is

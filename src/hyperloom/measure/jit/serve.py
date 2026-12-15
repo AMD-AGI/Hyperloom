@@ -48,7 +48,8 @@ from pathlib import Path
 from typing import IO
 
 from hyperloom.measure import fsafe
-from hyperloom.measure.docs import SHA256_RE, DocumentError, Reader, canonical_json, parse_json_object
+from hyperloom.measure.docs import SHA256_RE, DocumentError, Reader, parse_json_object
+from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.jit.store import (
     BLOBS_DIR,
     MAX_SNAPSHOT_BYTES,

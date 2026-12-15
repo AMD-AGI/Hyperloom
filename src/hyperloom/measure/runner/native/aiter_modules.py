@@ -50,7 +50,7 @@ from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_
 from hyperloom.contracts.recipe import DIGEST_PREFIX
 from hyperloom.measure import aiter_merge_hook
 from hyperloom.measure.compile import BlobStore
-from hyperloom.measure.docs import canonical_json
+from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.farm import FarmError, build_farm, locate_package
 from hyperloom.measure.jit.key import AITER_PACKAGE, build_surface
 from hyperloom.measure.jit.modules import build_env_names, module_build_seconds

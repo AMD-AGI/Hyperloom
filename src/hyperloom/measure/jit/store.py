@@ -41,7 +41,8 @@ from typing import Any
 
 from hyperloom_common.io import fsync_directory
 from hyperloom.measure import fsafe
-from hyperloom.measure.docs import SHA256_RE, DocumentError, Reader, canonical_json, parse_json_object, relative_path
+from hyperloom.measure.docs import SHA256_RE, DocumentError, Reader, parse_json_object, relative_path
+from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.jit.locations import MAX_LOCATED_BYTES, NotPortable, localised
 from hyperloom.measure.jit_kinds import KINDS, CacheKind, kind_named
 

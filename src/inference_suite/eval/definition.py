@@ -14,11 +14,10 @@ too short for any completion budget is refused (``eval_context_too_short``).
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom_common.jsonio import read_json
+from hyperloom_common.jsonio import canonical_json, read_json
 from inference_suite.contracts.base_launch import document_digest
 from inference_suite.contracts.config import SuiteConfig
 from inference_suite.contracts.launch import EvalInvocation, Launch
@@ -74,13 +73,9 @@ class EvalPlan:
     def write(self, layout: RunLayout, request_file: Path) -> None:
         """Write the definition into the run_dir's eval directory and the request to ``request_file``."""
         layout.eval_dir.mkdir(parents=True, exist_ok=True)
-        layout.eval_definition.write_text(_canonical(self.definition.to_document()) + "\n", encoding=_UTF8)
+        layout.eval_definition.write_text(canonical_json(self.definition.to_document()) + "\n", encoding=_UTF8)
         request_file.parent.mkdir(parents=True, exist_ok=True)
-        request_file.write_text(_canonical(self.request.to_document()) + "\n", encoding=_UTF8)
-
-
-def _canonical(document: object) -> str:
-    return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        request_file.write_text(canonical_json(self.request.to_document()) + "\n", encoding=_UTF8)
 
 
 def _sha256(data: bytes) -> str:
@@ -134,7 +129,7 @@ def chat_template_sha256(model_dir: Path | None) -> str | None:
         if path.is_file():
             return _sha256(path.read_bytes())
     template = read_json(model_dir / "tokenizer_config.json", {}, require_dict=True).get("chat_template")
-    return None if template is None else _sha256(_canonical(template).encode())
+    return None if template is None else _sha256(canonical_json(template).encode())
 
 
 def plan_eval(config: SuiteConfig, launch: Launch, staged: StagedEval, layout: RunLayout) -> EvalPlan | EvalRefusal:

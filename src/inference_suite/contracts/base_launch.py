@@ -14,7 +14,6 @@ and its negation, the engine applies the last, so reordering may change the laun
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import shlex
 from collections.abc import Mapping, Sequence
@@ -24,6 +23,7 @@ from types import MappingProxyType
 
 from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES
 from hyperloom_common.contract_fields import ContractFields, field_names
+from hyperloom_common.jsonio import canonical_json
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, normalize_argv
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.golden import golden_owned_settings
@@ -82,13 +82,9 @@ class VersionBasis(str, Enum):
     NOT_APPLICABLE = "not_applicable"
 
 
-def _canonical(document: object) -> str:
-    return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-
-
 def document_digest(document: object) -> str:
     """The identity of a JSON ``document``: equal for two documents exactly when their canonical forms are equal."""
-    return DIGEST_PREFIX + hashlib.sha256(_canonical(document).encode()).hexdigest()
+    return DIGEST_PREFIX + hashlib.sha256(canonical_json(document).encode()).hexdigest()
 
 
 def _env_names(names: Sequence[str], what: str) -> None:
