@@ -269,7 +269,7 @@ class LessonPool:
     def beside(cls, archive: TreeArchive) -> LessonPool:
         """The pool beside ``archive``, read as of the time it is."""
 
-        return cls(archive.root.parent, archive.as_of)
+        return cls(archive.base, archive.as_of)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> LessonPool | None:

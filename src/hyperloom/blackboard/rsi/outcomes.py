@@ -229,7 +229,7 @@ class OutcomePool:
 
     @classmethod
     def beside(cls, archive: TreeArchive) -> OutcomePool:
-        return cls(archive.root.parent / _OUTCOMES)
+        return cls(archive.base / _OUTCOMES)
 
     def record(self, outcomes: SpecialistOutcomes) -> bool:
         """Keep ``outcomes``, once a session; ``False`` when they were kept already."""

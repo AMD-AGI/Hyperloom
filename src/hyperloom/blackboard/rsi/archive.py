@@ -512,6 +512,8 @@ class TreeArchive:
     pool, is read as of then too."""
 
     def __init__(self, root: Path, as_of: float | None = None) -> None:
+        #: The archive's folder, which every pool beside the trees lives under.
+        self.base = root
         self.root = root / "trees"
         self.as_of = as_of
 

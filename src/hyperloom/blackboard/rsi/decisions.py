@@ -34,7 +34,7 @@ _CALLS = "calls"
 
 
 def _path(archive: TreeArchive, session_id: str) -> Path:
-    return archive.root.parent / _DECISIONS / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', session_id)}.json"
+    return archive.base / _DECISIONS / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', session_id)}.json"
 
 
 def archive_decisions(transcript: Path, archive: TreeArchive, session_id: str) -> int | None:
