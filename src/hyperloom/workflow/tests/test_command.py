@@ -65,10 +65,10 @@ def test_the_exit_code_is_that_of_the_first_step_that_failed(tmp_path, capsys):
     assert _calls(tmp_path) == ["s0-a", "s1-b", "s3-d"]
 
 
-def test_a_flow_that_stops_where_a_step_hands_itself_over_exits_75_and_is_carried_on(tmp_path, capsys):
-    """A flow over several jobs: each job runs the same command on the same flow file."""
+def test_a_flow_ends_with_75_where_a_step_hands_itself_over_and_is_carried_on(tmp_path, capsys):
+    """A flow over several jobs: each job runs the same command on the same flow file, which need not say so."""
     hand = {"id": "long", "kind": "hand", "config": {"times": 1}}
-    flow = _flow(tmp_path, [_say("a"), hand, {**_say("c"), "needs": "long"}], handover="stop")
+    flow = _flow(tmp_path, [_say("a"), hand, {**_say("c"), "needs": "long"}])
     assert command.main(["run", flow, *POLL]) == steps.HANDED_OVER
     assert _calls(tmp_path) == ["s0-a", "s1-long"]
     assert command.main(["status", flow]) == 0
@@ -79,6 +79,13 @@ def test_a_flow_that_stops_where_a_step_hands_itself_over_exits_75_and_is_carrie
     assert command.main(["run", flow, *POLL]) == 0
     assert _calls(tmp_path) == ["s0-a", "s1-long", "s1-long", "s2-c"]
     assert "long: exit 0, ended in run 2" in capsys.readouterr().out
+
+
+def test_a_flow_that_says_again_has_a_step_that_hands_itself_over_launched_again_in_the_same_run(tmp_path):
+    hand = {"id": "long", "kind": "hand", "config": {"times": 2}}
+    flow = _flow(tmp_path, [hand, {**_say("c"), "needs": "long"}], handover="again")
+    assert command.main(["run", flow, *POLL]) == 0
+    assert _calls(tmp_path) == ["s0-long", "s0-long", "s0-long", "s1-c"]
 
 
 def test_status_and_go_are_the_runner_s_own_with_the_planner_of_fixed_steps(tmp_path, capsys):

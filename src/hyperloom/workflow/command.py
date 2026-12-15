@@ -24,14 +24,18 @@ takes and leaves). A session that starts from an enablement's base launch, and i
   that ``needs`` an earlier one does not run when that one failed.
 - **A run is carried on, not begun again:** ``run`` on a flow that was cut finds every step's record. A step that
   ended is not run again, and one that was running is looked at.
+- **A step that hands itself over ends the run:** a session whose job's time is up, or that waits for a person,
+  ends its part with 75, and ``run`` ends there with 75. The flow has not ended: ``run`` again, in the next job,
+  launches that step again and it goes on. A flow file that says ``"handover": "again"`` has the step launched
+  again in the same run instead.
 - **The flow's record** is the folder ``workdir`` names, beside the flow file: each step's folder holds its
   config, its log and what it left (``result.json``).
 
 **Exit codes of ``run``.** 0: every step ended with 0. Otherwise the exit code of the first step that did not,
 which is its command's own. The runner's own, when it stops before the flow has ended: 2 a started step was
 changed in the flow file, 3 the flow waits for a go-ahead, 4 another ``run`` holds the workdir, 6 no node is left
-for the steps that wait, 75 a step handed itself over and the flow says to stop there. ``status`` says which
-step ended how.
+for the steps that wait, 75 a step handed itself over and the flow has not ended. ``status`` says which step
+ended how.
 
 Without ``--planner`` a flow is one of fixed steps (``fixed.py``). The option names another planner, a module or
 the path of a ``.py`` file, for a flow whose blocks are planned as it runs.

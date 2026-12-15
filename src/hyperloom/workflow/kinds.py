@@ -58,9 +58,11 @@ after it runs there, or after the rebuild.
 
 It leaves ``session_dir``, ``status`` (the stop reason the session's report gives) and what FINAL chose
 (``final``). Its exit code is the command's: 0 the session ran its course, 1 it failed or was stopped, 2 usage, 3
-another process holds it. **A session is carried on:** the step keeps the command's launch record in its folder,
-and a step launched again continues the session that record names (``hyperloom run --resume``) and starts no
-second one.
+another process holds it, 75 it handed itself over. **A session is carried on:** the step keeps the command's
+launch record in its folder, and a step launched again continues the session that record names (``hyperloom run
+--resume``) and starts no second one. So a session that hands itself over, because the time of the job it runs
+in is up or because it waits for a person, is one step over several runs of the flow: each run ends there with
+75, and the next launches the step again.
 
 **A sweep's config:**
 
