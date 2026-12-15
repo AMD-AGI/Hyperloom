@@ -29,20 +29,22 @@ decides what lands, and an LLM judge decides which branches to grow or stop.
 | Before building an optimization: whether it already exists in an open or merged upstream PR, and in your tree | [`.claude/skills/check-prior-art/`](.claude/skills/check-prior-art/) |
 | Before taking up an upstream PR: whether an AMD deployment runs the code it changes, whether your tree has it, and what to do with it | [`.claude/skills/analyze-upstream-pr/`](.claude/skills/analyze-upstream-pr/) |
 
-Ships three packages: `src/hyperloom/` (the session), `src/kernelforge/` (the Forge
-kernel backend) and `src/inference_suite/` (the benchmark rounds a session measures),
-over the `src/hyperloom_common/` library they all build on. All four are exercised in CI.
+Ships four packages: `src/hyperloom/` (the session), `src/kernelforge/` (the Forge
+kernel backend), `src/inference_suite/` (the benchmark rounds a session measures) and
+`src/hyperloom_kb/` (the Experience KB service and its `hyperloom-kb*` commands), over the
+`src/hyperloom_common/` library they build on. All five are exercised in CI.
 
 ## Common commands
 
 ```bash
-pip install -e .[test]            # dev + test extras
+pip install -e .[test]            # test extras
+pip install -e ".[test,dev]"      # plus the dev tools: pre-commit, ruff, mypy, reuse
 pip install -e ".[test,ci]"       # mirror the coverage CI job locally
 
 pytest                            # full suite (testpaths: src/**/tests + scripts/tests)
 pytest src/hyperloom/rounds/tests/test_grid_runner.py -k subset
 
-ruff check .                      # lint (E, F, W; line-length 120, E501/E741 ignored)
+ruff check .                      # lint (E, F, W, BLE, RUF100 and the principle rules: style guide)
 ruff format --check .
 mypy src/hyperloom                # advisory (runs as a non-gating CI job)
 python scripts/code_metrics.py --base-ref origin/main   # code-metrics gate (tool pins: see the script)
@@ -50,8 +52,9 @@ python scripts/code_metrics.py --base-ref origin/main   # code-metrics gate (too
 
 ## Authoring rules of engagement
 
-The rules for changing this code. Where a rule names a boundary, the linked architecture
-doc is the authority on where that boundary lives.
+The rules for changing this code. Where a rule names a boundary between packages,
+[`.importlinter`](.importlinter) and the style guide § *Dependency direction* are the
+authority on where that boundary lives.
 
 - **One concern per change.** A PR fixes one issue or adds one capability. If you must
   bundle, say why in the description. Don't ride unrelated refactors in on a fix.
