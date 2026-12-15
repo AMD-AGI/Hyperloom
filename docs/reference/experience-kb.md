@@ -156,8 +156,9 @@ file's `{name, sha256, bytes}`; the service holds its content once, under
   which ones the service lacks (`POST /v1/files/missing`) and sends those
   (`PUT /v1/files/{sha256}`). The service stores a file only once its bytes hash
   to its name, and refuses a record that names a file it does not hold with
-  409 `missing_files`. The SDK sessions take a local `Path` for a file field
-  and do all of this on `publish()`.
+  409 `missing_files`. `RemoteExperienceKB.publish(experience, files)` takes
+  the local file of each `FileRef` the record names, keyed by sha256, and does
+  all of this.
 - **Read.** A read renders a file as its name, size, and the absolute path of
   its content on the host serving the read, never the content itself, so an
   agent opens the file only when it needs it. A workspace's reads come from its

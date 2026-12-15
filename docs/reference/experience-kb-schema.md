@@ -172,22 +172,14 @@ Hyperloom keeps its change inline: a configuration delta or patch it measured
 is small enough for text, and an agent reads it straight from the prompt. A
 task whose changes outgrow 32 KiB declares its change content as a file.
 
-## Identity and monotonic updates
+## Identity and immutability
 
 The UUIDv5 namespace is fixed by `hyperloom_kb`. The UUID name is the
 NUL-delimited string `producer + run_id + seq`. Callers cannot choose an id;
 constructing an Experience with a non-matching id fails validation.
 
-The same id evolves only in this direction:
-
-```text
-begin snapshot → decision snapshot → complete snapshot
-```
-
-An identical replay at any point is a no-op. The begin-time fields (the
-identity, objective, baseline, provenance, and lineage) never change. Once a
-change is recorded, the rationale, change, and rendered references never
-change. A complete record rejects every non-identical same-id write.
+The service stores complete records only and never changes one: an identical
+replay is a no-op, and a different record under an existing id is refused.
 
 A correction allocates a new sequence and id, then sets `supersedes` to the
 prior id. It is a new fact, not a mutation of the old fact.
