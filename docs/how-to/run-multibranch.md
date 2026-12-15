@@ -919,7 +919,7 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   recorded and the resume, and by `--extend-hours N` when it is given: N more hours, a positive number. A session
   that was killed decided nothing as it died, so its downtime is reckoned from the later of its last decision and
   its driver's last sign of life, which the driver writes each minute to `MB-scheduling/MB-alive`: the session is
-  given back the time it was down and no more. The new
+  given back the time it was down, and at most a minute more. The new
   deadline is written to the manifest and recorded as a `resume` phase in `MB-decisions.jsonl` with `ended`,
   `downtime_seconds`, `extended_seconds` (0 without `--extend-hours`) and `deadline`. A later resume starts from the
   deadline the manifest then holds, so the hours of several resumes add up. `settings.max_hours` in the manifest
