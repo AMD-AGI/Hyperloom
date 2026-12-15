@@ -57,6 +57,8 @@ _PERCENT = 100.0
 # fraction f of them moves any percentile by at most f in rank, and the slack cannot buy a median gain anywhere near
 # the AgentX objective's bar (``agentx_objective``).
 ERROR_RATE_SLACK_PCT = 0.5
+#: The ``incomparability_reason`` of a candidate that failed more requests than its anchor beyond that slack.
+EXTRA_FAILED_REQUESTS = "extra_failed_requests"
 
 # The axes ``graded_axes_of`` can carry, for a consumer that must publish all of them including the ones a
 # measurement did not supply. Absent and null are not the same fact: a recorder that omits an axis leaves a reader
@@ -214,7 +216,7 @@ def incomparability_reason(candidate: Mapping[str, float], anchor: Mapping[str, 
         return "duration_drift"
     cand_rate, ref_rate = rates
     if cand_rate > ref_rate + ERROR_RATE_SLACK_PCT:
-        return "extra_failed_requests"
+        return EXTRA_FAILED_REQUESTS
     return ""
 
 
@@ -345,6 +347,7 @@ __all__ = [
     "DURATION_DRIFT_PCT",
     "E2EL_MEAN_MS",
     "ERROR_RATE_SLACK_PCT",
+    "EXTRA_FAILED_REQUESTS",
     "GRADED_AXIS_KEYS",
     "GRADED_DURATION",
     "GRADED_ERROR_RATE",
