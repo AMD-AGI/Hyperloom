@@ -9,6 +9,7 @@ import pytest
 
 from hyperloom.roofline import roofline_ceiling as rc
 from hyperloom.roofline import roofline_model_meta as rmm
+from hyperloom.roofline.tests import _decode_step as step
 from hyperloom.tests.session_fixtures import MI355X_CARD
 
 
@@ -109,22 +110,48 @@ def _step_seconds(meta) -> float:
     return 8 / ceiling
 
 
+def _flash_step_seconds(*, moe_layers: int, dense_ffn_layers: int) -> float:
+    """``_flash_meta``'s decode step written out: q/k/v/o and attention in all 45 layers, gate/up/down in the dense
+    ones, the fused experts in the MoE ones and the lm_head once."""
+    experts = rc._MoeShape(M=8, K=4096, N=2048, num_experts=288, topk=8)
+    ops = [
+        step.gemm(m=8, k=4096, n=4096, weight_bpe=2.0, act_bpe=2.0, repeat=45),
+        step.gemm(m=8, k=4096, n=1024, weight_bpe=2.0, act_bpe=2.0, repeat=45),
+        step.gemm(m=8, k=4096, n=1024, weight_bpe=2.0, act_bpe=2.0, repeat=45),
+        step.gemm(m=8, k=4096, n=4096, weight_bpe=2.0, act_bpe=2.0, repeat=45),
+        step.gemm(m=8, k=4096, n=12288, weight_bpe=2.0, act_bpe=2.0, repeat=dense_ffn_layers),
+        step.gemm(m=8, k=4096, n=12288, weight_bpe=2.0, act_bpe=2.0, repeat=dense_ffn_layers),
+        step.gemm(m=8, k=12288, n=4096, weight_bpe=2.0, act_bpe=2.0, repeat=dense_ffn_layers),
+        step.moe(experts, weight_bpe=2.0, act_bpe=2.0, repeat=moe_layers),
+        step.gemm(m=8, k=4096, n=154880, weight_bpe=2.0, act_bpe=2.0, repeat=1),
+        step.decode_attention(batch=8, heads=32, kv_heads=8, head_dim=128, kv_len=1088, act_bpe=2.0, repeat=45),
+    ]
+    return 8 / step.ceiling(ops, batch=8, bandwidth_gbps=8000.0, peak_tflops=2516.6)
+
+
 class TestThePerfModelUsesTheSplit:
     def test_a_moe_model_with_a_dense_prefix_gets_both_ffns(self):
         # The three layers that are genuinely dense were silently dropped.
-        assert _step_seconds(_flash_meta()) > _step_seconds(_flash_meta(dense_ffn_layers=0))
+        assert _step_seconds(_flash_meta()) == pytest.approx(_flash_step_seconds(moe_layers=42, dense_ffn_layers=3))
 
-    def test_the_moe_op_is_charged_to_moe_layers_only(self):
-        steps = [_step_seconds(_flash_meta(moe_layers=n, dense_ffn_layers=0)) for n in (39, 42, 45)]
+    @pytest.mark.parametrize("moe_layers", [39, 42, 45])
+    def test_the_moe_op_is_charged_to_moe_layers_only(self, moe_layers):
+        assert _step_seconds(_flash_meta(moe_layers=moe_layers, dense_ffn_layers=0)) == pytest.approx(
+            _flash_step_seconds(moe_layers=moe_layers, dense_ffn_layers=0)
+        )
 
-        assert steps[0] < steps[1] < steps[2]
-        assert steps[2] - steps[1] == pytest.approx(steps[1] - steps[0])
+    @pytest.mark.parametrize("dense_ffn_layers", [0, 3, 6])
+    def test_the_dense_ffn_is_charged_to_the_prefix_only(self, dense_ffn_layers):
+        assert _step_seconds(_flash_meta(dense_ffn_layers=dense_ffn_layers)) == pytest.approx(
+            _flash_step_seconds(moe_layers=42, dense_ffn_layers=dense_ffn_layers)
+        )
 
-    def test_the_dense_ffn_is_charged_to_the_prefix_only(self):
-        steps = [_step_seconds(_flash_meta(dense_ffn_layers=n)) for n in (0, 3, 6)]
-
-        assert steps[0] < steps[1] < steps[2]
-        assert steps[2] - steps[1] == pytest.approx(steps[1] - steps[0])
+    @pytest.mark.parametrize(("moe_layers", "dense_ffn_layers"), [(42, 3), (30, 15)])
+    def test_attention_still_repeats_over_every_layer(self, moe_layers, dense_ffn_layers):
+        # Every layer has attention regardless of its FFN kind; the FFN split must not drag it along.
+        assert _step_seconds(_flash_meta(moe_layers=moe_layers, dense_ffn_layers=dense_ffn_layers)) == pytest.approx(
+            _flash_step_seconds(moe_layers=moe_layers, dense_ffn_layers=dense_ffn_layers)
+        )
 
     def test_an_undecided_split_keeps_the_previous_behaviour(self):
         """A hand-built ModelMeta with neither count set must not change: a MoE model, no dense FFN."""
