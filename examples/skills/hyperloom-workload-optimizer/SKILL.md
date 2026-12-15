@@ -111,18 +111,11 @@ resume path and the checks a relaunch still has to clear.
 
 ## What to expect during a run
 
-Optimization runs for hours in the background. Do not stream the log.
-
-Before launch the run skill shows a plan: resolved model path, run mode, framework,
-TP, concurrency, ISL/OSL, precision, budget, and `USER_DATA_PATH`. Get the user's
-go-ahead on that plan before the session starts — it then owns the GPU for hours.
-After launch it reports the session's PID, run log, launch-info file, session
-directory, and the first health check.
-
-During the run, a status check reports whether the process is alive and the most
-relevant log lines. When the session ends, report
-its directory, its logs, the stop reason, and the commit its final selection chose
-with the gain over the baseline. Never print API keys, tokens, or custom headers.
+Optimization runs for hours in the background. Do not stream the log. The run skill
+shows a launch plan and needs the user's go-ahead before the session starts -- it then
+owns the GPUs for hours; what it reports after the launch, on each status check and at
+the end is `hyperloom-run`'s § Health check, § Watching a running session and § Report.
+Never print API keys, tokens, or custom headers.
 
 ## Troubleshooting
 
