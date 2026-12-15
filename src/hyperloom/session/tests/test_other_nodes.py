@@ -242,6 +242,23 @@ async def test_a_branch_on_a_node_this_leg_was_not_given_is_not_known_to_have_en
     await remote.stop()
 
 
+async def test_a_node_where_an_agent_could_not_be_started_takes_no_further_branch_and_home_still_does(
+    tmp_path: Path,
+) -> None:
+    cards = NodeCards({"node-b": (0,)}, 1, lambda cards: True)
+    places = _places(tmp_path, cards)
+    assert await places.node_for_agent() == "node-b"
+
+    places.could_not_start("node-z", "no node of this leg")
+    assert cards.nodes() == ("node-b",)
+
+    places.could_not_start("node-b", "the agent of a1 could not be started there: its install exited 1")
+
+    assert cards.nodes() == ()
+    placed = [await places.node_for_agent() for _ in range(2)]
+    assert placed == ["", ""], "home, the session's own node, is never left out"
+
+
 def test_a_node_that_is_not_reached_for_its_sweep_fails_its_proof_with_why(tmp_path: Path) -> None:
     request = NodeRequest("node-b", (0,), "vllm", str(tmp_path), str(tmp_path / "probe"))
 

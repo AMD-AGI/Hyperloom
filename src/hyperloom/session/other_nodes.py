@@ -95,7 +95,7 @@ class NodePlaces:
     """What the scheduler asks of a leg that has other nodes: where the next agent's branch can start, which the
     account ``cards`` answers, and to end what a branch has on a node. ``handle`` gives the one handle on a node's
     container and ``root_of`` the root of a branch's sandbox, so the branch's id is all that is needed: what a branch
-    of another process left is ended the same way."""
+    of another process left is ended the same way. It is also told of a node where an agent could not be started."""
 
     cards: NodeCards
     handle: Callable[[str], Sandbox]
@@ -119,13 +119,25 @@ class NodePlaces:
             await end_marked(self.handle(node), self.root_of(branch), grace=END_GRACE_SECONDS)
         except (NodeUnreached, SandboxGone) as error:
             why = f"what {branch} ran there is not known to have ended: {error}"
-            try:
-                self.cards.leave_out(node, why)
-            except ValueError:
-                logger.warning("%s is no node of this leg's account: %s", node, why)
+            self._leave_out(node, why)
             if isinstance(error, NodeUnreached):
                 raise
             raise NodeUnreached(why) from error
+
+    def could_not_start(self, node: str, why: str) -> None:
+        """An agent placed on ``node`` could not be started there, for ``why``, though its runtime ran the start in
+        the node's sandbox: no further branch is placed on the node in this leg, as on one whose launch line kept
+        failing. What runs there keeps its cards, and the node is proved again when the next leg starts."""
+
+        self._leave_out(node, why)
+
+    def _leave_out(self, node: str, why: str) -> None:
+        """Leave ``node`` out of the account for ``why``; a node the account does not hold is only said in the log."""
+
+        try:
+            self.cards.leave_out(node, why)
+        except ValueError:
+            logger.warning("%s is no node of this leg's account: %s", node, why)
 
 
 @dataclass(frozen=True)
