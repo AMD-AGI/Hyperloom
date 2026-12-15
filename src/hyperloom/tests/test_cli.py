@@ -438,6 +438,18 @@ def test_a_custom_run_records_its_pins_as_given_even_a_link_whose_name_matters(t
     assert workload.operator.extra_env == (("PYTHONPATH", path_list), ("WEIGHTS", weights))
 
 
+def test_a_custom_run_takes_a_token_id_or_a_signed_url_as_a_pin(tmp_path: Path) -> None:
+    """A log masks a ``--*-token`` flag's argument and a URL's signature, but neither is a credential to refuse."""
+    gen_args = "--pad-token-id 0 --image-token 32000 --stop-token 2"
+    url = "https://bucket.example/w.safetensors?sig=abc123"
+    pins = ["--extra-env", f"GEN_ARGS={gen_args}", "--extra-env", f"WEIGHTS_URL={url}"]
+
+    workload = _settings(workload=_custom_args(tmp_path, *pins)).workload
+
+    assert workload.operator is not None
+    assert workload.operator.extra_env == (("GEN_ARGS", gen_args), ("WEIGHTS_URL", url))
+
+
 @pytest.mark.parametrize(
     ("extra", "message"),
     [
@@ -451,6 +463,7 @@ def test_a_custom_run_records_its_pins_as_given_even_a_link_whose_name_matters(t
         (["--extra-env", "CUSTOM_DIR=/x"], "--extra-env sets CUSTOM_DIR, which the measurement or the options own"),
         (["--extra-env", "HF_TOKEN=hf_x"], "--extra-env sets HF_TOKEN, a credential; keep a credential in the shell"),
         (["--extra-env", "STEPS=ghp_" + "q" * 36], "--extra-env sets STEPS, a credential"),
+        (["--extra-env", "GEN_ARGS=--api-key sk-" + "q" * 24], "--extra-env sets GEN_ARGS, a credential"),
     ],
 )
 def test_a_custom_run_refuses_what_its_script_may_not_be_given(tmp_path: Path, extra: list[str], message: str) -> None:

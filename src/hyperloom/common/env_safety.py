@@ -21,7 +21,7 @@ from hyperloom_common.credential_names import (
 )
 from hyperloom_common.env import env_bool
 from hyperloom.common.proxy_names import PROXY_ENV_NAMES
-from hyperloom_common.secret_values import redact_secret_values
+from hyperloom_common.secret_values import is_secret_value, redact_secret_values
 from hyperloom_common.git_safety import trusted_admin_dir
 
 from hyperloom.common.id_map import unmapped_ids
@@ -354,11 +354,11 @@ def credential_arg_indices(argv: Sequence[str]) -> list[int]:
     """The indices of the words of ``argv`` that hold a credential.
 
     A credential-named flag's value counts in both its ``--flag=value`` and ``--flag value`` forms, and so does any word
-    :func:`redact_secret_values` would change.
+    :func:`~hyperloom_common.secret_values.is_secret_value` recognises.
     """
     found = []
     for index, word in enumerate(argv):
-        if ("=" in word and _is_credential_option(word)) or redact_secret_values(word) != word:
+        if ("=" in word and _is_credential_option(word)) or is_secret_value(word):
             found.append(index)
         elif index and _is_credential_option(argv[index - 1]) and not word.startswith("-"):
             found.append(index)

@@ -162,9 +162,23 @@ _GOLDEN = GoldenAcceptance(
         (lambda b: replace(b, client=replace(b.client, args=(*b.client.args, "--api-key=X"))), "client arg"),
         (lambda b: replace(b, client=replace(b.client, env={"HF_TOKEN": "X"})), "client env HF_TOKEN"),
         (lambda b: replace(b, golden_al=_GOLDEN), "golden arg 1, golden env GOLDEN_SECRET"),
+        (lambda b: replace(b, env={**b.env, "GEN_ARGS": "--api-key sk-" + "q" * 20}), "env GEN_ARGS"),
     ],
 )
 def test_a_credential_in_a_base_is_reported_by_place(unredacted, named):
     found = ", ".join(credentials_in_the_clear(unredacted(base_launch())))
 
     assert named in found and "X" not in found and "q" not in found
+
+
+def test_a_token_id_or_a_signed_url_in_a_base_is_no_credential():
+    """A log masks a ``--*-token`` flag's argument and a URL's signature, but neither keeps a base from being frozen."""
+    url = "https://bucket.example/w.safetensors?sig=abc123"
+    base = base_launch()
+    base = replace(
+        base,
+        args=(*base.args, "--model", url, "--stop-token 2"),
+        env={**base.env, "WEIGHTS_URL": url, "GEN_ARGS": "--pad-token-id 0 --image-token 32000"},
+    )
+
+    assert credentials_in_the_clear(base) == []

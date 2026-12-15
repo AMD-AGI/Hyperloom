@@ -8,7 +8,7 @@ A credential belongs in the host environment, never in a launch source, and an e
 recorded as written. What is known exactly (:func:`~hyperloom_common.credential_names.is_declared_credential`) is kept out:
 the credential a measured child is lent (:data:`~hyperloom_common.credential_names.LENT_CREDENTIAL_ENV_NAMES`) is
 frozen in the base's own env as its sha256, which the runner fills from its host's variable of the same name, and is
-refused in the client's or the golden layer's env, which nothing fills; Hyperloom's own credentials, a value :func:`~hyperloom_common.secret_values.redact_secret_values`
+refused in the client's or the golden layer's env, which nothing fills; Hyperloom's own credentials, a value :func:`~hyperloom_common.secret_values.is_secret_value`
 recognises and a credential flag are refused. So is a base that sets a loader, a path, a traffic route or a workload
 key, which the session or the runner owns.
 """
