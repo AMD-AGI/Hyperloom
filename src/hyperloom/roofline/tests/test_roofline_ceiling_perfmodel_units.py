@@ -83,7 +83,6 @@ def test_fused_moe_bytes_defaults_activations_to_the_weight_width():
 def _dense_meta(**over) -> rmm.ModelMeta:
     """A small dense model whose every PerfModel input is populated."""
     base = dict(
-        weight_bytes=16 * 1024**3,
         num_layers=4,
         num_kv_heads=2,
         head_dim=64,
@@ -171,26 +170,23 @@ _DENSE_CFG = {
 def test_load_model_meta_reads_the_dense_shape(tmp_path):
     meta = rmm.load_model_meta(_write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=8192))
 
-    assert meta.weight_bytes == 8192
     assert (meta.num_layers, meta.num_kv_heads, meta.hidden_size) == (4, 2, 512)
     assert meta.head_dim == 512 // 8
     assert meta.weight_dtype_bytes == 2.0
-    # Dense: no expert decomposition, so the whole weight set is active.
-    assert (meta.num_experts, meta.expert_weight_bytes) == (0, 0)
-    assert meta.active_weight_bytes == meta.weight_bytes
+    assert (meta.num_experts, meta.experts_per_tok) == (0, 0)
 
 
-def test_load_model_meta_prefers_the_safetensors_index_over_the_shard_sizes(tmp_path):
+def test_the_checkpoint_size_prefers_the_safetensors_index_over_the_shard_sizes(tmp_path):
     """The index records the byte-exact total; the shards on disk may be sparse."""
     d = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=10)
     (d / "model.safetensors.index.json").write_text(json.dumps({"metadata": {"total_size": 123456}}), encoding="utf-8")
-    assert rmm.load_model_meta(d).weight_bytes == 123456
+    assert rmm._read_total_size(d) == 123456
 
 
-def test_load_model_meta_falls_back_when_the_index_is_unusable(tmp_path):
+def test_the_checkpoint_size_falls_back_when_the_index_is_unusable(tmp_path):
     d = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=777)
     (d / "model.safetensors.index.json").write_text("{not json", encoding="utf-8")
-    assert rmm.load_model_meta(d).weight_bytes == 777
+    assert rmm._read_total_size(d) == 777
 
 
 def test_load_model_meta_takes_the_head_dim_the_config_states(tmp_path):
@@ -211,7 +207,6 @@ def test_load_model_meta_sizes_weights_by_the_quantization_method(tmp_path):
 
 
 def test_load_model_meta_decomposes_a_moe_checkpoint(tmp_path):
-    """Only the routed experts a token activates count toward its weight IO."""
     cfg = {
         **_DENSE_CFG,
         "num_experts": 8,
@@ -220,13 +215,7 @@ def test_load_model_meta_decomposes_a_moe_checkpoint(tmp_path):
     }
     meta = rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=64 * 1024**2))
 
-    assert (meta.num_experts, meta.experts_per_tok) == (8, 2)
-    assert 0 < meta.expert_weight_bytes < meta.weight_bytes
-    # Non-expert weights, plus the 2-of-8 share of the expert weights.
-    assert meta.active_weight_bytes == (
-        meta.weight_bytes - meta.expert_weight_bytes + int(2 / 8 * meta.expert_weight_bytes)
-    )
-    assert meta.active_weight_bytes < meta.weight_bytes
+    assert (meta.num_experts, meta.experts_per_tok, meta.moe_intermediate_size) == (8, 2, 256)
 
 
 def test_load_model_meta_sizes_routed_experts_at_their_own_precision(tmp_path):
@@ -243,7 +232,7 @@ def test_load_model_meta_sizes_routed_experts_at_their_own_precision(tmp_path):
 
     assert meta.weight_dtype_bytes == 1.0
     assert meta.expert_weight_dtype_bytes == 0.5
-    assert meta.expert_weight_bytes > 0
+    assert meta.num_experts == 8
 
 
 #: The Quark MXFP4 shape, verbatim from
@@ -346,9 +335,8 @@ def test_moe_decomposition_reads_a_gemma_style_topk_alias():
         "num_hidden_layers": 30,
         "moe_intermediate_size": 704,
     }
-    _, total, experts, per_tok = rmm._compute_expert_decomposition(cfg, weight_bytes=51_611_872_412, expert_bpe=2.0)
-    assert (experts, per_tok) == (128, 8)
-    assert total == 30 * 128 * 3 * 2816 * 704 * 2
+    experts_bytes = 30 * 128 * 3 * 2816 * 704 * 2
+    assert rmm._compute_expert_decomposition(cfg, weight_bytes=experts_bytes + 1, expert_bpe=2.0) == (128, 8)
 
 
 def test_moe_decomposition_sizes_latent_experts_at_their_own_width():
@@ -362,12 +350,10 @@ def test_moe_decomposition_sizes_latent_experts_at_their_own_width():
         "moe_intermediate_size": 3072,
     }
     weight_bytes = 1_560_860_324_864
-    _, total, experts, _ = rmm._compute_expert_decomposition(cfg, weight_bytes=weight_bytes, expert_bpe=0.5)
-    assert experts == 896
-    assert total == int(93 * 896 * 3 * 3584 * 3072 * 0.5)
+    assert rmm._compute_expert_decomposition(cfg, weight_bytes=weight_bytes, expert_bpe=0.5) == (896, 16)
     # The residual width would overshoot the checkpoint and safe-degrade.
     wide = {k: v for k, v in cfg.items() if k != "routed_expert_hidden_size"}
-    assert rmm._compute_expert_decomposition(wide, weight_bytes=weight_bytes, expert_bpe=0.5)[2] == 0
+    assert rmm._compute_expert_decomposition(wide, weight_bytes=weight_bytes, expert_bpe=0.5) == (0, 0)
 
 
 def test_perfmodel_sizes_the_moe_op_at_the_latent_expert_width(tmp_path):
@@ -375,7 +361,6 @@ def test_perfmodel_sizes_the_moe_op_at_the_latent_expert_width(tmp_path):
 
     def _ceiling(moe_hidden):
         meta = rmm.ModelMeta(
-            weight_bytes=1_000_000,
             num_layers=4,
             num_kv_heads=2,
             head_dim=64,
@@ -417,14 +402,8 @@ def test_load_model_meta_keeps_a_quark_moe_checkpoint_decomposed(tmp_path):
     assert meta.weight_dtype_bytes == 0.5
     assert (meta.num_experts, meta.experts_per_tok) == (512, 10)
     assert meta.moe_intermediate_size == 2048
-    assert meta.expert_weight_bytes == int(expert_elems * 0.5)
     # At bf16 the same config degrades to dense, which is the bug being pinned.
-    assert rmm._compute_expert_decomposition(cfg, weight_bytes=weight_bytes, expert_bpe=2.0) == (
-        weight_bytes,
-        0,
-        0,
-        0,
-    )
+    assert rmm._compute_expert_decomposition(cfg, weight_bytes=weight_bytes, expert_bpe=2.0) == (0, 0)
 
 
 def test_moe_decomposition_degrades_when_the_experts_exceed_the_checkpoint():
@@ -436,8 +415,7 @@ def test_moe_decomposition_degrades_when_the_experts_exceed_the_checkpoint():
         "num_hidden_layers": 4,
         "moe_intermediate_size": 256,
     }
-    active, total, experts, per_tok = rmm._compute_expert_decomposition(cfg, weight_bytes=1024, expert_bpe=2.0)
-    assert (active, total, experts, per_tok) == (1024, 0, 0, 0)
+    assert rmm._compute_expert_decomposition(cfg, weight_bytes=1024, expert_bpe=2.0) == (0, 0)
 
 
 @pytest.mark.parametrize(
@@ -449,7 +427,7 @@ def test_moe_decomposition_degrades_when_the_experts_exceed_the_checkpoint():
     ],
 )
 def test_moe_decomposition_needs_a_complete_config(cfg):
-    assert rmm._compute_expert_decomposition(cfg, weight_bytes=999, expert_bpe=2.0) == (999, 0, 0, 0)
+    assert rmm._compute_expert_decomposition(cfg, weight_bytes=999, expert_bpe=2.0) == (0, 0)
 
 
 def test_load_model_meta_declines_an_unreadable_model(tmp_path):
@@ -501,39 +479,29 @@ def test_a_uniform_moe_rescale_reaches_the_perfmodel(tmp_path):
         meta, concurrency=1, precision_tag="fp8"
     )
     assert (meta.expert_weight_dtype_bytes, applied.expert_weight_dtype_bytes) == (2.0, 1.0)
-    assert meta.expert_weight_bytes == 6144
     assert applied.weight_dtype_bytes == 1.0
-    assert (applied.weight_bytes, applied.active_weight_bytes, applied.expert_weight_bytes) == (8192, 5888, 3072)
     assert rc.apply_runtime_dtype(applied, 1.0) == applied
-    assert (meta.weight_bytes, meta.active_weight_bytes, meta.expert_weight_bytes) == (16384, 11776, 6144)
 
 
-@pytest.mark.parametrize(
-    ("weight_bpe", "expected_bytes", "act_bpe"),
-    [(1.0, (8960, 7808, 1536), 2.0), (4.0, (31232, 30080, 1536), 4.0)],
-    ids=["fp8", "fp32"],
-)
-def test_a_general_rescale_preserves_experts_stored_elsewhere(tmp_path, weight_bpe, expected_bytes, act_bpe):
+@pytest.mark.parametrize("weight_bpe", [1.0, 4.0], ids=["fp8", "fp32"])
+def test_a_general_rescale_preserves_experts_stored_elsewhere(tmp_path, weight_bpe):
     """A rescale names one precision, so it misses fp4 experts under bf16 attention."""
     meta = _load_small_moe_meta(tmp_path, expert_dtype="fp4")
     applied = rc.apply_runtime_dtype(meta, weight_bpe)
 
-    assert (applied.weight_bytes, applied.active_weight_bytes, applied.expert_weight_bytes) == expected_bytes
     assert meta.expert_weight_dtype_bytes == applied.expert_weight_dtype_bytes == 0.5
-    assert applied.expert_weight_bytes == meta.expert_weight_bytes
     assert applied.weight_dtype_bytes == weight_bpe
     assert rc.apply_runtime_dtype(applied, weight_bpe) == applied
 
 
-@pytest.mark.parametrize(("weight_bpe", "expected_bytes"), [(1.0, (8192, 5888, 3072)), (4.0, (32768, 23552, 12288))])
-def test_declaring_the_experts_at_the_general_precision_is_not_a_second_precision(tmp_path, weight_bpe, expected_bytes):
+@pytest.mark.parametrize("weight_bpe", [1.0, 4.0])
+def test_declaring_the_experts_at_the_general_precision_is_not_a_second_precision(tmp_path, weight_bpe):
     """A config that writes ``expert_dtype`` out and one that leaves it inherited describe one model."""
     inherited = _load_small_moe_meta(tmp_path / "inherited")
     declared = _load_small_moe_meta(tmp_path / "declared", expert_dtype="bfloat16")
     applied = [rc.apply_runtime_dtype(meta, weight_bpe) for meta in (inherited, declared)]
-    sizes = [(m.weight_bytes, m.active_weight_bytes, m.expert_weight_bytes) for m in applied]
-    assert sizes[0] == sizes[1] == expected_bytes
-    assert _perfmodel(applied[0], concurrency=1) == _perfmodel(applied[1], concurrency=1)
+    assert applied[0] == applied[1]
+    assert applied[0].expert_weight_dtype_bytes == weight_bpe
 
 
 def test_serving_a_checkpoint_at_its_own_dtype_preserves_its_moe_metadata(tmp_path):
@@ -555,19 +523,13 @@ def test_rescaling_a_uniform_fp4_checkpoint_moves_its_experts_too(tmp_path):
     applied = rc.apply_runtime_dtype(meta, 1.0)
 
     assert (meta.expert_weight_dtype_bytes, applied.expert_weight_dtype_bytes) == (0.5, 1.0)
-    assert (applied.weight_bytes, applied.active_weight_bytes, applied.expert_weight_bytes) == (32768, 30464, 3072)
     assert rc.apply_runtime_dtype(applied, 1.0) == applied
 
 
-def test_a_rescale_still_scales_dense_weights():
-    meta = _dense_meta(weight_bytes=16384, active_weight_bytes=16384)
-    applied = rc.apply_runtime_dtype(meta, 1.0)
+def test_a_rescale_still_moves_a_dense_model():
+    applied = rc.apply_runtime_dtype(_dense_meta(), 1.0)
 
-    assert applied.weight_dtype_bytes == 1.0
-    assert applied.weight_bytes == 8192
-    assert applied.active_weight_bytes == 8192
-    assert applied.expert_weight_bytes == 0
-    assert applied.expert_weight_dtype_bytes == 1.0
+    assert (applied.weight_dtype_bytes, applied.expert_weight_dtype_bytes) == (1.0, 1.0)
     assert rc.apply_runtime_dtype(applied, 1.0) == applied
 
 
@@ -606,23 +568,20 @@ def test_a_card_that_reports_no_bandwidth_has_no_ceiling(tmp_path, card):
     assert rc.decode_ceiling_tok_per_sec(str(model), card=card, precision="", tp=1, shape=_shape()) == 0.0
 
 
+def test_there_is_no_ceiling_where_the_perfmodel_cannot_answer(tmp_path):
+    """No top-down estimate stands in for the PerfModel: a config without attention heads has no ceiling."""
+    cfg = {key: value for key, value in _DENSE_CFG.items() if key != "num_attention_heads"}
+    model = _write_model(tmp_path / "m", cfg, weight_bytes=8 * 1024**2)
+
+    assert rc.decode_ceiling_tok_per_sec(str(model), card=MI325X_CARD, precision="", tp=1, shape=_shape()) == 0.0
+
+
 def test_there_is_no_ceiling_when_the_model_is_unreadable(tmp_path):
     ceiling = rc.decode_ceiling_tok_per_sec(
         str(tmp_path / "absent"), card=MI325X_CARD, precision="", tp=1, shape=_shape()
     )
 
     assert ceiling == 0.0
-
-
-def test_the_legacy_ceiling_takes_the_lower_side():
-    assert rc._lower_known(100.0, 250.0) == 100.0
-    assert rc._lower_known(400.0, 250.0) == 250.0
-
-
-@pytest.mark.parametrize("mem, cmp", [(0.0, 250.0), (100.0, 0.0), (0.0, 0.0)])
-def test_the_legacy_ceiling_ignores_a_projection_it_could_not_compute(mem, cmp):
-    """A zero is 'unknown', not 'infinitely slow'; it must not win the min."""
-    assert rc._lower_known(mem, cmp) == max(mem, cmp)
 
 
 def test_compute_peak_is_the_card_vendor_peak():
@@ -648,45 +607,6 @@ def test_compute_peak_is_the_card_vendor_peak():
 def test_each_spelling_of_a_precision_reads_the_peak_at_that_precision(tag, precision):
     target = rc.ComputeTarget(card=MI355X_CARD, num_gpus=1, precision_tag=tag)
     assert rc._compute_peak(target) == MI355X_CARD.peak_tflops(precision)
-
-
-def test_compute_compute_bound_ceiling_fallback_and_degrade_to_zero():
-    target = rc.ComputeTarget(card=MI325X_CARD, num_gpus=2, precision_tag="bf16")
-
-    active = 1_000_000_000
-    weight = 9_000_000_000
-    expected = (1307.4 * 1e12 * 2) / (2.0 * active / 2.0)
-    got = rc.compute_compute_bound_ceiling_tok_per_sec(
-        target, active_weight_bytes=active, weight_bytes=weight, weight_dtype_bytes=2.0
-    )
-    assert got == pytest.approx(expected)
-
-    # active→total-weight fallback (active_weight_bytes=0 falls back to weight_bytes).
-    fallback = rc.compute_compute_bound_ceiling_tok_per_sec(
-        target, active_weight_bytes=0, weight_bytes=weight, weight_dtype_bytes=2.0
-    )
-    assert fallback == pytest.approx((1307.4 * 1e12 * 2) / (2.0 * weight / 2.0))
-
-    one_gpu = dataclasses.replace(target, num_gpus=1)
-    without_card = dataclasses.replace(one_gpu, card=None)
-    assert (
-        rc.compute_compute_bound_ceiling_tok_per_sec(
-            without_card, active_weight_bytes=active, weight_bytes=weight, weight_dtype_bytes=2.0
-        )
-        == 0.0
-    )
-    assert (
-        rc.compute_compute_bound_ceiling_tok_per_sec(
-            one_gpu, active_weight_bytes=0, weight_bytes=0, weight_dtype_bytes=2.0
-        )
-        == 0.0
-    )
-    assert (
-        rc.compute_compute_bound_ceiling_tok_per_sec(
-            one_gpu, active_weight_bytes=active, weight_bytes=weight, weight_dtype_bytes=0.0
-        )
-        == 0.0
-    )
 
 
 @pytest.mark.parametrize(
