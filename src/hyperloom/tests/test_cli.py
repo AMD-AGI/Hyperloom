@@ -142,7 +142,7 @@ from hyperloom.session.manifest import SessionManifest, code_version, read_manif
 from hyperloom.session import llm as llm_module, local_peers, peers as peers_module, specialist_reach
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom.session.launch_isolation import LaunchIsolation, launch_isolation
-from hyperloom.session.local_peers import AGENTX_ENV
+from hyperloom.common.benchmark_config import AGENTX_ENV
 from hyperloom.session.peers import PeerFactory, PeersUnavailable
 from hyperloom.session.processes import SCHEDULER_BRANCH, ProcessRecord
 from hyperloom.session.reference import ReferenceSource

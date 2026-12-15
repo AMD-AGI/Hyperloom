@@ -106,8 +106,8 @@ from hyperloom.scheduling.hosted_peers import HostedSandboxes
 from hyperloom.session.layout import SESSION_PREFIX, SessionLayout, create_session
 from hyperloom.session import launch_isolation as launch_isolation_module, local_peers as local_peers_module
 from hyperloom.session.launch_isolation import HOSTED, launch_isolation
+from hyperloom.common.benchmark_config import AGENTX_ENV
 from hyperloom.session.local_peers import (
-    AGENTX_ENV,
     AGENTX_OUTSIDE_TRACE_SEC,
     OUTSIDE_BOOT_SEC,
     InferenceXCheckout,

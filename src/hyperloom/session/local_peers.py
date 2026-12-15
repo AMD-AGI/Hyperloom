@@ -49,7 +49,7 @@ from dataclasses import dataclass, replace
 from functools import cache, partial
 from typing import TYPE_CHECKING, ClassVar, NamedTuple, Protocol
 
-from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, DATASET_PATH_ENV
+from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, DATASET_PATH_ENV
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import model_name_env, names, native_component, torch_profiled
@@ -126,9 +126,6 @@ BENCHMARK_FILE = "benchmark.yaml"
 #: A claim's lease on the specialist tools: the runtime renews it every 10 minutes.
 CLAIM_TTL_SECONDS = 1800.0
 _RUNTIME_PACING = RuntimePacing(claim_ttl_seconds=CLAIM_TTL_SECONDS)
-#: The switch the round library and the measurement renderer read an AgentX workload from
-#: (``hyperloom.common.benchmark_config.agentx_enabled``).
-AGENTX_ENV = "HYPERLOOM_AGENTX"
 #: What an AgentX test spends outside its trace window: the server's boot, which takes minutes for a large model at
 #: low tensor parallelism, the replay client's cold-cache warmup before the window opens, and the drain after it. An
 #: hour leaves room for both at their slowest; a hung server ends on the toolbox's boot and silence limits.
@@ -1132,7 +1129,6 @@ def peers_on(host: MeasurementHost, workload: Workload) -> PeerFactory:
 
 
 __all__ = [
-    "AGENTX_ENV",
     "CLAIM_TTL_SECONDS",
     "GATE_WRITER",
     "INFERENCEX_PROMPT_CACHE_TTL",

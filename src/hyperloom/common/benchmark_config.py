@@ -19,7 +19,8 @@ from hyperloom_common.env import env_bool
 BENCHMARK_CONFIG_ENV = "HYPERLOOM_BENCHMARK_CONFIG"
 #: The JSONL file of real prompts a fixed round sends in place of InferenceX's random ones.
 DATASET_PATH_ENV = "DATASET_PATH"
-_AGENTX_ENV = "HYPERLOOM_AGENTX"
+#: The switch the round library and the measurement renderer read an AgentX workload from (:func:`agentx_enabled`).
+AGENTX_ENV = "HYPERLOOM_AGENTX"
 
 _BLOCK = "benchmark"
 _AGENTX = "agentx"
@@ -228,7 +229,7 @@ def is_agentx(benchmark: Mapping[str, Any]) -> bool:
 
 def agentx_enabled(env: Mapping[str, str] | None = None) -> bool:
     """Return whether CLI workload translation or a bound YAML selects AgentX."""
-    return is_agentx(configured_benchmark(env)) or env_bool(_AGENTX_ENV, env=env)
+    return is_agentx(configured_benchmark(env)) or env_bool(AGENTX_ENV, env=env)
 
 
 def prompt_dataset(env: Mapping[str, str] | None = None) -> str:

@@ -23,7 +23,7 @@ from typing import Any
 import yaml
 
 from hyperloom_common.gpu_card import GpuCard
-from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
+from hyperloom.common.benchmark_config import AGENTX_ENV, BenchmarkPoint, BenchmarkPointError
 from hyperloom.common.outside_facts import ENV_TP
 from hyperloom.contracts.measurement import AttachmentRef
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
@@ -53,7 +53,7 @@ _SHEET_RESULT_DIR = "results"
 
 #: Process variables of the application that a sheet passes on; every other variable stays behind.
 PROCESS_ENV_WHITELIST = (
-    "HYPERLOOM_AGENTX",
+    AGENTX_ENV,
     "HYPERLOOM_AGENTIC_BACKEND",
     "HYPERLOOM_PERF_NOISE_PCT",
 )

@@ -16,7 +16,7 @@ import sys
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 
-from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, agentx_enabled, benchmark_config_path
+from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, agentx_enabled, benchmark_config_path
 from hyperloom.common.preflight import PreflightRefused
 from hyperloom.common.preflight.credentials import check_credentials
 from hyperloom.common.preflight.model_catalog import require_model_in_catalog
@@ -39,7 +39,7 @@ from hyperloom.contracts.llm_prices import price_of
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, LOCAL_ARCHIVE_DIR
 from hyperloom.session.layout import SessionLayout
-from hyperloom.session.local_peers import AGENTX_ENV, specialist_model
+from hyperloom.session.local_peers import specialist_model
 from hyperloom.session.manifest import read_manifest
 from hyperloom.session.settings import RunSettings, Workload
 from hyperloom.specialist.backends import BACKENDS, BackendUnavailable, SingleCall
