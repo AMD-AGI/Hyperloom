@@ -43,39 +43,31 @@ _PROVISION_LOG = "provision.log"
 _TORCH = "torch"
 
 
-# Injectable subprocess shim: (argv, env, cwd) -> CompletedProcess.
-RunFn = Callable[[list[str], dict[str, str], "str | None"], subprocess.CompletedProcess]
+#: Runs a command as :func:`subprocess.run` does.
+RunFn = Callable[..., subprocess.CompletedProcess]
 
 
-def _default_run(argv: list[str], env: dict[str, str], cwd: str | None) -> subprocess.CompletedProcess:
-    """Default subprocess runner used in production (captured, timeout-bound)."""
-    return subprocess.run(
-        argv,
-        env=env,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        timeout=_PROVISION_TIMEOUT_SEC,
-        check=False,
-    )
+def _captured(run: RunFn, argv: list[str]) -> subprocess.CompletedProcess:
+    """``argv`` run in this process's environment with its output captured, held to the provision timeout."""
+    return run(argv, env=dict(os.environ), capture_output=True, text=True, timeout=_PROVISION_TIMEOUT_SEC, check=False)
 
 
 # ROCm safety checks (injectable Python)
-def verify_torch_is_rocm(python_path: str, *, run: RunFn = _default_run) -> bool:
+def verify_torch_is_rocm(python_path: str, *, run: RunFn = subprocess.run) -> bool:
     """True when ``python_path``'s torch is a ROCm build (torch.version.hip set)."""
     argv = [python_path, "-c", "import torch,sys; sys.exit(0 if getattr(torch.version,'hip',None) else 1)"]
     try:
-        cp = run(argv, dict(os.environ), None)
+        cp = _captured(run, argv)
     except (OSError, subprocess.SubprocessError):
         return False
     return getattr(cp, "returncode", 1) == 0
 
 
-def verify_vllm_rocm(python_path: str, *, run: RunFn = _default_run) -> bool:
+def verify_vllm_rocm(python_path: str, *, run: RunFn = subprocess.run) -> bool:
     """True when vLLM imports AND reports a ROCm platform."""
     argv = [python_path, "-c", VLLM_ROCM_PROBE]
     try:
-        cp = run(argv, dict(os.environ), None)
+        cp = _captured(run, argv)
     except (OSError, subprocess.SubprocessError):
         return False
     return getattr(cp, "returncode", 1) == 0
@@ -84,7 +76,7 @@ def verify_vllm_rocm(python_path: str, *, run: RunFn = _default_run) -> bool:
 def _stdout(argv: list[str], *, run: RunFn) -> str:
     """Return ``argv``'s stripped stdout, or ``""`` when it cannot run or exits non-zero."""
     try:
-        cp = run(argv, dict(os.environ), None)
+        cp = _captured(run, argv)
     except (OSError, subprocess.SubprocessError):
         return ""
     if getattr(cp, "returncode", 1) != 0:
@@ -97,7 +89,7 @@ def _failure_tail(cp: subprocess.CompletedProcess) -> str:
     return (cp.stderr or "").strip()[-_FAILURE_TAIL_CHARS:]
 
 
-def _resolved_clone_ref(checkout: str, *, run: RunFn = _default_run) -> str:
+def _resolved_clone_ref(checkout: str, *, run: RunFn = subprocess.run) -> str:
     """Return the commit a shallow clone landed on, or ``""``.
 
     The provisioner clones a branch or tag verbatim, so the action's own ``ref``
@@ -106,7 +98,7 @@ def _resolved_clone_ref(checkout: str, *, run: RunFn = _default_run) -> str:
     return _stdout(["git", "-C", str(checkout), "rev-parse", "HEAD"], run=run)
 
 
-def _resolved_packages(python_path: str, names: list[str], *, run: RunFn = _default_run) -> dict[str, dict[str, str]]:
+def _resolved_packages(python_path: str, names: list[str], *, run: RunFn = subprocess.run) -> dict[str, dict[str, str]]:
     """Return ``{name: {version, artifact_digest}}`` for each installed name.
 
     The digest is a sha256 over the distribution's own ``RECORD`` manifest, read
@@ -154,7 +146,7 @@ def _resolved_packages(python_path: str, names: list[str], *, run: RunFn = _defa
     return {str(k): {str(kk): str(vv) for kk, vv in v.items()} for k, v in parsed.items()}
 
 
-def _installed_version(python_path: str, package: str, *, run: RunFn = _default_run) -> str:
+def _installed_version(python_path: str, package: str, *, run: RunFn = subprocess.run) -> str:
     """Return the installed version of ``package`` in ``python_path``, or ""."""
     return _stdout([python_path, "-c", f"import importlib.metadata as m; print(m.version({package!r}))"], run=run)
 
@@ -165,7 +157,7 @@ class BaseAdapter:
 
     framework: str = ""
 
-    def __init__(self, run: RunFn = _default_run) -> None:
+    def __init__(self, run: RunFn = subprocess.run) -> None:
         """Store the injectable subprocess shim (default: real subprocess)."""
         self._run = run
 
@@ -183,7 +175,7 @@ class BaseAdapter:
 
     def _logged_run(self, argv: list[str], attempt_dir: Path) -> subprocess.CompletedProcess:
         """Run ``argv`` and append its command, exit code and full output to the attempt's provision log."""
-        cp = self._run(argv, dict(os.environ), None)
+        cp = _captured(self._run, argv)
         with (attempt_dir / _PROVISION_LOG).open("a", encoding="utf-8") as fh:
             fh.write(f"$ {shlex.join(argv)}\nrc={cp.returncode}\n")
             fh.write(f"{cp.stdout or ''}{cp.stderr or ''}\n")
@@ -274,7 +266,7 @@ class _VenvProvisionMixin(BaseAdapter):
             str(bin_dir / "python"),
             attempt_dir / ROCM_CONSTRAINTS_FILE,
             replacing=self.framework,
-            run=lambda argv, **_kwargs: self._run(argv, dict(os.environ), None),
+            run=self._run,
         )
         return bin_dir / "python"
 
@@ -407,7 +399,7 @@ class SglangAdapter(_VenvProvisionMixin):
                     target,
                     dest,
                     cwd=attempt_dir,
-                    run=lambda argv, **kwargs: self._run(argv, dict(os.environ), kwargs.get("cwd")),
+                    run=self._run,
                 )
         except (OSError, ValueError) as exc:
             return WheelBuild(error=f"no ROCm wheel of the checkout: {exc}")
@@ -420,7 +412,7 @@ _ADAPTERS: dict[str, type[BaseAdapter]] = {
 }
 
 
-def get_adapter(framework: str | None, *, run: RunFn = _default_run) -> BaseAdapter:
+def get_adapter(framework: str | None, *, run: RunFn = subprocess.run) -> BaseAdapter:
     """Return the adapter for ``framework``; a NullAdapter for unknown names."""
     key = str(framework or "").strip().lower()
     cls = _ADAPTERS.get(key)
