@@ -179,6 +179,8 @@ URLs at it and set both keys, even when the key value is the same.
 
 Downstream tooling reads the side it belongs to:
 
+* GEAK, run on an autonomous branch, runs Claude Code, so it uses the
+  Anthropic-side base URL + key plus `GEAK_CLAUDE_MODEL`.
 * Kernel tools inherit the OpenAI-side credential under its own name,
   `OPENAI_API_KEY`.
 * `claude` specialists and the judge on Claude use the Anthropic-side base URL

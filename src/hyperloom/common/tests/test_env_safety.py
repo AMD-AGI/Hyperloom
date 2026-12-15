@@ -23,6 +23,7 @@ def test_common_env_safety_filters_dotenv_and_kernel_agent_keys_only():
     # dropping them as unsupported.
     assert common_env_safety.is_allowed_dotenv_key("ANTHROPIC_CUSTOM_HEADERS")
     assert common_env_safety.is_allowed_dotenv_key("OPENAI_CUSTOM_HEADERS")
+    assert common_env_safety.is_allowed_dotenv_key("GEAK_CLAUDE_MODEL")
     assert not common_env_safety.is_allowed_dotenv_key("PYTHONPATH")
     assert not common_env_safety.is_allowed_dotenv_key("BAD-NAME")
 

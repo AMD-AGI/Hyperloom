@@ -421,12 +421,15 @@ def endpoint_default_model(base_url: str | None) -> str:
 
 
 def provider_model_defaults(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Return the model variables to set where unset: those a known gateway host implies."""
+    """Return the model variables to set where unset: those a known gateway host implies, and, where the Anthropic
+    side GEAK runs on is configured, GEAK's Claude model."""
     source = env if env is not None else os.environ
     candidates = {
         model_env: endpoint_default_model(source.get(base_url_env))
         for model_env, base_url_env, _ in (_MODEL_LADDERS[AGENT_BACKEND_CLAUDE], _MODEL_LADDERS[AGENT_BACKEND_CODEX])
     }
+    if has_anthropic_side(source):
+        candidates["GEAK_CLAUDE_MODEL"] = resolve_forge_llm_model(AGENT_BACKEND_CLAUDE, env=source)
     return {key: value for key, value in candidates.items() if value and not (source.get(key) or "").strip()}
 
 

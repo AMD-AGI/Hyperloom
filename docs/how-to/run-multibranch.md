@@ -376,7 +376,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.
 - **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
-  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`.
+  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`; for GEAK see
+  [GEAK on an autonomous branch](#geak-on-an-autonomous-branch).
   An agent's keep imports the server arguments and environment it accepted, the kernel tables that environment loads
   from the agent's own files (`AITER_CONFIG_*`, `PYTORCH_TUNABLEOP_FILENAME`), and any change it left in the branch's
   worktree to the framework or to aiter. An agent that tunes aiter's tables in place tunes the aiter its processes
@@ -402,6 +403,52 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   and `final-only` take it too, each leg its own, and `conc-sweep` accepts it, reading no Recipe KB either way.
 - **What the session keeps:** `--no-source-changes` holds it to launch configuration; see
   [Launch configuration only](#launch-configuration-only).
+
+## GEAK on an autonomous branch
+
+[GEAK](https://github.com/AMD-AGI/GEAK) runs in a session only as a third-party agent:
+`--autonomous-agent https://github.com/AMD-AGI/GEAK` (`URL@ref` for a ref, or a local checkout) opens one branch
+whose agent is GEAK's end-to-end workflow. The scheduler never opens a GEAK branch of its own accord, and there is no
+other GEAK switch for a session.
+
+- **How it runs:** the session recognises a GEAK checkout by its `interface/run_e2e.py`, whose `SCHEMA_VERSION` must
+  declare the result schema 2. The onboarding model writes GEAK's handoff for the branch's spec, and the install; the
+  session writes that handoff to `hyperloom-mb/geak-handoff.json` in the checkout, with `accepted_flags` and
+  `accepted_env` set to the launch the gate serves the branch's start commit with, `exp_root` set to `hyperloom-mb/geak`
+  in the checkout, and any `baseline_env_spec`, `launch_recipe`, `max_model_len` or `mem_fraction` left out: the first
+  two lay a launch of their own under that seed, and GEAK folds the other two into it as flags. It runs `python3
+  interface/run_e2e.py hyperloom-mb/geak-handoff.json hyperloom-mb/geak-result.json --timeout-s SECONDS`, `SECONDS`
+  being the time left, when GEAK starts (a restart after a crash included), to the agent's deadline: the branch's
+  EXPLORE end less the margin the import of its last keep needs to be measured and judged in EXPLORE, or the EXPLORE end
+  itself when the branch starts inside that margin. It is at least 1, as GEAK reads 0 or less as no budget and runs for
+  its own default of 12 hours, and at most 20 days, as GEAK's timers fire at once past about 24.8 days. Each new
+  `accepted_config` in `geak-result.json` is a keep: GEAK writes the result when its run ends, and may write it up to
+  twice more to add its knowledge-base receipts, which is the same keep. The `accepted_config` (`flags`, and `env_map`)
+  of a result of GEAK's own workflow return (`result_source` `workflow_return`) is read as GEAK's whole launch, which
+  grows from that seed, so only what it changes of the served launch is imported; a variable GEAK could not split, which
+  its `env_unparsed` lists, keeps the value it was served. A checkout whose `run_e2e.py` declares another schema, or
+  none, is onboarded by the model alone, as any other source, with a WARNING naming what it declares.
+- **Concurrency:** the agent's branch is one of `--max-branches`. With two or more slots GEAK runs while the
+  specialists fill the others; with `--max-branches 1` only GEAK runs.
+- **Prerequisites:** at least twice `--tp` GPUs on the host, as GEAK's sandbox leases `--tp` cards for its own
+  servers and the gate measures each import on another `--tp`; the onboarding CLI (`claude`, see
+  [Environment](#environment)); and the gateway credentials GEAK's own Claude runs need (`ANTHROPIC_*`), with
+  `GEAK_CLAUDE_MODEL` naming a model the gateway serves, since GEAK's default may not be one. These are forwarded into
+  the agent's sandbox.
+- **What is imported:** GEAK writes its result once, when its run ends, so its run is one keep, imported as any
+  agent's keep is (see the third-party agent options under [Options of `run`](#options-of-run)). GEAK tunes aiter's
+  tables in place, in the aiter its processes import: on a vLLM image they go in as an aiter patch, on an SGLang image
+  as the rows it added to the image's tables. A variable GEAK accepted that names a file of its own which is no kernel
+  table (as `GEAK_A8W8_BS_TUNED_JSON`, which GEAK's agent set for a file it wrote in one run) is not imported.
+- **A run cut by its time budget:** GEAK then writes its result with status `timeout`, salvaged from its run directory
+  when its own recovery finds an accepted result there. Of a salvaged result (any `result_source` but
+  `workflow_return`, which the branch log's import line names) only the kernel tables its `env_map` loads, other than
+  one at the value GEAK was served, are imported, as additions, with the launch GEAK was started with: its
+  `accepted_config` holds what the recovery could find, often only what tuning added, which read as a whole launch
+  would remove every served flag. What GEAK left in its worktree and in the image's aiter tables goes in with it. A
+  `timeout` result with nothing salvaged holds no `accepted_config`; GEAK exits 0 with it, and those trees are taken
+  as its last keep, on the launch it was started with, the branch log naming the file. An `error` result makes GEAK
+  exit 1, a crash of the branch's agent, which is restarted as any agent's crash is.
 
 ## An AgentX session
 
