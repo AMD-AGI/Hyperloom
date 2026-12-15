@@ -85,7 +85,6 @@ from hyperloom.contracts.blackboard.vocab import (
 )
 from hyperloom.contracts.toolbox import CancelOutcome, MeasurementCapacity
 from hyperloom.blackboard import LocalBlackboard
-from hyperloom.blackboard.knowledge.learning_recall import LearningRecall
 from hyperloom.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED, TreeArchive
 from hyperloom.blackboard.rsi.briefing import SessionBriefs
@@ -446,7 +445,7 @@ class Stage:
     repo_type: type[HeldGitRepo] = HeldGitRepo
     critic: Callable[[UsageSink], FixReviewer] = lambda _usage: RefusingCritic()
     author: ScriptedCompletion = field(default_factory=ScriptedCompletion)
-    learnings: LearningRecall | None = None
+    learnings: LessonRecall | None = None
     isolation: LaunchIsolation = ISOLATION
     dossier_pass: DossierPass | None = None
     dev_leases: DevLeases | None = None

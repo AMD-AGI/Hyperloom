@@ -11,8 +11,8 @@ compound one, such as a server flag, also counts as each of its parts, so ``--cu
 "cuda graph"; a number under four digits, the batch size or concurrency nearly every learning mentions, does not count.
 A granted claim lists :data:`NOTES` notes about its direction, this session's and past sessions' in one list, those
 its reply has room for. :class:`LearningFinder` is what the tools ask for learnings: :class:`SessionLearnings` answers
-from this session alone, the knowledge package's ``LearningRecall`` adds past sessions' from the Experience KB, and RSI's
-``LessonRecall`` past sessions' lessons from the lesson pool, which a learning of this session may revise or retire.
+from this session alone, and RSI's ``LessonRecall`` adds past sessions' lessons from the lesson pool, which a learning of
+this session may revise or retire, and past sessions' learnings from the Experience KB.
 
 Given a :class:`RetrievalLog`, a finder appends one :data:`LEARNINGS_LOG_FORMAT` line per retrieval: when, to which
 branch, through what (the learnings tool, a granted claim, a startup brief), for what query, and what came back. Set
