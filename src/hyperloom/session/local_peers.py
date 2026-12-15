@@ -538,11 +538,11 @@ def other_node_sandboxes(
     """``sandboxes`` with the agent of a branch placed on one of this leg's other nodes run there, and what answers
     where the next agent's branch can start and ends what a branch has on a node; ``sandboxes`` as given, and
     ``None``, for a leg on one node
-    (:func:`~hyperloom.session.other_nodes.join_other_nodes`, which proves the nodes and raises
-    :class:`PeersUnavailable`)."""
+    (:func:`~hyperloom.session.other_nodes.join_other_nodes`, which proves the nodes). Raises
+    :class:`PeersUnavailable` with the join's own words when the leg's nodes are refused as a whole."""
 
     from hyperloom.measure.points import CANONICAL_FILE
-    from hyperloom.session.other_nodes import LegSession, NodePlaces, bench_reads, join_other_nodes
+    from hyperloom.session.other_nodes import LegSession, NodePlaces, OtherNodesRefused, bench_reads, join_other_nodes
     from hyperloom.specialist.agent_sessions import SANDBOX_DIR, NodeAgentSandboxes
     from hyperloom.specialist.model_sessions import SESSION_DIR
 
@@ -550,7 +550,10 @@ def other_node_sandboxes(
     rendered = layout.toolbox / CANONICAL_DIR / CANONICAL_FILE
     reads = partial(bench_reads, rendered, layout.toolbox, attempt_timeout_sec(setup.workload))
     leg = LegSession(layout.root, layout.toolbox, setup.workload, host.image.digest, reads if setup.agents else tuple)
-    others = join_other_nodes(leg, toolbox)
+    try:
+        others = join_other_nodes(leg, toolbox)
+    except OtherNodesRefused as error:
+        raise PeersUnavailable(str(error)) from error
     if others is None:
         return sandboxes, None
     agents = NodeAgentSandboxes(sandboxes.agents, others.lines, on_gone=others.places.leave_out)

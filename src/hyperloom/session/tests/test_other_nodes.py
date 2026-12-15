@@ -28,6 +28,7 @@ from hyperloom.session.other_nodes import (
     NODES_RECORD,
     LegSession,
     NodePlaces,
+    OtherNodesRefused,
     bench_reads,
     branch_needs,
     join_other_nodes,
@@ -140,7 +141,7 @@ async def test_a_leg_whose_other_nodes_all_fail_runs_every_branch_at_home(local:
 async def test_a_file_that_cannot_be_read_as_the_legs_nodes_refuses_the_session(local: Make, tmp_path: Path) -> None:
     box = await local(cards=2)
 
-    with pytest.raises(PeersUnavailable, match=f"other nodes cannot be read: {NODES_ENV}: .*absent.json"):
+    with pytest.raises(OtherNodesRefused, match=f"other nodes cannot be read: {NODES_ENV}: .*absent.json"):
         _join({NODES_ENV: str(tmp_path / "absent.json")}, tmp_path, box)
 
 
@@ -152,14 +153,14 @@ async def test_a_session_another_account_can_reach_is_refused_before_any_node_is
     proofs = _Proofs()
     monkeypatch.setattr(other_nodes, "private_to", lambda directory, uid: False)
 
-    with pytest.raises(PeersUnavailable, match="no other account can reach"):
+    with pytest.raises(OtherNodesRefused, match="no other account can reach"):
         _join(_environ(tmp_path, _node("node-b", 4)), tmp_path, box, proofs)
 
     assert proofs.asked == {} and box.node_cards is None
 
 
 def test_other_nodes_are_for_a_session_whose_tests_run_on_this_machine_s_cards(tmp_path: Path) -> None:
-    with pytest.raises(PeersUnavailable, match="machine's cards; this session's tests run elsewhere"):
+    with pytest.raises(OtherNodesRefused, match="machine's cards; this session's tests run elsewhere"):
         _join(_environ(tmp_path, _node("node-b", 4)), tmp_path, object())
 
 
@@ -343,6 +344,24 @@ def test_what_the_bench_reads_is_what_the_gate_s_client_says_and_nothing_for_one
     assert asked == [(tmp_path / "canonical.yaml", tmp_path, 7200.0)]
     monkeypatch.setattr(other_nodes, "read_gate_client", refused)
     assert bench_reads(tmp_path / "canonical.yaml", tmp_path, 7200.0) == ()
+
+
+def test_a_leg_s_nodes_refused_as_a_whole_are_the_session_s_peers_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The join knows nodes and names no peers: the session's wiring says its refusal as the peers' own error, with
+    the join's words, so a refused session ends as it did."""
+    monkeypatch.setenv(NODES_ENV, str(tmp_path / "absent.json"))
+    workload = SimpleNamespace(**vars(WORKLOAD), agentx=False, boot_budget_sec=None)
+    host = SimpleNamespace(image=SimpleNamespace(digest=DIGEST))
+    layout = SimpleNamespace(root=tmp_path, toolbox=tmp_path / "toolbox", branch_dir=lambda branch: tmp_path / branch)
+    setup = SimpleNamespace(layout=layout, workload=workload, agents=())
+    home = BranchSandboxes(dev=lambda lease: None, dev_cards=1, agents=SimpleNamespace())
+
+    with pytest.raises(PeersUnavailable, match=f"other nodes cannot be read: {NODES_ENV}: .*absent.json") as said:
+        other_node_sandboxes(host, setup, object(), home)
+
+    assert isinstance(said.value.__cause__, OtherNodesRefused) and str(said.value) == str(said.value.__cause__)
 
 
 async def test_a_session_asks_its_nodes_for_what_its_gate_s_client_reads_only_when_it_has_agents(
