@@ -12,7 +12,8 @@ A command and its environment reach the node on the launch line's standard input
 list shows arguments to every account of both machines. The line therefore has to pass its standard input on
 (``docker exec -i``, not ``docker exec``).
 
-A credential does not cross at all, since a line may be anything, a relay through files on shared storage included.
+A credential does not cross at all: a line is whatever the session was given, and what it carries may be kept or
+passed on along its way.
 A variable whose name is a credential's, or whose value is a URL with a password in it (:func:`held_on_node`), is
 named to the node and its value stays here: the node's own environment must hold it, given by whoever started the
 node's container, or the node's shell refuses the command with :data:`NOT_HELD_EXIT` and says which names it lacks,
@@ -22,7 +23,8 @@ The node's own shell answers with the command's exit code on a line of its own a
 call that brings no such line did not reach the node, or lost it: it raises
 :class:`~hyperloom.sandbox.socket.SandboxUnavailable`, and :class:`~hyperloom.sandbox.socket.SandboxGone` once no call
 has reached the node for :attr:`LaunchLineSandbox.gone_after_sec`, after which the handle stays ended. A command cut by
-its time limit is unavailable too; what it started on the node may run on, as a scheduler's step outlives its client.
+its time limit is unavailable too; what it started on the node may run on, since the end of a line's client does not
+end what runs there.
 
 The handle holds nothing of the node: several branches' sandboxes may share one container, so :meth:`kill` ends the
 handle and leaves the node's processes to whoever marked them.

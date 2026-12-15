@@ -24,8 +24,7 @@ answer to the session's own:
   staged tools the bench's client runs from (:attr:`NodeRequest.reads`);
 - it has the programs a branch's commands run by name where this machine finds them, such as the session's
   ``python3`` and the agent's CLI (:attr:`NodeRequest.runs`): a command there is given this machine's ``PATH``, so
-  an interpreter that is elsewhere on the node would be the image's, whose packages the session's account cannot
-  write;
+  a program that is elsewhere on the node would not be the one the session runs at home;
 - its own environment holds the credentials a branch's commands are given by name, whose values never cross to a node
   (:func:`~hyperloom.sandbox.launch_line.held_on_node`): whoever started the node's container gave them there;
 - its clock is within :data:`CLOCK_BOUND_SEC` of this machine's, and the time the question took: an agent's

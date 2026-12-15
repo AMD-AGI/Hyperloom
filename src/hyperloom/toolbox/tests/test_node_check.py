@@ -345,7 +345,7 @@ def test_an_answer_that_lacks_what_a_branch_needs_keeps_the_problems_it_does_nam
 
 def test_a_program_a_branch_s_commands_run_is_asked_for_where_this_machine_finds_it(tmp_path, monkeypatch):
     """A command on a node is given this machine's PATH: a node that has the session's interpreter elsewhere would
-    run the image's, whose packages the session's account cannot write."""
+    run another, or none."""
     python, plain, absent = tmp_path / "python3", tmp_path / "claude", tmp_path / "bin" / "codex"
     python.write_text("#!/bin/sh\n")
     python.chmod(0o755)

@@ -451,19 +451,19 @@ async def test_what_an_earlier_leg_left_below_the_session_s_directory_is_ended_a
     await elsewhere.stop()
 
 
-async def test_on_a_node_python3_in_a_branch_s_command_is_the_session_s_interpreter_and_not_the_image_s(
+async def test_on_a_node_python3_in_a_branch_s_command_is_the_session_s_interpreter_before_the_container_s_own(
     tmp_path, monkeypatch
 ):
-    """What the first session with a branch on another node met: an agent's install runs ``python3 -m pip``, which on
-    the node was the image's interpreter, whose packages the session's account cannot write. A node's container is
-    what this host's is, so a command there is given this host's PATH before the container's own."""
-    session, image = tmp_path / "venv" / "bin", tmp_path / "image" / "bin"
-    for where, whose in ((session, "session"), (image, "image")):
+    """A node's container is what this host's is, so a command there is given this host's PATH before the
+    container's own: ``python3`` in an agent's command, as in its ``python3 -m pip``, is the session's interpreter
+    there as it is here, also where the container's own PATH has another first."""
+    session, own = tmp_path / "venv" / "bin", tmp_path / "container" / "bin"
+    for where, whose in ((session, "session"), (own, "container")):
         where.mkdir(parents=True)
         (where / "python3").write_text(f"#!/bin/sh\necho the {whose}\n")
         (where / "python3").chmod(0o755)
     monkeypatch.setenv("PATH", f"{session}{os.pathsep}{os.environ['PATH']}")
-    node = LaunchLineSandbox("node-b", ("env", "-i", f"PATH={image}{os.pathsep}/usr/bin{os.pathsep}/bin"))
+    node = LaunchLineSandbox("node-b", ("env", "-i", f"PATH={own}{os.pathsep}/usr/bin{os.pathsep}/bin"))
     remote = RemoteAgentSandbox(node, tmp_path / "sandbox", (), cards=1, node_cards=(3,))
     shimmed = {"PATH": f"{tmp_path / 'shim'}{os.pathsep}{os.environ['PATH']}"}
 

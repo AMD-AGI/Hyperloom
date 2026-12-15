@@ -299,8 +299,8 @@ class RemoteAgentSandbox:
         """The environment a command runs with on top of the sandbox's own, ``env`` added; a ``PATH`` in ``env`` is
         this host's with directories added, and only those go before the sandbox's own ``PATH``. In a node's
         container all of it does, and this host's own when ``env`` has none: the container is what this host's is, at
-        the same paths, so ``python3`` in a command there is the session's interpreter as it is here, and not the
-        image's, whose packages the session's account cannot write."""
+        the same paths, so a program a command names there, ``python3`` among them, is the one a command here
+        finds, before any of the same name on the container's own ``PATH``."""
 
         home = self.root / HOME_DIR
         merged = {

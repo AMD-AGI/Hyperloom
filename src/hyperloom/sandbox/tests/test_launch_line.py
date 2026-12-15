@@ -230,8 +230,8 @@ def _holding(crossed: Path, **held: str) -> tuple[str, ...]:
 
 
 def test_a_credential_is_named_to_the_node_and_its_value_never_crosses(tmp_path):
-    """A line may be anything, a relay through files included: what it carries holds no credential's value, whoever
-    put the credential in the command's environment. The command gets the node's own."""
+    """Whatever a line is, what it carries holds no credential's value, whoever put the credential in the command's
+    environment. The command gets the node's own."""
     crossed = tmp_path / "crossed"
     proxy = "http://user:home-password@proxy:3128"
     envs = {"ANTHROPIC_API_KEY": "home-key", "HF_TOKEN": "home-token", "OWN": "plain", "HTTPS_PROXY": proxy}
