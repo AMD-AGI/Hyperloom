@@ -213,7 +213,10 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 | `kf-backends-independent` | `kernelforge.kernel_backends.*` packages do not import each other |
 | `kf-entry-protected` | every `hyperloom` package but `hyperloom.cli` and `hyperloom.hosted` does not import `kernelforge` directly; those two are the way in |
 | `kf-public-interfaces` | `hyperloom` imports a kernelforge package only through what its `__init__` exports (or `kernelforge.workflows.forge_loop.api` for the loop), never one of its modules |
-| `acyclic` | no import cycle between sibling packages anywhere under `hyperloom` or `kernelforge` |
+| `is-only-common` | `inference_suite` imports nothing from the project but `hyperloom_common` |
+| `is-public-interface` | `hyperloom` imports `inference_suite` only through its public modules: the package root, `contracts`, `argv`, `golden`, `server_log` and `frameworks` |
+| `is-layers` | `inference_suite.__main__` > `cli` > `run` > `load`, `eval`, `profile` > `runtime` > `telemetry` > `compose`, `golden_lookup` > `recipe`, `parser_check`, `framework_version` > `framework_probe`, `staging` > `client_env` > `contracts`, `aiperf_patch` > `golden`, `frameworks`, `pins`, `server_log` > `argv`: a module imports only from layers below it, and not from another module of its own layer |
+| `acyclic` | no import cycle between sibling packages anywhere under `hyperloom`, `hyperloom_common`, `kernelforge` or `inference_suite` |
 
 Imports inside functions count; imports under `if TYPE_CHECKING:` and test code do not. A new package under `hyperloom/agents/` or `kernelforge/kernel_backends/` is added to its independence list in the same PR, a new stdio MCP server module is added to the `kf-mcp-servers-light` sources, a new top-level kernelforge package or workflow under `kernelforge/workflows/` is added to the `kf-public-interfaces` list, and a new top-level `hyperloom` package is added to its layer of `hl-top-layers` and to the `kf-entry-protected` sources.
 
@@ -228,11 +231,11 @@ PYTHONPATH=src lint-imports --no-cache
 
 ### Type checking (mypy)
 
-mypy is recommended locally, not yet a CI gate:
+mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `src/hyperloom_common`, `src/hyperloom` and `src/inference_suite`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
 
 ```bash
 pip install mypy
-mypy src/hyperloom
+mypy
 ```
 
 Guidelines:
@@ -241,11 +244,9 @@ Guidelines:
 - Use `TYPE_CHECKING` blocks for import-only types.
 - Do not silence mypy with broad `# type: ignore` — narrow the ignore or fix the type.
 
-When mypy is promoted to CI, configuration will live in `pyproject.toml` under `[tool.mypy]`.
-
 ### Security (Bandit)
 
-Bandit scans production code (`src/hyperloom`, `scripts/`). Tests are excluded.
+Bandit scans production code (`src/hyperloom_common`, `src/hyperloom`, `src/kernelforge`, `src/inference_suite` and `scripts/`) with `-c pyproject.toml`, which keeps the shipped sample kernels out. Tests are excluded. The CI job is advisory (`continue-on-error`).
 
 - `B101` (assert) is skipped repo-wide — asserts are allowed in tests and invariants.
 - Fix medium-and-higher findings before merge; do not add new `nosec` comments without a security review comment in the PR.
@@ -263,13 +264,16 @@ CI runs `pylint --errors-only` on core packages (fatal/error severity only). Fix
 | Async | `asyncio_mode = auto` |
 | Markers | Register new markers in `pyproject.toml`; use `@pytest.mark.<name>` |
 
-**E2E markers** (skipped in CI by default):
+**Markers CI deselects** (`pytest_ci_args` in `[tool.hyperloom.tests_coverage]`):
 
-- `targeted_build_e2e`
+- `targeted_build_e2e` -- a real AITER compile on a ROCm host
+- `upstream_sources` -- a recipe source's own code at a pinned commit fetched over the network
+
+Two more markers are registered and stay in the default selection: `claw_policy` (sandbox contract tests that need the Claw service's own policy, skipped against the local provider) and `agent_isolation` (launches a real bubblewrap sandbox, skipped where the host has none).
 
 **What to test:** Pin the **exported surface** — CLI flags, public functions, persisted schemas, artifact layouts — with tests that state the contract *and* its failure modes; those are what callers outside this repo depend on. Pick the boundary by what is being protected: a focused unit test for deterministic logic, or a CLI/filesystem/serialization integration test where that pins the contract more directly. Internal functions that only thread a business flow together do not each need one: per-function tests there assert the current implementation and break on the next refactor. Prefer covering those flows through their entry point, and unit-test an internal helper when it carries real logic of its own.
 
-When you replace a test, carry its contract and failure-mode assertions across, and keep them in the default CI selection — the `*_e2e` markers above are excluded from it, so they supplement that baseline rather than stand in for it. The 90% line-coverage floor cannot show that a specific assertion survived.
+When you replace a test, carry its contract and failure-mode assertions across, and keep them in the default CI selection — tests under a marker CI deselects supplement that selection rather than stand in for it. The 90% line-coverage floor cannot show that a specific assertion survived.
 
 **Coverage:** CI enforces 90% line coverage on measured trees (`[tool.coverage.report] fail_under`). CLI drivers, subprocess wrappers, and hardware-only paths are omitted from the denominator — see `[tool.coverage.run] omit`. Cover the logic you introduce as described under *What to test*; do not chase coverage on omitted paths, and do not pad internal plumbing with per-function tests to move the number.
 
@@ -339,9 +343,9 @@ pip install pre-commit ruff mypy reuse
 pre-commit install
 pre-commit run --all-files   # first-time baseline
 
-pytest -m "not targeted_build_e2e"
+pytest -m "not targeted_build_e2e and not upstream_sources"
 ruff check . && ruff format --check .
-mypy src/hyperloom
+mypy
 reuse lint
 ```
 
@@ -354,7 +358,8 @@ reuse lint
 | `.gitleaks.toml` | Secret-scan allowlists |
 | `REUSE.toml` | Default license annotation |
 | `.importlinter` | Architecture contracts (import-linter) |
-| `.github/workflows/lint.yml` | Ruff, import-linter, Bandit, Pylint (CI) |
+| `.github/workflows/lint.yml` | Ruff, import-linter, byte-compile, Bandit, Pylint, mypy (CI) |
+| `.github/workflows/code-metrics.yml` | Code-metrics gate (`scripts/code_metrics.py`) |
 | `.github/workflows/tests-coverage.yml` | Pytest + coverage gate |
 | `.github/workflows/secret-scan.yml` | Gitleaks |
 | `.github/workflows/reuse-lint.yml` | REUSE |
