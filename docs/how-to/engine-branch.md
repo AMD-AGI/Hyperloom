@@ -72,8 +72,9 @@ see [Run a Hyperloom session](run-multibranch.md).
    merged head, as it does a specialist's. A keep that changes the server's prefix cache switch is refused by the
    session, and the engine's agent is told so. The engine is told beforehand the form of a server argument a launch
    can carry: a flag is `-` or `--`, a letter or a digit, then letters, digits, `_`, `.` and `-`, and any other
-   character belongs in the flag's value. A keep without that form is refused before it is measured, and the engine
-   is not told of that refusal.
+   character belongs in the flag's value. A value that begins with `-` is a number with a digit next (`-1`, `-0.5`,
+   never `-.5`): any other such word is read as a flag, after `=` too. A keep without that form is refused before
+   it is measured, and the engine is not told of that refusal.
 6. **The branch ends** when the engine ends by itself, with exit code 0, once no further iteration of its own fits
    before the time the session gave it. That time is EXPLORE's end less what the import of a last keep needs, so
    the engine can end well before EXPLORE does; the session waits for its last keep to settle. The branch's slot is
