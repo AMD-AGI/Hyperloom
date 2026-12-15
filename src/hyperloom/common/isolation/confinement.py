@@ -49,6 +49,7 @@ from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.fs_utils import VENV_MARKER
 
 __all__ = [
+    "GPU_DEVICES",
     "PRIVATE_PATHS",
     "Confinement",
     "PrivatePaths",
@@ -56,7 +57,12 @@ __all__ = [
     "interpreter_search_path",
     "is_credential_location",
     "toolchain_paths",
+    "within",
 ]
+
+#: The cards' device nodes, bound into a sandbox with cards where the host has them (after the root binds, so not
+#: ``nodev``).
+GPU_DEVICES = (Path("/dev/kfd"), Path("/dev/dri"))
 
 #: Variables that name where a tool keeps its login (configuration names, not paths).
 LOGIN_LOCATION_VARIABLES = frozenset(
@@ -137,6 +143,12 @@ def _real(path: str | os.PathLike[str]) -> Path:
 
 def _at_or_under(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
+
+
+def within(path: str | os.PathLike[str], trees: Iterable[str | os.PathLike[str]]) -> bool:
+    """Whether ``path``, as given, is one of ``trees`` or below one; no name is resolved."""
+    given = Path(os.path.normpath(path))
+    return any(_at_or_under(given, Path(os.path.normpath(tree))) for tree in trees)
 
 
 def _searches(path: str, roots: tuple[Path, ...]) -> bool:

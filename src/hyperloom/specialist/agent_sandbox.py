@@ -80,7 +80,13 @@ from hyperloom.common.isolation.agent_isolation import (
     choose_sandbox_isolation,
     unconfined_launch,
 )
-from hyperloom.common.isolation.confinement import Confinement, credential_paths, toolchain_paths
+from hyperloom.common.isolation.confinement import (
+    GPU_DEVICES,
+    Confinement,
+    credential_paths,
+    toolchain_paths,
+    within,
+)
 from hyperloom.common.env_safety import is_launch_provided_env_name
 from hyperloom_common.proctree import descendants, running
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, pin_cards
@@ -159,8 +165,6 @@ USER_BASE = ".local"
 SITE_DIR = "site-packages"
 #: The programs a confined command may run besides those of its toolchain's trees: its shell and the agent CLIs.
 AGENT_PROGRAMS = ("bash", "claude", "codex")
-#: The cards' device nodes, bound into a confined sandbox where the host has them.
-GPU_DEVICES = (Path("/dev/kfd"), Path("/dev/dri"))
 #: What a confined command takes from the app's environment by name (:func:`confined_env`), besides its lease's and
 #: what its factory forwards: the search paths and locale, which a lease's environment leaves to the sandbox
 #: (:func:`~hyperloom.measure.local_templates.launch_env`).
@@ -859,7 +863,7 @@ class LocalAgentSandbox:
         trees = (*writable, Path(scratch.tmp), Path(scratch.shm))
         toolchain = [path for program in AGENT_PROGRAMS for path in toolchain_paths(env, program, writable=trees)]
         named = (*toolchain, *self.python_path, *self.paths.readable, *installed.read_only)
-        readable = tuple(path for path in dict.fromkeys(named) if not _within(path, writable))
+        readable = tuple(path for path in dict.fromkeys(named) if not within(path, writable))
         masked = credential_paths(env, allowed=(*readable, *writable), writable=trees)
         confinement = Confinement(writable=writable, readable=readable, masked=masked, devices=GPU_DEVICES)
         return dataclasses.replace(confinement.policy(scratch=scratch), die_with_parent=False)
@@ -1017,13 +1021,6 @@ def installed_frameworks() -> InstalledFrameworks:
             continue
         (writable if name in WRITABLE_FRAMEWORKS else read_only).append(path)
     return InstalledFrameworks(tuple(read_only), tuple(writable))
-
-
-def _within(path: Path, trees: tuple[Path, ...]) -> bool:
-    """Whether ``path``, as given, is one of ``trees`` or below one."""
-    given = Path(os.path.normpath(path))
-    normalized = [Path(os.path.normpath(tree)) for tree in trees]
-    return any(given == tree or tree in given.parents for tree in normalized)
 
 
 def _kill(pid: int) -> None:

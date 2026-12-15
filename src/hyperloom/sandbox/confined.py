@@ -59,12 +59,17 @@ from hyperloom.common.isolation.agent_isolation import (
     NoIsolation,
     choose_test_isolation,
 )
-from hyperloom.common.isolation.confinement import Confinement, credential_paths, toolchain_paths
+from hyperloom.common.isolation.confinement import (
+    GPU_DEVICES,
+    Confinement,
+    credential_paths,
+    toolchain_paths,
+    within,
+)
 from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
 from hyperloom.sandbox.socket import SandboxDenied
 
 __all__ = [
-    "GPU_DEVICES",
     "MARKS",
     "UNCONFINED_TESTS",
     "RunnerPlan",
@@ -77,8 +82,6 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-#: The cards' device nodes, bound into the sandbox of a template with cards (after the root binds, so not ``nodev``).
-GPU_DEVICES = (Path("/dev/kfd"), Path("/dev/dri"))
 #: Set inside only (``--setenv``): the sandbox's id, by which the reap, the tag sweep and the card guard find its
 #: processes.
 MARKS = (SANDBOX_TAG_ENV,)
@@ -187,12 +190,6 @@ class SandboxConfinement:
             log.warning("the scratch of a test sandbox could not be removed: %s", exc)
 
 
-def _within(path: Path, trees: Sequence[Path]) -> bool:
-    """Whether ``path``, as given, is one of ``trees`` or below one."""
-    given = Path(os.path.normpath(path))
-    return any(given == tree or tree in given.parents for tree in (Path(os.path.normpath(t)) for t in trees))
-
-
 def _credential_locations(paths: Sequence[Path], env: Mapping[str, str], trees: Sequence[Path]) -> tuple[str, ...]:
     """Why each of ``paths`` that is, resolved, one of the credential locations of the app or of the sandbox's
     environment ``env`` (a home, a login file or directory; :func:`~hyperloom.common.isolation.confinement.credential_paths`
@@ -278,7 +275,7 @@ class SandboxConfiner:
         for program in dict.fromkeys((*sandbox.command[:1], SHELL)):
             toolchain.extend(toolchain_paths(env, program, writable=trees))
         named = (*toolchain, *self.plan.readable)
-        readable = tuple(path for path in dict.fromkeys(named) if not _within(path, writable))
+        readable = tuple(path for path in dict.fromkeys(named) if not within(path, writable))
         exposed = (*self.plan.refused, *_credential_locations(self.plan.readable, env, trees))
         if exposed:
             return exposed

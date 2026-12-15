@@ -50,7 +50,13 @@ from hyperloom.common.isolation.agent_isolation import (
     isolation_required,
     unconfined_launch,
 )
-from hyperloom.common.isolation.confinement import Confinement, credential_paths, toolchain_paths
+from hyperloom.common.isolation.confinement import (
+    GPU_DEVICES,
+    Confinement,
+    credential_paths,
+    toolchain_paths,
+    within,
+)
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.proctree import (
     REAP_MARK_ENV,
@@ -78,8 +84,6 @@ SPECIALIST_MCP_CONFIG_FILENAME = "specialist_mcp.json"
 _CACHE_DIR = ".cache"
 _AITER_JIT_DIR = "aiter_jit"
 
-#: The device nodes a GPU specialist's sandbox binds, where the host has them.
-GPU_DEVICES = (Path("/dev/kfd"), Path("/dev/dri"))
 #: Where a sandboxed specialist's home is, in its workspace, unless its ``HOME`` is in a tree it writes already.
 SANDBOX_HOME = ".home"
 #: Variables naming a directory a sandboxed CLI or compiler writes, each with where it goes in the workspace when it
@@ -529,19 +533,13 @@ def _demote(run_as: RunAs, place: LaunchPlace, env: dict[str, str]) -> dict[str,
     return run_as.popen_kwargs()
 
 
-def _at_or_under(path: str, root: str) -> bool:
-    path, root = os.path.normpath(path), os.path.normpath(root)
-    return path == root or path.startswith(root.rstrip("/") + "/")
-
-
 def point_into_sandbox(place: LaunchPlace, env: dict[str, str]) -> None:
     """Point ``env``'s home, CLI state and caches named outside the trees the specialist writes (and the unset
     :data:`SANDBOX_JIT_CACHES`) into its workspace, and its temporary directory at the sandbox's ``/tmp``; name Hugging
     Face's default directory under the app's home ``HF_HOME`` (read-only, without its login), kept as the home moves."""
-    trees = [str(tree) for tree in place.writable]
 
     def outside(value: str) -> bool:
-        return not any(_at_or_under(value, tree) for tree in trees)
+        return not within(value, place.writable)
 
     hf_home = _default_hf_home(env)
     if hf_home is not None and outside(str(hf_home)):
@@ -619,12 +617,7 @@ def _readable_extras(place: LaunchPlace) -> list[Path]:
     """``place.readable`` and the framework source roots that exist, but not those in a tree the specialist writes,
     which shows them already; one the app cannot look at (below a directory it cannot search) is none."""
     found = [*place.readable, *map(Path, resolve_kernel_search_roots())]
-    trees = [str(tree) for tree in place.writable]
-    return [
-        path
-        for path in found
-        if path.is_absolute() and os.path.exists(path) and not any(_at_or_under(str(path), tree) for tree in trees)
-    ]
+    return [path for path in found if path.is_absolute() and os.path.exists(path) and not within(path, place.writable)]
 
 
 def worktree_git_dirs(admin: Path | None) -> tuple[Path, ...]:
