@@ -137,7 +137,7 @@ ACCURACY_POLICY = {"accuracy_tolerance": ACCURACY_THRESHOLD}
 #: changed: no keep carries them into a recipe.
 EVAL_ENVS = (ACCURACY_FLOOR_ENV, "GSM8K_LIMIT")
 #: How each of MB's rules starts among Arbor's ``directives``, which every agent reads in its program and the dossier
-#: copies into part 4's rules table (Arbor's docs/hosts.md, the config's ``directives``).
+#: copies into its table of rules (Arbor's docs/hosts.md, the config's ``directives``).
 HOST_RULE = "Host rule (MB)"
 #: The benchmark-harness flags of a launch, the prefix cache's switch off and on, the last of which in a launch
 #: decides it: MB's toolbox refuses the import of a keep that changes it from its parent's (``harness_flag_changed``).
@@ -202,8 +202,9 @@ SITE_ENV = "ARBOR_SITE"
 #: The first Arbor release that reads :data:`SITE_ENV`, as every release after it does.
 SITE_SINCE = "v0.9.2.1"
 #: The file Arbor (v0.9.4 on) reads its ``ARBOR_*`` defaults from, ``~/.arbor/settings.env`` when unset or empty.
-#: Pointed at an empty file, so a local run never takes the running user's settings (an ``ARBOR_ROLL``, a review gate,
-#: an agent backend) past the preflight that refuses them in the environment.
+#: Pointed at an empty file, so a local run never takes the running user's settings (``ARBOR_ROLL``, with which Arbor
+#: hands its own run from one scheduler job to the next, a review gate, an agent backend) past the preflight that
+#: refuses them in the environment.
 SETTINGS_ENV = "ARBOR_SETTINGS"
 #: The file a run of Arbor that was given its directions leaves in its session once every one of them has its
 #: verdict. Its exit reason says less: a run that is stopped ends ``done`` too.
@@ -885,10 +886,11 @@ def refusals(config: Mapping[str, Any], declared: frozenset[str] | None = None) 
     when known.
 
     These are the refusals of Arbor's ``docs/hosts.md`` that a config written from the spec can meet: no session, no
-    deadline, a container other than the host, ``ARBOR_ROLL=1``, a component block with a key Arbor does not have, a
-    root that is no commit of the workspace, a workspace, script or pack that is not there, a plan that cannot be read,
-    and a plan beside a dossier pass. What only Arbor can check, a plan's directions and the pack's own validation
-    among them, it refuses at its start, with exit 2."""
+    deadline, a container other than the host, ``ARBOR_ROLL=1`` (Arbor would hand its run from job to job by a clock
+    of its own), a component block with a key Arbor does not have, a root that is no commit of the workspace, a
+    workspace, script or pack that is not there, a plan that cannot be read, and a plan beside a dossier pass. What
+    only Arbor can check, a plan's directions and the pack's own validation among them, it refuses at its start, with
+    exit 2."""
 
     component = config.get("component")
     component = component if isinstance(component, Mapping) else {}

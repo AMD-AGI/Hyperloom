@@ -234,7 +234,7 @@ def test_an_sglang_size_the_recipe_sets_in_any_spelling_is_not_set_again(tmp_pat
 def test_a_vllm_server_names_its_tp_so_a_plain_baseline_root_is_not_refused(
     tmp_path: Path, args: str, flags: str
 ) -> None:
-    # A vLLM root with no launch of its own gave Arbor empty server_flags, which it refuses.
+    # A vLLM root with no launch of its own would give Arbor empty server_flags, which it refuses.
     spec = _spec(tmp_path, server_args=args, tp=4, ep=4)
 
     config = arbor_config(spec, tmp_path / "checkout", BRANCH_RUN)
@@ -532,18 +532,18 @@ def test_the_branch_s_share_of_the_directions_is_arbor_s_plan_carried_into_its_c
 
 def test_arbor_runs_the_pack_the_spec_names_and_one_its_checkout_lacks_is_refused(tmp_path: Path) -> None:
     own = {
-        "packs/agentx-qwen38-1/pack.yaml": "name: agentx-qwen38-1\n",
-        "packs/agentx-qwen38-1/validator/bench.sh": "#!/usr/bin/env bash\n",
-        "packs/agentx-qwen38-1/validator/correctness.sh": "#!/usr/bin/env bash\n",
+        "packs/agentx-other-1/pack.yaml": "name: agentx-other-1\n",
+        "packs/agentx-other-1/validator/bench.sh": "#!/usr/bin/env bash\n",
+        "packs/agentx-other-1/validator/correctness.sh": "#!/usr/bin/env bash\n",
     }
     checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, **own})
     spec = _spec(tmp_path)
 
-    config = arbor_config(replace(spec, pack="agentx-qwen38-1"), checkout, BRANCH_RUN)
+    config = arbor_config(replace(spec, pack="agentx-other-1"), checkout, BRANCH_RUN)
     missing = arbor_config(replace(spec, pack="agentx-gone"), checkout, BRANCH_RUN)
 
-    assert config["pack"] == "agentx-qwen38-1"
-    assert config["bench_script"] == str(checkout / "packs" / "agentx-qwen38-1" / "validator" / "bench.sh")
+    assert config["pack"] == "agentx-other-1"
+    assert config["bench_script"] == str(checkout / "packs" / "agentx-other-1" / "validator" / "bench.sh")
     assert not [reason for reason in refusals(config) if "pack" in reason or "script" in reason]
     assert any("agentx-gone" in reason and "pack.yaml" in reason for reason in refusals(missing))
     assert arbor_config(spec, checkout, BRANCH_RUN)["pack"] == "serving"
@@ -640,7 +640,7 @@ def test_an_arbor_without_the_structured_objective_is_refused_naming_the_release
 
 
 def test_arbor_runs_the_validator_scripts_its_pack_names(tmp_path: Path) -> None:
-    """Arbor's agentx pack names validator/bench_agentx.sh; a config naming validator/bench.sh was refused as no file."""
+    """Arbor's agentx pack names validator/bench_agentx.sh; a config with validator/bench.sh is refused as no file."""
     own = {
         "packs/agentx/pack.yaml": "name: agentx\nvalidator:\n  bench: validator/bench_agentx.sh\n"
         "  correctness: validator/correctness.sh\n",
