@@ -245,6 +245,8 @@ INSTALL = (
 MAP_FILE = "directions.json"
 #: Where a map Arbor set and did not start is written as a map of its own, beside :data:`MAP_FILE` (:func:`set_map`).
 SET_MAP_FILE = "directions.set.json"
+#: What Arbor turns into one ``-`` when it makes a directory name of a campaign's identity (its ``chapters.slug``).
+_NOT_NAMED = re.compile(r"[^a-z0-9.]+")
 #: Where Arbor's dossier skill writes a dossier in its checkout and looks one up: a directory per dossier, with its
 #: index. Arbor ships dossiers of its own there, which git tracks.
 DOSSIER_DIR = "docs/dossier"
@@ -416,7 +418,7 @@ def arbor_manifest(spec: AgentSpec, checkout: AgentCheckout, run: ComponentRun) 
     if Path(spec.workspace).is_dir():
         link_built(Path(spec.workspace), spec.framework)
     if spec.dossier:
-        carry_dossier(path, Path(spec.dossier))
+        carry_dossier(path, Path(spec.dossier), dossier_name(spec))
     config = arbor_config(spec, path, run)
     reasons = [
         *_launch_refusals(spec),
@@ -487,12 +489,29 @@ def link_built(workspace: Path, framework: str) -> int:
     return linked
 
 
-def carry_dossier(checkout: Path, dossier: Path) -> None:
-    """Copy ``dossier``, the one the session's dossier pass wrote, into ``checkout``'s :data:`DOSSIER_DIR`, where
-    Arbor's dossier skill looks one up: a branch run on a share of the pass's map has no bootstrap round to write its
-    own. One already there stays."""
+def identity(spec: AgentSpec) -> str:
+    """The name the campaign of ``spec``'s branch has in Arbor's config."""
 
-    target = checkout / DOSSIER_DIR / dossier.name
+    return f"{HOST} {Path(spec.model).name}"
+
+
+def dossier_name(spec: AgentSpec) -> str:
+    """The directory under :data:`DOSSIER_DIR` Arbor gives the dossier of ``spec``'s campaign: the campaign's
+    identity as Arbor makes a directory name of it (lower case, each run of characters other than letters, digits
+    and the dot as one ``-``, none at either end). Arbor looks for a run's dossier there alone, and tells its agent
+    whether one is there."""
+
+    return _NOT_NAMED.sub("-", identity(spec).lower()).strip("-.") or "campaign"
+
+
+def carry_dossier(checkout: Path, dossier: Path, name: str = "") -> None:
+    """Copy ``dossier``, the one the session's dossier pass wrote, into ``checkout``'s :data:`DOSSIER_DIR` as
+    ``name``, the directory Arbor looks the branch's dossier up in (:func:`dossier_name`), or under its own name
+    without one: a branch run on a share of the pass's map has no bootstrap round to write its own. The agent that
+    wrote it named its directory as it chose, and under that name Arbor tells the branch's agent no dossier is there
+    yet. One already there stays."""
+
+    target = checkout / DOSSIER_DIR / (name or dossier.name)
     if not dossier.is_dir() or target.exists():
         return
     for directory, _subdirectories, files in os.walk(dossier, followlinks=True):
@@ -504,9 +523,10 @@ def carry_dossier(checkout: Path, dossier: Path) -> None:
 
 def dossier_notes(checkout: Path, dossier: str | None) -> tuple[str, ...]:
     """A note for the branch when ``dossier``, the session's dossier pass's, is named but neither there nor already in
-    ``checkout``: :func:`carry_dossier` copies nothing then, and the branch runs on its share with no dossier."""
+    ``checkout``, as a copy an earlier start carried: :func:`carry_dossier` copies nothing then, and the branch runs
+    on its share with no dossier."""
 
-    if not dossier or Path(dossier).is_dir() or (checkout / DOSSIER_DIR / Path(dossier).name).is_dir():
+    if not dossier or Path(dossier).is_dir() or _written(checkout / DOSSIER_DIR, _shipped(checkout)):
         return ()
     return (f"the dossier pass's dossier {dossier} is not there: started without a dossier",)
 
@@ -621,7 +641,7 @@ def arbor_config(spec: AgentSpec, checkout: Path, run: ComponentRun) -> dict[str
         **({REVIEW_GATE_KEY: False} if gate == REVIEW_OFF else {}),
         **({OBJECTIVE_KEY: _arbor_objective(objective)} if objective else {}),
         "pack": name,
-        "identity": f"{HOST} {Path(spec.model).name}",
+        "identity": identity(spec),
         "goal": f"{spec.metric} of {spec.model} on {spec.framework} at TP{spec.tp} on {spec.gpu_type}, as MB measures it",
         "mode": "component",
         "docker_container": "@host",
@@ -1156,11 +1176,13 @@ __all__ = [
     "bench_command",
     "carry_dossier",
     "declared_keys",
+    "dossier_name",
     "dossier_notes",
     "fit_keys",
     "generate_directions",
     "has_review_gate",
     "host_rules",
+    "identity",
     "is_arbor",
     "link_built",
     "pass_dossier",

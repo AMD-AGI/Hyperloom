@@ -58,9 +58,11 @@ from hyperloom.specialist.arbor_adapter import (
     arbor_manifest,
     bench_command,
     carry_dossier,
+    dossier_name,
     dossier_notes,
     generate_directions,
     host_rules,
+    identity,
     is_arbor,
     link_built,
     pass_dossier,
@@ -407,7 +409,20 @@ def test_a_branch_given_the_session_s_dossier_finds_it_in_its_checkout_where_arb
     (dossier / "README.md").write_text("# edited after\n")
     arbor_manifest(spec, AgentCheckout("arbor", "abc123", checkout), BRANCH_RUN)
 
-    assert (checkout / DOSSIER_DIR / "qwen3-8b" / "README.md").read_text() == "# the pass's\n"  # a copy there stays
+    carried = checkout / DOSSIER_DIR / dossier_name(spec)
+    assert (carried / "README.md").read_text() == "# the pass's\n"  # a copy there stays
+    assert [path.name for path in (checkout / DOSSIER_DIR).iterdir()] == [carried.name], "under Arbor's name alone"
+
+
+@pytest.mark.parametrize("model", [MODEL, "/models/Org--Some_Model-v1.5 (FP8).", "/models/..."])
+def test_the_name_a_carried_dossier_gets_is_the_one_a_real_arbor_gives_the_campaign_s_dossier(
+    tmp_path: Path, model: str
+) -> None:
+    spec = replace(_spec(tmp_path), model=model)
+    script = "import sys; from arbor.chapters import slug; print(slug(sys.argv[1]))"
+
+    assert dossier_name(spec) == engine_python(script, identity(spec)).strip()
+    assert arbor_config(spec, tmp_path / "checkout", BRANCH_RUN)["identity"] == identity(spec)
 
 
 def test_a_dossier_that_is_gone_is_noted_unless_the_checkout_already_has_a_copy(tmp_path: Path) -> None:
