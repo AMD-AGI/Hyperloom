@@ -24,16 +24,14 @@ from dataclasses import dataclass, field
 
 SENTINEL_USER = "hlaudit"
 
-#: AMD, "BIOS & Workload Tuning Guide for AMD EPYC 9004 Series Processors",
-#: publication 58011 rev 1.0 (2025-05-09).
-#: https://docs.amd.com/v/u/en-US/58011-epyc-9004-tg-bios-and-workload
-#:
-#: Unlike the OS-layer knobs, all three of these survive contact with chapter 5:
-#: each is either the documented default or is the value chapter 5 selects for
-#: its latency-sensitive columns, which is the closest published analogue to an
-#: inference serving host. The guide covers 9004 (Genoa); the knobs and their
-#: semantics carry forward to 9005 (Turin).
-SOURCE = "AMD BIOS & Workload Tuning Guide for EPYC 9004 (pub. 58011 rev 1.0), ch. 5"
+# AMD, "BIOS & Workload Tuning Guide for AMD EPYC 9004 Series Processors",
+# publication 58011 rev 1.0 (2025-05-09).
+# https://docs.amd.com/v/u/en-US/58011-epyc-9004-tg-bios-and-workload
+# Unlike the OS-layer knobs, all three of these survive contact with chapter 5:
+# each is either the documented default or is the value chapter 5 selects for
+# its latency-sensitive columns, which is the closest published analogue to an
+# inference serving host. The guide covers 9004 (Genoa); the knobs and their
+# semantics carry forward to 9005 (Turin).
 
 #: BIOS knobs, matched by vendor attribute name. Names differ per OEM, so each
 #: is a synonym pattern rather than a per-vendor table.
