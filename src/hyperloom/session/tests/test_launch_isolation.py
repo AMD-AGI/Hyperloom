@@ -143,9 +143,27 @@ def _choosers_give(monkeypatch: pytest.MonkeyPatch, *, confined: bool) -> None:
         return BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ())) if confined else NoIsolation(SANDBOX_WHY)
 
     monkeypatch.setattr(launch_isolation_module, "choose_sandbox_isolation", sandbox)
-    monkeypatch.setattr(
-        launch_isolation_module, "local_test_isolation", lambda: (BWRAP, ()) if confined else (NONE, TEST_WHY)
-    )
+
+    def test() -> BwrapIsolation | NoIsolation:
+        return BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ())) if confined else NoIsolation(TEST_WHY)
+
+    monkeypatch.setattr(launch_isolation_module, "choose_test_isolation", test)
+
+
+def test_a_test_the_chooser_refuses_on_this_hosts_cards_is_recorded_refused_naming_why(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _runner_gives(monkeypatch, AccountIsolation(ACCOUNT_RUN_AS))
+    _choosers_give(monkeypatch, confined=True)
+
+    def refused() -> BwrapIsolation:
+        raise IsolationRefused(TEST_WHY)
+
+    monkeypatch.setattr(launch_isolation_module, "choose_test_isolation", refused)
+
+    isolation = launch_isolation(local=True)
+
+    assert (isolation.tests, isolation.reasons) == (REFUSED, TEST_WHY)
 
 
 def test_sandboxes_and_tests_on_this_hosts_cards_are_recorded_under_bubblewrap_where_their_choosers_give_it(
