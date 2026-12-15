@@ -49,7 +49,7 @@ from hyperloom.blackboard.rsi.authoring import author_playbook
 from hyperloom.blackboard.rsi.lesson_curation import curate_lessons
 from hyperloom.blackboard.rsi.archive import ARCHIVED, TreeArchive
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
-from hyperloom.blackboard.rsi.session import CloseStep, KnowledgeClose, close_knowledge
+from hyperloom.blackboard.rsi.knowledge_close import CloseStep, KnowledgeClose, close_knowledge
 from hyperloom.scheduling.decisions import stage_reached, stopped_at
 from hyperloom.session.experience_kb import close_targets
 from hyperloom.scheduling.final import FinalChoice

@@ -17,7 +17,7 @@ showed. It may take :data:`MAX_STEPS` steps, each one checked before it is writt
 A text is a learning's, :data:`~hyperloom.blackboard.local.blackboard.LEARNING_MIN_CHARS` to
 :data:`~hyperloom.blackboard.local.blackboard.LEARNING_MAX_CHARS` characters. Each written record names the
 curator, the session and the model. The step never stops CLOSE: what it could not do it says, as a
-:class:`~hyperloom.blackboard.rsi.session.CloseStep`; what the call cost is the scheduler's to record, as
+:class:`~hyperloom.blackboard.rsi.knowledge_close.CloseStep`; what the call cost is the scheduler's to record, as
 ``UsageSource.CURATOR``.
 """
 
@@ -47,7 +47,7 @@ from hyperloom.blackboard.rsi.lessons import (
     revision_id_for,
     standing_of,
 )
-from hyperloom.blackboard.rsi.session import FAILED, NO_PROFILE, STEP_ERRORS, WRITTEN, CloseStep
+from hyperloom.blackboard.rsi.knowledge_close import FAILED, NO_PROFILE, STEP_ERRORS, WRITTEN, CloseStep
 from hyperloom.blackboard.rsi.similarity import MIN_SIMILARITY, task_similarity
 
 log = logging.getLogger(__name__)

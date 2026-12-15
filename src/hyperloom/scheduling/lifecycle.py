@@ -63,7 +63,7 @@ from hyperloom.blackboard.rsi.playbook import (
     session_playbook,
 )
 from hyperloom.blackboard.rsi.archive import longest_root_test_seconds, named_archive
-from hyperloom.blackboard.rsi.session import archived_history
+from hyperloom.blackboard.rsi.archive import archived_history
 from hyperloom.scheduling.agent_map import SharedMap
 from hyperloom.scheduling.agent_plans import (
     AGENT_SOURCES_UNREAD,

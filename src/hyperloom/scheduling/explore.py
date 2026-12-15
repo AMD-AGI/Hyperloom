@@ -66,7 +66,8 @@ from hyperloom.contracts.toolbox import Toolbox
 from hyperloom.blackboard.rsi.frontier import FrontierScoring, probation_event
 from hyperloom.blackboard.rsi.open_areas import OpenAreas
 from hyperloom.blackboard.rsi.playbook import PlaybookPlay
-from hyperloom.blackboard.rsi.session import judge_history, judge_open_areas
+from hyperloom.blackboard.rsi.history import judge_history
+from hyperloom.blackboard.rsi.open_areas import judge_open_areas
 from hyperloom.blackboard.rsi.stranded import stranded_leads
 from hyperloom.scheduling.agent_map import render_map
 from hyperloom.scheduling.branches import (

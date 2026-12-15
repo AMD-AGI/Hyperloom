@@ -45,14 +45,8 @@ from hyperloom.blackboard.rsi.playbook import (
     problems,
 )
 from hyperloom.blackboard.rsi.replay import REPLAYED_NUMBERS
-from hyperloom.blackboard.rsi.session import (
-    ALREADY_RECORDED,
-    FAILED,
-    NO_PROFILE,
-    WRITTEN,
-    CloseStep,
-    archived_history,
-)
+from hyperloom.blackboard.rsi.archive import archived_history
+from hyperloom.blackboard.rsi.knowledge_close import ALREADY_RECORDED, FAILED, NO_PROFILE, WRITTEN, CloseStep
 from hyperloom.blackboard.rsi.similarity import workload_kind
 from hyperloom.blackboard.rsi.stops import StopAudit, stop_audit
 

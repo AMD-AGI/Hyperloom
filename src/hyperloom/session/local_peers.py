@@ -69,7 +69,7 @@ from hyperloom.blackboard.rsi.briefing import SessionBriefs
 from hyperloom.blackboard.rsi.cases import CasePool, session_cases
 from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.lessons import LessonPool
-from hyperloom.blackboard.rsi.session import session_menus
+from hyperloom.blackboard.rsi.menu import session_menus
 from hyperloom.blackboard.knowledge.recall import ExperienceReader
 from hyperloom.repo.git_repo import GitExperimentRepo
 from hyperloom.rulegate.gate import RuleGate

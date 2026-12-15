@@ -645,7 +645,22 @@ def archive_session(
     return ArchiveResult(ARCHIVED, session_id=tree.session_id)
 
 
+def archived_history(archive: TreeArchive | None = None) -> tuple[SearchTree, ...]:
+    """Every search tree ``archive`` holds, by default the archive a running session reads
+    (:meth:`TreeArchive.read_from_env`); none without one."""
+
+    target = archive if archive is not None else TreeArchive.read_from_env()
+    if target is None:
+        return ()
+    try:
+        return tuple(target.load())
+    except OSError as exc:
+        log.warning("could not read the archive %s: %s", target.root, exc)
+        return ()
+
+
 __all__ = [
+    "archived_history",
     "SESSION_FILE",
     "session_record_path",
     "ARCHIVED",

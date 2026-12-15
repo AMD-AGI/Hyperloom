@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What the scheduler calls on the blackboard's knowledge: once at CLOSE, and every round of EXPLORE.
+"""What CLOSE calls on the blackboard's knowledge.
 
-* :func:`close_knowledge` is CLOSE's one call after the Recipe KB write-back: the session's Experiences and the
+:func:`close_knowledge` is CLOSE's one call after the Recipe KB write-back: the session's Experiences and the
   specialists' learnings go to the Experience KB, and the session's search tree to the archive. The Experiences the
   shared declaration cannot hold, kernel changes and an AgentX session's, are a step of their own. The learnings go
   to the RSI lesson pool beside the archive too, revising and retiring the past sessions' lessons they name, and the
@@ -18,10 +18,6 @@
   session registered go to the case pool beside the archive, for the sessions after it on the same image and model
   (:mod:`rsi.cases`). A step that cannot be done says why and never stops CLOSE; :meth:`KnowledgeClose.steps` are
   what the breakdown records (``CloseOutcome.knowledge`` of ``build_breakdown``).
-* :func:`judge_history` is the stall odds the judge reads every round, as text (:mod:`rsi.history`): how often a
-  stalled branch and a new one went on to commit, here and in the archived sessions, and the stop bar they set;
-  :func:`judge_open_areas` is where a new branch could open, and whether one should open at all
-  (:mod:`rsi.open_areas`). :func:`session_menus` gives the briefs their direction menus (:mod:`rsi.menu`).
 
 Passed no KB or archive, each step uses the environment's: the Experience KB ``HYPERLOOM_KB_URL`` names, and the
 archive ``HYPERLOOM_RSI_ARCHIVE`` names.
@@ -31,7 +27,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -48,19 +44,19 @@ from hyperloom.blackboard.knowledge.experience import publish_experiences, publi
 from hyperloom.blackboard.knowledge.learnings import publish_learnings
 from hyperloom.blackboard.learning_search import LEARNINGS_LOG
 from hyperloom.blackboard.rsi.archive import (
+    archived_history,
     NO_ARCHIVE,
     SKIPPED,
-    SearchTree,
     TreeArchive,
     archive_session,
     tree_from_snapshot,
 )
 from hyperloom.blackboard.rsi.cases import NO_PROFILE, CasePool, image_digest_from_env, pool_cases
 from hyperloom.blackboard.rsi.decisions import archive_decisions
-from hyperloom.blackboard.rsi.history import MAX_CHARS, session_stall_odds, stall_odds
+from hyperloom.blackboard.rsi.history import stall_odds
 from hyperloom.blackboard.rsi.lesson_close import publish_lessons, session_standings
 from hyperloom.blackboard.rsi.lessons import LessonPool
-from hyperloom.blackboard.rsi.menu import MENU_LOG, DirectionMenus, MenuLog
+from hyperloom.blackboard.rsi.menu import MENU_LOG, MenuLog
 from hyperloom.blackboard.rsi.ladder import (
     moved,
     record_standing,
@@ -71,14 +67,11 @@ from hyperloom.blackboard.rsi.ladder import (
     standings,
     trial_of,
 )
-from hyperloom.blackboard.rsi.open_areas import OpenAreas, open_areas
 from hyperloom.blackboard.rsi.outcomes import OUTCOMES_REPORT, OutcomePool, specialist_outcomes
 from hyperloom.blackboard.rsi.playbook import (
     CHAMPION_KEY,
     FALLBACK_KEY,
-    H0,
     PLAYBOOK_KEY,
-    Playbook,
     PlaybookPool,
 )
 from hyperloom.blackboard.rsi.similarity import task_conditions, workload_kind
@@ -502,66 +495,6 @@ def _standings(snapshot: BlackboardSnapshot, pool: LessonPool | None, log_path: 
     return CloseStep(WRITTEN if written else SKIPPED, "" if written else ALREADY_RECORDED, counts)
 
 
-def archived_history(archive: TreeArchive | None = None) -> tuple[SearchTree, ...]:
-    """Every search tree ``archive`` holds, by default the archive a running session reads
-    (:meth:`TreeArchive.read_from_env`); none without one."""
-
-    target = archive if archive is not None else TreeArchive.read_from_env()
-    if target is None:
-        return ()
-    try:
-        return tuple(target.load())
-    except OSError as exc:
-        log.warning("could not read the archive %s: %s", target.root, exc)
-        return ()
-
-
-def session_menus(metric: str, reports: Path | None, source_changes: bool = True) -> DirectionMenus | None:
-    """The session's direction menus, for ``SessionBriefs(menus=...)``: over the archive a running session reads,
-    read once, each menu logged to ``<reports>/menus.jsonl`` for CLOSE to read, its code list only where the session
-    keeps ``source_changes``; ``None`` without an archive, where a session is briefed as one without the RSI."""
-
-    target = TreeArchive.read_from_env()
-    if target is None:
-        return None
-    log_to = MenuLog(reports / MENU_LOG) if reports is not None else None
-    return DirectionMenus(archived_history(target), metric, log_to, source_changes)
-
-
-def judge_history(snapshot: BlackboardSnapshot, history: Sequence[SearchTree], metric: str) -> str:
-    """The stall odds the stop rule rests on, for the judge this round, in at most :data:`MAX_CHARS`: from the archived
-    sessions and this one's own branches so far; empty before the session has a profile and a baseline, and without
-    archived sessions, so a session that reads no archive is judged as one without the RSI.
-
-    Pass the scoring's own history, so the archive is read once a session. The odds count judged tests, not shares of
-    the budget.
-    """
-
-    if not history:
-        return ""
-    odds = session_stall_odds(snapshot, history, metric)
-    return odds.render(MAX_CHARS) if odds is not None else ""
-
-
-def judge_open_areas(
-    snapshot: BlackboardSnapshot,
-    history: Sequence[SearchTree],
-    metric: str,
-    *,
-    seconds_left: float,
-    playbook: Playbook = H0,
-) -> OpenAreas:
-    """Where a new branch could open this round, for the judge of a session that plays ``playbook``
-    (:mod:`rsi.open_areas`), and whether one should open at all in the ``seconds_left`` of EXPLORE: the time a new
-    branch takes to its first commit is the playbook's ``last_open_minutes``, else the median the stall odds of the
-    archived ``history`` read, and unknown without either. Pass the scoring's own history, as to
-    :func:`judge_history`."""
-
-    odds = session_stall_odds(snapshot, history, metric) if history else None
-    first_commit = odds.first_commit_minutes if odds is not None else None
-    return open_areas(snapshot, seconds_left=seconds_left, first_commit_minutes=first_commit, playbook=playbook)
-
-
 __all__ = [
     "DISABLED",
     "EXPERIENCE_RECEIPT",
@@ -585,9 +518,5 @@ __all__ = [
     "CloseStep",
     "CloseTargets",
     "KnowledgeClose",
-    "archived_history",
     "close_knowledge",
-    "judge_history",
-    "judge_open_areas",
-    "session_menus",
 ]

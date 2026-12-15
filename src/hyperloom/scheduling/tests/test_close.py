@@ -49,7 +49,7 @@ from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED
 from hyperloom.blackboard.rsi.authoring import PLAYBOOK_SYSTEM_PROMPT
 from hyperloom.blackboard.rsi.lesson_curation import NO_LESSONS
 from hyperloom.blackboard.knowledge.warm_start import PreparedReplay, WarmLead
-from hyperloom.blackboard.rsi.session import (
+from hyperloom.blackboard.rsi.knowledge_close import (
     DISABLED,
     NO_KB,
     WRITTEN,

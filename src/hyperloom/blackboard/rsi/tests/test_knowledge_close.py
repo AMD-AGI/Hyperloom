@@ -24,7 +24,7 @@ from hyperloom.blackboard.codec import encode
 from hyperloom.blackboard.knowledge import experience, learnings
 from hyperloom.blackboard.knowledge.breakdown import CloseOutcome, build_breakdown
 from hyperloom.blackboard.knowledge.tests.kb_service import TOKEN, experience_service
-from hyperloom.blackboard.rsi import session
+from hyperloom.blackboard.rsi import archive, history, knowledge_close
 from hyperloom.blackboard.rsi.archive import (
     ARCHIVE_ENV,
     ARCHIVED,
@@ -61,7 +61,9 @@ from hyperloom.blackboard.rsi.lessons import (
     lesson_id_for,
     revision_id_for,
 )
-from hyperloom.blackboard.rsi.session import (
+from hyperloom.blackboard.rsi.history import judge_history
+from hyperloom.blackboard.rsi.menu import session_menus
+from hyperloom.blackboard.rsi.knowledge_close import (
     ALREADY_RECORDED,
     DISABLED,
     EXPERIENCE_RECEIPT,
@@ -82,8 +84,6 @@ from hyperloom.blackboard.rsi.session import (
     CloseTargets,
     KnowledgeClose,
     close_knowledge,
-    judge_history,
-    session_menus,
 )
 from hyperloom.blackboard.rsi.similarity import task_conditions
 from hyperloom.blackboard.rsi.tests.test_cases import IMAGE, _registered
@@ -201,7 +201,7 @@ def test_close_settles_the_playbook_trial_on_the_standing_its_own_replay_wrote(
         read.extend(item.session_id for item in standings(pool)[-1:])
         return ()
 
-    monkeypatch.setattr(session, "settle", settled)
+    monkeypatch.setattr(knowledge_close, "settle", settled)
     close_knowledge(closing, METRIC, targets=CloseTargets(receipts=tmp_path / "reports"))
 
     assert read == ["sess-1"]
@@ -554,7 +554,7 @@ def test_a_step_that_raises_is_recorded_and_the_steps_after_it_still_run(
     def broken(*_args: object, **_kwargs: object) -> CollectReport:
         raise ValueError("the mapping does not load")
 
-    monkeypatch.setattr(session, "publish_experiences", broken)
+    monkeypatch.setattr(knowledge_close, "publish_experiences", broken)
 
     archived(tmp_path)
     done = close_knowledge(snapshot, METRIC)
@@ -593,7 +593,7 @@ def test_without_a_profile_nothing_is_published_or_archived(
 def test_a_kb_report_becomes_the_steps_status(
     snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch, report: CollectReport, step: CloseStep
 ) -> None:
-    monkeypatch.setattr(session, "publish_learnings", lambda *_args, **_kwargs: report)
+    monkeypatch.setattr(knowledge_close, "publish_learnings", lambda *_args, **_kwargs: report)
 
     assert close_knowledge(snapshot, METRIC).learnings == step
 
@@ -630,7 +630,7 @@ async def test_frontier_scoring_sizes_its_windows_to_the_budget_and_reads_the_ar
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
     TreeArchive(tmp_path / "archive").put(PAST)
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
-    history = session.archived_history()
+    history = archive.archived_history()
     policy = FrontierPolicy.for_budget(METRIC, BUDGET)
 
     scoring = FrontierScoring(blackboard, policy, history)
@@ -650,7 +650,7 @@ def test_a_write_only_session_reads_no_history_menu_lesson_or_playbook_and_close
 
     done = close_knowledge(dataclasses.replace(snapshot, learnings=LEARNT), METRIC)
 
-    assert session.archived_history() == () and session_menus(METRIC, tmp_path / "reports") is None
+    assert archive.archived_history() == () and session_menus(METRIC, tmp_path / "reports") is None
     assert LessonPool.from_env() is None and PlaybookPool.from_env() is None
     assert done.lessons.status == WRITTEN
     assert LessonPool.beside(TreeArchive(tmp_path / "archive")).lessons()
@@ -667,5 +667,5 @@ def test_the_judge_reads_the_stall_odds_of_the_archive_and_of_the_session_itself
     assert judge_history(snapshot, (PAST,), METRIC) == odds.render(MAX_CHARS)
     assert judge_history(snapshot, (), METRIC) == ""
     assert judge_history(dataclasses.replace(snapshot, profile=None), (PAST,), METRIC) == ""
-    monkeypatch.setattr(session, "MAX_CHARS", 80)
+    monkeypatch.setattr(history, "MAX_CHARS", 80)
     assert len(judge_history(snapshot, (PAST,), METRIC)) <= 80

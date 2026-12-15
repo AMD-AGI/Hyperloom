@@ -34,7 +34,7 @@ from hyperloom_kb import RemoteClient, RemoteClientError, RemoteConfig, RemoteEx
 from hyperloom_kb.collect import load_mapping
 from hyperloom.blackboard.knowledge import experience, learnings
 from hyperloom.blackboard.knowledge.recall import ExperienceReader, SchemaReaders
-from hyperloom.blackboard.rsi.session import CloseTargets
+from hyperloom.blackboard.rsi.knowledge_close import CloseTargets
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.session.layout import SessionLayout
 

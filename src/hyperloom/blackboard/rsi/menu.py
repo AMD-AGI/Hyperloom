@@ -80,7 +80,7 @@ from hyperloom.blackboard.families import (
     family_of,
     op_family,
 )
-from hyperloom.blackboard.rsi.archive import SearchTree
+from hyperloom.blackboard.rsi.archive import SearchTree, TreeArchive, archived_history
 from hyperloom.blackboard.rsi.family_stats import (
     MAX_TRIALS,
     PRIOR_TRIALS,
@@ -748,7 +748,20 @@ class DirectionMenus:
         return direction_note(snapshot, intent, delta, self.evidence(snapshot), self._given.get(intent.branch))
 
 
+def session_menus(metric: str, reports: Path | None, source_changes: bool = True) -> DirectionMenus | None:
+    """The session's direction menus, for ``SessionBriefs(menus=...)``: over the archive a running session reads,
+    read once, each menu logged to ``<reports>/menus.jsonl`` for CLOSE to read, its code list only where the session
+    keeps ``source_changes``; ``None`` without an archive, where a session is briefed as one without the RSI."""
+
+    target = TreeArchive.read_from_env()
+    if target is None:
+        return None
+    log_to = MenuLog(reports / MENU_LOG) if reports is not None else None
+    return DirectionMenus(archived_history(target), metric, log_to, source_changes)
+
+
 __all__ = [
+    "session_menus",
     "CODE",
     "CODE_LAYER",
     "CODE_LAYERS",
