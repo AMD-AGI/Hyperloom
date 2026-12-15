@@ -42,7 +42,7 @@ from hyperloom.specialist.agent_session import (
 from hyperloom.specialist.dev_sandbox import DevLeases, DevLimits, LeaseTerm
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG, MODULE as CODEX_CLI
-from hyperloom.specialist.backends.dsh import PACKAGES as APP_PACKAGES
+from hyperloom.specialist.backends.base import PACKAGES as APP_PACKAGES
 from hyperloom.specialist.judging import NOTICE
 from hyperloom.specialist.runtime import SessionCrashed, SessionIdle, SessionStart, restart_notice
 from hyperloom.tests.branch_rig import branch_rig

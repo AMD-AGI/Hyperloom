@@ -7,7 +7,9 @@ questions that take one reply each are sent."""
 from __future__ import annotations
 
 import contextlib
+import os
 import shutil
+import sys
 from abc import abstractmethod
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -23,6 +25,9 @@ if TYPE_CHECKING:
 #: The protocols a single question is asked over: Anthropic Messages, and OpenAI chat completions on the gateway the
 #: process's environment configures.
 MESSAGES, CHAT_COMPLETIONS = "messages", "chat_completions"
+#: The directory this app's packages are imported from, and the variable that names a Python's other import paths.
+PACKAGES = Path(__file__).resolve().parents[3]
+IMPORT_PATH_ENV = "PYTHONPATH"
 
 
 class BackendUnavailable(RuntimeError):
@@ -95,4 +100,57 @@ class AgentBackend(LaunchBackend):
         configures nothing the backend can tell will serve them."""
 
 
-__all__ = ["CHAT_COMPLETIONS", "MESSAGES", "AgentBackend", "BackendUnavailable", "SingleCall"]
+def other_imports(env: Mapping[str, str]) -> list[str]:
+    """The directories ``env`` names for imports besides this app's packages."""
+    return [entry for entry in env.get(IMPORT_PATH_ENV, "").split(os.pathsep) if entry and Path(entry) != PACKAGES]
+
+
+def bridge_env(env: Mapping[str, str]) -> dict[str, str]:
+    """``env`` as a bridge is launched with it: this app's packages first among what its Python imports. A session's
+    allowlisted environment does not say where they are, so a Python given ``env`` alone would run the copy it has
+    installed, or none, where the app itself runs from a source tree."""
+    return {**env, IMPORT_PATH_ENV: os.pathsep.join([str(PACKAGES), *other_imports(env)])}
+
+
+class BridgeBackend(AgentBackend):
+    """A backend whose runtime speaks no stream-json of its own: its CLI is a bridge module of this app
+    (:mod:`~hyperloom.specialist.backends.bridge`), run on this Python."""
+
+    #: The module the CLI runs as: ``python -m`` this.
+    module: ClassVar[str]
+    #: What a session's command line adds after the conversation's flags.
+    session_flags: ClassVar[tuple[str, ...]] = ()
+
+    def executable(self, env: Mapping[str, str]) -> str:
+        """This Python, once :meth:`single_call` found that ``env`` configures a model the runtime can call."""
+        self.single_call(env)
+        return sys.executable
+
+    def launch_env(self, env: Mapping[str, str]) -> dict[str, str]:
+        return bridge_env(env)
+
+    def session_argv(
+        self, command: AgentCommand, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = ""
+    ) -> tuple[str, ...]:
+        model = ("--model", command.model) if command.model else ()
+        conversation = ("--resume", resume_id) if resume_id else ("--session-id", session_id) if session_id else ()
+        role = ("--system-prompt-file", str(role_file))
+        return (command.executable, "-m", self.module, *role, *model, *conversation, *self.session_flags)
+
+    def onboard_argv(self, command: AgentCommand) -> tuple[str, ...]:
+        model = ("--model", command.model) if command.model else ()
+        return (command.executable, "-m", self.module, "--print", "--read-only", *model)
+
+
+__all__ = [
+    "CHAT_COMPLETIONS",
+    "IMPORT_PATH_ENV",
+    "MESSAGES",
+    "PACKAGES",
+    "AgentBackend",
+    "BackendUnavailable",
+    "BridgeBackend",
+    "SingleCall",
+    "bridge_env",
+    "other_imports",
+]

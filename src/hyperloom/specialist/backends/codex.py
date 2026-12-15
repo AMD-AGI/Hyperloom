@@ -10,24 +10,16 @@ from __future__ import annotations
 
 import contextlib
 import shutil
-import sys
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, resolve_forge_llm_model
 from hyperloom_common.llm.reasoning_effort import REASONING_EFFORT_ENV
-from hyperloom.specialist.backends.base import (
-    CHAT_COMPLETIONS,
-    AgentBackend,
-    BackendUnavailable,
-    SingleCall,
-)
-from hyperloom.specialist.backends.dsh import bridge_env
+from hyperloom.specialist.backends.base import CHAT_COMPLETIONS, BackendUnavailable, BridgeBackend, SingleCall
 
 if TYPE_CHECKING:
     from hyperloom.agent_runtime.agent_backend import Wiring
-    from hyperloom.specialist.agent_session import AgentCommand
 
 #: The module a session runs as its CLI: ``python -m`` this.
 MODULE = "hyperloom.specialist.backends.codex_cli"
@@ -39,8 +31,11 @@ HOME_DIRNAME = ".codex"
 CODEX_BYPASS_FLAG = "--dangerously-bypass-approvals-and-sandbox"
 
 
-class Codex(AgentBackend):
+class Codex(BridgeBackend):
     name = AGENT_BACKEND_CODEX
+    module = MODULE
+    # The bridge works in the directory it is started in, which the socket makes the worktree.
+    session_flags = (CODEX_BYPASS_FLAG,)
     #: The effort the bridge runs the thread at.
     operator_env = (REASONING_EFFORT_ENV,)
 
@@ -53,24 +48,7 @@ class Codex(AgentBackend):
             load_codex_sdk()
         except CodexSessionUnavailableError as exc:
             raise BackendUnavailable(f"the Codex the specialists run cannot start: {exc}") from exc
-        self.single_call(env)
-        return sys.executable
-
-    def launch_env(self, env: Mapping[str, str]) -> dict[str, str]:
-        return bridge_env(env)
-
-    def session_argv(
-        self, command: AgentCommand, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = ""
-    ) -> tuple[str, ...]:
-        model = ("--model", command.model) if command.model else ()
-        conversation = ("--resume", resume_id) if resume_id else ("--session-id", session_id) if session_id else ()
-        role = ("--system-prompt-file", str(role_file))
-        # The bridge works in the directory it is started in, which the socket makes the worktree.
-        return (command.executable, "-m", MODULE, *role, *model, *conversation, CODEX_BYPASS_FLAG)
-
-    def onboard_argv(self, command: AgentCommand) -> tuple[str, ...]:
-        model = ("--model", command.model) if command.model else ()
-        return (command.executable, "-m", MODULE, "--print", "--read-only", *model)
+        return super().executable(env)
 
     @contextlib.contextmanager
     def onboard_home(self, log: Path) -> Iterator[Mapping[str, str]]:

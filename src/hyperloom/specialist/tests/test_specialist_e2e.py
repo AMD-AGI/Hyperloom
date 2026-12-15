@@ -44,7 +44,7 @@ from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate.rules import InferenceXRule
 from hyperloom.specialist.agent_onboard import cli_onboard
 from hyperloom.specialist.agent_session import AgentCommand, AgentSetup
-from hyperloom.specialist.backends import dsh_cli
+from hyperloom.specialist.backends import bridge, dsh_cli
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom.specialist.judging import NOTICE, Judging
 from hyperloom.specialist.model_sessions import SESSION_DIR, model_sessions
@@ -513,7 +513,7 @@ def test_the_deepseek_harness_is_not_silent_while_its_own_waiting_tool_blocks(tm
     for name, value in {**model.env(tmp_path / "home"), "DSH_HOME": str(tmp_path / "session" / ".dsh")}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(worktree)
-    monkeypatch.setattr(dsh_cli, "IN_FLIGHT_ROW_S", 1.0)
+    monkeypatch.setattr(bridge, "IN_FLIGHT_ROW_S", 1.0)
     monkeypatch.setattr("sys.stdin", io.StringIO("Wait for what arrives."))
     try:
         code = dsh_cli.main(["--model", HARNESS.model, "--print"])
