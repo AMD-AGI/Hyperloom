@@ -3304,14 +3304,22 @@ async def test_shares_with_less_time_than_one_iteration_of_a_component_agent_nee
 ) -> None:
     read: list[str] = []
     stage, _map_file, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, read)
-    stage.settings = replace(stage.settings, agent_share_minutes=600.0)
+    # At EXPLORE's start a share would have the time, so the mapping branch opens; its dossier pass uses it up.
+    stage.settings, made = replace(stage.settings, agent_share_minutes=10.0), stage.dossier_pass
+    assert made is not None
+
+    async def slow(start: DossierStart) -> DossierOutcome:
+        await stage.time.sleep(PASS_SECONDS)
+        return await made(start)
+
+    stage.dossier_pass = slow
 
     outcome = await stage.run()
 
     assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
     assert read == [] and not _shares(stage)
     assert not stage.layout.review.exists() and _review_steps(stage) == []
-    assert _too_late(stage) == [("share", "b01", "before the review", 600.0)]
+    assert _too_late(stage) == [("share", "b01", "before the review", 10.0)]
 
 
 async def _open_by(stage: Stage) -> float:

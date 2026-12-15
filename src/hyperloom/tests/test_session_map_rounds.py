@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.scheduling.map_rounds import MapRounds
+from hyperloom.scheduling.phases import AGENT_START_SECONDS
 from hyperloom.tests.test_skeleton import SETTINGS, _stage
 
 AGENTS = ("/agents/first", "/agents/second", "/agents/third")
@@ -49,4 +50,8 @@ async def test_a_session_given_more_rounds_hands_explore_its_component_agents_an
 
     monkeypatch.setattr(session, "_component_agents", component_agents)
 
-    assert await session._map_rounds() == MapRounds(3, ("/agents/first", "/agents/third"), 1200.0, 2700.0)
+    # A share's least is the option's 45 minutes and its agent's start-up before them; none when the option is 0.
+    least = 2700.0 + AGENT_START_SECONDS
+    assert await session._map_rounds() == MapRounds(3, ("/agents/first", "/agents/third"), 1200.0, least)
+    session._settings = replace(session._settings, agent_share_minutes=0.0)
+    assert (await session._map_rounds()).share_seconds == 0.0

@@ -115,7 +115,7 @@ from hyperloom.scheduling.judge_prompt import (
     PLAYBOOK_JUDGE_PROMPT_VERSION,
 )
 from hyperloom.scheduling.map_rounds import MapRounds
-from hyperloom.scheduling.phases import NO_CARDS_LEFT, AgentBranches, SessionPhases
+from hyperloom.scheduling.phases import AGENT_START_SECONDS, NO_CARDS_LEFT, AgentBranches, SessionPhases
 from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
@@ -799,15 +799,16 @@ class Session(SessionPhases):
         )
 
     async def _share_time(self) -> tuple[float, float]:
-        """How long a share branch opened now would run before its cutoff, as its agent reckons it by the session's
-        tests so far, and about when that falls under ``--agent-share-minutes``."""
+        """How long an agent's branch opened now would run before its cutoff, as its agent reckons it by the session's
+        tests so far once it has started (:data:`AGENT_START_SECONDS`), and about when that falls under
+        ``--agent-share-minutes``."""
 
         from hyperloom.specialist.autonomous_session import CUTOFF_SECONDS, collection_margin, run_seconds
 
-        records = (await self._blackboard.snapshot()).records
-        runway = run_seconds(self._explore_end - self._clock.now(), records, CUTOFF_SECONDS)
+        records, ends = (await self._blackboard.snapshot()).records, self._explore_end - AGENT_START_SECONDS
+        runway = run_seconds(ends - self._clock.now(), records, CUTOFF_SECONDS)
         margin = collection_margin(records, CUTOFF_SECONDS)
-        return runway, self._explore_end - margin - self._settings.agent_share_minutes * MINUTE
+        return runway, ends - margin - self._settings.agent_share_minutes * MINUTE
 
     async def _generated(self, adapted: dict[int, Path], shares: RootShares | None) -> str:
         """The map the first component agent generates from the root's ``shares``, for a person to review before it is
@@ -929,9 +930,9 @@ class Session(SessionPhases):
             return MapRounds()
         adapted = await self._component_agents()
         agents = tuple(settings.agents[index] for index in sorted(adapted))
-        return MapRounds(
-            settings.map_rounds, agents, settings.agent_dossier_minutes * MINUTE, settings.agent_share_minutes * MINUTE
-        )
+        least = settings.agent_share_minutes * MINUTE
+        least += AGENT_START_SECONDS if least else 0.0  # a share's agent starts before its time counts (_share_time)
+        return MapRounds(settings.map_rounds, agents, settings.agent_dossier_minutes * MINUTE, least)
 
     async def _dossier_map(self, source: str, start_commit: str, shares: RootShares | None) -> DossierOutcome | None:
         """How the dossier pass of the component agent ``source`` on ``start_commit``, given ``shares`` as its profile,

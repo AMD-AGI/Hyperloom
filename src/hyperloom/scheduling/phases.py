@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -58,6 +58,20 @@ NOT_SWEPT = "not run: the session went on with another round"
 #: The PRELUDE decision of a session taken up whose component agents go on from what their branches left: the
 #: branch each goes on from, the plan each opens on, and the agents opened as at the session's start.
 WARM_START = "the agents go on from what their last branches left"
+#: The SHARE decision of an EXPLORE that opens no branch for its component agents: each would have less than
+#: ``--agent-share-minutes`` before its cutoff, so its agent would end before its first iteration.
+AGENTS_TOO_LATE = "too little time left for a component agent's branch"
+#: How long after its branch opens an agent first asks how much time it has: its sandbox and its own start come
+#: first. The time a branch opened now would have is reckoned from then.
+AGENT_START_SECONDS = 180.0
+#: The option that sets the least time a component agent's branch must have.
+SHARE_OPTION = "--agent-share-minutes"
+_TOO_LATE = (
+    "EXPLORE opens no branch for %d component agent(s): each would have %.0f min before its cutoff, under the %g"
+    " one iteration of a component agent needs (%s); the judge's branches have the slots, and the next run that"
+    " takes the session up asks again"
+)
+_MINUTE = 60.0
 #: FINAL's decision in a leg whose time ends before its validation: nothing chosen, the steps left named.
 FINAL_LEFT = "FINAL has steps left that would have ended past the leg's time: the next leg carries it on"
 
@@ -70,12 +84,27 @@ async def _not_swept(out: Path) -> int:
 
 
 class AgentBranches(NamedTuple):
-    """The agents EXPLORE opens a branch for at once, each one's share of the directions, and the component agents a
-    mapping branch maps for (empty for none)."""
+    """The agents EXPLORE opens a branch for at once, each one's share of the directions, the component agents a
+    mapping branch maps for (empty for none), and which of the session's agents each of ``agents`` is, by its
+    index, when the session records it (:mod:`.agent_lines`; empty beside a mapping branch, whose shares are
+    recorded as they are admitted)."""
 
     agents: tuple[str, ...]
     plans: tuple[str, ...]
     map_for: tuple[str, ...] = ()
+    indexes: tuple[int, ...] = ()
+
+
+def _without(opening: AgentBranches, held: Sequence[int]) -> AgentBranches:
+    """``opening`` without its mapping branch and without the agents ``held``, named by their indexes among the
+    session's agents."""
+
+    if not opening.indexes:  # beside a mapping branch: the agents here are none of the component agents
+        return opening._replace(map_for=())
+    plans = opening.plans + ("",) * (len(opening.agents) - len(opening.plans))
+    kept = [place for place, index in enumerate(opening.indexes) if index not in held]
+    agents, shares = tuple(opening.agents[place] for place in kept), tuple(plans[place] for place in kept)
+    return AgentBranches(agents, shares, (), tuple(opening.indexes[place] for place in kept))
 
 
 #: A phase as its entry: the outcome the session ends with, or ``None`` when the phase after it is to run.
@@ -278,14 +307,37 @@ class SessionPhases:
         return None
 
     async def _fresh_opening(self, prelude: PreludeResult) -> AgentBranches:
-        """The agents' branches as the session opens them at its start, each recorded by the agent it is for, for
-        the run that takes the session up (:mod:`.agent_lines`). With a mapping branch the component agents'
+        """The agents' branches as the session opens them at its start, each named by the agent it is for, for the
+        record EXPLORE keeps as it opens them (:meth:`_in_time`). With a mapping branch the component agents'
         branches are its shares, which are recorded as they are admitted, and the agents opened here are none of
         them."""
 
         opening = await self._agent_branches(prelude)
-        if not opening.map_for:  # then every agent of the session opens, in the session's order
-            await self._note_agents(range(len(opening.agents)))
+        if opening.map_for:
+            return opening
+        return opening._replace(indexes=tuple(range(len(opening.agents))))  # every agent, in the session's order
+
+    async def _in_time(self, opening: AgentBranches) -> AgentBranches:
+        """``opening`` as EXPLORE opens it, now that its end is known. A component agent whose branch would have
+        less than ``--agent-share-minutes`` before its cutoff gets none in this run of EXPLORE, and no mapping
+        branch opens, whose shares would be refused for the same reason: the agent would end before its first
+        iteration and say only that its deadline came. One ``SHARE`` decision says so, the slots are the judge's,
+        and the next run that takes the session up asks again. The agents that do open are recorded, each by the
+        agent it is for, for that run (:mod:`.agent_lines`)."""
+
+        floor = self._settings.agent_share_minutes
+        if floor > 0 and (opening.indexes or opening.map_for):
+            runway, _open_by = await self._share_time()
+            minutes = runway / _MINUTE
+            component = await self._component_agents() if minutes < floor else {}
+            held = [index for index in opening.indexes if index in component]
+            if held or (component and opening.map_for):
+                held_for = held or sorted(component)
+                detail = {"agents": held_for, "minutes": round(minutes, 1), "floor": floor, "option": SHARE_OPTION}
+                self._decisions.record(Decision(DecisionKind.SHARE, AGENTS_TOO_LATE, INTEGRATION_BRANCH, detail))
+                logger.warning(_TOO_LATE, len(held_for), minutes, floor, SHARE_OPTION)
+                opening = _without(opening, held)
+        await self._note_agents(opening.indexes)
         return opening
 
     async def _note_agents(self, opened: Iterable[int]) -> None:
@@ -323,8 +375,8 @@ class SessionPhases:
         opened = sorted(plans)
         detail = {"branches": list(warm.branches), "plans": list(warm.plans), "opened_as_at_the_start": anew}
         self._decisions.record(Decision(DecisionKind.PRELUDE, WARM_START, INTEGRATION_BRANCH, detail))
-        await self._note_agents(opened)
-        return AgentBranches(tuple(agents[index] for index in opened), tuple(plans[index] for index in opened))
+        shares = tuple(plans[index] for index in opened)
+        return AgentBranches(tuple(agents[index] for index in opened), shares, (), tuple(opened))
 
     async def _enter_explore(self, budget: SessionBudget) -> SessionOutcome | None:
         """EXPLORE, up to the end the budget and the cap give it, and no later than one CLOSE grace before the
@@ -343,6 +395,7 @@ class SessionPhases:
         own_end, hand_off = budget.explore_end(now, prelude.longest_root_test, cap), self._hand_off
         hand_off -= budget.close_grace_seconds
         explore_end = self._explore_end = min(own_end, hand_off)
+        opening = await self._in_time(opening)
         detail = {"explore_cap": cap} if math.isfinite(cap) else {}
         detail.update({"hand_off": hand_off} if math.isfinite(hand_off) else {})
         self._phase(session_flow.EXPLORE, explore_end=explore_end, **detail)
@@ -430,4 +483,12 @@ class SessionPhases:
         self._decisions.record(Decision(DecisionKind.PHASE, name, detail=detail))
 
 
-__all__ = ["NO_CARDS_LEFT", "AgentBranches", "SessionPhases", "TakenUp"]
+__all__ = [
+    "AGENTS_TOO_LATE",
+    "AGENT_START_SECONDS",
+    "NO_CARDS_LEFT",
+    "SHARE_OPTION",
+    "AgentBranches",
+    "SessionPhases",
+    "TakenUp",
+]
