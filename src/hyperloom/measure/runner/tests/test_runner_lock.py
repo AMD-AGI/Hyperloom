@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``src/inference_suite/runner.lock`` is the ``runner`` extra compiled with hashes, which is all the sealed runner
-installs.
+"""``runner.lock``, in the suite's own directory, is the ``runner`` extra compiled with hashes, which is all the sealed
+runner installs.
 
-A Python with a lock of its own (``src/inference_suite/runner-cpXY.lock``,
+A Python with a lock of its own (``runner-cpXY.lock`` beside it,
 :func:`hyperloom.measure.runner.cache_layout.lock_file`) is held to the same, and to the shared lock's pins but for
 those its header says it moved.
 
@@ -24,7 +24,7 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-from hyperloom.measure.runner.cache_layout import LOCK_FILE
+from hyperloom.measure.runner.cache_layout import LOCK_FILE, lock_file
 from hyperloom_common.checkout import checkout_root
 
 try:  # tomllib is stdlib from 3.11; the ``ci`` extra pins tomli for 3.10.
@@ -35,7 +35,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised only on py3.10
 
 #: The checkout the packages are imported from; ``None`` when the tests run from an installed package.
 _ROOT = checkout_root()
-_LOCK_DIR = Path(LOCK_FILE).parent
+#: The folder of the locks, as a path in the checkout: where the runner itself reads the shared lock of this tree.
+_LOCK_DIR = Path(lock_file(_ROOT, None) if _ROOT else LOCK_FILE).parent
 pytestmark = pytest.mark.skipif(_ROOT is None, reason="the lock tests need the source checkout")
 
 #: Torch, its Triton and the serving engines come from the framework image; PyPI has no ROCm build of them.
@@ -104,8 +105,8 @@ def _runner_extra() -> list[str]:
 
 
 def _locks() -> list[str]:
-    """The checkout's locks by name. Where none is found (the folder moved and ``LOCK_FILE`` did not follow), the
-    shared lock is still named: its tests then fail on the file that is missing, and are not left out."""
+    """The checkout's locks by name. Where none is found, the shared lock is still named: its tests then fail on the
+    file that is missing, and are not left out."""
     found = sorted(path.name for path in (_ROOT / _LOCK_DIR).glob("runner*.lock")) if _ROOT else []
     return found or ["runner.lock"]
 
