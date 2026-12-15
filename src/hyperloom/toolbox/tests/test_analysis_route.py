@@ -17,7 +17,8 @@ import pytest
 
 from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.measure.round_marks import ROLE_WARMUP
-from hyperloom.measure.runner.rounds import ROUNDS_FILE, WARMUP_DIR, write_rounds
+from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR
+from hyperloom.measure.runner.rounds import ROUNDS_FILE, write_rounds
 from hyperloom.measure.socket import RoundOutcome, SandboxFacts, TestOutcome
 from hyperloom.rounds.grid.grid_base import variant_slot
 from hyperloom.rounds.suite.rounds import _next_run_dir
@@ -575,7 +576,7 @@ def _land_rounds(landed: Path, measured: str | None, warmup: str | None, *, list
     as its ``kv_metrics.json``; ``listed``, with the runner's ``rounds.json`` that names each round's phase."""
     held_warmup = _run_dir(variant_slot(landed, 0, ROLE_WARMUP), warmup)
     slot = variant_slot(landed, 0, "test")
-    nested_warmup = _run_dir(slot / WARMUP_DIR, warmup)
+    nested_warmup = _run_dir(slot / WARMUP_ROUND_DIR, warmup)
     rounds = (
         RoundOutcome(0, "warmup", held_warmup, 0),
         RoundOutcome(0, "warmup", nested_warmup.parent, 0),

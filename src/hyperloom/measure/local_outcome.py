@@ -21,7 +21,7 @@ from hyperloom.measure.round_marks import ROLE_WARMUP, step_failure
 from hyperloom.measure.second_tracer import SecondTracer as _Tracer
 from hyperloom.measure.socket import RoundOutcome, TestCall
 from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
-from hyperloom.rounds.grid.grid_base import VariantResult
+from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR, VariantResult
 from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, stop_returncode
 
 _BOOT_ONLY_NOTE = "server_lifecycle_boot_only"
@@ -119,7 +119,7 @@ def _rounds(run: Run, point: int, result: VariantResult) -> list[RoundOutcome]:
         return [RoundOutcome(point, ACCURACY, workspace, _eval_returncode(result), scores, warnings)]
     rounds = []
     if any(w == _WARMUP_DISCARDED for w in result.nonfatal_warnings):
-        rounds.append(RoundOutcome(point, ROLE_WARMUP, workspace.parent / "warmup_round", 0))
+        rounds.append(RoundOutcome(point, ROLE_WARMUP, workspace.parent / WARMUP_ROUND_DIR, 0))
     if result.note != _BOOT_ONLY_NOTE:
         rounds.append(RoundOutcome(point, "measure", workspace, _result_returncode(result)))
     if run.call.accuracy and not run.evaluates_apart and not is_failure(result):

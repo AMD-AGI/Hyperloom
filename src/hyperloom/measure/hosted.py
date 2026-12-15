@@ -77,7 +77,8 @@ from hyperloom.measure.jit.store import DirJitStore
 from hyperloom.measure.manifest import JitCacheFacts, ResultManifest
 from hyperloom.measure.phases import ACQUIRED, LANDED, RUNNER_DONE, HostTimeline
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY, PRE_READY_SILENCE_SEC, PreReadySilence
-from hyperloom.measure.runner.rounds import ROUNDS_FILE, WARMUP_DIR
+from hyperloom.measure.runner.rounds import ROUNDS_FILE
+from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR
 from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS, RUN_CANCELLED_RETURNCODE
 from hyperloom.measure.returncodes import (
     HOSTED_INFRA_FAILURE_RC,
@@ -1150,7 +1151,9 @@ def _rounds_of(verified: VerifiedBundle, output: Path) -> tuple[RoundOutcome, ..
             # The runner's outcome is its first failed round's code, so a success over a failed round is not its own.
             raise ResultRejected(RejectReason.MANIFEST_INVALID, "a round failed under an outcome that says success")
         return rounds
-    reports = sorted(path for path in listed if Path(path).name == REPORT_FILE and WARMUP_DIR not in Path(path).parts)
+    reports = sorted(
+        path for path in listed if Path(path).name == REPORT_FILE and WARMUP_ROUND_DIR not in Path(path).parts
+    )
     return tuple(RoundOutcome(0, "measure", output / Path(path).parent, returncode) for path in reports)
 
 

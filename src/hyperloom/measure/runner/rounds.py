@@ -14,13 +14,11 @@ from pathlib import Path
 
 from hyperloom.measure.socket import TestOutcome
 
-__all__ = ["ACCURACY_PHASE", "ROUNDS_FILE", "WARMUP_DIR", "rounds_document", "write_rounds"]
+__all__ = ["ACCURACY_PHASE", "ROUNDS_FILE", "rounds_document", "write_rounds"]
 
 ROUNDS_FILE = "rounds.json"
 #: The phase of the round that evaluates accuracy; its entry also lists the scores, as ``AccuracyValue`` documents.
 ACCURACY_PHASE = "accuracy"
-#: The directory beside a measuring round's, where the old flow keeps the warm-up round it discarded.
-WARMUP_DIR = "warmup_round"
 
 
 def rounds_document(outcome: TestOutcome | None, files_dir: Path) -> list[dict[str, object]]:
