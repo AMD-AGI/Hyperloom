@@ -33,6 +33,9 @@ class FrameworkSpec:
     workload_options: tuple[str, ...] = ()
     # The variable a scriptable framework's script reads the model's registry name from; ``None`` for none.
     model_name_env: str | None = None
+    # The server option that sets the engine's random seed; ``None`` when it takes none. sglang draws a fresh one at
+    # every start when it is not given.
+    seed_flag: str | None = None
 
 
 SCRIPTABLE = FrameworkKind.SCRIPTABLE.value
@@ -45,12 +48,14 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         extra_args_env="EXTRA_SGLANG_ARGS",
         repo_url="https://github.com/sgl-project/sglang.git",
         source_root="/sgl-workspace/sglang/",
+        seed_flag="--random-seed",
     ),
     Framework.VLLM.value: FrameworkSpec(
         name=Framework.VLLM.value,
         extra_args_env="EXTRA_VLLM_ARGS",
         repo_url="https://github.com/ROCm/vllm.git",
         source_root="/sgl-workspace/vllm/",
+        seed_flag="--seed",
     ),
     Framework.ATOM.value: FrameworkSpec(
         name=Framework.ATOM.value,
@@ -120,10 +125,6 @@ DEFAULT_FRAMEWORK = Framework.SGLANG.value
 
 #: The session's framework: the CLI settles it at start and resume and exports it to every process the session runs.
 SESSION_FRAMEWORK_ENV = "FRAMEWORK"
-
-# Server option that sets the engine's random seed. sglang draws a fresh one at
-# every start when it is not given; ATOM takes none. Frameworks absent here have none.
-SEED_FLAGS: dict[str, str] = {"sglang": "--random-seed", "vllm": "--seed"}
 
 
 def names() -> tuple[str, ...]:

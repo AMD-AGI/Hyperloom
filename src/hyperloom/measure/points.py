@@ -288,7 +288,8 @@ def _seeded(server_args: str, reference: Mapping[str, Any]) -> str:
     """
 
     point = BenchmarkPoint.from_document(reference)
-    flag = framework_registry.SEED_FLAGS.get(point.framework.lower())
+    spec = framework_registry.FRAMEWORKS.get(point.framework.lower())
+    flag = None if spec is None else spec.seed_flag
     if flag is None or (point.agentx and not point.agentx_launch.replace_args):
         return server_args
     _, carried = launch_carriers(reference)
