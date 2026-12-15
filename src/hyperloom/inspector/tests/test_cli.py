@@ -56,7 +56,7 @@ def _inspect(session: Path, *flags: str) -> argparse.Namespace:
     ("piece", "failure"),
     [
         ("load_operator_env", EnvironmentIncomplete("the kernel-agent env file /x/env is refused")),
-        ("single_call", ValueError("INFERENCE_OPTIMIZER_AGENT_BACKEND names no backend")),
+        ("single_call", ValueError("HYPERLOOM_AGENT_BACKEND names no backend")),
     ],
 )
 def test_narrate_with_an_incomplete_environment_ends_with_its_reason_before_anything_is_served(
