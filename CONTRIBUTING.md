@@ -86,7 +86,7 @@ pre-commit run --all-files   # optional baseline after clone
 | **gitleaks** | Secret scan (mirrors `secret-scan.yml`) |
 | **codespell** | Typos in docs and comments |
 | **check-broad-suppress** | Unjustified `contextlib.suppress(Exception)`, which ruff's `BLE001` cannot see (mirrors `lint.yml`) |
-| **check-cli-references** | Commands in agent-facing docs (`SKILL.md`, agent actions, prompts, `references/*.md`) that name a module, subcommand or script that does not exist |
+| **check-cli-references** | Commands in `**/SKILL.md`, the only files it reads, that name a module, `hyperloom` subcommand or `src/` script that does not exist |
 | **import-linter** | Architecture contracts in `.importlinter` (mirrors `lint.yml`) |
 
 **Intentionally not in pre-commit** (too slow or environment-specific): full **pytest**/coverage, **Pylint**, **mypy**, **code-metrics**, **CodeQL**, and E2E pytest markers.

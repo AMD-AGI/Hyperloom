@@ -75,9 +75,11 @@ it.
   wheel build of 30 to 90 minutes no longer fails the provision.
 
 - **Credential redaction masks more.** Persisted diagnostics also mask PEM private key blocks, `ASIA` AWS keys,
-  presigned-URL signatures, `ocp-apim-subscription-key=` and `x-authorization=` assignments and the value after a
-  `--*-key`, `--*-token`, `--*-secret`, `--*-password` or `--*-credential` flag. Argv redaction judges a
-  `--flag=value` word by the name before the `=`. Experience KB collection screens with the same rule table. See
+  presigned-URL signatures, `ocp-apim-subscription-key=` and `x-authorization=` assignments and the value, on the
+  same line and not itself a flag, of a flag whose name ends in `api-key`, `token`, `secret`, `password` or
+  `credential`, except `--eos/bos/pad/unk-token`; `--secret-key`, `--ssl-key` and `--license-key` are not masked.
+  Experience KB collection screens with the same rules and no longer refuses an empty value (`--api-key=`, `?sig=`).
+  The credential refusal at start-up (`--extra-env`, a launch's env and exports) is unchanged. See
   [Upgrade](reference/upgrade.md#recommended-credential-redaction-masks-more).
 
 - **Codex overrides keep characters past ASCII; inherited attribution headers parse as the clients parse them.**

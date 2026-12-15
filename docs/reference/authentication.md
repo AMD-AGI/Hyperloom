@@ -155,15 +155,18 @@ it.
 
 ## LLM gateway credentials
 
-A provider side is configured by its own key and, unless that key is for the
-provider's own endpoint, its own base URL. These shapes are accepted; anything
-else fails preflight:
+A provider side is configured by its own key and its own base URL; only an
+Anthropic-side key for `api.anthropic.com` may leave its base URL out. These
+shapes are accepted; anything else fails preflight, except an `OPENAI_API_KEY`
+without `OPENAI_BASE_URL`, which preflight passes and Codex refuses when it
+starts ("OPENAI_BASE_URL is not set; Codex needs an explicit OpenAI-compatible
+gateway"):
 
 | Shape | Set | Effect |
 |-------|-----|--------|
-| OpenAI side only | `OPENAI_API_KEY`, with `OPENAI_BASE_URL` unless the key is for `api.openai.com` | Codex runs; Claude is disabled |
+| OpenAI side only | `OPENAI_BASE_URL` + `OPENAI_API_KEY` | Codex runs; Claude is disabled |
 | Anthropic side only | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` unless the key is for `api.anthropic.com` | Claude runs; Codex (OpenAI-protocol) is disabled |
-| Both sides | Each side as above; when either side names a base URL, the other side's key needs its own base URL too | Everything runs |
+| Both sides | `OPENAI_BASE_URL` + `OPENAI_API_KEY`, and an Anthropic-side key with its own `ANTHROPIC_BASE_URL` | Everything runs |
 | Claude Max/Pro subscription | `CLAUDE_CODE_OAUTH_TOKEN` alone (see [Anthropic-side credential forms](#anthropic-side-credential-forms)) | Claude runs on the subscription; Codex is disabled unless the OpenAI side is also configured |
 | AWS Bedrock | `CLAUDE_CODE_USE_BEDROCK=1` and the AWS credentials (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or `AWS_SHARED_CREDENTIALS_FILE` / `AWS_CONFIG_FILE`) | Claude runs through Bedrock. Not available on a hosted run, which removes the AWS variables |
 

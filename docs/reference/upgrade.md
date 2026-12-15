@@ -766,12 +766,28 @@ The redaction of persisted diagnostics (bring-up logs, run-as and environment
 diagnostics, credential summaries) also masks PEM private key blocks, `ASIA`
 AWS access keys, presigned-URL signatures (`X-Amz-Signature=`, `Signature=`,
 `sig=`), `ocp-apim-subscription-key=` and `x-authorization=` assignments, and
-the value after a `--*-key`, `--*-token`, `--*-secret`, `--*-password` or
-`--*-credential` flag (`--api-key X`, `--hf-token=X`); an already-masked
-`sk-...` value after such a flag shows as `[REDACTED]`. Argv redaction judges a
-`--flag=value` word by the name before the `=`: `--hf-token=x next` also hides
-`next`, and `--token-map=x next` no longer does. Experience KB collection
-screens with the same rule table and refuses what it refused before.
+the value of a flag whose name ends in `api-key` (or `apikey`, `api_key`),
+`token`, `secret`, `password` or `credential` (`--api-key X`, `--hf-token=X`).
+That value must be on the flag's own line and must not itself be a flag
+(`--use-auth-token --model /m` keeps `--model`), and `--eos-token`,
+`--bos-token`, `--pad-token` and `--unk-token` carry none. No other `--*-key`
+flag is matched: the value after `--secret-key`, `--ssl-key` or
+`--license-key` is written as given. An already-masked `sk-...` value after a
+matched flag shows as `[REDACTED]`.
+
+Experience KB collection screens with the same rule table. It refuses nothing
+it accepted before, and no longer refuses a credential flag or a signature with
+no value (`--api-key=`, `--api-key` at a line end or before another flag,
+`?sig=`), a special-token flag's value (`--eos-token </s>`) or an empty
+`*_CUSTOM_HEADERS=""`.
+
+The credential refusal at start-up is unchanged: an `--extra-env` pin, a base
+launch's env and arguments and a launch file's exports are refused on the rules
+they were refused on before, so an env value holding a token id
+(`GEN_ARGS='--pad-token-id 0 --image-token 32000'`), `--stop-token 2` or a
+signed URL is still accepted. One difference: a base launch's arguments are no
+longer refused for the word after a `--flag=value` whose name before the `=` is
+not a credential's (`--token-map=x y`).
 
 ### Optional: Codex overrides and inherited attribution headers
 
