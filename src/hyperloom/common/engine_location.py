@@ -14,6 +14,8 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
+from hyperloom_common.checkout import checkout_of
+
 ENV_ENGINE_ROOT = "HYPERLOOM_ENGINE_ROOT"
 #: The folder at the root of a clone where a checkout of the engine is looked for.
 ENGINE_DIR = "arbor"
@@ -37,9 +39,10 @@ def engine_root(environ: Mapping[str, str] | None = None) -> Path:
         if not is_engine(named):
             raise EngineNotFound(f"${ENV_ENGINE_ROOT}={given} is not the engine's checkout")
         return named.resolve()
-    in_clone = Path(__file__).resolve().parents[3] / ENGINE_DIR
-    if is_engine(in_clone):
-        return in_clone
+    # The clone is found from this package's own folder, wherever the clone keeps it; an installed copy is in none.
+    clone = checkout_of(Path(__file__).resolve().parents[1])
+    if clone is not None and is_engine(clone / ENGINE_DIR):
+        return clone / ENGINE_DIR
     raise EngineNotFound(
         f"the engine is not found: set ${ENV_ENGINE_ROOT} to a checkout of the engine, "
         f"or put a checkout in the folder {ENGINE_DIR}/ at the root of a clone of Hyperloom"

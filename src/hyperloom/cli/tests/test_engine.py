@@ -94,17 +94,25 @@ def test_with_no_engine_help_still_exits_0_and_a_command_is_refused_with_where_o
     assert out.out == "" and out.err.startswith("hyperloom engine: ") and "is not the engine's checkout" in out.err
 
 
-def test_without_the_variable_the_engine_is_a_checkout_at_the_clone_s_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A checkout of the engine is looked for in ``arbor`` at a clone's root, beside ``src``; a clone carries none
-    of its own, and an installed package has no such folder beside it."""
-    monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
-    clone = tmp_path / "clone"
-    module = clone / "src" / "hyperloom" / "common" / "engine_location.py"
+def _a_clone(clone: Path, package_in: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A clone at ``clone`` that keeps the package in the folder ``package_in``, with this module in it."""
+    module = clone / package_in / "hyperloom" / "common" / "engine_location.py"
     module.parent.mkdir(parents=True)
     module.write_text("", encoding="utf-8")
+    (clone / package_in / "hyperloom" / "__init__.py").write_text("", encoding="utf-8")
+    (clone / "pyproject.toml").write_text("", encoding="utf-8")
     monkeypatch.setattr(engine_location, "__file__", str(module))
+
+
+@pytest.mark.parametrize("package_in", ["src", "hyperloom/scheduler"])
+def test_without_the_variable_the_engine_is_a_checkout_at_the_clone_s_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package_in: str
+) -> None:
+    """A checkout of the engine is looked for in ``arbor`` at a clone's root, wherever the clone keeps the package;
+    a clone carries none of its own."""
+    monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
+    clone = tmp_path / "clone"
+    _a_clone(clone, package_in, monkeypatch)
 
     with pytest.raises(engine_location.EngineNotFound, match="put a checkout in the folder arbor/"):
         engine_location.engine_root()
@@ -112,6 +120,24 @@ def test_without_the_variable_the_engine_is_a_checkout_at_the_clone_s_root(
     (clone / "arbor" / "arbor").mkdir(parents=True)
     (clone / "arbor" / "arbor" / "__main__.py").write_text("", encoding="utf-8")
     assert engine_location.engine_root() == clone / "arbor"
+
+
+def test_an_installed_package_looks_for_no_engine_beside_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where the package is installed there is no clone: an engine in a folder ``arbor`` near it is not taken, and
+    the variable is the one way."""
+    monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
+    site = tmp_path / "lib" / "site-packages"
+    module = site / "hyperloom" / "common" / "engine_location.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("", encoding="utf-8")
+    (site / "hyperloom" / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(engine_location, "__file__", str(module))
+    near = site.parent / "arbor"  # three folders above the module, where a count of folders would look
+    (near / "arbor").mkdir(parents=True)
+    (near / "arbor" / "__main__.py").write_text("", encoding="utf-8")
+
+    with pytest.raises(engine_location.EngineNotFound, match=engine_location.ENV_ENGINE_ROOT):
+        engine_location.engine_root()
 
 
 def test_the_engine_s_page_names_the_contract_the_adapter_speaks() -> None:
