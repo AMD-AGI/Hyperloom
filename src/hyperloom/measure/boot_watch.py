@@ -40,7 +40,6 @@ The limit is generous: an aiter JIT build of a few minutes and the slowest phase
 from __future__ import annotations
 
 import contextlib
-import math
 import re
 import threading
 import time
@@ -53,7 +52,7 @@ from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.measure.jit.modules import module_build_limit_sec
 from hyperloom.common.deadline import CancelScope
 from inference_suite.contracts import DEFAULT_PRE_READY_SILENCE_SEC
-from inference_suite.contracts.layout import READY_STAMP, SERVER_LOG
+from inference_suite.contracts.layout import READY_STAMP, SERVER_LOG, ReadyStamp, parse_ready_stamp
 from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
 
 __all__ = [
@@ -158,7 +157,7 @@ class BootGuard:
             stamps = list(self._output_dir.rglob(READY_STAMP))
         except OSError:
             return False
-        return any(_stamped_at(stamp) >= started for stamp in stamps)
+        return any((read := _read_stamp(stamp)) is not None and read.ready_unix >= started for stamp in stamps)
 
     def _building(self, started: float) -> str | None:
         """The module aiter is building, as the last line of the newest server log written since ``started`` says (an
@@ -219,12 +218,12 @@ def _last_line(path: Path) -> str:
     return lines[-1] if lines else ""
 
 
-def _stamped_at(stamp: Path) -> float:
-    """The wall-clock second a stamp says its server was ready; ``0.0`` for one that cannot be read."""
+def _read_stamp(stamp: Path) -> ReadyStamp | None:
+    """The ready stamp at ``stamp``; ``None`` for one that records none or cannot be read."""
     try:
-        return float(stamp.read_text(encoding=_UTF8).split()[0])
-    except (OSError, ValueError, IndexError):
-        return 0.0
+        return parse_ready_stamp(stamp.read_text(encoding=_UTF8))
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def boot_seconds(directory: Path) -> float | None:
@@ -237,7 +236,7 @@ def boot_seconds(directory: Path) -> float | None:
         stamps = list(directory.rglob(READY_STAMP))
     except OSError:
         return None
-    booted = [seconds for seconds in map(_booted_in, stamps) if seconds > 0.0]
+    booted = [read.boot_sec for read in map(_read_stamp, stamps) if read is not None and read.boot_sec > 0.0]
     return max(booted, default=None)
 
 
@@ -247,24 +246,13 @@ def server_ready(directory: Path) -> bool:
         stamps = list(directory.rglob(READY_STAMP))
     except OSError:
         return False
-    return any(_stamped_at(stamp) > 0.0 for stamp in stamps)
+    return any(_read_stamp(stamp) is not None for stamp in stamps)
 
 
-def read_ready_stamp(directory: Path) -> tuple[float, float] | None:
-    """The ``(ready_unix, boot_seconds)`` the stamp beside a round's server log records, or ``None`` when the round left
-    none or it cannot be read; ``boot_seconds`` is 0 for a round that found its server ready."""
-    stamp = directory / READY_STAMP
-    ready = _stamped_at(stamp)
-    return (ready, _booted_in(stamp)) if ready > 0.0 else None
-
-
-def _booted_in(stamp: Path) -> float:
-    """The seconds the boot a stamp records took; ``0.0`` for a stamp that records none or cannot be read."""
-    try:
-        seconds = float(stamp.read_text(encoding=_UTF8).split()[1])
-    except (OSError, ValueError, IndexError):
-        return 0.0
-    return seconds if math.isfinite(seconds) else 0.0
+def read_ready_stamp(directory: Path) -> ReadyStamp | None:
+    """The stamp beside a round's server log, or ``None`` when the round left none or it cannot be read; its
+    ``boot_sec`` is 0 for a round that found its server ready."""
+    return _read_stamp(directory / READY_STAMP)
 
 
 #: The ``progress.json`` key the runner sets once a round's server has reported ready.
