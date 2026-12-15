@@ -425,13 +425,13 @@ class LocalOptions:
     operator_checkout: str | None = None
 
 
-def card_guard_of(options: LocalOptions, environ: Mapping[str, str] | None = None) -> CardGuard:
+def card_guard_of(options: LocalOptions) -> CardGuard:
     """The guard ``options`` (or ``HYPERLOOM_CARD_GUARD``) names; enforcing when neither does.
 
     Raises:
         ValueError: When the environment names something that is not a guard.
     """
-    return options.card_guard or card_guard(os.environ if environ is None else environ)
+    return options.card_guard or card_guard(os.environ)
 
 
 def jit_store_root(options: LocalOptions, environ: Mapping[str, str] | None = None) -> Path:

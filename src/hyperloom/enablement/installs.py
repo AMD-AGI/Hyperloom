@@ -219,7 +219,7 @@ class Installer:
         return get_adapter(self.framework, run=run)
 
     def _distributions(self) -> dict[str, str]:
-        closure, _assertions = probe_environment_closure(self.python, env=dict(os.environ))
+        closure = probe_environment_closure(self.python, env=dict(os.environ))
         return dict(closure.get("distributions") or {})
 
     def _runtime(self, request: InstallRequest, directory: Path) -> Tried:

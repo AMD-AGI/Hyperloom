@@ -27,7 +27,6 @@ def observe_bringup(
     *,
     server_log: str = "",
     wrapper_stderr: str = "",
-    wrapper_stdout: str = "",
     session_dir: Path | None = None,
     records: Path | None = None,
 ) -> BringupVerdict:
@@ -36,7 +35,6 @@ def observe_bringup(
     Args:
         server_log: The server child's own log text, consulted first.
         wrapper_stderr: Launcher stderr, read only when the server log is empty.
-        wrapper_stdout: Launcher stdout, the last stream tried.
         session_dir: Session root, redacted out of the excerpt.
         records: The session's bring-up records, holding the pinned trees
             frames are normalised against.
@@ -49,7 +47,6 @@ def observe_bringup(
     from hyperloom.enablement.bringup.ladder import (
         SERVER_LOG,
         WRAPPER_STDERR,
-        WRAPPER_STDOUT,
         BootStreams,
         classify,
         failure_region,
@@ -57,14 +54,13 @@ def observe_bringup(
     from hyperloom.enablement.bringup.trees import read_trees
 
     observation = classify(
-        BootStreams(server_log, wrapper_stderr, wrapper_stdout),
+        BootStreams(server_log, wrapper_stderr),
         trees=read_trees(records) if records is not None else (),
         session_root=str(session_dir) if session_dir is not None else "",
     )
     streams = {
         SERVER_LOG: server_log,
         WRAPPER_STDERR: wrapper_stderr,
-        WRAPPER_STDOUT: wrapper_stdout,
     }
     # An unset ``evidence_ref`` means no stream carried anything; any other
     # value names one of the slots above.

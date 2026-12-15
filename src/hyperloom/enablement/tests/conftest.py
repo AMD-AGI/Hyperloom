@@ -28,8 +28,8 @@ def shell(monkeypatch: pytest.MonkeyPatch) -> Shell:
         sglang_tree(worktree)
         return SimpleNamespace(worktree_dir=worktree, venv_dir=work_dir / "candidates" / "00" / "venv")
 
-    def closure(interpreter: str, **options: object) -> tuple[dict[str, object], dict[str, str]]:
-        return {"distributions": dict(made.image)}, {}
+    def closure(interpreter: str, **options: object) -> dict[str, object]:
+        return {"distributions": dict(made.image)}
 
     monkeypatch.setattr(adapters, "create_venv", lambda venv: None)
     monkeypatch.setattr(isolation, "prepare_candidate_workspace", workspace)
