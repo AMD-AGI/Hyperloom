@@ -37,15 +37,15 @@ logger = logging.getLogger(__name__)
 
 COMPLETION_MAX_TOKENS = 8192
 # httpx's default 5 s read timeout ends a long reply before it arrives.
-MB_LLM_CONNECT_TIMEOUT_SECONDS = 15.0
-MB_LLM_READ_TIMEOUT_SECONDS = 120.0
+LLM_CONNECT_TIMEOUT_SECONDS = 15.0
+LLM_READ_TIMEOUT_SECONDS = 120.0
 # A patch resolver's reply carries a whole unified diff, far longer than a judgement: under the judge's 8192-token cap
 # a session lost every one of a branch's cumulative patches to replies cut off at the cap.
-MB_RESOLVER_MAX_TOKENS = 32768
+RESOLVER_MAX_TOKENS = 32768
 # The slowest output rate a resolver reply is waited for at. The read timeout follows from it, so a reply the cap allows
 # arrives before the timeout ends it; a read timeout sized for a judgement once lost merge candidates.
 _SLOWEST_OUTPUT_TOKENS_PER_SECOND = 40.0
-MB_RESOLVER_READ_TIMEOUT_SECONDS = MB_RESOLVER_MAX_TOKENS / _SLOWEST_OUTPUT_TOKENS_PER_SECOND
+RESOLVER_READ_TIMEOUT_SECONDS = RESOLVER_MAX_TOKENS / _SLOWEST_OUTPUT_TOKENS_PER_SECOND
 #: The finish reason of a chat completion the output token cap cut off.
 LENGTH_FINISH = "length"
 
@@ -82,7 +82,7 @@ def anthropic_completion(
     *,
     component: str,
     operation: str,
-    read_seconds: float = MB_LLM_READ_TIMEOUT_SECONDS,
+    read_seconds: float = LLM_READ_TIMEOUT_SECONDS,
     max_tokens: int = COMPLETION_MAX_TOKENS,
 ) -> Completion:
     """A :data:`Completion` over ``llm_config``'s Anthropic transport, sent where ``call`` says, tagged with
@@ -95,7 +95,7 @@ def anthropic_completion(
     if price is None:
         logger.warning("%s runs on %s, which the price sheet does not list: it records tokens only", operation, model)
     errors = _transport_errors()
-    timeout = build_http_timeout(connect=MB_LLM_CONNECT_TIMEOUT_SECONDS, read=read_seconds)
+    timeout = build_http_timeout(connect=LLM_CONNECT_TIMEOUT_SECONDS, read=read_seconds)
 
     async def complete(system: str, user: str) -> CompletionReply:
         request = AnthropicCompletionRequest(
@@ -135,7 +135,7 @@ def chat_completion(
     *,
     component: str,
     operation: str,
-    read_seconds: float = MB_LLM_READ_TIMEOUT_SECONDS,
+    read_seconds: float = LLM_READ_TIMEOUT_SECONDS,
     max_tokens: int = COMPLETION_MAX_TOKENS,
 ) -> Completion:
     """A :data:`Completion` over ``llm_config``'s chat completions, on the gateway the process's environment
@@ -147,7 +147,7 @@ def chat_completion(
     if price is None:
         logger.warning("%s runs on %s, which the price sheet does not list: it records tokens only", operation, model)
     errors = _chat_errors()
-    timeout = build_http_timeout(connect=MB_LLM_CONNECT_TIMEOUT_SECONDS, read=read_seconds)
+    timeout = build_http_timeout(connect=LLM_CONNECT_TIMEOUT_SECONDS, read=read_seconds)
 
     async def complete(system: str, user: str) -> CompletionReply:
         params: dict[str, object] = {
@@ -176,7 +176,7 @@ def completion(
     *,
     component: str,
     operation: str,
-    read_seconds: float = MB_LLM_READ_TIMEOUT_SECONDS,
+    read_seconds: float = LLM_READ_TIMEOUT_SECONDS,
     max_tokens: int = COMPLETION_MAX_TOKENS,
 ) -> Completion:
     """A :data:`Completion` over the protocol ``call`` names, as :func:`anthropic_completion` or
@@ -189,10 +189,10 @@ def completion(
 
 __all__ = [
     "LENGTH_FINISH",
-    "MB_LLM_CONNECT_TIMEOUT_SECONDS",
-    "MB_LLM_READ_TIMEOUT_SECONDS",
-    "MB_RESOLVER_MAX_TOKENS",
-    "MB_RESOLVER_READ_TIMEOUT_SECONDS",
+    "LLM_CONNECT_TIMEOUT_SECONDS",
+    "LLM_READ_TIMEOUT_SECONDS",
+    "RESOLVER_MAX_TOKENS",
+    "RESOLVER_READ_TIMEOUT_SECONDS",
     "anthropic_completion",
     "chat_completion",
     "completion",

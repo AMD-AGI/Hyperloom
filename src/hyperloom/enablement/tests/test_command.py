@@ -29,7 +29,7 @@ from hyperloom.enablement.handover import VERDICT_FILE, handover_dir
 from hyperloom.enablement.settings import EnablementSettings
 from hyperloom.enablement.tests.rig import FakeBench, dies, rig, serves, workload
 from hyperloom.enablement.verdict import StopReason
-from hyperloom.scheduling.budget import MB_DEFAULT_MAX_HOURS
+from hyperloom.scheduling.budget import DEFAULT_MAX_HOURS
 from hyperloom.session.peers import PeersUnavailable
 from hyperloom.session.settings import InferenceXShape, Workload
 
@@ -59,7 +59,7 @@ def test_the_settings_are_the_workload_of_run_two_hours_and_a_new_directory_by_d
     shape = InferenceXShape(1024, 512, max_model_len=1024 + 512 + 4096)
     workload = Workload("/models/Llama-3-8B", "vllm", 2, 16, "fp8", "mi300x", shape)
 
-    assert _settings() == EnablementSettings(workload, MB_DEFAULT_MAX_HOURS, None)
+    assert _settings() == EnablementSettings(workload, DEFAULT_MAX_HOURS, None)
     assert _settings("--max-hours", "0.5", "--out", "/runs/e1") == EnablementSettings(workload, 0.5, Path("/runs/e1"))
 
 

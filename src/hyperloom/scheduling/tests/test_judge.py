@@ -38,7 +38,7 @@ from hyperloom.blackboard.tests.factories import intent, judgement, request, res
 from hyperloom.scheduling.branches import REPAIR_PROTECTED_SECONDS
 from hyperloom.scheduling.build_waits import waiting_builds
 from hyperloom.session.clock import Clock
-from hyperloom.scheduling.events import MB_BIG_GAIN_BARS, MB_BOTTLENECK_SHIFT_PP, EventKind, SessionEvent
+from hyperloom.scheduling.events import BIG_GAIN_BARS, BOTTLENECK_SHIFT_PP, EventKind, SessionEvent
 from hyperloom.scheduling.judge import (
     ENVELOPE_HOLDS,
     HeldOrder,
@@ -467,7 +467,7 @@ def test_the_prompt_shows_and_explains_the_events_and_how_far_each_branch_lies_b
     prompt = " ".join(JUDGE_SYSTEM_PROMPT.split())
     for field in ("events", "integration_moved", "environment_changed", "behind_integration_pct"):
         assert field in prompt
-    assert f"at least {MB_BIG_GAIN_BARS} times the bar threshold_pct" in prompt
+    assert f"at least {BIG_GAIN_BARS} times the bar threshold_pct" in prompt
     assert "or merged a foundation fix (foundation_fix true), which merges whatever its gain" in prompt
 
 
@@ -533,7 +533,7 @@ def test_the_prompt_explains_a_bottleneck_that_moved() -> None:
     }
     prompt = " ".join(JUDGE_SYSTEM_PROMPT.split())
     assert "bottleneck_moved" in prompt
-    assert f"fell by more than {MB_BOTTLENECK_SHIFT_PP} percentage points" in prompt
+    assert f"fell by more than {BOTTLENECK_SHIFT_PP} percentage points" in prompt
 
 
 def test_the_prompt_shows_no_event_when_none_happened() -> None:

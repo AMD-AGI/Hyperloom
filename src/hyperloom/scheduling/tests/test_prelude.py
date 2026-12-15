@@ -66,7 +66,7 @@ from hyperloom.scheduling.prelude import (
     roofline_ceiling,
 )
 from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
-from hyperloom.session.prelude_reader import MB_FRAMEWORK_VERSION_ENV
+from hyperloom.session.prelude_reader import FRAMEWORK_VERSION_ENV
 from hyperloom.session.processes import ProcessRegistry
 from hyperloom.session.requests import SessionTests, integration_test_request
 from hyperloom.session.settings import InferenceXShape, RosterCaps, Workload
@@ -983,7 +983,7 @@ def _root_tests_held_until(monkeypatch: pytest.MonkeyPatch, peers: PreludePeers,
 async def test_the_champion_is_replayed_beside_the_root_tests_on_the_profile_and_judged_once_the_baseline_anchored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv(MB_FRAMEWORK_VERSION_ENV, "0.5.2")
+    monkeypatch.setenv(FRAMEWORK_VERSION_ENV, "0.5.2")
     layout, peers, events, prelude = _replaying(tmp_path)
     _root_tests_held_until(monkeypatch, peers, lambda: bool(_by_purpose(peers.toolbox, Purpose.INTEGRATION)))
 

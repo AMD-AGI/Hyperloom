@@ -239,8 +239,8 @@ from hyperloom.scheduling import review
 from hyperloom.session.layout import SessionLayout, create_session
 from hyperloom.scheduling.lifecycle import Session
 from hyperloom.session.llm import (
-    MB_RESOLVER_MAX_TOKENS,
-    MB_RESOLVER_READ_TIMEOUT_SECONDS,
+    RESOLVER_MAX_TOKENS,
+    RESOLVER_READ_TIMEOUT_SECONDS,
     completion,
 )
 from hyperloom.session.experience_kb import start_experience_kb
@@ -307,8 +307,8 @@ def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
         call,
         component=PROG,
         operation="patch_resolve",
-        read_seconds=MB_RESOLVER_READ_TIMEOUT_SECONDS,
-        max_tokens=MB_RESOLVER_MAX_TOKENS,
+        read_seconds=RESOLVER_READ_TIMEOUT_SECONDS,
+        max_tokens=RESOLVER_MAX_TOKENS,
     )
     critic = completion(
         call,

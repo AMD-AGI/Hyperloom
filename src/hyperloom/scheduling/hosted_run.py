@@ -102,7 +102,7 @@ from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.scheduling.budget import (
-    MB_CLOSE_GRACE_CAP_SECONDS,
+    CLOSE_GRACE_CAP_SECONDS,
     FinalWork,
 )
 from hyperloom.scheduling.final import sweep_unfinished
@@ -419,7 +419,7 @@ class GrantDeadline:
     def stop_after_sec(self) -> float | None:
         """When the process is sent SIGTERM, in seconds from now: one CLOSE grace before the grant ends."""
 
-        return None if self.left_sec is None else self.left_sec - MB_CLOSE_GRACE_CAP_SECONDS
+        return None if self.left_sec is None else self.left_sec - CLOSE_GRACE_CAP_SECONDS
 
     def session_hours(self, spec_hours: float) -> float:
         """``spec_hours``, cut so that the session's hard stop -- its deadline and one CLOSE grace -- comes a margin
@@ -431,11 +431,11 @@ class GrantDeadline:
 
         if self.left_sec is None:
             return spec_hours
-        usable = self.left_sec - MB_CLOSE_GRACE_CAP_SECONDS - GRANT_MARGIN_SECONDS
+        usable = self.left_sec - CLOSE_GRACE_CAP_SECONDS - GRANT_MARGIN_SECONDS
         if usable <= 0:
             raise HostedRefused(
                 f"the grant has {max(self.left_sec, 0.0):.0f} s left, no more than a CLOSE grace of"
-                f" {MB_CLOSE_GRACE_CAP_SECONDS:.0f} s and a margin of {GRANT_MARGIN_SECONDS:.0f} s"
+                f" {CLOSE_GRACE_CAP_SECONDS:.0f} s and a margin of {GRANT_MARGIN_SECONDS:.0f} s"
             )
         usable_hours = usable / SECONDS_PER_HOUR
         return min(spec_hours, usable_hours) if spec_hours else usable_hours
@@ -480,7 +480,7 @@ class GrantEnd:
         """When the session's tests must have ended: when the process is sent SIGTERM, one CLOSE grace before the
         grant ends (:attr:`GrantDeadline.stop_after_sec`), which ends FINAL."""
 
-        return self.at - MB_CLOSE_GRACE_CAP_SECONDS
+        return self.at - CLOSE_GRACE_CAP_SECONDS
 
     def explore_cap(self, work: FinalWork) -> float:
         """The latest EXPLORE may end at for FINAL to end a margin before :attr:`tests_end_by`, given the validation

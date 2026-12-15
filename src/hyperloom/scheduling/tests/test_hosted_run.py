@@ -30,7 +30,7 @@ from hyperloom.hosted.campaign import CampaignError, CampaignSpec, parse_campaig
 from hyperloom.hosted.host_info import HostInfo, read_host_info
 from hyperloom.cli.options import build_parser, settings_from
 from hyperloom.scheduling import hosted_run as hosted_run_module
-from hyperloom.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS
+from hyperloom.scheduling.budget import CLOSE_GRACE_CAP_SECONDS
 from hyperloom.scheduling.hosted_run import (
     GRANT_MARGIN_SECONDS,
     GrantDeadline,
@@ -101,8 +101,8 @@ def test_the_session_ends_a_close_grace_and_a_margin_before_the_grant_and_is_sto
     deadline = grant_deadline(_host(tmp_path, max_runtime_sec=7200), CREATED + timedelta(seconds=3600))
 
     assert deadline == GrantDeadline(3600.0)
-    assert deadline.stop_after_sec == 3600 - MB_CLOSE_GRACE_CAP_SECONDS
-    assert deadline.session_hours(8.0) == (3600 - MB_CLOSE_GRACE_CAP_SECONDS - GRANT_MARGIN_SECONDS) / 3600
+    assert deadline.stop_after_sec == 3600 - CLOSE_GRACE_CAP_SECONDS
+    assert deadline.session_hours(8.0) == (3600 - CLOSE_GRACE_CAP_SECONDS - GRANT_MARGIN_SECONDS) / 3600
     assert deadline.session_hours(0.5) == 0.5, "a spec asking less than the grant has left keeps its hours"
     assert deadline.session_hours(0.0) == deadline.session_hours(8.0), "no limit of its own is what the grant leaves"
 
@@ -113,7 +113,7 @@ def test_a_run_without_a_grant_keeps_the_specs_hours_and_stops_nothing(tmp_path:
     assert (deadline.session_hours(8.0), deadline.stop_after_sec) == (8.0, None)
 
 
-@pytest.mark.parametrize("left", [-10.0, 0.0, MB_CLOSE_GRACE_CAP_SECONDS + GRANT_MARGIN_SECONDS])
+@pytest.mark.parametrize("left", [-10.0, 0.0, CLOSE_GRACE_CAP_SECONDS + GRANT_MARGIN_SECONDS])
 def test_a_grant_without_time_for_a_session_refuses_it(left: float) -> None:
     with pytest.raises(HostedRefused, match="CLOSE grace"):
         GrantDeadline(left).session_hours(8.0)

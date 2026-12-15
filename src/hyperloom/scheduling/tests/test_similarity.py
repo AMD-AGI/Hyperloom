@@ -18,7 +18,7 @@ from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster
 from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import RosterCaps
 from hyperloom.scheduling.similarity import (
-    MB_SIMILARITY_THRESHOLD,
+    SIMILARITY_THRESHOLD,
     BranchSimilarity,
     SimilarBranch,
     own_change,
@@ -118,7 +118,7 @@ def test_config_changes_that_mostly_overlap_are_similar_but_not_identical(tmp_pa
     second = session.branch("c-root", _config(**shared, EXTRA="1"))
 
     assert session.similar_to()[first] == (SimilarBranch(second, 0.8, identical=False),)
-    assert MB_SIMILARITY_THRESHOLD == 0.8
+    assert SIMILARITY_THRESHOLD == 0.8
 
 
 def test_patches_compare_by_content_so_the_same_patch_under_another_name_is_similar_not_identical(

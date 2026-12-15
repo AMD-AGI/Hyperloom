@@ -105,8 +105,8 @@ from hyperloom.blackboard.codec import decode, encode
 from hyperloom.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom.scheduling.budget import (
-    MB_CLOSE_GRACE_CAP_SECONDS,
-    MB_DEFAULT_MAX_HOURS,
+    CLOSE_GRACE_CAP_SECONDS,
+    DEFAULT_MAX_HOURS,
     ExploreCap,
     FinalWork,
 )
@@ -258,7 +258,7 @@ def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
             "mi300x",
             InferenceXShape(1024, 512, max_model_len=1024 + 512 + 4096),
         ),
-        max_hours=MB_DEFAULT_MAX_HOURS,
+        max_hours=DEFAULT_MAX_HOURS,
         max_gpu_hours=0.0,
         max_llm_usd=0.0,
         caps=RosterCaps(max_branches=4, max_k_per_branch=4, max_parallel_tests=4),
@@ -3787,7 +3787,7 @@ def test_a_hosted_session_ends_a_close_grace_and_a_margin_before_the_grant_and_i
     assert cli.main(["hosted", "run"]) == 0
 
     [settings] = agent_cli
-    grace = MB_CLOSE_GRACE_CAP_SECONDS
+    grace = CLOSE_GRACE_CAP_SECONDS
     assert settings.max_hours == pytest.approx((3600 - grace - GRANT_MARGIN_SECONDS) / 3600, abs=0.01)
     assert host.stops == [pytest.approx(3600 - grace, abs=30)]
 
@@ -3819,7 +3819,7 @@ def test_the_grant_stop_counts_what_preparing_the_start_took(
 
     assert cli.main(["hosted", "run"]) == 0
 
-    assert host.stops == [pytest.approx(3600 - 900 - MB_CLOSE_GRACE_CAP_SECONDS, abs=30)]
+    assert host.stops == [pytest.approx(3600 - 900 - CLOSE_GRACE_CAP_SECONDS, abs=30)]
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -3830,7 +3830,7 @@ def test_a_hosted_session_ends_explore_a_final_reserve_before_the_grant_s_stop(
 
     assert cli.main(["hosted", "run"]) == 0
 
-    stop = created + GRANT["max_runtime_sec"] - MB_CLOSE_GRACE_CAP_SECONDS
+    stop = created + GRANT["max_runtime_sec"] - CLOSE_GRACE_CAP_SECONDS
     [cap] = EXPLORE_CAPS
     assert cap is not None
     for longest in (0.0, 1500.0):
@@ -4517,7 +4517,7 @@ def test_a_spec_measured_locally_ends_by_the_earlier_of_its_hours_and_a_grants_r
     assert cli.main(["hosted", "run"]) == 0
 
     [settings] = agent_cli
-    grace = MB_CLOSE_GRACE_CAP_SECONDS
+    grace = CLOSE_GRACE_CAP_SECONDS
     expected = (left - grace - GRANT_MARGIN_SECONDS) / 3600 if hours is None else hours
     assert settings.max_hours == pytest.approx(expected, abs=0.01)
     assert host.stops == [pytest.approx(left - grace, abs=30)]
@@ -4646,7 +4646,7 @@ def test_a_restart_of_a_spec_measured_locally_finishes_the_session_on_this_conta
 
     assert cli.main(["hosted", "run"]) == 0
 
-    stop = created + GRANT["max_runtime_sec"] - MB_CLOSE_GRACE_CAP_SECONDS
+    stop = created + GRANT["max_runtime_sec"] - CLOSE_GRACE_CAP_SECONDS
     assert agent_cli == [_settings()] and loaded == [(_settings().workload, pytest.approx(stop, abs=1.0))], (
         "FINAL's tests on this container's cards end by the grant's stop, as in the grant's sandboxes"
     )
@@ -4893,7 +4893,7 @@ def test_a_hosted_run_ends_before_the_grant_and_is_stopped_a_grace_before_it(
     assert cli.main(["run", *WORKLOAD_ARGS, "--measurement", "hosted", "--max-hours", "0"]) == 0
 
     [(settings, _)] = handed.sessions
-    grace = MB_CLOSE_GRACE_CAP_SECONDS
+    grace = CLOSE_GRACE_CAP_SECONDS
     assert settings.max_hours == pytest.approx((3600 - grace - GRANT_MARGIN_SECONDS) / 3600, abs=0.01)
     assert handed.stops == [pytest.approx(3600 - grace, abs=30)]
 

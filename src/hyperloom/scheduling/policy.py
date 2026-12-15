@@ -17,23 +17,23 @@ from types import MappingProxyType
 
 from hyperloom.blackboard import STALL_TESTS
 from hyperloom.blackboard.rsi.frontier import SETTLED_TESTS
-from hyperloom.scheduling.budget import MB_EXPLORE_SHARE, MB_FINAL_SHARE
-from hyperloom.scheduling.events import MB_BIG_GAIN_BARS, MB_BOTTLENECK_SHIFT_PP
-from hyperloom.scheduling.final import MB_SWEEP_DEGRADATION_PCT
-from hyperloom.scheduling.similarity import MB_SIMILARITY_THRESHOLD
-from hyperloom.scheduling.widening import MB_MIN_USEFUL_COLD_STARTS
+from hyperloom.scheduling.budget import EXPLORE_SHARE, FINAL_SHARE
+from hyperloom.scheduling.events import BIG_GAIN_BARS, BOTTLENECK_SHIFT_PP
+from hyperloom.scheduling.final import SWEEP_DEGRADATION_PCT
+from hyperloom.scheduling.similarity import SIMILARITY_THRESHOLD
+from hyperloom.scheduling.widening import MIN_USEFUL_COLD_STARTS
 from hyperloom.specialist.prompts import text_version
 
 SCHEDULING_POLICY: Mapping[str, float] = MappingProxyType(
     {
-        "MB_BIG_GAIN_BARS": MB_BIG_GAIN_BARS,
-        "MB_BOTTLENECK_SHIFT_PP": MB_BOTTLENECK_SHIFT_PP,
+        "MB_BIG_GAIN_BARS": BIG_GAIN_BARS,
+        "MB_BOTTLENECK_SHIFT_PP": BOTTLENECK_SHIFT_PP,
         "MB_BRANCH_GRACE_TESTS": SETTLED_TESTS,
-        "MB_EXPLORE_SHARE": MB_EXPLORE_SHARE,
-        "MB_FINAL_SHARE": MB_FINAL_SHARE,
-        "MB_MIN_USEFUL_COLD_STARTS": MB_MIN_USEFUL_COLD_STARTS,
-        "MB_SIMILARITY_THRESHOLD": MB_SIMILARITY_THRESHOLD,
-        "MB_SWEEP_DEGRADATION_PCT": MB_SWEEP_DEGRADATION_PCT,
+        "MB_EXPLORE_SHARE": EXPLORE_SHARE,
+        "MB_FINAL_SHARE": FINAL_SHARE,
+        "MB_MIN_USEFUL_COLD_STARTS": MIN_USEFUL_COLD_STARTS,
+        "MB_SIMILARITY_THRESHOLD": SIMILARITY_THRESHOLD,
+        "MB_SWEEP_DEGRADATION_PCT": SWEEP_DEGRADATION_PCT,
         "STALL_TESTS": STALL_TESTS,
     }
 )

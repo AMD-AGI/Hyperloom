@@ -24,7 +24,7 @@ from hyperloom.blackboard.tests.factories import FakeClock
 from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom.contracts.gate import RegressionOutcome
 from hyperloom.contracts.judgement import Judgement, Verdict
-from hyperloom.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS, FinalWork, SessionBudget
+from hyperloom.scheduling.budget import CLOSE_GRACE_CAP_SECONDS, FinalWork, SessionBudget
 from hyperloom.scheduling.hosted_run import (
     FINAL_ATTEMPTS,
     FINAL_COLD_START_SECONDS,
@@ -158,7 +158,7 @@ async def test_final_s_infra_retries_shorten_their_backoff_so_the_last_attempt_s
     final_start = explore_end + FINAL_WIND_DOWN_SECONDS
     # Its third attempt ends by the stop only if it starts 30 s after the second ended, not the 120 s backoff.
     stop = final_start + (TEST_SEC + FINAL_COLD_START_SECONDS) + 60.0 + TEST_SEC + 30.0 + TEST_SEC
-    grant = GrantEnd(stop + MB_CLOSE_GRACE_CAP_SECONDS)
+    grant = GrantEnd(stop + CLOSE_GRACE_CAP_SECONDS)
     result, slept = await _final_from(tmp_path, explore_end, grant)
 
     assert result.validity is Validity.SUCCEEDED and len(result.attempts) == 3

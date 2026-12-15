@@ -42,7 +42,7 @@ from hyperloom.cli.run_defaults import (
     workload_line,
 )
 from hyperloom.scheduling import review
-from hyperloom.scheduling.budget import MB_DEFAULT_MAX_HOURS
+from hyperloom.scheduling.budget import DEFAULT_MAX_HOURS
 from hyperloom.session.local_peers import machine_parallel_tests
 from hyperloom.session.reference import ReferenceSource, reference_source
 from hyperloom.session.settings import (
@@ -413,7 +413,7 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
 
 def _add_max_hours_option(parser: argparse.ArgumentParser, covers: str) -> None:
     parser.add_argument(
-        "--max-hours", type=float, default=MB_DEFAULT_MAX_HOURS, help=f"Wall-clock budget, {covers}; 0 = none."
+        "--max-hours", type=float, default=DEFAULT_MAX_HOURS, help=f"Wall-clock budget, {covers}; 0 = none."
     )
 
 

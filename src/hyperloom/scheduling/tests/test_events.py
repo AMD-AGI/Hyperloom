@@ -34,8 +34,8 @@ from hyperloom.session.clock import Clock
 from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.events import (
     HEAD_MOVED_DURING_PROFILE,
-    MB_BIG_GAIN_BARS,
-    MB_BOTTLENECK_SHIFT_PP,
+    BIG_GAIN_BARS,
+    BOTTLENECK_SHIFT_PP,
     PROFILE_EXISTS,
     PROFILE_UNAVAILABLE,
     PROFILED,
@@ -68,9 +68,7 @@ def _merged(gain_pct: float, outcome: MergeOutcome = MergeOutcome.MERGED) -> Mer
     return MergeReport("c1", "c-root", outcome, "", "r1", merged, gain_pct=gain_pct, threshold_pct=BAR)
 
 
-@pytest.mark.parametrize(
-    ("bars", "moved"), [(MB_BIG_GAIN_BARS, True), (1.5, False)], ids=["two_bars", "one_and_a_half"]
-)
+@pytest.mark.parametrize(("bars", "moved"), [(BIG_GAIN_BARS, True), (1.5, False)], ids=["two_bars", "one_and_a_half"])
 def test_a_merge_moves_the_integration_head_from_its_gain_in_bars(bars: float, moved: bool) -> None:
     event = integration_moved(_merged(bars * BAR))
 
@@ -286,7 +284,7 @@ async def test_a_node_whose_environment_moved_is_shown_once_with_each_field_befo
 
 async def test_a_big_merge_is_an_event_at_the_next_detection_and_a_small_one_is_not(log: Path) -> None:
     events = _events(_Health(), log)
-    events.note_merges((_merged(1.5 * BAR), _merged(MB_BIG_GAIN_BARS * BAR)))
+    events.note_merges((_merged(1.5 * BAR), _merged(BIG_GAIN_BARS * BAR)))
 
     assert await events.detect()
     assert [event.kind for event in events.hand_over()] == [EventKind.INTEGRATION_MOVED]
@@ -298,7 +296,7 @@ async def test_a_big_merge_is_an_event_at_the_next_detection_and_a_small_one_is_
 async def test_events_wait_for_the_next_judge_call_however_many_ticks_pass(log: Path) -> None:
     health = _Health()
     events = _events(health, log)
-    events.note_merges((_merged(MB_BIG_GAIN_BARS * BAR),))
+    events.note_merges((_merged(BIG_GAIN_BARS * BAR),))
     assert await events.detect()
     await health.record_quarantine(QuarantineEvent("node-0", QuarantineAction.QUARANTINE, "lost", (2,)))
     assert await events.detect()
@@ -316,7 +314,7 @@ def _op_shares(
     ("after", "moved"),
     [
         ({"attn": 55.0, "gemm": 30.0}, False),
-        ({"attn": 60.0 - MB_BOTTLENECK_SHIFT_PP - 1, "gemm": 30.0}, True),
+        ({"attn": 60.0 - BOTTLENECK_SHIFT_PP - 1, "gemm": 30.0}, True),
         ({"gemm": 50.0, "attn": 40.0}, True),
     ],
     ids=["same_op_small_drop", "same_op_large_drop", "new_largest_op"],
@@ -397,7 +395,7 @@ WAIT_SECONDS = 10.0
 
 def _moved_onto(head: str) -> MergeReport:
     return MergeReport(
-        "c1", "c-root", MergeOutcome.MERGED, "", "r1", head, gain_pct=MB_BIG_GAIN_BARS * BAR, threshold_pct=BAR
+        "c1", "c-root", MergeOutcome.MERGED, "", "r1", head, gain_pct=BIG_GAIN_BARS * BAR, threshold_pct=BAR
     )
 
 

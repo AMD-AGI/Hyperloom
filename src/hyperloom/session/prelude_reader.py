@@ -35,7 +35,7 @@ from hyperloom.measure.user_tree import (
 )
 
 #: The framework version a session records when its command line names none, before it detects one.
-MB_FRAMEWORK_VERSION_ENV = "FRAMEWORK_VERSION"
+FRAMEWORK_VERSION_ENV = "FRAMEWORK_VERSION"
 
 
 class PreludeReadError(RuntimeError):
@@ -72,10 +72,10 @@ def launched_root(
 
 def launched_framework_version(framework: str, env: Mapping[str, str]) -> str:
     """The version of ``framework`` a session run with ``env`` records when its command line names
-    none: :data:`MB_FRAMEWORK_VERSION_ENV`, else the installed package's, ``""`` when that cannot be
+    none: :data:`FRAMEWORK_VERSION_ENV`, else the installed package's, ``""`` when that cannot be
     told. Blocks: detecting it imports the framework's package."""
 
-    named = env.get(MB_FRAMEWORK_VERSION_ENV, "").strip()
+    named = env.get(FRAMEWORK_VERSION_ENV, "").strip()
     if named:
         return named
     detected = detect_framework_version(framework)
@@ -136,7 +136,7 @@ def _git(root: Path, *args: str) -> str:
 
 
 __all__ = [
-    "MB_FRAMEWORK_VERSION_ENV",
+    "FRAMEWORK_VERSION_ENV",
     "PreludeReadError",
     "UpstreamPin",
     "framework_pin",

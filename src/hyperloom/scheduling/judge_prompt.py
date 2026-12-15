@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass
 from hyperloom.blackboard import STALL_TESTS
 from hyperloom.blackboard.rsi.frontier import SETTLED_TESTS
 from hyperloom.scheduling.branches import REPAIR_BRANCH_SECONDS, REPAIR_PROTECTED_SECONDS
-from hyperloom.scheduling.events import MB_BIG_GAIN_BARS, MB_BOTTLENECK_SHIFT_PP
+from hyperloom.scheduling.events import BIG_GAIN_BARS, BOTTLENECK_SHIFT_PP
 from hyperloom.specialist.prompts import text_version
 
 
@@ -153,7 +153,7 @@ the two changes they have in common; a branch with no commit of its own since th
 when both heads hold the same recipe: two branches marked identical spend twice the budget on one result, so stop the one of the pair with the
 lower expected_gain_pct. A similar pair that is not identical is yours to weigh.
 events lists what happened since your last call that changes what the running branches are worth; you are asked at
-once when one happens. integration_moved: a merge moved the integration head by gain_pct, at least {MB_BIG_GAIN_BARS}
+once when one happens. integration_moved: a merge moved the integration head by gain_pct, at least {BIG_GAIN_BARS}
 times the bar threshold_pct it was judged against, or merged a foundation fix (foundation_fix true), which merges
 whatever its gain because the other branches build on what it fixes. A branch you open now starts from the new
 integration head.
@@ -164,7 +164,7 @@ names those commits with their gain, why their last merge failed and how many me
 stays stranded the integration branch, and every branch you open from it, goes on from the lower value: weigh that
 before stopping such a branch, whose head holds the gain the integration head lacks.
 bottleneck_moved: the profile of the integration head taken after it moved found its largest op changed, or that op's
-share fell by more than {MB_BOTTLENECK_SHIFT_PP} percentage points: branches still speeding up the previous largest op
+share fell by more than {BOTTLENECK_SHIFT_PP} percentage points: branches still speeding up the previous largest op
 have less to gain, and a branch you open now without a focus is briefed from the new profile as above.
 The integration branch's profile_running is true while that profile runs: its PROFILE test holds one of the
 integration branch's K slots, so merge tests wait for it while that K is 1; size the integration branch's K with it.

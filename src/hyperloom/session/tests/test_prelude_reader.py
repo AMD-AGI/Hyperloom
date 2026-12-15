@@ -14,7 +14,7 @@ from hyperloom.measure.tests._user_trees import snapshot
 from hyperloom.measure.user_tree import USER_TREE_ENV
 from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
 from hyperloom.session.prelude_reader import (
-    MB_FRAMEWORK_VERSION_ENV,
+    FRAMEWORK_VERSION_ENV,
     PreludeReadError,
     UpstreamPin,
     framework_pin,
@@ -30,7 +30,7 @@ COMMIT = "ab" * 20
 
 
 def test_the_framework_version_a_session_records_is_the_one_its_environment_names_else_the_installed_one() -> None:
-    assert launched_framework_version("sglang", {MB_FRAMEWORK_VERSION_ENV: " 0.5.2 "}) == "0.5.2"
+    assert launched_framework_version("sglang", {FRAMEWORK_VERSION_ENV: " 0.5.2 "}) == "0.5.2"
     assert launched_framework_version("no-such-framework", {}) == ""
 
 

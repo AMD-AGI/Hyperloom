@@ -13,7 +13,7 @@ that follow the same integration commit share every integration change they inhe
 look alike for it. A branch whose head is not a commit of its own, one just re-rooted included, has no change and is
 not compared, nor is the integration branch.
 
-Two branches are listed as similar when the Jaccard index of their changes reaches :data:`MB_SIMILARITY_THRESHOLD`,
+Two branches are listed as similar when the Jaccard index of their changes reaches :data:`SIMILARITY_THRESHOLD`,
 and as identical, with a score of 1.0, when their heads hold the same recipe. Nothing here stops a branch: the judge
 reads the pairs and decides.
 """
@@ -31,7 +31,7 @@ from hyperloom.scheduling.roster import BranchStatus, Roster
 from hyperloom.session.settings import BranchKind
 
 #: The least Jaccard index of two branches' own changes at which the judge is shown them as similar.
-MB_SIMILARITY_THRESHOLD = 0.8
+SIMILARITY_THRESHOLD = 0.8
 
 
 @dataclass(frozen=True)
@@ -83,7 +83,7 @@ def _similarity(first: BranchChange, second: BranchChange) -> SimilarBranch | No
         return SimilarBranch(second.branch, 1.0, identical=True)
     union = first.change | second.change
     score = len(first.change & second.change) / len(union) if union else 0.0
-    return SimilarBranch(second.branch, round(score, 3), identical=False) if score >= MB_SIMILARITY_THRESHOLD else None
+    return SimilarBranch(second.branch, round(score, 3), identical=False) if score >= SIMILARITY_THRESHOLD else None
 
 
 def similar_pairs(branches: Sequence[BranchChange]) -> dict[str, tuple[SimilarBranch, ...]]:
@@ -134,7 +134,7 @@ class BranchSimilarity:
 
 
 __all__ = [
-    "MB_SIMILARITY_THRESHOLD",
+    "SIMILARITY_THRESHOLD",
     "BranchChange",
     "BranchSimilarity",
     "SimilarBranch",
