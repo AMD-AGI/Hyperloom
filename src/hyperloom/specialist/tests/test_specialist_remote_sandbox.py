@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.sandbox import SandboxGone
+from hyperloom.sandbox.socket import SandboxGone
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.specialist.agent_sandbox import TIMED_OUT
 from hyperloom.specialist.agent_watch import MARKER, marked_pids

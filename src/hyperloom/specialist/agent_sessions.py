@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.agent_runtime.launch_env import worktree_git_dirs
-from hyperloom.sandbox import Sandbox, SandboxGone
+from hyperloom.sandbox.socket import Sandbox, SandboxGone
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge
@@ -164,7 +164,7 @@ class RemoteAgentSandboxes:
     _handles: dict[str, Sandbox] = field(default_factory=dict, init=False)
 
     def sandbox(self, branch: str, place: BranchPlace, source: Path, lease: BranchLease) -> AgentSandbox:
-        """Raises :class:`~hyperloom.sandbox.SandboxGone` when no sandbox of ``lease`` is known."""
+        """Raises :class:`~hyperloom.sandbox.socket.SandboxGone` when no sandbox of ``lease`` is known."""
 
         if isinstance(lease, HostedBranchLease):
             self._handles[lease.lease_id] = lease.sandbox

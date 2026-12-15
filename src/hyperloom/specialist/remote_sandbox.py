@@ -54,7 +54,7 @@ from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_SECRET_EN
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.llm.llm_config import LLM_GATEWAY_ENV_PREFIXES
 from hyperloom_common.shared_storage import child_umask, create_shared_file, make_shared_dirs, write_shared_text
-from hyperloom.sandbox import RunSettings, Sandbox, SandboxGone, SandboxUnavailable
+from hyperloom.sandbox.socket import RunSettings, Sandbox, SandboxGone, SandboxUnavailable
 from hyperloom.frameworks.traits import sandbox_env
 from hyperloom.repo.isolated_git import AGENT_IDENTITY
 from hyperloom.specialist.agent_onboarding import ENCODING, CommandResult

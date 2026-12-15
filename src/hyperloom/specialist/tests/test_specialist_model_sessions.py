@@ -13,7 +13,7 @@ import pytest
 
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.measure.compile import PackageBase
-from hyperloom.sandbox import SandboxGone
+from hyperloom.sandbox.socket import SandboxGone
 from hyperloom.common.isolation.bwrap import BwrapProbe, Scratch
 from hyperloom.contracts.toolbox import BranchLease
 from hyperloom.specialist import agent_sessions
