@@ -312,6 +312,20 @@ async def test_a_failed_preflight_gives_up_the_specialist_with_every_reason_and_
     await runtime.stop(BRANCH)
 
 
+async def test_a_preflight_that_failed_in_the_branch_s_sandbox_is_said_in_the_specialist_s_status(session):
+    reasons = ("attempt 1: install `pip install agent` exited 1: no matching distribution",)
+    runs = _Runs(preflight=PreflightFailed(reasons, in_sandbox=True))
+    runtime = session.runtime(runs)
+
+    await runtime.start(BRANCH, await session.repo.head(BRANCH))
+    await _until(lambda: _any_notice(session, "not started"), "the runtime to give up")
+
+    status = await runtime.status(BRANCH)
+    assert status is not None and (status.gave_up, status.unready) == (True, reasons[0])
+    assert status.failed_in_sandbox is True
+    await runtime.stop(BRANCH)
+
+
 async def test_a_finished_session_ends_its_specialist_with_no_restart_and_no_crash(session):
     runs = _Runs(errors=(SessionFinished("the agent finished its run: deadline"),))
     runtime = session.runtime(runs)

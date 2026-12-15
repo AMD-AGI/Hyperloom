@@ -99,11 +99,14 @@ class SessionRefused(SessionFinished):
 
 
 class PreflightFailed(RuntimeError):
-    """A branch's specialist could not be made ready to run; ``reasons`` says why, one line per attempt."""
+    """A branch's specialist could not be made ready to run; ``reasons`` says why, one line per attempt.
+    ``in_sandbox`` says the attempt that ended it failed at a command run in the branch's sandbox, the specialist's
+    install or its launch, and not before any ran there."""
 
-    def __init__(self, reasons: Sequence[str]) -> None:
+    def __init__(self, reasons: Sequence[str], *, in_sandbox: bool = False) -> None:
         super().__init__("; ".join(reasons))
         self.reasons = tuple(reasons)
+        self.in_sandbox = in_sandbox
 
 
 class Session(Protocol):
@@ -190,6 +193,7 @@ class _Branch:
     finished: str = ""
     exhausted: str = ""
     crashed_out: bool = False
+    failed_in_sandbox: bool = False
     judge: BranchJudge | None = None
 
 
@@ -277,6 +281,7 @@ class SpecialistRuntime:
             state.finished,
             state.exhausted,
             state.crashed_out,
+            state.failed_in_sandbox,
         )
 
     async def stop(self, branch: str, *, finish_tests: bool = False) -> None:
@@ -384,20 +389,22 @@ class SpecialistRuntime:
 
     async def _preflight(self, state: _Branch, session: Session) -> bool:
         """Make the branch's first session ready; give the specialist up, with every reason, when it cannot be: a
-        failure the preflight names, or one it did not foresee, which leaves the branch as unready."""
+        failure the preflight names, or one it did not foresee, which leaves the branch as unready. The branch's
+        state keeps whether the preflight says it failed at a command in the branch's sandbox."""
 
         try:
             await session.preflight()
         except PreflightFailed as error:
-            why = str(error)
+            why, in_sandbox = str(error), error.in_sandbox
             logger.warning("the specialist of %s could not be made ready: %s", state.name, error)
         except Exception as error:
-            why = repr(error)
+            why, in_sandbox = repr(error), False
             logger.exception("the preflight of %s failed", state.name)
         else:
             return True
         await session.stop()
         state.session, state.gave_up, state.unready = None, True, why
+        state.failed_in_sandbox = in_sandbox
         await _notice(state, f"the specialist's preflight failed ({why}); it is not started")
         return False
 

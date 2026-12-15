@@ -213,7 +213,13 @@ class ReadyAgent:
 
 
 class AttemptFailed(RuntimeError):
-    """One onboarding attempt failed; the message says at which step and what the step printed last."""
+    """One onboarding attempt failed; the message says at which step and what the step printed last. ``in_sandbox``
+    says the step was a command run in the branch's sandbox that failed there: the agent's install, or its launch
+    when it exited without refusing its config. Nothing that failed before a command ran there says it."""
+
+    def __init__(self, message: str, *, in_sandbox: bool = False) -> None:
+        super().__init__(message)
+        self.in_sandbox = in_sandbox
 
 
 class ModelRefused(AttemptFailed):
@@ -233,7 +239,8 @@ class GatewayDown(AttemptFailed):
 
 async def make_ready(source: str, spec: AgentSpec, agent_dir: Path, setup: OnboardingSetup) -> ReadyAgent:
     """Fetch ``source`` into ``agent_dir``, onboard it for ``spec`` and start it; raise
-    :class:`~hyperloom.specialist.runtime.PreflightFailed` with one line per failed attempt. An attempt
+    :class:`~hyperloom.specialist.runtime.PreflightFailed` with one line per failed attempt, saying whether the
+    attempt that ended it failed at a command in the branch's sandbox (:attr:`AttemptFailed.in_sandbox`). An attempt
     that met the gateway down is made again, not counted, until :func:`gateway_wait` of ``spec`` has passed."""
 
     failures: list[str] = []
@@ -243,17 +250,20 @@ async def make_ready(source: str, spec: AgentSpec, agent_dir: Path, setup: Onboa
         try:
             return await _attempt(source, spec, agent_dir, setup, tuple(failures))
         except (ModelRefused, ConfigRefused) as error:
-            raise PreflightFailed([*failures, f"attempt {attempt}: {error}"]) from error
+            said = [*failures, f"attempt {attempt}: {error}"]
+            raise PreflightFailed(said, in_sandbox=error.in_sandbox) from error
         except GatewayDown as error:
             if monotonic() + pause <= until:
                 await setup.sleep(pause)
                 pause = min(pause * 2, GATEWAY_PAUSE_SECONDS)
                 continue
-            failures.append(f"attempt {attempt}: {error}")
+            failed: Exception = error
         except (AttemptFailed, OSError, SandboxError) as error:
-            failures.append(f"attempt {attempt}: {error}")
+            failed = error
+        failures.append(f"attempt {attempt}: {failed}")
         if attempt == ATTEMPTS:
-            raise PreflightFailed(failures)
+            in_sandbox = isinstance(failed, AttemptFailed) and failed.in_sandbox
+            raise PreflightFailed(failures, in_sandbox=in_sandbox)
         attempt += 1
         await setup.sleep(RETRY_SECONDS)
 
@@ -307,12 +317,13 @@ async def _attempt(
 
 async def install(manifest: AgentManifest, setup: OnboardingSetup, checkout: Path, env: Mapping[str, str]) -> None:
     """Run ``manifest``'s install commands in ``setup``'s sandbox, in ``checkout``; raise :class:`AttemptFailed` with
-    the output of the first that fails."""
+    the output of the first that fails, as a step that failed in the sandbox."""
 
     for command in manifest.install:
         done = await setup.sandbox.run(command, checkout, env, INSTALL_SECONDS)
         if done.returncode != 0:
-            raise AttemptFailed(f"install `{command}` exited {done.returncode}: {tail(done.output)}")
+            said = f"install `{command}` exited {done.returncode}: {tail(done.output)}"
+            raise AttemptFailed(said, in_sandbox=True)
 
 
 def component_config(config: Mapping[str, object], spec: AgentSpec, profile: Path | None = None) -> dict[str, object]:
@@ -356,7 +367,8 @@ async def _started(
     component, ended of itself with its exit file written, as one started with too little time left does: its run
     finishes with the exit file's reason. Raise :class:`AttemptFailed` when it exited otherwise first, saying why from
     its refusal file when it ran as a component and refused its config, and :class:`ConfigRefused` then when the
-    config is ``final``."""
+    config is ``final``. An exit that is no refusal is a step that failed in the sandbox, where the agent was
+    launched; a refused config is not, since the config is the same wherever it is launched."""
 
     until = monotonic() + setup.start_seconds
     keep = None if manifest.keep is None else checkout / manifest.keep.path
@@ -372,7 +384,7 @@ async def _started(
             if process.returncode == EXIT_REFUSED and manifest.snapshots is not None:
                 why = refused_reasons(checkout / manifest.snapshots_refused) or said
                 raise (ConfigRefused if final else AttemptFailed)(f"`{manifest.launch}` refused its config: {why}")
-            raise AttemptFailed(f"`{manifest.launch}` exited {process.returncode}: {said}")
+            raise AttemptFailed(f"`{manifest.launch}` exited {process.returncode}: {said}", in_sandbox=True)
         await setup.sleep(setup.poll_seconds)
 
 

@@ -1252,6 +1252,7 @@ async def test_a_config_the_adapter_refuses_fails_the_preflight_in_one_attempt_w
     assert line.startswith("attempt 1: Arbor would refuse the config written for it: no deadline")
     assert f"component.root {'f' * 40} is not a commit of the workspace" in line
     assert sandbox.ran == [] and onboard.prompts == [] and waits == []
+    assert failed.value.in_sandbox is False, "nothing ran in the sandbox: it says nothing of where the branch is"
 
 
 async def test_a_client_arbor_could_not_fill_fails_the_preflight_in_one_attempt(tmp_path: Path) -> None:
@@ -1284,6 +1285,7 @@ async def test_arbor_refusing_its_config_as_it_starts_fails_the_preflight_with_i
 
     assert failed.value.reasons == (f"attempt 1: `{LAUNCH}` refused its config: {'; '.join(REASONS)}",)
     assert process.killed and waits == []
+    assert failed.value.in_sandbox is False, "a refused config is the config's, wherever it was launched"
 
 
 def test_a_refusal_file_s_reasons_are_read_in_order_and_none_is_empty(tmp_path: Path) -> None:

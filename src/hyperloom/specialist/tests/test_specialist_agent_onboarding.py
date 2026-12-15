@@ -138,6 +138,43 @@ async def test_each_failed_attempt_reaches_the_next_prompt_and_three_give_up(tmp
     assert reasons[0] in onboard.prompts[1] and reasons[1] in onboard.prompts[2]
 
 
+@pytest.mark.parametrize(
+    ("installs", "starts", "manifests"),
+    [
+        pytest.param((1, 1, 1), 0, [_manifest()] * 3, id="its-install-exits"),
+        pytest.param((), 3, [_manifest(install=[])] * 3, id="its-launch-exits"),
+        pytest.param((), 1, ["no json here", "no json here", _manifest(install=[])], id="only-its-last-attempt"),
+    ],
+)
+async def test_a_preflight_that_ends_at_a_command_in_the_sandbox_says_it_failed_there(
+    tmp_path: Path, installs: tuple[int, ...], starts: int, manifests: list[str]
+) -> None:
+    sandbox = Sandbox([Process(127, "agent: command not found\n") for _ in range(starts)], installs=installs)
+
+    with pytest.raises(PreflightFailed) as failed:
+        await make_ready(str(_agent_repo(tmp_path)), SPEC, tmp_path / "agent", _setup(sandbox, Onboarder(manifests)))
+
+    assert len(failed.value.reasons) == 3 and failed.value.in_sandbox is True
+
+
+@pytest.mark.parametrize(
+    ("installs", "manifests"),
+    [
+        pytest.param((), ["no json here"] * 3, id="no-manifest-was-written"),
+        pytest.param((1, 1), [_manifest(), _manifest(), "no json here"], id="its-install-exited-before-the-last"),
+    ],
+)
+async def test_a_preflight_that_ends_before_a_command_ran_in_the_sandbox_does_not_say_it_failed_there(
+    tmp_path: Path, installs: tuple[int, ...], manifests: list[str]
+) -> None:
+    sandbox = Sandbox([], installs=installs)
+
+    with pytest.raises(PreflightFailed) as failed:
+        await make_ready(str(_agent_repo(tmp_path)), SPEC, tmp_path / "agent", _setup(sandbox, Onboarder(manifests)))
+
+    assert failed.value.reasons[-1].startswith("attempt 3: the manifest") and failed.value.in_sandbox is False
+
+
 async def test_the_preflight_gives_up_after_the_attempts_the_module_allows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
