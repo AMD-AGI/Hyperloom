@@ -108,8 +108,12 @@ The `multibranch` block of the campaign spec carries the options of `run` that s
 - `xdit_model_name` (`--xdit-model-name`), the model's Hugging Face id: required with `multibranch.workload:
   scriptable` (an xDiT session) and refused with any other.
 
-The two AgentX fields are taken with `multibranch.workload: agentx` only; with another workload, or a value of the
-wrong type, the run ends for good (exit code 2), naming the field. A `boot_budget_sec` only raises the limits the
+The scalar fields of `multibranch` are typed by the campaign spec's schema
+(`src/hyperloom/contracts/campaign_spec.v1.schema.json`): a value of the wrong type is refused at the entry, before
+the installer runs, together with every other problem of the spec and in the validator's words
+(`multibranch.agentx_duration_sec must be an integer >= 1, got ...`). A whole number may be written `8.0`, and
+`multibranch.conc_sweep_concs` is passed on sorted and de-duplicated. The two AgentX fields are taken with
+`multibranch.workload: agentx` only; with another workload the run ends for good (exit code 2), naming the field. A `boot_budget_sec` only raises the limits the
 session sets, and the server's own start timeout follows it: a round sets that timeout to the budget plus 3600 s when
 that is above its usual 10800 s.
 
@@ -135,8 +139,8 @@ The `multibranch` block also carries what the session's cards and their node run
   `compute_partition_mode` (`--compute-partition-mode`), strings, each one of the values its option takes.
 - `allow_shared_npm_node` (`--allow-shared-npm-node`), `true` or `false`.
 
-A field of the wrong type, or a value its option refuses, ends the run for good (exit code 2), naming the field or
-the option. The app container holds none of the runners' cards, so nothing is checked when the run starts: the
+A field of the wrong type is refused at the entry (see [AgentX window and boot budget](#agentx-window-and-boot-budget));
+a value its option refuses ends the run for good (exit code 2), naming the option. The app container holds none of the runners' cards, so nothing is checked when the run starts: the
 runner of each test holds the cards of its own sandbox to the declaration before it measures. For that the
 `measurement` template's image needs `amd-smi`, and the sandbox the visible-device mask (`ROCR_VISIBLE_DEVICES`) of
 the cards it was given; a runner with no mask is held to every card `amd-smi` lists in its sandbox. A test whose
@@ -168,8 +172,9 @@ measured rounds.
 - `max_per_gpu_power_w` (`--max-per-gpu-power-w`), a positive number of watts: the ceiling on each serving card. One
   number, not one per card.
 
-Either may be given without the other. A field that is not a number, a value that is not positive, or either field
-with `multibranch.workload: scriptable` ends the run for good (exit code 2), naming the field or the option. The app
+Either may be given without the other. A field that is not a number is refused at the entry (see
+[AgentX window and boot budget](#agentx-window-and-boot-budget)); a value that is not positive, or either field with
+`multibranch.workload: scriptable`, ends the run for good (exit code 2), naming the field or the option. The app
 container holds none of the runners' cards, so nothing is checked when the run starts. Each round's power is
 sampled where the round runs, in its test's sandbox: the `measurement` template's image needs `amd-smi` on its
 `PATH`, and `HYPERLOOM_GPU_POWER_SAMPLING` must not be turned off there. Where the sandboxes cannot sample GPU power,
