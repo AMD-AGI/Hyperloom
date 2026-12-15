@@ -5,14 +5,10 @@
 
 from __future__ import annotations
 
-from hyperloom_common.unified_diff import (
-    parse_unified_diff,
-    strip_diff_path,
-    touched_paths,
-)
+from hyperloom_common.unified_diff import strip_diff_path, touched_paths
 
 
-def test_parse_unified_diff_with_and_without_git_header() -> None:
+def test_touched_paths_with_and_without_git_header() -> None:
     patch = (
         "diff --git a/src/foo.py b/src/foo.py\n"
         "new file mode 100644\n"
@@ -24,28 +20,19 @@ def test_parse_unified_diff_with_and_without_git_header() -> None:
         " context line\n"
         "-removed line\n"
     )
-    changes = parse_unified_diff(patch)
-    assert len(changes) == 1
-    assert changes[0].path == "src/foo.py"
-    assert changes[0].is_deleted is False
-
-    bare = "--- a/x.py\n+++ b/x.py\n@@\n+line\n"
-    bare_changes = parse_unified_diff(bare)
-    assert bare_changes and bare_changes[0].path == "x.py"
-
-    assert parse_unified_diff("random preamble\nnothing here\n") == []
+    assert touched_paths(patch) == ["src/foo.py"]
+    assert touched_paths("--- a/x.py\n+++ b/x.py\n@@\n+line\n") == ["x.py"]
+    assert touched_paths("random preamble\nnothing here\n") == []
 
 
-def test_parse_unified_diff_deletion_keeps_old_path() -> None:
+def test_a_deletion_is_touched_by_its_old_path() -> None:
     patch = (
         "diff --git a/gone.py b/gone.py\ndeleted file mode 100644\n--- a/gone.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"
     )
-    [change] = parse_unified_diff(patch)
-    assert change.path == "gone.py"
-    assert change.is_deleted is True
+    assert touched_paths(patch) == ["gone.py"]
 
 
-def test_parse_unified_diff_names_sections_without_header_pair() -> None:
+def test_sections_without_a_header_pair_are_named_by_their_git_header() -> None:
     patch = (
         "diff --git a/lib.so b/lib.so\n"
         "index 111..222 100644\n"
@@ -58,13 +45,12 @@ def test_parse_unified_diff_names_sections_without_header_pair() -> None:
         "old mode 100644\n"
         "new mode 100755\n"
     )
-    assert [c.path for c in parse_unified_diff(patch)] == ["lib.so", "new.py", "run.sh"]
+    assert touched_paths(patch) == ["lib.so", "new.py", "run.sh"]
 
 
-def test_parse_unified_diff_rename_with_hunk_uses_new_path() -> None:
+def test_a_rename_with_a_hunk_is_touched_by_its_new_path() -> None:
     patch = "diff --git a/old.py b/new.py\n--- a/old.py\n+++ b/new.py\n@@ -1 +1 @@\n-a\n+b\n"
-    [change] = parse_unified_diff(patch)
-    assert change.path == "new.py"
+    assert touched_paths(patch) == ["new.py"]
 
 
 def test_touched_paths_dedups_in_diff_order() -> None:
