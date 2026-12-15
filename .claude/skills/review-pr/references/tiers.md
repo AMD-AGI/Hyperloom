@@ -5,6 +5,10 @@ a failure surfaces, not by file size or churn.
 
 | Tier | File | Blast radius / failure mode |
 |---|---|---|
+| 1 | `scheduling/lifecycle.py`, `scheduling/stops.py`, `scheduling/close.py`, `scheduling/final.py` | The session's phases, why it stops, the commit FINAL hands on and what CLOSE exports. A fault ends every session, or hands on the wrong commit while the run looks green |
+| 1 | `rulegate/service.py`, `rulegate/baseline.py`, `rulegate/rules.py` | The bar PRELUDE sets, the accuracy gate and the commit-or-refuse decision every gain is read from. A wrong answer is silent: the session finishes and its conclusion is inverted |
+| 1 | `session/layout.py` | The one source of every path in a session directory, which resume, `final-only` and readers outside the repo open |
+| 1 | `hyperloom/cli/main.py`, `hyperloom/cli/options.py`, `hyperloom/cli/session.py` | The `hyperloom` entry point, the options of `run` and their checks, and the session command. A fault stops every session before its directory exists |
 | 2 | `rounds/workload/workload_envs.py`, `workload/agentx_switch.py`, `workload/framework_runtime.py` | Single source of the rendered point YAML that `rounds/suite/config.py` turns into the round's inference_suite launch (`launch.json`, layered on the session's frozen `base_launch.json`); `seal_server_argv` settles the arg string. Divergence invalidates the A/B while both runs look healthy |
 | 2 | `rounds/grid/grid_runner.py`, `grid/capability_probe.py`, `grid/round_report.py`, `grid/variant_rows.py` | Shared by explore and sweep |
 | 2 | `hyperloom_common/llm/llm_config.py`, `common/perf_metric.py` | Gateway env resolution and client construction for every role; `graded_axes_of` is what the gain math and the session breakdown grade against |
@@ -27,9 +31,9 @@ Q1b — Is it reached not by import but by NAME at runtime — an entry in
      Tier 1 even though nothing imports it.
                                                       → YES → Tier 1
 
-Q2 — Does it decide, persist, or read the number a KEEP/REVERT is made
-     from — the baseline anchor, the graded comparison, or the record
-     that stores the outcome?
+Q2 — Does it decide, persist, or read the number the rule gate commits
+     or refuses a candidate on, or FINAL chooses by — the baseline anchor,
+     the graded comparison, or the record that stores the outcome?
      → YES → Tier 1 (a wrong answer here is silent: the run finishes
         green and the conclusion is inverted)
 
