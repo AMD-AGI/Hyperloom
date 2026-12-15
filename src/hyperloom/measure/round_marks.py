@@ -45,7 +45,7 @@ from hyperloom.measure.phases import (
     TEARDOWN,
     WARMUP,
 )
-from inference_suite.contracts import FailedStep, RunLayout, SuiteConfig, answered_with_status
+from inference_suite.contracts import FailedStep, ReadyStamp, RunLayout, SuiteConfig, answered_with_status
 
 __all__ = [
     "ROLE_BOOT",
@@ -174,13 +174,13 @@ def read_runs(run_dirs: Iterable[Path], window: tuple[float, float]) -> list[Run
     runs = []
     for directory in run_dirs:
         stamp = read_ready_stamp(directory)
-        if stamp is not None and started <= stamp[0] <= ended + 1.0:
+        if stamp is not None and started <= stamp.ready_unix <= ended + 1.0:
             runs.append(_marks_of(directory, stamp, started))
     return sorted(runs, key=lambda run: run.ready)
 
 
-def _marks_of(directory: Path, stamp: tuple[float, float], since: float) -> RunMarks:
-    ready, boot = stamp
+def _marks_of(directory: Path, stamp: ReadyStamp, since: float) -> RunMarks:
+    ready, boot = stamp.ready_unix, stamp.boot_sec
     instants, ended = _kv_instants(RunLayout(directory).kv_metrics, since)
     return RunMarks(
         directory,

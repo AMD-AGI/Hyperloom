@@ -24,7 +24,11 @@ This repository treats **documentation-only** pushes and pull requests the same 
 | **Pytest** (full suite with coverage reporting) | [`.github/workflows/tests-coverage.yml`](.github/workflows/tests-coverage.yml) (reads ``[tool.hyperloom.tests_coverage]`` / coverage config from ``pyproject.toml`` via inline Python) | Starts; the test shards do not run and the required `coverage (Python 3.x)` checks report success without measuring |
 | **CodeQL** | [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml) | Does not start on **PR and push** (`paths-ignore`); the **weekly schedule** on the default branch still runs a full analysis |
 | **Ruff** (lint + format check) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`ruff check` / `ruff format --check` / `check_broad_suppress.py`; hard gate) | Runs (required check `ruff`) |
-| **Pylint** (errors-only) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`pylint --errors-only` on `hyperloom.rounds`, `hyperloom.build_runtime`, `hyperloom.agents.framework`, `hyperloom.agents.quantization` and `inference_suite`; advisory `continue-on-error`) | Skipped (job condition) |
+| **import-linter** (architecture contracts) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`lint-imports` against [`.importlinter`](.importlinter); hard gate) | Skipped (job condition) |
+| **Byte-compile** (syntax check) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`python -m compileall` on the `src` packages) | Skipped (job condition) |
+| **Bandit** (medium+, production code) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (advisory `continue-on-error`) | Skipped (job condition) |
+| **Code metrics** | [`.github/workflows/code-metrics.yml`](.github/workflows/code-metrics.yml) (`scripts/code_metrics.py`; hard gate) | Runs (no `paths-ignore` and no job condition, so the `code-metrics` check always reports) |
+| **Pylint** (errors-only) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`pylint --errors-only` on `hyperloom.rounds`, `hyperloom.build_runtime`, `hyperloom.agents.quantization` and `inference_suite`; advisory `continue-on-error`) | Skipped (job condition) |
 | **Mypy** | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (advisory `continue-on-error`; config in `[tool.mypy]`) | Skipped (job condition) |
 
 The decision is made once per event by [`.github/workflows/code-changes.yml`](.github/workflows/code-changes.yml), which runs [`scripts/ci_code_changed.py`](scripts/ci_code_changed.py) and exposes `code=true|false` to the calling workflow. A workflow whose check is required on `main` must not use `paths-ignore` (a workflow that does not start leaves its required check pending forever); call `code-changes.yml` and condition its jobs instead. Other workflows may copy the `paths-ignore` block from `codeql.yml`.
@@ -74,15 +78,18 @@ pre-commit run --all-files   # optional baseline after clone
 | Hook | Purpose |
 |------|---------|
 | **pre-commit-hooks** | Trailing whitespace, EOF, merge conflicts, large files, private keys |
-| **ruff** | Python lint (`E`/`F`/`W`), same as `lint.yml` |
+| **ruff** / **ruff-format** | Python lint (the rules in `[tool.ruff.lint]`) and format check, same as `lint.yml` |
 | **bandit** | Security lint on production Python (tests excluded) |
 | **shellcheck** | Shell script analysis |
 | **yamllint** / **actionlint** | YAML and GitHub Actions workflow lint |
 | **reuse** | REUSE/SPDX compliance |
 | **gitleaks** | Secret scan (mirrors `secret-scan.yml`) |
 | **codespell** | Typos in docs and comments |
+| **check-broad-suppress** | Unjustified `contextlib.suppress(Exception)`, which ruff's `BLE001` cannot see (mirrors `lint.yml`) |
+| **check-cli-references** | Commands in `**/SKILL.md`, the only files it reads, that name a module, `hyperloom` subcommand or `src/` script that does not exist |
+| **import-linter** | Architecture contracts in `.importlinter` (mirrors `lint.yml`) |
 
-**Intentionally not in pre-commit** (too slow or environment-specific): full **pytest**/coverage, **Pylint**, **CodeQL**, and E2E pytest markers.
+**Intentionally not in pre-commit** (too slow or environment-specific): full **pytest**/coverage, **Pylint**, **mypy**, **code-metrics**, **CodeQL**, and E2E pytest markers.
 
 ## Testing
 - Run the full test suite from the repo root:  
@@ -94,8 +101,6 @@ pre-commit run --all-files   # optional baseline after clone
 ### Coverage (source of truth)
 
 **Authoritative UT coverage** for this repository comes only from the GitHub Actions workflow [`.github/workflows/tests-coverage.yml`](.github/workflows/tests-coverage.yml). **Policy lives in `pyproject.toml`**: `[tool.coverage.run]` / `[tool.coverage.report]` (measured trees and report options), and `[tool.hyperloom.tests_coverage]` (full CI `pytest` argv: marker filter + pytest-cov flags). The workflow writes the job Summary from the same ``source`` list. CI **enforces** a minimum line coverage of **90%** (`[tool.coverage.report].fail_under` in `pyproject.toml`) via a dedicated "Enforce coverage fail_under" step in `tests-coverage.yml`; set the `COVERAGE_RELAX_FAIL_UNDER` repository variable to `1`/`true`/`yes`/`on` to skip enforcement.
-
-The default pytest **`testpaths`** include **`src/hyperloom/agents/quantization/tests`** so quantization driver code is exercised in CI.
 
 Open the workflow run, then the **Summary** tab on the *Tests with Coverage* job for per-tree line coverage (informational only).
 

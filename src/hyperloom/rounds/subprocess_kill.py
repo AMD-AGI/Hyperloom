@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A round's time budgets, and the sentinel returncodes of a round the run stopped."""
+"""A round's time budgets."""
 
 from __future__ import annotations
 
@@ -30,24 +30,13 @@ COOPERATIVE_REAP_BUDGET_SEC: float = (
 )
 
 
-# Sentinel ``returncode`` when the session wall-clock budget ran out mid-round and the tree was reaped.
-SESSION_TIME_EXHAUSTED_RETURNCODE: int = -915
-
-# Sentinel ``returncode`` when the orchestrator cancelled the action this child was launched for -- a shutdown, or a
-# budget that is spent.
-ORCHESTRATOR_CANCELLED_RETURNCODE: int = -917
-
-# Sentinel ``returncode`` and ``error_class`` of an AgentX round its checkpoint stopped for trailing the reference.
-AGENTX_EARLY_STOP_RETURNCODE: int = -919
-AGENTX_EARLY_STOP_ERROR_CLASS: str = "agentx_early_stop"
-
 # The operator's two grants. They are the operator's to set, read from the process env and
 # validated there once by preflight, so nothing re-reads them from an env a variant composed.
-BENCHMARK_TIMEOUT_ENV = "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"
-BENCHMARK_SILENCE_TIMEOUT_ENV = "INFERENCE_OPTIMIZER_BENCHMARK_SILENCE_TIMEOUT_SEC"
+BENCHMARK_TIMEOUT_ENV = "HYPERLOOM_BENCHMARK_TIMEOUT_SEC"
+BENCHMARK_SILENCE_TIMEOUT_ENV = "HYPERLOOM_BENCHMARK_SILENCE_TIMEOUT_SEC"
 # The boot budget of the test the invocation runs. It is private to the measurement backend, which sets it from
 # ``TestCall.boot_budget_sec`` and removes it from a test that has none, so an exported value never reaches such a test.
-BOOT_BUDGET_ENV = "INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC"
+BOOT_BUDGET_ENV = "HYPERLOOM_BOOT_BUDGET_SEC"
 
 
 def default_benchmark_timeout_sec(env: Mapping[str, str] | None = None) -> float:
@@ -66,7 +55,7 @@ def default_benchmark_timeout_sec(env: Mapping[str, str] | None = None) -> float
     :class:`~hyperloom_common.env.EnvValueError` here rather than sizing the
     grant for a workload the round will refuse to start.
     """
-    from hyperloom.common.agentx_workload import (
+    from hyperloom.rounds.agentx_workload import (
         canonical_benchmark_timeout_sec,
         is_mlperf_backend,
         mlperf_benchmark_timeout_sec,
@@ -86,7 +75,7 @@ def resolve_benchmark_timeouts(env: Mapping[str, str] | None = None) -> tuple[fl
     """Resolve the invocation's silence and hard caps, rejecting invalid overrides.
 
     The defaults are what the workload needs; an explicit
-    ``INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC`` still wins. Both names are the
+    ``HYPERLOOM_BENCHMARK_TIMEOUT_SEC`` still wins. Both names are the
     operator's, so ``env`` has to be an env the operator set: preflight validates
     the process env once and this rejects what it cannot parse. A per-variant env
     is sized with ``default_benchmark_timeout_sec`` instead.
@@ -177,14 +166,10 @@ class AgentxCheckpointMissed(Exception):
 
 
 __all__ = [
-    "AGENTX_EARLY_STOP_ERROR_CLASS",
-    "AGENTX_EARLY_STOP_RETURNCODE",
     "BENCHMARK_SILENCE_TIMEOUT_ENV",
     "BENCHMARK_TIMEOUT_ENV",
     "AgentxCheckpointMissed",
     "COOPERATIVE_REAP_BUDGET_SEC",
-    "ORCHESTRATOR_CANCELLED_RETURNCODE",
-    "SESSION_TIME_EXHAUSTED_RETURNCODE",
     "composed_benchmark_timeout_sec",
     "default_benchmark_timeout_sec",
     "resolve_benchmark_timeouts",

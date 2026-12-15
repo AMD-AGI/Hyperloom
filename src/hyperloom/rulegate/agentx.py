@@ -21,6 +21,7 @@ from hyperloom.common.agentx_objective import (
 from hyperloom.common.gain_math import gain_pct
 from hyperloom.common.perf_metric import (
     DECODE_SPEED_P50,
+    EXTRA_FAILED_REQUESTS,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_INTVTY,
@@ -45,10 +46,6 @@ from hyperloom.rulegate.readings import GRADED_SHORT_REQUESTS
 #: half hour only, and it records no value, so nothing that averages full measurements reads it as one.
 CHECKPOINT_TRAILED = "checkpoint_trailed"
 
-# Failing more requests than the parent is a defect of the candidate a repair can look at; the other reasons
-# ``incomparability_reason`` gives mean the pair did not measure the same work. Only unserved requests count: a short
-# answer is the client's quality call, recorded for the specialist and never a refusal.
-_EXTRA_FAILED_REQUESTS = "extra_failed_requests"
 #: The refusals that say only that the candidate is slower than its parent or the root: any objective's bar and guards.
 SPEED_GATES = frozenset(
     {
@@ -123,10 +120,13 @@ def _read(candidate: Mapping[str, float], against: Against, objective: AgentXObj
     if objective.holds_decode_speed and not _holds_root(candidate, root):
         defects.append(DECODE_SPEED_BELOW_ROOT)
     incomparable = incomparability_reason(candidate, parent)
-    if incomparable == _EXTRA_FAILED_REQUESTS:
+    # Failing more requests than the parent is a defect of the candidate a repair can look at; the other reasons
+    # ``incomparability_reason`` gives mean the pair did not measure the same work. Only unserved requests count: a short
+    # answer is the client's quality call, recorded for the specialist and never a refusal.
+    if incomparable == EXTRA_FAILED_REQUESTS:
         incomparable = ""
         if _more_unserved(candidate, parent):
-            defects.append(_EXTRA_FAILED_REQUESTS)
+            defects.append(EXTRA_FAILED_REQUESTS)
     if power_defect := against.budget.defect(PowerReading.of(candidate)):
         defects.append(power_defect)
     return _Reading(objective, gain, tuple(defects), incomparable, agentx_accuracy_ok(candidate.get(GRADED_ERROR_RATE)))

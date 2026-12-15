@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
-from hyperloom.common.url_userinfo import strip_url_userinfo
+from hyperloom.common.url_userinfo import split_url_userinfo
 from hyperloom_common.fs_utils import VENV_MARKER, file_sha256, path_aliases
 from hyperloom_common.git_safety import git_argv, git_env
 
@@ -137,7 +137,7 @@ def remote_url(root: Path, git: GitRead) -> str:
     if not remotes:
         raise UserTreeError(f"{root} has no git remote to pin the framework to")
     remote = DEFAULT_REMOTE if DEFAULT_REMOTE in remotes else remotes[0]
-    return strip_url_userinfo(git(root, "remote", "get-url", remote).strip())
+    return split_url_userinfo(git(root, "remote", "get-url", remote).strip()).url
 
 
 def take_snapshot(checkout: Path, directory: Path, layout: ComponentLayoutSpec) -> UserTree:

@@ -23,6 +23,7 @@ def test_common_env_safety_filters_dotenv_and_kernel_agent_keys_only():
     # dropping them as unsupported.
     assert common_env_safety.is_allowed_dotenv_key("ANTHROPIC_CUSTOM_HEADERS")
     assert common_env_safety.is_allowed_dotenv_key("OPENAI_CUSTOM_HEADERS")
+    assert common_env_safety.is_allowed_dotenv_key("GEAK_CLAUDE_MODEL")
     assert not common_env_safety.is_allowed_dotenv_key("PYTHONPATH")
     assert not common_env_safety.is_allowed_dotenv_key("BAD-NAME")
 
@@ -31,7 +32,7 @@ def test_common_env_safety_filters_dotenv_and_kernel_agent_keys_only():
     assert common_env_safety.is_allowed_kernel_agent_env_key("ANTHROPIC_CUSTOM_HEADERS")
     assert common_env_safety.is_allowed_kernel_agent_env_key("OPENAI_CUSTOM_HEADERS")
     assert common_env_safety.is_allowed_kernel_agent_env_key("HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV")
-    assert common_env_safety.is_allowed_kernel_agent_env_key("INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS")
+    assert common_env_safety.is_allowed_kernel_agent_env_key("HYPERLOOM_FRAMEWORK_SOURCE_ROOTS")
 
     allowed, dropped = common_env_safety.filter_untrusted_env_mapping(
         {

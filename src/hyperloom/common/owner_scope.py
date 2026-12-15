@@ -46,13 +46,13 @@ def same_environment(recorded: str, local: str) -> bool:
     return bool(recorded) and recorded == local
 
 
-def process_started_at(pid: int, proc: Path = _PROC) -> datetime | None:
+def process_started_at(pid: int) -> datetime | None:
     """When ``pid`` started, or None when it is not running here or cannot be read."""
     try:
-        ticks = _start_ticks((proc / str(pid) / "stat").read_text(encoding=_PROC_ENCODING))
+        ticks = _start_ticks((_PROC / str(pid) / "stat").read_text(encoding=_PROC_ENCODING))
         booted = next(
             int(line.split()[1])
-            for line in (proc / "stat").read_text(encoding=_PROC_ENCODING).splitlines()
+            for line in (_PROC / "stat").read_text(encoding=_PROC_ENCODING).splitlines()
             if line.startswith("btime ")
         )
     except (OSError, ValueError, IndexError, StopIteration):

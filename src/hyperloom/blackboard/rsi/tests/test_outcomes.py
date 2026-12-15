@@ -15,7 +15,8 @@ from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.blackboard.families import Family, Mechanism
 from hyperloom.blackboard.rsi.archive import TreeArchive, TreeDirection
-from hyperloom.blackboard.rsi.menu import CODE, SETTINGS, LoggedMenu, record_family
+from hyperloom.blackboard.families import record_family
+from hyperloom.blackboard.rsi.menu import CODE, SETTINGS, LoggedMenu
 from hyperloom.blackboard.rsi.outcomes import (
     CONTROL_GROUP,
     MENU_GROUP,
@@ -37,7 +38,7 @@ def _menu_before_r4(snapshot: BlackboardSnapshot) -> LoggedMenu:
 
     records = {record.request_id: record for record in snapshot.records}
     r1, r4 = records["r1"], records["r4"]
-    family = record_family(snapshot, r4)
+    family = record_family(r4, snapshot.intents)
     assert family is not None and family.layer is IntentLayer.KERNEL
     at = (r1.requested_at + r4.requested_at) / 2
     source = dataclasses.replace(family, layer=IntentLayer.SOURCE)
@@ -65,7 +66,7 @@ def test_each_explore_test_counts_for_its_branchs_group_and_against_the_menu_dra
 def test_an_open_line_of_an_op_family_lists_every_test_of_that_op(snapshot: BlackboardSnapshot) -> None:
     drawn = _menu_before_r4(snapshot)
     r4 = next(record for record in snapshot.records if record.request_id == "r4")
-    family = record_family(snapshot, r4)
+    family = record_family(r4, snapshot.intents)
     assert family is not None
     open_line = Family(family.target, Mechanism.OTHER, None).label
 
@@ -81,9 +82,9 @@ def test_an_explore_test_of_a_family_the_archive_tried_and_never_committed_in_is
     snapshot: BlackboardSnapshot,
 ) -> None:
     records = {record.request_id: record for record in snapshot.records}
-    family = record_family(snapshot, records["r4"])
+    family = record_family(records["r4"], snapshot.intents)
     assert family is not None and snapshot.profile is not None
-    assert record_family(snapshot, records["r1"]) == family
+    assert record_family(records["r1"], snapshot.intents) == family
     tried = TreeDirection(
         family.target,
         family.mechanism.value,

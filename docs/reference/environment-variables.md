@@ -24,13 +24,12 @@ Each group of variables has its own reference page:
 |------|-------------|
 | [Credentials](environment-variables/env-vars-credentials.md) | API keys and gateway tokens (required) |
 | [Paths](environment-variables/env-vars-paths.md) | User data, runtime, and package destination paths |
-| [Workload configuration](environment-variables/env-vars-workload.md) | Model, framework, GPU topology, and benchmark mode flags |
+| [Workload configuration](environment-variables/env-vars-workload.md) | Profile step cap, GPU power sampler, and fixed-workload prompts; the workload itself is set with `hyperloom run` flags |
 | [Accuracy gates](environment-variables/env-vars-accuracy-gates.md) | Pass/fail tolerances and eval generation bounds |
 | [Experience KB](environment-variables/env-vars-experience-kb.md) | Knowledge-base storage, retrieval, and publishing settings |
-| [Multi-branch RSI archive](environment-variables/env-vars-rsi-archive.md) | RSI snapshot archive location and retention |
-| [Multi-branch prompt-cache TTL](environment-variables/env-vars-prompt-cache-ttl.md) | Per-branch prompt-cache time-to-live settings |
-| [Kernel optimization](environment-variables/env-vars-kernel-backend.md) | aiter tuned-config hit logging and KernelForge settings |
-| [Fusion lane](environment-variables/env-vars-fusion-lane.md) | Calibration of forge-fuse's predicted fusion gain |
+| [RSI archive](environment-variables/env-vars-rsi-archive.md) | RSI snapshot archive location and retention |
+| [Prompt-cache TTL](environment-variables/env-vars-prompt-cache-ttl.md) | Per-branch prompt-cache time-to-live settings |
+| [Kernel optimization](environment-variables/env-vars-kernel-backend.md) | aiter tuned-config hit logging and KernelForge settings, forge-fuse calibration included |
 | [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode, hand-off variables, and sweep script |
 | [Quantization](environment-variables/env-vars-quantization.md) | The Quark checkout `hyperloom quantize` uses |
 | [Benchmark deadlines](environment-variables/env-vars-benchmark-deadlines.md) | Timeout and deadline controls for benchmark rounds |
@@ -38,7 +37,7 @@ Each group of variables has its own reference page:
 | [CPU placement on a shared host](environment-variables/env-vars-cpu-placement.md) | Pinning benchmark servers and native builds to specific CPU ranges |
 | [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md) | Reading model weights into the page cache while the server boots |
 | [Framework / source-tree discovery](environment-variables/env-vars-framework-discovery.md) | Framework detection and source-tree search settings |
-| [Targeted builds (Rung 5)](environment-variables/env-vars-targeted-builds.md) | Rung 5 targeted-build controls and overrides |
+| [Native and targeted builds](environment-variables/env-vars-targeted-builds.md) | aiter JIT directory, compile target, and the `build.env` a session's native builds read |
 | [Security compatibility switches](environment-variables/env-vars-security.md) | Agent isolation, bubblewrap, and security policy switches |
 | [Knowledge base](environment-variables/env-vars-knowledge-base.md) | Recipe backend mode, KB Store endpoint and token |
 | [Session / observability hand-off](environment-variables/env-vars-session-handoff.md) | Gateway attribution and session IDs |

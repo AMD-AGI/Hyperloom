@@ -14,7 +14,7 @@
   server (``BenchmarkPoint.sweeps_on_cold_servers``), or whose server the lifecycle cannot hold, boots one per level;
 * accuracy is the ``RUN_EVAL`` switch in the point's own YAML, which must say what the caller asked for.
 
-Nothing in the old flow changes: this file only calls the round library (``hyperloom.rounds``).
+This file only calls the round library (``hyperloom.rounds``); it changes nothing there.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ from hyperloom.measure.long_context.held import (
     run_held_checks,
     served_by,
 )
-from hyperloom.measure.local_outcome import ACCURACY, Run, ended, is_failure, stamped_phases, test_failed
+from hyperloom.measure.local_outcome import Run, ended, is_failure, stamped_phases, test_failed
 from hyperloom.measure.long_context import staging as long_context_staging
 from hyperloom.measure.long_context.prompts import PromptSetError
 from hyperloom.measure.long_context.rounds import Serving
@@ -89,7 +89,8 @@ from hyperloom.measure.round_marks import ROLE_BOOT, ROLE_EVAL, ROLE_MEASURE, RO
 from hyperloom.measure.round_marks import read_runs, round_boundaries
 from hyperloom.sandbox.node import node_name
 from hyperloom.measure.socket import MeasurementTimeout, TestCall, TestOutcome
-from hyperloom.rounds.subprocess_kill import BOOT_BUDGET_ENV
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
+from hyperloom.rounds.subprocess_kill import BENCHMARK_SILENCE_TIMEOUT_ENV, BENCHMARK_TIMEOUT_ENV, BOOT_BUDGET_ENV
 from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
 from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run_dirs
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
@@ -112,12 +113,13 @@ _GRID = "grid"
 _CASE_TIMEOUT_SEC = 600.0
 _CASE_TIME_SHARE = 0.8
 _TEST = "test"
+_ACCURACY = "accuracy"
 #: The kinds of ``TestCall`` this backend runs; a toolbox refuses any other at acceptance.
-SUPPORTED_KINDS = (_TEST, ACCURACY, _PROFILE, _REPRO)
+SUPPORTED_KINDS = (_TEST, _ACCURACY, _PROFILE, _REPRO)
 #: The kinds of test whose compiled code another test may be given: a profile or a repro ran under other settings.
-_CONTRIBUTING = frozenset({_TEST, ACCURACY})
+_CONTRIBUTING = frozenset({_TEST, _ACCURACY})
 
-#: The old flow reads the process environment, so two tests in one process would see each other's settings.
+#: The round library reads the process environment, so two tests in one process would see each other's settings.
 _PROCESS_LOCK = threading.Lock()
 
 #: What a boot round pins in its round's environment, on top of the point. A boot round only brings a server up for the
@@ -244,7 +246,7 @@ def _validate(call: TestCall) -> None:
         raise TestCallRefused("a test needs at least one measurement point")
     if call.prep == _GRID and len(call.points) != 1:
         raise TestCallRefused(f"a single-point test has exactly one point, got {len(call.points)}")
-    if call.kind == ACCURACY and not call.accuracy:
+    if call.kind == _ACCURACY and not call.accuracy:
         raise TestCallRefused("an accuracy test must ask for accuracy")
     if call.kind == _PROFILE:
         _validate_profile(call)
@@ -303,7 +305,7 @@ def _validate_repro(call: TestCall) -> None:
 
 
 def _check_run_eval(point: Path, accuracy: bool) -> None:
-    """The point must say, explicitly, whether it runs accuracy; an unset ``RUN_EVAL`` means on in the old flow."""
+    """The point must say, explicitly, whether it runs accuracy; an unset ``RUN_EVAL`` means on in the round library."""
     raw = _point(point).envs.get(ENV_RUN_EVAL)
     if raw is None:
         raise TestCallRefused(f"{point} does not set RUN_EVAL; an unset value runs accuracy")
@@ -332,11 +334,11 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     facts = call.session_facts
     session = Path(tempfile.mkdtemp(prefix="hl-session-"))
     settings = {
-        "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR": str(session),
-        "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": str(int(call.timeout_sec)),
+        ENV_CURRENT_SESSION_DIR: str(session),
+        BENCHMARK_TIMEOUT_ENV: str(int(call.timeout_sec)),
     }
     if call.silence_timeout_sec is not None:
-        settings["INFERENCE_OPTIMIZER_BENCHMARK_SILENCE_TIMEOUT_SEC"] = str(call.silence_timeout_sec)
+        settings[BENCHMARK_SILENCE_TIMEOUT_ENV] = str(call.silence_timeout_sec)
     if facts is not None and facts.inferencex_path:
         settings["INFERENCEX_PATH"] = facts.inferencex_path
     settings.update({str(key): str(value) for key, value in call.env_overrides.items()})
@@ -823,8 +825,7 @@ def _raise_on_timeout(run: Run) -> None:
 
 
 def _image_digest(call: TestCall) -> str | None:
-    environment = call.environment
-    return getattr(environment, "image_digest", None) or getattr(environment, "base_image_digest", None)
+    return call.environment.base_image_digest if call.environment is not None else None
 
 
 def _sandbox_facts(call: TestCall) -> SandboxFacts:

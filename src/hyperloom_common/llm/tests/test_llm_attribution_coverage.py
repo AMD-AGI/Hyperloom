@@ -15,8 +15,6 @@ import pytest
 #: rollup of the gateway's spend.
 _COMPONENTS = frozenset(
     {
-        "orchestration",
-        "kernel_agent",
         "specialist",
         "forge",
         "breakdown",

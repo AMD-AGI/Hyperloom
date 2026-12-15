@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hyperloom-inference_optimizer"
 version = "1.2.1"
-description = "Inference Optimizer — autonomous LLM inference optimization runtime for AMD GPU platforms, driven by an Orchestration agent. Kernel optimization is handled by programmatic Python handlers."
+description = "Hyperloom: autonomous agentic optimization of end-to-end LLM inference on AMD GPUs. A session runs a tree of branches: specialist agents propose changes, a toolbox measures each one, a rule gate decides what lands, and an LLM judge decides which branches to grow or stop."
 readme = "README.md"
 requires-python = ">=3.10"
 # PEP 639 SPDX expression. The former ``{ text = "MIT" }`` table is deprecated
@@ -95,7 +95,8 @@ hosted = [
     "e2b>=2.53.1,<3",
 ]
 # The measurement runner inside a sealed sandbox: it reads the YAML config and signs its result manifest. The sealed
-# runner installs ``requirements/runner.lock``, this list compiled with hashes, and never resolves this list itself.
+# runner installs ``src/inference_suite/runner.lock``, this list compiled with hashes, and never resolves this list
+# itself.
 # The framework stack (torch, triton, sglang, aiter) is the framework image's and must not be listed here.
 #
 # ``lm_eval[api]`` is the accuracy pass's client: 0.4.13 (``ddd6722``), the first release whose API model reports a
@@ -198,12 +199,6 @@ exclude = [
     "kernelforge.examples.*",
     "kernelforge.knowledge.local_wiki.resources",
     "kernelforge.knowledge.local_wiki.resources.*",
-    # Scripted rounds and a virtual clock: scaffolding a test drives, not a
-    # runtime component. Nothing in the shipped tree imports it, and the
-    # production boundary it substitutes (``inference_suite.run_round``) ships
-    # as normal.
-    "hyperloom.rounds.rehearsal",
-    "hyperloom.rounds.rehearsal.*",
 ]
 
 [tool.setuptools.data-files]
@@ -276,7 +271,7 @@ hyperloom_kb = [
     "mappings/*.yaml",
 ]
 # The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
-# the sealed runner's locks lm-eval installs from (copies of requirements/'s, held equal by a test).
+# the sealed runner's locks, which lm-eval and the sealed runner both install from.
 inference_suite = [
     "install.sh",
     "agentx-client.lock",
@@ -529,7 +524,6 @@ target-version = "py310"
 line-length = 120
 # Generated / vendored trees that ship their own linting.
 extend-exclude = [
-    "_audit_artifacts",
     "build",
     ".venv",
     "InferenceX",
@@ -600,7 +594,6 @@ ignorelist = ["aiter"]
 "src/kernelforge/workflows/forge_loop/campaign/experiment.py" = ["DTZ005"]
 "src/kernelforge/workflows/forge_loop/campaign/schema.py" = ["DTZ005"]
 "src/kernelforge/agent_backends/usage_ledger.py" = ["DTZ005"]
-"src/hyperloom/rounds/rehearsal/scenario.py" = ["DTZ001"]
 # These call the root logger directly; a root-level call configures logging on
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.
@@ -618,7 +611,6 @@ exclude = [
     ".*/tests/.*",
     "build",
     ".venv",
-    "_audit_artifacts",
 ]
 ignore_missing_imports = true
 warn_return_any = true

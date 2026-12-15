@@ -14,7 +14,15 @@ from pathlib import Path
 import pytest
 
 from inference_suite.compose import RoundFacts, compose
-from inference_suite.contracts import EvalDefinition, EvalProbe, FailedStep, LaunchDelta, RunLayout, SuiteConfig
+from inference_suite.contracts import (
+    BaseLaunch,
+    EvalDefinition,
+    EvalProbe,
+    FailedStep,
+    LaunchDelta,
+    RunLayout,
+    SuiteConfig,
+)
 from inference_suite.contracts.launch import Launch, LaunchArg, LayerSource, VersionCheck
 from inference_suite.eval.definition import (
     PROMPT_ROOM_TOKENS,
@@ -30,13 +38,13 @@ from inference_suite.eval.run import EvalRequest
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.tests.test_base_launch_contract import _base
 from inference_suite.tests.test_compose import _llamacpp_compose
-from inference_suite.tests.test_config_contract import _accuracy_round, _config, _eval
+from inference_suite.tests.test_config_contract import _config, _eval, _eval_round
 
 _FACTS = RoundFacts(config_sha256="d" * 64, installed_version="0.5.23", version_check=VersionCheck.PASSED)
 
 
-def _round(config: SuiteConfig, **server_changes) -> tuple[SuiteConfig, Launch]:
-    base = _base()
+def _round(config: SuiteConfig, base: BaseLaunch | None = None, **server_changes) -> tuple[SuiteConfig, Launch]:
+    base = _base() if base is None else base
     server = replace(config.server, base=replace(config.server.base, digest=base.digest()), **server_changes)
     config = replace(config, server=server)
     launch = compose(config, base, _FACTS)
@@ -64,44 +72,46 @@ def _accepted(config: SuiteConfig, staged: StagedEval, tmp_path: Path, **server_
 
 def test_the_probe_thresholds_come_from_the_config_into_the_definition_and_the_request(staged, tmp_path):
     probe = EvalProbe(enabled=True, min_samples=48, length_ratio=0.6)
-    plan = _accepted(replace(_accuracy_round(), eval=_eval(probe=probe)), staged, tmp_path)
+    plan = _accepted(replace(_eval_round(), eval=_eval(probe=probe)), staged, tmp_path)
 
     assert plan.definition.probe == probe
     request = plan.request
     assert (request.probe_enabled, request.probe_min_samples, request.probe_length_ratio) == (True, 48, 0.6)
-    other = _accepted(replace(_accuracy_round(), eval=_eval(probe=replace(probe, length_ratio=0.7))), staged, tmp_path)
+    other = _accepted(replace(_eval_round(), eval=_eval(probe=replace(probe, length_ratio=0.7))), staged, tmp_path)
     assert other.digest != plan.digest
 
 
 def test_the_definition_records_what_the_score_depends_on(staged, tmp_path):
-    plan = _accepted(_accuracy_round(), staged, tmp_path)
+    plan = _accepted(_eval_round(), staged, tmp_path)
     definition = plan.definition
 
     assert definition.max_length == 65536
     assert (definition.concurrency, definition.limit, definition.num_fewshot) == (32, 200, 5)
     assert definition.max_tokens_cap == plan.request.max_tokens == 4096
     assert definition.lm_eval_version == "0.4.9.2"
-    assert definition.golden_applied is False
     assert definition.chat_template_sha256 is None
     assert plan.digest == definition_digest(EvalDefinition.from_document(definition.to_document()))
     assert plan.digest.startswith("sha256:")
 
 
 def test_a_changed_task_file_is_another_definition(staged, tmp_path):
-    before = _accepted(_accuracy_round(), staged, tmp_path).digest
+    before = _accepted(_eval_round(), staged, tmp_path).digest
     staged.task_yaml.write_text("task: gsm8k\nnum_fewshot: 8\n", encoding="utf-8")
 
-    assert _accepted(_accuracy_round(), staged, tmp_path).digest != before
+    assert _accepted(_eval_round(), staged, tmp_path).digest != before
 
 
-def test_a_round_that_applies_golden_says_so(staged, tmp_path):
+def test_the_definition_says_whether_the_round_applied_a_golden_layer(staged, tmp_path):
     assert _accepted(_config(eval=_eval()), staged, tmp_path).definition.golden_applied is True
+    config, launch = _round(_eval_round(), base=_base(golden_al=None))
+    plan = plan_eval(config, launch, staged, RunLayout(tmp_path / "bare"))
+    assert isinstance(plan, EvalPlan) and plan.definition.golden_applied is False
 
 
 def test_the_last_context_flag_of_the_final_argv_is_the_served_context(staged, tmp_path):
     user = LaunchDelta(args_add=("--context-length", "16384"))
 
-    assert _accepted(_accuracy_round(), staged, tmp_path, user=user).definition.max_length == 16384
+    assert _accepted(_eval_round(), staged, tmp_path, user=user).definition.max_length == 16384
 
 
 @pytest.mark.parametrize(
@@ -113,7 +123,7 @@ def test_the_completion_budget_is_what_the_served_context_leaves_after_the_promp
 ):
     user = LaunchDelta(args_add=("--context-length", str(served)))
 
-    plan = _accepted(_accuracy_round(), staged, tmp_path, user=user)
+    plan = _accepted(_eval_round(), staged, tmp_path, user=user)
 
     assert (plan.definition.max_length, plan.request.max_tokens) == (served, max_tokens)
     assert plan.definition.max_tokens_cap == max_tokens
@@ -122,7 +132,7 @@ def test_the_completion_budget_is_what_the_served_context_leaves_after_the_promp
 def test_a_smaller_completion_cap_fits_a_smaller_context(staged, tmp_path):
     user = LaunchDelta(args_add=("--context-length", "16384"))
 
-    plan = _accepted(replace(_accuracy_round(), eval=_eval(max_tokens_cap=2048)), staged, tmp_path, user=user)
+    plan = _accepted(replace(_eval_round(), eval=_eval(max_tokens_cap=2048)), staged, tmp_path, user=user)
 
     assert (plan.definition.max_length, plan.request.max_tokens) == (16384, 2048)
 
@@ -138,7 +148,7 @@ def test_without_a_context_flag_the_model_native_context_is_served(staged, tmp_p
     model = _model_dir(tmp_path, {"text_config": {"max_position_embeddings": 131072}})
     (model / "tokenizer_config.json").write_text(json.dumps({"chat_template": "{{ messages }}"}), encoding="utf-8")
 
-    plan = _accepted(_accuracy_round(), staged, tmp_path, model_path=str(model), user=LaunchDelta())
+    plan = _accepted(_eval_round(), staged, tmp_path, model_path=str(model), user=LaunchDelta())
 
     assert plan.definition.max_length == 131072
     assert plan.definition.chat_template_sha256 is not None
@@ -148,7 +158,7 @@ def test_without_a_context_flag_the_model_native_context_is_served(staged, tmp_p
 def test_an_unknown_served_context_is_refused(staged, tmp_path):
     model = _model_dir(tmp_path, {"architectures": ["X"]})
 
-    refusal = _plan(_accuracy_round(), staged, tmp_path, model_path=str(model), user=LaunchDelta())
+    refusal = _plan(_eval_round(), staged, tmp_path, model_path=str(model), user=LaunchDelta())
 
     assert isinstance(refusal, EvalRefusal)
     assert refusal.step is FailedStep.EVAL_CONTEXT_TOO_SHORT
@@ -156,7 +166,7 @@ def test_an_unknown_served_context_is_refused(staged, tmp_path):
 
 
 def test_the_plan_writes_its_definition_and_request_and_names_its_process(staged, tmp_path):
-    plan = _accepted(_accuracy_round(), staged, tmp_path)
+    plan = _accepted(_eval_round(), staged, tmp_path)
     layout = RunLayout(tmp_path / "run")
     request_file = tmp_path / "eval_request.json"
 
@@ -229,7 +239,7 @@ def test_different_llamacpp_slot_counts_produce_distinct_eval_definitions_and_bu
             LaunchArg("-c", (ctx,), LayerSource.BASE),
             LaunchArg("-np", (slots,), LayerSource.USER),
         )
-        config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
+        config = replace(_eval_round(), server=replace(_eval_round().server, model_path=str(tmp_path / "gguf")))
         plan = plan_eval(config, launch, staged, RunLayout(tmp_path / name))
         assert isinstance(plan, EvalPlan), plan
         return plan
@@ -270,7 +280,7 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
         LaunchArg("-c", (ctx,), LayerSource.BASE),
         LaunchArg("-np", (slots,), LayerSource.USER),
     )
-    config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
+    config = replace(_eval_round(), server=replace(_eval_round().server, model_path=str(tmp_path / "gguf")))
 
     refusal = plan_eval(config, launch, staged, RunLayout(tmp_path / "run"))
 
@@ -355,7 +365,7 @@ def test_llamacpp_kvu_preserves_full_context_budget_in_plan_eval(staged, tmp_pat
         LaunchArg("-np", ("8",), LayerSource.BASE),
         LaunchArg("-kvu", (), LayerSource.BASE),
     )
-    config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
+    config = replace(_eval_round(), server=replace(_eval_round().server, model_path=str(tmp_path / "gguf")))
 
     plan = plan_eval(config, launch, staged, RunLayout(tmp_path / "run_kvu"))
 
@@ -372,7 +382,7 @@ def test_each_serving_framework_names_its_context_flag(framework, flag):
 
 
 def test_the_eval_process_runs_the_tree_the_definition_was_read_from(staged, tmp_path):
-    plan = _accepted(_accuracy_round(), staged, tmp_path)
+    plan = _accepted(_eval_round(), staged, tmp_path)
     request_file = tmp_path / "request.json"
     request_file.write_text("{}", encoding="utf-8")
 

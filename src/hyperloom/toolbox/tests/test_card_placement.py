@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest_asyncio
 
 from hyperloom.contracts.measurement import Purpose, TestResult, Validity
-from hyperloom.measure.hosted import STOPPED_RETURNCODE
+from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE
 from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SUBMITTED
 from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.tests.hosted_fixtures import Rig, make_rig, point_yaml
@@ -155,7 +155,7 @@ async def test_a_withdrawn_running_test_gives_its_card_to_the_next_test_at_once(
     assert _live(rig) == 1 and rig.provider.pool.free_cards() == _cards(result)
     finished = rig.backend.journal.latest(held_a)
     assert finished is not None and finished.state == STATE_FINISHED
-    assert finished.extra["returncode"] == STOPPED_RETURNCODE
+    assert finished.extra["returncode"] == RUN_CANCELLED_RETURNCODE
     assert tb.toolbox._log.get(held_b).outcome is None, "the other test was not touched"  # type: ignore[union-attr]
 
 

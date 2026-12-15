@@ -46,7 +46,7 @@ local/remote environment contract and durable local layout.
 ## kernel-rewrite-controller
 
 Initializes one fresh autonomous kernel-rewrite controller run. It validates the
-Hyperloom handoff, runs one long-lived opportunity-analysis Agent, atomically
+caller's handoff directory, runs one long-lived opportunity-analysis Agent, atomically
 publishes complete operator tasks, and dispatches them sequentially through
 named-kernel `forge-loop` campaigns. The Agent can inspect existing trace and
 source evidence but cannot run shell commands, profiling, or serving benchmarks.
@@ -81,6 +81,9 @@ immutable inputs are snapshotted into
 `run_state.json`. The result dict (`baseline_ms`, `best_ms`,
 `mean_case_speedup`, `improved`, `experiment_id`, `iteration_count`) is printed
 to stdout wrapped in `__FORGE_RESULT__` sentinels.
+{doc}`Campaign state </components/kernelforge/reference/campaign-state>` describes
+everything under `forge_experiments/`, what a resume requires, and how a candidate is
+scored.
 
 Stop a running campaign with `touch <workspace>/.stop`; the loop checks for that
 file at the next iteration boundary.
@@ -100,7 +103,7 @@ and passing one alongside `--resume` is refused rather than silently ignored.
 | `--driver <file>` | none | The validation/bench driver. |
 | `--git-branch <name>` | none | Development branch to optimize on, checked out before the campaign config is snapshotted. |
 | `--program-md-file <file>` | none | Optional task context copied into the campaign. |
-| `--invocation-spec-file <file>` | none | Hyperloom invocation-spec JSON used by task preparation. |
+| `--invocation-spec-file <file>` | none | Invocation-spec JSON the caller supplies to task preparation. |
 | `--task-type <name>` | `''` | `repository` or `image_kernel` enable multi-file / whole-repo handling; any other value keeps single-file behavior. |
 | `--source-files <a,b>` | `''` | Comma/newline-separated implementation entry points used for orientation, profiling, JIT hints and KB identity. Not an edit allowlist — `--kernel` remains the anchor. |
 | `--target-functions <a,b>` | `''` | Comma-separated target kernel/function hints, used for PMC filtering, source mapping and agent orientation. Does not restrict which functions can be edited. |
@@ -128,7 +131,7 @@ and passing one alongside `--resume` is refused rather than silently ignored.
 | `--gpu-target <arch>` | auto-detect | ROCm compilation architecture, such as `gfx950`. When omitted it is read from `GPU_TARGET`, then `rocminfo`, and the run refuses to start when neither names exactly one GPU. Also exported to the environment. |
 | `--gpu-type <sku>` | from the arch | Hardware SKU used in knowledge-base identities. When omitted it follows the resolved GPU arch (`gfx950` → `mi355x`, `gfx942` → `mi300x`). |
 | `--nproc-per-node <n>` | `1` | Ranks the driver self-launches using torchrun, for collective tasks such as all-reduce. Above 1, EVERY rank is profiled in its own rocprofv3 session — wrapping the driver would only profile the launcher process, which runs no kernel. |
-| `--bench-repeat <n>` | `1` | Rounds each bench times in-process; each case scores the median of its rounds. Above 1 shrinks run-to-run spread: the driver gets `--repeat <n>` and must print `bench_repeat: <n>`, or the measurement is refused. Drivers from the reference template and those built on `dist_harness.py` do both; of the packaged examples, only the aiter all-reduce and the two assembly vector-add ones do. Each round may run for 300 s. The flag is omitted entirely when this is 1. |
+| `--bench-repeat <n>` | `1` | Rounds each bench times in-process; each case scores the median of its rounds. Above 1 shrinks run-to-run spread: the driver gets `--repeat <n>` and must print `bench_repeat: <n>`, or the measurement is refused. Drivers from the reference template and those built on `dist_harness.py` do both; of the examples, only the packaged aiter all-reduce one and the two assembly vector-add ones in the repository's `examples/` do. Each round may run for 300 s. The flag is omitted entirely when this is 1. |
 | `--case-aggregate <arithmetic\|geometric>` | `arithmetic` | How one measurement's per-case speedups combine into the score every KEEP, in-session gate and report is judged on. Every case weighs the same under both; `arithmetic` counts a large gain on one case in full, `geometric` counts its ratio. Choose the one whoever consumes the result scores by. Immutable per campaign: it is snapshotted into `campaign_config.json`, read back on `--resume`, and named in the result as `case_aggregate`. |
 | `--aiter-cache-max-gb <g>` | `4.0` | Per-attempt AITER cache soft limit in GiB. LRU pruning targets 75% of the limit; `0` disables in-run pruning. |
 | `--profiling` / `--no-profiling` | on | Allow Analysis hardware profiling and Implementer self-profiling guidance on long-horizon runs (>2 hours). Shorter runs keep Analysis static-only regardless. `--no-profiling` disables collection for every duration. |
@@ -245,8 +248,9 @@ Both print to stdout and exit without running anything.
 
 Diagnoses a decode trace, locates a launch-bound chain of small kernels, and
 authors one fused Triton kernel that survives CUDA-graph capture, A/B-validated
-against the framework's own eager op. Writes `fusion_manifest.json` and exits 3
-when no fusion is found.
+against the framework's own eager op. Writes `fusion_manifest.json`. A run that finds
+no fusion exits 0 with verdict `no_opportunity`; exit 3 means the model was never
+reached, 4 an infrastructure failure.
 
 Which chain is fused is chosen from the trace by default. `--fuse-kernel` fixes it
 instead: name one GPU kernel and the fusion is built around that kernel and its
@@ -276,12 +280,12 @@ without reaching an agent, so the selection can be checked before anything is sp
 | `--dry-run` | off | Diagnose and locate only; emit a manifest with a recipe skeleton, no authoring or validation. |
 | `--author` / `--no-author` | on | Author the fused kernel using the LLM. Non-dry-run only. |
 | `--fuse-all-confirmed` | off | Author ALL source-confirmed patterns together rather than only the top one, and A/B all their flags. A compile-pass candidate cannot be authored with them, so it is claimed alone and the rest wait for a later round. |
-| `--agent-backend <name>` | `auto` | `auto`, `claude`, `codex` or `deepseek`, for discovery and authoring. `deepseek` is never chosen by `auto`: name it here or with `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`. |
+| `--agent-backend <name>` | `auto` | `auto`, `claude`, `codex` or `deepseek`, for discovery and authoring. `deepseek` is never chosen by `auto`: name it here or with `HYPERLOOM_AGENT_BACKEND=deepseek`. |
 | `--agent-sandbox-mode <v>` | `workspace-write` | `workspace-write`, `read-only` or `bypass`. Use `bypass` only when an external sandbox already enforces isolation. |
 | `--model <name>` | provider default | Agent model. An explicit value wins; otherwise `$CODEX_MODEL` / `$CLAUDE_MODEL` / `$DSH_MODEL`, then the registered provider default. |
 | `--max-turns <n>` | `100` | Max authoring turns. |
-| `--max-recipes <n>` | `0` | Cap how many ranked recipes to try. `0` means uncapped, so every discovered recipe is considered; Hyperloom passes the count its fusion lane budget pays for. |
-| `--deadline-unix <t>` | `0` | Absolute time the run must finish by. Recipes run one after another, so each recipe's forge-loop is handed its own `--deadline-unix`: an even share of the time left, less a closing reserve for the export and manifest. `0` leaves each loop its default budget; Hyperloom passes the end of its fusion lane budget. |
+| `--max-recipes <n>` | `0` | Cap how many ranked recipes to try. `0` means uncapped, so every discovered recipe is considered. |
+| `--deadline-unix <t>` | `0` | Absolute time the run must finish by. Recipes run one after another, so each recipe's forge-loop is handed its own `--deadline-unix`: an even share of the time left, less a closing reserve for the export and manifest. `0` leaves each loop its default budget. |
 | `--gpu <id>` | `0` | HIP device id for authoring and A/B. |
 | `--gpu-target <arch>` | auto-detect | Canonical GPU arch the author writes for, such as `gfx950`; detected using `rocminfo` when omitted. |
 
@@ -341,7 +345,7 @@ Shape sources, in descending priority — `--demand` wins, then
 |:--|:--|:--|
 | `--demand <file>` | `''` | `demand.json` from `kernelforge gemm-tune evidence`; the highest-priority shape source. |
 | `--shapes-manifest <file>` | `''` | Weighted `TraceShapeManifest` JSON; the preferred dense-shape source when set. |
-| `--shapes-json <file>` | `''` | Shapes JSON from Hyperloom. |
+| `--shapes-json <file>` | `''` | Shapes JSON the caller supplies. |
 | `--untuned-csv <file>` | `''` | Input untuned CSV for the dense aiter tuners. |
 | `--moe-untuned-csv <file>` | `''` | Input untuned CSV for the MoE tuner, keyed on the tuple aiter dispatched at run time. |
 | `--tunableop-input <file>` | `''` | PyTorch TunableOp shape file. |
@@ -356,7 +360,7 @@ Search and execution:
 | Option | Default | Meaning |
 |:--|:--|:--|
 | `--tuner <name>` | routed | Force a specific tuner, skipping routing. |
-| `--max-tuners <n>` | `0` | Run at most this many of the routed tuners, in priority order. `0` means uncapped; Hyperloom passes the count its GEMM lane budget pays for. |
+| `--max-tuners <n>` | `0` | Run at most this many of the routed tuners, in priority order. `0` means uncapped. |
 | `--thorough` | off | Full search space: all libtypes, more shapes, no per-shape timeout. Slower, but finds the absolute best config. |
 | `--iters <n>` | `80` | Benchmark iterations per config. |
 | `--warmup <n>` | `20` | Warmup iterations. |

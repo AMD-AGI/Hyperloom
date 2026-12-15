@@ -162,10 +162,10 @@ def test_the_report_counts_what_a_shadow_checkpoint_would_have_stopped_and_how_t
     tally = checkpoint_tally(snapshot, CheckpointScope(EarlyStopMode.SHADOW, P50))  # type: ignore[arg-type]
 
     assert (tally.judged, tally.trailing, tally.no_reference, tally.no_ruling) == (4, 3, 0, 1)
-    assert tally.outcomes == {"KEEP": 1, "REGRESSED": 1, "FLAT": 1}
+    assert tally.outcomes == {"COMMITTED": 1, "REGRESSED": 1, "FLAT": 1}
     assert tally.lines()[:2] == [
         "Mode shadow; explore tests judged: 4; the checkpoint would have stopped 3.",
-        "How the 3 it would have stopped ended: FLAT 1, KEEP 1, REGRESSED 1.",
+        "How the 3 it would have stopped ended: COMMITTED 1, FLAT 1, REGRESSED 1.",
     ]
 
 

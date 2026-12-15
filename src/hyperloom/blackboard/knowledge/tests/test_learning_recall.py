@@ -22,12 +22,12 @@ from hyperloom.blackboard.knowledge.learning_recall import (
     AGENTX_SESSION,
     INFERENCEX_SESSION,
     LEARNING_DECISION,
-    LearningRecall,
     read_past_learnings,
 )
 from hyperloom.blackboard.knowledge.recall import IdentityIndex
 from hyperloom.blackboard.knowledge.tests.fakes import FakeExperienceReader, FakeExport, completed_read
 from hyperloom.blackboard.learning_search import LEARNINGS_LOG, RetrievalLog
+from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.tests.factories import profile
 
 SAME = {
@@ -159,31 +159,28 @@ def _learnt(snapshot: BlackboardSnapshot) -> BlackboardSnapshot:
 
 async def test_this_sessions_learnings_come_first_and_each_query_is_read_once(snapshot: BlackboardSnapshot) -> None:
     reader = FakeExperienceReader(completed_read(_past("exp-same", SAME)))
-    recall = LearningRecall(reader)
+    recall = LessonRecall(reader)
     learnt = _learnt(snapshot)
 
-    first = await recall.lines(learnt, "kv cache block", limit=5)
-    again = await recall.lines(learnt, "block cache kv", limit=5)
+    first = recall.notes(learnt, "kv cache block", limit=5)
+    again = recall.notes(learnt, "block cache kv", limit=5)
 
-    assert first == [
-        "This session's learnings:",
+    assert first.lines == (
         "- [s1, insight] a smaller kv cache block helps decode [s1:1]",
-        "Past sessions' learnings:",
         "- [sess-0, same conditions, measured] what exp-same learnt about the kv cache [exp-same]",
-    ]
+    )
     assert again == first and len(reader.calls) == 1
 
 
-async def test_an_unavailable_kb_says_so_and_is_read_again_next_time(snapshot: BlackboardSnapshot) -> None:
+async def test_an_unavailable_kb_is_read_again_next_time(snapshot: BlackboardSnapshot) -> None:
     reader = FakeExperienceReader(RemoteReadResult("", "unavailable", "", (), ("unregistered schema",)))
-    recall = LearningRecall(reader)
+    recall = LessonRecall(reader)
 
-    lines = await recall.lines(snapshot, "kv cache", limit=5)
-    await recall.lines(snapshot, "kv cache", limit=5)
+    assert recall.notes(snapshot, "kv cache", limit=5).lines == ()
+    recall.notes(snapshot, "kv cache", limit=5)
 
-    assert lines == ["Past sessions' learnings:", "- unavailable (unregistered schema)"]
     assert len(reader.calls) == 2
-    assert await LearningRecall().lines(snapshot, "kv cache", limit=5) == []
+    assert LessonRecall().notes(snapshot, "kv cache", limit=5).lines == ()
 
 
 async def test_one_retrieval_logs_this_sessions_and_past_sessions_learnings_on_one_line(
@@ -191,10 +188,10 @@ async def test_one_retrieval_logs_this_sessions_and_past_sessions_learnings_on_o
 ) -> None:
     path = tmp_path / LEARNINGS_LOG
     reader = FakeExperienceReader(completed_read(_past("exp-same", SAME)))
-    recall = LearningRecall(reader, log=RetrievalLog(path))
+    recall = LessonRecall(reader, log=RetrievalLog(path))
 
     await recall.lines(_learnt(snapshot), "kv cache block", limit=5, branch="s2")
-    await LearningRecall(log=RetrievalLog(path)).lines(snapshot, "kv cache", limit=5, branch="s3")
+    await LessonRecall(log=RetrievalLog(path)).lines(snapshot, "kv cache", limit=5, branch="s3")
     logged = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
     assert [(line["branch"], line["source"], line["here"], line["past"], line["past_status"]) for line in logged] == [

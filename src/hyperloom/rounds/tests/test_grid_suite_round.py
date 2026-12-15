@@ -38,11 +38,11 @@ from hyperloom.rounds.suite.config import MEASURED_SEED
 from hyperloom.rounds.suite.rounds import RUN_DIR_PREFIX, TOOL_CACHE_ENV
 from hyperloom.rounds.suite.config import WARMUP_SEED
 from hyperloom.rounds.tests.test_suite_config import _MODEL, _base
-from hyperloom.rounds.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
-from hyperloom.rounds.rehearsal import VirtualClock, installed_clock
-from hyperloom.rounds.rehearsal.scenario import ScenarioError
+from hyperloom.rounds.tests.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
+from hyperloom.rounds.tests.rehearsal import VirtualClock, installed_clock
+from hyperloom.rounds.tests.rehearsal.scenario import ScenarioError
 from hyperloom.rounds.failure_evidence import ARGV_INVALID, ENGINE_CAPACITY
-from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
+from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
 from inference_suite.contracts import FailedStep, LifecycleMode, RunLayout, WorkloadKind
 from inference_suite.runtime.process import Reaped
 from inference_suite.tests.test_compose import _launch
@@ -317,7 +317,7 @@ def test_a_cancelled_round_is_the_runs_own_stop(monkeypatch, suite, request, war
     row, calls, slot = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT))
 
     assert row.status == "skipped"
-    assert row.error_class == ORCHESTRATOR_CANCELLED_CLASS
+    assert row.error_class == RUN_CANCELLED_CLASS
     assert len(calls) == 1
     assert suite.stopped == [slot]
 

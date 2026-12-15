@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom-multibranch``, and the session commands of ``hyperloom``: command-line entry for a multi-branch session.
+"""The session commands of ``hyperloom`` (and ``hyperloom-multibranch``): command-line entry for a session.
 
 ``run`` takes the fixed workload, the wall-clock budget and the hard limits the judge works within. Of the workload only ``--model`` is
 required: the other options take the values :mod:`~hyperloom.cli.run_defaults` gives, logged with where each
@@ -72,7 +72,7 @@ the session ran its course, its wall-clock, GPU-hour or LLM budget spent include
 over. Once the session directory is in place, and for a command over an existing session once it holds the session's
 lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line a launcher harvests
 (:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
-the line's keys to PATH as JSON. Every command but ``hosted run`` and ``review`` first fills what
+the line's keys to PATH as JSON. Every command but ``hosted run``, ``review`` and ``inspect`` first fills what
 its environment leaves unset from the checkout's ``.env`` and the kernel-agent env file install.sh wrote, if there is
 one (:func:`~hyperloom.session.environment.load_operator_env`). The environment and the peers a
 session needs are checked before the session directory is created (a session on this machine's cards may by then have
@@ -175,7 +175,7 @@ from typing import Any, TypedDict
 from hyperloom_common.llm.llm_config import expand_custom_header_env_refs
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom_common.shared_storage import open_shared_append
-from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_LOCAL, CampaignSpec
+from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_HOSTED, MEASUREMENT_LOCAL, CampaignSpec
 from hyperloom.hosted.host_info import HostGroup, HostInfo, take_host_info
 from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.pins import PinnedImage
@@ -187,7 +187,6 @@ from hyperloom.cli.options import (
     ENCODING,
     FINAL_ONLY_COMMAND,
     HOSTED_COMMAND,
-    HOSTED_MEASUREMENT,
     PROG,
     build_parser,
     enablement_settings,
@@ -211,6 +210,7 @@ from hyperloom.scheduling.hosted_run import (
     GrantDeadline,
     GrantEnd,
     HostedExit,
+    arm_grant_stop,
     campaign_spec,
     close_then_start,
     grant_deadline,
@@ -228,19 +228,19 @@ from hyperloom.scheduling.hosted_run import (
     run_argv,
     share_with_the_group,
     started_session,
-    stop_before_grant_ends,
     sweep_stop_reason,
     swept_session,
     take_over_earlier_session,
     take_over_swept_session,
     write_final_exit,
 )
+from hyperloom.inspector import cli as inspector_cli
 from hyperloom.scheduling import review
 from hyperloom.session.layout import SessionLayout, create_session
 from hyperloom.scheduling.lifecycle import Session
 from hyperloom.session.llm import (
-    MB_RESOLVER_MAX_TOKENS,
-    MB_RESOLVER_READ_TIMEOUT_SECONDS,
+    RESOLVER_MAX_TOKENS,
+    RESOLVER_READ_TIMEOUT_SECONDS,
     completion,
 )
 from hyperloom.session.experience_kb import start_experience_kb
@@ -307,8 +307,8 @@ def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
         call,
         component=PROG,
         operation="patch_resolve",
-        read_seconds=MB_RESOLVER_READ_TIMEOUT_SECONDS,
-        max_tokens=MB_RESOLVER_MAX_TOKENS,
+        read_seconds=RESOLVER_READ_TIMEOUT_SECONDS,
+        max_tokens=RESOLVER_MAX_TOKENS,
     )
     critic = completion(
         call,
@@ -704,7 +704,9 @@ def _stop_before_grant_ends(host: HostInfo) -> None:
     """Arm this process's stop one CLOSE grace before ``host``'s grant ends (at once if passed; never untimed). What is
     left of the grant is read now, as the timer starts, not when the start was prepared: that took time of its own."""
 
-    stop_before_grant_ends(grant_deadline(host, datetime.now(timezone.utc)))
+    stop_after_sec = grant_deadline(host, datetime.now(timezone.utc)).stop_after_sec
+    if stop_after_sec is not None:
+        arm_grant_stop(max(0.0, stop_after_sec))
 
 
 def _hosted_settings(host: HostInfo, spec: CampaignSpec, session_hours: Callable[[float], float]) -> RunSettings:
@@ -846,6 +848,7 @@ def _no_enablement(exc: Exception) -> int:
 _OTHER_COMMANDS: dict[str, Callable[[argparse.Namespace, argparse.ArgumentParser], int]] = {
     HOSTED_COMMAND: lambda args, parser: hosted_run(),
     "review": lambda args, parser: review.main(args),
+    inspector_cli.COMMAND: lambda args, parser: inspector_cli.main(args),
     ENABLEMENT_COMMAND: _enablement,
 }
 
@@ -872,7 +875,7 @@ def main(argv: list[str] | None = None) -> int:
             persisted = resumable_run(args.resume, args.extend_hours)
             settings = persisted.settings
         else:
-            grant = _handed_grant(args) if args.measurement == HOSTED_MEASUREMENT else None
+            grant = _handed_grant(args) if args.measurement == MEASUREMENT_HOSTED else None
             settings = _run_settings(args, grant)
         require_session_environment(settings, os.environ)
         if swept is None:

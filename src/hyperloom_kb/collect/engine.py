@@ -19,9 +19,10 @@ from hyperloom_kb.collect.sensitive import FREE_TEXT_FIELDS, find_sensitive, fin
 from hyperloom_kb.config import ConfigurationError
 from hyperloom_kb.files import file_ref
 from hyperloom_kb.identity import derive_experience_id
-from hyperloom_kb.remote import ExperienceStart, RemoteWriteResult, SessionValue
+from hyperloom_kb.remote import LocalFiles, RemoteWriteResult
 from hyperloom_kb.runtime import experience_kb_from_env
 from hyperloom_kb.schema import (
+    CATEGORIES,
     Experience,
     ExperienceStatus,
     FieldDeclaration,
@@ -60,8 +61,8 @@ class CollectionTarget(Protocol):
     def schema_ref(self) -> str:
         """The schema this KB's Experiences are written under."""
 
-    def begin(self, start: ExperienceStart) -> Any:
-        """Open the Experience session for ``run_id``/``seq``, through which its decision and outcome are recorded."""
+    def publish(self, experience: Experience, files: LocalFiles) -> RemoteWriteResult:
+        """Write one complete Experience with the local file of each ``FileRef`` it names, by sha256."""
 
 
 @dataclass(frozen=True)
@@ -318,11 +319,7 @@ def _screen(mapping: CollectMapping, projected: _Projected) -> None:
     summary = mapping.declaration.role_field("change", FieldRole.SUMMARY)
     free_text = FREE_TEXT_FIELDS | ({f"change.{summary.name}"} if summary is not None else set())
     experience = projected.experience
-    declared = {
-        f"{category}.{field.name}"
-        for category in ("identity", *DECLARED_CATEGORIES)
-        for field in mapping.declaration.fields(category)
-    }
+    declared = {f"{category}.{field.name}" for category in CATEGORIES for field in mapping.declaration.fields(category)}
     finding = find_sensitive(experience.to_dict(), free_text=free_text, declared=declared)
     if finding:
         raise _Skip(f"sensitive content in {finding}")
@@ -362,55 +359,6 @@ def _prepare(mapping: CollectMapping, unit: dict[str, Any], base: Path) -> _Proj
     except SchemaValidationError as exc:
         raise _Skip(f"schema validation failed: {exc}") from exc
     return projected
-
-
-def _with_paths(values: Mapping[str, FieldValue], files: Mapping[str, Path]) -> dict[str, SessionValue]:
-    """``values`` as a session takes them: each ``FileRef`` as the local file it was made from."""
-
-    def one(value: str | FileRef) -> str | FileRef | Path:
-        return files[value.sha256] if isinstance(value, FileRef) else value
-
-    return {
-        name: tuple(one(item) for item in value) if isinstance(value, tuple) else one(value)  # type: ignore[arg-type]
-        for name, value in values.items()
-    }
-
-
-def _publish(target: CollectionTarget, projected: _Projected) -> str:
-    experience, files = projected.experience, projected.files
-    session = target.begin(
-        ExperienceStart(
-            run_id=experience.run_id,
-            seq=experience.seq,
-            objective=experience.objective,
-            provenance=experience.provenance,
-            identity=dict(experience.identity),
-            baseline=_with_paths(experience.baseline, files),
-            parent_id=experience.parent_id,
-            supersedes=experience.supersedes,
-            created_at=experience.created_at,
-        )
-    )
-    if not isinstance(session.record, Experience):
-        raise RuntimeError("collection target did not open an Experience session")
-    session.decide(
-        change=_with_paths(experience.change, files),
-        rationale=_with_paths(experience.rationale, files),
-        rendered_refs=experience.rendered_refs,
-    )
-    session.complete(
-        outcome=_with_paths(experience.outcome, files),
-        reflection=_with_paths(experience.reflection, files),
-        completed_at=experience.completed_at,
-        notes=experience.notes,
-        raw_logs=tuple(files[ref.sha256] for ref in experience.raw_logs),
-    )
-    result = session.publish()
-    if result is None:
-        raise RuntimeError(f"collection target degraded: {getattr(target, 'reason', '')}")
-    if isinstance(result, RemoteWriteResult):
-        return result.status or "published"
-    return "written"
 
 
 def write_report(path: str | Path, report: CollectReport) -> None:
@@ -478,7 +426,7 @@ def collect(
             skipped.append(SkippedUnit(unit_id, skip.reason))
             continue
         try:
-            status = "dry_run" if target is None else _publish(target, projected)
+            status = "dry_run" if target is None else target.publish(projected.experience, projected.files).status
         except (LookupError, OSError, RuntimeError, ValueError) as exc:
             errors.append(FailedUnit(unit_id, f"{type(exc).__name__}: {exc}"))
             continue

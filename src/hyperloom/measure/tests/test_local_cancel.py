@@ -24,7 +24,7 @@ from hyperloom.measure.tests.test_boot_watch import (
     _ServerGrid,
 )
 from hyperloom.common.deadline import CancelScope
-from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE
+from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE
 
 #: A server that is ready at once and then serves for as long as it is let.
 SERVING_SERVER = READY_SERVER.replace("time.sleep(2.5)", "time.sleep(300)")
@@ -50,7 +50,7 @@ def _run(monkeypatch, tmp_path, script: str, cancel_after: float | None, timeout
 def test_cancelling_the_calls_scope_ends_a_running_test_and_reaps_its_server(monkeypatch, tmp_path) -> None:
     outcome, elapsed = _run(monkeypatch, tmp_path, SERVING_SERVER, cancel_after=1.0)
 
-    assert [r.returncode for r in outcome.rounds] == [ORCHESTRATOR_CANCELLED_RETURNCODE]
+    assert [r.returncode for r in outcome.rounds] == [RUN_CANCELLED_RETURNCODE]
     assert elapsed < 15, "the test ended at the cancellation, not at its 30 s cap or its server's 300 s"
 
 

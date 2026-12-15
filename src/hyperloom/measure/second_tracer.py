@@ -11,7 +11,7 @@ a profile's points and the test's environment, returns a :class:`SecondTracer` m
 says why the profile runs without it.
 
 What a tracer keeps goes to ``<output_dir>/second_tracer``, beside ``profile/`` and never in it: a ``.json`` below
-``profile/`` would read as a trace. The report tool reads two files there. :data:`MODULE_SHARES_FILE` is a CSV of the
+``profile/`` would read as a trace. The trace tool reads two files there. :data:`MODULE_SHARES_FILE` is a CSV of the
 GPU time of each module by step kind, with the columns ``kind``, ``module``, ``gpu_ms``, ``share_percent`` and
 ``steps``; the module :data:`UNATTRIBUTED` holds the time no module was found for. :data:`CHECK_FILE` is a JSON object
 whose ``ok`` says whether the tracer's own check passed.

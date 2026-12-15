@@ -93,7 +93,7 @@ repos:
         additional_dependencies: ["tomli"]
         args:
           - --ignore-words-list=rocm,hip,aiter,vllm,sglang,triton,jsonl,kwargs,nd,te,ser,crate,assertin
-          - --skip=*.json,*.jsonl,*.svg,*.lock,docs/_build,.venv,_audit_artifacts
+          - --skip=*.json,*.jsonl,*.svg,*.lock,docs/_build,.venv
         exclude: ^(LICENSES/|docs/_build/)
 
   # --- contextlib.suppress(Exception): the blind spot BLE001 cannot see ---
@@ -110,7 +110,7 @@ repos:
         entry: python scripts/check_cli_references.py
         language: system
         pass_filenames: false
-        files: (SKILL\.md|/actions/[^/]+\.md|/prompts/.+|/references/.+\.md|^src/hyperloom/cli/.+\.py)$
+        files: (SKILL\.md|^src/hyperloom/cli/.+\.py)$
 
   # --- Architecture contracts in .importlinter (mirrors lint.yml) ---
   - repo: local

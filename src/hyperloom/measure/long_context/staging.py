@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.shared_storage import current_umask, make_shared_dirs, shared_parent
-from hyperloom.measure.docs import canonical_json
+from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.long_context.prompts import GENERATOR, Prompt, PromptSetError, parse_prompts, prompts_bytes
 

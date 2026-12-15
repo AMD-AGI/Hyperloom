@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
 
-from hyperloom.measure.archive import DirResultArchive, ResultArchive
+from hyperloom.measure.archive import DirResultArchive
 from hyperloom.measure.hosted import HostedConfig, HostedMeasurementBackend
 from hyperloom.sandbox.socket import SandboxProvider
 from hyperloom.contracts.blackboard.vocab import LeaseKind
@@ -181,7 +181,7 @@ def started_backend(provider: SandboxProvider, config: HostedConfig) -> HostedMe
     return backend
 
 
-def session_archive(archive: ResultArchive | None, directory: Path) -> ResultArchive:
+def session_archive(archive: DirResultArchive | None, directory: Path) -> DirResultArchive:
     """``archive``, or the directory archive below the session's ``archive/``."""
     return archive or DirResultArchive(directory / _ARCHIVE)
 

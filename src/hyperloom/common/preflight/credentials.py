@@ -170,7 +170,7 @@ def _warn_on_oauth_widened_provider_shape() -> None:
         return
     print(
         "Preflight: WARNING — CLAUDE_CODE_OAUTH_TOKEN is set alongside a fully "
-        "configured OpenAI side, so orchestration runs on the Claude subscription "
+        "configured OpenAI side, so the session's agents run on the Claude subscription "
         "rather than OPENAI_BASE_URL. Unset CLAUDE_CODE_OAUTH_TOKEN for an "
         "OpenAI-only run.",
         file=sys.stderr,

@@ -31,7 +31,7 @@ Running it again changes nothing that is in place.
 
 A launcher turns native builds on by sourcing the file (``export`` lines) before it starts the session::
 
-    . ROOT/build.env && hyperloom-multibranch run ...
+    . ROOT/build.env && hyperloom run ...
 
 and the toolbox then checks the host at start (:mod:`~hyperloom.toolbox.build_preflight`). The role prompt
 should say: to change sgl-kernel's C++/HIP sources (under ``python/sglang/kernels/aot/csrc``), add to the delta a

@@ -40,7 +40,7 @@ from hyperloom.sandbox.gated_pool import CardsHeld
 from hyperloom.sandbox.local import LocalSandboxProvider
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.blackboard.records import LeaseStart
-from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, MeasurementCapacity, RequestRejected
+from hyperloom.contracts.toolbox import RejectionCode, BranchLease, LeaseCharge, MeasurementCapacity, RequestRejected
 from hyperloom.toolbox.lease_ledger import LeaseLedger
 
 __all__ = [
@@ -245,7 +245,7 @@ class BranchLeases:
     def _promise(self, holder: str, cards: int) -> None:
         with self._guard:
             if holder in self._promised:
-                raise RequestRejected(f"{holder!r} already holds a lease", "lease_exists")
+                raise RequestRejected(f"{holder!r} already holds a lease", RejectionCode.LEASE_EXISTS)
             self._check(cards)
             self._promised[holder] = cards
 
@@ -383,7 +383,7 @@ def refuse_unfit_cards(cards: int, measuring: int, cards_per_test: int) -> None:
         raise RequestRejected(
             f"leasing {cards} of the {measuring} cards tests run on would leave fewer than the "
             f"{cards_per_test} one test needs",
-            "lease_leaves_no_measurement",
+            RejectionCode.LEASE_LEAVES_NO_MEASUREMENT,
         )
 
 

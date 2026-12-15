@@ -12,7 +12,9 @@ chat. Launch the command, check on it when you are invoked, and report what its 
 say.
 
 `hyperloom run` opens one branch unless `--max-branches` says otherwise. It runs the
-session in its own process, so the pid it reports is the session's.
+session in its own process, so the pid it reports is the session's. The
+`hyperloom-multibranch` console script is the same command with a default of 4
+branches; this skill always runs `hyperloom run`.
 
 ## Session layout
 
@@ -56,16 +58,32 @@ Do not modify `USER_DATA_PATH`, and never print the values of keys, tokens or cu
 headers from `.env`.
 
 In `docker` mode (`HYPERLOOM_RUN_MODE=docker`) start the container as
-[Docker container](#docker-container) says, with the image the demo skill chose. Run
-install, the host check and the launch inside it; run the GPU probe below on the docker
-host. Every `docker exec` that runs a block of this skill passes `-e CLAW_SESSION_ID`:
+[Docker container](#docker-container) says. Run setup, install, the host check and the
+launch inside it; run the GPU probe below on the docker host. Every `docker exec` that runs a block of this skill passes `-e CLAW_SESSION_ID`:
 the container does not inherit it, and it names `RUN_ENV`, the file later blocks find
 the session through, and the session's owner.
 
 ## Docker container
 
-In `docker` mode, start one long-running container on the docker host, from the
-workspace, with `HYPERLOOM_IMAGE` set to the image the demo skill chose:
+This section owns the container of every demo. With `HYPERLOOM_RUN_MODE` unset or
+`baremetal` there is none: everything runs on this host. With `docker`:
+
+- **Where.** When `.env` names a `HYPERLOOM_DOCKER_TARGET_HOST` other than
+  `$(hostname)`, SSH to that host first and run everything below there; never start
+  the container on a login host.
+- **Which image.** Keep `HYPERLOOM_IMAGE` when it is set. Otherwise ask the user for a
+  `vllm` or `sglang` image and set `HYPERLOOM_IMAGE` to one of these, matching the
+  cards for SGLang; for ATOM, the `hyperloom-qwen3-14b-fp8-12h` demo's ATOM section
+  picks the image. The framework comes from the image: never install one inside the
+  container.
+  - `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101`
+  - `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
+  - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
+- **Before `docker run`** in place of a failed or abandoned run, run the GPU probe of
+  [Before every launch](#before-every-launch) on the docker host, and never skip its
+  approval step.
+
+Start one long-running container on the docker host, from the workspace:
 
 ```bash
 export REPO_ROOT="$(pwd -P)"
@@ -94,6 +112,19 @@ workspace, add matching `-v host_path:host_path` mounts. The container trusts th
 this host trusts: the host's `SSL_CERT_FILE` if it names a file, else the system bundle,
 is mounted read-only; `SSL_CERT_FILE` points the Python clients of the LLM gateway and
 the KB service at it, `NODE_EXTRA_CA_CERTS` the Claude CLI.
+
+Then run setup inside the container as `hyperloom-setup` § Step 4 `docker` says (ATOM:
+as the 12h demo's ATOM section says), even when setup already ran on the host, and never
+run it on the host again. It writes the
+image's framework to `FRAMEWORK` in `.env`. Every later block of this skill and the demo
+runs in this container through `docker exec -e CLAW_SESSION_ID -w "$REPO_ROOT"`;
+[Launch](#launch) says how a launch goes through it.
+
+When the run is finished, ask the user whether to stop the container, and only on a yes:
+
+```bash
+docker stop "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}"
+```
 
 ## Before every launch
 
@@ -238,6 +269,7 @@ or `FRAMEWORK`.
 | Framework | `--framework` | The one the user names, else `$FRAMEWORK` from `.env`, where setup writes the framework it found. Without the flag the session takes the one framework package this machine holds, and refuses when it holds none or several. |
 | GPU | `--gpu-type` | Only when the user names it, as a label such as `mi355x`. Default: the label of this machine's cards. |
 | Workload kind | `--workload` | `inferencex`, `agentx`, or `scriptable`. Default `inferencex`, or `agentx` when `HYPERLOOM_AGENTX` is on. |
+| The user's own benchmark script | `--workload scriptable --framework custom --framework-path DIR --benchmark-scripts-dir DIR` | Both directories are required: the checkout the script runs, and the directory holding its `custom_<gpu-type>.sh`. `--extra-env NAME=VALUE`, repeatable, hands the script a variable. A diffusion model under xDiT is `--workload scriptable --framework xdit --xdit-model-name ID` instead. A scriptable workload takes no `--conc` but its default, 1, and refuses `--isl`, `--osl` and `--reference-script`; `--max-latency-ms` caps its latency. The script's contract: [Optimize a custom workload](https://rocm.docs.amd.com/projects/hyperloom/en/latest/how-to/optimize-custom-workload.html). |
 | TP / EP | `--tp`, `--ep` | Default: what the session's base launch resolves to on this machine's cards. |
 | Concurrency | `--conc` | Default 64 for `inferencex`; required for `agentx`. |
 | ISL / OSL | `--isl`, `--osl` | `inferencex` only; default 1024 each. |
@@ -256,8 +288,9 @@ There is no flag for these, so do not invent one:
 
 - **A target gain.** The session runs its budget, or stops when the judge decides
   there is nothing more to find.
-- **Server arguments or extra environment for the baseline.** Write them into a launch
-  script and pass it as `--reference-script`.
+- **Server arguments or extra environment for an `inferencex` or `agentx` baseline.**
+  Write them into a launch script and pass it as `--reference-script`.
+  (`--extra-env` is for the scriptable `custom` workload only.)
 - **Phase switches or phase budgets.** There are no phases to switch.
 - **Quantizing in the session.** Run `python3 -m hyperloom quantize` first and pass the
   quantized checkpoint as `--model`.

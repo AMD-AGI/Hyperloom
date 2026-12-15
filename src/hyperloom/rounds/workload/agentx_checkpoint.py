@@ -24,7 +24,7 @@ from hyperloom.common.perf_metric import (
     AGENTX_CHECKPOINT_SEC,
 )
 
-from inference_suite.telemetry.agentx_timeline import RequestRecord, find_profile_export, parse_profile_export
+from inference_suite import RequestRecord, find_profile_export, parse_profile_export
 from ..subprocess_kill import AgentxCheckpointMissed
 
 log = logging.getLogger(__name__)
@@ -47,12 +47,13 @@ CHECKPOINT_ARTIFACT_NAME = "agentx_checkpoint.json"
 _REREAD_SEC = 30.0
 
 
-def checkpoint_p50(records: Iterable[RequestRecord], at_sec: float = AGENTX_CHECKPOINT_SEC) -> float | None:
-    """Median e2e-normalised interactivity of profiling requests done ``at_sec`` in; None until that window closed."""
+def checkpoint_p50(records: Iterable[RequestRecord]) -> float | None:
+    """Median e2e-normalised interactivity of profiling requests done :data:`AGENTX_CHECKPOINT_SEC` in; None until that
+    window closed."""
     profiling = [r for r in records if r.phase == AIPERF_PROFILING_PHASE]
     if not profiling:
         return None
-    cutoff = min(r.start for r in profiling) + at_sec
+    cutoff = min(r.start for r in profiling) + AGENTX_CHECKPOINT_SEC
     if max(r.end for r in profiling) < cutoff:
         return None
     sec_per_token = [

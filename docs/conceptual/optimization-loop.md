@@ -51,7 +51,7 @@ PRELUDE roots the session and measures its baseline:
    - a profile test of the root, and its trace digest, so the first judge call and
      the specialists read where the time goes;
    - the replay of the Recipe KB champion for the session's scope, when the KB
-     has one (see [Local Recipe KB](../how-to/run-multibranch.md#local-recipe-kb)).
+     has one (see [Local Recipe KB](../reference/integrate-kb.md#local-recipe-kb)).
      The champions are also warm-start leads for the specialists.
 3. The longest root test is how long one test of this workload takes. It is
    FINAL's reserve.
@@ -181,6 +181,8 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 |---|---|
 | `MB-manifest.json` | The session's settings, deadline, image and code version; what a resume reads. |
 | `MB-logs/MB-scheduler.log` | The scheduler's log. |
+| `MB-repo/` | The experiment repository, a bare git repository: one recipe document per commit, from the root commit PRELUDE makes. |
+| `MB-blobs/` | The patch and kernel files the session's recipes name, each under its sha256. |
 | `MB-scheduling/MB-decisions.jsonl` | One line per scheduling decision: phases, judge calls, branches opened and stopped. |
 | `MB-scheduling/MB-judge.jsonl` | Every judge call: its prompt, the reply and any error. |
 | `MB-scheduling/MB-roster.json` | The branches, where each started, its K and why it stopped. |
@@ -189,3 +191,4 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 | `MB-toolbox/` | The frozen base launch (`base_launch.json`) and every test's output. |
 | `MB-reports/MB-report.json`, `MB-report.md` | How the session ended (`stop_reason`), the commit FINAL chose, and the exports. |
 | `MB-reports/session_breakdown.json` | The session's tests, branches, lineage, spend and final choice, for dashboards and the RSI. |
+| `MB-reports/conc_sweep_summary.json`, `conc_sweep_raw.csv`, `conc_sweep_curve.png` | The [concurrency sweep after CLOSE](../how-to/run-multibranch.md#concurrency-sweep-after-close), which runs unless `--no-enable-conc-sweep` is given: its summary (also carried into `session_breakdown.json`), every point measured and, with matplotlib installed, the curve. |

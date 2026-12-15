@@ -26,11 +26,8 @@ from hyperloom.rounds.workload.agentx_checkpoint import (
     read_checkpoint,
 )
 from hyperloom.rounds.grid.grid_base import GridRound, run_grid_suite_round
-from hyperloom.rounds.subprocess_kill import (
-    AGENTX_EARLY_STOP_RETURNCODE,
-    BOOT_BUDGET_ENV,
-    ORCHESTRATOR_CANCELLED_RETURNCODE,
-)
+from hyperloom.rounds.round_stops import AGENTX_EARLY_STOP_RETURNCODE, RUN_CANCELLED_RETURNCODE
+from hyperloom.rounds.subprocess_kill import BOOT_BUDGET_ENV
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.suite.config import MEASURED_SEED, WARMUP_SEED
 from hyperloom.rounds.suite.rounds import (
@@ -44,7 +41,7 @@ from hyperloom.rounds.suite.rounds import (
     suite_route,
 )
 from hyperloom.launch.server_pins import ServerPins, write_server_pins
-from hyperloom.rounds.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
+from hyperloom.rounds.tests.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
 from hyperloom.rounds.tests.test_suite_config import _base, _launch, _point, _seeded
 from inference_suite.compose import Refusal, RoundFacts, compose
 from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunStatus, SuiteConfig
@@ -507,5 +504,5 @@ def test_an_earlier_rounds_stop_ruling_does_not_turn_a_cancel_into_an_early_stop
             env_drop=frozenset(),
         )
 
-    assert ended.returncode == ORCHESTRATOR_CANCELLED_RETURNCODE
+    assert ended.returncode == RUN_CANCELLED_RETURNCODE
     assert read_checkpoint(point.parent)["stopped"] is False

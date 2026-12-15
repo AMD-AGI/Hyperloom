@@ -9,6 +9,7 @@ import pytest
 
 from hyperloom.roofline import roofline_ceiling as rc
 from hyperloom.roofline import roofline_model_meta as rmm
+from hyperloom.roofline.tests import _decode_step as step
 from hyperloom.tests.session_fixtures import MI355X_CARD
 
 
@@ -99,58 +100,64 @@ def _flash_meta(**over) -> rmm.ModelMeta:
     return rmm.ModelMeta(**base)
 
 
-def _breakdown(meta):
-    return rc.compute_roofline_from_perfmodel(
+def _step_seconds(meta) -> float:
+    """The PerfModel's time for one decode step of the 8 sequences ``meta`` serves."""
+    ceiling = rc.perfmodel_decode_tok_per_sec(
         meta=meta,
         target=rc.ComputeTarget(card=MI355X_CARD, num_gpus=1, precision_tag="bf16"),
         shape=rc.DecodeShape(isl=1024, osl=128, concurrency=8),
     )
+    return 8 / ceiling
+
+
+def _flash_step_seconds(*, moe_layers: int, dense_ffn_layers: int) -> float:
+    """``_flash_meta``'s decode step written out: q/k/v/o and attention in all 45 layers, gate/up/down in the dense
+    ones, the fused experts in the MoE ones and the lm_head once."""
+    experts = rc._MoeShape(M=8, K=4096, N=2048, num_experts=288, topk=8)
+    ops = [
+        step.gemm(m=8, k=4096, n=4096, weight_bpe=2.0, act_bpe=2.0, repeat=45),
+        step.gemm(m=8, k=4096, n=1024, weight_bpe=2.0, act_bpe=2.0, repeat=45),
+        step.gemm(m=8, k=4096, n=1024, weight_bpe=2.0, act_bpe=2.0, repeat=45),
+        step.gemm(m=8, k=4096, n=4096, weight_bpe=2.0, act_bpe=2.0, repeat=45),
+        step.gemm(m=8, k=4096, n=12288, weight_bpe=2.0, act_bpe=2.0, repeat=dense_ffn_layers),
+        step.gemm(m=8, k=4096, n=12288, weight_bpe=2.0, act_bpe=2.0, repeat=dense_ffn_layers),
+        step.gemm(m=8, k=12288, n=4096, weight_bpe=2.0, act_bpe=2.0, repeat=dense_ffn_layers),
+        step.moe(experts, weight_bpe=2.0, act_bpe=2.0, repeat=moe_layers),
+        step.gemm(m=8, k=4096, n=154880, weight_bpe=2.0, act_bpe=2.0, repeat=1),
+        step.decode_attention(batch=8, heads=32, kv_heads=8, head_dim=128, kv_len=1088, act_bpe=2.0, repeat=45),
+    ]
+    return 8 / step.ceiling(ops, batch=8, bandwidth_gbps=8000.0, peak_tflops=2516.6)
 
 
 class TestThePerfModelUsesTheSplit:
     def test_a_moe_model_with_a_dense_prefix_gets_both_ffns(self):
-        names = [op.name for op in _breakdown(_flash_meta()).ops]
-
-        assert "moe_fused" in names
         # The three layers that are genuinely dense were silently dropped.
-        assert {"gate_proj", "up_proj", "down_proj"} <= set(names)
+        assert _step_seconds(_flash_meta()) == pytest.approx(_flash_step_seconds(moe_layers=42, dense_ffn_layers=3))
 
-    def test_the_moe_op_is_charged_to_moe_layers_only(self):
-        forty_two = next(o for o in _breakdown(_flash_meta()).ops if o.name == "moe_fused")
-        all_forty_five = next(
-            o for o in _breakdown(_flash_meta(moe_layers=45, dense_ffn_layers=0)).ops if o.name == "moe_fused"
+    @pytest.mark.parametrize("moe_layers", [39, 42, 45])
+    def test_the_moe_op_is_charged_to_moe_layers_only(self, moe_layers):
+        assert _step_seconds(_flash_meta(moe_layers=moe_layers, dense_ffn_layers=0)) == pytest.approx(
+            _flash_step_seconds(moe_layers=moe_layers, dense_ffn_layers=0)
         )
 
-        assert forty_two.bytes_moved == pytest.approx(all_forty_five.bytes_moved * 42 / 45)
-        assert forty_two.flops == pytest.approx(all_forty_five.flops * 42 / 45)
+    @pytest.mark.parametrize("dense_ffn_layers", [0, 3, 6])
+    def test_the_dense_ffn_is_charged_to_the_prefix_only(self, dense_ffn_layers):
+        assert _step_seconds(_flash_meta(dense_ffn_layers=dense_ffn_layers)) == pytest.approx(
+            _flash_step_seconds(moe_layers=42, dense_ffn_layers=dense_ffn_layers)
+        )
 
-    def test_the_dense_ffn_is_charged_to_the_prefix_only(self):
-        gate = next(o for o in _breakdown(_flash_meta()).ops if o.name == "gate_proj")
-        q = next(o for o in _breakdown(_flash_meta()).ops if o.name == "q_proj")
-
-        # q_proj repeats over all 45 layers; gate_proj over the 3 dense ones.
-        per_layer_gate = gate.flops / 3
-        per_layer_q = q.flops / 45
-        assert per_layer_gate == pytest.approx(per_layer_q * (12288 / 4096) * 1.0, rel=0.01)
-
-    def test_attention_still_repeats_over_every_layer(self):
-        ops = {o.name: o for o in _breakdown(_flash_meta()).ops}
-        # Every layer has attention regardless of its FFN kind; this must not have been dragged along by the FFN
-        # split.
-        assert ops["sdpa"].flops == pytest.approx(
-            next(o for o in _breakdown(_flash_meta(moe_layers=45, dense_ffn_layers=0)).ops if o.name == "sdpa").flops
+    @pytest.mark.parametrize(("moe_layers", "dense_ffn_layers"), [(42, 3), (30, 15)])
+    def test_attention_still_repeats_over_every_layer(self, moe_layers, dense_ffn_layers):
+        # Every layer has attention regardless of its FFN kind; the FFN split must not drag it along.
+        assert _step_seconds(_flash_meta(moe_layers=moe_layers, dense_ffn_layers=dense_ffn_layers)) == pytest.approx(
+            _flash_step_seconds(moe_layers=moe_layers, dense_ffn_layers=dense_ffn_layers)
         )
 
     def test_an_undecided_split_keeps_the_previous_behaviour(self):
-        """A hand-built ModelMeta with neither count set must not change."""
-        legacy = _flash_meta(moe_layers=0, dense_ffn_layers=0)
-        ops = {o.name: o for o in _breakdown(legacy).ops}
+        """A hand-built ModelMeta with neither count set must not change: a MoE model, no dense FFN."""
+        undecided = _flash_meta(moe_layers=0, dense_ffn_layers=0)
 
-        assert "gate_proj" not in ops  # as before: MoE model, no dense FFN
-        all_layers = next(
-            o for o in _breakdown(_flash_meta(moe_layers=45, dense_ffn_layers=0)).ops if o.name == "moe_fused"
-        )
-        assert ops["moe_fused"].flops == pytest.approx(all_layers.flops)
+        assert _step_seconds(undecided) == _step_seconds(_flash_meta(moe_layers=45, dense_ffn_layers=0))
 
     def test_a_dense_model_is_unaffected(self):
         dense = rmm.ModelMeta(
@@ -168,10 +175,7 @@ class TestThePerfModelUsesTheSplit:
         )
         undecided = rmm.ModelMeta(**{**dense.__dict__, "dense_ffn_layers": 0})
 
-        a = {o.name: o.flops for o in _breakdown(dense).ops}
-        b = {o.name: o.flops for o in _breakdown(undecided).ops}
-        assert a == b
-        assert "moe_fused" not in a
+        assert _step_seconds(dense) == _step_seconds(undecided)
 
 
 def _write_config(root: Path, cfg: dict, total_size: int) -> Path:

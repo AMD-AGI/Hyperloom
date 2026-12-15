@@ -33,10 +33,10 @@ from hyperloom.measure.docs import (
     SHA256_RE,
     DocumentError,
     Reader,
-    canonical_json,
     parse_json_object,
     relative_path,
 )
+from hyperloom_common.jsonio import canonical_json
 
 RESULT_SCHEMA = "hyperloom.measurement-result/v2"
 FAILURE_CLASSES = ("infra", "unclear", "candidate")

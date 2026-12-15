@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common.bringup import (
+from hyperloom.enablement.bringup.boot_observation import (
     BootObservation,
     LadderStage,
     TerminalFrame,

@@ -23,7 +23,8 @@ from hyperloom.contracts.blackboard.interfaces import UsageSink
 from hyperloom.contracts.llm import Completion, CompletionFailed
 from hyperloom.contracts.blackboard.records import LlmUsage
 from hyperloom.contracts.blackboard.vocab import UsageSource
-from hyperloom.rulegate.fix_case import CASE_SCRIPT, DIAGNOSIS_FILE, FixCase
+from hyperloom.contracts.measurement import REPRO_CASE_SCRIPT
+from hyperloom.rulegate.fix_case import DIAGNOSIS_FILE, FixCase
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ _REASON = "reason"
 
 _SYSTEM = f"""\
 You review a correctness fix found while optimizing an LLM inference server for one workload. Its repro case \
-({CASE_SCRIPT}, run against a live server) already showed the defect on the parent commit and not on the candidate. \
+({REPRO_CASE_SCRIPT}, run against a live server) already showed the defect on the parent commit and not on the candidate. \
 Decide one thing: is the defect's trigger reachable under the target workload? A trigger only an input, setting or \
 load outside that workload reaches is not reachable. Judge from the diagnosis, the case and the change; do not judge \
 the change's performance.
@@ -136,7 +137,7 @@ def _prompt(review: FixReview) -> str:
         root=_ROOT.format(root=repro.root) if repro.root else "",
         diagnosis_file=DIAGNOSIS_FILE,
         diagnosis=review.case.diagnosis.strip(),
-        case_script=CASE_SCRIPT,
+        case_script=REPRO_CASE_SCRIPT,
         repro_sh=review.case.repro_sh.strip(),
         delta=json.dumps(review.delta.to_document(), sort_keys=True),
         patches="\n\n".join(patches) or _NO_PATCH,

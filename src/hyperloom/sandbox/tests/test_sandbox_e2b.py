@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import e2b
 import pytest
 
-from hyperloom.sandbox import CreateOptions, RunSettings
+from hyperloom.sandbox.socket import CreateOptions, RunSettings
 from hyperloom.sandbox.e2b import E2BSandboxProvider, RetryPolicy, _E2BSandbox
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,

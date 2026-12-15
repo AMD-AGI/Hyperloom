@@ -38,7 +38,7 @@ class Exec:
 @pytest.fixture
 def run(tmp_path, monkeypatch):
     """A complete host environment in ``os.environ`` and the paths it names, with the hosting layer's directory in
-    ``HYPERLOOM_HOST_LAYER``; the hand-over to the multibranch command is recorded, not made."""
+    ``HYPERLOOM_HOST_LAYER``; the hand-over to the session command is recorded, not made."""
     state, work = tmp_path / "state", tmp_path / "work"
     state.mkdir()
     work.mkdir()
@@ -49,7 +49,7 @@ def run(tmp_path, monkeypatch):
         Var.RUN_ID: "run-1",
         Var.RUN_CREATED_AT: "2026-10-23T08:30:05Z",
         Var.STATE_DIR: str(state),
-        Var.GRANT_LIMITS: json.dumps({"max_gpus": 8, "gpu_hours": 12}),
+        Var.GRANT_LIMITS: json.dumps({"max_sandboxes": 4, "max_gpus": 8, "gpu_hours": 12, "max_runtime_sec": 36000}),
         Var.SANDBOX_TEMPLATES: json.dumps({"measurement": {"1": "r1"}}),
         Var.E2B_API_URL: "https://api.sandbox.example.test",
         HOST_LAYER_ENV: str(tmp_path / "layer"),
@@ -122,9 +122,8 @@ def test_a_spec_without_a_flow_execs_into_the_session_module_with_the_environmen
     assert run.probed == []  # the command checks the isolation of its specialists itself
 
 
-def test_a_spec_naming_the_multibranch_flow_is_handed_over_with_its_section_unread(run):
+def test_a_spec_naming_the_multibranch_flow_is_handed_over(run):
     doc = {**FULL, "flow": "multibranch", "placement": {"profile": "hosted-gpu", "measurement": "hosted"}}
-    doc["multibranch"] = ["opaque", {"never": "validated"}, 3]
     _break_spec(run, doc)
     assert entry.main(["run"]) == 0
     assert len(run.handed.calls) == 1
@@ -163,6 +162,16 @@ def test_a_command_that_cannot_start_is_final_with_return_code_2(run, monkeypatc
         (lambda r, m: m.delenv(Var.RUN_ID), Var.RUN_ID),
         (lambda r, m: m.setenv(Var.E2B_API_URL, "not a url"), Var.E2B_API_URL),
         (lambda r, m: m.setenv("USER_DATA_PATH", "relative"), "USER_DATA_PATH must be set to an absolute path"),
+        pytest.param(
+            lambda r, m: m.setenv(Var.GRANT_LIMITS, json.dumps({"max_gpus": 4, "max_runtime_sec": 86400})),
+            "states no max_sandboxes, gpu_hours",
+            id="a-grant-that-states-only-some-totals",
+        ),
+        pytest.param(
+            lambda r, m: _break_spec(r, {**MINIMAL, "multibranch": {"workload": "inferencex", "boot_budget_sec": "1"}}),
+            "multibranch.boot_budget_sec must be an integer >= 1",
+            id="a-malformed-multibranch-field",
+        ),
         pytest.param(
             lambda r, m: _break_spec(r, {**MINIMAL, "flow": "single"}),
             "campaign spec refused: flow must be one of 'multibranch', 'conc_sweep', got 'single'",
@@ -355,7 +364,7 @@ def test_the_installer_installs_into_the_running_venv_and_the_command_finds_its_
     monkeypatch.setenv("PATH", f"/usr/bin{os.pathsep}{venv}/bin")  # the venv is on PATH, but not first
     run.installer.write_text(
         "#!/bin/bash\n"
-        f'printf "%s\\n" "$PYTHON" "$VIRTUAL_ENV" "$INFERENCE_OPTIMIZER_FORCE_PYTHON" "${{PATH%%:*}}" > {run.work}/installer-env\n'
+        f'printf "%s\\n" "$PYTHON" "$VIRTUAL_ENV" "$HYPERLOOM_FORCE_PYTHON" "${{PATH%%:*}}" > {run.work}/installer-env\n'
     )
     entry.main(["run"])
     assert (run.work / "installer-env").read_text().split("\n")[:-1] == [

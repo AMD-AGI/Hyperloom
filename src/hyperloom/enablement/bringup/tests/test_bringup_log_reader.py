@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hyperloom.common.bringup import LadderStage
+from hyperloom.enablement.bringup.boot_observation import LadderStage
 from hyperloom.enablement.bringup.log_reader import read_bringup_log
 from hyperloom.enablement.bringup import DEGRADED_UNREADABLE, observe_bringup
 

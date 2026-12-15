@@ -109,7 +109,7 @@ class _Server:
     def __init__(self) -> None:
         self.handlers: dict[str, Any] = {}
 
-    def register(self, name, *, description, schema, handler, scopes):
+    def register(self, name, *, description, schema, handler):
         self.handlers[name] = handler
 
     async def call(self, name: str, **arguments: Any) -> Any:

@@ -3,7 +3,7 @@
 
 """Unified ``hyperloom <command>`` entry point; forwards the remaining argv to each command's ``main``.
 
-``run``, ``final-only``, ``review``, ``enablement`` and ``conc-sweep`` are the session command's
+``run``, ``final-only``, ``review``, ``inspect``, ``enablement`` and ``conc-sweep`` are the session command's
 (:mod:`hyperloom.cli.session`), run in this process, with one default of ``run`` stated on the command line handed
 over: one branch, unless ``--max-branches`` or ``--resume`` is given.
 """
@@ -27,6 +27,7 @@ COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "run": (_SESSION, ("run",), "Run a multi-branch session, one branch by default ('run --resume' continues one)"),
     "final-only": (_SESSION, ("final-only",), "Finish a multi-branch session that ended before FINAL"),
     "review": (_SESSION, ("review",), "Show a multi-branch session's review, or approve or reject its agent map"),
+    "inspect": (_SESSION, ("inspect",), "Serve a read-only web view of a live or finished multi-branch session"),
     "enablement": (_SESSION, ("enablement",), "Repair a combo whose baseline does not serve, and hand it over"),
     "conc-sweep": (
         _SESSION,

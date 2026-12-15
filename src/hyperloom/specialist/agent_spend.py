@@ -3,28 +3,28 @@
 
 """What an autonomous branch's agent spends on its own LLM calls, read from the transcripts its Claude CLI keeps.
 
-The agent calls its LLM itself, through the session's gateway variables, so no call of it passes through MB. A Claude
-CLI, and an SDK that runs one, writes every assistant message with its model and usage to a transcript in
-``<config dir>/projects/<working directory>/``, the directory named by the working directory with every character
-other than a letter or a digit written as ``-``. The agent works under its branch's directory and its sandbox's, which
-no other run of the session shares, so the transcripts of those directories are its own; the onboarding CLI keeps
-none. Each read takes what the transcripts gained since the last one, counts each message id once and records it as
-the branch's spend, one record per CLI session; what was read is kept in a file of the branch's, so a restarted run
-counts nothing twice. The file moves past a session's messages only once their record is written: a failed record is
-tried again at the next read, and a ledger write that fails after it counts that record twice rather than never. An
-agent on another backend keeps no such transcript, and its spend stays unrecorded.
+The agent calls its LLM itself, through the session's gateway variables, so no call of it passes through the session. A
+Claude CLI, and an SDK that runs one, writes every assistant message with its model and usage to a transcript in
+``<config dir>/projects/<working directory>/``, the directory named by the working directory with every character other
+than a letter or a digit written as ``-``. The agent works under its branch's directory and its sandbox's, which no
+other run of the session shares, so the transcripts of those directories are its own; the onboarding CLI keeps none.
+Each read takes what the transcripts gained since the last one, counts each message id once and records it as the
+branch's spend, one record per CLI session; what was read is kept in a file of the branch's, so a restarted run counts
+nothing twice. The file moves past a session's messages only once their record is written: a failed record is tried
+again at the next read, and a ledger write that fails after it counts that record twice rather than never. An agent on
+another backend keeps no such transcript, and its spend stays unrecorded.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from hyperloom_common.io import atomic_write_json
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.contracts.blackboard.interfaces import UsageSink
 from hyperloom.contracts.blackboard.records import LlmUsage
@@ -63,10 +63,7 @@ class _Ledger:
             raise ValueError(f"{path} holds no spend ledger: {error!r}") from error
 
     def save(self, path: Path) -> None:
-        document = {"offsets": self.offsets, "counted": sorted(self.counted)}
-        written = path.with_name(f"{path.name}.tmp")
-        written.write_text(json.dumps(document), encoding=ENCODING)
-        os.replace(written, path)
+        atomic_write_json(path, {"offsets": self.offsets, "counted": sorted(self.counted)})
 
 
 @dataclass

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hyperloom.common.bringup import BootObservation
+from hyperloom.enablement.bringup.boot_observation import BootObservation
 from hyperloom.enablement.bringup.ladder import observation_summary
 from hyperloom.enablement.bringup.trees import path_slug
 

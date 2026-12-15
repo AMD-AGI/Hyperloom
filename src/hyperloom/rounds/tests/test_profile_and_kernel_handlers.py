@@ -275,7 +275,7 @@ def test_materialize_profile_window_vllm_skill_formula_explicit_R(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", json.dumps({"RANDOM_RANGE_RATIO": "0.5"}))
+    monkeypatch.setenv("HYPERLOOM_EXTRA_ENV", json.dumps({"RANDOM_RANGE_RATIO": "0.5"}))
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     rendered = yaml.safe_load(out.read_text())
@@ -903,7 +903,7 @@ def test_materialize_config_atom_profile_skips_profiler_flags(
     assert "--mark-trace" not in extra
 
 
-# trace_health_warnings must reach the Orchestration LLM.
+# trace_health_warnings must reach the specialists.
 
 
 @pytest.mark.parametrize(

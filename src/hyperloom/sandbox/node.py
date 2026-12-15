@@ -8,6 +8,8 @@ from __future__ import annotations
 import os
 import socket
 
+from hyperloom.sandbox.socket import NODE_NAME_ENV
+
 __all__ = ["node_name"]
 
 
@@ -20,4 +22,4 @@ def node_name() -> str:
         same-node checks and dispersion priors compare this value, so every
         backend must use this function.
     """
-    return os.environ.get("NODE_NAME") or socket.gethostname()
+    return os.environ.get(NODE_NAME_ENV) or socket.gethostname()

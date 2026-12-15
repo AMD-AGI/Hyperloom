@@ -65,17 +65,17 @@ class TestFailedStepClasses:
         assert len(set(classes.values())) == len(FailedStep)
 
     def test_action_owned_steps_are_not_mapped_twice(self):
-        from hyperloom.rounds import failed_step
         from hyperloom.rounds.failure_evidence import FAILED_STEP_ERROR_CLASSES
+        from hyperloom.rounds.round_stops import STOPPED_BY_FAILED_STEP
 
-        assert not set(failed_step._ACTION_OWNED_STEP_CLASSES) & set(FAILED_STEP_ERROR_CLASSES)
+        assert not set(STOPPED_BY_FAILED_STEP) & set(FAILED_STEP_ERROR_CLASSES)
 
     def test_replaced_failures_keep_their_class(self):
         from inference_suite.contracts import FailedStep
 
         from hyperloom.rounds.failed_step import failed_step_error_class
         from hyperloom.common.failure_signature import SERVE_FLAG
-        from hyperloom.rounds.stop_attribution import STOPPED_BY_THE_RUN
+        from hyperloom.rounds.round_stops import STOPPED_BY_THE_RUN
 
         assert failed_step_error_class(FailedStep.FLAG_UNKNOWN) == ARGV_INVALID
         assert failed_step_error_class(FailedStep.GOLDEN_OWNED_TOUCHED) == SERVE_FLAG

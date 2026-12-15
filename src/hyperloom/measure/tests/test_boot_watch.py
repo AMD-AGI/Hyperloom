@@ -30,10 +30,10 @@ from hyperloom.measure.boot_watch import BOOT_SHARE, boot_limit_sec, boot_second
 from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.socket import TestCall
-from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
+from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
 from hyperloom.rounds.tests.cancellable_child import run_until_cancelled
 from hyperloom.rounds.grid.grid_base import VariantResult
-from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
+from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS
 
 #: A server that tunes kernels for as long as it is allowed to and never says it is ready.
 TUNING_SERVER = (
@@ -89,7 +89,7 @@ class _ServerGrid:
         returncode = await asyncio.to_thread(
             run_until_cancelled, [sys.executable, "-c", self.script, str(log)], timeout_sec=30
         )
-        stopped = returncode == ORCHESTRATOR_CANCELLED_RETURNCODE
+        stopped = returncode == RUN_CANCELLED_RETURNCODE
         return [
             VariantResult(
                 name=name,
@@ -99,7 +99,7 @@ class _ServerGrid:
                 returncode=returncode,
                 workspace=str(slot),
                 server_log_path=str(log),
-                error_class=ORCHESTRATOR_CANCELLED_CLASS if stopped else "",
+                error_class=RUN_CANCELLED_CLASS if stopped else "",
                 error="the round was reaped" if stopped else None,
             )
         ]
@@ -325,24 +325,6 @@ def test_a_module_built_again_after_a_reading_that_says_none_is_under_way_has_it
         clock.observe(float(now), building)
 
     assert clock.excused == 5 + 10, "the 5 s before the gap, then a second build's 10 s from the reading that began it"
-
-
-@pytest.mark.parametrize(
-    ("line", "module"),
-    [
-        (
-            "[aiter] [pid=7 pname=Process-1] start build [module_gemm_a8w8_bpreshuffle_cktile] under /x",
-            "module_gemm_a8w8_bpreshuffle_cktile",
-        ),
-        ("\x1b[33m[aiter] start build [module_rmsnorm] under /x\x1b[0m", "module_rmsnorm"),
-        ("[aiter] start build /x/build/libmha_fwd", ""),
-        ("[aiter] finish build [module_rmsnorm], cost 12.0s", None),
-        ("[aiter] import [module_rmsnorm] under /x", None),
-        ("INFO: loading weights", None),
-    ],
-)
-def test_the_module_a_build_line_names(line: str, module: str | None) -> None:
-    assert boot_watch.building_module(line) == module
 
 
 def test_the_guard_reads_the_last_line_of_the_newest_server_log(tmp_path: Path) -> None:

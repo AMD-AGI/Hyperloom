@@ -214,7 +214,7 @@ with the kernel. The gate acts on the stage the smoke stopped at, not on the
 wording of its message: only an actual GPU fault (or a decode that hangs) is
 evidence against the kernel and reverts the KEEP. A boot that ran out of memory,
 a rejected config, or a probe that could not reach a live server leaves the KEEP
-and its patch in place for e2e integrate to judge, and the run still exits zero
+and its patch in place for the caller's end-to-end test to judge, and the run still exits zero
 so the caller does not read a deferral as a failure.
 
 The manifest is the stable machine-readable output; `verdict` is one of

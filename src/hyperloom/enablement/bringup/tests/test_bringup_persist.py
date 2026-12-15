@@ -9,7 +9,7 @@ import json
 import stat
 from pathlib import Path
 
-from hyperloom.common.bringup import BootObservation, LadderStage, failure_digest
+from hyperloom.enablement.bringup.boot_observation import BootObservation, LadderStage, failure_digest
 from hyperloom.enablement.bringup import observe_bringup, write_boot_observation
 
 _IMPORT_FAILURE = (

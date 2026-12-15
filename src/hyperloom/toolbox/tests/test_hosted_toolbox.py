@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 
 import hyperloom
+from hyperloom.hosted.host_info import Var
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.measurement import Validity
 from hyperloom.hosted.host_info import read_host_info
@@ -62,15 +63,14 @@ from hyperloom.contracts.blackboard.vocab import LeaseEndReason, LeaseKind
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.toolbox import MeasurementCapacity, RequestRejected, TestProgress, WorkloadKind
 from hyperloom.toolbox import hosted_toolbox, native_builds as native_builds_module
+from hyperloom.hosted.host_info import GrantLimits
 from hyperloom.toolbox.hosted_leases import (
     LEASE_PURPOSE,
     LIFETIME_MARGIN_SEC,
     RUN_ID_KEY,
-    GrantLimits,
     LeaseTuning,
 )
 from hyperloom.toolbox.hosted_toolbox import (
-    SOURCE_SHA_ENV,
     HostedOptions,
     HostedToolbox,
     HostedToolboxInputs,
@@ -102,7 +102,7 @@ _SOURCE_FILE = "/out/source-envs.txt"
 _START = (
     "/bin/sh",
     "-c",
-    f'env | grep -E "^({_RETIRED_REPO_ENV}|{SOURCE_SHA_ENV}|{MANIFEST_PIN_ENV})=" | sort > {_SOURCE_FILE}; exec "$0" "$@"',
+    f'env | grep -E "^({_RETIRED_REPO_ENV}|{Var.SOURCE_SHA}|{MANIFEST_PIN_ENV})=" | sort > {_SOURCE_FILE}; exec "$0" "$@"',
     *FAKE_RUNNER,
 )
 _NODE = "standin-node"
@@ -180,7 +180,7 @@ class Service:
 
 
 def _runner_template(
-    name: str, key_file: Path, accepted_envs: tuple[str, ...] = (SOURCE_SHA_ENV, MANIFEST_PIN_ENV)
+    name: str, key_file: Path, accepted_envs: tuple[str, ...] = (Var.SOURCE_SHA, MANIFEST_PIN_ENV)
 ) -> StandInTemplate:
     source = Path(hyperloom.__file__).resolve().parents[1]
     return StandInTemplate(
@@ -211,7 +211,7 @@ def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Service
     key_file.chmod(0o600)
     templates = [
         *(_runner_template(name, key_file) for name in _RUNNERS),
-        _runner_template(_NARROW, key_file, (SOURCE_SHA_ENV,)),
+        _runner_template(_NARROW, key_file, (Var.SOURCE_SHA,)),
         *(StandInTemplate(n, "dev") for n in _DEVS),
     ]
     workdir = tmp_path / "standin"
@@ -345,7 +345,7 @@ async def test_the_toolbox_is_built_from_the_inputs(tmp_path: Path) -> None:
     assert isinstance(toolbox, HostedToolbox)
     assert toolbox.trace_root == tmp_path / "session" and toolbox.blobs is not None
     assert type(toolbox.provider) is E2BSandboxProvider and toolbox.provider.name == "e2b"
-    assert toolbox.backend._config.create_envs == {SOURCE_SHA_ENV: _SOURCE_SHA}, "no repository, no manifest pin"
+    assert toolbox.backend._config.create_envs == {Var.SOURCE_SHA: _SOURCE_SHA}, "no repository, no manifest pin"
     assert toolbox.backend.pool.template_for(2) == _RUNNERS[1]
     assert (await toolbox.measurement_capacity()) == MeasurementCapacity(8, 8)
     assert toolbox._parallel_limit() == 4 and toolbox._queue.policy.global_concurrency == 4, "8 GPUs, TP=2"
@@ -378,7 +378,7 @@ def test_every_runner_sandbox_is_named_the_sessions_snapshot_of_the_framework_ta
     snapshot = tmp_path / "session" / "framework"
     assert envs[SNAPSHOT_ENV] == str(snapshot) and any(snapshot.rglob("a8w8_blockscale_tuned_gemm.csv"))
     assert len(envs[SESSION_SHA_ENV]) == 64
-    assert envs[SOURCE_SHA_ENV] == _SOURCE_SHA
+    assert envs[Var.SOURCE_SHA] == _SOURCE_SHA
 
 
 def test_no_framework_tables_names_no_snapshot(tmp_path: Path) -> None:
@@ -389,7 +389,7 @@ def test_no_framework_tables_names_no_snapshot(tmp_path: Path) -> None:
 
 def test_the_runner_cache_manifest_digest_is_a_create_environment_of_every_runner_sandbox(tmp_path: Path) -> None:
     toolbox = _toolbox(None, tmp_path, runner_cache_manifest_sha256=_MANIFEST)
-    assert toolbox.backend._config.create_envs == {SOURCE_SHA_ENV: _SOURCE_SHA, MANIFEST_PIN_ENV: _MANIFEST}
+    assert toolbox.backend._config.create_envs == {Var.SOURCE_SHA: _SOURCE_SHA, MANIFEST_PIN_ENV: _MANIFEST}
     assert MANIFEST_PIN_ENV == "HYPERLOOM_RUNNER_CACHE_MANIFEST_SHA256", "the name the runner's bootstrap reads"
     assert toolbox.backend.pool._create_envs == toolbox.backend._config.create_envs, "the pool creates with them"
 
@@ -603,7 +603,7 @@ async def test_a_test_is_measured_in_a_sandbox_of_the_service_and_its_result_ver
         (made,) = [c for c in service.creates if c.role == "measurement"]
         assert made.template == _RUNNERS[0] and made.metadata[IDEMPOTENCY_KEY] == f"run-1:{request_id}:1"
         assert made.metadata[RUN_ID_KEY] == "run-1"
-        assert dict(made.options.envs or {}) == {SOURCE_SHA_ENV: _SOURCE_SHA}, "the commit alone: no repo, no pin"
+        assert dict(made.options.envs or {}) == {Var.SOURCE_SHA: _SOURCE_SHA}, "the commit alone: no repo, no pin"
         assert service.running("measurement") == [], "the sandbox ended with the test"
     finally:
         await toolbox.close()
@@ -633,7 +633,7 @@ async def test_the_runner_sandbox_is_given_the_commit_it_installs_and_the_manife
         await _until(noted, "the start command's note of its environment")
         given = dict(line.split("=", 1) for line in seen[-1].decode().splitlines())
         pinned = {} if manifest is None else {MANIFEST_PIN_ENV: manifest}
-        assert given == {SOURCE_SHA_ENV: _SOURCE_SHA, **pinned}, f"{_RETIRED_REPO_ENV} must not be among them"
+        assert given == {Var.SOURCE_SHA: _SOURCE_SHA, **pinned}, f"{_RETIRED_REPO_ENV} must not be among them"
     finally:
         await toolbox.close()
 
@@ -650,7 +650,7 @@ async def test_every_runner_sandbox_is_created_with_the_manifest_digest_when_the
         made = [c for c in service.creates if c.role == "measurement"]
         assert len(made) == 2, "one runner sandbox for each test"
         for created in made:
-            assert dict(created.options.envs or {}) == {SOURCE_SHA_ENV: _SOURCE_SHA, MANIFEST_PIN_ENV: _MANIFEST}
+            assert dict(created.options.envs or {}) == {Var.SOURCE_SHA: _SOURCE_SHA, MANIFEST_PIN_ENV: _MANIFEST}
     finally:
         await toolbox.close()
 

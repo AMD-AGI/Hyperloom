@@ -18,7 +18,7 @@ import pytest
 import yaml
 
 from hyperloom.measure.framework.tests.test_table_modules import BPRESHUFFLE, CONFIG, _package, _table
-from hyperloom.measure.jit.modules import CKTILE_MODULE_BUILD_LIMIT_SEC, MODULE_BUILD_LIMIT_SEC
+from inference_suite.server_log import CKTILE_MODULE_BUILD_LIMIT_SEC, MODULE_BUILD_LIMIT_SEC
 from hyperloom.measure.runner import own_jit, rebuild_watchdog, run
 from hyperloom.measure.runner.rebuild_watchdog import raise_rebuild_watchdog, rebuild_watchdog_sec
 from hyperloom.measure.socket import TestCall

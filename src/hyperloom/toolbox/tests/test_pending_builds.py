@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import (
     BuildCharge,
     BuildPayment,
@@ -23,7 +24,7 @@ from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 from hyperloom.contracts.blackboard.records import BuildNotice
 from hyperloom.contracts.blackboard.vocab import BuildOutcome
 from hyperloom.contracts.toolbox import (
-    REJECTION_CODES,
+    RejectionCode,
     Backpressure,
     BuildState,
     BuildStatus,
@@ -34,8 +35,10 @@ from hyperloom.contracts.toolbox import (
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring, MemoryBlackboard
 from hyperloom.toolbox.tests.fake_builds import FakeBuild, FakeBuildDriver, FakeBuildEnd
 from hyperloom.toolbox.tests.fake_model import FakeToolboxConfig
-from hyperloom.toolbox.pending_builds import BUILD_AFTER_DEADLINE, TEST_AFTER_DEADLINE
 from hyperloom.toolbox.queue import QueuePolicy
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 KERNEL = "sgl_kernel"
 ETA = 34.0
@@ -226,7 +229,7 @@ async def test_a_build_that_would_end_past_the_deadline_is_refused_and_nothing_i
     await box.set_policy(_deadline(box, ETA - 1))
     with pytest.raises(RequestRejected) as refused:
         await box.submit_test(_request(server_args="--native a"))
-    assert refused.value.code == BUILD_AFTER_DEADLINE
+    assert refused.value.code == RejectionCode.BUILD_AFTER_DEADLINE
     assert KERNEL in refused.value.reason and "eta 34 s" in refused.value.reason
     assert blackboard.log == [] and box.requests == {} and driver.ensured == []
 
@@ -238,7 +241,7 @@ async def test_the_deadline_counts_the_median_test_of_the_kind_after_the_build()
     await box.set_policy(_deadline(box, ETA + 300))
     with pytest.raises(RequestRejected) as refused:
         await box.submit_test(_request(server_args="--native a"))
-    assert refused.value.code == BUILD_AFTER_DEADLINE and "one test (600 s)" in refused.value.reason
+    assert refused.value.code == RejectionCode.BUILD_AFTER_DEADLINE and "one test (600 s)" in refused.value.reason
     await box.set_policy(_deadline(box, ETA + 700))
     await box.submit_test(_request(server_args="--native a"))
     await box.drain()
@@ -262,8 +265,8 @@ async def test_a_test_without_builds_that_would_end_past_the_deadline_is_refused
     await box.set_policy(_deadline(box, 300))
     with pytest.raises(RequestRejected) as refused:
         await box.submit_test(_request())
-    assert refused.value.code == TEST_AFTER_DEADLINE and "one test (1800 s)" in refused.value.reason
-    assert TEST_AFTER_DEADLINE in REJECTION_CODES
+    assert refused.value.code == RejectionCode.TEST_AFTER_DEADLINE and "one test (1800 s)" in refused.value.reason
+    assert RejectionCode.TEST_AFTER_DEADLINE in _CODES
     assert blackboard.log == written and len(box.requests) == 1
 
 
@@ -309,7 +312,7 @@ async def test_a_test_queued_until_it_would_end_past_the_deadline_is_withdrawn_u
     behind = await box.submit_test(_request(branch="b3"))
     box.executor.gate.set()
     await box.drain()
-    assert _withdrawals(blackboard)[request_id].startswith(f"{TEST_AFTER_DEADLINE}: one test (1800 s)")
+    assert _withdrawals(blackboard)[request_id].startswith(f"{RejectionCode.TEST_AFTER_DEADLINE}: one test (1800 s)")
     assert request_id not in box.results
     assert box.results[behind].validity is Validity.SUCCEEDED and box.now == START + 3 * 1800
 
@@ -319,7 +322,7 @@ async def test_a_queued_test_whose_deadline_comes_forward_is_withdrawn_unstarted
     await box.set_policy(_deadline(box, 3000))
     box.executor.gate.set()
     await box.drain()
-    assert _withdrawals(blackboard)[request_id].startswith(TEST_AFTER_DEADLINE)
+    assert _withdrawals(blackboard)[request_id].startswith(RejectionCode.TEST_AFTER_DEADLINE)
     assert request_id not in box.results and box.now == START + 2 * 1800
 
 

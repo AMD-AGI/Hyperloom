@@ -10,11 +10,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.common.outside_facts import (
-    AITER_LOG_TUNED_CONFIG_ENV,
-    TORCH_SYMBOLIZE_BY_LOADER,
-    TORCH_SYMBOLIZE_MODE_ENV,
-)
+from hyperloom.common.outside_facts import AITER_LOG_TUNED_CONFIG_ENV
+from hyperloom.common.outside_facts.rule_pack import default_pack
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, KernelArtifact, KernelKind, RecipeDelta
 from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
@@ -351,9 +348,10 @@ def test_a_profile_point_names_the_c_stacks_of_its_snapshot_dump_without_addr2li
     (normal,) = generate_points(environment(blobs, tmp_path), canonical, tmp_path / "normal")
 
     envs = load(profile)["benchmark"]["envs"]
+    symbolize = default_pack().env_default("torch_symbolize_mode")
     assert "--enable-profile-cuda-graph" in envs["EXTRA_SGLANG_ARGS"]
-    assert envs[TORCH_SYMBOLIZE_MODE_ENV] == TORCH_SYMBOLIZE_BY_LOADER
-    assert TORCH_SYMBOLIZE_MODE_ENV not in load(normal)["benchmark"]["envs"], "a measured point runs as shipped"
+    assert envs[symbolize.name] == symbolize.value
+    assert symbolize.name not in load(normal)["benchmark"]["envs"], "a measured point runs as shipped"
 
 
 @pytest.mark.parametrize("framework", ["sglang", "vllm", "atom"])
@@ -554,7 +552,7 @@ def test_an_agentx_point_runs_on_the_sessions_frozen_base_as_the_main_flow_compo
 
     (point,) = generate_points(environment(blobs, tmp_path, delta=delta), canonical, tmp_path / "points")
 
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(session))
     main_flow = materialize_benchmark_config(
         agentx_source(tmp_path / "single" / "benchmark.yaml", 32),
         tmp_path / "main",

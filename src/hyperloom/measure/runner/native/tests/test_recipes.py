@@ -35,7 +35,7 @@ def test_the_sgl_kernel_recipe_builds_where_the_rule_pack_places_the_package() -
     )
     assert (recipe.budget_sec, recipe.max_jobs) == (60 * 60, 8)
     assert recipe.commands("/py", "gfx942", "") == [["/py", "setup_rocm.py", "build_ext", "--inplace"]]
-    assert recipe.layout().spec.refused_by("python/sglang/kernels/aot/setup_rocm.py") == "setup_rocm.py"
+    assert recipe.layout().refused_by("python/sglang/kernels/aot/setup_rocm.py") == "setup_rocm.py"
     assert set(NATIVE_BUILD_REFUSE) == set(recipe.layout().refuse)
 
 
@@ -73,7 +73,7 @@ def test_the_vllm_recipe_builds_at_the_top_of_the_repository_where_the_rule_pack
     assert (recipe.budget_sec, recipe.max_jobs) == (5400, VllmBuild.default_max_jobs)
     assert recipe.commands("/py", "gfx942", "") == [["/py", "setup.py", "build_ext", "--inplace"]]
     for definition in ("setup.py", "CMakeLists.txt", "cmake/utils.cmake"):
-        assert recipe.layout().spec.refused_by(definition) is not None, definition
+        assert recipe.layout().refused_by(definition) is not None, definition
 
 
 def test_the_vllm_compile_is_given_the_arch_and_the_rocm_root_as_the_single_lineage_build_names_them(

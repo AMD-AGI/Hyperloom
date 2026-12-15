@@ -148,7 +148,8 @@ Requirements:
   image, not the host.
 
 In this scenario, `/hyperloom-setup` writes `.env` only and does **not** start a
-container. The selected demo skill owns the container lifecycle.
+container. The `hyperloom-run` skill's *Docker container* section owns the
+container: the image, starting it, setup inside it and stopping it.
 
 ## Run a Demo
 
@@ -204,19 +205,13 @@ flags explicitly.
 
 ## What to Expect During a Demo
 
-Demo optimizations are long-running background jobs. The agent should not stream
-every debug log line, but it should make progress visible before and after
-launch.
-
-Before launch, expect a short plan that includes the resolved model path, run
-mode, framework, TP, concurrency, ISL/OSL, precision, run budget, and
-`USER_DATA_PATH`. After launch, expect the session's PID, run log path,
-launch-info file path, session directory, and the initial health check result.
-
-On each status check during the run, the agent reports whether the process is
-still alive and the most relevant recent log lines. When the session ends, it reports the stop reason and the final selection
-from `MB-reports/MB-report.md`: the chosen commit and its gain over the baseline.
-Secrets such as API keys, tokens, and custom headers must never be printed.
+Demo optimizations are long-running background jobs. Before the launch the agent
+shows a plan -- the resolved model path, run mode, the flags it passes and
+`USER_DATA_PATH` -- and waits for your go-ahead. What it reports after the launch, on
+each status check and when the session ends is what the
+[`hyperloom-run`](../src/hyperloom/skills/hyperloom-run/SKILL.md) skill's *Report*
+section lists. Secrets such as API keys, tokens, and custom headers are never
+printed.
 
 ## Troubleshooting
 

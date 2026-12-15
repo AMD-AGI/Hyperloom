@@ -17,7 +17,7 @@ showed. It may take :data:`MAX_STEPS` steps, each one checked before it is writt
 A text is a learning's, :data:`~hyperloom.blackboard.local.blackboard.LEARNING_MIN_CHARS` to
 :data:`~hyperloom.blackboard.local.blackboard.LEARNING_MAX_CHARS` characters. Each written record names the
 curator, the session and the model. The step never stops CLOSE: what it could not do it says, as a
-:class:`~hyperloom.blackboard.rsi.session.CloseStep`; what the call cost is the scheduler's to record, as
+:class:`~hyperloom.blackboard.rsi.knowledge_close.CloseStep`; what the call cost is the scheduler's to record, as
 ``UsageSource.CURATOR``.
 """
 
@@ -32,11 +32,10 @@ from typing import Any
 from hyperloom_common.jsonio import extract_last_json_with_key
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.contracts.llm import CompletionFailed
-from hyperloom.blackboard.learning_search import word_overlap, words
+from hyperloom.blackboard.learning_search import REDISCOVERY_OVERLAP, word_overlap, words
 from hyperloom.blackboard.local.blackboard import LEARNING_MAX_CHARS, LEARNING_MIN_CHARS
 from hyperloom.blackboard.rsi.archive import NO_ARCHIVE, SKIPPED, TreeArchive
 from hyperloom.blackboard.rsi.ladder import Complete
-from hyperloom.blackboard.rsi.learning_eval import REDISCOVERY_OVERLAP
 from hyperloom.blackboard.rsi.lessons import (
     Lesson,
     LessonPool,
@@ -48,7 +47,7 @@ from hyperloom.blackboard.rsi.lessons import (
     revision_id_for,
     standing_of,
 )
-from hyperloom.blackboard.rsi.session import FAILED, NO_PROFILE, STEP_ERRORS, WRITTEN, CloseStep
+from hyperloom.blackboard.rsi.knowledge_close import FAILED, NO_PROFILE, STEP_ERRORS, WRITTEN, CloseStep
 from hyperloom.blackboard.rsi.similarity import MIN_SIMILARITY, task_similarity
 
 log = logging.getLogger(__name__)
@@ -97,18 +96,14 @@ class _Offer:
     standings: tuple[SessionStandings, ...]
 
 
-def _latest(lesson: Lesson) -> LessonRevision:
-    return max(lesson.heads, key=lambda head: head.written_at)
-
-
 def _alike(first: Lesson, second: Lesson) -> bool:
-    return task_similarity(_latest(first).conditions, _latest(second).conditions) >= MIN_SIMILARITY
+    return task_similarity(first.latest.conditions, second.latest.conditions) >= MIN_SIMILARITY
 
 
 def _near(mine: Sequence[Lesson], live: Mapping[str, Lesson]) -> list[str]:
     """The live lessons that say nearly what one of ``mine`` says, under alike conditions."""
 
-    said = {lesson.lesson_id: words(_latest(lesson).content) for lesson in live.values()}
+    said = {lesson.lesson_id: words(lesson.latest.content) for lesson in live.values()}
     found = []
     for lesson in mine:
         for other in live.values():
@@ -144,7 +139,7 @@ def offer(session_id: str, lessons: Mapping[str, Lesson], standings: Sequence[Se
 
 
 def _lesson_lines(lesson: Lesson, found: _Offer) -> list[str]:
-    head = _latest(lesson)
+    head = lesson.latest
     standing = standing_of(found.standings, lesson.lesson_id)
     about = f" about {head.target} / {head.mechanism}" if head.target or head.mechanism else ""
     retirable = "; retirable" if lesson.lesson_id in found.retirable else ""
@@ -245,7 +240,7 @@ class _Writer:
     at: float
 
     def revise(self, lesson: Lesson, step: CurationStep, merged: Sequence[Lesson] = ()) -> bool:
-        head = _latest(lesson)
+        head = lesson.latest
         evidence = tuple(dict.fromkeys(item for one in (lesson, *merged) for h in one.heads for item in h.evidence))
         revision = LessonRevision(
             revision_id_for(self.session_id, "curator", lesson.lesson_id),

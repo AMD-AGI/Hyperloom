@@ -31,12 +31,13 @@ from hyperloom.measure.runner.native.isolated import (
     ChildInterpreter,
     IsolatedBuilds,
     Isolation,
-    _child_environment,
     compile_policy,
 )
+from hyperloom.measure.runner.native.recipes import CHILD_PASSED_ENV_NAMES, confined_environment
 from hyperloom.build_runtime.build_utils import probe_torch_abi
 from hyperloom.measure.runner.native.tests._native import BUILDER_IMAGE, CountingPreflight, fake_recipe
 from hyperloom.measure.tests._recipes import IMAGE
+from hyperloom_common.rocm import ROCM_ROOT_VARIABLES, rocm_root
 
 PROBE = BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ())
 
@@ -273,7 +274,8 @@ def test_under_bubblewrap_the_compile_is_given_only_its_own_environment(
     """Under bubblewrap the compile is this process's own user: none of this process's variables may reach it."""
     laid = _laid(tmp_path)
     monkeypatch.setenv("HYPERLOOM_TEST_SERVICE_TOKEN", "SECRET")
-    monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
+    for name in ("LD_LIBRARY_PATH", *ROCM_ROOT_VARIABLES):
+        monkeypatch.delenv(name, raising=False)
     seen: list[dict[str, str]] = []
 
     def run(command, **kwargs):
@@ -307,6 +309,8 @@ def test_the_child_is_given_the_images_library_search_path_and_no_other_variable
 ) -> None:
     """The image's torch may load a library only its ``LD_LIBRARY_PATH`` names: the child's preflight imports it. A
     preload, credentials, proxies and an import path stay out."""
+    for name in ROCM_ROOT_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
     for name, value in {
         "PATH": "/usr/bin",
         "LD_LIBRARY_PATH": "/opt/venv/lib/python3.12/site-packages/_rocm_sdk_devel/lib",
@@ -317,7 +321,7 @@ def test_the_child_is_given_the_images_library_search_path_and_no_other_variable
     }.items():
         monkeypatch.setenv(name, value)
 
-    given = _child_environment(tmp_path)
+    given = confined_environment(tmp_path)
 
     assert given == {
         "PATH": "/usr/bin",
@@ -326,9 +330,25 @@ def test_the_child_is_given_the_images_library_search_path_and_no_other_variable
         "LC_ALL": "C.UTF-8",
         "LD_LIBRARY_PATH": "/opt/venv/lib/python3.12/site-packages/_rocm_sdk_devel/lib",
     }
-    assert isolated.CHILD_PASSED_ENV_NAMES == ("LD_LIBRARY_PATH",)
+    assert CHILD_PASSED_ENV_NAMES == ("LD_LIBRARY_PATH", *ROCM_ROOT_VARIABLES)
     monkeypatch.setenv("LD_LIBRARY_PATH", "")
-    assert "LD_LIBRARY_PATH" not in _child_environment(tmp_path)
+    assert "LD_LIBRARY_PATH" not in confined_environment(tmp_path)
+
+
+def test_the_child_is_given_the_rocm_root_an_image_of_rocm_packages_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An image that installs ROCm as Python packages has no ``/opt/rocm``: its root is a variable, which the child
+    needs to find the toolchain (llama.cpp's preflight runs the root's clang)."""
+    for name in ROCM_ROOT_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    root = "/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel"
+    monkeypatch.setenv("ROCM_PATH", root)
+
+    given = confined_environment(tmp_path)
+
+    assert given["ROCM_PATH"] == root
+    assert rocm_root(given) == root
 
 
 def test_under_bubblewrap_the_images_library_search_path_is_bound_for_the_child(
@@ -341,7 +361,7 @@ def test_under_bubblewrap_the_images_library_search_path_is_bound_for_the_child(
     work = tmp_path / "scratch" / "work"
     work.mkdir(parents=True)
 
-    environ = _child_environment(work)
+    environ = confined_environment(work)
     policy = compile_policy(work, ChildInterpreter(), laid, environ)
 
     assert environ["LD_LIBRARY_PATH"] == str(library)
@@ -375,9 +395,9 @@ def test_a_torch_that_needs_the_images_library_path_imports_only_in_the_childs_e
 
     monkeypatch.setenv("PATH", os.defpath)
     monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
-    reduced = probe_torch_abi(sys.executable, run=in_child(_child_environment(work)))
+    reduced = probe_torch_abi(sys.executable, run=in_child(confined_environment(work)))
     monkeypatch.setenv("LD_LIBRARY_PATH", str(library))
-    probed = probe_torch_abi(sys.executable, run=in_child(_child_environment(work)))
+    probed = probe_torch_abi(sys.executable, run=in_child(confined_environment(work)))
 
     assert not reduced["is_rocm"] and "libamd_smi.so" in reduced["error"]
     assert probed["is_rocm"] and probed["torch_version"] == "2.11.0+rocm10.0.0" and "error" not in probed

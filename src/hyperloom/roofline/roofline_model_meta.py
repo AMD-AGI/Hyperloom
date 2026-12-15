@@ -13,7 +13,15 @@ from typing import Any
 
 from hyperloom_common.checkpoint_quant import WeightDeclaration, weight_declarations
 from hyperloom.common.model_paths import resolve_local_model_dir
-from hyperloom.model_facts.model_config_utils import load_model_config_dict, merge_config_scopes
+from hyperloom.model_facts.model_config_utils import (
+    experts_per_token,
+    first_config_int,
+    head_dim,
+    kv_heads,
+    load_model_config_dict,
+    merge_config_scopes,
+    routed_experts,
+)
 
 log = logging.getLogger(__name__)
 
@@ -167,47 +175,9 @@ def _sum_weight_file_sizes(model_path: Path, pattern: str) -> int | None:
     return int(total) if total > 0 else None
 
 
-HIDDEN_SIZE_KEY = "hidden_size"
-NUM_HIDDEN_LAYERS_KEY = "num_hidden_layers"
-
-
-def config_int(cfg: dict[str, Any], *keys: str) -> int:
-    """The first set value among the alias ``keys``, as an ``int``; ``0`` when none is set."""
-    for key in keys:
-        value = cfg.get(key)
-        if value:
-            return int(value)
-    return 0
-
-
-def _derive_experts_per_tok(cfg: dict[str, Any]) -> int:
-    """Routed experts activated per token, across the naming variants in use."""
-    return config_int(cfg, "num_experts_per_tok", "num_experts_per_token", "top_k_experts", "moe_topk")
-
-
 def _derive_moe_hidden_size(cfg: dict[str, Any]) -> int:
     """The routed experts' input dimension, which need not be ``hidden_size``."""
-    return config_int(cfg, "routed_expert_hidden_size", "moe_hidden_size", HIDDEN_SIZE_KEY)
-
-
-def _derive_kv_heads(cfg: dict[str, Any]) -> int:
-    """GQA-aware: ``num_key_value_heads`` if present, else ``num_attention_heads``."""
-    kv = cfg.get("num_key_value_heads")
-    if kv is None:
-        kv = cfg.get("num_attention_heads")
-    return int(kv or 0)
-
-
-def _derive_head_dim(cfg: dict[str, Any]) -> int:
-    """``head_dim`` directly, or ``hidden_size / num_attention_heads``."""
-    head_dim = cfg.get("head_dim")
-    if head_dim:
-        return int(head_dim)
-    hidden = cfg.get(HIDDEN_SIZE_KEY)
-    heads = cfg.get("num_attention_heads")
-    if hidden and heads:
-        return int(hidden) // int(heads)
-    return 0
+    return first_config_int(cfg, "routed_expert_hidden_size", "moe_hidden_size", "hidden_size")
 
 
 def _derive_moe_layer_counts(cfg: dict[str, Any], num_layers: int, num_experts: int) -> tuple[int, int]:
@@ -222,7 +192,7 @@ def _derive_moe_layer_counts(cfg: dict[str, Any], num_layers: int, num_experts: 
         moe = sum(1 for v in freq if v)
         return moe, num_layers - moe
 
-    first_dense = config_int(cfg, "first_k_dense_replace")
+    first_dense = first_config_int(cfg, "first_k_dense_replace")
     first_dense = max(0, min(first_dense, num_layers))
 
     # The stride is phased differently by the two upstream implementations, and both phase it on the ABSOLUTE layer
@@ -247,14 +217,14 @@ def _compute_expert_decomposition(
     weight_bytes: int,
     expert_bpe: float,
 ) -> tuple[int, int, int, int]:
-    """MoE decomposition for the batch-aware roofline; returns ``(active_weight_bytes, total_expert_bytes, num_experts, experts_per_tok)``. Safe-degrades to ``(weight_bytes, 0, 0, 0)``. Handles num_experts / n_routed_experts / num_local_experts aliases, the per-token aliases in :func:`_derive_experts_per_tok`, and the latent-MoE expert width in :func:`_derive_moe_hidden_size`."""
-    num_experts = config_int(cfg, "num_experts", "n_routed_experts", "num_local_experts")
-    experts_per_tok = _derive_experts_per_tok(cfg)
+    """MoE decomposition for the batch-aware roofline; returns ``(active_weight_bytes, total_expert_bytes, num_experts, experts_per_tok)``. Safe-degrades to ``(weight_bytes, 0, 0, 0)``. Reads the expert counts through :func:`routed_experts` and :func:`experts_per_token`, and the latent-MoE expert width in :func:`_derive_moe_hidden_size`."""
+    num_experts = routed_experts(cfg)
+    experts_per_tok = experts_per_token(cfg)
     if num_experts <= 0 or experts_per_tok <= 0:
         return int(weight_bytes), 0, 0, 0
     hidden_size = _derive_moe_hidden_size(cfg)
-    num_layers = config_int(cfg, NUM_HIDDEN_LAYERS_KEY)
-    moe_inter = config_int(cfg, "moe_intermediate_size", "intermediate_size")
+    num_layers = first_config_int(cfg, "num_hidden_layers")
+    moe_inter = first_config_int(cfg, "moe_intermediate_size", "intermediate_size")
     if hidden_size <= 0 or num_layers <= 0 or moe_inter <= 0 or expert_bpe <= 0:
         return int(weight_bytes), 0, 0, 0
     # Only the MoE layers hold expert weights.
@@ -331,29 +301,29 @@ def load_model_meta(
         weight_bytes=weight_bytes,
         expert_bpe=expert_dtype_bytes,
     )
-    num_layers = config_int(cfg, NUM_HIDDEN_LAYERS_KEY)
+    num_layers = first_config_int(cfg, "num_hidden_layers")
     n_moe_layers, n_dense_ffn_layers = _derive_moe_layer_counts(cfg, num_layers, num_experts)
-    intermediate_size = config_int(cfg, "intermediate_size")
-    moe_intermediate_size = config_int(cfg, "moe_intermediate_size")
+    intermediate_size = first_config_int(cfg, "intermediate_size")
+    moe_intermediate_size = first_config_int(cfg, "moe_intermediate_size")
     if num_experts > 0 and moe_intermediate_size <= 0:
         moe_intermediate_size = intermediate_size
     return ModelMeta(
         weight_bytes=weight_bytes,
         num_layers=num_layers,
-        num_kv_heads=_derive_kv_heads(cfg),
-        head_dim=_derive_head_dim(cfg),
+        num_kv_heads=kv_heads(cfg),
+        head_dim=head_dim(cfg),
         weight_dtype_bytes=dtype_bytes,
         expert_weight_dtype_bytes=expert_dtype_bytes,
         active_weight_bytes=active_weight_bytes,
         num_experts=num_experts,
         experts_per_tok=experts_per_tok,
         expert_weight_bytes=total_expert_bytes,
-        hidden_size=config_int(cfg, HIDDEN_SIZE_KEY),
+        hidden_size=first_config_int(cfg, "hidden_size"),
         intermediate_size=intermediate_size,
         moe_intermediate_size=moe_intermediate_size,
         moe_hidden_size=(_derive_moe_hidden_size(cfg) if num_experts > 0 else 0),
-        vocab_size=config_int(cfg, "vocab_size"),
-        num_attention_heads=config_int(cfg, "num_attention_heads"),
+        vocab_size=first_config_int(cfg, "vocab_size"),
+        num_attention_heads=first_config_int(cfg, "num_attention_heads"),
         moe_layers=n_moe_layers,
         dense_ffn_layers=n_dense_ffn_layers,
     )

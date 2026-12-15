@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common.bringup import LadderStage
+from hyperloom.enablement.bringup.boot_observation import LadderStage
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.grid.grid_base import failed_step_class
 from hyperloom.enablement.bringup import observe_bringup

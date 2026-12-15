@@ -27,7 +27,7 @@ def _isolate_serving_package(tmp_path, monkeypatch):
     (package / "__init__.py").write_text("raise AssertionError('AITER must not be imported')\n", encoding="utf-8")
     monkeypatch.delitem(sys.modules, "aiter", raising=False)
     monkeypatch.syspath_prepend(str(tmp_path))
-    for name in ("AITER_JIT_DIR", "INFERENCE_OPTIMIZER_AITER_JIT_DIR", "VLLM_VENV_ROOT", "GPU_ARCHS", "CU_NUM"):
+    for name in ("AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR", "VLLM_VENV_ROOT", "GPU_ARCHS", "CU_NUM"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(aiter_jit, "AITER_JIT_PROBE_PATHS", ())
     monkeypatch.setattr(aiter_jit, "card_target", lambda: None)
@@ -98,7 +98,7 @@ def test_an_overlay_an_unset_env_merges_is_checked(tmp_path, monkeypatch):
         so_contains=b"a8w8_blockscale_bpreshuffle_something_else",
         overlay=True,
     )
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit))
 
     outcome = aiter_jit.prepare_serving_so_for_csvs(
         {"AITER_CONFIG_FMOE": "/tuned/fmoe.csv"},
@@ -141,13 +141,13 @@ def test_unset_csvs_respect_package_and_wrapper_boundaries(tmp_path, monkeypatch
         "kernelName,libtype\na8w8_blockscale_bpreshuffle_old,ck\n", encoding="utf-8"
     )
     monkeypatch.delenv("AITER_JIT_DIR", raising=False)
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", raising=False)
+    monkeypatch.delenv("HYPERLOOM_AITER_JIT_DIR", raising=False)
     assert list(importlib.util.find_spec("aiter").submodule_search_locations) == [str(package_jit.parent)]
     if cache_location == "home":
         monkeypatch.setattr(Path, "home", lambda: home)
         monkeypatch.setattr(aiter_jit.os, "access", lambda *_: False)
     else:
-        env = "AITER_JIT_DIR" if cache_location == "runtime-env" else "INFERENCE_OPTIMIZER_AITER_JIT_DIR"
+        env = "AITER_JIT_DIR" if cache_location == "runtime-env" else "HYPERLOOM_AITER_JIT_DIR"
         monkeypatch.setenv(env, str(jit))
 
     outcome = aiter_jit.prepare_serving_so_for_csvs({}, backup_dir=tmp_path / "backup")
@@ -180,7 +180,7 @@ def test_a_consistent_install_costs_nothing(tmp_path, monkeypatch):
         so_contains=b"a8w8_blockscale_bpreshuffle_built",
         overlay=True,
     )
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit))
 
     outcome = aiter_jit.prepare_serving_so_for_csvs({}, backup_dir=tmp_path / "backup")
 
@@ -199,7 +199,7 @@ def test_a_pinned_env_does_not_rebuild_for_a_table_it_turns_off(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     pinned = Path("pinned.csv")
     pinned.write_text("M,N,K,kernelName,libtype\n16,512,2048,a8w8_blockscale_bpreshuffle_something_else,ck\n", "utf-8")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit))
 
     outcome = aiter_jit.prepare_serving_so_for_csvs(
         {"AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE": str(pinned)},
@@ -215,7 +215,7 @@ def test_a_shipped_table_this_cannot_decode_does_not_skip_the_check(tmp_path, mo
     jit = _aiter_tree(tmp_path, csv_rows="", so_contains=b"built", overlay=False)
     bad = tmp_path / "aiter" / "configs" / "model_configs" / "dsv3_a8w8_blockscale_bpreshuffle_tuned_gemm.csv"
     bad.write_bytes(b"\xff\xfeM,N,K,kernelName,libtype\n")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit))
 
     outcome = aiter_jit.prepare_serving_so_for_csvs({}, backup_dir=tmp_path / "backup")
 
@@ -230,7 +230,7 @@ def test_a_tree_without_a_configs_dir_still_checks_what_the_round_named(tmp_path
     monkeypatch.chdir(tmp_path)
     pinned = Path("pinned.csv")
     pinned.write_text("M,N,K,kernelName,libtype\n16,512,2048,a8w8_blockscale_bpreshuffle_missing,ck\n", "utf-8")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
+    monkeypatch.setenv("HYPERLOOM_AITER_JIT_DIR", str(jit))
 
     outcome = aiter_jit.prepare_serving_so_for_csvs(
         {"AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE": str(pinned)},

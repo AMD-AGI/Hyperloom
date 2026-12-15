@@ -15,7 +15,7 @@ from typing import Any, Literal, Protocol
 
 from hyperloom.contracts.measurement import AttachmentRef
 from hyperloom.hosted.mcp_server import CallContext, McpServer, ToolError
-from hyperloom.contracts.toolbox import SCOPE_SPECIALIST, RequestRejected
+from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.rulegate.fix_case import FIX_CASE_ID, CaseError, pack_case
 
 _TEXT = "string"
@@ -58,7 +58,6 @@ def register_fix_tools(server: McpServer, *, attachments: _AttachmentWriter) -> 
         ),
         schema=_FIX_CASE,
         handler=_fix_case(attachments),
-        scopes=frozenset({SCOPE_SPECIALIST}),
     )
 
 

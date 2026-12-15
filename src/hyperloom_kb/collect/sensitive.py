@@ -16,53 +16,8 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from hyperloom_common.credential_names import KNOWN_CREDENTIAL_ENV_NAMES, is_credential_env_name
+from hyperloom_common.secret_values import find_secret_value
 from hyperloom_kb.schema import JsonValue
-
-_TOKEN_FORMATS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "private key block",
-        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"),
-    ),
-    ("bearer token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}")),
-    ("api key", re.compile(r"\b(?:ak|sk|pk)-(?:lf-)?[A-Za-z0-9_-]{6,}")),
-    ("github token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{3,}|github_pat_[A-Za-z0-9_]{10,})")),
-    ("hugging face token", re.compile(r"\bhf_[A-Za-z0-9]{30,}")),
-    ("aws access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
-    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
-    (
-        "presigned url",
-        re.compile(r"(?i)https?://\S+[?&](?:X-Amz-Signature|Signature|sig)="),
-    ),
-)
-
-_CONFIGURATION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "authorization header",
-        re.compile(r"(?i)\b(?:authorization|ocp-apim-subscription-key)\s*[:=]\s*[^\s,;'\"\\]+"),
-    ),
-    (
-        "custom headers",
-        re.compile(r"(?i)\b[A-Z0-9_]*CUSTOM_HEADERS\s*[=:]\s*\S+"),
-    ),
-    (
-        "credential assignment",
-        re.compile(
-            r"(?i)(?<![A-Z0-9_./-])"
-            r"(?:[A-Z0-9_]*(?:API_?KEY|SECRET|PASSWORD|CREDENTIAL|HEADERS)[A-Z0-9_]*|"
-            r"AUTH(?:_[A-Z0-9_]+)?|"
-            r"[A-Z0-9_]+_AUTH(?:ORIZATION)?(?:_[A-Z0-9_]+)?|"
-            r"(?:[A-Z0-9_]+_)?TOKEN(?:_\d+)?)"
-            r"\s*[=:]\s*(?:\\?[\"'])?(?:\\(?![\"'])|[^\s,;'\"\\])+"
-        ),
-    ),
-    (
-        "credential flag",
-        re.compile(
-            r"(?i)(?:^|[\s\"'=])--?[^\s=\"']*"
-            r"(?:api[-_]?key|token|secret|password|credential)(?:=|\s)"
-        ),
-    ),
-)
 
 _EMBEDDED_KEY = re.compile(r"\"([A-Za-z_][A-Za-z0-9_.-]*)\"\s*:")
 
@@ -100,14 +55,9 @@ def _names_credential(document: object, *, declared_env: bool = False) -> bool:
 
 
 def _text_finding(text: str, *, free_text: bool) -> str | None:
-    for kind, pattern in _TOKEN_FORMATS:
-        if pattern.search(text):
-            return kind
-    if free_text:
-        return None
-    for kind, pattern in _CONFIGURATION_RULES:
-        if pattern.search(text):
-            return kind
+    kind = find_secret_value(text, prose=free_text)
+    if kind is not None or free_text:
+        return kind
     try:
         document = json.loads(text)
     except ValueError:

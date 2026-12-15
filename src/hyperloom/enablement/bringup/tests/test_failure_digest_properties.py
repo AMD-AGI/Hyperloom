@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from hyperloom.common.bringup import (
+from hyperloom.enablement.bringup.boot_observation import (
     BootObservation,
     LadderStage,
     TerminalFrame,

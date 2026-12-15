@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import fnmatch
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -37,6 +38,10 @@ class TableVariable:
 
     default: str
     tuned: str
+
+    def lists_model(self, name: str) -> bool:
+        """Whether aiter merges the per-model table file ``name`` into this variable's tables."""
+        return fnmatch.fnmatchcase(name, f"*{self.tuned}*.csv") and "untuned" not in name
 
 
 def _is_getenv(node: ast.AST) -> bool:

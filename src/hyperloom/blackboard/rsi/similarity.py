@@ -47,7 +47,6 @@ WORKLOAD = "workload"
 OBJECTIVE = "objective"
 AGENTX = WorkloadKind.AGENTX.value
 INFERENCEX = WorkloadKind.INFERENCEX.value
-SCRIPTABLE = WorkloadKind.SCRIPTABLE.value
 #: Below this, a past session shares too little with this one to teach it anything: one matching GPU is not enough.
 MIN_SIMILARITY = 0.5
 # A size eight times larger or smaller no longer counts as similar.
@@ -161,7 +160,6 @@ __all__ = [
     "AGENTX",
     "DATASET_WEIGHT",
     "INFERENCEX",
-    "SCRIPTABLE",
     "LABEL_WEIGHTS",
     "MIN_SIMILARITY",
     "OBJECTIVE",

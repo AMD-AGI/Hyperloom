@@ -92,6 +92,18 @@ class ComponentLayoutSpec:
     generated: tuple[str, ...] = ()
     native: tuple[str, ...] = ()
 
+    @classmethod
+    def single(
+        cls, import_name: str, upstream_prefix: str, *, refuse: tuple[str, ...] = (), native: tuple[str, ...] = ()
+    ) -> ComponentLayoutSpec:
+        """The layout of the one package section at ``upstream_prefix``."""
+        return cls(import_name, (LayoutSection(upstream_prefix),), refuse=refuse, native=native)
+
+    @property
+    def upstream_prefix(self) -> str:
+        """The package directory's path inside the upstream repository; patches are relative to the repository root."""
+        return self.sections[0].prefix
+
     @property
     def source_base(self) -> str:
         """What the component is found by: its installed package, the pinned checkout of its upstream, or the session's

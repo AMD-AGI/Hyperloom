@@ -167,7 +167,7 @@ def _run_setup(
         USERPROFILE=str(home),
         REPO_ROOT=tmp_path.as_posix(),
         PYTHON=python.as_posix(),
-        INFERENCE_OPTIMIZER_FORCE_PYTHON="1",
+        HYPERLOOM_FORCE_PYTHON="1",
         MSYS2_ENV_CONV_EXCL="VIRTUAL_ENV",
         ROCM_PROFILER_HOTFIX_TARGET_LIB_DIR=(tmp_path / "absent-rocm-libs").as_posix(),
     )

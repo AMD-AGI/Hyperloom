@@ -134,6 +134,25 @@ def test_summary_moe(tmp_path: Path) -> None:
     assert out["num_experts_per_tok"] == 8
 
 
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("num_experts_per_tok", 4),  # the common HF spelling
+        ("num_experts_per_token", 16),  # Kimi-K3
+        ("top_k_experts", 8),  # Gemma-4
+        ("moe_topk", 2),
+    ],
+)
+def test_summary_reads_every_experts_per_token_alias_in_use(tmp_path: Path, key: str, expected: int) -> None:
+    m = _write_config(tmp_path / "m", {"num_experts": 128, key: expected})
+    assert summarize_model_config(str(m))["num_experts_per_tok"] == expected
+
+
+def test_summary_prefers_the_canonical_experts_per_token_spelling(tmp_path: Path) -> None:
+    m = _write_config(tmp_path / "m", {"num_experts": 128, "num_experts_per_tok": 2, "top_k_experts": 9})
+    assert summarize_model_config(str(m))["num_experts_per_tok"] == 2
+
+
 def test_summary_moe_deepseek_alias(tmp_path: Path) -> None:
     m = _write_config(
         tmp_path / "m",

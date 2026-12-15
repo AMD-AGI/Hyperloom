@@ -62,7 +62,7 @@ from hyperloom.blackboard.rsi.playbook import (
     PlaybookPool,
     replaced,
 )
-from hyperloom.blackboard.rsi.session import NO_PLAYBOOK_PLAYED, STOP_AUDIT_REPORT, WRITTEN
+from hyperloom.blackboard.rsi.knowledge_close import NO_PLAYBOOK_PLAYED, STOP_AUDIT_REPORT, WRITTEN
 from hyperloom.blackboard.tools import CODE_TITLE, MAP_TITLE, SETTINGS_TITLE
 from hyperloom.scheduling import lifecycle
 from hyperloom.scheduling.agent_map import JUDGE_RULE

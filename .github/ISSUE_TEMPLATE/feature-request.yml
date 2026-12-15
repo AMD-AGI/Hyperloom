@@ -12,22 +12,9 @@ body:
     attributes:
       label: Target release
       options:
-        - v0.2
-        - v0.3
-        - v0.4
+        - v1.2.x
+        - next
         - Unsure
-    validations:
-      required: true
-
-  - type: dropdown
-    id: domain
-    attributes:
-      label: Optimization domain
-      options:
-        - Inference
-        - Training
-        - Both
-        - N/A
     validations:
       required: true
 

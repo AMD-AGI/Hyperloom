@@ -1,8 +1,8 @@
 ---
 myst:
   html_meta:
-    "description": "Learn how to extend KernelForge: add a new kernel backend agent, register a new MCP tool, or add knowledge-base entries to influence future kernel optimization."
-    "keywords": "KernelForge, extending, add kernel backend, add MCP tool, knowledge base, kernel_backends/base.py"
+    "description": "Learn how to extend KernelForge: add a new kernel backend agent, add a GPU toolchain helper, or add knowledge-base entries to influence future kernel optimization."
+    "keywords": "KernelForge, extending, add kernel backend, GPU toolchain helper, knowledge base, kernel_backends/base.py"
 ---
 
 # Add backends, tools, and knowledge sources to KernelForge
@@ -42,7 +42,7 @@ Drop a `.md` file into the shipped tree at
 the relevant kernel backend's prompt. Keep each file under about 2K tokens so
 prompts stay focused.
 
-Lessons the loop distils for itself go somewhere else — the *writable*
-`knowledge_base/<backend>/learned/` under `$KERNELFORGE_PROJECT_ROOT` (default
-`~/.cache/hyperloom/kernelforge`). Nothing under the installed package is
-written at runtime.
+Lessons the loop distils for itself go somewhere else: each campaign's
+`forge_experiments/lessons/` and `insights.md`, and the
+{doc}`experience store </components/kernelforge/reference/experience-store>`. Nothing
+under the installed package is written at runtime.

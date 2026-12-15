@@ -62,8 +62,11 @@ from hyperloom.measure.failures import (
     PROFILER_SNAPSHOT_FAILED,
     PROFILE_REFUSED,
     RESULT_DOWNLOAD_INCOMPLETE,
+    RUNNER_LOST,
+    RUNNER_START_FAILED,
     RUNNER_START_TIMEOUT,
     SANDBOX_ACQUIRE_TIMEOUT,
+    SANDBOX_CREATE_FAILED,
     TEST_TIMEOUT_REASON,
 )
 from hyperloom.measure.runner.import_outcome import INERT_PATCH
@@ -113,9 +116,6 @@ UNRETRIED_INFRA_REASONS: frozenset[str] = frozenset(
         OUTPUT_TOO_LARGE,
     }
 )
-#: The hosted backend's ``error_class`` when the platform made the sandbox and it failed before it ran
-#: (``hyperloom.measure.hosted.SANDBOX_CREATE_FAILED``).
-SANDBOX_CREATE_FAILED = "sandbox_create_failed"
 #: Infrastructure failures a fresh sandbox likely repeats but may not, retried once only and not held against the node:
 #: an aiter module rebuilt past the server's watchdog builds again in the next sandbox, unless the shared compiled-code
 #: cache took the first build. A sandbox that failed before it ran most often failed on its template or on what the
@@ -131,10 +131,6 @@ SANDBOX_CREATE_FAILED = "sandbox_create_failed"
 ONCE_RETRIED_INFRA_REASONS: frozenset[str] = frozenset(
     {JIT_BUILD_TIMEOUT, SANDBOX_CREATE_FAILED, SMOKE_NOT_RUN, PROFILER_DIED}
 )
-#: The runner's ``error_class`` when it could not start (``hyperloom.measure.runner``).
-RUNNER_START_FAILED = "runner_start_failed"
-#: The hosted backend's ``error_class`` when it lost the sandbox (``hyperloom.measure.hosted.RUNNER_LOST``).
-RUNNER_LOST = "runner_lost"
 #: Infrastructure failures retried like any other but never held against the node they ran on. A runner that could not
 #: start failed on what its sandbox was given (the template, an entry of the runner cache that is not what its manifest
 #: recorded, a signing key mounted read-only), which any node gives it alike. A lost runner is most often the platform

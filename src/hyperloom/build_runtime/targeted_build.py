@@ -74,12 +74,12 @@ def _read_build_system_requires(worktree_dir: Any) -> list[str]:
 # Default AITER upstream; overridable via TargetedBuildAction.repo_url.
 AITER_DEFAULT_REPO = "https://github.com/ROCm/aiter"
 # Headroom for a full AITER compile + build cache (GB).
-_AITER_DISK_PER_CANDIDATE_GB = 6.0
+_AITER_DISK_GB = 6.0
 # Max parallel compile jobs.
 AITER_DEFAULT_MAX_JOBS = 8
 
 VLLM_DEFAULT_REPO = "https://github.com/ROCm/vllm"
-_VLLM_DISK_PER_CANDIDATE_GB = 20.0  # raised headroom for the full vLLM build cache
+_VLLM_DISK_GB = 20.0  # raised headroom for the full vLLM build cache
 VLLM_DEFAULT_MAX_JOBS = 8
 
 
@@ -149,12 +149,12 @@ class _TargetedRecipe:
         """Disk and toolchain checks; returns the failed result, or ``None`` when they pass."""
         try:
             if self._disk_preflight_fn is not None:
-                self._disk_preflight_fn(self.root, 1, per_candidate_gb=self.disk_gb)
+                self._disk_preflight_fn(self.root, self.disk_gb)
             else:
-                from hyperloom.agents.framework.isolation import DiskPreflightError, disk_preflight
+                from hyperloom.build_runtime.isolation import DiskPreflightError, disk_preflight
 
                 try:
-                    disk_preflight(self.root, 1, per_candidate_gb=self.disk_gb)
+                    disk_preflight(self.root, self.disk_gb)
                 except DiskPreflightError as exc:
                     return self._fail("preflight_disk", str(exc))
         except (OSError, ValueError) as exc:
@@ -182,11 +182,9 @@ class _TargetedRecipe:
         self.repo_url = str(self.action.repo_url or self.default_repo).strip() or self.default_repo
         self.ref = str(self.action.ref or "").strip()
         try:
-            from hyperloom.agents.framework.isolation import prepare_candidate_workspace
-            from hyperloom.agents.framework.models import Candidate
+            from hyperloom.build_runtime.isolation import prepare_candidate_workspace
 
-            candidate = Candidate(ref=self.ref or "HEAD")
-            ws = prepare_candidate_workspace(candidate, repo_url=self.repo_url, work_dir=self.root, index=0)
+            ws = prepare_candidate_workspace(self.ref or "HEAD", repo_url=self.repo_url, work_dir=self.root, index=0)
             self.worktree_dir = ws.worktree_dir
             self.venv_dir = ws.venv_dir
             self.attempt_py = str(self.venv_dir / "bin" / "python")
@@ -226,7 +224,7 @@ class _TargetedRecipe:
 class AiterBuild(_TargetedRecipe):
     """Isolated AITER compile: shared setup, then pinned-ref or tag-descending install."""
 
-    disk_gb = _AITER_DISK_PER_CANDIDATE_GB
+    disk_gb = _AITER_DISK_GB
     default_repo = AITER_DEFAULT_REPO
     default_max_jobs = AITER_DEFAULT_MAX_JOBS
     replacing = "amd-aiter"
@@ -247,7 +245,7 @@ class AiterBuild(_TargetedRecipe):
             **os.environ,
             "AITER_ROOT_DIR": str(self.aiter_home),
             "HOME": str(self.aiter_home),
-            "INFERENCE_OPTIMIZER_AITER_JIT_DIR": str(self.jit_dir),
+            "HYPERLOOM_AITER_JIT_DIR": str(self.jit_dir),
             "AITER_REBUILD": "1",
             "MAX_JOBS": str(self.default_max_jobs),
         }
@@ -339,14 +337,14 @@ class AiterBuild(_TargetedRecipe):
 # sgl-kernel recipe
 
 SGLANG_DEFAULT_REPO = "https://github.com/sgl-project/sglang"
-_SGLANG_DISK_PER_CANDIDATE_GB = 8.0
+_SGLANG_DISK_GB = 8.0
 SGLANG_DEFAULT_MAX_JOBS = 8
 
 
 class SglKernelBuild(_TargetedRecipe):
     """Isolated sgl-kernel compile and SGLang ROCm install."""
 
-    disk_gb = _SGLANG_DISK_PER_CANDIDATE_GB
+    disk_gb = _SGLANG_DISK_GB
     default_repo = SGLANG_DEFAULT_REPO
     default_max_jobs = SGLANG_DEFAULT_MAX_JOBS
     replacing = "sglang-kernel"
@@ -432,7 +430,7 @@ class SglKernelBuild(_TargetedRecipe):
 class VllmBuild(_TargetedRecipe):
     """Isolated vLLM-from-source compile: shared setup, then pip + ROCm probes."""
 
-    disk_gb = _VLLM_DISK_PER_CANDIDATE_GB
+    disk_gb = _VLLM_DISK_GB
     default_repo = VLLM_DEFAULT_REPO
     default_max_jobs = VLLM_DEFAULT_MAX_JOBS
     replacing = "vllm"

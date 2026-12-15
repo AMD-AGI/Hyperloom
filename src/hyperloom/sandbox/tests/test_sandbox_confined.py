@@ -23,9 +23,6 @@ import pytest
 
 from hyperloom.common.isolation import agent_isolation, confinement
 from hyperloom.common.isolation.agent_isolation import (
-    BWRAP,
-    NONE,
-    REFUSED,
     TEST_ACCOUNT,
     BwrapIsolation,
     IsolationRefused,
@@ -33,8 +30,8 @@ from hyperloom.common.isolation.agent_isolation import (
     choose_test_isolation,
 )
 from hyperloom.sandbox import confined
-from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
-from hyperloom.sandbox.confined import UNCONFINED_TESTS, local_test_isolation
+from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
+from hyperloom.sandbox.confined import UNCONFINED_TESTS
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate, ProcessUsers, RunnerPlan
 from hyperloom.sandbox.socket import SandboxDenied, SandboxUnavailable
@@ -408,7 +405,6 @@ def test_a_hosted_run_where_bubblewrap_cannot_sandbox_a_test_refuses_the_provide
     with pytest.raises(IsolationRefused) as again:
         choose_test_isolation()
     assert again.value.reasons == refused.value.reasons, "the provider refuses as the chooser does"
-    assert local_test_isolation() == (REFUSED, refused.value.reasons), "and a session's record names it refused"
 
 
 def test_a_sandbox_whose_paths_cannot_be_bound_safely_runs_as_before_locally_and_is_refused_hosted(
@@ -625,7 +621,6 @@ def test_how_a_local_test_is_launched_is_chosen_and_named_with_why(monkeypatch: 
     denied = BwrapProbe("/usr/bin/bwrap", (0, 11, 1), ("bwrap: setting up uid map: Permission denied",))
     monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda _path: ok)
     assert isinstance(choose_test_isolation(), BwrapIsolation)
-    assert local_test_isolation() == (BWRAP, ())
     monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda _path: denied)
     found = choose_test_isolation()
     why = (
@@ -633,9 +628,7 @@ def test_how_a_local_test_is_launched_is_chosen_and_named_with_why(monkeypatch: 
         "bubblewrap (/usr/bin/bwrap, 0.11.1): bwrap: setting up uid map: Permission denied",
     )
     assert isinstance(found, NoIsolation) and found.reasons == why
-    assert local_test_isolation() == (NONE, why)
     monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process(hosted=True, layer_bwrap="/usr/bin/bwrap"))
     with pytest.raises(IsolationRefused) as refused:
         choose_test_isolation()
     assert refused.value.reasons == why
-    assert local_test_isolation() == (REFUSED, why), "never raises: the record names the refusal"

@@ -228,7 +228,7 @@ def test_atom_launch_runs_in_selected_context(tmp_path: Path, mode: str) -> None
         PYTHON=selected.as_posix() if mode == "baremetal" else "/host-only/python",
         PATH="/host-only/bin:/usr/bin:/bin",
         VIRTUAL_ENV="/host-only/venv",
-        INFERENCE_OPTIMIZER_FORCE_PYTHON="1",
+        HYPERLOOM_FORCE_PYTHON="1",
         REAL_PYTHON=Path(sys.executable).as_posix(),
         ATOM_CONTEXT="baremetal",
         CLAW_SESSION_ID="test-harness-session",
@@ -260,7 +260,7 @@ docker() {
     payload = "set -e\n"
     if mode == "docker":
         payload += '[ -z "${PYTHON:-}" ]\n[ -z "${VIRTUAL_ENV:-}" ]\n'
-        payload += '[ -z "${INFERENCE_OPTIMIZER_FORCE_PYTHON:-}" ]\n[[ "$PATH" != /host-only/bin:* ]]\n'
+        payload += '[ -z "${HYPERLOOM_FORCE_PYTHON:-}" ]\n[[ "$PATH" != /host-only/bin:* ]]\n'
     payload += _atom_shell() + "\n"
     payload += "\n".join(_atom_section_blocks("ATOM Python and setup")[0]) + "\n"
     payload += "\n".join(_atom_section_blocks("ATOM launch")[0]) + "\n"
@@ -273,7 +273,7 @@ docker() {
         workspace,
         exported,
         dotenv_extra=f"FRAMEWORK=sglang\nHYPERLOOM_RUN_MODE={'docker' if mode == 'baremetal' else 'baremetal'}\n"
-        "PYTHON=/host-only/dotenv/python\nVIRTUAL_ENV=/host-only/dotenv/venv\nINFERENCE_OPTIMIZER_FORCE_PYTHON=0\n",
+        "PYTHON=/host-only/dotenv/python\nVIRTUAL_ENV=/host-only/dotenv/venv\nHYPERLOOM_FORCE_PYTHON=0\n",
         observed=("REPO_ROOT", "HYPERLOOM_RUN_MODE"),
     )
     record = json.loads((workspace / "launch.json").read_text(encoding="utf-8"))
@@ -408,12 +408,12 @@ def test_recipe_dotenv_interpreter_settings_follow_source(tmp_path: Path, doc: P
     host = {
         "PYTHON": "/host-only/venv/bin/python3",
         "VIRTUAL_ENV": "/host-only/venv",
-        "INFERENCE_OPTIMIZER_FORCE_PYTHON": "1",
+        "HYPERLOOM_FORCE_PYTHON": "1",
     }
     current = {
         "PYTHON": "/selected env/python 'with quotes'",
         "VIRTUAL_ENV": "/selected env",
-        "INFERENCE_OPTIMIZER_FORCE_PYTHON": "0",
+        "HYPERLOOM_FORCE_PYTHON": "0",
     }
     exported = {"HYPERLOOM_RUN_MODE": mode, "USER_DATA_PATH": "/selected/data"}
     if caller != "unset":
@@ -422,7 +422,7 @@ def test_recipe_dotenv_interpreter_settings_follow_source(tmp_path: Path, doc: P
     dotenv += f"HYPERLOOM_RUN_MODE={'baremetal' if mode == 'docker' else 'docker'}\nPATH=/host-only/bin\n"
     fragment = _dotenv_loads(doc)[0]
     fragment += '\nPYTHON_SET="${PYTHON+x}"\nVENV_SET="${VIRTUAL_ENV+x}"\n'
-    fragment += 'FORCE_SET="${INFERENCE_OPTIMIZER_FORCE_PYTHON+x}"\n'
+    fragment += 'FORCE_SET="${HYPERLOOM_FORCE_PYTHON+x}"\n'
     result = _run_recipe(
         fragment,
         tmp_path,
@@ -463,8 +463,7 @@ def test_atom_docker_recipe_passes_selected_python_to_setup(tmp_path: Path, doc:
     bin_dir.mkdir(parents=True)
     python = bin_dir / "python3"
     python.write_text(
-        '#!/usr/bin/env bash\n[ "$INFERENCE_OPTIMIZER_FORCE_PYTHON" = 1 ] || exit 91\n'
-        'printf "%s\\n" "$@" > setup-argv\n',
+        '#!/usr/bin/env bash\n[ "$HYPERLOOM_FORCE_PYTHON" = 1 ] || exit 91\nprintf "%s\\n" "$@" > setup-argv\n',
         encoding="utf-8",
     )
     python.chmod(0o755)
@@ -477,12 +476,12 @@ def test_atom_docker_recipe_passes_selected_python_to_setup(tmp_path: Path, doc:
     fragment = "set -e\n" + (activation if selection != "activate-after" else "")
     if selection in {"valid-pin", "invalid-pin"}:
         pin = python.as_posix() if selection == "valid-pin" else "/explicit-missing/python3"
-        fragment += f"export PYTHON={shlex.quote(pin)} INFERENCE_OPTIMIZER_FORCE_PYTHON=0\n"
+        fragment += f"export PYTHON={shlex.quote(pin)} HYPERLOOM_FORCE_PYTHON=0\n"
     fragment += _atom_shell() + "\n"
     if selection == "activate-after":
         fragment += activation
     blocks = _bash_blocks(doc.read_text(encoding="utf-8"))
-    selected = next(block for block in blocks if "export INFERENCE_OPTIMIZER_FORCE_PYTHON=1" in block)
+    selected = next(block for block in blocks if "export HYPERLOOM_FORCE_PYTHON=1" in block)
     check = next(block for block in blocks if any("setup --check-only" in line for line in block))
     fragment += "\n".join(selected) + "\n"
     if check is not selected:
@@ -490,8 +489,8 @@ def test_atom_docker_recipe_passes_selected_python_to_setup(tmp_path: Path, doc:
     fragment += ": > setup-finished\n"
     kwargs = dict(
         dotenv_extra="HYPERLOOM_RUN_MODE=docker\nPYTHON=/host/python\nVIRTUAL_ENV=/host/venv\n"
-        "INFERENCE_OPTIMIZER_FORCE_PYTHON=1\nPATH=/host/bin\n",
-        observed=("PYTHON", "VIRTUAL_ENV", "INFERENCE_OPTIMIZER_FORCE_PYTHON"),
+        "HYPERLOOM_FORCE_PYTHON=1\nPATH=/host/bin\n",
+        observed=("PYTHON", "VIRTUAL_ENV", "HYPERLOOM_FORCE_PYTHON"),
     )
     exported = {"HYPERLOOM_RUN_MODE": "docker", "USER_DATA_PATH": "/selected/data"}
     if selection == "invalid-pin":
@@ -505,7 +504,7 @@ def test_atom_docker_recipe_passes_selected_python_to_setup(tmp_path: Path, doc:
         result = _run_recipe(fragment, tmp_path, exported, **kwargs)
         assert result["PYTHON"] == (python.as_posix() if selection == "valid-pin" else shell_bin + "/python3")
         assert result["VIRTUAL_ENV"] == ("" if selection == "default" else bin_dir.parent.as_posix())
-        assert result["INFERENCE_OPTIMIZER_FORCE_PYTHON"] == "1"
+        assert result["HYPERLOOM_FORCE_PYTHON"] == "1"
         assert (tmp_path / "setup-argv").read_text().splitlines() == [
             "-m",
             "hyperloom",

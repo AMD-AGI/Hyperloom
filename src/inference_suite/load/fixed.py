@@ -27,10 +27,10 @@ from inference_suite.contracts.launch import ClientInvocation
 from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import FailedStep, FixedMetrics, ReportError
 from inference_suite.frameworks import LoadApi
-from inference_suite.load import dataset_client, exit_stop, inherited_env, read_result
+from inference_suite.load import dataset_client, exit_stop, read_result
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.process import spawn
-from inference_suite.runtime.server import Server
+from inference_suite.runtime.server import Server, inherited_env
 from inference_suite.runtime.watch import RoundGate, Stop, wait_child
 from inference_suite.staging import CLIENT_MODULE
 from inference_suite.telemetry.kv_poll import json_number

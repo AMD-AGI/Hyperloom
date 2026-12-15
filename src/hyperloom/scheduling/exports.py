@@ -49,7 +49,7 @@ from hyperloom.blackboard.rsi.authoring import author_playbook
 from hyperloom.blackboard.rsi.lesson_curation import curate_lessons
 from hyperloom.blackboard.rsi.archive import ARCHIVED, TreeArchive
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
-from hyperloom.blackboard.rsi.session import CloseStep, KnowledgeClose, close_knowledge
+from hyperloom.blackboard.rsi.knowledge_close import CloseStep, KnowledgeClose, close_knowledge
 from hyperloom.scheduling.decisions import stage_reached, stopped_at
 from hyperloom.session.experience_kb import close_targets
 from hyperloom.scheduling.final import FinalChoice
@@ -300,15 +300,14 @@ class SessionExports:
         return await curate_lessons(snapshot, ask, model=self._curator.model)
 
     async def _final_recipe(self, final: FinalChoice | None) -> FinalRecipe | None:
-        """The chosen commit's recipe, whose files the write-back reads from the blob store; ``files_root`` is not
-        read."""
+        """The chosen commit's recipe, whose files the write-back reads from the blob store."""
 
         chosen = final.chosen if final is not None else None
         if chosen is None:
             return None
         recipe = await self._repo.read_recipe(chosen.commit)
         source = await asyncio.to_thread(image_source, self._layout)
-        return FinalRecipe(chosen.commit, recipe, self._layout.final, self._metric, source, self._blobs)
+        return FinalRecipe(chosen.commit, recipe, self._metric, source, self._blobs)
 
     async def _publish(self, snapshot: BlackboardSnapshot, final_recipe: FinalRecipe | None) -> RemoteWriteResult:
         if self._kb_client is None:

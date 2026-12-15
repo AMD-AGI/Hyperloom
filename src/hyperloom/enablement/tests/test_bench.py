@@ -16,7 +16,8 @@ import pytest
 from hyperloom.common.agentx_early_stop import EarlyStopMode
 from hyperloom.contracts.measurement import Validity
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, RecipeDelta
-from hyperloom.measure.compile import ComponentLayout, LocalBlobStore, PackageBase, UnsupportedComponentError
+from hyperloom.measure.compile import LocalBlobStore, PackageBase, UnsupportedComponentError
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.points import CanonicalMeasurement
 from hyperloom.measure.surface import MeasurementSurface
@@ -37,7 +38,7 @@ from hyperloom.session.local_peers import (
 )
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.agent_session import DONE_FILE, AgentCommand
-from hyperloom.agent_runtime.agent_backend import AgentLaunchSpec
+from hyperloom.specialist.backends.base import AgentLaunchSpec
 from hyperloom.specialist.worktree import Upstream
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom.toolbox.tests.fake_model import FakeToolboxConfig
@@ -93,7 +94,7 @@ def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PackageBase:
     root = write_tree(tmp_path / "image" / "sglang", {"__init__.py": "", "srt/a.py": INSTALLED})
     installed = PackageBase("sglang", root, "sglang", "0.5.0")
 
-    def locate(layout: ComponentLayout) -> PackageBase:
+    def locate(layout: ComponentLayoutSpec) -> PackageBase:
         if layout.import_name != "sglang":
             raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
         return installed

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from hyperloom_kb.query_view import QueryViewBuilder, QueryViewRef, QueryViewStore
+from hyperloom_kb.query_view import QueryViewBuilder, QueryViewRef, InMemoryQueryViewStore
 from hyperloom_kb.schema import Experience, ExperienceDeclaration
-from hyperloom_kb.storage import ExperienceStore
+from hyperloom_kb.storage import InMemoryExperienceStore
 
 
-def submit_complete(declaration: ExperienceDeclaration, experiences: ExperienceStore, *items: Experience) -> None:
+def submit_complete(
+    declaration: ExperienceDeclaration, experiences: InMemoryExperienceStore, *items: Experience
+) -> None:
     """Validate each Experience against ``declaration`` and insert it."""
 
     for item in items:
@@ -17,8 +19,8 @@ def submit_complete(declaration: ExperienceDeclaration, experiences: ExperienceS
 
 def publish_view(
     declaration: ExperienceDeclaration,
-    experiences: ExperienceStore,
-    views: QueryViewStore,
+    experiences: InMemoryExperienceStore,
+    views: InMemoryQueryViewStore,
     *,
     fuzzy_ready: bool = False,
     semantic_ready: bool = False,

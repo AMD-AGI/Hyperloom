@@ -1,7 +1,7 @@
 ---
 myst:
     html_meta:
-        "description": "Diagnose and fix common Hyperloom failures: LLM gateway 401s, VRAM exhaustion, KB write failures, and session resume problems."
+        "description": "Diagnose and fix common Hyperloom failures: LLM gateway 401s, rotated keys, TLS errors, VRAM exhaustion, a Recipe KB that gives no warm start, and reading a running session."
         "keywords": "Hyperloom, troubleshooting, LLM gateway, VRAM, OOM, KB, LLM inference, AMD GPU, session resume, debugging"
 ---
 # Troubleshooting Hyperloom
@@ -122,9 +122,9 @@ the baseline benchmark fails with VRAM allocation errors.
 
 **Cause**: One of:
 
-* `TP` is too small for the model's weights.
+* `--tp` is too small for the model's weights.
 * `MAX_MODEL_LEN` is set higher than the KV cache budget allows at
-  the current `CONC`.
+  the current `--conc`.
 * A previous server process leaked memory and didn't release it.
 
 **Fix**:
@@ -132,12 +132,12 @@ the baseline benchmark fails with VRAM allocation errors.
 1. Confirm no zombie inference server is holding VRAM:
    `hyperloom check "$MODEL_PATH"` marks such a card `BUSY`; then kill
    stragglers with `pkill -f sglang.launch_server` (or `vllm`).
-2. Bump `TP` (for example, 4 → 8) so weights and KV cache fit.
+2. Raise `--tp` (for example, 4 → 8) so weights and KV cache fit.
 3. Lower `MAX_MODEL_LEN` to the smallest length your workload actually
    needs. When unset it is auto-derived as ISL + OSL + headroom, clamped
    to the model's native context; pin a smaller value by exporting
    `MAX_MODEL_LEN` before `hyperloom run`.
-4. Lower `CONC` to reduce simultaneous KV cache pressure.
+4. Lower `--conc` to reduce simultaneous KV cache pressure.
 
 Inspect the failed test's server log and result under
 `$SESSION_DIR/MB-toolbox/tests/<request_id>/attempt-<n>/` for the first
@@ -151,30 +151,16 @@ agent that diagnoses or restarts the session for you.
 **Symptom**: PRELUDE finds no warm-start leads, or a session's recipe does not
 appear in the Recipe KB after CLOSE.
 
-**Cause**: One of:
+**Fix**: Check the `Recipe KB:` line the command printed on stderr when it
+started, and why CLOSE wrote nothing:
 
-* The session read another Recipe KB than expected: the KB Store's when
-  `KB_STORE_URL` and `KB_STORE_TOKEN` are both set, else the local one in the
-  `multibranch` sub-directory of `KNOWLEDGE_LOCAL_ROOT`. The command names
-  the one it uses on stderr when it starts (`Recipe KB: ...`).
-* No champion matches the session's identity and scope (its model, board,
-  framework, precision, and its TP, concurrency and sequence lengths).
-* CLOSE skipped the write: `close.kb_write_back` in
-  `MB-reports/session_breakdown.json` says why, for example
-  `not_better_than_champion` or `incomplete_recipe`.
+```bash
+jq '.close.kb_write_back' "$SESSION_DIR/MB-reports/session_breakdown.json"
+```
 
-**Fix**:
-
-1. Check the `Recipe KB:` line on stderr, and `close.kb_write_back`:
-   ```bash
-   jq '.close.kb_write_back' "$SESSION_DIR/MB-reports/session_breakdown.json"
-   ```
-2. A local Recipe KB that cannot be made or written refuses the session at
-   start, naming `KNOWLEDGE_LOCAL_ROOT`; fix its permissions there.
-3. A run that must not read or write the Recipe KB takes `--degraded-kb`.
-
-See [Local Recipe KB](../how-to/run-multibranch.md#local-recipe-kb) and
-[Integrate Recipe knowledge base in Hyperloom](integrate-kb.md).
+[Integrate Recipe knowledge base in Hyperloom](integrate-kb.md) has which
+store a session selects, what PRELUDE matches and every reason CLOSE skips a
+write.
 
 ---
 
@@ -200,7 +186,8 @@ jq '{stop_reason, error, chosen: .final.chosen}' "$SD/MB-reports/MB-report.json"
 A session with no `MB-report.json` whose `pid` (from the launch line) is gone
 was killed: finish it with `hyperloom final-only "$SD"`, or continue it with
 `hyperloom run --resume "$SD"` (see
-[Resuming a stopped session](../how-to/run-multibranch.md#resuming-a-stopped-session)).
+[Resuming a stopped session](../how-to/run-multibranch.md#resuming-a-stopped-session)). Every other file a session
+writes is listed under [Artifacts to inspect](../conceptual/optimization-loop.md#artifacts-to-inspect).
 
 ---
 

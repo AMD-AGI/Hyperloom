@@ -5,7 +5,7 @@
 would have stopped (shadow) or stopped (enforce) and how those ended, and why the others went unjudged.
 
 The final outcomes of the tests a shadow checkpoint would have stopped are what an operator switches to ``enforce`` on:
-a KEEP among them is a gain enforcing would have lost.
+a COMMITTED one among them is a gain enforcing would have lost.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from hyperloom.toolbox.agentx_checkpoint import judged_by_checkpoint, reference_
 
 __all__ = ["CheckpointScope", "CheckpointTally", "checkpoint_tally"]
 
-_KEEP = "KEEP"
+_COMMITTED = "COMMITTED"
 _UNJUDGED = "UNJUDGED"
 
 
@@ -38,7 +38,7 @@ class CheckpointScope:
 @dataclass(frozen=True)
 class CheckpointTally:
     """``judged`` explore tests carry a ruling, ``trailing`` of them trailed their parent by more than the allowed drop,
-    and ``outcomes`` counts how those ended (KEEP for a committed one, else the judgement's verdict, UNJUDGED for none).
+    and ``outcomes`` counts how those ended (COMMITTED for a committed one, else the judgement's verdict, UNJUDGED for none).
     ``no_reference`` explores ran unjudged because their parent recorded no checkpoint median, ``no_ruling`` because
     their round never closed the window."""
 
@@ -105,7 +105,7 @@ def _in_scope(record: TestRecord, scope: CheckpointScope) -> bool:
 
 def _outcome(record: TestRecord) -> str:
     if record.conclusion in COMMITTING:
-        return _KEEP
+        return _COMMITTED
     return _UNJUDGED if record.judgement is None else record.judgement.verdict.value.upper()
 
 

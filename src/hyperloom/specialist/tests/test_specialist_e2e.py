@@ -24,11 +24,11 @@ import pytest
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.measure.compile import LocalBlobStore, PackageBase
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
-from hyperloom.agent_runtime import launch_env
-from hyperloom.agent_runtime.agent_runner import LocalAgentRunner
+from hyperloom.specialist.launch import launch_env
+from hyperloom.specialist.launch.agent_runner import LocalAgentRunner
 from hyperloom_common.llm.llm_config import deepseek_harness_sdk_installed
 from hyperloom.common.tests._bwrap_host import usable_bwrap
 from hyperloom.contracts.fork import AdmissionStatus
@@ -44,7 +44,7 @@ from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate.rules import InferenceXRule
 from hyperloom.specialist.agent_onboard import cli_onboard
 from hyperloom.specialist.agent_session import AgentCommand, AgentSetup
-from hyperloom.specialist.backends import dsh_cli
+from hyperloom.specialist.backends import bridge, dsh_cli
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom.specialist.judging import NOTICE, Judging
 from hyperloom.specialist.model_sessions import SESSION_DIR, model_sessions
@@ -513,7 +513,7 @@ def test_the_deepseek_harness_is_not_silent_while_its_own_waiting_tool_blocks(tm
     for name, value in {**model.env(tmp_path / "home"), "DSH_HOME": str(tmp_path / "session" / ".dsh")}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(worktree)
-    monkeypatch.setattr(dsh_cli, "IN_FLIGHT_ROW_S", 1.0)
+    monkeypatch.setattr(bridge, "IN_FLIGHT_ROW_S", 1.0)
     monkeypatch.setattr("sys.stdin", io.StringIO("Wait for what arrives."))
     try:
         code = dsh_cli.main(["--model", HARNESS.model, "--print"])
@@ -635,7 +635,7 @@ async def _lands_a_source_change(tmp_path, monkeypatch, command: AgentCommand, e
     def blackboard_for(branch: str) -> LocalBlackboard:
         return LocalBlackboard(blackboard_root, Writer(Role.SPECIALIST_RUNTIME, branch, branch))
 
-    server = McpServer(McpServerConfig(), campaign="e2e")
+    server = McpServer(campaign="e2e")
     setup = AgentSetup(
         command=command,
         role=role_prompt(RoleWorkload("qwen3-8b on vllm, TP 1, ISL 1024, OSL 1024, concurrency 64")),

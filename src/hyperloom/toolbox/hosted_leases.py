@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
+from hyperloom.hosted.host_info import GrantLimits
 from hyperloom.measure.sandboxes import BRANCH_ID_KEY, PURPOSE_KEY, RUN_ID_KEY
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,
@@ -44,14 +45,13 @@ from hyperloom.sandbox.socket import (
     SandboxUnavailable,
 )
 from hyperloom.contracts.blackboard.records import LeaseStart
-from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, MeasurementCapacity, RequestRejected
+from hyperloom.contracts.toolbox import RejectionCode, BranchLease, LeaseCharge, MeasurementCapacity, RequestRejected
 from hyperloom.toolbox.branch_leases import LEASE_WAIT_SECONDS, lease_wait, refuse_unfit_cards
 from hyperloom.toolbox.lease_ledger import LeaseLedger
 
 __all__ = [
     "LIFETIME_MARGIN_SEC",
     "DevSession",
-    "GrantLimits",
     "HostedBranchLease",
     "HostedBranchLeases",
     "LeaseTuning",
@@ -69,25 +69,6 @@ LEASE_PURPOSE = "dev-lease"
 LIFETIME_MARGIN_SEC = 300
 _CLOSING = "the toolbox is closing"
 _POLL_SEC = 0.2
-
-
-@dataclass(frozen=True)
-class GrantLimits:
-    """The totals of the grant the session runs under, one set for all roles (``HYPERLOOM_GRANT_LIMITS``).
-
-    ``max_sandboxes`` and ``max_gpus`` bound what runs at once, ``gpu_hours`` the GPU time all sandboxes may use and
-    ``max_runtime_sec`` the lifetime of one sandbox. The platform enforces all four; the lease reads the first two to
-    keep a test's room and the last to bound a sandbox's lifetime.
-    """
-
-    max_sandboxes: int
-    max_gpus: int
-    gpu_hours: float
-    max_runtime_sec: int
-
-    def __post_init__(self) -> None:
-        if min(self.max_sandboxes, self.max_gpus, self.max_runtime_sec) < 1 or self.gpu_hours <= 0:
-            raise ValueError("a grant has at least one sandbox, one GPU, one second and some GPU hours")
 
 
 def lease_shortfall(grant: GrantLimits, tp: int) -> str | None:
@@ -332,12 +313,12 @@ class HostedBranchLeases:
             if self._closed:
                 raise SandboxUnavailable(_CLOSING)
             if branch_id in self._promised:
-                raise RequestRejected(f"branch {branch_id!r} already holds a sandbox lease", "lease_exists")
+                raise RequestRejected(f"branch {branch_id!r} already holds a sandbox lease", RejectionCode.LEASE_EXISTS)
             refuse_unfit_cards(cards, self._capacity().measurement_cards, self._session.tp)
             if self._grant.max_sandboxes - len(self._promised) - 1 < 1:
                 raise RequestRejected(
                     f"the grant's {self._grant.max_sandboxes} sandboxes would not leave one for a test",
-                    "lease_leaves_no_measurement",
+                    RejectionCode.LEASE_LEAVES_NO_MEASUREMENT,
                 )
             self._promised[branch_id] = cards
 

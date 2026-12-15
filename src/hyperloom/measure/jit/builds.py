@@ -26,9 +26,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
+from inference_suite.contracts.layout import SERVER_LOG
+
 __all__ = ["COMPILED_REGISTRY_MARKER", "BuildLog", "scan_builds", "server_logs"]
 
-SERVER_LOG = "server.log"
 _MAX_LOG_BYTES = 256 * 1024**2
 #: The longest line read; no build line comes near it, so a longer one is skipped whole, read in pieces of this size.
 _MAX_LINE_BYTES = 1024**2

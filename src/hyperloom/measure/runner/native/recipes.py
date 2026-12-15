@@ -33,8 +33,8 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.outside_facts import component_layouts
-from hyperloom_common.rocm import rocm_root
-from hyperloom.measure.compile import ComponentLayout
+from hyperloom_common.rocm import ROCM_ROOT_VARIABLES, rocm_root
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.runner.native.preflight import Preflight, native_preflight
 from hyperloom.build_runtime.build_actions import TargetedBuildAction
 from hyperloom.build_runtime.targeted_build import SglKernelBuild, VllmBuild, default_budget_sec
@@ -44,6 +44,7 @@ __all__ = [
     "RECIPE_FACTORIES",
     "CommitSource",
     "NativeRecipe",
+    "confined_environment",
     "llamacpp_recipe",
     "native_recipes",
     "rocm_variables",
@@ -62,10 +63,11 @@ JOBS_PLACEHOLDER = "{jobs}"
 COMMIT_PLACEHOLDER = "{commit}"
 #: The variables of the build service, besides ``PATH``, that reach the isolated build child
 #: (:mod:`~hyperloom.measure.runner.native.isolated`) and its compile where they are set: the library search path the
-#: image's torch may need (a ROCm SDK's ``libamd_smi.so``); nothing a candidate sets. The list is the isolation's own,
-#: so a variable added to another runner's pass list never reaches the child. It lives here, not in ``isolated``, as
-#: ``isolated`` imports this module.
-CHILD_PASSED_ENV_NAMES = ("LD_LIBRARY_PATH",)
+#: image's torch may need (a ROCm SDK's ``libamd_smi.so``) and the ROCm root :func:`~hyperloom_common.rocm.rocm_root`
+#: reads, without which an image that installs ROCm as Python packages (no ``/opt/rocm``) has no toolchain in the
+#: child; nothing a candidate sets. The list is the isolation's own, so a variable added to another runner's pass list
+#: never reaches the child. It lives here, not in ``isolated``, as ``isolated`` imports this module.
+CHILD_PASSED_ENV_NAMES = ("LD_LIBRARY_PATH", *ROCM_ROOT_VARIABLES)
 _SGL_KERNEL = "sgl_kernel"
 _SGL_KERNEL_RECIPE_VERSION = "sgl_kernel/1"
 _VLLM = "vllm"
@@ -162,10 +164,14 @@ class NativeRecipe:
     configure_args: tuple[str, ...] = ()
     #: The operator's directories outside the system roots that a sandboxed compile reads; not part of the build's key.
     reads: tuple[Path, ...] = ()
+    #: Whether the build's executables link the image's ROCm BLAS libraries and so need their kernels at run time: an
+    #: image that installs ROCm as Python packages keeps those apart from the libraries, and a framework the image
+    #: installs loads the ones its own packages carry.
+    image_blas_kernels: bool = False
 
-    def layout(self) -> ComponentLayout:
+    def layout(self) -> ComponentLayoutSpec:
         """The native section: the build directory of the upstream tree, the build definition refused."""
-        return ComponentLayout(self.import_name, self.source_dir, refuse=NATIVE_BUILD_REFUSE)
+        return ComponentLayoutSpec.single(self.import_name, self.source_dir, refuse=NATIVE_BUILD_REFUSE)
 
     def build_version(self, upstream_ref: str) -> str:
         """The recipe version a build key carries: a pinned checkout's commit is no image's, so the key names it, and
@@ -190,18 +196,32 @@ class NativeRecipe:
         return commands
 
     def environment(self, gfx_arch: str, scratch: Path) -> dict[str, str]:
-        """The compile's whole environment: no variable of the service (none of its credentials) reaches it but
-        ``PATH`` and :data:`CHILD_PASSED_ENV_NAMES` where they are set, which the image's torch may need to load."""
+        """The compile's whole environment: :func:`confined_environment` in ``scratch``, and the recipe's own build
+        variables."""
         return {
-            "PATH": os.environ.get("PATH", os.defpath),
-            "HOME": str(scratch),
-            "TMPDIR": str(scratch),
-            "LC_ALL": "C.UTF-8",
-            **{name: os.environ[name] for name in CHILD_PASSED_ENV_NAMES if os.environ.get(name)},
+            **confined_environment(scratch),
             "MAX_JOBS": str(self.max_jobs),
             **self.variables(),
             self.gfx_variable: gfx_arch,
         }
+
+
+def confined_environment(home: Path) -> dict[str, str]:
+    """A child's whole environment: ``PATH``, a home and temporary directory in ``home``, and this process's
+    :data:`CHILD_PASSED_ENV_NAMES` where they are set (``LD_LIBRARY_PATH`` and the ROCm root variables); no other
+    variable of this process (none of its credentials, proxies, key paths or preloads).
+
+    The image's torch may load a library only that search path names (a ROCm SDK's ``libamd_smi.so`` beside the
+    image's packages): without it the child cannot import torch, nor can the compile. The ROCm root variables are
+    read, not bound: they name the toolchain of an image that installs ROCm as Python packages (no ``/opt/rocm``),
+    which resolves under the image's system roots the sandbox already binds."""
+    return {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "HOME": str(home),
+        "TMPDIR": str(home),
+        "LC_ALL": "C.UTF-8",
+        **{name: os.environ[name] for name in CHILD_PASSED_ENV_NAMES if os.environ.get(name)},
+    }
 
 
 def _relative(path: PurePosixPath) -> str:
@@ -269,6 +289,7 @@ def llamacpp_recipe() -> NativeRecipe:
         against_image=False,
         commit_source=CommitSource.PINNED_CHECKOUT,
         executables=tuple(f"bin/{target}" for target in _LLAMACPP_TARGETS),
+        image_blas_kernels=True,
     )
 
 

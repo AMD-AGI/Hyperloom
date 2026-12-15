@@ -42,7 +42,8 @@ from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeError
 from hyperloom.frameworks import framework_registry
 from hyperloom.launch.server_args import merge_server_args
 from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
-from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, attachment_placeholder
+from hyperloom.measure.attachments import attachment_placeholder
+from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler
 from hyperloom.measure.eval_context import check_eval_context
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.long_context.plan import LongContextPlan
@@ -96,7 +97,7 @@ class QualityGate:
         """The rendering options that make a point's script compare with the reference, or write it."""
         if self.reference is None:
             return {"establish_quality_ref": True, "quality_ref": str(QUALITY_REFERENCE_FILE)}
-        placed = attachment_placeholder(self.reference)
+        placed = attachment_placeholder(self.reference.id)
         if self.reference.kind == "dir":
             placed = f"{placed}/{QUALITY_REFERENCE_FILE.name}"
         return {"quality_ref": placed}
@@ -265,9 +266,9 @@ def launch_carriers(config: Mapping[str, Any]) -> tuple[Mapping[str, Any], str |
 
     point = BenchmarkPoint.from_document(config)
     if point.agentx:
-        return point.agentx_launch.env, " ".join(point.agentx_launch.append_args)
+        return point.server_envs, " ".join(point.agentx_launch.append_args)
     spec = framework_registry.FRAMEWORKS.get(point.framework.lower())
-    return point.envs, None if spec is None else str(point.envs.get(spec.extra_args_env, ""))
+    return point.server_envs, None if spec is None else str(point.server_envs.get(spec.extra_args_env, ""))
 
 
 #: The engine seed a measured launch runs with when neither the recipe nor the base launch names one. Unpinned, the engine
@@ -287,7 +288,8 @@ def _seeded(server_args: str, reference: Mapping[str, Any]) -> str:
     """
 
     point = BenchmarkPoint.from_document(reference)
-    flag = framework_registry.SEED_FLAGS.get(point.framework.lower())
+    spec = framework_registry.FRAMEWORKS.get(point.framework.lower())
+    flag = None if spec is None else spec.seed_flag
     if flag is None or (point.agentx and not point.agentx_launch.replace_args):
         return server_args
     _, carried = launch_carriers(reference)

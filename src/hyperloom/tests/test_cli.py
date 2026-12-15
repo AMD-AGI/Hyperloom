@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Contract of the ``hyperloom-multibranch`` command line: options, defaults, validation and exit codes.
+"""Contract of the session command line: options, defaults, validation and exit codes.
 
 ``final-only`` is the emergency recovery of a session that ended before FINAL, one killed with its machine included:
 it takes that session's directory and nothing else, refuses before building anything when the directory cannot
@@ -81,7 +81,8 @@ from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure import points, stack_identity
-from hyperloom.measure.compile import ComponentLayout, PackageBase, UnsupportedComponentError
+from hyperloom.measure.compile import PackageBase, UnsupportedComponentError
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.points import PointError
@@ -95,6 +96,7 @@ from hyperloom.launch.frozen_base import base_launch_path, frozen_base
 from hyperloom.measure.tests._user_trees import operator_checkout
 from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom.cli import session as cli, options as cli_options, gpu_power_apply, run_defaults
+from hyperloom.inspector import cli as inspector_cli
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.blackboard.records import BaselineRecord
@@ -103,8 +105,8 @@ from hyperloom.blackboard.codec import decode, encode
 from hyperloom.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom.scheduling.budget import (
-    MB_CLOSE_GRACE_CAP_SECONDS,
-    MB_DEFAULT_MAX_HOURS,
+    CLOSE_GRACE_CAP_SECONDS,
+    DEFAULT_MAX_HOURS,
     ExploreCap,
     FinalWork,
 )
@@ -140,7 +142,7 @@ from hyperloom.session.manifest import SessionManifest, code_version, read_manif
 from hyperloom.session import llm as llm_module, local_peers, peers as peers_module, specialist_reach
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom.session.launch_isolation import LaunchIsolation, launch_isolation
-from hyperloom.session.local_peers import AGENTX_ENV
+from hyperloom.common.benchmark_config import AGENTX_ENV
 from hyperloom.session.peers import PeerFactory, PeersUnavailable
 from hyperloom.session.processes import SCHEDULER_BRANCH, ProcessRecord
 from hyperloom.session.reference import ReferenceSource
@@ -206,7 +208,7 @@ SCRIPTABLE_ARGS = [
 #: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
 ROUND_STATELESS_MODULES = (
-    "hyperloom.rounds.stop_attribution",
+    "hyperloom.rounds.round_stops",
     "hyperloom.rounds.runtime_findings",
 )
 IMPORT_PROBE = (
@@ -256,7 +258,7 @@ def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
             "mi300x",
             InferenceXShape(1024, 512, max_model_len=1024 + 512 + 4096),
         ),
-        max_hours=MB_DEFAULT_MAX_HOURS,
+        max_hours=DEFAULT_MAX_HOURS,
         max_gpu_hours=0.0,
         max_llm_usd=0.0,
         caps=RosterCaps(max_branches=4, max_k_per_branch=4, max_parallel_tests=4),
@@ -436,6 +438,18 @@ def test_a_custom_run_records_its_pins_as_given_even_a_link_whose_name_matters(t
     assert workload.operator.extra_env == (("PYTHONPATH", path_list), ("WEIGHTS", weights))
 
 
+def test_a_custom_run_takes_a_token_id_or_a_signed_url_as_a_pin(tmp_path: Path) -> None:
+    """A log masks a ``--*-token`` flag's argument and a URL's signature, but neither is a credential to refuse."""
+    gen_args = "--pad-token-id 0 --image-token 32000 --stop-token 2"
+    url = "https://bucket.example/w.safetensors?sig=abc123"
+    pins = ["--extra-env", f"GEN_ARGS={gen_args}", "--extra-env", f"WEIGHTS_URL={url}"]
+
+    workload = _settings(workload=_custom_args(tmp_path, *pins)).workload
+
+    assert workload.operator is not None
+    assert workload.operator.extra_env == (("GEN_ARGS", gen_args), ("WEIGHTS_URL", url))
+
+
 @pytest.mark.parametrize(
     ("extra", "message"),
     [
@@ -449,6 +463,7 @@ def test_a_custom_run_records_its_pins_as_given_even_a_link_whose_name_matters(t
         (["--extra-env", "CUSTOM_DIR=/x"], "--extra-env sets CUSTOM_DIR, which the measurement or the options own"),
         (["--extra-env", "HF_TOKEN=hf_x"], "--extra-env sets HF_TOKEN, a credential; keep a credential in the shell"),
         (["--extra-env", "STEPS=ghp_" + "q" * 36], "--extra-env sets STEPS, a credential"),
+        (["--extra-env", "GEN_ARGS=--api-key sk-" + "q" * 24], "--extra-env sets GEN_ARGS, a credential"),
     ],
 )
 def test_a_custom_run_refuses_what_its_script_may_not_be_given(tmp_path: Path, extra: list[str], message: str) -> None:
@@ -1103,6 +1118,34 @@ def test_a_person_shows_and_approves_a_session_s_review_and_a_second_decision_is
 def test_a_review_command_for_a_session_with_no_review_is_refused(tmp_path: Path) -> None:
     assert cli.main(["review", "--session", str(tmp_path), "show"]) == review.EXIT_REFUSED
     assert cli.main(["review", "--session", str(tmp_path), "reject", "--note", "no"]) == review.EXIT_REFUSED
+
+
+def test_inspect_serves_the_session_below_the_directory_given_with_no_environment_at_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = tmp_path / "model" / "MB-session"
+    session.mkdir(parents=True)
+    SessionLayout(session).manifest.write_text("{}")
+    served: list[tuple[Path, object]] = []
+    monkeypatch.setattr(inspector_cli, "serve", lambda session_dir, options: served.append((session_dir, options)))
+    for name in list(os.environ):
+        monkeypatch.delenv(name)
+
+    assert cli.main(["inspect", "--session-dir", str(tmp_path), "--replay", "--port", "0"]) == 0
+
+    [(session_dir, options)] = served
+    assert session_dir == session
+    assert (options.host, options.port, options.watch.replay) == ("127.0.0.1", 0, True)
+
+
+def test_inspect_help_names_its_options_and_a_missing_session_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_:
+        cli.main(["inspect", "--help"])
+    assert exit_.value.code == 0 and "--session-dir" in capsys.readouterr().out
+    assert cli.main(["inspect", "--session-dir", str(tmp_path)]) == 2
+    assert "no session (MB-manifest.json)" in capsys.readouterr().err
 
 
 def test_stopping_after_the_map_without_an_agent_or_with_a_map_given_is_a_usage_error(tmp_path: Path) -> None:
@@ -1923,8 +1966,8 @@ def test_a_dollar_cap_over_a_model_without_a_price_exits_two_before_creating_any
 @pytest.mark.parametrize(
     ("backend", "sdk_installed", "said"),
     [
-        ("gemini", True, "INFERENCE_OPTIMIZER_AGENT_BACKEND='gemini' not in"),
-        ("deepseek", False, "INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek requires the DeepSeek Harness SDK"),
+        ("gemini", True, "HYPERLOOM_AGENT_BACKEND='gemini' not in"),
+        ("deepseek", False, "HYPERLOOM_AGENT_BACKEND=deepseek requires the DeepSeek Harness SDK"),
     ],
     ids=["no-such-backend", "the-harness-without-its-sdk"],
 )
@@ -3014,7 +3057,7 @@ def test_run_without_resume_still_requires_the_model(
 def _installed(monkeypatch: pytest.MonkeyPatch, *frameworks: str) -> None:
     """This machine holds the packages of ``frameworks`` alone."""
 
-    def locate(layout: ComponentLayout) -> PackageBase:
+    def locate(layout: ComponentLayoutSpec) -> PackageBase:
         if layout.import_name not in frameworks:
             raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
         return PackageBase(layout.import_name, Path("/site-packages") / layout.import_name, None, None)
@@ -3451,7 +3494,7 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     for name in ("HYPERLOOM_MCP_PORT", "HYPERLOOM_MCP_TOKEN", "HYPERLOOM_EVENTS_DIR"):
         monkeypatch.delenv(name, raising=False)
     given.started(seconds_ago=600)
-    monkeypatch.setattr(hosted_run_module, "arm_grant_stop", given.stops.append)
+    monkeypatch.setattr(cli, "arm_grant_stop", given.stops.append)
     return given
 
 
@@ -3735,16 +3778,16 @@ def test_a_hosted_session_runs_as_many_tests_at_once_as_the_grant_has_cards_and_
 
 
 @pytest.mark.usefixtures("ready_environment")
-def test_a_grant_that_states_only_some_totals_ends_the_run_for_good_naming_them(
+def test_a_grant_that_states_only_its_runtime_ends_a_run_measured_in_sandboxes_for_good_naming_the_totals(
     host: Host, agent_cli: list[RunSettings], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HYPERLOOM_GRANT_LIMITS", json.dumps({"max_gpus": 4, "max_runtime_sec": 86400}))
+    monkeypatch.setenv("HYPERLOOM_GRANT_LIMITS", json.dumps({"max_runtime_sec": 86400}))
 
     assert cli.main(["hosted", "run"]) == cli.EXIT_USAGE
 
     document = host.exit_document()
     assert (document["final"], document["returncode"]) == (True, cli.EXIT_USAGE)
-    assert "states no max_sandboxes, gpu_hours" in str(document["error"])
+    assert "states only max_runtime_sec" in str(document["error"])
     assert agent_cli == [] and not any(host.workspace.iterdir())
 
 
@@ -3757,7 +3800,7 @@ def test_a_hosted_session_ends_a_close_grace_and_a_margin_before_the_grant_and_i
     assert cli.main(["hosted", "run"]) == 0
 
     [settings] = agent_cli
-    grace = MB_CLOSE_GRACE_CAP_SECONDS
+    grace = CLOSE_GRACE_CAP_SECONDS
     assert settings.max_hours == pytest.approx((3600 - grace - GRANT_MARGIN_SECONDS) / 3600, abs=0.01)
     assert host.stops == [pytest.approx(3600 - grace, abs=30)]
 
@@ -3789,7 +3832,7 @@ def test_the_grant_stop_counts_what_preparing_the_start_took(
 
     assert cli.main(["hosted", "run"]) == 0
 
-    assert host.stops == [pytest.approx(3600 - 900 - MB_CLOSE_GRACE_CAP_SECONDS, abs=30)]
+    assert host.stops == [pytest.approx(3600 - 900 - CLOSE_GRACE_CAP_SECONDS, abs=30)]
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -3800,7 +3843,7 @@ def test_a_hosted_session_ends_explore_a_final_reserve_before_the_grant_s_stop(
 
     assert cli.main(["hosted", "run"]) == 0
 
-    stop = created + GRANT["max_runtime_sec"] - MB_CLOSE_GRACE_CAP_SECONDS
+    stop = created + GRANT["max_runtime_sec"] - CLOSE_GRACE_CAP_SECONDS
     [cap] = EXPLORE_CAPS
     assert cap is not None
     for longest in (0.0, 1500.0):
@@ -3836,7 +3879,7 @@ def test_a_session_run_with_no_grant_has_no_explore_cap(
 @pytest.mark.parametrize(
     ("sections", "field"),
     [
-        ({"multibranch": None}, "multibranch.workload"),
+        ({"multibranch": {}}, "multibranch.workload"),
         ({"multibranch": {"max_branches": 3}}, "multibranch.workload"),
         ({"workload": {"isl": 1024, "osl": 512, "precision": "fp8"}}, "workload.conc"),
         ({"workload": {"conc": 16, "isl": 1024, "osl": 512}}, "workload.precision"),
@@ -4023,7 +4066,7 @@ def test_a_restart_finishes_the_session_an_earlier_start_began_and_ends_the_run_
 ) -> None:
     layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
-    host.spec(multibranch=None)
+    host.spec(multibranch={})
 
     assert cli.main(["hosted", "run"]) == 0
 
@@ -4153,7 +4196,7 @@ def test_a_restart_that_finishes_a_session_shares_it_with_the_group_first(
     monkeypatch.setattr(hosted_run_module, "share_with_the_group", shared.append)
     layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
-    host.spec(multibranch=None)
+    host.spec(multibranch={})
 
     assert cli.main(["hosted", "run"]) == 0
 
@@ -4487,7 +4530,7 @@ def test_a_spec_measured_locally_ends_by_the_earlier_of_its_hours_and_a_grants_r
     assert cli.main(["hosted", "run"]) == 0
 
     [settings] = agent_cli
-    grace = MB_CLOSE_GRACE_CAP_SECONDS
+    grace = CLOSE_GRACE_CAP_SECONDS
     expected = (left - grace - GRANT_MARGIN_SECONDS) / 3600 if hours is None else hours
     assert settings.max_hours == pytest.approx(expected, abs=0.01)
     assert host.stops == [pytest.approx(left - grace, abs=30)]
@@ -4616,7 +4659,7 @@ def test_a_restart_of_a_spec_measured_locally_finishes_the_session_on_this_conta
 
     assert cli.main(["hosted", "run"]) == 0
 
-    stop = created + GRANT["max_runtime_sec"] - MB_CLOSE_GRACE_CAP_SECONDS
+    stop = created + GRANT["max_runtime_sec"] - CLOSE_GRACE_CAP_SECONDS
     assert agent_cli == [_settings()] and loaded == [(_settings().workload, pytest.approx(stop, abs=1.0))], (
         "FINAL's tests on this container's cards end by the grant's stop, as in the grant's sandboxes"
     )
@@ -4742,7 +4785,7 @@ def handed(agent_binaries: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         return 0
 
     monkeypatch.setattr(cli, "run_session", run_session)
-    monkeypatch.setattr(hosted_run_module, "arm_grant_stop", started.stops.append)
+    monkeypatch.setattr(cli, "arm_grant_stop", started.stops.append)
     monkeypatch.setattr(local_peers, "machine_cards", _no_local_cards)
     return started
 
@@ -4863,7 +4906,7 @@ def test_a_hosted_run_ends_before_the_grant_and_is_stopped_a_grace_before_it(
     assert cli.main(["run", *WORKLOAD_ARGS, "--measurement", "hosted", "--max-hours", "0"]) == 0
 
     [(settings, _)] = handed.sessions
-    grace = MB_CLOSE_GRACE_CAP_SECONDS
+    grace = CLOSE_GRACE_CAP_SECONDS
     assert settings.max_hours == pytest.approx((3600 - grace - GRANT_MARGIN_SECONDS) / 3600, abs=0.01)
     assert handed.stops == [pytest.approx(3600 - grace, abs=30)]
 

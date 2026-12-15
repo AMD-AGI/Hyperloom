@@ -6,7 +6,7 @@
 import os
 import subprocess
 
-from hyperloom.sandbox import CommandResult, RunSettings, SandboxGone, SandboxUnavailable
+from hyperloom.sandbox.socket import CommandResult, RunSettings, SandboxGone, SandboxUnavailable
 
 #: The sandbox's own environment, which a command runs on.
 SANDBOX_ENV = {"PATH": os.environ["PATH"], "ROCR_VISIBLE_DEVICES": "6,7", "IMAGE_ONLY": "yes"}

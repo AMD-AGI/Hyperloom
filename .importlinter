@@ -40,6 +40,7 @@ name = hyperloom top-level packages depend downward only, and packages of one la
 type = layers
 layers =
     hyperloom.cli
+    hyperloom.inspector
     hyperloom.enablement
     hyperloom.scheduling
     hyperloom.session
@@ -53,7 +54,7 @@ layers =
     hyperloom.rounds
     hyperloom.agents
     hyperloom.contracts
-    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service | hyperloom.agent_runtime
+    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
@@ -67,7 +68,7 @@ unmatched_ignore_imports_alerting = error
 [importlinter:contract:kf-no-hyperloom]
 name = kernelforge does not depend on hyperloom
 type = forbidden
-# What the two packages share is the `hyperloom_common` package; nothing in the optimizer
+# What the two packages share is the `hyperloom_common` package; nothing in hyperloom
 # is KernelForge's to reach for.
 source_modules = kernelforge
 forbidden_modules = hyperloom
@@ -172,20 +173,7 @@ source_modules = hyperloom.common
 forbidden_modules =
     hyperloom.*
     kernelforge
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
-unmatched_ignore_imports_alerting = none
-
-
-[importlinter:contract:agents-independent]
-name = agent packages are independent
-type = independence
-# A new package under hyperloom/agents/ must be added here.
-modules =
-    hyperloom.agents.framework
-    hyperloom.agents.quantization
+    inference_suite
 ignore_imports =
     hyperloom.**.tests.** -> **
     hyperloom.tests.** -> **
@@ -240,7 +228,6 @@ source_modules =
     hyperloom.trace_analysis
     hyperloom.recipe_kb
     hyperloom.experience_kb_service
-    hyperloom.agent_runtime
     hyperloom.launch
     hyperloom.frameworks
     hyperloom.model_facts
@@ -327,8 +314,6 @@ allow_indirect_imports = True
 ignore_imports =
     hyperloom.**.tests.** -> **
     hyperloom.tests.** -> **
-    # The AgentX checkpoint reads aiperf's per-request export with the parser the suite's timeline owns.
-    hyperloom.rounds.workload.agentx_checkpoint -> inference_suite.telemetry.agentx_timeline
 unmatched_ignore_imports_alerting = none
 
 
@@ -367,7 +352,6 @@ ignore_imports =
     hyperloom.**.tests.** -> **
     hyperloom.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom_common.llm.llm_config -> hyperloom_common.llm.claude_oneshot
     kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate

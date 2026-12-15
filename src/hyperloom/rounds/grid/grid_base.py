@@ -42,12 +42,8 @@ from inference_suite.contracts import FailedStep
 
 from ..workload.agentx_checkpoint import AgentxCheckpoint, read_checkpoint
 from ..failed_step import failed_step_error_class
-from ..subprocess_kill import (
-    AGENTX_EARLY_STOP_RETURNCODE,
-    ORCHESTRATOR_CANCELLED_RETURNCODE,
-    SESSION_TIME_EXHAUSTED_RETURNCODE,
-    sync_agentx_phase_wait,
-)
+from ..round_stops import AGENTX_EARLY_STOP_RETURNCODE, STOPPED_BY_FAILED_STEP
+from ..subprocess_kill import sync_agentx_phase_wait
 from ..suite.held_test import HeldPass, HeldRound
 from ..suite.rounds import RUN_DIR_PREFIX, SuiteRound, SuiteRoute, deadline_unix, point_server
 from ..suite.rounds import run_suite_round
@@ -132,10 +128,6 @@ class GridRound:
 
 
 _FAILED_RETURNCODE = 1
-_STOPPED_BY_THE_RUN: Mapping[FailedStep, int] = {
-    FailedStep.DEADLINE_EXHAUSTED: SESSION_TIME_EXHAUSTED_RETURNCODE,
-    FailedStep.CANCELLED: ORCHESTRATOR_CANCELLED_RETURNCODE,
-}
 
 
 @dataclass(frozen=True)
@@ -170,7 +162,8 @@ def run_grid_suite_round(
     detail = report.failure_detail or report.failed_step.value
     if _stopped_by_checkpoint(round_):
         return SuiteRoundExit(AGENTX_EARLY_STOP_RETURNCODE, run_dir, detail)
-    return SuiteRoundExit(_STOPPED_BY_THE_RUN.get(report.failed_step, _FAILED_RETURNCODE), run_dir, detail)
+    stopped = STOPPED_BY_FAILED_STEP.get(report.failed_step)
+    return SuiteRoundExit(_FAILED_RETURNCODE if stopped is None else stopped.returncode, run_dir, detail)
 
 
 def _held_round(round_: GridRound, env_drop: frozenset[str]) -> HeldRound:

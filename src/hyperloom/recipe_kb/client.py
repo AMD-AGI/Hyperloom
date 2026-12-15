@@ -27,7 +27,6 @@ from .models import (
     RemoteWriteResult,
     validate_relative_path,
 )
-from .sanitize import sanitize_shared_knowledge
 from .document import has_replay_material
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -393,8 +392,6 @@ class RemoteRecipeClient:
                 primary_value=score,
             )
 
-        # Defense in depth at the final shared-store boundary.
-        bundle.knowledge = sanitize_shared_knowledge(bundle.knowledge)
         bundle.validate()
         if not has_replay_material({"knowledge": bundle.knowledge}):
             log.error(

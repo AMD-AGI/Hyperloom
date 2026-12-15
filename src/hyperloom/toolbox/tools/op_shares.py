@@ -72,7 +72,7 @@ def read_op_shares(result: Mapping[str, Any], limit: int = MAX_OP_SHARES) -> dic
     degraded one.
     """
     table = _share_table(result)
-    if table is None or degraded_reason(result):
+    if table is None:  # the digest names no table when its window is degraded
         return {}
     shares: dict[str, float] = {}
     for row in _table_rows(table):

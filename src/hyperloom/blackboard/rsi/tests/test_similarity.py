@@ -12,7 +12,6 @@ import pytest
 from hyperloom.blackboard.rsi.similarity import (
     AGENTX,
     INFERENCEX,
-    SCRIPTABLE,
     TaskConditions,
     differing_conditions,
     prompt_dataset_of,
@@ -21,6 +20,7 @@ from hyperloom.blackboard.rsi.similarity import (
     workload_kind,
 )
 from hyperloom.blackboard.rsi.tests.trees import TASK
+from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.blackboard.tests.factories import profile
 
 
@@ -66,7 +66,7 @@ def test_a_trace_replay_and_a_fixed_length_workload_share_nothing_however_alike_
 def test_a_scriptable_session_shares_nothing_with_a_serving_one() -> None:
     script = task_conditions(profile(framework="xdit", isl=None, osl=None))
 
-    assert workload_kind(script) == SCRIPTABLE and "objective" not in script.labels
+    assert workload_kind(script) == WorkloadKind.SCRIPTABLE.value and "objective" not in script.labels
     for serving in (task_conditions(profile()), task_conditions(profile(isl=None, osl=None))):
         assert task_similarity(script, serving) == 0.0
     assert task_similarity(script, script) == pytest.approx(1.0)

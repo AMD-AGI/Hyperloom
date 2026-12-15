@@ -27,7 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"
 DEMOS = ("hyperloom-qwen3-8b-3h", "hyperloom-qwen3-14b-fp8-12h", "hyperloom-custom-advanced")
 #: The multi-branch commands the skill runs: ``hyperloom run``, ``final-only`` and ``review`` hand over to the first three.
-MB_COMMANDS = ("run", "final-only", "review", "conc-sweep")
+COMMANDS = ("run", "final-only", "review", "conc-sweep")
 #: Options of the other programs the skill runs: ``docker run`` for the container, ``docker ps`` in the GPU probe, and
 #: the installer.
 OTHER_PROGRAMS_OPTIONS = frozenset(
@@ -49,7 +49,7 @@ _RUN_FLAGS_BLOCK = re.compile(r"^```bash\n(RUN_FLAGS=\(.*?)^```", re.MULTILINE |
 def _accepted() -> set[str]:
     commands = next(action for action in build_parser()._actions if isinstance(action, argparse._SubParsersAction))
     return {
-        option for name in MB_COMMANDS for action in commands.choices[name]._actions for option in action.option_strings
+        option for name in COMMANDS for action in commands.choices[name]._actions for option in action.option_strings
     }
 
 

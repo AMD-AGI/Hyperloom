@@ -21,14 +21,13 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.measure.compile import EnvironmentCompiler, LocalBlobStore, PackageLocator, locate_installed_package
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.points import CanonicalMeasurement
 from hyperloom.contracts.fork import ForkAdmission, ForkRequest, RepairRequest
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
-from hyperloom.contracts.toolbox import SCOPE_SPECIALIST
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.repo.git_repo import GitExperimentRepo
 from hyperloom.rulegate.gate import RuleGate
@@ -102,7 +101,7 @@ class Specialist:
     def __init__(self, stack: Stack, branch: str) -> None:
         self.branch = branch
         self._url = stack.server.url
-        self._token = stack.tokens.issue(branch, frozenset({SCOPE_SPECIALIST})).token
+        self._token = stack.tokens.issue(branch).token
 
     def _post(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
@@ -153,7 +152,7 @@ async def build_stack(root: Path, variant: Variant, baseline: Recipe, *, k: int 
             poll_interval_sec=variant.poll_interval_sec,
         ),
     )
-    server = McpServer(McpServerConfig(), campaign="integration")
+    server = McpServer(campaign="integration")
     register_specialist_tools(
         server,
         toolbox=toolbox,

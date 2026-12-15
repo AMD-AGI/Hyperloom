@@ -26,7 +26,6 @@ _DIRS = (
     "MB-branches",
     "MB-toolbox",
     "MB-integration",
-    "MB-final",
     "MB-reports",
     "MB-logs",
 )
