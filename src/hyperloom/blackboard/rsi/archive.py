@@ -166,13 +166,11 @@ class TreeBranch:
 class MeasurementNoise:
     """How noisy the session measured its throughput, and where.
 
-    ``dispersion_pct`` is the baseline's dispersion over ``samples`` measurements; ``noise_band_pct`` the band the
-    session graded under, when it recorded one; ``environment`` where it measured: :data:`SINGLE_HOST` when every
+    ``dispersion_pct`` is the baseline's dispersion over ``samples`` measurements; ``environment`` where it measured: :data:`SINGLE_HOST` when every
     baseline measurement ran on one node, whatever its backend, else the backends it used, joined by ``+``.
     """
 
     dispersion_pct: float | None = None
-    noise_band_pct: float | None = None
     samples: int = 0
     environment: str = ""
 
