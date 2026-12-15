@@ -7,15 +7,16 @@ myst:
 
 # Hyperloom experience KB service
 
-The Experience KB stores one immutable Experience per measured Framework
-attempt and serves them back to later decisions. It ships inside Hyperloom as
+The Experience KB stores immutable Experiences (a session's tests and its
+specialists' learnings, and Forge runs) and serves them back to later
+decisions. It ships inside Hyperloom as
 the `hyperloom_kb` package.
 
 Every workspace runs its own local service. Runs read from it and write to it;
 nothing else.
 
-What a run records, and how an attempt becomes an Experience, is in
-[Framework Experience publication](../experience-kb-framework.md). The record
+What a session records, and how a test becomes an Experience, is in
+[Experience publication](experience-kb-publication.md). The record
 itself is in [Experience schema](experience-kb-schema.md), and writing
 Experiences from other logs in [Experience collection](experience-kb-collect.md).
 
@@ -115,9 +116,9 @@ its own, so a command from a shell never stops the service a running session
 reads from.
 
 No Experience KB problem stops a run. A session launch whose service cannot
-start, whose `.env` names the service without its token, or whose packaged
-mapping cannot load logs a warning and continues: reads return nothing,
-and writes wait in the spool until a later launch finds the service serving.
+start, or whose `.env` names the service without its token, logs a warning and
+continues: reads return nothing, and writes wait in the spool until the next
+session's CLOSE, or `hyperloom-kb-collect`, finds the service serving.
 A read the service cannot answer, even one cut off mid-response, leaves the
 prompt as it would be without the Experience KB.
 
@@ -316,9 +317,7 @@ Experience.
 With `render_budget_chars`, a record is never cut: one that does not fit is
 left out and the records ranked after it that still fit are rendered,
 `rendered_refs` names only the records rendered, and `warnings` carries
-`render_budget_reached`. Hyperloom asks
-for 40,000 characters, so the block a specialist prompt carries stays
-bounded whatever the records hold.
+`render_budget_reached`.
 
 Each item in `experiences`, and in `/v1/list`, is a summary: `experience_id`,
 `source_run_id`, `identity` (the conditions the record was measured under, as
@@ -390,8 +389,8 @@ Experience KB code it runs.
   `publish()` without a request until `flush_spool()` delivers one.
 - `flush_spool()` replays spooled writes and stops at the first retryable
   failure; spool files the service rejects for good move to `spool/rejected/`,
-  and a spooled file no remaining write names is removed. Hyperloom flushes at
-  every launch.
+  and a spooled file no remaining write names is removed. A session's CLOSE
+  and `hyperloom-kb-collect` flush before they write.
 - `write()` sends the files the service lacks, then the record, raises on any
   failure, and never spools.
 - Every request carries a fresh `X-Request-ID`, and every `RemoteClientError`

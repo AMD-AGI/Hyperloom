@@ -153,8 +153,10 @@ syncs each by its `schema_ref` (see [Schemas](experience-kb.md#schemas)).
 
 ### Packaged declaration: `inference-recipe-v1`
 
-A multi-branch session's `multibranch-notebook-v1` mapping writes Hyperloom's
-declaration, which is the service's default read schema:
+A session's `multibranch-notebook-v1` mapping writes an InferenceX session's
+tests, all but its kernel changes, under Hyperloom's declaration, which is the
+service's default read schema (the other tests and the learnings go to the
+`multibranch-recipe-v1` and `multibranch-learning-v1` declarations):
 
 | Category | Fields |
 |---|---|

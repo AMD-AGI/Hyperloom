@@ -2,10 +2,10 @@
 myst:
     html_meta:
         "description": "Learn how a Hyperloom session publishes what its tests and specialists learnt to the Experience KB at CLOSE, and how later sessions read it back."
-        "keywords": "Hyperloom, Framework Experience, Knowledge Base, Experience KB, experience publication, specialist learnings, recall"
+        "keywords": "Hyperloom, Knowledge Base, Experience KB, experience publication, specialist learnings, recall"
 ---
 
-# Hyperloom framework experience publication
+# Experience publication
 
 A session publishes what its tests and its specialists learnt to the
 workspace's Experience KB at CLOSE, and its specialists read what earlier
@@ -19,7 +19,7 @@ and the read of each branch (`blackboard/knowledge/recall.py`,
 Experiences -- which fields become identity, baseline, change and outcome, and
 which tests are fit to publish -- is the packaged mappings under
 `blackboard/knowledge/mappings/` (see
-[Experience collection](reference/experience-kb-collect.md)).
+[Experience collection](experience-kb-collect.md)).
 
 ## What a session publishes
 
@@ -67,7 +67,7 @@ and `experience_kb_learnings.json`. A receipt lists each test or learning as
 collected (with its Experience id and write status), skipped (with the
 mapping's reason), or errored. The outcome of each write is also under
 `exports.knowledge` in `MB-report.json` and `close.knowledge` in
-[`session_breakdown.json`](reference/session-breakdown.md).
+[`session_breakdown.json`](session-breakdown.md).
 
 ## What a session reads
 
@@ -93,8 +93,8 @@ A read records the Experiences the service rendered into it as
 
 Publications go to the workspace's local Experience KB service, which the
 session starts when it is not serving; while it cannot start, reads come back
-empty and CLOSE's writes wait in the workspace's spool, which the next launch
-delivers. Its configuration and its HTTP API are in
-[Experience KB service](reference/experience-kb.md).
+empty and CLOSE's writes wait in the workspace's spool, which the next
+session's CLOSE, or `hyperloom-kb-collect`, delivers. Its configuration and its
+HTTP API are in [Experience KB service](experience-kb.md).
 
 Publication and reads are disabled only when `HYPERLOOM_KB_URL` is unset.
