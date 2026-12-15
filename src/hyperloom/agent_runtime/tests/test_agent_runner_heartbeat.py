@@ -12,8 +12,8 @@ from pathlib import Path
 
 from hyperloom.hosted.mcp_server import SPECIALIST_KIND, McpServer, McpServerConfig
 from hyperloom.agent_runtime.agent_runner import LOST_AFTER_SEC
-from hyperloom.agent_runtime.agent_backend import DEFAULT_MCP_TOKEN_ENV, McpEndpoint
-from hyperloom.agent_runtime.tests._agent_fixtures import make_runner, make_spec
+from hyperloom.agent_runtime.agent_backend import McpEndpoint
+from hyperloom.agent_runtime.tests._agent_fixtures import TOKEN_ENV, make_runner, make_spec
 
 # A stand-in for the agent CLI: it reads the MCP file the runner passed with --mcp-config, expands ${VAR} in the
 # header from its own environment the way the CLIs do, and makes one blocking tool call.
@@ -49,8 +49,8 @@ async def test_the_mcp_services_beat_keeps_a_session_in_a_call_from_being_judged
             workspace,
             task_id="s1",
             code=AGENT,
-            env={"PATH": os.environ.get("PATH", ""), DEFAULT_MCP_TOKEN_ENV: token},
-            mcp_servers=(McpEndpoint("tools", server.url, DEFAULT_MCP_TOKEN_ENV),),
+            env={"PATH": os.environ.get("PATH", ""), TOKEN_ENV: token},
+            mcp_servers=(McpEndpoint("tools", server.url, TOKEN_ENV),),
             heartbeat_sink=lambda beat: server.attach_heartbeat("s1", beat),
         )
         handle = await runner.launch(spec)

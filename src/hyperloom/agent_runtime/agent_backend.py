@@ -21,9 +21,6 @@ if TYPE_CHECKING:
 
 MCP_CONFIG_FLAG = "--mcp-config"
 
-#: Environment variable that carries a specialist's MCP bearer token when its endpoint names no other.
-DEFAULT_MCP_TOKEN_ENV = "HYPERLOOM_SPECIALIST_MCP_TOKEN"
-
 ISOLATED = "isolated"
 
 #: Refreshes a session's liveness; safe to call from any thread, a no-op once the session is over.
@@ -45,7 +42,7 @@ class McpEndpoint:
     """Server name in the CLI configuration."""
     url: str
     """MCP service address."""
-    token_env: str = DEFAULT_MCP_TOKEN_ENV
+    token_env: str
     """Environment variable holding the bearer token; the token itself lives only there."""
 
 
@@ -130,7 +127,6 @@ class LaunchBackend(ABC):
 
 
 __all__ = [
-    "DEFAULT_MCP_TOKEN_ENV",
     "ISOLATED",
     "MCP_CONFIG_FLAG",
     "AgentConfigError",

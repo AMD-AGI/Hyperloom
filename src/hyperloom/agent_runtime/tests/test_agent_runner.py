@@ -27,7 +27,7 @@ from hyperloom.agent_runtime import reap as reap_module
 from hyperloom.agent_runtime.reap import ReapPolicy, reap
 from hyperloom.agent_runtime.reap_watch import ReapWatch
 from hyperloom.agent_runtime.agent_runner import LOST_AFTER_SEC, AgentEnded, Liveness
-from hyperloom.agent_runtime.agent_backend import AgentConfigError, McpEndpoint
+from hyperloom.agent_runtime.agent_backend import AgentConfigError
 from hyperloom.agent_runtime.tests._agent_fixtures import (
     child_argv,
     make_runner,
@@ -631,10 +631,6 @@ async def test_codex_gets_a_private_codex_home_even_without_mcp_servers(tmp_path
     await wait_finished(runner, handle)
     await runner.collect(handle)
     assert (ws / "home.txt").read_text() == str(ws / ".codex")
-
-
-async def test_default_token_variable_matches_the_tool_layer() -> None:
-    assert McpEndpoint("tools", "http://x").token_env == "HYPERLOOM_SPECIALIST_MCP_TOKEN"
 
 
 async def test_a_fired_cancel_scope_stops_the_session_and_kills_its_tree(tmp_path: Path) -> None:
