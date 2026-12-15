@@ -12,13 +12,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from hyperloom.contracts.measurement import RoundPhase
 from hyperloom.measure.socket import TestOutcome
 
-__all__ = ["ACCURACY_PHASE", "ROUNDS_FILE", "rounds_document", "write_rounds"]
+__all__ = ["ROUNDS_FILE", "rounds_document", "write_rounds"]
 
 ROUNDS_FILE = "rounds.json"
-#: The phase of the round that evaluates accuracy; its entry also lists the scores, as ``AccuracyValue`` documents.
-ACCURACY_PHASE = "accuracy"
 
 
 def rounds_document(outcome: TestOutcome | None, files_dir: Path) -> list[dict[str, object]]:
@@ -35,13 +34,13 @@ def rounds_document(outcome: TestOutcome | None, files_dir: Path) -> list[dict[s
             continue  # a round that wrote elsewhere has nothing in the result to point at
         entry: dict[str, object] = {
             "point": round_.point,
-            "phase": round_.phase,
+            "phase": RoundPhase(round_.phase).value,
             "dir": relative.as_posix(),
             "returncode": round_.returncode,
         }
         if round_.nonfatal_warnings:
             entry["nonfatal_warnings"] = list(round_.nonfatal_warnings)
-        if round_.phase == ACCURACY_PHASE:
+        if round_.phase == RoundPhase.ACCURACY:  # its entry also lists the scores, as ``AccuracyValue`` documents
             entry["accuracy"] = [value.to_document() for value in round_.accuracy]
         entries.append(entry)
     return entries

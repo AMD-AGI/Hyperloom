@@ -67,7 +67,7 @@ from hyperloom.measure.long_context.held import (
     run_held_checks,
     served_by,
 )
-from hyperloom.measure.local_outcome import ACCURACY, Run, ended, is_failure, stamped_phases, test_failed
+from hyperloom.measure.local_outcome import Run, ended, is_failure, stamped_phases, test_failed
 from hyperloom.measure.long_context import staging as long_context_staging
 from hyperloom.measure.long_context.prompts import PromptSetError
 from hyperloom.measure.long_context.rounds import Serving
@@ -113,10 +113,11 @@ _GRID = "grid"
 _CASE_TIMEOUT_SEC = 600.0
 _CASE_TIME_SHARE = 0.8
 _TEST = "test"
+_ACCURACY = "accuracy"
 #: The kinds of ``TestCall`` this backend runs; a toolbox refuses any other at acceptance.
-SUPPORTED_KINDS = (_TEST, ACCURACY, _PROFILE, _REPRO)
+SUPPORTED_KINDS = (_TEST, _ACCURACY, _PROFILE, _REPRO)
 #: The kinds of test whose compiled code another test may be given: a profile or a repro ran under other settings.
-_CONTRIBUTING = frozenset({_TEST, ACCURACY})
+_CONTRIBUTING = frozenset({_TEST, _ACCURACY})
 
 #: The old flow reads the process environment, so two tests in one process would see each other's settings.
 _PROCESS_LOCK = threading.Lock()
@@ -245,7 +246,7 @@ def _validate(call: TestCall) -> None:
         raise TestCallRefused("a test needs at least one measurement point")
     if call.prep == _GRID and len(call.points) != 1:
         raise TestCallRefused(f"a single-point test has exactly one point, got {len(call.points)}")
-    if call.kind == ACCURACY and not call.accuracy:
+    if call.kind == _ACCURACY and not call.accuracy:
         raise TestCallRefused("an accuracy test must ask for accuracy")
     if call.kind == _PROFILE:
         _validate_profile(call)

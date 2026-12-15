@@ -35,6 +35,7 @@ import yaml
 from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.common.outside_facts import ENV_CONC
 from hyperloom.contracts.measurement import (
+    RoundPhase,
     CARD_FOREIGN,
     CARD_UNKNOWN,
     CARD_UNOBSERVABLE,
@@ -122,8 +123,6 @@ OUTPUTS_DIR = "tests"
 _MANIFEST = "manifest.json"
 _UNFINISHED = (STATE_SUBMITTED, STATE_SENT)
 _SWEEP = "conc_sweep"
-_ACCURACY = "accuracy"
-_MEASURE = "measure"
 _UTF8 = "utf-8"
 #: A profiled round, and a repro case's server, run once with no warmup: neither is a statistic. A scriptable test runs
 #: none either: its script warms itself up before the runs it times, and a warmup round would load the model again.
@@ -489,7 +488,7 @@ class HostedExecutor:
         if self._workload is not WorkloadKind.AGENTX or request.purpose is not Purpose.BASELINE:
             return ""
         for item in outcome.rounds:
-            if item.phase != _MEASURE:
+            if item.phase != RoundPhase.MEASURE:
                 continue
             try:
                 reason = baseline_prefix_cache_refusal(Path(item.output_dir))
@@ -711,7 +710,7 @@ def _measured_values(
     if request.kind in UNMEASURED_KINDS:
         return (), ()
     rounds = _round_values(outcome.rounds, accepted.points)
-    if not any(r.phase == _MEASURE for r in rounds):
+    if not any(r.phase == RoundPhase.MEASURE for r in rounds):
         raise MeasurementRefused("the verified result holds no readable measured round")
     return rounds, _accuracy_values(outcome.rounds, wanted=request.accuracy)
 
@@ -851,7 +850,7 @@ def _card_warnings(state: str, reason: str | None) -> tuple[str, ...]:
 
 
 def _scores_of(rounds: tuple[RoundOutcome, ...]) -> tuple[AccuracyValue, ...]:
-    return tuple(value for r in rounds if r.phase == _ACCURACY for value in r.accuracy)
+    return tuple(value for r in rounds if r.phase == RoundPhase.ACCURACY for value in r.accuracy)
 
 
 def _accuracy_values(rounds: tuple[RoundOutcome, ...], *, wanted: bool) -> tuple[AccuracyValue, ...]:
@@ -860,7 +859,7 @@ def _accuracy_values(rounds: tuple[RoundOutcome, ...], *, wanted: bool) -> tuple
     A request that asked for accuracy and got no round, or a round with no score, is not a result: a test that
     "succeeds" without the number it was run for would be read as a pass of the accuracy gate.
     """
-    evaluated = [r for r in rounds if r.phase == _ACCURACY]
+    evaluated = [r for r in rounds if r.phase == RoundPhase.ACCURACY]
     if not wanted:
         return ()
     if not evaluated:
@@ -879,7 +878,7 @@ def _round_values_at(rounds: tuple[RoundOutcome, ...], concurrencies: tuple[int 
     """:func:`_round_values` for a sheet whose points' concurrencies are already known, in order."""
     values = []
     for item in rounds:
-        if item.phase not in ("warmup", _MEASURE):
+        if item.phase not in (RoundPhase.WARMUP, RoundPhase.MEASURE):
             continue
         concurrency = concurrencies[item.point] if item.point < len(concurrencies) else None
         value = _round_value(item.phase, Path(item.output_dir), concurrency)
@@ -898,7 +897,7 @@ def _round_measurement(round_dir: Path) -> dict[str, Any] | None:
         return None
 
 
-def _round_value(phase: str, round_dir: Path, concurrency: int | None) -> RoundValue | None:
+def _round_value(phase: RoundPhase, round_dir: Path, concurrency: int | None) -> RoundValue | None:
     """The value of the round that landed in ``round_dir``, its metrics the measurement's finite numbers and the two a
     power budget reads (:func:`round_power_metrics`); ``None`` when its report is missing or invalid."""
     measurement = _round_measurement(round_dir)

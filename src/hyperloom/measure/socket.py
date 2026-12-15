@@ -16,7 +16,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef, FailureClass, PhaseTiming, SandboxFacts
+from hyperloom.contracts.measurement import (
+    AccuracyValue,
+    AttachmentRef,
+    FailureClass,
+    PhaseTiming,
+    RoundPhase,
+    SandboxFacts,
+)
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.phases import PhaseRecorder
@@ -40,7 +47,6 @@ __all__ = [
 
 Prep = Literal["grid", "conc_sweep"]
 Kind = Literal["test", "profile", "accuracy", "repro"]
-Phase = Literal["warmup", "measure", "accuracy"]
 
 
 @dataclass(frozen=True)
@@ -164,7 +170,7 @@ class RoundOutcome:
     """
 
     point: int
-    phase: Phase
+    phase: RoundPhase
     output_dir: Path
     returncode: int
     accuracy: tuple[AccuracyValue, ...] = ()

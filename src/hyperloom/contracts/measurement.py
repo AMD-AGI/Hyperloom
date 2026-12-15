@@ -88,6 +88,14 @@ _REQUEST_COUNTS = (
 )
 
 
+class RoundPhase(str, Enum):
+    """What one benchmark round of a test was for."""
+
+    WARMUP = "warmup"
+    MEASURE = "measure"
+    ACCURACY = "accuracy"
+
+
 class TestKind(str, Enum):
     """The kind of test; ``SWEEP`` runs a candidate over the workload's whole concurrency range (final selection)."""
 
@@ -417,14 +425,14 @@ class RoundValue:
     or unit change, so a consumer reads them with the names of ``hyperloom.common.perf_metric``.
     """
 
-    phase: Literal["warmup", "measure"]
+    phase: RoundPhase
     concurrency: int | None = None
     metrics: Mapping[str, float] = field(default_factory=dict)
     completed_requests: int | None = None
     failed_requests: int | None = None
 
     def __post_init__(self) -> None:
-        if self.phase not in ("warmup", "measure"):
+        if self.phase not in (RoundPhase.WARMUP, RoundPhase.MEASURE):
             raise MeasurementError(f"a round phase must be 'warmup' or 'measure', got {self.phase!r}")
         _optional_int(self.concurrency, "concurrency", minimum=1)
         _optional_int(self.completed_requests, "completed_requests")
@@ -435,7 +443,7 @@ class RoundValue:
 
     def to_document(self) -> dict[str, object]:
         return {
-            "phase": self.phase,
+            "phase": RoundPhase(self.phase).value,
             "concurrency": self.concurrency,
             "metrics": dict(sorted(self.metrics.items())),
             "completed_requests": self.completed_requests,
@@ -1101,6 +1109,7 @@ class TestResult:
 
 
 __all__ = [
+    "RoundPhase",
     "REPRO_CASE_SCRIPT",
     "CARD_CLEAN",
     "CARD_FOREIGN",

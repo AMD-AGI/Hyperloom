@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from hyperloom.contracts.measurement import AccuracyValue, FailureClass, SandboxFacts
+from hyperloom.contracts.measurement import AccuracyValue, FailureClass, RoundPhase, SandboxFacts
 from hyperloom.measure import bundle as bundle_mod
 from hyperloom.measure.archive import ARCHIVE_FAILED, MANIFEST_NAME as ARCHIVED_MANIFEST, ArchiveError, DirResultArchive
 from hyperloom.measure.bundle import (
@@ -1139,7 +1139,7 @@ def _rounds_of(verified: VerifiedBundle, output: Path) -> tuple[RoundOutcome, ..
         rounds = tuple(
             RoundOutcome(
                 int(r["point"]),
-                r["phase"],
+                RoundPhase(r["phase"]),
                 output / r["dir"],
                 int(r["returncode"]),
                 tuple(AccuracyValue.from_document(v) for v in r.get("accuracy", ())),
@@ -1154,7 +1154,7 @@ def _rounds_of(verified: VerifiedBundle, output: Path) -> tuple[RoundOutcome, ..
     reports = sorted(
         path for path in listed if Path(path).name == REPORT_FILE and WARMUP_ROUND_DIR not in Path(path).parts
     )
-    return tuple(RoundOutcome(0, "measure", output / Path(path).parent, returncode) for path in reports)
+    return tuple(RoundOutcome(0, RoundPhase.MEASURE, output / Path(path).parent, returncode) for path in reports)
 
 
 def _already_landed(verified: VerifiedBundle, output: Path) -> bool:

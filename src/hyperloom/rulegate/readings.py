@@ -16,11 +16,10 @@ from hyperloom.common.perf_metric import (
     GRADED_UNSERVED_REQUESTS,
     decode_speed_of,
 )
-from hyperloom.contracts.measurement import RequestClasses, RoundValue, TestResult, Validity
+from hyperloom.contracts.measurement import RequestClasses, RoundPhase, RoundValue, TestResult, Validity
 from hyperloom.rulegate.inferencex import InferenceXReading
 from hyperloom.rulegate.power import PowerReading
 
-_MEASURE = "measure"
 #: Requests answered with output tokens the client still counted failed, summed over the measured rounds.
 GRADED_SHORT_REQUESTS = "graded_short_requests"
 
@@ -138,7 +137,7 @@ def _inferencex(result: TestResult, throughput: float, score: float | None) -> I
 
 def _measured(result: TestResult) -> list[RoundValue]:
     _require_measurement(result)
-    return [r for r in result.rounds if r.phase == _MEASURE]
+    return [r for r in result.rounds if r.phase == RoundPhase.MEASURE]
 
 
 def _graded(result: TestResult, concurrency: int) -> list[RoundValue]:
