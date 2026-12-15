@@ -35,13 +35,10 @@ bounds the session together with the spec's `budget.max_hours`; see
 Once read, every host-only input above is removed from the process environment (`take_host_info`), so a child process started
 without an explicit `env=` does not inherit it; `HostInfo` holds the values and code passes them on. `NODE_NAME` and `CLAW_SESSION_ID`
 stay, because other code reads them. The sandbox keys are held in an object that prints as
-`Secret(<redacted>)`, and are also on the credential list in `hyperloom.common.env_safety`. `HYPERLOOM_EVENTS_DIR`,
-`HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT` and `HYPERLOOM_MCP_TOKEN`, inputs of the retired single-session flow, and
-`HYPERLOOM_SANDBOX_KEY_SUBRUN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT_URL_S3` and
-`AWS_REGION`, which no hosted run uses, are no longer read or checked; a host that still sets them is harmless, since they are
-removed from the environment with the others and no child process inherits them, which also means a hosted run
-cannot route Claude through AWS Bedrock (`CLAUDE_CODE_USE_BEDROCK`). `HYPERLOOM_MCP_PUBLIC_URL`,
-`HYPERLOOM_RESULT_ARCHIVE` and `HYPERLOOM_SANDBOX_WORKSPACE` are neither read nor removed: no host sets them.
+`Secret(<redacted>)`, and are also on the credential list in `hyperloom.common.env_safety`. A hosted run also removes
+`HYPERLOOM_EVENTS_DIR`, `HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT`, `HYPERLOOM_MCP_TOKEN`, `HYPERLOOM_SANDBOX_KEY_SUBRUN`,
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT_URL_S3` and `AWS_REGION` without reading
+them, so no child process inherits them and a hosted run cannot route Claude through AWS Bedrock (`CLAUDE_CODE_USE_BEDROCK`).
 
 `HYPERLOOM_SANDBOX_METADATA` is for a sandbox service that chooses where a sandbox runs, or how, from the create's
 metadata: put the pair that service reads there, for example
