@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Run a Hyperloom session with hyperloom run: the environment it needs, its options grouped by what they control, resuming and finishing a session, the concurrency sweep, and the launcher contract."
-        "keywords": "Hyperloom, hyperloom run, session, multi-branch, MB, hyperloom-multibranch, RSI archive, runner cache, Recipe KB, AgentX"
+        "keywords": "Hyperloom, hyperloom run, session, multi-branch, RSI archive, runner cache, Recipe KB, AgentX"
 ---
 # Run a Hyperloom session
 
@@ -22,6 +22,7 @@ The session directory is created under `USER_DATA_PATH` and its path is printed 
 launch line a launcher reads (see [Launcher contract](#launcher-contract)).
 
 To have an agent launch and watch the session, give it the `hyperloom-run` skill with the workload:
+`.agents/skills/hyperloom-run/SKILL.md`, `.claude/skills/hyperloom-run/SKILL.md` or
 `.cursor/skills/hyperloom-run/SKILL.md` in a `pip install --target .` workspace,
 [`src/hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md)
 in a source checkout. The skill runs `install.sh` in the agent's own shell before every launch, as that shell does
@@ -29,14 +30,14 @@ not inherit the environment sourced during installation.
 
 ## Starting a session with `hyperloom run`
 
-`hyperloom run` (also `python -m hyperloom run`) is `hyperloom-multibranch run`, installed with Hyperloom,
-with one default changed: **it opens one branch, where `hyperloom-multibranch run` opens four.** The same command
-line therefore gives a different session under each name; pass `--max-branches N` to either for the same one. The
-other subcommands of `hyperloom-multibranch` are `review` (see [Review the agent map](multibranch-review-gate.md)),
-`final-only`, `conc-sweep SESSION_DIR` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)) and
-`hosted run` (a session a host injects, measured in the grant's sandboxes or, when its spec says
-`placement.measurement: local`, on the app container's own cards; see
-[Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md)).
+`hyperloom run` (also `python -m hyperloom run`) opens one branch unless `--max-branches N` gives more. The other
+session commands are `review` (see [Review the agent map](multibranch-review-gate.md)), `final-only`,
+`conc-sweep SESSION_DIR` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)) and `hosted run` (a
+session a host injects, measured in the grant's sandboxes or, when its spec says `placement.measurement: local`, on the
+app container's own cards; see [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md)).
+
+`hyperloom-multibranch` is the same command with a default of 4 branches: `hyperloom-multibranch run` opens four
+where `hyperloom run` opens one, and either name continues, finishes or sweeps a session the other started.
 
 ```bash
 hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
@@ -48,17 +49,15 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   `--autonomous-agent` each take a branch: more than one of them in total is a usage error unless `--max-branches`
   makes room.
 - **Resume, finish and sweep:** `hyperloom run --resume SESSION_DIR`, `hyperloom final-only SESSION_DIR` and
-  `hyperloom conc-sweep SESSION_DIR` are `hyperloom-multibranch run --resume`, `final-only` and `conc-sweep`. Either
-  name continues, finishes or sweeps a session the other started, on the branch count its manifest holds.
+  `hyperloom conc-sweep SESSION_DIR` run on the branch count the session's manifest holds.
 - **The command behind it:** `hyperloom run`, `hyperloom final-only`, `hyperloom conc-sweep`, `hyperloom review`,
-  `hyperloom inspect` and `hyperloom enablement` run the session command (`hyperloom.cli.session`) in their own process, with the running
-  interpreter's `bin` directory first on `PATH`, so the process an operator started is the session's and no console
-  script needs to be on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). Its
+  `hyperloom inspect` and `hyperloom enablement` run the session command (`hyperloom.cli.session`) in their own process,
+  with the running interpreter's `bin` directory first on `PATH`, so the process an operator started is the session's
+  and no console script needs to be on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). Its
   help and usage, the prefix of its messages and the `component` tag of its judge and authoring LLM calls all say
-  `hyperloom`; the `hyperloom-multibranch` console script still exists and runs the same command. `hyperloom run` adds `--max-branches 1` to the command line it
-  hands over unless that line gives `--max-branches` or `--resume`, in any
-  spelling `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only`, `conc-sweep`,
-  `review` and `enablement` are handed over as given.
+  `hyperloom`. `hyperloom run` adds `--max-branches 1` to the command line it hands over unless that line gives
+  `--max-branches` or `--resume`, in any spelling the session command reads as one of them (`--max-b 2`,
+  `--res=DIR`); `final-only`, `conc-sweep`, `review` and `enablement` are handed over as given.
 
 ## Environment
 
@@ -69,9 +68,8 @@ another account can write lends no credential, and a variable outside the `.env`
 skipped (see
 [Credential precedence](../reference/authentication.md#credential-precedence)). What these loaders report goes to
 stderr; stdout carries the session directory alone. A test's runner on this machine starts from the environment the
-command was launched with, plus the image's own variables (`SGLANG_*`, `AITER_*`, `HIP_*`, `HSA_*`, `ROCM*`,
-`PYTORCH_*`, `TORCH*`, `TRITON_*`, `LD_LIBRARY_PATH`) and the Hugging Face cache variables: another server setting
-that only `.env` names does not reach it, so export it in the shell.
+command was launched with (credentials other than `HF_TOKEN` removed), plus the Hugging Face cache variables: a
+server setting that only `.env` names does not reach it, so export it in the shell.
 
 The LLM credentials are then checked: one provider's key is never paired with the other's endpoint, and at least one
 usable endpoint and key must be set (see [Authentication and credentials](../reference/authentication.md)). When the
@@ -236,7 +234,7 @@ To give the session a token:
    private repository.
 2. Put it in the workspace `.env`, which git ignores, as `GITHUB_TOKEN=<token>`, on one line. Never commit it, and
    never write it into a command: a command line is readable by every account of the machine.
-3. `hyperloom-multibranch` reads it from `.env` when the shell does not set it (see [Environment](#environment)). A
+3. The session reads it from `.env` when the shell does not set it (see [Environment](#environment)). A
    `.env` another account can write lends no token, and the session names the variable it refused. Read the token
    into the shell there, without echo: `read -rs GITHUB_TOKEN && export GITHUB_TOKEN`.
 4. Check it before a long run, in the shell that will start the session; the check reads `.env` as the session
@@ -276,7 +274,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 
 ## Options of `run`
 
-`hyperloom-multibranch run --help` has the full text of each option.
+`hyperloom run --help` has the full text of each option.
 
 - **Workload:** `--model`, the one option `run` requires; `--framework` (default the one a base launch record given
   as `--reference-script` was resolved for, else the one whose package this machine holds; a machine holding none or
@@ -454,7 +452,7 @@ before anything is created. Quantize a checkpoint before the session (see
 ## Repairing a combo first: `hyperloom enablement`
 
 A session whose baseline does not serve ends in PRELUDE (`prelude_baseline_failed`); it repairs nothing.
-`hyperloom enablement` (`hyperloom-multibranch enablement`) is the command that does, on this machine's cards, before
+`hyperloom enablement` is the command that does, on this machine's cards, before
 the session:
 
 ```bash
@@ -722,7 +720,7 @@ times.
 
 ## Launch configuration only
 
-`hyperloom run --no-source-changes` (`hyperloom-multibranch run --no-source-changes`) gives a result that holds only
+`hyperloom run --no-source-changes` gives a result that holds only
 server arguments and environment variables: one that fits where no patch and no kernel file can be carried along.
 
 - **What is refused:** the toolbox's acceptance refuses, as `launch_config_only`, every test whose recipe holds a
@@ -770,7 +768,7 @@ server arguments and environment variables: one that fits where no patch and no 
 
 ## Resuming a stopped session
 
-`hyperloom-multibranch run --resume SESSION_DIR` continues a session that stopped before FINAL (signal, kill, crash,
+`hyperloom run --resume SESSION_DIR` continues a session that stopped before FINAL (signal, kill, crash,
 lost machine) with EXPLORE, FINAL and CLOSE, on the settings its manifest holds. It runs no PRELUDE. The baseline,
 the profile and the root commit are the ones the first PRELUDE recorded.
 
