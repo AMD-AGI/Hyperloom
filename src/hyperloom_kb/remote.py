@@ -576,17 +576,6 @@ class RemoteExperienceKB:
     def schema_ref(self) -> str:
         return self.declaration.schema_ref
 
-    @classmethod
-    def from_env(
-        cls,
-        declaration: ExperienceDeclaration,
-        env: Mapping[str, str] | None = None,
-    ) -> RemoteExperienceKB | None:
-        config = RemoteConfig.from_env(env)
-        if config is None:
-            return None
-        return cls(RemoteClient(config), declaration)
-
     def publish(self, experience: Experience, files: LocalFiles) -> RemoteWriteResult:
         """Write one complete Experience under this KB's declaration, with the local file of each ``FileRef`` it
         names, by sha256."""
