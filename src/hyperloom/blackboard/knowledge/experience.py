@@ -43,7 +43,7 @@ from hyperloom_kb.collect import CollectionTarget, CollectReport, collect
 from hyperloom.contracts.judgement import AccuracyVerdict
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
 from hyperloom.contracts.branch_log import BranchLogType, HypothesisStatus
-from hyperloom.contracts.intent import Intent
+from hyperloom.contracts.intent import Intent, IntentLayer
 from hyperloom.contracts.measurement import TestKind, Validity
 from hyperloom.contracts.blackboard.records import (
     BranchLogRecord,
@@ -53,6 +53,7 @@ from hyperloom.contracts.blackboard.records import (
     TestRecord,
 )
 from hyperloom.contracts.blackboard.vocab import COMMITTING, Conclusion
+from hyperloom.blackboard.changes import delta_layer
 from hyperloom.blackboard.knowledge.lessons import direction, later_retractions
 from hyperloom.blackboard.knowledge.workload import session_workload
 from hyperloom.contracts.toolbox import WorkloadKind
@@ -113,15 +114,16 @@ def intent_conditions(intent: Intent | None) -> dict[str, object]:
     return {"bottleneck": intent.target, "mechanism": intent.mechanism, "layer": intent.layer.value}
 
 
+#: The family the Experience KB files a change under, by the deepest layer its delta reaches.
+_FAMILY_OF_LAYER = {IntentLayer.KERNEL: "kernel", IntentLayer.SOURCE: "patch", IntentLayer.CONFIG: "config"}
+
+
 def change_document(delta: RecipeDelta) -> dict[str, object]:
     """The delta as the mapping reads it: a family, a one-line summary, and the content the fingerprint covers."""
 
     config = delta.config
     patches = [patch.to_document() for change in delta.components for patch in change.add_patches]
-    if delta.add_kernels or delta.remove_kernels:
-        family = "kernel"
-    else:
-        family = "patch" if delta.components else "config"
+    family = _FAMILY_OF_LAYER[delta_layer(delta)]
     parts = [
         config.server_args,
         *(f"{name}={value}" for name, value in sorted(config.envs.items())),
