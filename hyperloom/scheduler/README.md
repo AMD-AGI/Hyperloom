@@ -9,7 +9,7 @@ runs the tests, the record of every result, and the flow that carries a session 
 
 | Here | What it is | Today |
 | --- | --- | --- |
-| `hyperloom/` | The package `hyperloom`: the commands (`hyperloom run`, `review`, `final-only`, `conc-sweep`, `workflow`, `enablement`, `quantize`, `inspect`), the session, scheduling, the specialist, the toolbox, the blackboard, measuring, the workflow | `src/hyperloom` |
+| `hyperloom/` | The package `hyperloom`: the twelve commands of `hyperloom` (`setup`, `check`, `run`, `final-only`, `review`, `inspect`, `enablement`, `conc-sweep`, `quantize`, `hosted`, `engine`, `workflow`), the session, scheduling, the specialist, the toolbox, the blackboard, measuring, the workflow | `src/hyperloom` |
 
 Parts of that package may later find a closer home in `tools/`, `libs/` or `knowledge/`; it moves here whole
 first.

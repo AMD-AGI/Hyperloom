@@ -12,7 +12,7 @@ The repository's top level is `docs/`, `examples/`, `scripts/` and this director
 | [`engine/`](engine/README.md) | What searches for a better recipe: the engine a session can give a branch to, and the kernel agent | the engine is not in this tree; `src/kernelforge` |
 | [`scheduler/`](scheduler/README.md) | What runs a session: its phases, its branches, its tests and its cards, on one node or several, in one job or a chain of them | `src/hyperloom` |
 | [`tools/`](tools/README.md) | What a session and an engine measure and look with | `src/inference_suite` |
-| [`libs/`](libs/README.md) | What the others share and nothing else depends on | `src/hyperloom_common` |
+| [`libs/`](libs/README.md) | What the others share, and that depends on nothing else of the project | `src/hyperloom_common` |
 | [`knowledge/`](knowledge/README.md) | What is known and kept: recipes, and pages an agent reads | `src/hyperloom_kb` |
 | [`skills/`](skills/README.md) | What tells an agent how to use the rest | `src/hyperloom/skills`, `src/hyperloom_kb/skills` |
 
