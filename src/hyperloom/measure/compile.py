@@ -564,7 +564,7 @@ def _apply_stack(
         staged: dict[tuple[str, str], str] = {}
         for ref in component.patches:
             data = blobs.get(ref.sha256)
-            for placed in layout_targets(_decode(data, ref.path), layout, ref.path):
+            for placed in layout_targets(decode_patch_text(data, ref.path), layout, ref.path):
                 _stage(bases, tree, placed, staged)
             patch_file = Path(scratch) / "current.patch"
             patch_file.write_bytes(data)
@@ -713,7 +713,12 @@ def apply_patch_stack(
     return apply_component_stack(component, layout, {PACKAGE_BASE: base}, blobs)[0]
 
 
-def _decode(data: bytes, name: str) -> str:
+def decode_patch_text(data: bytes, name: str) -> str:
+    """``data`` as the UTF-8 text of the patch ``name``.
+
+    Raises:
+        PatchApplyError: When it is not UTF-8.
+    """
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -917,6 +922,7 @@ __all__ = [
     "apply_patch_stack",
     "attachment_placeholder",
     "check_base_image",
+    "decode_patch_text",
     "editable_source_dir",
     "kernel_attachments",
     "kernel_load_env",
