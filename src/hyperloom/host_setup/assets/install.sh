@@ -716,6 +716,31 @@ then
   fi
 fi
 
+# After an editable install: put the folders the packages are in on Python's path, in a path file beside the install's
+# own files.
+#
+# An editable install whose packages are in more than one folder maps them by a finder, and Python asks a finder only
+# after its path. The checkout has a folder named hyperloom that is no package. With the checkout's root on the path
+# (a process started there, or REPO_ROOT on PYTHONPATH) that folder is found first, and `import hyperloom` gives a
+# package with no file and none of the real one's contents. With the packages' folders on the path the real one is
+# found before it.
+#
+# The folders are read from the map the install itself wrote, so nothing here repeats pyproject.toml. While every
+# package is in one folder the install is a path entry already: there is no finder, and nothing is written.
+write_checkout_path_file() {
+  "$PYTHON" - <<'PY'
+import os
+import sys
+
+for name, finder in list(sys.modules.items()):
+    if name.startswith("__editable___hyperloom_inference_optimizer_") and name.endswith("_finder"):
+        folders = dict.fromkeys(os.path.dirname(place) for place in finder.MAPPING.values())
+        path_file = os.path.join(os.path.dirname(finder.__file__), "hyperloom_checkout.pth")
+        with open(path_file, "w", encoding="utf-8") as out:
+            out.writelines(folder + "\n" for folder in folders)
+PY
+}
+
 # --- 1. inference_optimizer + claude_agent_sdk via [test] ---
 ensure_inference_optimizer() {
   if [ "$HYPERLOOM_PACKAGED_INSTALL" -eq 1 ]; then
@@ -758,9 +783,20 @@ PY
   log "ensuring inference_optimizer package + claude_agent_sdk extras"
   if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
     "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[test]"
+    write_checkout_path_file || die "could not put the checkout's package folders on Python's path"
   fi
-  "$PYTHON" - <<'PY' || die "hyperloom.host_setup not importable after install"
+  # Asked with the checkout's root first on the path, as a process started there has it, and of the package itself:
+  # the checkout's folder hyperloom/ is imported in the package's place when it is found first, and that passes an
+  # import of a subpackage. A folder has no file.
+  "$PYTHON" - "$REPO_ROOT" <<'PY' || die "hyperloom.host_setup not importable after install"
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import hyperloom
 import hyperloom.host_setup  # noqa: F401
+
+if getattr(hyperloom, "__file__", None) is None:
+    raise SystemExit(f"hyperloom is imported as the folder {list(hyperloom.__path__)}, which is no package")
 PY
   if "$PYTHON" -c "import claude_agent_sdk" >/dev/null 2>&1; then
     log "claude_agent_sdk OK"
@@ -1191,6 +1227,8 @@ ensure_rocprof_compute() {
   elif [ -n "${REPO_ROOT:-}" ] && [ -f "${REPO_ROOT%/}/pyproject.toml" ]; then
     "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[forge-profiling]" \
       || warn "rocprof-compute: installing the forge-profiling extra failed; profiling will degrade to the PMC path. Check pip/network."
+    # pip installs the editable distribution again for the extra; the path file is written for that install too.
+    write_checkout_path_file || warn "rocprof-compute: could not put the checkout's package folders on Python's path"
   else
     # No source tree to extend, so name the extra's requirements rather than
     # the distribution: `pip install hyperloom-inference_optimizer[...]` would
