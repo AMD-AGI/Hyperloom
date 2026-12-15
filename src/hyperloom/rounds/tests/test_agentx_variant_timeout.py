@@ -205,7 +205,7 @@ def test_a_rung_that_clears_the_operators_cap_falls_back_to_its_workloads_size(g
 
 
 def test_the_client_phase_wait_is_exported_at_the_rungs_own_cap():
-    """The client's phase wait and the orchestrator's watchdog have to agree per rung, not per grid."""
+    """The client's phase wait and the session's watchdog have to agree per rung, not per grid."""
     cap = resolve_benchmark_timeouts(_canonical_env(CONC="28"))[1]
     envs = {"AGENTX_PHASE_WAIT_TIMEOUT_S": "7800"}
     sync_agentx_phase_wait(envs, cap)

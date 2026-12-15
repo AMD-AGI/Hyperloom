@@ -903,7 +903,7 @@ def test_materialize_config_atom_profile_skips_profiler_flags(
     assert "--mark-trace" not in extra
 
 
-# trace_health_warnings must reach the Orchestration LLM.
+# trace_health_warnings must reach the specialists.
 
 
 @pytest.mark.parametrize(

@@ -146,7 +146,7 @@ def test_check_credentials_warns_when_api_key_shadows_oauth(clean_creds_env, cap
 
 
 def test_check_credentials_warns_when_oauth_widens_an_openai_only_deploy(clean_creds_env, capsys):
-    """A stray token silently moves orchestration off the configured gateway."""
+    """A stray token silently moves the session's agents off the configured gateway."""
     clean_creds_env.setenv(_OAUTH_ENV, "sk-ant-oat01-fake")
     clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
     clean_creds_env.setenv("OPENAI_BASE_URL", "https://gw.example.com/v1")
@@ -164,7 +164,7 @@ def test_check_credentials_does_not_warn_when_anthropic_side_was_intended(clean_
     clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
     clean_creds_env.setenv("OPENAI_BASE_URL", "https://gw.example.com/v1")
     cli_credentials.check_credentials()
-    assert "orchestration runs on the Claude subscription" not in capsys.readouterr().err
+    assert "run on the Claude subscription" not in capsys.readouterr().err
 
 
 def test_check_credentials_oauth_only_is_not_warned_about(clean_creds_env, capsys):
@@ -267,7 +267,7 @@ def test_resolve_llm_endpoints_reads_each_side_from_its_own_env(clean_creds_env,
 
 
 def test_openai_key_only_makes_claude_follow_codex_before_preflight(clean_creds_env):
-    """Key-only official OpenAI must select Codex orchestration before preflight writes OPENAI_BASE_URL."""
+    """Key-only official OpenAI must select the Codex backend before preflight writes OPENAI_BASE_URL."""
     clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "openai-fake-token")
     assert llm_config.is_openai_only() is True
 

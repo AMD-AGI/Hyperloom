@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-# Install Hyperloom for bare-metal hosts (no-Docker / bare-host orchestrator).
+# Install Hyperloom for bare-metal hosts (no Docker: the session runs on the host itself).
 #
 # Runs Hyperloom directly on a host that already provides the ROCm framework
 # base (ROCm runtime + a ROCm-built torch + a serving framework). For bare-metal

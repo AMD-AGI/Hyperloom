@@ -349,7 +349,7 @@ def test_a_module_the_images_own_table_outran_is_built_into_the_image_before_the
 
 #: What hyperloom's prewarm records of ``module_gemm``'s build (``measure.jit.prewarmed.build_record``): the variables the
 #: image's aiter reads to build it, as aiter e7d2453f's would (its ``jit`` code reads ``CU_NUM`` and ``GPU_ARCHS``, a CK-tile
-#: entry ``FLATMM_HIP_CLANG_PATH``), none of which the orchestrator's image variables set; built for the rig's card.
+#: entry ``FLATMM_HIP_CLANG_PATH``), none of which the session process's image variables set; built for the rig's card.
 _RECORD = {
     "gfx": GFX,
     "cu_num": 256,
@@ -375,7 +375,7 @@ def _prewarmed(rig: Rig, **record: object) -> None:
 @pytest.mark.parametrize(
     "envs",
     [{"CU_NUM": "304"}, {"GPU_ARCHS": "gfx942"}, {"FLATMM_HIP_CLANG_PATH": "/custom/llvm/bin"}, {"ENABLE_CK": "0"}],
-    ids=["cu-num-304", "gpu-archs-gfx942", "a-clang-only-the-orchestrator-had", "enable-ck-0"],
+    ids=["cu-num-304", "gpu-archs-gfx942", "a-clang-only-the-session-process-had", "enable-ck-0"],
 )
 def test_a_module_built_once_is_not_given_to_a_test_whose_server_would_build_another(
     image, monkeypatch, cache: bool, envs: dict[str, str]
