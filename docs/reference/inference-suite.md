@@ -227,7 +227,7 @@ that set each flag and environment variable and what it overrode:
 
 1. the frozen base;
 2. the operator's layer: removals, then additions;
-3. the golden layer, when the round applies it;
+3. the golden layer, when the base has one;
 4. the guard: the model path, address and GPU masks of the round
    (`ROCR_VISIBLE_DEVICES` the round's cards, `HIP_VISIBLE_DEVICES` `0..n-1`;
    no other layer may set these, `HSA_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`
@@ -453,7 +453,7 @@ round finds no `lm_eval` installed in the Python that runs it.
 
 `install.sh <tool-cache-dir>` stages the cache at `<tool-cache-dir>` and installs the pinned
 lm-eval into the Python rounds run under (`PYTHON`, default `python3`). lm-eval and its dependency tree come from the hash lock
-the sealed measurement runner installs, `requirements/runner.lock` (`runner-cpXY.lock` for a
+the sealed measurement runner installs, `src/inference_suite/runner.lock` (`runner-cpXY.lock` for a
 Python that has its own), which `inference_suite` ships as package data: pip installs only
 distributions that lock pins, each matching a hash it lists, and an install missing the lock
 refuses with `staging_missing`. `check` fails with `staging_missing`
