@@ -556,3 +556,51 @@ def test_a_lane_result_is_usable_only_when_it_changed_something_and_nothing_disq
     assert not replace(lane, error="session lost").changed
     assert not replace(lane, sink={"integrity_violation": True}).changed
     assert not replace(lane, diff="  \n").changed
+
+
+def test_lane_round_harvests_completed_lanes_when_a_straggler_hits_round_deadline(tmp_path):
+    """A straggler lane past the round deadline is cancelled while already-completed ALLOW lanes are preserved."""
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=ws, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=ws, check=True)
+    (ws / "kernel.cu").write_text("// base\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=ws, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=ws, check=True)
+
+    lanes = [LaneAssignment("1", "a"), LaneAssignment("2", "b"), LaneAssignment("3", "straggler")]
+    completed_ids: list[str] = []
+
+    async def _run() -> list[LaneResult]:
+        lr = LaneRound(workspace_dir=str(ws), parent_dir=str(tmp_path), lanes=lanes, hold_limit_sec=60)
+        await lr.open()
+        try:
+
+            async def _session(seat):
+                if seat.assignment.lane_id == "1":
+                    (seat.lane_dir / "kernel.cu").write_text("// lane 1: 1.03x\n", encoding="utf-8")
+                    return "lane 1", {"gate_passed": True, "mean_case_speedup": 1.03}
+                if seat.assignment.lane_id == "2":
+                    (seat.lane_dir / "kernel.cu").write_text("// lane 2: 1.35x\n", encoding="utf-8")
+                    return "lane 2", {"gate_passed": True, "mean_case_speedup": 1.35}
+                await asyncio.sleep(30.0)
+                return "late", {}
+
+            def _on_done(lane: LaneResult) -> None:
+                if not lane.error:
+                    lane.diff = lane_diff(lane.lane_dir)
+                completed_ids.append(lane.lane_id)
+
+            return await lr.run(_session, timeout_sec=0.5, on_lane_complete=_on_done)
+        finally:
+            lr.close()
+
+    results = asyncio.run(_run())
+    by_id = {r.lane_id: r for r in results}
+
+    assert set(completed_ids) == {"1", "2", "3"}
+    assert by_id["1"].verified and by_id["1"].score == 1.03 and "+// lane 1: 1.03x" in by_id["1"].diff
+    assert by_id["2"].verified and by_id["2"].score == 1.35 and "+// lane 2: 1.35x" in by_id["2"].diff
+    assert "timed out at round deadline" in by_id["3"].error
+    assert not by_id["3"].changed

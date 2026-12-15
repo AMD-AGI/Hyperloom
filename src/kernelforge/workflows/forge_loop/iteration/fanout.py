@@ -255,6 +255,7 @@ class LaneRound:
         self.hold_limit_sec = hold_limit_sec
         self.root: Path | None = None
         self.seats: list[LaneSeat] = []
+        self._timed_out_lanes: set[str] = set()
 
     async def open(self) -> list[LaneSeat]:
         """Copy the workspace once per lane and give each copy its device runner."""
@@ -300,21 +301,63 @@ class LaneRound:
         await _isolate_lane_repository(seat.lane_dir)
         await _install_device_runner(seat)
 
-    async def run(self, session: Callable[[LaneSeat], Awaitable[tuple[str, dict]]]) -> list[LaneResult]:
-        """Run every lane's session concurrently; each result carries what the session and its teardown left."""
-        return list(await asyncio.gather(*(self._run_lane(seat, session) for seat in self.seats)))
+    async def run(
+        self,
+        session: Callable[[LaneSeat], Awaitable[tuple[str, dict]]],
+        *,
+        timeout_sec: float | None = None,
+        on_lane_complete: Callable[[LaneResult], None] | None = None,
+    ) -> list[LaneResult]:
+        """Run every lane's session concurrently; each result carries what the session and its teardown left.
 
-    async def _run_lane(self, seat: LaneSeat, session) -> LaneResult:
+        When ``timeout_sec`` is set, lanes still running at the deadline are cancelled (reaping any child processes)
+        while completed lanes are preserved and returned. ``on_lane_complete`` fires as each lane finishes.
+        """
+        self._timed_out_lanes.clear()
+        seat_by_task = {
+            asyncio.create_task(self._run_lane(seat, session, on_lane_complete=on_lane_complete)): seat
+            for seat in self.seats
+        }
+        tasks = list(seat_by_task)
+        if timeout_sec is None:
+            return list(await asyncio.gather(*tasks))
+        _done, pending = await asyncio.wait(tasks, timeout=max(0.0, float(timeout_sec)))
+        if pending:
+            log.warning(
+                "round deadline (%.1fs) reached with %d/%d lane(s) still running; cancelling stragglers to harvest completed lanes",
+                timeout_sec,
+                len(pending),
+                len(tasks),
+            )
+            for task in pending:
+                self._timed_out_lanes.add(seat_by_task[task].assignment.lane_id)
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        return [task.result() for task in tasks]
+
+    async def _run_lane(
+        self,
+        seat: LaneSeat,
+        session: Callable[[LaneSeat], Awaitable[tuple[str, dict]]],
+        *,
+        on_lane_complete: Callable[[LaneResult], None] | None = None,
+    ) -> LaneResult:
         result = LaneResult(assignment=seat.assignment, lane_dir=seat.lane_dir)
+        timed_out = False
         try:
             try:
                 result.rationale, result.sink = await session(seat)
+            except asyncio.CancelledError:
+                if seat.assignment.lane_id not in self._timed_out_lanes:
+                    raise
+                timed_out = True
+                result.error = "TimeoutError: lane timed out at round deadline"
             finally:
-                # A session that raised is exactly the lane most likely to have left something running.
+                # A session that raised or was cancelled is exactly the lane most likely to have left processes running.
                 result.reaped = await reap_processes_under(
                     seat.lane_dir, description=f"left running in lane {seat.lane_dir}"
                 )
-            if result.reaped.contended:
+            if not timed_out and result.reaped.contended:
                 raise RuntimeError(
                     f"lane workspace could not be cleared, so its candidate cannot be trusted: "
                     f"{result.reaped.describe()}"
@@ -322,6 +365,11 @@ class LaneRound:
         except Exception as error:  # isolation boundary: one lane of a round
             log.warning("lane %s lost: %s", seat.assignment.lane_id, error, exc_info=True)
             result.error = f"{type(error).__name__}: {error}"
+        if on_lane_complete is not None:
+            try:
+                on_lane_complete(result)
+            except Exception:  # isolation boundary: filing one lane must not discard sibling lanes
+                log.warning("lane %s completion callback failed", seat.assignment.lane_id, exc_info=True)
         return result
 
     def close(self) -> None:

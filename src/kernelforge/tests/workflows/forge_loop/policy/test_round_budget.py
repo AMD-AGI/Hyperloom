@@ -8,8 +8,10 @@ from __future__ import annotations
 from kernelforge.workflows.forge_loop.policy.round_budget import (
     DISPATCH_FLOOR_SEC,
     DISPATCH_SESSION_SEC,
+    MAX_HARVEST_RESERVE_FRACTION,
     MEASUREMENT_SEC,
     admit_dispatch,
+    lane_round_timeout_sec,
 )
 
 
@@ -28,3 +30,14 @@ def test_a_round_is_admitted_when_a_session_and_its_measurement_fit():
 def test_a_rounds_price_does_not_depend_on_how_many_lanes_it_runs():
     """The lanes of a round run side by side, so a wider round costs no more of the clock."""
     assert admit_dispatch(remaining_sec=10_000.0).required_sec == admit_dispatch(remaining_sec=1.0).required_sec
+
+
+def test_lane_round_timeout_holds_back_measurement_and_native_build_reserve():
+    assert lane_round_timeout_sec(remaining_sec=3600.0) == 3600.0 - MEASUREMENT_SEC
+    assert lane_round_timeout_sec(remaining_sec=7200.0, measurement_reserve_sec=MEASUREMENT_SEC + 900.0) == 5700.0
+
+
+def test_lane_round_timeout_caps_reserve_on_short_budgets_and_floors_at_zero():
+    assert lane_round_timeout_sec(remaining_sec=100.0) == 100.0 * (1.0 - MAX_HARVEST_RESERVE_FRACTION)
+    assert lane_round_timeout_sec(remaining_sec=0.0) == 0.0
+    assert lane_round_timeout_sec(remaining_sec=-5.0) == 0.0

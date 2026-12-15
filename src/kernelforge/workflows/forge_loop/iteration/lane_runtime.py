@@ -30,6 +30,7 @@ from kernelforge.workflows.forge_loop.iteration.iteration_types import (
     _append_finding,
     _IterationFrame,
 )
+from kernelforge.workflows.forge_loop.policy.round_budget import MEASUREMENT_SEC, lane_round_timeout_sec
 
 log = logging.getLogger(__name__)
 
@@ -118,10 +119,26 @@ class LaneRuntimeMixin:
                 sink["agent_error"] = error
             return rationale, sink
 
-        results = await self._lane_round.run(session)
-        for lane in results:
+        filed_lanes: set[str] = set()
+
+        def _persist_finished_lane(lane: LaneResult) -> None:
             self._read_lane_candidate(lane)
             self._file_lane(iteration, lane)
+            filed_lanes.add(lane.lane_id)
+
+        reserve_sec = MEASUREMENT_SEC + (float(self.ic.build_timeout_sec) if self.ic.build_command else 0.0)
+        round_timeout_sec = lane_round_timeout_sec(
+            remaining_sec=self._time_remaining(),
+            measurement_reserve_sec=reserve_sec,
+        )
+        results = await self._lane_round.run(
+            session,
+            timeout_sec=round_timeout_sec,
+            on_lane_complete=_persist_finished_lane,
+        )
+        for lane in results:
+            if lane.lane_id not in filed_lanes:
+                _persist_finished_lane(lane)
         self._record_lane_contention(iteration, results)
         return results
 
