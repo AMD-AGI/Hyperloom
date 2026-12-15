@@ -1123,7 +1123,7 @@ def prompt_versions() -> dict[str, str]:
 
 
 def _fake_gains() -> str:
-    # Imported here: the catalog loads main's flow runtime, which importing the multi-branch command must not.
+    # Imported here: the catalog loads the stateful round modules, which importing the session command must not.
     from hyperloom.measure.fake_gain import FAKE_GAINS
 
     return "\n".join(f"- {row.shows_as} Refused as {row.refusal_code}." for row in FAKE_GAINS)

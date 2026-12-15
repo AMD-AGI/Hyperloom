@@ -38,7 +38,7 @@ class Exec:
 @pytest.fixture
 def run(tmp_path, monkeypatch):
     """A complete host environment in ``os.environ`` and the paths it names, with the hosting layer's directory in
-    ``HYPERLOOM_HOST_LAYER``; the hand-over to the multibranch command is recorded, not made."""
+    ``HYPERLOOM_HOST_LAYER``; the hand-over to the session command is recorded, not made."""
     state, work = tmp_path / "state", tmp_path / "work"
     state.mkdir()
     work.mkdir()

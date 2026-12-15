@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The argparse parser of ``hyperloom-multibranch`` and the run settings the options of ``run`` make."""
+"""The argparse parser of the session commands and the run settings the options of ``run`` make."""
 
 from __future__ import annotations
 

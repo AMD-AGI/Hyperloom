@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What ``hyperloom-multibranch hosted run`` reads from the host and writes back to it.
+"""What ``hyperloom hosted run`` reads from the host and writes back to it.
 
 The campaign spec maps onto the options of ``run`` (:func:`run_argv`), so a hosted session is built by the one builder
 of :class:`~hyperloom.session.settings.RunSettings` a command-line session is. Besides the common part
-the legacy entry validated, a multi-branch session needs ``multibranch.workload`` (``--workload``),
+:mod:`hyperloom.hosted.campaign` validates, a session needs ``multibranch.workload`` (``--workload``),
 ``workload.conc`` and ``workload.precision``; ``multibranch.inferencex_commit`` is ``--inferencex-commit``,
 ``multibranch.reference_script`` ``--reference-script``, ``multibranch.max_branches`` ``--max-branches``,
 ``multibranch.dev_leases`` ``--dev-leases``, each source of ``multibranch.autonomous_agents`` one

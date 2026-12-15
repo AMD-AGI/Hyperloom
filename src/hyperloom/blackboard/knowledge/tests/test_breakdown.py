@@ -114,7 +114,7 @@ def test_the_close_section_holds_the_merge_statistics_the_scheduler_passes(snaps
     assert close["merges"] == merges and "merges" not in build_breakdown(snapshot)["close"]
 
 
-def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_the_legacy_flow_uses(
+def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_its_readers_expect(
     snapshot: BlackboardSnapshot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hosted = {

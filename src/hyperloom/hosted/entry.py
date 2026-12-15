@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom hosted run``: the hosted entry, which hands a campaign to the multi-branch package.
+"""``hyperloom hosted run``: the hosted entry, which hands a campaign to the session command.
 
 The host (the application launcher) injects a campaign spec file and a set of environment variables; this entry checks
 both, runs the packaged installer and then replaces itself with ``python -m hyperloom.cli.session hosted run``, which
@@ -12,13 +12,13 @@ whether to restart the run from that file's ``final`` field and nothing else:
   Never restarted.
 * no ``exit.json``, or ``final: false`` -- the process died.  Restarted.
 
-A spec may name its ``flow``: ``multibranch``, the default, or ``conc_sweep``, which the multi-branch command runs too.
+A spec may name its ``flow``: ``multibranch``, the default, or ``conc_sweep``, which the session command runs too.
 Any other ``flow``, ``single`` included, is refused here with any other problem the shared validation finds
 (:func:`hyperloom.hosted.campaign.parse_campaign`).  A spec with neither ``flow`` nor ``multibranch`` passes that
 validation as ``flow: multibranch`` and is refused only after the installer has run, by the command, which ends the
 run finally naming ``multibranch.workload``.
 
-Before the hand-over, on every leg, the entry runs the packaged ``install.sh`` -- the installer the legacy launchers run
+Before the hand-over, on every leg, the entry runs the packaged ``install.sh`` -- the installer as an operator runs it,
 at every pod start -- with its output in ``$HYPERLOOM_STATE_DIR/install.log``; an installer that fails ends the run
 finally (return code 2).  The installer never sees a host-only input other than ``HYPERLOOM_STATE_DIR``, which it needs
 to install the hosted extra.  The command runs on the running interpreter, the one the installer installed into, in
@@ -97,7 +97,7 @@ def _run() -> int:
     # install.sh's ``ensure_hosted_extra`` step installs the wheel's ``hosted`` extra into this interpreter before the command starts.
     put_interpreter_first_on_path()
     _run_installer(info.state_dir)
-    _exec_multibranch()
+    _exec_session()
     return 0
 
 
@@ -146,7 +146,7 @@ def _installer_environment(state_dir: Path) -> dict[str, str]:
 
 
 def _run_installer(state_dir: Path) -> None:
-    """Run the packaged ``install.sh`` (no flags, like the legacy launchers) and log its output; a failure ends the run.
+    """Run the packaged ``install.sh`` (no flags, as an operator runs it) and log its output; a failure ends the run.
 
     The script comes from the installed wheel, so it is of the commit that runs.  It is idempotent and runs on every leg.
     Its output goes to a file.  The log is only the script's own output; the entry adds nothing from the environment.
@@ -194,7 +194,7 @@ def _check_spec(info: HostInfo) -> None:
         raise Refused(str(exc) if isinstance(exc, CampaignError) else f"{Var.INPUT_FILE} is not valid JSON") from None
 
 
-def _exec_multibranch() -> None:
+def _exec_session() -> None:
     try:
         exec_python_module(SESSION_MODULE, ["hosted", "run"])
     except PythonModuleError as exc:

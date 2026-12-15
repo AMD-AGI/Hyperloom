@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom-multibranch``, and the session commands of ``hyperloom``: command-line entry for a multi-branch session.
+"""The session commands of ``hyperloom`` (and ``hyperloom-multibranch``): command-line entry for a session.
 
 ``run`` takes the fixed workload, the wall-clock budget and the hard limits the judge works within. Of the workload only ``--model`` is
 required: the other options take the values :mod:`~hyperloom.cli.run_defaults` gives, logged with where each
