@@ -3765,16 +3765,16 @@ def test_a_hosted_session_runs_as_many_tests_at_once_as_the_grant_has_cards_and_
 
 
 @pytest.mark.usefixtures("ready_environment")
-def test_a_grant_that_states_only_some_totals_ends_the_run_for_good_naming_them(
+def test_a_grant_that_states_only_its_runtime_ends_a_run_measured_in_sandboxes_for_good_naming_the_totals(
     host: Host, agent_cli: list[RunSettings], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HYPERLOOM_GRANT_LIMITS", json.dumps({"max_gpus": 4, "max_runtime_sec": 86400}))
+    monkeypatch.setenv("HYPERLOOM_GRANT_LIMITS", json.dumps({"max_runtime_sec": 86400}))
 
     assert cli.main(["hosted", "run"]) == cli.EXIT_USAGE
 
     document = host.exit_document()
     assert (document["final"], document["returncode"]) == (True, cli.EXIT_USAGE)
-    assert "states no max_sandboxes, gpu_hours" in str(document["error"])
+    assert "states only max_runtime_sec" in str(document["error"])
     assert agent_cli == [] and not any(host.workspace.iterdir())
 
 
@@ -3866,7 +3866,7 @@ def test_a_session_run_with_no_grant_has_no_explore_cap(
 @pytest.mark.parametrize(
     ("sections", "field"),
     [
-        ({"multibranch": None}, "multibranch.workload"),
+        ({"multibranch": {}}, "multibranch.workload"),
         ({"multibranch": {"max_branches": 3}}, "multibranch.workload"),
         ({"workload": {"isl": 1024, "osl": 512, "precision": "fp8"}}, "workload.conc"),
         ({"workload": {"conc": 16, "isl": 1024, "osl": 512}}, "workload.precision"),
@@ -4053,7 +4053,7 @@ def test_a_restart_finishes_the_session_an_earlier_start_began_and_ends_the_run_
 ) -> None:
     layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
-    host.spec(multibranch=None)
+    host.spec(multibranch={})
 
     assert cli.main(["hosted", "run"]) == 0
 
@@ -4183,7 +4183,7 @@ def test_a_restart_that_finishes_a_session_shares_it_with_the_group_first(
     monkeypatch.setattr(hosted_run_module, "share_with_the_group", shared.append)
     layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
-    host.spec(multibranch=None)
+    host.spec(multibranch={})
 
     assert cli.main(["hosted", "run"]) == 0
 

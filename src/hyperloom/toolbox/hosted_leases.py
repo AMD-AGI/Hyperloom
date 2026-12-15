@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
+from hyperloom.hosted.host_info import GrantLimits
 from hyperloom.measure.sandboxes import BRANCH_ID_KEY, PURPOSE_KEY, RUN_ID_KEY
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,
@@ -51,7 +52,6 @@ from hyperloom.toolbox.lease_ledger import LeaseLedger
 __all__ = [
     "LIFETIME_MARGIN_SEC",
     "DevSession",
-    "GrantLimits",
     "HostedBranchLease",
     "HostedBranchLeases",
     "LeaseTuning",
@@ -69,25 +69,6 @@ LEASE_PURPOSE = "dev-lease"
 LIFETIME_MARGIN_SEC = 300
 _CLOSING = "the toolbox is closing"
 _POLL_SEC = 0.2
-
-
-@dataclass(frozen=True)
-class GrantLimits:
-    """The totals of the grant the session runs under, one set for all roles (``HYPERLOOM_GRANT_LIMITS``).
-
-    ``max_sandboxes`` and ``max_gpus`` bound what runs at once, ``gpu_hours`` the GPU time all sandboxes may use and
-    ``max_runtime_sec`` the lifetime of one sandbox. The platform enforces all four; the lease reads the first two to
-    keep a test's room and the last to bound a sandbox's lifetime.
-    """
-
-    max_sandboxes: int
-    max_gpus: int
-    gpu_hours: float
-    max_runtime_sec: int
-
-    def __post_init__(self) -> None:
-        if min(self.max_sandboxes, self.max_gpus, self.max_runtime_sec) < 1 or self.gpu_hours <= 0:
-            raise ValueError("a grant has at least one sandbox, one GPU, one second and some GPU hours")
 
 
 def lease_shortfall(grant: GrantLimits, tp: int) -> str | None:

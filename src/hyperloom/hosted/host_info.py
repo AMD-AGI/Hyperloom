@@ -165,12 +165,33 @@ class SandboxKeys:
 
 @dataclass(frozen=True)
 class GrantLimits:
-    """The totals the host granted the run; a total the host did not state is ``None``."""
+    """The totals of the grant the session runs under, one set for all roles (``HYPERLOOM_GRANT_LIMITS``).
 
-    max_sandboxes: int | None
-    max_gpus: int | None
-    gpu_hours: float | None
-    max_runtime_sec: int | None
+    ``max_sandboxes`` and ``max_gpus`` bound what runs at once, ``gpu_hours`` the GPU time all sandboxes may use and
+    ``max_runtime_sec`` the lifetime of one sandbox. The platform enforces all four; the lease reads the first two to
+    keep a test's room and the last to bound a sandbox's lifetime.
+    """
+
+    max_sandboxes: int
+    max_gpus: int
+    gpu_hours: float
+    max_runtime_sec: int
+
+    def __post_init__(self) -> None:
+        if min(self.max_sandboxes, self.max_gpus, self.max_runtime_sec) < 1 or self.gpu_hours <= 0:
+            raise ValueError("a grant has at least one sandbox, one GPU, one second and some GPU hours")
+
+
+@dataclass(frozen=True)
+class GrantRuntime:
+    """A grant that states only ``max_runtime_sec``: all a session measured on the app container's own cards reads of a
+    grant. A session that runs a sandbox refuses it (:meth:`HostInfo.sandbox_grant`)."""
+
+    max_runtime_sec: int
+
+    def __post_init__(self) -> None:
+        if self.max_runtime_sec < 1:
+            raise ValueError("a grant has at least one second")
 
 
 @dataclass(frozen=True)
@@ -186,10 +207,24 @@ class HostInfo:
     e2b_api_url: str | None
     e2b_sandbox_url: str | None
     sandbox_keys: SandboxKeys
-    grant_limits: GrantLimits | None = None
+    grant_limits: GrantLimits | GrantRuntime | None = None
     source_repo: str | None = None  # what the runner sandbox's start-up script fetches
     source_sha: str | None = None  # full 40-hex commit id of the version this run executes
     sandbox_metadata: dict[str, str] = field(default_factory=dict)  # added to every sandbox create; {} when unset
+
+    def sandbox_grant(self) -> GrantLimits | None:
+        """The grant as a session that runs a sandbox reads it: all four totals, ``None`` when the host gave none.
+
+        Raises:
+            ValueError: When the grant states only its runtime.
+        """
+
+        if isinstance(self.grant_limits, GrantRuntime):
+            raise ValueError(
+                f"{Var.GRANT_LIMITS} states only {_GRANT_RUNTIME}; a session that runs a sandbox needs all of"
+                f" {', '.join(_GRANT_TOTALS)}"
+            )
+        return self.grant_limits
 
 
 class _Reader:
@@ -240,7 +275,7 @@ class _Reader:
     def sandbox_metadata(self, name: str) -> dict[str, str]:
         return self._parsed(name, parse_extra_metadata) or {}
 
-    def grant_limits(self, name: str) -> GrantLimits | None:
+    def grant_limits(self, name: str) -> GrantLimits | GrantRuntime | None:
         return self._parsed(name, _grant_limits)
 
     def commit_sha(self, name: str) -> str | None:
@@ -330,30 +365,35 @@ def _is_template_entry(entry: object) -> bool:
     return _is_template_name(entry)
 
 
-_GRANT_COUNTS = ("max_sandboxes", "max_gpus", "max_runtime_sec")
+_GRANT_RUNTIME = "max_runtime_sec"
+_GRANT_COUNTS = ("max_sandboxes", "max_gpus", _GRANT_RUNTIME)
+_GRANT_TOTALS = (*_GRANT_COUNTS, "gpu_hours")
 
 
-def _grant_total(value: object, name: str, *, whole: bool) -> int | float | None:
-    if value is None:
-        return None
+def _grant_total(value: object, name: str, *, whole: bool) -> int | float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0 or value == float("inf"):
         raise ValueError(f"{name} must be a number >= 0")
     if whole and value != int(value):
         raise ValueError(f"{name} must be a whole number")
-    return int(value) if whole else value
+    return int(value) if whole else float(value)
 
 
-def _grant_limits(value: str) -> GrantLimits:
+def _grant_limits(value: str) -> GrantLimits | GrantRuntime:
     try:
         parsed = json.loads(value)
     except json.JSONDecodeError as exc:
         raise ValueError(f"is not valid JSON ({exc.msg} at line {exc.lineno} column {exc.colno})") from None
     if not isinstance(parsed, dict):
         raise ValueError("must be a JSON object")
-    totals = {
-        name: _grant_total(parsed.get(name), name, whole=name in _GRANT_COUNTS)
-        for name in (*_GRANT_COUNTS, "gpu_hours")
-    }
+    stated = [name for name in _GRANT_TOTALS if parsed.get(name) is not None]
+    totals = {name: _grant_total(parsed[name], name, whole=name in _GRANT_COUNTS) for name in stated}
+    if stated == [_GRANT_RUNTIME]:
+        return GrantRuntime(**totals)  # type: ignore[arg-type]
+    if unstated := [name for name in _GRANT_TOTALS if name not in stated]:
+        raise ValueError(
+            f"states no {', '.join(unstated)}; a grant states all of {', '.join(_GRANT_TOTALS)}, or {_GRANT_RUNTIME}"
+            " alone"
+        )
     return GrantLimits(**totals)  # type: ignore[arg-type]
 
 

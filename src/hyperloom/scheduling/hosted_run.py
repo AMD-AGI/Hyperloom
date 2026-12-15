@@ -68,6 +68,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -87,7 +88,6 @@ from hyperloom_common.shared_storage import child_umask, make_shared_dirs, owner
 from hyperloom.common.isolation.agent_isolation import IsolationRefused, layer_bwrap, require_agent_isolation
 from hyperloom.hosted.campaign import MEASUREMENT_LOCAL, CampaignSpec, parse_campaign
 from hyperloom.hosted.entry import write_exit
-from hyperloom.hosted.host_info import GrantLimits as HostGrantLimits
 from hyperloom.hosted.host_info import HostInfo, Var
 from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
@@ -118,7 +118,7 @@ from hyperloom.session.environment import EnvironmentIncomplete
 from hyperloom.session.settings import RunSettings, Workload
 from hyperloom.session.specialist_reach import require_specialist_reach
 from hyperloom.scheduling.stops import SessionStopReason
-from hyperloom.toolbox.hosted_leases import GrantLimits, lease_shortfall
+from hyperloom.toolbox.hosted_leases import lease_shortfall
 from hyperloom.toolbox.resume_guard import BaselineNotReusable, check_hosted_baseline_reusable
 
 SESSION_FILE = "session.json"
@@ -411,7 +411,7 @@ def _refuse_unlendable(host: HostInfo, tp: int) -> None:
             f"dev sandboxes and autonomous agents need a dev template of the session's {tp} cards in"
             f" {Var.SANDBOX_TEMPLATES}; its dev templates serve {sorted(templates)}"
         )
-    grant = toolbox_grant(host.grant_limits)
+    grant = host.sandbox_grant()
     shortfall = None if grant is None else lease_shortfall(grant, tp)
     if shortfall is not None:
         raise HostedRefused(f"dev sandboxes and autonomous agents cannot run in this grant: {shortfall}")
@@ -478,44 +478,18 @@ def _multibranch_section(section: object) -> dict[str, Any]:
 
 def grant_tests_that_fit(host: HostInfo) -> Callable[[int], int]:
     """How many tests of a TP the grant ``host`` holds runs at once, as the hosted toolbox runs them; raises ValueError
-    when one does not fit, ImportError without the ``hosted`` extra."""
+    when the grant states only its runtime (:meth:`~hyperloom.hosted.host_info.HostInfo.sandbox_grant`) or one test
+    does not fit, ImportError without the ``hosted`` extra."""
 
-    # hosted_toolbox loads the sandbox SDK, which only the hosted extra installs.
+    # hosted_toolbox loads the sandbox SDK, which only the hosted extra installs: a run without it ends here.
     from hyperloom.toolbox.hosted_toolbox import parallel_tests_for
 
-    grant = toolbox_grant(host.grant_limits)
-
-    def tests_that_fit(tp: int) -> int:
-        return parallel_tests_for(grant, tp)
-
-    return tests_that_fit
-
-
-def toolbox_grant(limits: HostGrantLimits | None) -> GrantLimits | None:
-    """The grant ``limits`` as the hosted toolbox reads it, ``None`` when the host gave none.
-
-    Raises:
-        HostedRefused: When the grant states only some of its totals: the toolbox needs all of them or none.
-        ValueError: When a total is below what one test needs.
-    """
-
-    if limits is None:
-        return None
-    totals = {
-        "max_sandboxes": limits.max_sandboxes,
-        "max_gpus": limits.max_gpus,
-        "gpu_hours": limits.gpu_hours,
-        "max_runtime_sec": limits.max_runtime_sec,
-    }
-    unstated = [name for name, total in totals.items() if total is None]
-    if unstated:
-        raise HostedRefused(f"{Var.GRANT_LIMITS} states no {', '.join(unstated)}; a hosted session needs all or none")
-    return GrantLimits(**totals)  # type: ignore[arg-type]
+    return functools.partial(parallel_tests_for, host.sandbox_grant())
 
 
 @dataclass(frozen=True)
 class GrantDeadline:
-    """The seconds left in the grant, ``None`` when it states no runtime."""
+    """The seconds left in the grant, ``None`` when the host gave none."""
 
     left_sec: float | None
 
@@ -549,7 +523,7 @@ def grant_deadline(host: HostInfo, now: datetime) -> GrantDeadline:
     """How much of the grant ``host`` states is left at ``now``: its runtime from when the run was created."""
 
     limits = host.grant_limits
-    if limits is None or limits.max_runtime_sec is None:
+    if limits is None:
         return GrantDeadline(None)
     return GrantDeadline(limits.max_runtime_sec - (now - host.run_created_at).total_seconds())
 
@@ -594,17 +568,17 @@ class GrantEnd:
 
 
 def grant_end(host: HostInfo) -> GrantEnd | None:
-    """When the grant ``host`` states ends, ``None`` when it states no runtime. Every start of the run reads the same
+    """When the grant ``host`` states ends, ``None`` when the host gave none. Every start of the run reads the same
     creation time, so a restart's grant ends when its first start's did."""
 
     limits = host.grant_limits
-    if limits is None or limits.max_runtime_sec is None:
+    if limits is None:
         return None
     return GrantEnd(host.run_created_at.timestamp() + limits.max_runtime_sec)
 
 
 def grant_tests_end_by(host: HostInfo) -> float | None:
-    """:attr:`GrantEnd.tests_end_by` of ``host``'s grant, ``None`` without a grant runtime."""
+    """:attr:`GrantEnd.tests_end_by` of ``host``'s grant, ``None`` without a grant."""
 
     end = grant_end(host)
     return None if end is None else end.tests_end_by
@@ -967,6 +941,5 @@ __all__ = [
     "swept_session",
     "take_over_earlier_session",
     "take_over_swept_session",
-    "toolbox_grant",
     "write_final_exit",
 ]

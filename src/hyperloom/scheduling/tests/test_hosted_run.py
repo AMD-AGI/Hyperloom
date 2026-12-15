@@ -92,7 +92,7 @@ def _host(tmp_path: Path, **grant: int) -> HostInfo:
         "HYPERLOOM_STATE_DIR": str(tmp_path),
     }
     if grant:
-        env["HYPERLOOM_GRANT_LIMITS"] = json.dumps(grant)
+        env["HYPERLOOM_GRANT_LIMITS"] = json.dumps({"max_sandboxes": 4, "max_gpus": 8, "gpu_hours": 100.0, **grant})
     return read_host_info(env, require=())
 
 
@@ -108,8 +108,8 @@ def test_the_session_ends_a_close_grace_and_a_margin_before_the_grant_and_is_sto
     assert deadline.session_hours(0.0) == deadline.session_hours(8.0), "no limit of its own is what the grant leaves"
 
 
-def test_a_grant_that_states_no_runtime_leaves_the_specs_hours_and_stops_nothing(tmp_path: Path) -> None:
-    deadline = grant_deadline(_host(tmp_path, max_gpus=8), CREATED + timedelta(days=30))
+def test_a_run_without_a_grant_keeps_the_specs_hours_and_stops_nothing(tmp_path: Path) -> None:
+    deadline = grant_deadline(_host(tmp_path), CREATED + timedelta(days=30))
 
     assert (deadline.session_hours(8.0), deadline.stop_after_sec) == (8.0, None)
 

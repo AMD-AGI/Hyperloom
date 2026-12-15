@@ -63,11 +63,11 @@ from hyperloom.contracts.blackboard.vocab import LeaseEndReason, LeaseKind
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.toolbox import MeasurementCapacity, RequestRejected, TestProgress, WorkloadKind
 from hyperloom.toolbox import hosted_toolbox, native_builds as native_builds_module
+from hyperloom.hosted.host_info import GrantLimits
 from hyperloom.toolbox.hosted_leases import (
     LEASE_PURPOSE,
     LIFETIME_MARGIN_SEC,
     RUN_ID_KEY,
-    GrantLimits,
     LeaseTuning,
 )
 from hyperloom.toolbox.hosted_toolbox import (

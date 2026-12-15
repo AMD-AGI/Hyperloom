@@ -9,7 +9,6 @@ starts, so a session's own deadline can leave FINAL less of the grant than it ne
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -19,7 +18,7 @@ from typing import TypeVar
 import pytest
 
 from hyperloom.contracts.measurement import FailureClass, Purpose, TestRequest, TestResult, Validity
-from hyperloom.hosted.host_info import HostInfo, read_host_info
+from hyperloom.hosted.host_info import read_host_info
 from hyperloom.measure.failures import FOREIGN_PROCESS_ON_CARD
 from hyperloom.blackboard.tests.factories import FakeClock
 from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
@@ -56,7 +55,7 @@ T = TypeVar("T")
 ONE_TEST = FinalWork(TEST_SEC, TEST_SEC, TEST_SEC, 1)
 
 
-def _host(tmp_path: Path, **grant: int) -> HostInfo:
+def test_a_run_without_a_grant_has_no_grant_end(tmp_path: Path) -> None:
     spec = tmp_path / "spec.json"
     spec.write_text("{}", encoding="utf-8")
     env = {
@@ -65,14 +64,7 @@ def _host(tmp_path: Path, **grant: int) -> HostInfo:
         "HYPERLOOM_RUN_CREATED_AT": CREATED.isoformat(),
         "HYPERLOOM_STATE_DIR": str(tmp_path),
     }
-    if grant:
-        env["HYPERLOOM_GRANT_LIMITS"] = json.dumps(grant)
-    return read_host_info(env, require=())
-
-
-@pytest.mark.parametrize("grant", [{}, {"max_gpus": 8}], ids=["no_grant", "no_runtime"])
-def test_a_run_whose_grant_states_no_runtime_has_no_grant_end(tmp_path: Path, grant: dict[str, int]) -> None:
-    assert grant_end(_host(tmp_path, **grant)) is None
+    assert grant_end(read_host_info(env, require=())) is None
 
 
 def test_the_reserve_of_one_test_covers_the_wind_down_three_attempts_their_backoff_and_a_cold_start() -> None:

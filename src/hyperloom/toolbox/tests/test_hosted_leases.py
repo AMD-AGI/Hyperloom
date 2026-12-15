@@ -45,12 +45,12 @@ from hyperloom.sandbox.tests.test_sandbox_e2b import (
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import LeaseCharge
 from hyperloom.contracts.toolbox import REJECTION_CODES, BranchLease, MeasurementCapacity, RequestRejected
+from hyperloom.hosted.host_info import GrantLimits
 from hyperloom.toolbox.hosted_leases import (
     LEASE_PURPOSE,
     LIFETIME_MARGIN_SEC,
     RUN_ID_KEY,
     DevSession,
-    GrantLimits,
     HostedBranchLeases,
     LeaseTuning,
     lease_shortfall,

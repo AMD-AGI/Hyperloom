@@ -50,9 +50,9 @@ from hyperloom.toolbox.jit_store import (
     session_jit_store,
 )
 from hyperloom.toolbox.merge_smoke import merge_smoke_from
+from hyperloom.hosted.host_info import GrantLimits
 from hyperloom.toolbox.hosted_leases import (
     DevSession,
-    GrantLimits,
     HostedBranchLeases,
     LeaseTuning,
 )
