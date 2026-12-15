@@ -46,7 +46,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
-from hyperloom.agents.framework.sources.github import token_configured
+from hyperloom.toolbox.tools.github_search import token_configured
 from hyperloom.common import hf_cache
 from hyperloom_common.fs_utils import VENV_MARKER, lies_within, local_path, path_aliases
 from hyperloom.common.isolation.confinement import credential_paths, passwd_home

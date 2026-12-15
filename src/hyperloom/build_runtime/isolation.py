@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Per-candidate isolation primitives — git worktree + venv lifecycle."""
+"""The isolated workspace a targeted build checks a ref out and builds in: a git worktree of a mirror clone and a
+venv that sees this interpreter's packages."""
 
 from __future__ import annotations
 
@@ -14,8 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom_common.git_safety import safe_directory_args
-
-from .models import Candidate
 
 log = logging.getLogger(__name__)
 
@@ -111,11 +110,11 @@ def checkout_ref(ref: str) -> str:
     return ref
 
 
-def _fetch_candidate_ref(repo_dir: Path, candidate: Candidate) -> None:
-    """Pre-fetch a PR candidate's head into the cache mirror."""
-    if not candidate.ref.startswith("PR:"):
+def _fetch_ref(repo_dir: Path, ref: str) -> None:
+    """Pre-fetch a PR ref's head into the cache mirror."""
+    if not ref.startswith("PR:"):
         return
-    number = candidate.ref.split(":", 1)[1]
+    number = ref.split(":", 1)[1]
     _run_git(
         [
             "git",
@@ -146,28 +145,28 @@ def create_venv(venv_dir: Path) -> None:
     (purelib / _INHERITED_SITE_PTH).write_text(f"import site{adds}\n", encoding="utf-8")
 
 
+def _slug(ref: str) -> str:
+    """``ref`` as a file name: lower case, every character but a letter, a digit, ``.``, ``-`` and ``_`` as ``-``."""
+    safe = "".join(ch if ch.isalnum() or ch in ".-_" else "-" for ch in ref.lower()).strip("-")
+    return safe or "candidate"
+
+
 # Per-candidate workspace lifecycle
-def prepare_candidate_workspace(
-    candidate: Candidate,
-    *,
-    repo_url: str,
-    work_dir: Path,
-    index: int,
-) -> WorkspacePaths:
-    """Materialise ``candidate_dir`` + worktree + venv for a candidate."""
-    candidate_dir = work_dir / "candidates" / f"{index:02d}_{candidate.slug}"
+def prepare_candidate_workspace(ref: str, *, repo_url: str, work_dir: Path, index: int) -> WorkspacePaths:
+    """Materialise ``candidate_dir`` + worktree + venv for ``ref``."""
+    candidate_dir = work_dir / "candidates" / f"{index:02d}_{_slug(ref)}"
     worktree_dir = candidate_dir / "worktree"
     venv_dir = candidate_dir / "venv"
     candidate_dir.mkdir(parents=True, exist_ok=True)
 
     repo_dir = prepare_repo_cache(repo_url, work_dir)
-    _fetch_candidate_ref(repo_dir, candidate)
+    _fetch_ref(repo_dir, ref)
     if worktree_dir.exists():
         shutil.rmtree(worktree_dir)
     log.info(
         "prepare_candidate_workspace[%02d] %s: worktree -> %s",
         index,
-        candidate.ref,
+        ref,
         worktree_dir,
     )
     _run_git(
@@ -179,7 +178,7 @@ def prepare_candidate_workspace(
             "add",
             "--detach",
             str(worktree_dir),
-            checkout_ref(candidate.ref),
+            checkout_ref(ref),
         ]
     )
     create_venv(venv_dir)

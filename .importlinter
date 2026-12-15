@@ -181,20 +181,6 @@ ignore_imports =
 unmatched_ignore_imports_alerting = none
 
 
-[importlinter:contract:agents-independent]
-name = agent packages are independent
-type = independence
-# A new package under hyperloom/agents/ must be added here.
-modules =
-    hyperloom.agents.framework
-    hyperloom.agents.quantization
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
-unmatched_ignore_imports_alerting = none
-
-
 [importlinter:contract:kf-backends-independent]
 name = kernel backends are independent
 type = independence

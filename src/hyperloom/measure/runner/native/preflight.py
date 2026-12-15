@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.agents.framework.isolation import DiskPreflightError, disk_preflight
+from hyperloom.build_runtime.isolation import DiskPreflightError, disk_preflight
 
 __all__ = ["Preflight", "native_preflight"]
 

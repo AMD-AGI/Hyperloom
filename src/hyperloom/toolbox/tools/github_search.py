@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The strict search of GitHub's pull requests.
+"""The strict search of GitHub's pull requests, and the ``owner/name`` of a repository's GitHub URL.
 
 ``search_issues`` is for a caller that must tell a GitHub that cannot be asked from one that found nothing: it raises
 :class:`GitHubUnavailable`, which says why, and an empty answer means GitHub answered with none.
@@ -167,12 +167,38 @@ def search_issues(query: str, *, per_page: int, timeout_sec: float = 10.0) -> Se
     return SearchAnswer(answer["items"], answer["total_count"])
 
 
+_GITHUB_HOST = "github.com"
+
+
+def repo_slug(repo_url: str) -> str:
+    """Parse ``owner/name`` from a github.com HTTPS or SSH URL; raise ``ValueError`` for anything else."""
+    raw = repo_url.strip()
+    if raw.endswith(".git"):
+        raw = raw[:-4]
+
+    path: str
+    if raw.startswith("git@github.com:"):
+        path = raw.split(":", 1)[1]
+    else:
+        candidate = raw if "://" in raw else f"https://{raw}"
+        parsed = urllib.parse.urlparse(candidate)
+        if (parsed.hostname or "").lower() != _GITHUB_HOST:
+            raise ValueError(f"cannot derive GitHub repo from repo_url={repo_url!r}")
+        path = parsed.path
+
+    parts = [p for p in path.strip("/").split("/") if p]
+    if len(parts) < 2:
+        raise ValueError(f"cannot derive GitHub repo from repo_url={repo_url!r}")
+    return f"{parts[0]}/{parts[1]}"
+
+
 __all__ = [
     "MAX_OR_TERMS",
     "PERF_TERMS",
     "GitHubUnavailable",
     "SearchAnswer",
     "build_query",
+    "repo_slug",
     "search_issues",
     "token_configured",
 ]

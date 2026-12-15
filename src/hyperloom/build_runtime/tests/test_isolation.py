@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Tests for hyperloom.agents.framework.isolation (disk preflight, attempt venvs)."""
+"""Tests for hyperloom.build_runtime.isolation (disk preflight, attempt venvs)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.agents.framework import isolation
-from hyperloom.agents.framework.isolation import (
+from hyperloom.build_runtime import isolation
+from hyperloom.build_runtime.isolation import (
     DiskPreflightError,
     create_venv,
     disk_preflight,

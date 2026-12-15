@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.agents.framework import isolation
+from hyperloom.build_runtime import isolation
 
 _IDENT = ("-c", "user.email=t@t.local", "-c", "user.name=t")
 

@@ -151,7 +151,7 @@ class _TargetedRecipe:
             if self._disk_preflight_fn is not None:
                 self._disk_preflight_fn(self.root, 1, per_candidate_gb=self.disk_gb)
             else:
-                from hyperloom.agents.framework.isolation import DiskPreflightError, disk_preflight
+                from hyperloom.build_runtime.isolation import DiskPreflightError, disk_preflight
 
                 try:
                     disk_preflight(self.root, 1, per_candidate_gb=self.disk_gb)
@@ -182,11 +182,9 @@ class _TargetedRecipe:
         self.repo_url = str(self.action.repo_url or self.default_repo).strip() or self.default_repo
         self.ref = str(self.action.ref or "").strip()
         try:
-            from hyperloom.agents.framework.isolation import prepare_candidate_workspace
-            from hyperloom.agents.framework.models import Candidate
+            from hyperloom.build_runtime.isolation import prepare_candidate_workspace
 
-            candidate = Candidate(ref=self.ref or "HEAD")
-            ws = prepare_candidate_workspace(candidate, repo_url=self.repo_url, work_dir=self.root, index=0)
+            ws = prepare_candidate_workspace(self.ref or "HEAD", repo_url=self.repo_url, work_dir=self.root, index=0)
             self.worktree_dir = ws.worktree_dir
             self.venv_dir = ws.venv_dir
             self.attempt_py = str(self.venv_dir / "bin" / "python")

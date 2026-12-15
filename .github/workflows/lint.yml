@@ -212,7 +212,6 @@ jobs:
           pylint --errors-only \
             hyperloom.rounds \
             hyperloom.build_runtime \
-            hyperloom.agents.framework \
             hyperloom.agents.quantization \
             inference_suite
 

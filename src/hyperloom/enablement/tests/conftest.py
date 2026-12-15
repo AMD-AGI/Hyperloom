@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.agents.framework import isolation
+from hyperloom.build_runtime import isolation
 from hyperloom.measure.tests.gpu_free_host import own_test_scratch  # noqa: F401  (autouse fixture)
 from hyperloom.build_runtime import adapters, build_utils
 from hyperloom.enablement import installs, rebuild
@@ -23,7 +23,7 @@ def shell(monkeypatch: pytest.MonkeyPatch) -> Shell:
     the shell."""
     made = Shell()
 
-    def workspace(candidate: object, *, repo_url: str, work_dir: Path, index: int) -> SimpleNamespace:
+    def workspace(ref: str, *, repo_url: str, work_dir: Path, index: int) -> SimpleNamespace:
         worktree = work_dir / "candidates" / "00" / "worktree"
         sglang_tree(worktree)
         return SimpleNamespace(worktree_dir=worktree, venv_dir=work_dir / "candidates" / "00" / "venv")

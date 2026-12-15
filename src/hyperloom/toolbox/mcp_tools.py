@@ -46,7 +46,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from hyperloom.agents.framework.sources.github import MAX_OR_TERMS
+from hyperloom.toolbox.tools.github_search import MAX_OR_TERMS
 from hyperloom.common.outside_facts import (
     TUNABLEOP_ENABLED_ENV,
     TUNABLEOP_TABLE_ENV,

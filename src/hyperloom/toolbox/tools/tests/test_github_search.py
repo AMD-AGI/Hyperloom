@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Tests for hyperloom.agents.framework.sources.github. Hermetic - monkeypatches urlopen; verifies query composition and that a failed search is raised."""
+"""Tests for hyperloom.toolbox.tools.github_search. Hermetic - monkeypatches urlopen; verifies query composition and that a failed search is raised."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import urllib.error
 
 import pytest
 
-from hyperloom.agents.framework.sources import github as gh
+from hyperloom.toolbox.tools import github_search as gh
 
 
 def _install_urlopen(monkeypatch, handler) -> None:
@@ -109,3 +109,24 @@ def test_a_token_no_header_can_carry_is_named_without_its_value(monkeypatch, tok
     with pytest.raises(gh.GitHubUnavailable, match="GITHUB_TOKEN or GH_TOKEN. holds a line break") as refused:
         gh.search_issues(QUERY, per_page=5)
     assert not any(part in str(refused.value) for part in ("ghp_", "second_line", "✓"))
+
+
+def test_repo_slug_parses_https_ssh_and_git_suffix() -> None:
+    """repo_slug handles https/.git/ssh URLs uniformly."""
+    assert gh.repo_slug("https://github.com/sgl-project/sglang.git") == "sgl-project/sglang"
+    assert gh.repo_slug("https://github.com/sgl-project/sglang") == "sgl-project/sglang"
+    assert gh.repo_slug("git@github.com:sgl-project/sglang.git") == "sgl-project/sglang"
+
+
+def test_repo_slug_rejects_malformed() -> None:
+    """Non-GitHub-shaped URLs raise ValueError."""
+    with pytest.raises(ValueError):
+        gh.repo_slug("not-a-url")
+
+
+def test_repo_slug_rejects_github_substring_in_path() -> None:
+    """URLs that embed github.com in the path must not be accepted."""
+    with pytest.raises(ValueError):
+        gh.repo_slug("https://evil.com/github.com/owner/repo.git")
+    with pytest.raises(ValueError):
+        gh.repo_slug("https://github.com.evil.com/owner/repo.git")

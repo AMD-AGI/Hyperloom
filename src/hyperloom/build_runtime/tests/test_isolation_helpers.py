@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The framework agent's isolation helpers."""
+"""The targeted build's isolation helpers."""
 
 from __future__ import annotations
 
@@ -12,13 +12,11 @@ import pytest
 
 
 def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.agents.framework import isolation
-    from hyperloom.agents.framework.models import Candidate
+    from hyperloom.build_runtime import isolation
 
     repo_url = "https://github.com/sgl-project/sglang.git"
-    candidate = Candidate(ref="PR:42")
     assert isolation._repo_cache_dir(repo_url, tmp_path).name == "https---github-com-sgl-project-sglang-git"
-    assert isolation.checkout_ref(candidate.ref) == "refs/pull/42/head"
+    assert isolation.checkout_ref("PR:42") == "refs/pull/42/head"
     assert isolation.checkout_ref("main") == "main"
 
     usage = SimpleNamespace(free=2 * 1024**3)
@@ -36,7 +34,16 @@ def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert isolation.prepare_repo_cache(repo_url, tmp_path) == repo_dir
     assert git_calls[-1][0] == ["git", "fetch", "--all", "--tags", "--prune"]
 
-    isolation._fetch_candidate_ref(repo_dir, Candidate(ref="main"))
+    isolation._fetch_ref(repo_dir, "main")
     assert git_calls[-1][0] == ["git", "fetch", "--all", "--tags", "--prune"]
-    isolation._fetch_candidate_ref(repo_dir, candidate)
+    isolation._fetch_ref(repo_dir, "PR:42")
     assert "refs/pull/42/head:refs/pull/42/head" in git_calls[-1][0]
+
+
+def test_a_ref_s_workspace_is_named_by_its_slug() -> None:
+    from hyperloom.build_runtime import isolation
+
+    assert isolation._slug("feature/Foo@1") == "feature-foo-1"
+    assert isolation._slug("PR:123") == "pr-123"
+    assert isolation._slug("release/v0.8.x") == "release-v0.8.x"
+    assert isolation._slug("!!!") == "candidate"

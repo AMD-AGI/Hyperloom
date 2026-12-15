@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from hyperloom.agents.framework.isolation import checkout_ref, create_venv
+from hyperloom.build_runtime.isolation import checkout_ref, create_venv
 from hyperloom.frameworks import framework_registry
 
 from .build_actions import resolve_build_ref
