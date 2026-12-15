@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import logging
 import math
 import multiprocessing
@@ -170,6 +171,10 @@ class RunFailed(Exception):
         self.validity, self.failure, self.reason = validity, failure, reason
 
 
+#: The last line of a Python traceback: the exception raised, with its message if it has one.
+_RAISED = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception))(?::\s*(\S.*))?\s*$")
+
+
 def _log_lines(dirs: Sequence[Path]) -> list[str]:
     lines: list[str] = []
     for directory in dirs:
@@ -189,9 +194,30 @@ def classify(dirs: Sequence[Path]) -> tuple[_Kind | None, str]:
         found = [line.strip() for line in lines if any(marker in line for marker in kind.markers)]
         if found:
             return kind, "out of memory" if kind.markers is _OOM_MARKERS else found[-1][-300:]
+    raised = _first_raised(lines)
+    if raised:
+        return None, raised[-300:]
     errors = [line.strip() for line in lines if "Error" in line or "error:" in line]
     tail = errors[-1] if errors else next((line.strip() for line in reversed(lines) if line.strip()), "no output")
     return None, tail[-300:]
+
+
+def _first_raised(lines: Sequence[str]) -> str:
+    """The first exception a traceback in ``lines`` ends with, the cause the wrappers that re-raise it (torchrun's
+    ``ChildFailedError``, the trainer's ``RuntimeError``) hide; a bare one (an ``assert``) with the statement that
+    raised it. Empty when no traceback ended."""
+
+    for n, line in enumerate(lines):
+        found = _RAISED.match(line)
+        if not found or not any(
+            "Traceback (most recent call last)" in earlier for earlier in lines[max(0, n - 200) : n]
+        ):
+            continue
+        if found[2]:
+            return line.strip()
+        source = next((text.strip() for text in reversed(lines[max(0, n - 3) : n]) if text.strip(" ^~\t")), "")
+        return f"{found[1]}: {source}" if source else found[1]
+    return ""
 
 
 def result_of(outcome: RunOutcome, mode: str) -> Mapping[str, Any]:

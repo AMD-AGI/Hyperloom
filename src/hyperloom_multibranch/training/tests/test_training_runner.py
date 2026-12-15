@@ -199,3 +199,21 @@ def test_a_proxy_s_memory_projection_is_given_its_scale_and_the_candidate_s_over
     _commit(tree, LAUNCH_FILE, json.dumps({"overrides": "--recompute_granularity full", "envs": {}}))
     _summary(capsys, "perf", tree, home, tmp_path / "o1")
     assert (tmp_path / "o1" / "memory" / "memory-args.txt").read_text().strip() == "--recompute_granularity full"
+
+
+def test_a_failed_run_s_reason_is_the_first_exception_raised_not_the_wrappers_that_re_raise_it(tmp_path):
+    from hyperloom_multibranch.training.executor import classify
+
+    (tmp_path / "train.log").write_text(
+        "Traceback (most recent call last):\n"
+        '  File "optimizer_param_scheduler.py", line 160, in __init__\n'
+        "    assert self.lr_warmup_steps < self.lr_decay_steps\n"
+        "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n"
+        "AssertionError\n"
+        "Traceback (most recent call last):\n"
+        "RuntimeError: Training execution failed: \n"
+        "torch.distributed.elastic.multiprocessing.errors.ChildFailedError: \n"
+    )
+    assert classify([tmp_path]) == (None, "AssertionError: assert self.lr_warmup_steps < self.lr_decay_steps")
+    (tmp_path / "train.log").write_text("Traceback (most recent call last):\nValueError: bad layout\n")
+    assert classify([tmp_path]) == (None, "ValueError: bad layout")

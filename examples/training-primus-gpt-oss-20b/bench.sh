@@ -336,6 +336,10 @@ esac
 # The profiler runs only in the profile mode: a recipe that profiles some steps (the MI355X GPT-OSS-120B one does)
 # would otherwise slow the steps it measures and write a trace on every run.
 if [ "$MODE" != profile ]; then MODE_ARGS+=(--profile false); fi
+# A run shorter than the recipe's learning-rate warm-up fails Megatron's check that the warm-up ends before the decay
+# (which defaults to the run's iterations). The schedule's length does not change a step's time; the loss mode sets
+# its own.
+if [ "$MODE" != loss ]; then MODE_ARGS+=(--lr_decay_iters 1000000); fi
 words scale "${HL_SCALE_ARGS:-}"
 MODE_ARGS=("${scale[@]}" "${MODE_ARGS[@]}")
 
