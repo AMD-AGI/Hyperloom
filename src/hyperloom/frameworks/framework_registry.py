@@ -105,8 +105,8 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         source_root=None,
         native_component="llamacpp",
     ),
-    # The server is the installed hrx-loom SDK's loom-serve; what a session changes lives in the model package, which
-    # ``--framework-path`` names as the checkout to patch.
+    # The server is the installed hrx-loom SDK's loom-serve; what a session changes lives in the model package, the
+    # checkout ``FRAMEWORK_REPO_PATH`` names.
     Framework.LOOM.value: FrameworkSpec(
         name=Framework.LOOM.value,
         extra_args_env="EXTRA_LOOM_ARGS",

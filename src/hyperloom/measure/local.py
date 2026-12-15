@@ -14,7 +14,7 @@
   server (``BenchmarkPoint.sweeps_on_cold_servers``), or whose server the lifecycle cannot hold, boots one per level;
 * accuracy is the ``RUN_EVAL`` switch in the point's own YAML, which must say what the caller asked for.
 
-Nothing in the old flow changes: this file only calls the round library (``hyperloom.rounds``).
+This file only calls the round library (``hyperloom.rounds``); it changes nothing there.
 """
 
 from __future__ import annotations
@@ -119,7 +119,7 @@ SUPPORTED_KINDS = (_TEST, _ACCURACY, _PROFILE, _REPRO)
 #: The kinds of test whose compiled code another test may be given: a profile or a repro ran under other settings.
 _CONTRIBUTING = frozenset({_TEST, _ACCURACY})
 
-#: The old flow reads the process environment, so two tests in one process would see each other's settings.
+#: The round library reads the process environment, so two tests in one process would see each other's settings.
 _PROCESS_LOCK = threading.Lock()
 
 #: What a boot round pins in its round's environment, on top of the point. A boot round only brings a server up for the
@@ -305,7 +305,7 @@ def _validate_repro(call: TestCall) -> None:
 
 
 def _check_run_eval(point: Path, accuracy: bool) -> None:
-    """The point must say, explicitly, whether it runs accuracy; an unset ``RUN_EVAL`` means on in the old flow."""
+    """The point must say, explicitly, whether it runs accuracy; an unset ``RUN_EVAL`` means on in the round library."""
     raw = _point(point).envs.get(ENV_RUN_EVAL)
     if raw is None:
         raise TestCallRefused(f"{point} does not set RUN_EVAL; an unset value runs accuracy")

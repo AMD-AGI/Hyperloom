@@ -73,7 +73,7 @@ def power_reading(result: TestResult, concurrency: int) -> PowerReading | None:
 
 
 def eval_score(result: TestResult) -> float:
-    """Read as the old flow reads it: the first task reporting one of ``ACCURACY_METRICS``, by that order."""
+    """The first task reporting one of ``ACCURACY_METRICS``, by that order."""
     _require_measurement(result)
     by_task: dict[str, dict[str, float]] = {}
     for value in result.accuracy:

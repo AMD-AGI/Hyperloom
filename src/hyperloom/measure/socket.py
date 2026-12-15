@@ -85,7 +85,7 @@ class TestMeta:
 
 @dataclass(frozen=True)
 class SessionFacts:
-    """Session-level facts the old flow keeps in its state and a runner takes from the instruction sheet.
+    """Session-level facts the session keeps in its state and a runner takes from the instruction sheet.
 
     ``staging`` is the normalised manifest of the inference_suite staging the test's rounds run, ``base_launch`` the
     session's frozen base, which the test's own session directory is given so its rounds run on inference_suite, and

@@ -839,7 +839,7 @@ class MaterializeOptions:
     """Per-run choices for a materialized config beyond its launch layer and target.
 
     ``shape`` is the shape the point runs at. ``server_base`` is the frozen base a launch is seeded with; ``None``
-    reads the current session's, and a renderer outside a session (the multibranch toolbox) names its own, since the
+    reads the current session's, and a renderer outside a session (the toolbox) names its own, since the
     session directory is then the workspace root and its base another run's: its point runs on that base, on its
     TP's cards. ``quality_ref`` is the image a scriptable point's quality gate compares with, or writes when it
     establishes it; ``None`` reads it from the process environment, else derives it below the current session's

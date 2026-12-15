@@ -17,8 +17,9 @@ changes, which go to ``multibranch-recipe-v1`` too, so an InferenceX session rea
 none.
 
 :func:`close_targets` is where CLOSE writes: one client of that KB for every schema, with the request timeout of the
-KB client and the spool beside the workspace's service, which its next launch delivers. Once one write spools,
-the rest spool without a request, so a service that does not answer costs CLOSE one timeout.
+KB client and the spool beside the workspace's service, which the next session's CLOSE or ``hyperloom-kb-collect``
+delivers. Once one write spools, the rest spool without a request, so a service that does not answer costs CLOSE one
+timeout.
 """
 
 from __future__ import annotations

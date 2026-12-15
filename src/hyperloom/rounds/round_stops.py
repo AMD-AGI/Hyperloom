@@ -36,7 +36,7 @@ SESSION_TIME_EXHAUSTED_RETURNCODE: int = -915
 # Labels work that never started because the current phase's wall-clock budget could not fit it.
 PHASE_TIME_EXHAUSTED_CLASS = "phase_time_exhausted"
 
-# Labels work the session stopped from outside -- a shutdown, or a budget the dispatcher found spent. The value is
+# Labels work the session stopped from outside -- a shutdown, or a budget the scheduler found spent. The value is
 # persisted in round records that tools outside this repo read, so it keeps its historical spelling.
 RUN_CANCELLED_CLASS = "orchestrator_cancelled"
 RUN_CANCELLED_RETURNCODE: int = -917

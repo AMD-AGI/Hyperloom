@@ -13,11 +13,8 @@ name: Lint
 # backlogs are cleared.
 #
 # Pylint: ``--errors-only`` limits output to fatal/error-severity messages
-# (not convention or refactor hints). tree-reform.MD P2.5: framework-agent
-# and quantization_agent were both promoted into the single ``hyperloom``
-# distribution (``hyperloom.agents.*``); the
-# single editable install below covers all of them (no more per-agent
-# editable installs / separate PYTHONPATH entries / bare ``runtime`` module).
+# (not convention or refactor hints). The single editable install below covers
+# every package it checks.
 #
 # import-linter enforces the architecture contracts in ``.importlinter``
 # (layer direction, package boundaries, no new import cycles). It is a hard

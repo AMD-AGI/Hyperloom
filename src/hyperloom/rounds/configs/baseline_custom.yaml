@@ -20,7 +20,7 @@
 #
 # The entrypoint MUST emit a quality_gate block in its report. Correctness for a
 # scriptable framework is fail-closed: a baseline without the gate stops the run
-# (baseline_accuracy_failed), and a candidate without it scores 0.0 and is rejected.
+# (prelude_baseline_failed), and a candidate without it scores 0.0 and is rejected.
 
 benchmark:
   framework: custom
