@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.contracts.measurement import BuildCharge, BuildPayment
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.launch.frozen_base import freeze_base
@@ -272,8 +273,10 @@ def test_the_card_holds_count_each_lease_to_the_snapshot_and_total_them_by_branc
     assert json.loads(json.dumps(breakdown))["card_holds"]["leases"][1]["lease"]["kind"] == "tool_job"
 
 
-def test_the_close_section_names_the_commit_final_selection_chose_and_how(snapshot: BlackboardSnapshot) -> None:
-    final = FinalRecipe("i1", FINAL_RECIPE, Path("files"), "output_tps", ImageSource.DECLARED)
+def test_the_close_section_names_the_commit_final_selection_chose_and_how(
+    snapshot: BlackboardSnapshot, tmp_path: Path
+) -> None:
+    final = FinalRecipe("i1", FINAL_RECIPE, "output_tps", ImageSource.DECLARED, LocalBlobStore(tmp_path))
     selection = {"candidates": ["i1", "c1"], "chosen": "i1", "reason": "the integration head held its gain"}
 
     close = build_breakdown(snapshot, CloseOutcome(final=final, selection=selection))["close"]
