@@ -58,6 +58,7 @@ from hyperloom.toolbox.native_builds import (
 from hyperloom.toolbox.pending_builds import BuildEnd, BuildHooks, PendingBuilds
 from hyperloom.toolbox.planner import HostedPlanner
 from hyperloom.toolbox.store_builds import StoreBuildDriver
+from hyperloom_common.rocm import ROCM_ROOT_VARIABLES
 from hyperloom.toolbox.tests import native_support as fake
 from hyperloom.toolbox.tests import vllm_support as vllm
 from hyperloom.toolbox.tests.helpers import FakeRepo, build, req
@@ -150,6 +151,13 @@ OTHER_IMAGE = "sha256:" + "d" * 64
 BASELINE = TestRequest(
     kind=TestKind.TEST, purpose=Purpose.BASELINE, branch_id="b1", parent_commit="c0", delta=RecipeDelta()
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_host_rocm_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake builds run without the host's ROCm root, which the build child is passed where it is set."""
+    for name in ROCM_ROOT_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture

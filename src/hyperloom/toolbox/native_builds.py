@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import os
 import shlex
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -87,9 +87,12 @@ __all__ = [
     "BUILD_SIGNING_KEY_ENV",
     "BUILD_SOURCES_ENV",
     "BUILDER_IMAGE_ENV",
+    "HIPBLASLT_KERNELS_ENV",
+    "ROCBLAS_KERNELS_ENV",
     "NativeBuilds",
     "base_bins_env",
     "base_executables",
+    "blas_kernel_envs",
     "compiled_needs",
     "named_commits",
     "native_builds",
@@ -104,6 +107,11 @@ BUILDER_IMAGE_ENV = "HYPERLOOM_BUILDER_IMAGE"
 BUILD_CMAKE_ARGS_ENV = "HYPERLOOM_BUILD_CMAKE_ARGS"
 BUILD_DEP_PREFIX_ENV = "HYPERLOOM_BUILD_DEP_PREFIX"
 _DEFAULT_PYTHON = "python3"
+#: A ROCm installed as Python packages keeps the per-architecture BLAS kernels apart from the libraries a native build
+#: links: here, below the image's ``site-packages``, where a server built against it is told to look.
+_ROCM_SDK_LIBRARIES = "_rocm_sdk_libraries"
+ROCBLAS_KERNELS_ENV = "ROCBLAS_TENSILE_LIBPATH"
+HIPBLASLT_KERNELS_ENV = "HIPBLASLT_TENSILE_LIBPATH"
 
 
 @dataclass(frozen=True)
@@ -175,6 +183,25 @@ def _signer(path: Path) -> Signer:
         raise BuildStoreConfigError(f"{BUILD_SIGNING_KEY_ENV} cannot be used: {type(exc).__name__}") from None
 
 
+def blas_kernel_envs(image_root: Path, gfx_arch: str, components: Iterable[str]) -> dict[str, str]:
+    """The rocBLAS and hipBLASLt kernel directories a llama.cpp server built against the image's ROCm needs, when that
+    ROCm is installed as Python packages and the session builds llama.cpp; none otherwise.
+
+    Such an image's ROCm root (``_rocm_sdk_devel``) holds the libraries the build links but none of their kernels, so
+    without these every GEMM the server runs fails (``Cannot read ... TensileLibrary.dat``). A framework installed in
+    the image loads the kernels its own packages carry, so a session that builds no llama.cpp is left alone, as is a
+    directory the image does not have.
+    """
+    if "llamacpp" not in components:
+        return {}
+    libraries = image_root / _ROCM_SDK_LIBRARIES / "lib"
+    found = {
+        ROCBLAS_KERNELS_ENV: libraries / "rocblas" / "library",
+        HIPBLASLT_KERNELS_ENV: libraries / "hipblaslt" / "library" / gfx_arch,
+    }
+    return {name: str(path) for name, path in found.items() if path.is_dir()}
+
+
 def native_builds(
     environ: Mapping[str, str],
     blobs: BlobStore,
@@ -211,6 +238,7 @@ def native_builds(
     prefix = environ.get(BUILD_DEP_PREFIX_ENV, "").strip()
     reads = (Path(prefix),) if prefix else ()
     recipes = native_recipes(_cmake_args(environ), reads)
+    runner_envs.update(blas_kernel_envs(image_root, machine.gfx_arch, commits))
     site = NativeSite(machine, recipes, sources, image_root, commits, build_cpus(environ))
     session = open_session(store, signer, site, blobs, isolation)
     built = {**recipes, AITER_COMPONENT: aiter_module_recipe()}

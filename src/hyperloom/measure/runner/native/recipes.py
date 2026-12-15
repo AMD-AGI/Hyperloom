@@ -33,7 +33,7 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.outside_facts import component_layouts
-from hyperloom_common.rocm import rocm_root
+from hyperloom_common.rocm import ROCM_ROOT_VARIABLES, rocm_root
 from hyperloom.measure.compile import ComponentLayout
 from hyperloom.measure.runner.native.preflight import Preflight, native_preflight
 from hyperloom.build_runtime.build_actions import TargetedBuildAction
@@ -62,10 +62,11 @@ JOBS_PLACEHOLDER = "{jobs}"
 COMMIT_PLACEHOLDER = "{commit}"
 #: The variables of the build service, besides ``PATH``, that reach the isolated build child
 #: (:mod:`~hyperloom.measure.runner.native.isolated`) and its compile where they are set: the library search path the
-#: image's torch may need (a ROCm SDK's ``libamd_smi.so``); nothing a candidate sets. The list is the isolation's own,
-#: so a variable added to another runner's pass list never reaches the child. It lives here, not in ``isolated``, as
-#: ``isolated`` imports this module.
-CHILD_PASSED_ENV_NAMES = ("LD_LIBRARY_PATH",)
+#: image's torch may need (a ROCm SDK's ``libamd_smi.so``) and the ROCm root :func:`~hyperloom_common.rocm.rocm_root`
+#: reads, without which an image that installs ROCm as Python packages (no ``/opt/rocm``) has no toolchain in the
+#: child; nothing a candidate sets. The list is the isolation's own, so a variable added to another runner's pass list
+#: never reaches the child. It lives here, not in ``isolated``, as ``isolated`` imports this module.
+CHILD_PASSED_ENV_NAMES = ("LD_LIBRARY_PATH", *ROCM_ROOT_VARIABLES)
 _SGL_KERNEL = "sgl_kernel"
 _SGL_KERNEL_RECIPE_VERSION = "sgl_kernel/1"
 _VLLM = "vllm"
