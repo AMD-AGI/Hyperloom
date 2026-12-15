@@ -22,13 +22,3 @@ HOSTED_RESULT_REJECTED_RC: int = -923
 #: The inference server did not report ready within the boot limit (``hyperloom.measure.boot_watch``) and the round was
 #: ended; what the candidate does at boot is the cause.
 SERVER_BOOT_TIMEOUT_RC: int = -924
-
-HOSTED_RETURNCODES: frozenset[int] = frozenset(
-    {
-        HOSTED_RUNNER_UNAVAILABLE_RC,
-        HOSTED_INFRA_FAILURE_RC,
-        HOSTED_SPEC_REJECTED_RC,
-        HOSTED_RESULT_REJECTED_RC,
-        SERVER_BOOT_TIMEOUT_RC,
-    }
-)
