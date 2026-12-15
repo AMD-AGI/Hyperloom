@@ -14,7 +14,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef, FailureClass, PhaseTiming, SandboxFacts
 from hyperloom.measure.checkpoint import CheckpointPlan
@@ -23,10 +23,12 @@ from hyperloom.measure.phases import PhaseRecorder
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.common.deadline import CancelScope
 from hyperloom.launch.server_pins import ServerPins
+
+if TYPE_CHECKING:
+    from hyperloom.measure.compile import CompiledEnvironment
 from inference_suite.contracts import BaseLaunch, NormalisedManifest
 
 __all__ = [
-    "EnvironmentRef",
     "MeasurementTimeout",
     "RoundOutcome",
     "RoundPlan",
@@ -61,11 +63,6 @@ class RoundPlan:
                 f"measure_rounds must be 1 (run_grid measures one round per variant), got {self.measure_rounds!r}"
             )
 
-    @classmethod
-    def from_env(cls) -> RoundPlan:
-        """The plan of a call that states none."""
-        return cls()
-
 
 @dataclass(frozen=True)
 class TestMeta:
@@ -78,17 +75,6 @@ class TestMeta:
     branch_id: str | None = None
     parent_commit: str | None = None
     retest_of: str | None = None
-
-
-@dataclass(frozen=True)
-class EnvironmentRef:
-    """Identifies the software stack a test is meant to run on; empty fields mean 'whatever is installed here'."""
-
-    image_digest: str | None = None
-
-    @classmethod
-    def current_stack(cls) -> EnvironmentRef:
-        return cls()
 
 
 @dataclass(frozen=True)
@@ -120,14 +106,15 @@ class TestCall:
     task_id: str
     kind: Kind = "test"
     prep: Prep = "grid"
-    rounds: RoundPlan = field(default_factory=RoundPlan.from_env)
+    rounds: RoundPlan = field(default_factory=RoundPlan)
     accuracy: bool = False
     meta: TestMeta = field(default_factory=TestMeta)
     silence_timeout_sec: float | None = None
     on_output: Callable[[], None] | None = None
     unset_envs: tuple[str, ...] = ()
     env_overrides: Mapping[str, str] = field(default_factory=dict)
-    environment: EnvironmentRef = field(default_factory=EnvironmentRef.current_stack)
+    #: The compiled overlay the test runs on; ``None`` runs it on what is installed here.
+    environment: CompiledEnvironment | None = None
     avoid_nodes: tuple[str, ...] = ()
     session_facts: SessionFacts | None = None
     #: What the request ships with it (a ``repro`` test's case). The sheet carries them; whoever runs the call has

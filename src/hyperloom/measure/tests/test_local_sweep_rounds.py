@@ -24,7 +24,7 @@ from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, 
 from hyperloom.measure.framework.base import framework_envs
 from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.points import default_canonical, generate_points
-from hyperloom.measure.socket import EnvironmentRef, RoundPlan, TestCall
+from hyperloom.measure.socket import RoundPlan, TestCall
 from hyperloom.measure.spec import Attachment
 from hyperloom.measure.tests._recipes import IMAGE, recipe_with, sha
 from hyperloom.measure.tests.framework_fixtures import make_framework
@@ -149,7 +149,7 @@ def _sweep(
 ) -> TestCall:
     return TestCall(
         points=_points(tmp_path, accuracy=accuracy, environment=environment, **options),
-        environment=environment or EnvironmentRef.current_stack(),
+        environment=environment,
         output_dir=tmp_path / "out",
         timeout_sec=900,
         cwd=str(tmp_path),

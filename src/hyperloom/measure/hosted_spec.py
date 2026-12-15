@@ -29,7 +29,7 @@ from hyperloom.contracts.measurement import AttachmentRef
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.measure.attachments import placeholder_ids
-from hyperloom.measure.compile import BlobError
+from hyperloom.measure.compile import BlobError, CompiledEnvironment
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.docs import DocumentError, canonical_json
 from hyperloom.measure.spec import DEFAULT_MAX_TOTAL_BYTES, PLATFORM_ENV_NAMES, SPEC_SCHEMA, MeasurementSpec
@@ -203,8 +203,8 @@ def _attachment_entries(refs: Iterable[AttachmentRef], ctx: SpecContext) -> list
     return result
 
 
-def _environment_attachments(environment: object, ctx: SpecContext) -> list[dict[str, str]]:
-    return _attachment_entries(getattr(environment, "attachments", ()) or (), ctx)
+def _environment_attachments(environment: CompiledEnvironment | None, ctx: SpecContext) -> list[dict[str, str]]:
+    return _attachment_entries(environment.attachments if environment is not None else (), ctx)
 
 
 def _request_attachments(call: TestCall, ctx: SpecContext) -> list[dict[str, str]]:
@@ -225,10 +225,9 @@ def _request_attachments(call: TestCall, ctx: SpecContext) -> list[dict[str, str
     return _attachment_entries(call.attachments, ctx)
 
 
-def _environment_document(environment: object, ctx: SpecContext) -> dict[str, Any]:
-    to_document = getattr(environment, "to_document", None)
-    if callable(to_document):
-        return to_document()  # type: ignore[no-any-return]
+def _environment_document(environment: CompiledEnvironment | None, ctx: SpecContext) -> dict[str, Any]:
+    if environment is not None:
+        return environment.to_document()
     return {"roots": [], "runtime": None, "blob_root": ctx.blob_root or "/"}
 
 

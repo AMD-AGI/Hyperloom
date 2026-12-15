@@ -823,8 +823,7 @@ def _raise_on_timeout(run: Run) -> None:
 
 
 def _image_digest(call: TestCall) -> str | None:
-    environment = call.environment
-    return getattr(environment, "image_digest", None) or getattr(environment, "base_image_digest", None)
+    return call.environment.base_image_digest if call.environment is not None else None
 
 
 def _sandbox_facts(call: TestCall) -> SandboxFacts:

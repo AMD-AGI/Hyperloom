@@ -345,7 +345,7 @@ class HostedExecutor:
         request = job.request
         return TestCall(
             points=accepted.points,
-            environment=accepted.environment,  # type: ignore[arg-type]  # the sheet reads its overlay
+            environment=accepted.environment,
             output_dir=output_dir,
             timeout_sec=self._timeout * _servers_booted(accepted.points),
             boot_budget_sec=self._boot_budget,
@@ -355,7 +355,7 @@ class HostedExecutor:
             kind=backend_kind(request.kind),  # type: ignore[arg-type]
             prep=_SWEEP if request.kind is TestKind.SWEEP or len(accepted.points) > 1 else "grid",
             accuracy=request.accuracy,
-            rounds=_NO_WARMUP if self._unwarmed(request) else RoundPlan.from_env(),
+            rounds=_NO_WARMUP if self._unwarmed(request) else RoundPlan(),
             meta=TestMeta(
                 purpose=request.purpose.value,
                 priority=job.priority,
