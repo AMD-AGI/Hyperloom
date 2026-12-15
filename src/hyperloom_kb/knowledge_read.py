@@ -10,7 +10,7 @@ import json
 import math
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
@@ -1049,12 +1049,8 @@ class ReadResult:
     prompt_block: str
     rendered_refs: tuple[RenderedRef, ...]
     warnings: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class ReadTrace:
-    request: ReadRequest
-    execution: WeightedQueryExecution
+    #: The scored groups a completed read rendered from.
+    groups: tuple[WeightedGroupResult, ...] = ()
 
 
 class KnowledgeReadService:
@@ -1067,13 +1063,11 @@ class KnowledgeReadService:
         configuration: RetrievalConfiguration | None,
         *,
         planner: LLMQueryPlanner | None = None,
-        trace_sink: Callable[[ReadTrace], None] | None = None,
     ) -> None:
         self._declaration = declaration
         self._executor = executor
         self._configuration = configuration
         self._planner = planner
-        self._trace_sink = trace_sink
 
     def read(
         self,
@@ -1097,8 +1091,6 @@ class KnowledgeReadService:
                 self._configuration,
                 lease=lease,
             )
-            if self._trace_sink is not None:
-                self._trace_sink(ReadTrace(request, execution))
         except (RuntimeError, ValueError) as exc:
             return _empty_read(
                 ReadStatus.FAILED,
@@ -1115,6 +1107,7 @@ class KnowledgeReadService:
             _prompt_block(execution),
             execution.rendered.rendered_refs,
             warnings,
+            execution.groups,
         )
 
 
@@ -1165,7 +1158,6 @@ __all__ = [
     "ReadRequest",
     "ReadResult",
     "ReadStatus",
-    "ReadTrace",
     "WeightedGroupResult",
     "WeightedQueryExecution",
     "WeightedQueryPlan",

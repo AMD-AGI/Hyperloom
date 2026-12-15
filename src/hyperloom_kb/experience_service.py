@@ -33,7 +33,6 @@ from hyperloom_kb.knowledge_read import (
     QueryExecutor,
     ReadResult,
     ReadStatus,
-    ReadTrace,
 )
 from hyperloom_kb.query_view import (
     InMemoryQueryViewStore,
@@ -487,15 +486,10 @@ class ExperienceHTTPService:
         declaration: ExperienceDeclaration,
         store: InMemoryExperienceStore,
         result: ReadResult,
-        traces: list[ReadTrace],
     ) -> dict[str, JsonValue]:
         """The response fields of a completed read, each rendered Experience summarized with its score."""
 
-        groups = {
-            experience_id: group
-            for group in (traces[-1].execution.groups if traces else ())
-            for experience_id in group.representative_ids
-        }
+        groups = {experience_id: group for group in result.groups for experience_id in group.representative_ids}
         experiences: list[JsonValue] = []
         for reference in result.rendered_refs:
             stored = store.get_experience(reference.id)
@@ -573,15 +567,10 @@ class ExperienceHTTPService:
             ),
             provider_refs=provider_refs,
         )
-        traces: list[ReadTrace] = []
-        result = KnowledgeReadService(
-            declaration,
-            executor,
-            configuration,
-            planner=self._planner,
-            trace_sink=traces.append,
-        ).read(decision, query.context)
-        response.update(self._completed_fields(declaration, store, result, traces))
+        result = KnowledgeReadService(declaration, executor, configuration, planner=self._planner).read(
+            decision, query.context
+        )
+        response.update(self._completed_fields(declaration, store, result))
         return response
 
     def _listed(self, experience: Experience, include_excluded: bool) -> bool:

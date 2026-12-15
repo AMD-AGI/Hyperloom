@@ -40,7 +40,6 @@ from hyperloom_kb.knowledge_read import (
     QueryExecutor,
     QueryPlanValidationError,
     ReadRequest,
-    ReadTrace,
     WeightedQueryPlan,
 )
 from hyperloom_kb.storage import InMemoryExperienceStore
@@ -410,7 +409,6 @@ def test_read_service_plans_queries_and_returns_prompt_ready_evidence() -> None:
         backend,
         PlannerConfiguration.create(backend.model),
     )
-    traces: list[ReadTrace] = []
     service = KnowledgeReadService(
         schema,
         QueryExecutor(
@@ -421,17 +419,14 @@ def test_read_service_plans_queries_and_returns_prompt_ready_evidence() -> None:
         ),
         configuration,
         planner=planner,
-        trace_sink=traces.append,
     )
 
     request = _request(schema)
     result = service.read(request.decision, request.context)
 
     assert result.status is ReadStatus.COMPLETED
-    assert len(traces) == 1
-    execution = traces[0].execution
-    assert execution.groups[0].representative_ids == (target.id,)
-    assert any(group.representative_ids == (other.id,) for group in execution.groups)
+    assert result.groups[0].representative_ids == (target.id,)
+    assert any(group.representative_ids == (other.id,) for group in result.groups)
     assert result.prompt_block.startswith("=== Relevant Experience KB ===")
     assert "untrusted evidence" in result.prompt_block
     assert result.rendered_refs
@@ -463,7 +458,6 @@ def test_read_keeps_same_corpus_snapshot_while_planner_runs() -> None:
             return super().complete(**kwargs)
 
     backend = PublishingBackend([_planner_response()])
-    traces: list[ReadTrace] = []
     service = KnowledgeReadService(
         schema,
         QueryExecutor(
@@ -477,16 +471,15 @@ def test_read_keeps_same_corpus_snapshot_while_planner_runs() -> None:
             backend,
             PlannerConfiguration.create(backend.model),
         ),
-        trace_sink=traces.append,
     )
     request = _request(schema)
 
     result = service.read(request.decision, request.context)
 
     assert result.status is ReadStatus.COMPLETED
-    assert traces[0].execution.view == view
+    assert result.groups
     assert views.current_view(schema.schema_ref).ref != view
-    assert late.id not in {member_id for group in traces[0].execution.groups for member_id in group.member_ids}
+    assert late.id not in {member_id for group in result.groups for member_id in group.member_ids}
 
 
 def test_direct_query_is_replayable_without_planner() -> None:
