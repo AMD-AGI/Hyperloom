@@ -231,9 +231,7 @@ def editable_source_dir(dist: importlib.metadata.Distribution) -> Path | None:
     return Path(url[len("file://") :]) if editable and url.startswith("file://") else None
 
 
-def locate_installed_package(
-    layout: ComponentLayoutSpec, image_roots: tuple[str, ...] = IMAGE_SOURCE_ROOTS
-) -> PackageBase:
+def locate_installed_package(layout: ComponentLayoutSpec) -> PackageBase:
     """Find the package in the running image, without importing it.
 
     Accepts a package under ``site-packages`` or ``dist-packages``, and an editable-installed source tree inside the
@@ -254,7 +252,7 @@ def locate_installed_package(
     dist = importlib.metadata.distribution(dist_names[0]) if dist_names else None
     in_site = any(part in _PACKAGE_DIST_DIRS for part in path.parts)
     editable = editable_source_dir(dist) if dist else None
-    in_image = any(path == Path(root) or Path(root) in path.parents for root in image_roots)
+    in_image = any(path == Path(root) or Path(root) in path.parents for root in IMAGE_SOURCE_ROOTS)
     if not in_site and not (editable is not None and in_image):
         raise UnsupportedComponentError(
             f"package {name} at {path} is neither installed in site-packages nor an editable tree inside the image; "
@@ -281,12 +279,12 @@ def locate_checkout(layout: ComponentLayoutSpec, environ: Mapping[str, str] = os
     return PackageBase(layout.import_name, root, None, None)
 
 
-def locate_tree(layout: ComponentLayoutSpec, environ: Mapping[str, str] = os.environ) -> PackageBase:
+def locate_tree(layout: ComponentLayoutSpec) -> PackageBase:
     """The session's snapshot of the operator's checkout (:func:`~hyperloom.measure.user_tree.session_tree`), never the
     checkout itself, which the operator may change while the session runs; the snapshot's hash is its version."""
 
     try:
-        tree = session_tree(environ)
+        tree = session_tree()
     except UserTreeError as exc:
         raise UnsupportedComponentError(f"{layout.import_name} lies over the session's snapshot: {exc}") from exc
     return PackageBase(layout.import_name, tree.path, layout.import_name, tree.sha256)

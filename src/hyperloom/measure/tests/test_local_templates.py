@@ -51,7 +51,7 @@ def _expanded(command: tuple[str, ...], root: str) -> str:
 
 
 def test_the_command_runs_the_runner_in_the_sandbox_directories() -> None:
-    command = local_runner_command("/opt/py", spec_wait_sec=30)
+    command = local_runner_command("/opt/py")
     printed = _expanded(command, "/sb/1")
     assert printed.split() == [
         "/opt/py",
@@ -65,7 +65,7 @@ def test_the_command_runs_the_runner_in_the_sandbox_directories() -> None:
         "--scratch",
         "/sb/1/work/scratch",
         "--spec-wait-sec",
-        "30",
+        "600",
     ]
 
 
@@ -84,11 +84,6 @@ def test_the_template_is_a_sealed_signing_measurement_template() -> None:
     assert (template.role, template.sealed, template.signing, template.gpus) == ("measurement", True, True, 2)
     assert template.envs == {"A": "b"}
     assert template.command == local_runner_command()
-
-
-def test_a_non_positive_wait_is_refused() -> None:
-    with pytest.raises(ValueError, match="spec_wait_sec"):
-        local_runner_command(spec_wait_sec=0)
 
 
 IMAGE = {

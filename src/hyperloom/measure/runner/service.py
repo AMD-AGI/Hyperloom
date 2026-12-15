@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -89,15 +89,13 @@ def write_status(out_dir: Path, *, state: str, error_class: str | None = None, m
     atomic_write_json(out_dir / "status.json", document, fmt=_COMPACT, options=_DURABLE)
 
 
-def wait_for_file(
-    path: Path, timeout_sec: float, *, poll_sec: float = 0.5, sleep: Callable[[float], None] = time.sleep
-) -> bool:
+def wait_for_file(path: Path, timeout_sec: float, *, poll_sec: float = 0.5) -> bool:
     """Wait until ``path`` exists; False when ``timeout_sec`` passes first."""
     deadline = time.monotonic() + timeout_sec
     while not path.exists():
         if time.monotonic() >= deadline:
             return False
-        sleep(poll_sec)
+        time.sleep(poll_sec)
     return True
 
 
