@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Kernel optimization variables for Hyperloom: aiter tuned-config hit logging and KernelForge settings."
-        "keywords": "Hyperloom, environment variables, kernel optimization, AITER_LOG_TUNED_CONFIG, forge, FORGE_FUSION_CALIBRATION"
+        "keywords": "Hyperloom, environment variables, kernel optimization, AITER_LOG_TUNED_CONFIG, forge, FORGE_FUSION_CALIBRATION, FORGE_AGENT_CLI, FORGE_TIER3_TRUSTED, GPU_TARGET"
 ---
 # Hyperloom kernel optimization variables
 
@@ -16,6 +16,10 @@ The following variable controls aiter's tuned-config hit logging.
 
 | Variable | Default | Description |
 |---|---|---|
+| `GPU_TARGET` | Unset (detected with `rocminfo`) | The gfx target (`gfx950`) `forge-loop` and `forge-rewrite-by-flydsl` build for when `--gpu-target` is not given. A value that is not a canonical lowercase gfx target is refused; unset, the run refuses to start when `rocminfo` does not name exactly one GPU. A `forge-loop` session exports its resolved target under this name. |
+| `FORGE_AGENT_CLI` | Unset (`claude` on `PATH`, then the usual install locations, then the SDK's bundled CLI; Codex: the SDK runtime) | Default for `--agent-cli`: the agent CLI executable Forge runs. A file that is not that backend's CLI (it asks `--version`) is ignored with one warning and the default is used. |
+| `FORGE_TIER3_TRUSTED` | Unset | Comma-separated digests of generated tuner scripts an operator has reviewed. A generated tuner never becomes trusted by its own record: when one has enough successes across models, the run logs a WARNING asking for a review and naming this variable. A listed digest is recorded as `operator_signed: true` in that tuner's `outcome.json`. |
+| `KERNELFORGE_INCLUDE_MORI_KB` | Off | Ablation only: truthy adds the `framework/mori/` knowledge next to `framework/aiter/` in a Forge loop's knowledge block. A non-boolean value raises `EnvValueError`. |
 | `FORGE_BASELINE_DRIFT_TOLERANCE` | `0.25` | Fraction by which the pristine baseline may deviate from the shipped baseline reference before the run is refused. The refusal names it; raise it on hardware the reference was not measured on. |
 | `FORGE_AITER_WARM_JIT_DIR` | Unset (the installed aiter package's JIT directory) | Directory of prebuilt aiter JIT modules Forge seeds its isolated JIT cache from, so the baseline does not cold-compile. A warning names it when nothing was seeded. |
 | `FORGE_EVIDENCE_MAX_LINES` | `2000000` | Serving-log lines the GEMM demand parse reads; a warning names it when the log is longer. Zero, negative or non-integer raises `EnvValueError`. |
