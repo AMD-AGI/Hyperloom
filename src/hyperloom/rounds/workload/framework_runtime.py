@@ -58,13 +58,13 @@ def _sync_repo_aliases(
 
 
 def _publish_scriptable_repo_root(framework: str, repo_path: str) -> None:
-    """Publish a scriptable framework's checkout into the orchestrator's own env.
+    """Publish a scriptable framework's checkout into the session process's own env.
 
     A scriptable framework runs out of a repo checkout rather than a pip-installed
     package, so ``resolve_kernel_search_roots`` can only find it through
     ``<FRAMEWORK>_REPO_PATH`` / ``<FRAMEWORK>_DIR`` in ``os.environ``. Writing the
     resolved path into the materialized YAML reaches the *benchmark* subprocess
-    but not the orchestrator — so without this the framework's own code is absent
+    but not the session process — so without this the framework's own code is absent
     from the roots the specialist is pointed at and from the trees a patch can be
     grounded against, on a session that otherwise looks correctly configured.
 
@@ -165,7 +165,7 @@ def apply_scriptable_runtime_defaults(
 
     ``--extra-env`` is the only channel an operator has for the knobs their own
     script reads, so those pins are written into ``benchmark.envs`` rather than
-    left in the orchestrator's environment: the materialized config is what the
+    left in the session process's environment: the materialized config is what the
     measurement contract is read from, and a pin that never lands there is
     neither delivered to the benchmark nor protected from being overwritten by
     a variant.
