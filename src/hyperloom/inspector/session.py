@@ -21,9 +21,6 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 
-from hyperloom.agent_runtime.reap_watch import newest_activity, specialist_activity_paths
-from hyperloom.contracts.measurement import FailureClass, Validity
-from hyperloom_common.jsonio import read_json_strict
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.knowledge.breakdown import agent_resources
 from hyperloom.blackboard.local.blackboard import CLAIMS_DIR, SEGMENTS_DIR
@@ -43,11 +40,14 @@ from hyperloom.contracts.blackboard.records import (
 )
 from hyperloom.contracts.blackboard.vocab import UsageSource
 from hyperloom.contracts.llm_prices import TokenCounts
+from hyperloom.contracts.measurement import FailureClass, Validity
 from hyperloom.scheduling.decisions import DecisionKind, stopped_at
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.manifest import SessionManifest, read_manifest
 from hyperloom.session.processes import SchedulerState, SchedulerStatus, newest_scheduler
+from hyperloom.specialist.launch.reap_watch import newest_activity, specialist_activity_paths
 from hyperloom.specialist.model_sessions import SESSION_DIR
+from hyperloom_common.jsonio import read_json_strict
 
 log = logging.getLogger(__name__)
 

@@ -14,9 +14,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.agent_runtime.dsh_launch import dsh_home
-from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME
-from hyperloom.contracts.measurement import FailureClass, RoundValue, Validity
 from hyperloom.blackboard.local.blackboard import SEGMENTS_DIR
 from hyperloom.blackboard.tests.factories import START, FakeClock, delta, intent, request, result
 from hyperloom.blackboard.tests.sessions import METRIC, Writers, scripted_session
@@ -24,9 +21,12 @@ from hyperloom.contracts.blackboard import Role
 from hyperloom.contracts.blackboard.records import LlmUsage
 from hyperloom.contracts.blackboard.vocab import UsageSource
 from hyperloom.contracts.llm_prices import TokenCounts
+from hyperloom.contracts.measurement import FailureClass, RoundValue, Validity
 from hyperloom.inspector.session import GradedGain, JsonlTail, RunSession, TestHealth
 from hyperloom.inspector.watcher import NO_CLAIMS_IN_REPLAY, Watcher, WatchOptions
 from hyperloom.session.layout import SessionLayout
+from hyperloom.specialist.backends.dsh import dsh_home
+from hyperloom.specialist.launch.reap_watch import PROCESS_LOG_NAME
 from hyperloom.specialist.model_sessions import SESSION_DIR
 
 
