@@ -321,6 +321,8 @@ _SHA = re.compile(r"[0-9a-fA-F]{7,40}")
 _OPERATORS = frozenset("();<>|&")
 #: The lines of a command's output a failure keeps, its end.
 _TAIL_LINES = 20
+#: How long Arbor's directions command may run. It reads a map or a profile and writes files, with no GPU time.
+DIRECTIONS_SECONDS = 300.0
 #: The built files of an installed package, its compiled extensions among them: the source base's (:data:`SKIPPED`)
 #: but its bytecode, which Python writes again.
 BUILT = tuple(pattern for pattern in SKIPPED if pattern.startswith("*.") and pattern not in ("*.pyc", "*.pyo"))
@@ -1012,7 +1014,7 @@ async def generate_directions(checkout: Path, profile: Path, out: Path) -> Path:
 async def _directions(checkout: Path, written: tuple[Path, ...], *args: str) -> None:
     """Run ``python3 -m arbor.directions`` with ``args`` in ``checkout``, as Arbor's other commands with no site
     settings file (:data:`SETTINGS_ENV`); raise :class:`SplitFailed` with what it printed when it fails or leaves any
-    of ``written`` unwritten."""
+    of ``written`` unwritten, and without it when it has not ended after :data:`DIRECTIONS_SECONDS`."""
 
     argv = [PYTHON, "-m", "arbor.directions", *args]
     process = await asyncio.create_subprocess_exec(
@@ -1022,7 +1024,15 @@ async def _directions(checkout: Path, written: tuple[Path, ...], *args: str) -> 
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    output, _ = await process.communicate()
+    try:
+        output, _ = await asyncio.wait_for(process.communicate(), DIRECTIONS_SECONDS)
+    except asyncio.TimeoutError:
+        raise SplitFailed(f"`{shlex.join(argv)}` had not ended after {DIRECTIONS_SECONDS:.0f} s") from None
+    finally:
+        # A command cut short, at its limit or by a cancellation, leaves no child behind.
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
     said = " | ".join(line.strip() for line in output.decode(errors="replace").strip().splitlines()[-_TAIL_LINES:])
     if process.returncode != 0:
         raise SplitFailed(f"`{shlex.join(argv)}` exited {process.returncode}: {said}")

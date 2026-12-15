@@ -6,6 +6,7 @@ serves Arbor, its map and its dossier, and, where a checkout of the real engine 
 of what the adapter wrote."""
 
 import ast
+import asyncio
 import importlib
 import json
 import os
@@ -1400,6 +1401,54 @@ async def test_arbor_s_directions_command_reads_no_settings_file_of_the_user_run
     shares = await split_directions(checkout, map_file, 2, tmp_path / "shares")
 
     assert len(shares) == 2
+
+
+#: A directions command that says which process it is and then does not end.
+_STANDS = (
+    'import os, pathlib, sys, time\npathlib.Path(sys.argv[-1] + ".pid").write_text(str(os.getpid()))\ntime.sleep(600)\n'
+)
+
+
+def _ended(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+async def _started(marker: Path) -> int:
+    for _ in range(200):
+        if marker.is_file() and marker.read_text():
+            return int(marker.read_text())
+        await asyncio.sleep(0.05)
+    raise AssertionError("the directions command did not start")
+
+
+async def test_a_directions_command_that_does_not_end_is_ended_at_its_limit_and_the_split_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, "arbor/directions.py": _STANDS})
+    map_file = _write(tmp_path / "pass", {"directions.json": json.dumps(MAP)}) / "directions.json"
+    monkeypatch.setattr(arbor_adapter, "DIRECTIONS_SECONDS", 5.0)
+
+    with pytest.raises(SplitFailed, match="had not ended after 5 s"):
+        await split_directions(checkout, map_file, 2, tmp_path / "shares")
+
+    assert _ended(await _started(tmp_path / "shares.pid")), "the command was ended, not left behind"
+
+
+async def test_a_split_that_is_cancelled_leaves_no_directions_command_behind(tmp_path: Path) -> None:
+    checkout = _write(tmp_path / "checkout", {**CHECKOUT_FILES, "arbor/directions.py": _STANDS})
+    map_file = _write(tmp_path / "pass", {"directions.json": json.dumps(MAP)}) / "directions.json"
+    split = asyncio.ensure_future(split_directions(checkout, map_file, 2, tmp_path / "shares"))
+    pid = await _started(tmp_path / "shares.pid")
+
+    split.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await split
+
+    assert _ended(pid)
 
 
 async def test_a_map_is_split_by_a_real_arbor_into_shares_each_a_plan_it_accepts(
