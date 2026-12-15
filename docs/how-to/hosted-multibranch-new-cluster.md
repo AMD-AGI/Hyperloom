@@ -284,8 +284,9 @@ run in the app container, so the run needs no measurement or `dev` template, no 
   `HYPERLOOM_ACTIVE_IMAGE_DIGEST` name the image the app container runs, and the spec's `framework.image` must name it by
   that digest (`<repository>@sha256:<digest>`); any other image is refused (exit code 2), and missing pins end the run
   (exit code 1).
-- `HYPERLOOM_GRANT_LIMITS` is optional and may state `max_runtime_sec` alone. Without it the spec's `budget.max_hours`
-  bounds the session; with it, the earlier of that and its `max_runtime_sec` does. Its other totals are not read.
+- `HYPERLOOM_GRANT_LIMITS` is optional. When set, it states all four totals or `max_runtime_sec` alone; any other set
+  of totals is refused at start-up. Without it the spec's `budget.max_hours` bounds the session; with it, the earlier
+  of that and its `max_runtime_sec` does, and only `max_runtime_sec` is read.
 - `HYPERLOOM_RUNNER_CACHE` is still required: the session stages its prompt sets and the inference_suite staging
   every test runs there.
 - `HYPERLOOM_JIT_STORE` is used as `hyperloom run` uses it: the tests in this container read the store,
