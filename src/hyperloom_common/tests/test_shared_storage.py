@@ -594,7 +594,7 @@ def _planted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pat
         "create_shared_file(target.with_name('new.json'))",
         "with replace_shared_file(target) as handle: handle.write(b'theirs')",
         "make_shared_dirs(target.with_name('new'))",
-        "atomic_write_json(target, {}, options=WriteOptions(shared=True, make_parents=True))",
+        "atomic_write_json(target, {}, options=WriteOptions(shared=True))",
     ],
 )
 def test_a_link_at_a_directory_of_the_path_is_never_followed_below_a_directory_the_group_writes(
@@ -956,8 +956,8 @@ def test_a_published_file_is_linked_complete_in_its_mode_below_shared_storage_an
     out = _here(
         "from pathlib import Path\n"
         "from hyperloom_common.shared_storage import publish_shared_bytes\n"
-        f"print(publish_shared_bytes(Path({str(target)!r}), b'one', mode=0o644, make_parents=True))\n"
-        f"print(publish_shared_bytes(Path({str(target)!r}), b'two', mode=0o644, make_parents=True))\n",
+        f"print(publish_shared_bytes(Path({str(target)!r}), b'one', mode=0o644))\n"
+        f"print(publish_shared_bytes(Path({str(target)!r}), b'two', mode=0o644))\n",
         umask=0o077,
     )
     assert out.split() == ["True", "False"]
@@ -972,7 +972,7 @@ def test_a_published_file_outside_shared_storage_keeps_the_umask_and_a_link_at_i
     out = _here(
         "from pathlib import Path\n"
         "from hyperloom_common.shared_storage import publish_shared_bytes\n"
-        f"print(publish_shared_bytes(Path({str(plain / 'new' / 'a.json')!r}), b'x', mode=0o644, make_parents=True))\n"
+        f"print(publish_shared_bytes(Path({str(plain / 'new' / 'a.json')!r}), b'x', mode=0o644))\n"
         f"print(publish_shared_bytes(Path({str(plain / 'link.json')!r}), b'x', mode=0o644))\n",
         umask=0o077,
     )

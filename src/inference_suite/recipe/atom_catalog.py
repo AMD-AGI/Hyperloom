@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from hyperloom_common.contract_fields import ContractFields
-from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, last_alias_value
+from inference_suite.argv import argv_flag_occurrences, last_alias_value
 from inference_suite.contracts.base_launch import LaunchQuery, LaunchSource, SourceKind, Topology, Workload
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.recipe.model import (
@@ -33,7 +33,7 @@ from inference_suite.recipe.model import (
     SourceLaunch,
     SourceMiss,
     TopologySpelling,
-    runner_owned,
+    strip_runner_owned,
 )
 from inference_suite.recipe.shell_launch import _logical_lines
 
@@ -44,7 +44,6 @@ RECIPES_DIR = "recipes/"
 _FIELDS = ContractFields(RecipeSourceError)
 _FRAMEWORK = Framework.ATOM.value
 _ENTRYPOINT = framework_facts(Framework.ATOM).server_command.entrypoint
-_RUNNER_OWNED = runner_owned(Framework.ATOM)
 _TOPOLOGY = TopologySpelling.of(Framework.ATOM)
 # catalog.py's band when a variant sets none, at the pinned commit.
 _DEFAULT_CONC_MIN = 0
@@ -129,21 +128,6 @@ def _literal_command(text: str) -> _Command | str:
     return _Command(argv, env)
 
 
-def _server_args(argv: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The flags with the runner-owned ones taken out, and the owned flags taken out."""
-    args: list[str] = []
-    stripped: list[str] = []
-    owned = False
-    for token in argv:
-        if token.startswith("-") and not token[1:2].isdigit():
-            flag = token.partition("=")[0]
-            owned = canonical_flag_name(flag) in _RUNNER_OWNED
-            stripped += [flag] if owned else []
-        if not owned:
-            args.append(token)
-    return tuple(args), tuple(stripped)
-
-
 def _server_env(env: Mapping[str, str]) -> tuple[dict[str, str], tuple[str, ...]]:
     """The server's environment, and the names of the harness's taken out of it."""
     harness = tuple(name for name in env if name in _HARNESS_ENV or name.startswith(_HARNESS_ENV_PREFIXES))
@@ -178,7 +162,7 @@ def _misfit(args: Sequence[str], topology: Topology, query: LaunchQuery) -> str 
 def _launch(candidate: _Candidate, query: LaunchQuery) -> SourceLaunch | str:
     """The launch ``candidate`` states for ``query``, or why it does not serve it."""
     where = f"{candidate.source.path} {candidate.source.locator}"
-    args, stripped = _server_args(candidate.command.argv)
+    args, stripped = strip_runner_owned(Framework.ATOM, candidate.command.argv)
     topology = _TOPOLOGY.read(args)
     misfit = _misfit(args, topology, query)
     if misfit is not None:

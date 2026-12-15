@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.measurement import REPRO_CASE_SCRIPT
 from hyperloom.measure.repro import (
-    CASE_SCRIPT,
     LOG_FILE,
     REPRO_DIR,
     VERDICT_FILE,
@@ -24,7 +24,7 @@ from hyperloom.measure.repro import (
 
 
 def _case(tmp_path: Path, body: str, *, attachment: str = "case") -> Path:
-    script = tmp_path / "attach" / attachment / CASE_SCRIPT
+    script = tmp_path / "attach" / attachment / REPRO_CASE_SCRIPT
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text(body, encoding="utf-8")
     return script
@@ -105,7 +105,7 @@ def test_the_case_is_found_in_the_one_attachment_that_holds_repro_sh(tmp_path):
     (tmp_path / "attach" / "a").mkdir()
     (tmp_path / "attach" / "data").write_text("a file attachment")
 
-    assert find_case(tmp_path / "attach", ["a", "b", "data"]) == tmp_path / "attach" / "b" / CASE_SCRIPT
+    assert find_case(tmp_path / "attach", ["a", "b", "data"]) == tmp_path / "attach" / "b" / REPRO_CASE_SCRIPT
 
 
 def test_no_case_is_no_run(tmp_path):

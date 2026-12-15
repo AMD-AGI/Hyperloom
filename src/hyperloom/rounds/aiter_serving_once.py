@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hyperloom_common.timeutil import now_iso
 from hyperloom_common.fs_utils import is_private_dir, read_text_nofollow, write_text_nofollow
 
 from . import aiter_jit as _aiter_jit
@@ -265,7 +266,7 @@ def _rebuild_once(outcome: Mapping[str, Any], lock: _HostLock, build: ModuleBuil
 
 
 def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return now_iso("seconds", z_suffix=True)
 
 
 def _tried(attempts: Sequence[Mapping[str, Any]], attempt: Mapping[str, str]) -> dict[str, str]:

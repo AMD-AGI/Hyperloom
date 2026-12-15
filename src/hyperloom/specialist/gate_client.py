@@ -26,7 +26,7 @@ import yaml
 
 import inference_suite
 from hyperloom.common.benchmark_config import is_agentx
-from hyperloom.common.round_measurement import agentx_report_field
+from hyperloom.rounds.round_measurement import agentx_report_field
 from hyperloom.rounds.suite.rounds import external_agentx_config, staged_tool_cache
 from hyperloom.rounds.suite.config import fixed_workload
 from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text

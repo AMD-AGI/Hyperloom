@@ -40,6 +40,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.recipe import KERNEL_ROOT, KernelArtifact, KernelKind, RecipeError
 from hyperloom.measure.compile import (
     KERNEL_LOAD_KEY,
@@ -56,9 +57,6 @@ from hyperloom.measure.hosted_spec import MAX_ATTACHMENT_BYTES
 from hyperloom.contracts.toolbox import RequestRejected
 
 __all__ = [
-    "CODE_INVALID",
-    "CODE_TARGET_REQUIRED",
-    "CODE_VARIABLE_TAKEN",
     "TARGET_PATTERN",
     "KernelRowsConflict",
     "KernelRowsError",
@@ -72,9 +70,6 @@ __all__ = [
 
 #: What a target may be: one path segment, since the target is a directory of the reference.
 TARGET_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._=,+-]{0,127}")
-CODE_INVALID = "kernel_artifact_invalid"
-CODE_TARGET_REQUIRED = "target_required"
-CODE_VARIABLE_TAKEN = "kernel_variable_taken"
 
 
 def mint_kernel_artifact(
@@ -89,11 +84,17 @@ def mint_kernel_artifact(
     """
 
     if not data:
-        raise RequestRejected("a kernel table is empty", CODE_INVALID)
+        raise RequestRejected("a kernel table is empty", RejectionCode.KERNEL_ARTIFACT_INVALID)
     if len(data) > MAX_ATTACHMENT_BYTES:
-        raise RequestRejected(f"a kernel table is {len(data)} bytes, the cap is {MAX_ATTACHMENT_BYTES}", CODE_INVALID)
+        raise RequestRejected(
+            f"a kernel table is {len(data)} bytes, the cap is {MAX_ATTACHMENT_BYTES}",
+            RejectionCode.KERNEL_ARTIFACT_INVALID,
+        )
     if not TARGET_PATTERN.fullmatch(target):
-        raise RequestRejected(f"a kernel target must match {TARGET_PATTERN.pattern}, got {target!r}", CODE_INVALID)
+        raise RequestRejected(
+            f"a kernel target must match {TARGET_PATTERN.pattern}, got {target!r}",
+            RejectionCode.KERNEL_ARTIFACT_INVALID,
+        )
     sha256 = hashlib.sha256(data).hexdigest()
     ref = f"{KERNEL_ROOT}/{kind.value}/{target}/{sha256}{TABLE_EXTENSION}"
     load: dict[str, object] = {"via": LOAD_VIA_ENV_FILE, "env": env}
@@ -104,7 +105,7 @@ def mint_kernel_artifact(
         kernel_load_env(artifact)
         kernel_rows_only(artifact)
     except RecipeError as exc:
-        raise RequestRejected(str(exc), CODE_INVALID) from None
+        raise RequestRejected(str(exc), RejectionCode.KERNEL_ARTIFACT_INVALID) from None
     if rows_only:
         _check_rows(data)
     return artifact
@@ -116,9 +117,11 @@ def _check_rows(data: bytes) -> None:
     try:
         records = [record for record in csv.reader(io.StringIO(data.decode())) if record]
     except (UnicodeDecodeError, csv.Error) as exc:
-        raise RequestRejected(f"the rows are not a CSV: {exc}", CODE_INVALID) from None
+        raise RequestRejected(f"the rows are not a CSV: {exc}", RejectionCode.KERNEL_ARTIFACT_INVALID) from None
     if len(records) < 2:
-        raise RequestRejected("rows_only needs the header line and at least one row of tuned rows", CODE_INVALID)
+        raise RequestRejected(
+            "rows_only needs the header line and at least one row of tuned rows", RejectionCode.KERNEL_ARTIFACT_INVALID
+        )
 
 
 class KernelVariables:
@@ -157,7 +160,7 @@ class KernelVariables:
                 f"no target was given and {env} is bound to none in this session: no table has been put for it yet. "
                 "Name the operator or shape the table serves as target (one path segment); that first put binds "
                 f"{env} to it for the session, and later puts may leave the target out to take the bound one",
-                CODE_TARGET_REQUIRED,
+                RejectionCode.TARGET_REQUIRED,
             )
         return held[1]
 
@@ -172,7 +175,7 @@ class KernelVariables:
                 f"branch's artifact. Only a different target name for {env} is refused, because the service reads one "
                 f"file per variable: carry every shape of it in one table under {target!r}, or only your tuned rows "
                 f"with rows_only",
-                CODE_VARIABLE_TAKEN,
+                RejectionCode.KERNEL_VARIABLE_TAKEN,
             )
 
 

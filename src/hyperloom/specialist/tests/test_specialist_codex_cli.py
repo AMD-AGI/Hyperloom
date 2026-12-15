@@ -19,11 +19,11 @@ from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.specialist.agent_session import TurnLog
 from hyperloom.session.local_peers import specialist_env
-from hyperloom.specialist.backends import codex_cli
+from hyperloom.specialist.backends import bridge, codex_cli
 from hyperloom.specialist.backends.codex import Codex
 from hyperloom.specialist.backends.codex_cli import SESSIONS_FILE, Turn
-from hyperloom.specialist.backends.dsh import PACKAGES
-from hyperloom.specialist.backends.dsh_cli import Rows
+from hyperloom.specialist.backends.base import PACKAGES
+from hyperloom.specialist.backends.bridge import Rows
 from hyperloom.specialist.llm_usage import launch_usage
 
 SID, MODEL, TURN = "0b9c3f6e-conversation", "gpt-6-astra", "turn-1"
@@ -607,7 +607,7 @@ def test_a_model_call_or_a_tool_call_in_flight_is_said_in_the_log_while_it_waits
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, script: list, subtype: str
 ) -> None:
     monkeypatch.setattr(_Codex, "script", script)
-    monkeypatch.setattr(codex_cli, "IN_FLIGHT_ROW_S", 0.05)
+    monkeypatch.setattr(bridge, "IN_FLIGHT_ROW_S", 0.05)
     write = Rows.write
 
     def watched(self: Rows, row) -> None:

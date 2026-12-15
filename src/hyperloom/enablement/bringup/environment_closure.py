@@ -33,9 +33,8 @@ def probe_environment_closure(
     interpreter: str,
     *,
     env: Mapping[str, str],
-    packages: tuple[str, ...] = (),
-) -> tuple[dict[str, Any], dict[str, str]]:
-    """Observe the distribution closure and the assertion set at the KEEP.
+) -> dict[str, Any]:
+    """Observe the distribution closure at the KEEP.
 
     Args:
         interpreter: The interpreter the graded server ran.
@@ -43,14 +42,12 @@ def probe_environment_closure(
             the caller. It is what the probe runs under, because a ``PYTHONPATH``
             the launch saw and the probe does not yields a closure that is
             missing distributions the KEEP actually depended on.
-        packages: Names to lift into the assertion map.
 
     Returns:
-        ``(environment_closure, installed_versions_at_keep)``; both empty when
-        the probe cannot run or returns nothing.
+        The environment closure; empty when the probe cannot run or returns nothing.
     """
     if not interpreter:
-        return {}, {}
+        return {}
     env = dict(env)
     try:
         completed = subprocess.run(  # nosec B603 - argv-only, no shell.
@@ -63,26 +60,21 @@ def probe_environment_closure(
         )
     except (OSError, subprocess.SubprocessError):
         log.debug("enablement: KEEP environment probe failed to spawn", exc_info=True)
-        return {}, {}
+        return {}
     if completed.returncode != 0:
-        return {}, {}
+        return {}
     try:
         payload = json.loads(completed.stdout or "{}")
     except ValueError:
-        return {}, {}
+        return {}
     distributions = {str(k): str(v) for k, v in (payload.get("distributions") or {}).items()}
     if not distributions:
-        return {}, {}
-    closure = {
+        return {}
+    return {
         "interpreter_tag": str(payload.get("interpreter_tag") or ""),
         "interpreter": str(payload.get("interpreter") or ""),
         "distributions": distributions,
     }
-    lowered = {name.lower().replace("-", "_"): version for name, version in distributions.items()}
-    assertions = {
-        pkg: lowered[pkg.lower().replace("-", "_")] for pkg in packages if pkg.lower().replace("-", "_") in lowered
-    }
-    return closure, assertions
 
 
 __all__ = ["probe_environment_closure"]

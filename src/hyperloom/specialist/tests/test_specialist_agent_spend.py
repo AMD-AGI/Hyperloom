@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -130,14 +131,12 @@ async def test_a_ledger_write_torn_midway_leaves_the_last_whole_ledger(
     await spend.record()
     with agent.open("a") as handle:
         handle.write(_message("m2", "s-1", 7))
-    write_text = Path.write_text
 
-    def torn(path: Path, data: str, *args, **kwargs) -> int:
-        write_text(path, data[: len(data) // 2], *args, **kwargs)
+    def torn(source: object, target: object) -> None:
         raise OSError("no space left on device")
 
     with monkeypatch.context() as patched:
-        patched.setattr(Path, "write_text", torn)
+        patched.setattr(os, "replace", torn)
         with pytest.raises(OSError, match="no space"):
             await spend.record()
     await spend.record()

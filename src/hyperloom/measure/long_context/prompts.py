@@ -13,7 +13,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from hyperloom.measure.docs import DocumentError, canonical_json, parse_json_object
+from hyperloom.measure.docs import DocumentError, parse_json_object
+from hyperloom_common.jsonio import canonical_json
 
 __all__ = [
     "GENERATOR",

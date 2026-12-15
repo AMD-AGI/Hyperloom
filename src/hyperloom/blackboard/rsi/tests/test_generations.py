@@ -116,4 +116,4 @@ def test_a_generation_reads_the_champion_its_replay_the_stop_audits_and_the_ledg
     assert prompt.startswith("You are improving the playbook offline")
     assert "- stall_tests: default (bounds 4 to 10)" in prompt and H0.render() in prompt
     assert "Scheduling replay over 2 sessions" in prompt and "## Stops" in prompt
-    assert prompt.endswith("- nothing tried yet")
+    assert prompt.endswith("- nothing tried yet: the champion is the first playbook")

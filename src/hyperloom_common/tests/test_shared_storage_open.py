@@ -57,16 +57,16 @@ def test_a_new_file_below_shared_storage_is_664_whatever_the_umask(tmp_path, uma
 
 
 @pytest.mark.parametrize(
-    ("umask", "mode", "expected"),
-    [(0o077, 0o664, 0o600), (0o022, 0o664, 0o644), (0o022, 0o600, 0o600), (0o002, 0o664, 0o664)],
-    ids=["strict-umask", "usual-umask", "narrower-than-shared-kept", "permissive-umask"],
+    ("umask", "expected"),
+    [(0o077, 0o600), (0o022, 0o644), (0o002, 0o664)],
+    ids=["strict-umask", "usual-umask", "permissive-umask"],
 )
-def test_a_new_file_elsewhere_is_what_the_umask_leaves_and_a_narrower_mode_is_kept(tmp_path, umask, mode, expected):
+def test_a_new_file_elsewhere_is_what_the_umask_leaves(tmp_path, umask, expected):
     plain = tmp_path / "plain"
     plain.mkdir(mode=0o755)
     _here(
         "import os\nfrom pathlib import Path\nfrom hyperloom_common.shared_storage import open_shared\n"
-        f"os.close(open_shared(Path({str(plain / 'lock')!r}), os.O_RDWR, {mode:#o}))\n",
+        f"os.close(open_shared(Path({str(plain / 'lock')!r}), os.O_RDWR))\n",
         umask=umask,
     )
     assert _mode(plain / "lock") == expected

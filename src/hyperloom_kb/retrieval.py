@@ -7,15 +7,16 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, TypeAlias, runtime_checkable
 
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.query_view import (
     CapabilityState,
     QueryView,
     QueryViewRef,
-    QueryViewStore,
+    InMemoryQueryViewStore,
     RepeatAnnotations,
     RetrievalCapability,
 )
@@ -28,7 +29,7 @@ from hyperloom_kb.schema import (
     JsonValue,
     RenderedRef,
 )
-from hyperloom_kb.storage import ExperienceStore
+from hyperloom_kb.storage import InMemoryExperienceStore
 
 
 class RetrievalError(RuntimeError):
@@ -135,16 +136,6 @@ class RenderedResult:
     truncated: bool
 
 
-@dataclass(frozen=True)
-class RetrievalResult:
-    view: QueryViewRef
-    lease_id: str
-    groups: tuple[GroupCandidate, ...]
-    rendered: RenderedResult
-    executed_capabilities: tuple[RetrievalCapability, ...]
-    unavailable_capabilities: tuple[RetrievalCapability, ...] = ()
-
-
 ExperienceRenderer: TypeAlias = Callable[[Experience, QueryView], str]
 
 
@@ -153,8 +144,8 @@ class LocalRetrievalService:
 
     def __init__(
         self,
-        experiences: ExperienceStore,
-        views: QueryViewStore,
+        experiences: InMemoryExperienceStore,
+        views: InMemoryQueryViewStore,
         *,
         providers: tuple[CandidateProvider, ...] = (),
         leases: ReadLeaseManager | None = None,
@@ -181,22 +172,6 @@ class LocalRetrievalService:
         resolved = self._resolve_view(schema_ref, view)
         return self.leases.acquire(resolved.ref, ttl_seconds)
 
-    def query(
-        self,
-        where: dict[str, JsonScalar],
-        *,
-        view: QueryViewRef,
-        lease_id: str,
-        limit: int = 200,
-    ) -> tuple[CandidateHit, ...]:
-        return self._structured_query(
-            where,
-            capability=RetrievalCapability.FILTER,
-            view=view,
-            lease_id=lease_id,
-            limit=limit,
-        )
-
     def exact(
         self,
         where: dict[str, JsonScalar],
@@ -204,23 +179,6 @@ class LocalRetrievalService:
         view: QueryViewRef,
         lease_id: str,
         limit: int = 200,
-    ) -> tuple[CandidateHit, ...]:
-        return self._structured_query(
-            where,
-            capability=RetrievalCapability.EXACT,
-            view=view,
-            lease_id=lease_id,
-            limit=limit,
-        )
-
-    def _structured_query(
-        self,
-        where: dict[str, JsonScalar],
-        *,
-        capability: RetrievalCapability,
-        view: QueryViewRef,
-        lease_id: str,
-        limit: int,
     ) -> tuple[CandidateHit, ...]:
         snapshot = self._leased_view(view, lease_id)
         if limit < 0:
@@ -231,8 +189,10 @@ class LocalRetrievalService:
             if values is None:
                 candidate_ids.clear()
                 break
-            candidate_ids.intersection_update(values.get(_value_key(value), ()))
-        return tuple(CandidateHit(experience_id, capability) for experience_id in sorted(candidate_ids)[:limit])
+            candidate_ids.intersection_update(values.get(canonical_json(value), ()))
+        return tuple(
+            CandidateHit(experience_id, RetrievalCapability.EXACT) for experience_id in sorted(candidate_ids)[:limit]
+        )
 
     def recall(
         self,
@@ -320,7 +280,7 @@ class LocalRetrievalService:
                 raise ViewUnavailable(f"{experience_id} is not visible in {view.view_id}")
             record = self._experiences.get_experience(experience_id)
             if record is None:
-                raise ViewUnavailable(f"{experience_id} is missing from ExperienceStore")
+                raise ViewUnavailable(f"{experience_id} is missing from the Experience store")
             if record.content_hash != snapshot.experience_hashes.get(experience_id):
                 raise ViewUnavailable(f"{experience_id} content does not match pinned Query View")
             experiences.append(record.experience)
@@ -339,14 +299,6 @@ class LocalRetrievalService:
             text="\n\n".join(blocks),
             rendered_refs=tuple(RenderedRef(experience.id, "representative") for experience in shown),
             truncated=len(shown) < len(experiences),
-        )
-
-    def result(self, outcome: RetrievalResult) -> RetrievalResult:
-        self._leased_view(outcome.view, outcome.lease_id)
-        return replace(
-            outcome,
-            executed_capabilities=tuple(dict.fromkeys(outcome.executed_capabilities)),
-            unavailable_capabilities=tuple(dict.fromkeys(outcome.unavailable_capabilities)),
         )
 
     def _resolve_view(
@@ -372,16 +324,6 @@ class LocalRetrievalService:
         if snapshot.ref != view:
             raise MixedQueryViews("stored Query View does not match requested reference")
         return snapshot
-
-
-def _value_key(value: JsonScalar) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
 
 
 #: Where a file's content can be read on this host.
@@ -445,7 +387,6 @@ __all__ = [
     "ReadLeaseManager",
     "RenderedResult",
     "RetrievalError",
-    "RetrievalResult",
     "ViewUnavailable",
     "render_complete_experience",
 ]

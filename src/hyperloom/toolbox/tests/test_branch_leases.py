@@ -25,7 +25,7 @@ from hyperloom.measure import local_templates
 from hyperloom.measure.tests.hosted_fixtures import freeze_session_base, point_yaml, runner_template, spec_context
 from hyperloom.sandbox.card_occupancy import CardGuard, Holder, read_holders, read_listed
 from hyperloom.sandbox.socket import SandboxUnavailable
-from hyperloom.contracts.toolbox import REJECTION_CODES, MeasurementCapacity, RequestRejected, WorkloadKind
+from hyperloom.contracts.toolbox import RejectionCode, MeasurementCapacity, RequestRejected, WorkloadKind
 from hyperloom.toolbox import branch_leases, local_hosted
 from hyperloom.toolbox.local_hosted import LocalHostedToolbox, LocalOptions, LocalSession
 from hyperloom.contracts.blackboard import Role, Writer
@@ -47,6 +47,9 @@ from hyperloom.toolbox.tests.fake import FakeToolbox
 from hyperloom.toolbox.hosted_leases import HostedBranchLeases
 from hyperloom.toolbox.hosted_toolbox import HostedToolbox
 from hyperloom.toolbox.leased_toolbox import LeasedToolbox, LeaseBook
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 Make = Callable[..., Any]
 _TOOLBOX = Writer(Role.TOOLBOX, "toolbox")
@@ -214,7 +217,7 @@ async def test_a_branch_that_holds_a_lease_cannot_take_a_second(local: Make) -> 
     await box.lease_branch_sandbox("b02", 1)
     with pytest.raises(RequestRejected) as refused:
         await box.lease_branch_sandbox("b02", 1)
-    assert refused.value.code == "lease_exists" and "lease_exists" in REJECTION_CODES
+    assert refused.value.code == "lease_exists" and "lease_exists" in _CODES
     assert await box.measurement_capacity() == MeasurementCapacity(4, 4, leased_cards=1)
 
 
@@ -225,7 +228,7 @@ async def test_a_lease_that_would_leave_less_than_one_test_needs_is_refused(
     box = await local(cards=cards, tp=tp)
     with pytest.raises(RequestRejected) as refused:
         await box.lease_branch_sandbox("b02", asked)
-    assert refused.value.code == "lease_leaves_no_measurement" and "lease_leaves_no_measurement" in REJECTION_CODES
+    assert refused.value.code == "lease_leaves_no_measurement" and "lease_leaves_no_measurement" in _CODES
     assert (
         box.provider.pool.free_cards() == tuple(range(cards)) and (await box.measurement_capacity()).leased_cards == 0
     )
@@ -236,7 +239,7 @@ async def test_the_leases_together_may_not_take_the_last_test_either(local: Make
     await box.lease_branch_sandbox("b02", 2)
     with pytest.raises(RequestRejected) as refused:
         await box.lease_branch_sandbox("b03", 1)
-    assert refused.value.code == "lease_leaves_no_measurement" and "lease_leaves_no_measurement" in REJECTION_CODES
+    assert refused.value.code == "lease_leaves_no_measurement" and "lease_leaves_no_measurement" in _CODES
     assert (await box.measurement_capacity()).leased_cards == 2
 
 
@@ -247,7 +250,7 @@ async def test_cards_lost_for_good_count_against_what_a_lease_may_take(local: Ma
     assert (capacity.usable_cards, capacity.leased_cards) == (1, 0)
     with pytest.raises(RequestRejected) as refused:
         await box.lease_branch_sandbox("b02", 1)
-    assert refused.value.code == "lease_leaves_no_measurement" and "lease_leaves_no_measurement" in REJECTION_CODES
+    assert refused.value.code == "lease_leaves_no_measurement" and "lease_leaves_no_measurement" in _CODES
 
 
 async def test_a_lease_asks_for_at_least_one_card(local: Make) -> None:
@@ -355,7 +358,7 @@ async def test_a_toolbox_without_cards_of_its_own_refuses_a_lease(tmp_path: Path
     toolbox = build(tmp_path).toolbox
     with pytest.raises(RequestRejected) as refused:
         await toolbox.lease_branch_sandbox("b02", 1)
-    assert refused.value.code == "unsupported_kind" and "unsupported_kind" in REJECTION_CODES
+    assert refused.value.code == "unsupported_kind" and "unsupported_kind" in _CODES
     await toolbox.release_branch_sandbox("a lease that never was")
 
 

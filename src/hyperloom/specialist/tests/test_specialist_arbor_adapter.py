@@ -21,12 +21,12 @@ import pytest
 
 import hyperloom
 from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.common.perf_metric import DECODE_SPEED_P50, GRADED_INTVTY_P50, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.contracts.blackboard.records import OpShares
 from hyperloom.launch.frozen_base import FrozenBase, server_argv, server_base
 from hyperloom.launch.server_args import harness_flag_change_reason
 from hyperloom.measure.compile import (
-    ComponentLayout,
     PackageBase,
     PackageLocator,
     UnsupportedComponentError,
@@ -373,7 +373,7 @@ def test_arbor_s_session_is_the_directory_its_manifest_s_snapshots_name(tmp_path
 
 
 def _located(installed: Path) -> PackageLocator:
-    def locate(layout: ComponentLayout) -> PackageBase:
+    def locate(layout: ComponentLayoutSpec) -> PackageBase:
         return PackageBase(layout.import_name, installed, "vllm", "0.27.1.dev5+gf46a9dfe2")
 
     return locate
@@ -497,7 +497,7 @@ async def test_a_branch_whose_dossier_is_gone_starts_without_one_and_says_so(tmp
 def test_a_framework_not_installed_or_with_no_layout_links_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def missing(layout: ComponentLayout) -> PackageBase:
+    def missing(layout: ComponentLayoutSpec) -> PackageBase:
         raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
 
     monkeypatch.setattr(arbor_adapter, "locate_installed_package", missing)

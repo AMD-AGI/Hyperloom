@@ -67,7 +67,7 @@ from hyperloom.blackboard.rsi.playbook import (
     session_playbook,
 )
 from hyperloom.blackboard.rsi.archive import longest_root_test_seconds, named_archive
-from hyperloom.blackboard.rsi.session import archived_history
+from hyperloom.blackboard.rsi.archive import archived_history
 from hyperloom.scheduling import agent_lines
 from hyperloom.scheduling.agent_map import SharedMap
 from hyperloom.scheduling.agent_plans import (
@@ -106,14 +106,8 @@ from hyperloom.scheduling.final import (
 )
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
-from hyperloom.scheduling.judge import GRACE_KEY, Judge, session_grace
+from hyperloom.scheduling.judge import GRACE_KEY, Judge, judge_prompt_version, session_grace
 from hyperloom.scheduling.node_baseline import NodeBaseline, NodeBaselineFailed
-from hyperloom.scheduling.judge_prompt import (
-    AGENTX_JUDGE_PROMPT_VERSION,
-    AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
-    JUDGE_PROMPT_VERSION,
-    PLAYBOOK_JUDGE_PROMPT_VERSION,
-)
 from hyperloom.scheduling.map_rounds import MapRounds
 from hyperloom.scheduling.phases import AGENT_START_SECONDS, NO_CARDS_LEFT, AgentBranches, SessionPhases
 from hyperloom.scheduling.placement import HomeOnly
@@ -201,19 +195,8 @@ POLICY_VERSIONS = {
     "quota": QUOTA_POLICY_VERSION,
     "scheduling": policy_version(SCHEDULING_POLICY),
 }
-#: The ``policy_versions`` key of the judge prompt's version: :data:`PLAYBOOK_JUDGE_PROMPT_VERSION` in a session that
-#: plays a scheduling playbook, :data:`JUDGE_PROMPT_VERSION` in one that plays none, and their AgentX versions in an
-#: AgentX session; a scriptable session is judged with the InferenceX prompts.
+#: The ``policy_versions`` key of the judge prompt's version (:func:`~hyperloom.scheduling.judge.judge_prompt_version`).
 JUDGE_PROMPT_KEY = "judge_prompt"
-#: The judge prompt's version by whether the session plays a playbook and by its workload's kind.
-_JUDGE_PROMPT_VERSIONS = {
-    (False, WorkloadKind.INFERENCEX): JUDGE_PROMPT_VERSION,
-    (True, WorkloadKind.INFERENCEX): PLAYBOOK_JUDGE_PROMPT_VERSION,
-    (False, WorkloadKind.AGENTX): AGENTX_JUDGE_PROMPT_VERSION,
-    (True, WorkloadKind.AGENTX): AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
-    (False, WorkloadKind.SCRIPTABLE): JUDGE_PROMPT_VERSION,
-    (True, WorkloadKind.SCRIPTABLE): PLAYBOOK_JUDGE_PROMPT_VERSION,
-}
 #: The ``policy_versions`` key of the RSI lesson pool's digest as the specialists' recall read it, empty for no pool:
 #: two sessions of one build that were shown different past lessons differ here.
 LESSONS_KEY = "lessons"
@@ -1006,7 +989,7 @@ class Session(SessionPhases):
         learnings, play = self._briefs.learnings, self._play
         return {
             **POLICY_VERSIONS,
-            JUDGE_PROMPT_KEY: _JUDGE_PROMPT_VERSIONS[play is not None, self._settings.workload.kind],
+            JUDGE_PROMPT_KEY: judge_prompt_version(self._settings.workload.kind, playbook=play is not None),
             GRACE_KEY: str(session_grace(play)),
             LESSONS_KEY: learnings.past_revision() if learnings is not None else "",
             **(play.versions() if play is not None else {}),

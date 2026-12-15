@@ -26,7 +26,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hyperloom.sandbox import SandboxUnavailable
+from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import OpShares
 from hyperloom.contracts.blackboard.vocab import LeaseKind

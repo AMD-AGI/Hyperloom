@@ -14,13 +14,6 @@ from typing import overload
 
 from hyperloom_common.coerce import to_int
 
-TOKEN_KEYS: tuple[str, ...] = (
-    "input_tokens",
-    "output_tokens",
-    "cache_creation_input_tokens",
-    "cache_read_input_tokens",
-)
-
 
 @overload
 def uncached_input_tokens(total_input_tokens: int, cached_input_tokens: int | None) -> int: ...
@@ -64,7 +57,6 @@ def openai_usage_counts(usage: object) -> dict[str, int]:
 
 
 __all__ = [
-    "TOKEN_KEYS",
     "openai_usage_counts",
     "sdk_field",
     "uncached_input_tokens",

@@ -32,6 +32,7 @@ _HOSTED = (
     "hyperloom.cli.run_defaults",
     "hyperloom.cli.session",
     "hyperloom.enablement",
+    "hyperloom.inspector",
     "hyperloom.repo",
     "hyperloom.scheduling",
     "hyperloom.session",

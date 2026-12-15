@@ -544,7 +544,7 @@ _DATASET = {"envs": {"DATASET_PATH": "/data/prompts.jsonl"}}
         ((4, 8, 16), _DATASET, 3 * 3600),
         ((4, 8, 16), {}, 3600),
         ((4,), _DATASET, 3600),
-        ((4, 8, 16), {"agentx": True, **_DATASET}, 3600),
+        ((4, 8, 16), {"agentx": {"enabled": True}, **_DATASET}, 3600),
     ],
     ids=["dataset-sweep", "random-sweep", "dataset-single-point", "agentx-levels"],
 )

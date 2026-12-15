@@ -24,15 +24,15 @@ This skill should normally run once per workspace. It resolves a run mode into
 `HYPERLOOM_RUN_MODE` (`baremetal` or `docker`) for this session. In `baremetal`
 mode it runs the setup backend on the host; in `docker` mode it writes `.env`
 only. It does **not** start any container.
-Whether to generate or run a Docker container is decided later by the example
-(workload) skill based on `HYPERLOOM_RUN_MODE`.
+In `docker` mode the demo starts the container later, as `hyperloom-run`
+§ Docker container says.
 
 - `baremetal`: run directly in the current development environment, even if that
   environment is itself a container. It provides ROCm and ROCm torch; setup can
   reuse preinstalled SGLang, vLLM, or ATOM, or optionally install SGLang/vLLM/ATOM.
   Do not start another Docker container or require a physical host OS.
-- `docker`: writes `.env` and records the run mode; the example (workload) skill
-  starts the container and runs setup inside it.
+- `docker`: writes `.env` and records the run mode; `hyperloom-run` § Docker
+  container starts the container and runs setup inside it.
 
 ## Run Mode Resolution
 
@@ -43,9 +43,9 @@ selection is already present:
 2. The selected mode recorded in the workspace `.env`, if the shell value is unset or empty.
 3. Otherwise, ask the user (Step 2 question 5); do not infer a mode from the framework.
 
-Keep the resolved `HYPERLOOM_RUN_MODE` for the current run; the example (workload)
-skill uses it to decide whether to generate a container (and which image to use).
-This skill does not start a container itself.
+Keep the resolved `HYPERLOOM_RUN_MODE` for the current run; `hyperloom-run`
+§ Docker container reads it to decide whether to start a container and picks the
+image. This skill does not start a container itself.
 
 ## Workflow
 
@@ -88,7 +88,7 @@ value.
       endpoint (`api.openai.com`, an AMD Primus-Safe gateway, or a self-hosted
       proxy). Claude-side features are disabled.
    3. `Both` — each side with its own base URL and key. When both are
-      configured, orchestration runs on Claude; the OpenAI side serves the
+      configured, the session's agents run on Claude; the OpenAI side serves the
       OpenAI-protocol features (Codex agents).
 
    A side is configured by its own base URL and its own key; never write one
@@ -343,7 +343,7 @@ Run the non-mutating verification from the selected workspace:
 
 ```bash
 export PYTHON="${PYTHON:-$(command -v python3)}"
-export INFERENCE_OPTIMIZER_FORCE_PYTHON=1
+export HYPERLOOM_FORCE_PYTHON=1
 "$PYTHON" -m hyperloom setup --check-only -- \
   --install-framework none --frameworks atom --require-frameworks \
   --user-data-path "${USER_DATA_PATH:?USER_DATA_PATH missing}"
@@ -419,19 +419,26 @@ workflows, not to bypass checks in this local ATOM example.
 
 ### `docker`
 
-Do **not** run `hyperloom setup` on the host.
-The example (workload) skill will start the container and run setup inside it.
+Do **not** run `hyperloom setup` on the host. Once `hyperloom-run` § Docker container
+has started the container, run setup inside it. ROCm and the framework come from the
+image, so it installs none; do not add `--skip-base-check`, so its base check
+validates the container:
+
+```bash
+docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" bash -lc \
+  'REPO_ROOT="$(pwd -P)"; PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework none --yes'
+```
 
 After writing `.env`, tell the user:
 
 - setup on the host is skipped in docker mode;
-- the demo skill starts the container as hyperloom-run's Docker container section says,
-  and runs setup inside it with `docker exec`;
+- the demo starts the container as `hyperloom-run` § Docker container says, and runs
+  setup inside it with the command above;
 - `FRAMEWORK` being unset after this skill is expected.
 
-This skill does not start a container. `HYPERLOOM_RUN_MODE` is recorded so the
-example (workload) skill can decide whether to generate a Docker container when
-it runs the session.
+This skill does not start a container. `HYPERLOOM_RUN_MODE` is recorded so
+`hyperloom-run` § Docker container can decide whether to start one when the demo
+runs the session.
 
 ## Step 5: Confirm Detected Framework
 
@@ -439,7 +446,7 @@ In `baremetal` mode, after setup completes, the backend writes the detected
 serving framework to `FRAMEWORK` in `.env` (`sglang`, `vllm`, or `atom`). For a
 preinstalled ATOM stack, `--frameworks atom` restricts verification/detection to
 ATOM even if SGLang or vLLM is also installed. In `docker` mode, skip this until
-the demo skill runs setup inside the container. Read
+setup runs inside the container. Read
 `.env` back and check it:
 
 - In `baremetal` mode, re-check the chosen LLM side(s) after the backend returns,
@@ -451,8 +458,8 @@ the demo skill runs setup inside the container. Read
 - If `FRAMEWORK` is set, report it. Downstream demo skills read this value.
 - If `HYPERLOOM_RUN_MODE` is `docker`, an unset `FRAMEWORK` is expected: the
   container has not run yet, so the host has no importable serving framework.
-  Tell the user the example (workload) skill will detect or provide the
-  framework when it starts the container. Do not offer to re-run setup with
+  Tell the user setup inside the container will detect the image's framework
+  once the demo starts it. Do not offer to re-run setup with
   `--install-framework sglang` or `vllm`.
 - If `HYPERLOOM_RUN_MODE` is `baremetal` and `FRAMEWORK` is missing or empty,
   setup did not detect a serving framework (for example, `none` without an

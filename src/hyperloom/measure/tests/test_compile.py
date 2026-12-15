@@ -23,7 +23,6 @@ from hyperloom.measure.compile import (
     BaseImageMismatchError,
     BlobError,
     CompileError,
-    ComponentLayout,
     EnvironmentCompiler,
     KernelLoadError,
     LocalBlobStore,
@@ -32,6 +31,7 @@ from hyperloom.measure.compile import (
     UnsupportedComponentError,
     locate_installed_package,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.attachments import place_attachments, substitute
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER
 from hyperloom.measure.spec import Attachment
@@ -53,8 +53,8 @@ def base(tmp_path: Path) -> PackageBase:
     return PackageBase("sglang", root, "sglang", "0.5.4")
 
 
-def locator_for(base: PackageBase, calls: list[ComponentLayout] | None = None):
-    def locate(layout: ComponentLayout) -> PackageBase:
+def locator_for(base: PackageBase, calls: list[ComponentLayoutSpec] | None = None):
+    def locate(layout: ComponentLayoutSpec) -> PackageBase:
         if calls is not None:
             calls.append(layout)
         return base
@@ -301,7 +301,7 @@ def test_kernel_blob_must_exist_and_its_variable_must_be_free(blobs, base):
 def test_same_recipe_and_change_compile_once(tmp_path, blobs, base):
     patch = patch_of(tmp_path, "p", {"srt/a.py": OLD_A}, {"srt/a.py": NEW_A})
     recipe = recipe_with((put_patch(blobs, "a.patch", patch),))
-    calls: list[ComponentLayout] = []
+    calls: list[ComponentLayoutSpec] = []
     compiler = EnvironmentCompiler(blobs, IMAGE, locator_for(base, calls))
 
     first = compiler.compile(recipe, RecipeDelta())
@@ -316,12 +316,12 @@ def test_locator_accepts_site_packages_and_refuses_trees_outside_the_image(tmp_p
     monkeypatch.syspath_prepend(str(site))
     monkeypatch.syspath_prepend(str(shared))
     try:
-        found = locate_installed_package(ComponentLayout("site_installed", "site_installed"))
+        found = locate_installed_package(ComponentLayoutSpec.single("site_installed", "site_installed"))
         assert found.path == (site / "site_installed").resolve()
         with pytest.raises(UnsupportedComponentError, match="neither installed in site-packages"):
-            locate_installed_package(ComponentLayout("shared_only", "shared_only"))
+            locate_installed_package(ComponentLayoutSpec.single("shared_only", "shared_only"))
         with pytest.raises(UnsupportedComponentError, match="is not installed"):
-            locate_installed_package(ComponentLayout("absent_pkg", "absent_pkg"))
+            locate_installed_package(ComponentLayoutSpec.single("absent_pkg", "absent_pkg"))
     finally:
         for name in ("site_installed", "shared_only"):
             sys.modules.pop(name, None)

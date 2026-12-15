@@ -19,7 +19,7 @@ from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.tests.factories import START, FakeClock, intent, request, result
 from hyperloom.scheduling.budget import (
     LEG_UNTIL_ENV,
-    MB_UNLIMITED_HOURS,
+    UNLIMITED_HOURS,
     HardStop,
     SessionBudget,
     explore_gpu_seconds,
@@ -36,7 +36,7 @@ _ROOT_TEST_SECONDS = 11 * 60.0
 
 
 def test_zero_hours_means_the_main_flows_unlimited_ceiling() -> None:
-    assert SessionBudget.from_hours(0, 0.0).total_seconds == MB_UNLIMITED_HOURS * _HOUR
+    assert SessionBudget.from_hours(0, 0.0).total_seconds == UNLIMITED_HOURS * _HOUR
 
 
 def test_explore_ends_one_root_test_and_one_close_grace_before_the_deadline_however_long_the_budget() -> None:
@@ -47,7 +47,7 @@ def test_explore_ends_one_root_test_and_one_close_grace_before_the_deadline_howe
 
     assert explore_end == budget.deadline - _ROOT_TEST_SECONDS - budget.close_grace_seconds
     assert SessionBudget.from_hours(0, 0.0).explore_end(after_prelude, _ROOT_TEST_SECONDS) == pytest.approx(
-        MB_UNLIMITED_HOURS * _HOUR - _ROOT_TEST_SECONDS - budget.close_grace_seconds
+        UNLIMITED_HOURS * _HOUR - _ROOT_TEST_SECONDS - budget.close_grace_seconds
     )
 
 

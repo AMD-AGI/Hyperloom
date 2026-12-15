@@ -23,7 +23,7 @@ failed requests do. Every check records its reproduction's gain over the root's 
 reproduction measured against the commit's record, what refused it and, for a reproduction that was not held to
 them, the speed refusals it was not held to; a FINAL that chooses nothing names each candidate's reason. FINAL waits
 for every validation test it started, past its reserve and the session's deadline if need be.
-A candidate whose sweep points fall more than :data:`MB_SWEEP_DEGRADATION_PCT` below the other candidate's at the same
+A candidate whose sweep points fall more than :data:`SWEEP_DEGRADATION_PCT` below the other candidate's at the same
 conc is passed over while the other one does not degrade in turn. A sweep that fails does not void the candidate: it
 is compared at the operating point that decides alone, and the choice's reason says so. An AgentX workload defines no
 other operating point, so its candidates are not swept, and the choice's reason says so.
@@ -124,13 +124,13 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 #: How far below the other candidate a non-primary sweep point may fall before the candidate is passed over.
-MB_SWEEP_DEGRADATION_PCT = 5.0
+SWEEP_DEGRADATION_PCT = 5.0
 
 #: How far below its commit's recorded value a cold start may measure and still reproduce it. The record is the best of
 #: the measurements that won the commit, so a cold start of the same recipe lands a little under it, often past the
 #: gain bar.
-MB_REPRODUCTION_TOLERANCE_PCT = 5.0
-#: The refusal of a cold start that measured more than :data:`MB_REPRODUCTION_TOLERANCE_PCT` below its record.
+REPRODUCTION_TOLERANCE_PCT = 5.0
+#: The refusal of a cold start that measured more than :data:`REPRODUCTION_TOLERANCE_PCT` below its record.
 BELOW_REPRODUCTION_TOLERANCE = "below_reproduction_tolerance"
 
 MEASURE_PHASE = "measure"
@@ -311,7 +311,7 @@ class FinalChoice:
     reason: str
     metric: str
     primary_conc: int
-    degradation_pct: float = MB_SWEEP_DEGRADATION_PCT
+    degradation_pct: float = SWEEP_DEGRADATION_PCT
 
     @property
     def chosen_check(self) -> CandidateCheck | None:
@@ -323,7 +323,7 @@ class FinalChoice:
 
 
 def _degraded(mine: Mapping[int, float], other: Mapping[int, float], primary_conc: int) -> set[int]:
-    floor = 1.0 - MB_SWEEP_DEGRADATION_PCT / 100.0
+    floor = 1.0 - SWEEP_DEGRADATION_PCT / 100.0
     return {conc for conc, value in mine.items() if conc != primary_conc and value < other.get(conc, 0.0) * floor}
 
 
@@ -379,7 +379,7 @@ def pick_final(checks: tuple[CandidateCheck, ...], metric: str, conc: int) -> Fi
         top = ranked[0]
         reason = (
             f"{top.candidate.label} is higher at conc {conc} ({values}) but falls more than "
-            f"{MB_SWEEP_DEGRADATION_PCT}% below at conc {list(top.degraded_concs)}"
+            f"{SWEEP_DEGRADATION_PCT}% below at conc {list(top.degraded_concs)}"
         )
     elif chosen.degraded_concs:
         reason = (
@@ -394,7 +394,7 @@ def pick_final(checks: tuple[CandidateCheck, ...], metric: str, conc: int) -> Fi
 
 @dataclass(frozen=True)
 class _Reproduction:
-    """A cold start of a candidate: ``reproduced`` when it measures within :data:`MB_REPRODUCTION_TOLERANCE_PCT` of the
+    """A cold start of a candidate: ``reproduced`` when it measures within :data:`REPRODUCTION_TOLERANCE_PCT` of the
     commit's own recorded value and nothing but the missing gain refused it (not dropped requests, a broken guard, a
     pair that did not measure the same work), and ``accuracy_passed`` when it clears the accuracy gate. The root's
     reproduction, and that of a candidate whose record is another node's, is not held to the tolerance or the rule's
@@ -620,7 +620,7 @@ class FinalSelector:
 
         judgement = await self._gate.compare(request_id)
         accuracy = await self._gate.accuracy_passes(request_id)
-        below = judgement.gain_pct < -MB_REPRODUCTION_TOLERANCE_PCT
+        below = judgement.gain_pct < -REPRODUCTION_TOLERANCE_PCT
         tolerance = (BELOW_REPRODUCTION_TOLERANCE,) if below else ()
         defects = defects_beyond_gain(judgement)
         refused_by: tuple[str, ...] = (*tolerance, *defects)
@@ -1092,8 +1092,8 @@ __all__ = [
     "FrozenBaseUnusable",
     "BASELINE",
     "BELOW_REPRODUCTION_TOLERANCE",
-    "MB_REPRODUCTION_TOLERANCE_PCT",
-    "MB_SWEEP_DEGRADATION_PCT",
+    "REPRODUCTION_TOLERANCE_PCT",
+    "SWEEP_DEGRADATION_PCT",
     "NONE_PASSED",
     "NO_OPTIMIZATION",
     "NO_SWEEP_POINTS",

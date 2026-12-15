@@ -49,7 +49,7 @@ from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED
 from hyperloom.blackboard.rsi.authoring import PLAYBOOK_SYSTEM_PROMPT
 from hyperloom.blackboard.rsi.lesson_curation import NO_LESSONS
 from hyperloom.blackboard.knowledge.warm_start import PreparedReplay, WarmLead
-from hyperloom.blackboard.rsi.session import (
+from hyperloom.blackboard.rsi.knowledge_close import (
     DISABLED,
     NO_KB,
     WRITTEN,
@@ -251,11 +251,11 @@ def _closer(
     author = author or ScriptedCompletion()
     curator = curator or ScriptedCompletion()
     blobs = LocalBlobStore(layout.blobs)
-    for path in (
-        *(patch.path for component in recipe.recipe.components for patch in component.patches),
-        *(kernel.ref for kernel in recipe.recipe.kernels),
+    for sha256 in (
+        *(patch.sha256 for component in recipe.recipe.components for patch in component.patches),
+        *(kernel.sha256 for kernel in recipe.recipe.kernels),
     ):
-        blobs.put((recipe.files_root / path).read_bytes())
+        blobs.put(recipe.blobs.get(sha256))
     sources = ExportSources(blackboard, ChosenRepo(recipe), blobs, warm_leads)
     services = ExportServices(kb_client, CloseAuthoring(author, AUTHOR_MODEL), CloseAuthoring(curator, AUTHOR_MODEL))
     exports = SessionExports(layout, sources, METRIC, BUDGET_SECONDS, services)  # type: ignore[arg-type]
@@ -296,8 +296,8 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     assert store.knowledge is not None
     assert store.knowledge["provenance"]["rule_pack"] == dict(rule_pack_identity())
     assert store.knowledge["provenance"]["base_image_source"] == source
-    recipe_files = sorted(path.read_bytes() for path in final.files_root.rglob("*") if path.is_file())
-    assert sorted(store.uploads.values()) == recipe_files and not any(layout.final.iterdir())
+    recipe_files = sorted(path.read_bytes() for path in final.blobs.root.iterdir())
+    assert sorted(store.uploads.values()) == recipe_files
     assert (stopper.reasons, stopper.events) == ([SessionStopReason.TIME_EXHAUSTED], [f"stop by {HARD_STOP}"])
     assert report.exports.breakdown == layout.reports / "session_breakdown.json"
     breakdown = json.loads(report.exports.breakdown.read_text())

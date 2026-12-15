@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import statistics
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
 
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.schema import (
     CATEGORIES,
     OUTCOME,
@@ -19,6 +19,7 @@ from hyperloom_kb.schema import (
     FieldRole,
     JsonScalar,
     JsonValue,
+    is_schema_ref,
 )
 from hyperloom_kb.storage import StoredExperience
 
@@ -43,22 +44,8 @@ class CapabilityState(str, Enum):
     UNAVAILABLE = "unavailable"
 
 
-def _canonical(value: Any) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-
-
 def _digest(kind: str, value: Any) -> str:
-    return hashlib.sha256(f"{kind}\0{_canonical(value)}".encode()).hexdigest()
-
-
-def _field_key(value: JsonScalar) -> str:
-    return _canonical(value)
+    return hashlib.sha256(f"{kind}\0{canonical_json(value)}".encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -68,27 +55,12 @@ class QueryViewRef:
     view_id: str
 
     def __post_init__(self) -> None:
-        if not self.schema_ref.startswith("schema:sha256:"):
+        if not is_schema_ref(self.schema_ref):
             raise QueryViewError("QueryViewRef schema_ref is invalid")
         if self.local_page_sequence < 0:
             raise QueryViewError("local_page_sequence must be non-negative")
         if not self.view_id.startswith("view:sha256:"):
             raise QueryViewError("view_id is invalid")
-
-    def to_dict(self) -> dict[str, JsonValue]:
-        return {
-            "schema_ref": self.schema_ref,
-            "local_page_sequence": self.local_page_sequence,
-            "view_id": self.view_id,
-        }
-
-    @classmethod
-    def from_dict(cls, value: dict[str, Any]) -> QueryViewRef:
-        return cls(
-            schema_ref=str(value.get("schema_ref") or ""),
-            local_page_sequence=int(value.get("local_page_sequence", -1)),
-            view_id=str(value.get("view_id") or ""),
-        )
 
 
 @dataclass(frozen=True)
@@ -121,34 +93,6 @@ class RepeatAnnotations:
             "builder_version": self.builder_version,
         }
 
-    @classmethod
-    def from_dict(cls, value: dict[str, Any]) -> RepeatAnnotations:
-        decisions = value.get("decision_counts")
-        flags = value.get("flag_counts")
-        if not isinstance(decisions, dict) or not isinstance(flags, dict):
-            raise QueryViewError("Annotations contain invalid distributions")
-        return cls(
-            member_count=int(value.get("member_count", -1)),
-            distinct_run_count=int(value.get("distinct_run_count", -1)),
-            decision_counts={str(key): int(count) for key, count in decisions.items()},
-            measured_count=int(value.get("measured_count", -1)),
-            measurement_min=_optional_float(value.get("measurement_min")),
-            measurement_max=_optional_float(value.get("measurement_max")),
-            measurement_median=_optional_float(value.get("measurement_median")),
-            measurement_mean=_optional_float(value.get("measurement_mean")),
-            measurement_variance=_optional_float(value.get("measurement_variance")),
-            flag_counts={
-                str(name): {str(key): int(count) for key, count in dict(counts).items()}
-                for name, counts in flags.items()
-                if isinstance(counts, dict)
-            },
-            builder_version=str(value.get("builder_version") or ""),
-        )
-
-
-def _optional_float(value: Any) -> float | None:
-    return None if value is None else float(value)
-
 
 @dataclass(frozen=True)
 class RepeatGroup:
@@ -171,18 +115,6 @@ class RepeatGroup:
             "member_ids": list(self.member_ids),
             "annotations": self.annotations.to_dict(),
         }
-
-    @classmethod
-    def from_dict(cls, value: dict[str, Any]) -> RepeatGroup:
-        members = value.get("member_ids")
-        annotations = value.get("annotations")
-        if not isinstance(members, list) or not isinstance(annotations, dict):
-            raise QueryViewError("Repeat Group is invalid")
-        return cls(
-            group_key=str(value.get("group_key") or ""),
-            member_ids=tuple(str(item) for item in members),
-            annotations=RepeatAnnotations.from_dict(annotations),
-        )
 
 
 @dataclass(frozen=True)
@@ -217,57 +149,6 @@ class QueryView:
                 )
             },
         }
-
-    def to_dict(self) -> dict[str, JsonValue]:
-        return {**self.to_manifest(), "view_id": self.ref.view_id}
-
-    @classmethod
-    def from_dict(cls, value: dict[str, Any]) -> QueryView:
-        lookup = value.get("field_lookup")
-        groups = value.get("groups")
-        experience_groups = value.get("experience_groups")
-        experience_hashes = value.get("experience_hashes")
-        capabilities = value.get("capabilities")
-        visible = value.get("visible_experience_ids")
-        if (
-            not isinstance(lookup, dict)
-            or not isinstance(groups, dict)
-            or not isinstance(experience_groups, dict)
-            or not isinstance(experience_hashes, dict)
-            or not isinstance(capabilities, dict)
-            or not isinstance(visible, list)
-        ):
-            raise QueryViewError("Query View contains invalid structures")
-        ref = QueryViewRef.from_dict(value)
-        view = cls(
-            version=int(value.get("version", 0)),
-            ref=ref,
-            visible_experience_ids=tuple(str(item) for item in visible),
-            experience_hashes={
-                str(experience_id): str(content_hash) for experience_id, content_hash in experience_hashes.items()
-            },
-            field_lookup={
-                str(field): {
-                    str(encoded): tuple(str(item) for item in ids)
-                    for encoded, ids in values.items()
-                    if isinstance(ids, list)
-                }
-                for field, values in lookup.items()
-                if isinstance(values, dict)
-            },
-            groups={str(key): RepeatGroup.from_dict(group) for key, group in groups.items() if isinstance(group, dict)},
-            experience_groups={
-                str(experience_id): str(group_key) for experience_id, group_key in experience_groups.items()
-            },
-            capabilities={
-                RetrievalCapability(str(capability)): CapabilityState(str(state))
-                for capability, state in capabilities.items()
-            },
-        )
-        expected = QueryViewBuilder.view_id(view.to_manifest())
-        if expected != ref.view_id:
-            raise QueryViewError("Query View content does not match view_id")
-        return view
 
 
 class QueryViewBuilder:
@@ -379,7 +260,7 @@ def _build_lookup(
     staged: dict[str, dict[str, list[str]]] = {}
     for experience in experiences:
         for field, value in _lookup_fields(declaration, experience).items():
-            staged.setdefault(field, {}).setdefault(_field_key(value), []).append(experience.id)
+            staged.setdefault(field, {}).setdefault(canonical_json(value), []).append(experience.id)
     return {
         field: {value: tuple(sorted(ids)) for value, ids in sorted(values.items())}
         for field, values in sorted(staged.items())
@@ -461,18 +342,6 @@ def _build_groups(
     return dict(sorted(groups.items())), dict(sorted(experience_groups.items()))
 
 
-@runtime_checkable
-class QueryViewStore(Protocol):
-    def publish_view(self, view: QueryView) -> QueryViewRef:
-        """Atomically publish an immutable view and advance current."""
-
-    def get_view(self, view_id: str) -> QueryView | None:
-        """Return one immutable view by id."""
-
-    def current_view(self, schema_ref: str) -> QueryView | None:
-        """Return the current view for one exact schema_ref."""
-
-
 class InMemoryQueryViewStore:
     def __init__(self) -> None:
         self._views: dict[str, QueryView] = {}
@@ -504,7 +373,6 @@ __all__ = [
     "QueryViewBuilder",
     "QueryViewError",
     "QueryViewRef",
-    "QueryViewStore",
     "RepeatAnnotations",
     "RepeatGroup",
     "RetrievalCapability",

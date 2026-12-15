@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Strip the ``user[:password]@`` part from URLs (stdlib only)."""
+"""Split the ``user[:password]@`` part off URLs (stdlib only)."""
 
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 from urllib.parse import urlsplit, urlunsplit
 
 VCS_SCHEME_PREFIXES: tuple[str, ...] = ("git+", "hg+", "svn+")
@@ -16,21 +17,33 @@ CREDENTIALED_URL_RE = re.compile(
 )
 
 
-def strip_url_userinfo(url: str) -> str:
-    """Return ``url`` with any userinfo component removed."""
+class SplitUrl(NamedTuple):
+    """A URL's userinfo component (``""`` for none) and the URL without it."""
+
+    userinfo: str
+    url: str
+
+
+def split_url_userinfo(url: str) -> SplitUrl:
+    """Split any userinfo component off ``url``.
+
+    A ``git+``/``hg+``/``svn+`` prefix is stepped over first: without that the scheme parse sees ``git+https`` and the
+    userinfo is never reached. A URL :func:`urlsplit` cannot place the userinfo of falls back to
+    :data:`CREDENTIALED_URL_RE`.
+    """
     text = str(url or "")
-    prefix = ""
-    for candidate in VCS_SCHEME_PREFIXES:
-        if text.startswith(candidate):
-            prefix, text = candidate, text[len(candidate) :]
-            break
+    prefix = next((candidate for candidate in VCS_SCHEME_PREFIXES if text.startswith(candidate)), "")
+    text = text[len(prefix) :]
     if "://" not in text:
-        return str(url or "")
+        return SplitUrl("", str(url or ""))
     try:
         parts = urlsplit(text)
     except ValueError:
         parts = None
     if parts is not None and "@" in parts.netloc:
-        host = parts.netloc.rsplit("@", 1)[1]
-        return prefix + urlunsplit((parts.scheme, host, parts.path, parts.query, parts.fragment))
-    return prefix + CREDENTIALED_URL_RE.sub(r"\g<scheme>\g<location>", text)
+        userinfo, host = parts.netloc.rsplit("@", 1)
+        return SplitUrl(userinfo, prefix + urlunsplit((parts.scheme, host, parts.path, parts.query, parts.fragment)))
+    match = CREDENTIALED_URL_RE.search(text)
+    return SplitUrl(
+        match.group("userinfo") if match else "", prefix + CREDENTIALED_URL_RE.sub(r"\g<scheme>\g<location>", text)
+    )

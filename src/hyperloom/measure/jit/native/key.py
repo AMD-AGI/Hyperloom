@@ -19,7 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from hyperloom.measure.docs import DocumentError, Reader, canonical_json
+from hyperloom.measure.docs import DocumentError, Reader
+from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.jit.key import tree_identity
 from hyperloom.measure.jit.store import file_sha256
 

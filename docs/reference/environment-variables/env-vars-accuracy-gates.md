@@ -64,10 +64,10 @@ reason.
 All of these are part of the eval's definition, which keeps them equal across the
 baseline and candidate arms. That symmetry is the whole point: the gate
 compares a *difference* of two scores, so a bound that reaches only one arm biases
-the verdict instead of merely limiting it. Prefer leaving these alone; if you do
-change one, change it for the whole session rather than a single round. They are
-read from the benchmark point's environment (`--extra-env`); a number that does not
-parse refuses the round.
+the verdict instead of merely limiting it. They are read from the benchmark
+point's environment, which the session renders from the canonical point: no
+operator variable or flag sets them, so a session runs at the defaults below. A
+number that does not parse refuses the round.
 
 | Variable | Default | Description |
 |----------|---------|-------------|

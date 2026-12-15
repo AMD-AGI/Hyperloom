@@ -73,6 +73,7 @@ from hyperloom.measure.jit.native.record import READY
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.jit.store import BLOBS_DIR
 from hyperloom_common.fs_utils import file_sha256
+from hyperloom_common.timeutil import now_iso
 from hyperloom.measure.runner.native.aiter_modules import (
     AITER_COMPONENT,
     AITER_RECIPE_FACTORY,
@@ -260,7 +261,7 @@ def _entries(package: Path, built: Mapping[str, Path], build: _Build) -> dict[st
     common: dict[str, Any] = {"tables_sha256": tuned_tables_sha256(package / _CONFIGS_DIR), "gfx": build.gfx}
     if build.cu_num is not None:
         common["cu_num"] = build.cu_num
-    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    stamp = now_iso("seconds", z_suffix=True)
     entries = read_prewarm_manifest(package / _JIT_DIR)
     meta = image_aiter_meta(package)
     for name, path in built.items():

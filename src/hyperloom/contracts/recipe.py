@@ -25,7 +25,6 @@ functions of :mod:`hyperloom.launch.server_args`.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -39,6 +38,7 @@ from hyperloom.launch.server_args import (
     validate_server_args_shell_safe,
 )
 from hyperloom_common.contract_fields import ContractFields
+from hyperloom_common.jsonio import canonical_json
 from inference_suite.argv import removal_option_names, tokenize_server_args_preserving_json
 from inference_suite.contracts import SourceKind
 
@@ -162,21 +162,17 @@ def _unexpressed(entries: tuple[str, ...]) -> None:
         raise RecipeError(f"unexpressed entries must be sorted, got {list(entries)}")
 
 
-def _canonical(document: Mapping[str, object]) -> str:
-    return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-
-
 def _json_object(value: object, what: str) -> Mapping[str, object]:
     document = _mapping(value, what)
     try:
-        _canonical(document)
+        canonical_json(document)
     except (TypeError, ValueError) as exc:
         raise RecipeError(f"{what} is not a JSON object: {exc}") from exc
     return document
 
 
 def _digest(document: Mapping[str, object]) -> str:
-    return DIGEST_PREFIX + hashlib.sha256(_canonical(document).encode()).hexdigest()
+    return DIGEST_PREFIX + hashlib.sha256(canonical_json(document).encode()).hexdigest()
 
 
 # --- the recipe --------------------------------------------------------------------------------------------------
@@ -745,7 +741,6 @@ class RecipeDiff:
     args: tuple[ValueChange, ...]
     envs: tuple[ValueChange, ...]
     refs: tuple[RefChange, ...]
-    shared_patches: frozenset[str]
     patches_only_in_first: frozenset[str]
     patches_only_in_second: frozenset[str]
     kernels_only_in_first: frozenset[str]
@@ -786,7 +781,6 @@ def diff(first: Recipe, second: Recipe) -> RecipeDiff:
         args=_value_changes(_launch_values(first.launch), _launch_values(second.launch)),
         envs=_value_changes(first.launch.envs, second.launch.envs),
         refs=_ref_changes(first, second),
-        shared_patches=frozenset(first_patches & second_patches),
         patches_only_in_first=frozenset(first_patches - second_patches),
         patches_only_in_second=frozenset(second_patches - first_patches),
         kernels_only_in_first=frozenset(first_kernels - second_kernels),

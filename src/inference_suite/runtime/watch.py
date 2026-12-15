@@ -18,7 +18,6 @@ boot budget bounds it. A server that neither writes, grows nor uses CPU for the 
 
 from __future__ import annotations
 
-import re
 import subprocess
 import time
 from collections.abc import Callable, Mapping
@@ -28,7 +27,7 @@ from pathlib import Path
 from inference_suite.contracts.config import PRE_READY_BUSY_SILENCE_SEC, Deadlines
 from inference_suite.contracts.report import FailedStep
 from inference_suite.runtime.process import Spawned
-from inference_suite.server_log import LogCursor, death_excerpt
+from inference_suite.server_log import LogCursor, aiter_build_module, death_excerpt, module_build_limit_sec
 
 #: How often a wait looks up from what it waits on to check its gates.
 POLL_SEC = 0.5
@@ -36,12 +35,6 @@ POLL_SEC = 0.5
 #: Asked at each poll; a non-empty answer is why the round was cancelled.
 Cancel = Callable[[], str]
 
-_AITER_BUILD = re.compile(r"\[aiter\] (?:\[[^\]]*\] )*start build (?:\[([A-Za-z0-9_.-]+)\])?")
-#: How long one quiet build counts as activity: ``MODULE_BUILD_LIMIT_SEC`` and ``CKTILE_MODULE_BUILD_LIMIT_SEC`` of
-#: ``hyperloom.measure.jit.modules``.
-_BUILD_LIMIT_SEC = 600.0
-_CKTILE_BUILD_LIMIT_SEC = 2700.0
-_CKTILE = "cktile"
 
 #: Reads the CPU seconds, user and system, the server's processes have used so far; ``None`` when they cannot be read.
 CpuReader = Callable[[], "float | None"]
@@ -151,8 +144,7 @@ class _Build:
 
     def counted(self, now: float) -> float:
         """The seconds of this build that count as the server's activity."""
-        limit = _CKTILE_BUILD_LIMIT_SEC if _CKTILE in self.module else _BUILD_LIMIT_SEC
-        return min(now - self.since, limit)
+        return min(now - self.since, module_build_limit_sec(self.module))
 
 
 class ServerWatch:
@@ -247,8 +239,7 @@ class ServerWatch:
         self._last_output = max(self._last_output, now)
 
     def _follow_build(self, line: str, now: float) -> None:
-        found = _AITER_BUILD.search(line)
-        module = None if found is None else (found.group(1) or "")
+        module = aiter_build_module(line)
         if self._build is not None and module == self._build.module:
             return
         if self._build is not None:

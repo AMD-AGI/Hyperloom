@@ -65,7 +65,7 @@ from hyperloom.contracts.blackboard.records import (
     WarmReplay,
 )
 from hyperloom.blackboard.families import direction_names_op
-from hyperloom.blackboard.knowledge.learning_recall import LearningRecall, Notes
+from hyperloom.blackboard.knowledge.learning_recall import Notes
 from hyperloom.blackboard.knowledge.replay_tables import StackSlot, stack_added_kernels
 from hyperloom.blackboard.knowledge.lessons import MAX_ITEMS, clipped, listed
 from hyperloom.blackboard.knowledge.recall import (
@@ -78,7 +78,7 @@ from hyperloom.blackboard.knowledge.recall import (
     recall_experiences,
 )
 from hyperloom.blackboard.knowledge.reference_leads import ReferenceLead
-from hyperloom.blackboard.knowledge.warm_start import PreparedReplay, WarmLead, delta_layer
+from hyperloom.blackboard.knowledge.warm_start import PreparedReplay, WarmLead
 from hyperloom.blackboard.learning_search import (
     Retrieval,
     RetrievalSource,
@@ -89,6 +89,8 @@ from hyperloom.blackboard.learning_search import (
 )
 from hyperloom.blackboard.rsi.analysis import FailureTier, failures_at, repeated_failures
 from hyperloom.blackboard.rsi.cases import CasePool, known_defects
+from hyperloom.blackboard.changes import delta_layer
+from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.menu import CODE, SETTINGS, DirectionMenus, MenuItem
 from hyperloom.blackboard.rsi.open_areas import stopped_on_focus
 from hyperloom.blackboard.tools import render_brief
@@ -293,7 +295,7 @@ class CrossSessionBriefing(StartupBriefProvider):
     focus: str = ""
     branch: str = ""
     identities: IdentityIndex | None = None
-    learnings: LearningRecall | None = None
+    learnings: LessonRecall | None = None
     repo: RecipeReads | None = None
     stack_slot: StackSlot | None = None
     menus: DirectionMenus | None = None
@@ -572,7 +574,7 @@ class SessionBriefs:
     references: tuple[ReferenceLead, ...] = ()
     experiences: ExperienceReader | None = None
     metric: str = ""
-    learnings: LearningRecall | None = None
+    learnings: LessonRecall | None = None
     repo: RecipeReads | None = None
     stack_slot: StackSlot | None = None
     menus: DirectionMenus | None = None

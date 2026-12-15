@@ -69,8 +69,7 @@ from hyperloom.contracts.recipe import (
     RecipeError,
 )
 from hyperloom.measure.compile import kernel_load_env
-from hyperloom.sandbox import SandboxGone
-from hyperloom.sandbox.socket import SandboxUnavailable
+from hyperloom.sandbox.socket import SandboxGone, SandboxUnavailable
 from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.blackboard.records import Learning

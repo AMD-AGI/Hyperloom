@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from hyperloom.measure.sandboxes import AttemptTag, PoolLimits, SandboxPool
-from hyperloom.sandbox import CreateOptions
+from hyperloom.sandbox.socket import CreateOptions
 from hyperloom.sandbox.e2b import E2BSandboxProvider, RetryPolicy
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,

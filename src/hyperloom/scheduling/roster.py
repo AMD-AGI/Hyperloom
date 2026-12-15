@@ -21,7 +21,7 @@ from typing import Any
 from hyperloom_common.io import SHARED, atomic_write_json
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
-from hyperloom.contracts.blackboard.vocab import GAVE_UP_CAUSE, BranchDriver
+from hyperloom.contracts.blackboard.vocab import BranchDriver, StopCause
 from hyperloom.session.clock import Clock
 from hyperloom.session.settings import BranchKind, RosterCaps
 from hyperloom.toolbox.queue import QueuePolicy
@@ -80,24 +80,6 @@ class BranchStatus(str, Enum):
     ADMITTED = "admitted"
     RUNNING = "running"
     STOPPED = "stopped"
-
-
-class StopCause(str, Enum):
-    """Why a branch stopped: the judge stopped it, the session ended, its specialist did not start or gave up, or it
-    was a repair branch that used up its time."""
-
-    JUDGE = "judge"
-    SESSION_END = "session_end"
-    START_FAILED = "start_failed"
-    GAVE_UP = GAVE_UP_CAUSE
-    REPAIR_TIME_LIMIT = "repair_time_limit"
-
-    @property
-    def lets_tests_finish(self) -> bool:
-        """Whether the branch's queued and running tests run to their end after the stop: every stop but the
-        session's end, which withdraws them so that none competes with FINAL's measurements."""
-
-        return self is not StopCause.SESSION_END
 
 
 @dataclass(frozen=True)
@@ -493,6 +475,5 @@ __all__ = [
     "Roster",
     "RosterFull",
     "RoundSlots",
-    "StopCause",
     "final_quota",
 ]

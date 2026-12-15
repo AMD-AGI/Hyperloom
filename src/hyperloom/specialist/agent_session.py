@@ -66,7 +66,7 @@ from typing import Protocol
 from hyperloom_common.fs_utils import read_text_nofollow, write_text_nofollow
 from hyperloom_common.shared_storage import make_shared_dirs
 from hyperloom.contracts.measurement import Purpose, TestKind, Validity
-from hyperloom.agent_runtime.agent_runner import (
+from hyperloom.specialist.launch.agent_runner import (
     STATE_LOST,
     AgentEnded,
     AgentHandle,
@@ -75,8 +75,8 @@ from hyperloom.agent_runtime.agent_runner import (
     Liveness,
     LocalAgentRunner,
 )
-from hyperloom.agent_runtime.agent_backend import AgentLaunchSpec, Beat, HeartbeatSink, McpEndpoint
-from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME
+from hyperloom.specialist.backends.base import AgentLaunchSpec, Beat, HeartbeatSink, McpEndpoint
+from hyperloom.specialist.launch.reap_watch import PROCESS_LOG_NAME
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.contracts.blackboard.interfaces import (
@@ -98,7 +98,7 @@ from hyperloom.contracts.blackboard.records import (
 from hyperloom.contracts.blackboard.exhausted import exhausted_refusal
 from hyperloom.contracts.blackboard.vocab import InboxKind, UsageSource
 from hyperloom.contracts.repo import ExperimentRepo
-from hyperloom.contracts.toolbox import SCOPE_SPECIALIST, SpecialistGrant, SpecialistTokens
+from hyperloom.contracts.toolbox import SpecialistGrant, SpecialistTokens
 from hyperloom.specialist.backends import BACKENDS, AgentBackend
 from hyperloom.specialist.following import (
     REROOT,
@@ -322,7 +322,7 @@ class AgentSession:
 
     async def run(self) -> None:
         try:
-            grant = self._setup.tokens.issue(self._start.branch, frozenset({SCOPE_SPECIALIST}))
+            grant = self._setup.tokens.issue(self._start.branch)
             self._requested = await self._branch_requests()
             last_end = ""
             while not self._stopped.is_set():

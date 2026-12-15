@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from hyperloom.contracts.recipe import KernelArtifact, KernelKind
-from hyperloom.contracts.toolbox import RequestRejected
+from hyperloom.contracts.toolbox import RejectionCode, RequestRejected
 from hyperloom.toolbox import kernel_artifacts
 from hyperloom.toolbox.kernel_artifacts import KernelVariables
 
@@ -98,7 +98,7 @@ def test_a_put_the_measurement_cannot_load_is_refused_before_it_binds_anything()
     with pytest.raises(RequestRejected) as refused:
         variables.put(KernelKind.GEMM, FIRST, ENV, b"")
 
-    assert refused.value.code == kernel_artifacts.CODE_INVALID
+    assert refused.value.code == RejectionCode.KERNEL_ARTIFACT_INVALID
     assert put(variables, SECOND).target == SECOND, "the empty table bound no target"
 
 
@@ -132,7 +132,7 @@ def test_two_puts_of_different_targets_at_once_bind_one_and_refuse_the_other_nam
 
     assert winner.join().artifact is not None and winner.artifact.target == FIRST
     assert loser.join().artifact is None and loser.refused is not None
-    assert loser.refused.code == kernel_artifacts.CODE_VARIABLE_TAKEN
+    assert loser.refused.code == RejectionCode.KERNEL_VARIABLE_TAKEN
     assert f"bound to target {FIRST!r}" in loser.refused.reason
     assert put(variables, None, data=OTHER_TABLE).target == FIRST, "the variable is bound to the one that won"
 
@@ -144,5 +144,5 @@ def test_two_puts_without_a_target_at_once_for_a_variable_bound_to_none_are_both
 
     for call in calls:
         assert call.join().artifact is None and call.refused is not None
-        assert call.refused.code == kernel_artifacts.CODE_TARGET_REQUIRED
+        assert call.refused.code == RejectionCode.TARGET_REQUIRED
     assert put(variables, SECOND).target == SECOND, "neither bound the variable"

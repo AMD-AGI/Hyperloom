@@ -106,7 +106,7 @@ class MeasuredOn:
         if path.exists():
             return False
         text = json.dumps(self.environment().to_document(), indent=2, sort_keys=True) + "\n"
-        return publish_shared_bytes(path, text.encode("utf-8"), mode=SHARED_FILE_MODE, make_parents=True)
+        return publish_shared_bytes(path, text.encode("utf-8"), mode=SHARED_FILE_MODE)
 
     def withdraw(self) -> None:
         """Write the record with no node over the one the session has: its baseline is about to be measured again, and

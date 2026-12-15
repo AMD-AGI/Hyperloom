@@ -555,7 +555,7 @@ def test_quality_ref_zero_config_variant_defaults_to_session_ref(monkeypatch, tm
     # No operator reference: a stable per-session reference is derived so the gate stays active.
     clear_env(monkeypatch)
     sess = tmp_path / "sess"
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(sess))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(sess))
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
     bench = materialize(src, tmp_path / "out")
     expected = str(sess / "storage" / "quality_ref" / "baseline.png")
@@ -568,7 +568,7 @@ def test_quality_ref_zero_config_baseline_writes_session_ref(monkeypatch, tmp_pa
     # gate against.
     clear_env(monkeypatch)
     sess = tmp_path / "sess"
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(sess))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(sess))
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
     bench = materialize(
         src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
@@ -592,7 +592,7 @@ def test_quality_ref_baseline_write_path_reaches_the_xdit_script(monkeypatch, tm
     # The baseline's write path travels materializer -> scriptable round params -> the shipped xdit.sh, which saves
     # its last image there as the reference.
     clear_env(monkeypatch)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(tmp_path / "sess"))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(tmp_path / "sess"))
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
     bench = materialize(
         src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)

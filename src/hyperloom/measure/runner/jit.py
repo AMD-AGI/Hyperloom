@@ -23,13 +23,16 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-import yaml
 
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_DIR
+from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
+from hyperloom.measure.failures import PREFLIGHT_MISMATCH, SPEC_REJECTED
+from hyperloom.rounds.runtime_environment import FRAMEWORK_PYTHON_ENV
 from hyperloom.measure.farm import (
     Farm,
     FarmError,
+    load_point,
     locate_package,
     patches_aiter_sources,
     server_environment,
@@ -77,7 +80,6 @@ from hyperloom.measure.runner.service import RunnerFailure
 from hyperloom.measure.spec import EnvRoot, MeasurementSpec
 
 __all__ = [
-    "FRAMEWORK_PYTHON_ENV",
     "JIT_CACHE_ENV",
     "STAGING_DIR",
     "Surroundings",
@@ -89,13 +91,9 @@ __all__ = [
 
 JIT_CACHE_ENV = "HYPERLOOM_JIT_CACHE"
 STAGING_DIR = "jit-cache"
-_TABLE_PREFIX = "AITER_CONFIG_"
-FRAMEWORK_PYTHON_ENV = "HYPERLOOM_FRAMEWORK_PYTHON"
 _PYTHONPATH, _FRAMEWORK_PYTHON = "PYTHONPATH", FRAMEWORK_PYTHON_ENV
 _DIRECTORY = "dir"
 _UTF8 = "utf-8"
-_PREFLIGHT_MISMATCH = "preflight_mismatch"
-_SPEC_REJECTED = "spec_rejected"
 _MODULE_SUFFIX = ".so"
 #: Where below aiter's package the image keeps FlyDSL's compiled launches of aiter's own kernels: aiter points FlyDSL there
 #: when nothing else names a directory (``aiter/__init__.py``).
@@ -171,17 +169,17 @@ def build_session(
             else "the GPU architecture is not known"
         )
         if needs_jit_dir:
-            raise RunnerFailure(_PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=why))
+            raise RunnerFailure(PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=why))
         if root:
             around.notes.append("jit cache: the GPU architecture is not known, so the compiled-code cache is not used")
         return None
-    config = yaml.safe_load(points[0].read_text(encoding=_UTF8)) or {}
+    config = load_point(points[0])
     sheet = _sheet_environment(spec, config)
     inherited = {name: value for name, value in around.environ.items() if name not in spec.unset_envs}
     environment = {**inherited, **sheet}
-    servers = (environment, *({**inherited, **_sheet_environment(spec, _point(path))} for path in points[1:]))
+    servers = (environment, *({**inherited, **_sheet_environment(spec, load_point(path))} for path in points[1:]))
     machine = Machine(spec.image.digest, arch, spec.hardware.gpu_type, None)
-    python = server_python(config, default="python3")
+    python = server_python(config)
     inputs = _Inputs(spec, machine, environment, sheet, farm, python, around, servers, _module_build(spec, around))
     plans, disabled = _plans(inputs)
     if needs_jit_dir:
@@ -205,13 +203,13 @@ def _module_build(spec: MeasurementSpec, around: Surroundings) -> _ModuleBuild |
         return None
     foreign = [ref.root_id for ref in named if roots[ref.root_id].import_name != AITER_PACKAGE]
     if foreign:
-        raise RunnerFailure(_SPEC_REJECTED, f"{foreign[0]}: a package root whose modules no CPU build makes")
+        raise RunnerFailure(SPEC_REJECTED, f"{foreign[0]}: a package root whose modules no CPU build makes")
     try:
         store = store_from_environment(around.environ)
         builds = sheet_builds(tuple(named), store, spec.image.digest)
         record = builds.module_record(named[0].root_id)  # type: ignore[union-attr]  # sheet_builds refused None
     except (BuildStoreConfigError, NativeLayError) as exc:
-        raise RunnerFailure(_SPEC_REJECTED, str(exc)) from None
+        raise RunnerFailure(SPEC_REJECTED, str(exc)) from None
     return _ModuleBuild(record, partial(_fetch, builds, record))
 
 
@@ -220,10 +218,6 @@ def _fetch(builds: SheetBuilds, record: BuildRecord, directory: Path) -> None:
         builds.fetch(record, directory)
     except NativeLayError as exc:
         raise ValueError(str(exc)) from None
-
-
-def _point(path: Path) -> dict:
-    return yaml.safe_load(path.read_text(encoding=_UTF8)) or {}
 
 
 def _sheet_environment(spec: MeasurementSpec, config: Mapping) -> dict[str, str]:
@@ -236,7 +230,7 @@ def _require_jit_dir(plans: list[KindPlan], disabled: Mapping[str, str], environ
     """Refuse unless the aiter kind has a plan, or the test rebuilds every module itself (``AITER_REBUILD``)."""
     if any(plan.kind is AITER_JIT for plan in plans) or build_surface((), environment, {}).rebuild:
         return
-    raise RunnerFailure(_PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=disabled.get(AITER_JIT.name, "it has no plan")))
+    raise RunnerFailure(PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=disabled.get(AITER_JIT.name, "it has no plan")))
 
 
 def _plans(inputs: _Inputs) -> tuple[list[KindPlan], dict[str, str]]:
@@ -439,7 +433,9 @@ def _touched(inputs: _Inputs, base: Path, effective: Path) -> Touched | str:
         for entry in root.entries
     )
     tables = effective != base or any(
-        name.startswith(_TABLE_PREFIX) and value.strip() for server in inputs.servers for name, value in server.items()
+        name.startswith(AITER_VARIABLE_PREFIX) and value.strip()
+        for server in inputs.servers
+        for name, value in server.items()
     )
     try:
         before, after = read_config(config_path(base)), read_config(config_path(effective))
@@ -476,7 +472,7 @@ def _build_environment(environment: Mapping[str, str], farm: Farm | None) -> dic
 def _table_content(names: Iterable[str], environment: Mapping[str, str]) -> dict[str, str]:
     """For each tuned-table variable the server sets, the content of the files it names: what a code generator reads."""
     content = {}
-    for name in sorted(name for name in names if name.startswith(_TABLE_PREFIX) and environment.get(name)):
+    for name in sorted(name for name in names if name.startswith(AITER_VARIABLE_PREFIX) and environment.get(name)):
         content[name] = ":".join(file_identity(part) for part in environment[name].split(os.pathsep) if part)
     return content
 

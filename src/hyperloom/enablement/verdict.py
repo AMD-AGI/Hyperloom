@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 
-from hyperloom.common.bringup import ENV_FAULT
+from hyperloom.enablement.bringup.boot_observation import ENV_FAULT
 from hyperloom.common.gain_math import DEFAULT_ENABLEMENT_ACCURACY_FLOOR
 
 VERDICT_SCHEMA = "hyperloom-enablement-verdict/1"

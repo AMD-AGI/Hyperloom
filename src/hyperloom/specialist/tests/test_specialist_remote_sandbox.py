@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.sandbox import SandboxGone
+from hyperloom.sandbox.socket import SandboxGone
 from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached, held_on_node
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.specialist.agent_sandbox import TIMED_OUT
@@ -303,6 +303,7 @@ _AGENT_SETTINGS = {
     "ANTHROPIC_BASE_URL": "u",
     "ANTHROPIC_MODEL": "a",
     "CLAUDE_MODEL": "m",
+    "GEAK_CLAUDE_MODEL": "g",
     "CLAUDE_CODE_USE_BEDROCK": "1",
     "CLAW_SESSION_ID": "session",
     "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h",

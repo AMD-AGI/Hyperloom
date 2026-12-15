@@ -40,8 +40,15 @@ from hyperloom.contracts.blackboard.records import (
 from hyperloom.contracts.blackboard.vocab import LearningKind
 from hyperloom.blackboard.families import note_family
 from hyperloom.blackboard.knowledge.learnings import measures
-from hyperloom.blackboard.learning_search import current_learnings, outcome_of, word_overlap, words
-from hyperloom.blackboard.rsi.learning_eval import PAST, first_shown, rediscoveries
+from hyperloom.blackboard.learning_search import (
+    PAST,
+    current_learnings,
+    first_shown,
+    outcome_of,
+    rediscoveries,
+    word_overlap,
+    words,
+)
 from hyperloom.blackboard.rsi.lessons import (
     Lesson,
     LessonEvidence,
@@ -55,7 +62,8 @@ from hyperloom.blackboard.rsi.lessons import (
     revision_id_for,
     specialist_author,
 )
-from hyperloom.blackboard.rsi.menu import explored, record_family
+from hyperloom.blackboard.families import record_family
+from hyperloom.blackboard.rsi.menu import explored
 from hyperloom.blackboard.rsi.similarity import task_conditions
 
 NEW, REVISED, RETIRED, DUPLICATE, CAPPED, FAILED = "new", "revised", "retired", "duplicate", "capped", "failed"
@@ -211,7 +219,7 @@ def _outcome(head: LessonRevision, later: Sequence[TestRecord], snapshot: Blackb
     family = note_family(head.target, head.mechanism, head.layer, head.content)
     if family is None or (head.kind is not LearningKind.PITFALL and head.kind not in _SAYS_IT_PAYS):
         return ""
-    tried = [record for record in later if (found := record_family(snapshot, record)) and family.covers(found)]
+    tried = [record for record in later if (found := record_family(record, snapshot.intents)) and family.covers(found)]
     if not tried:
         return ""
     committed = any(record.commit_id is not None for record in tried)
@@ -226,11 +234,7 @@ def session_standings(
 
     profile = _profile(snapshot)
     lessons = pool.lessons()
-    latest = {
-        lesson_id: max(lesson.heads, key=lambda head: head.written_at)
-        for lesson_id, lesson in lessons.items()
-        if lesson.heads
-    }
+    latest = {lesson_id: lesson.latest for lesson_id, lesson in lessons.items() if lesson.heads}
     live = {lesson_id: head for lesson_id, head in latest.items() if lessons[lesson_id].retired is None}
     shown = {pair: at for pair, at in first_shown(log, PAST).items() if pair[1] in latest}
     tests: dict[str, list[TestRecord]] = defaultdict(list)

@@ -11,7 +11,7 @@ import pytest
 
 from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure.compile import PackageBase
-from hyperloom.sandbox import SandboxUnavailable
+from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.blackboard.records import OpShares
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import LeaseCharge

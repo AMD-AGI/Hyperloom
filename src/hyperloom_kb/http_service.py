@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, TextIO, cast
 from urllib.parse import parse_qs, urlsplit
 
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.config import PACKAGED_DECLARATION, load_declaration
 from hyperloom_kb.database import DatabaseError, open_database
 from hyperloom_kb.experience_service import (
@@ -35,7 +36,6 @@ from hyperloom_kb.experience_service import (
     HTTPServiceError,
     MissingFiles,
     _bounded_int,
-    _canonical,
     _required_text,
     code_digest,
 )
@@ -121,13 +121,13 @@ class ServiceSettings:
             ],
             "problem": self.planner_problem,
         }
-        return hashlib.sha256(_canonical(values).encode()).hexdigest()
+        return hashlib.sha256(canonical_json(values).encode()).hexdigest()
 
 
 def _json_object(value: Any, name: str) -> dict[str, JsonValue]:
     if not isinstance(value, dict):
         raise HTTPServiceError(f"{name} must be an object")
-    normalized = json.loads(_canonical(value))
+    normalized = json.loads(canonical_json(value))
     if not isinstance(normalized, dict):
         raise HTTPServiceError(f"{name} must be an object")
     return normalized
@@ -186,7 +186,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         return
 
     def _write(self, status: HTTPStatus, value: Mapping[str, JsonValue]) -> None:
-        self._send(status, (_canonical(dict(value)) + "\n").encode(), "application/json")
+        self._send(status, (canonical_json(dict(value)) + "\n").encode(), "application/json")
 
     def _send(self, status: HTTPStatus, data: bytes, content_type: str) -> None:
         context = current_request.get()

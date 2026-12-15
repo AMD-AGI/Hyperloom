@@ -15,10 +15,11 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom_common.proctree import descendants, running
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.sandbox.reaper import ONE_REAP_SEC
 from hyperloom.contracts.fork import AdmissionStatus, ForkRequest
@@ -40,7 +41,8 @@ from hyperloom.scheduling.explore import gave_up_reason
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.placement import HomeOnly, Places
 from hyperloom.session.processes import ProcessRegistry
-from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster, RosterFull, StopCause
+from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster, RosterFull
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import RosterCaps
 from hyperloom.scheduling.stops import (
     STOP_OVERRAN,
@@ -60,7 +62,6 @@ from hyperloom.scheduling.tests.peer_fakes import (
     RecordedSessions,
     specialist_runtime,
 )
-from hyperloom.toolbox.queue import BRANCH_STOPPED
 
 NOW = 1_700_000_000.0
 HARD_STOP = NOW + 60.0
@@ -172,7 +173,7 @@ class Stage:
             places if places is not None else HomeOnly(),
         )
         self.branches = BranchControl(context, self.runtime, self.toolbox, self.repo, SessionBriefs(self.blackboard))
-        self.mcp = McpServer(McpServerConfig(), campaign="stops")
+        self.mcp = McpServer(campaign="stops")
         self.stopper = SessionStopper(context, self.branches, self.toolbox, self.mcp)
 
     async def opened(self) -> Stage:
@@ -379,7 +380,7 @@ async def test_a_test_of_a_stopped_branch_is_refused(tmp_path: Path) -> None:
             TestRequest(TestKind.TEST, Purpose.EXPLORE, "b02", session.root, delta=_CHANGE)
         )
 
-    assert refused.value.code == BRANCH_STOPPED
+    assert refused.value.code == RejectionCode.BRANCH_STOPPED
 
 
 async def test_every_test_is_withdrawn_whatever_branch_it_is_of(tmp_path: Path) -> None:

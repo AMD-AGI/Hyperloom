@@ -11,8 +11,8 @@ from dataclasses import dataclass, replace
 
 import pytest
 
+from hyperloom_common.visible_devices import ROCR_LEVEL_VARS
 from inference_suite.compose import (
-    GPU_MASK_ENV,
     READY_MARGIN_SEC,
     READY_TIMEOUT_SEC,
     Refusal,
@@ -21,7 +21,7 @@ from inference_suite.compose import (
     ready_timeout_sec,
     runner_owned,
 )
-from inference_suite.contracts import FailedStep, GoldenUse, LaunchDelta, ProfileConfig, WorkloadKind
+from inference_suite.contracts import FailedStep, LaunchDelta, ProfileConfig, WorkloadKind
 from inference_suite.contracts.launch import (
     LAUNCH_SCHEMA,
     ClientInvocation,
@@ -35,7 +35,7 @@ from inference_suite.contracts.launch import (
 from inference_suite.recipe.image_version import recipe_image_facts
 from inference_suite.contracts.base_launch import Workload
 from inference_suite.tests.test_base_launch_contract import _base
-from inference_suite.tests.test_config_contract import _FIXED, _SHA, _accuracy_round, _config
+from inference_suite.tests.test_config_contract import _FIXED, _SHA, _config
 
 _FACTS = RoundFacts(
     config_sha256="d" * 64,
@@ -97,7 +97,7 @@ def test_layers_apply_in_the_fixed_order():
     assert launch.removed == (Removal("--disable-radix-cache", LayerSource.USER),)
     assert launch.argv[:3] == ("/opt/venv/bin/python", "-m", "sglang.launch_server")
     assert launch.env["SGLANG_USE_AITER"] == "0"
-    assert launch.env[GPU_MASK_ENV] == "0,1,2,3,4,5,6,7"
+    assert launch.env[ROCR_LEVEL_VARS[0]] == "0,1,2,3,4,5,6,7"
     assert {entry.name: entry.source for entry in launch.env_sources}["SGLANG_SIMULATE_ACC_LEN"] is LayerSource.GOLDEN
 
 
@@ -151,7 +151,7 @@ def test_without_a_golden_layer_the_draft_is_open():
     [
         (LaunchDelta(args_add=("--port", "1")), "--port"),
         (LaunchDelta(args_add=("--model-path", "/other")), "--model-path"),
-        (LaunchDelta(env_set={GPU_MASK_ENV: "0"}), GPU_MASK_ENV),
+        (LaunchDelta(env_set={ROCR_LEVEL_VARS[0]: "0"}), ROCR_LEVEL_VARS[0]),
         (LaunchDelta(args_add=("--enable-metrics",)), "--enable-metrics"),
         (LaunchDelta(args_remove=("--enable-metrics",)), "--enable-metrics"),
     ],
@@ -178,7 +178,7 @@ def test_runner_owned_names_every_key_the_composer_refuses(framework):
         user = LaunchDelta(args_add=(flag,))
         refusal = compose(replace(config, server=replace(server, user=user)), base, _FACTS)
         assert isinstance(refusal, Refusal) and flag in refusal.detail, flag
-    assert GPU_MASK_ENV in owned.env
+    assert ROCR_LEVEL_VARS[0] in owned.env
     if framework == "sglang":
         assert "enable-metrics" in owned.flags()
 
@@ -356,14 +356,9 @@ def test_an_applied_golden_layer_forces_acceptance():
     assert document["golden"] == _base().golden_al.to_document()
 
 
-def test_the_accuracy_round_leaves_golden_out_and_forces_nothing():
-    base = _base()
-    config = _accuracy_round()
-    config = replace(config, server=replace(config.server, base=replace(config.server.base, digest=base.digest())))
-    launch = compose(config, base, replace(_FACTS, client=None))
+def test_a_base_without_a_golden_layer_forces_nothing():
+    launch = _launch(_base(golden_al=None))
 
-    assert isinstance(launch, Launch)
-    assert launch.golden_use is GoldenUse.EXCLUDE
     assert launch.forced_acceptance is False
     assert launch.to_document()["golden"] is None
     assert "--speculative-algorithm" not in launch.argv
@@ -400,6 +395,10 @@ def test_a_launch_document_without_an_entrypoint_is_refused():
 
     with pytest.raises(LaunchError, match="entrypoint"):
         Launch.from_document(json.loads(json.dumps(document)))
+
+
+def test_the_launch_digest_bytes_are_pinned():
+    assert _launch().digest() == "sha256:78d366bc1f5693544a56dc08c451fe6c4861f22f5de04e554d6920378b842ba0"
 
 
 def test_round_trip_through_json_keeps_the_launch_and_its_digest():
@@ -493,7 +492,7 @@ def test_the_guard_masks_the_servers_cards_for_rocr_and_numbers_them_from_zero_f
     assert launch.env["ROCR_VISIBLE_DEVICES"] == "4,5,6,7"
     assert launch.env["HIP_VISIBLE_DEVICES"] == "0,1,2,3"
     assert "CUDA_VISIBLE_DEVICES" not in launch.env
-    assert launch.env[GPU_MASK_ENV] == "4,5,6,7"
+    assert launch.env[ROCR_LEVEL_VARS[0]] == "4,5,6,7"
     guard = {entry.name for entry in launch.env_sources if entry.source is LayerSource.GUARD}
     assert {"ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"} <= guard
 

@@ -24,7 +24,6 @@ from hyperloom.contracts.blackboard.interfaces import RecordSearch, SnapshotQuer
 from hyperloom.contracts.measurement import TestRequest
 from hyperloom.contracts.blackboard.records import ClaimKey, BlackboardSnapshot, TestRecord
 from hyperloom.contracts.blackboard.vocab import Conclusion
-from hyperloom.contracts.toolbox import SCOPE_SPECIALIST
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.toolbox.mcp_tools import on_home_loop
 
@@ -142,7 +141,6 @@ def register_blocked_tools(
     ``home`` is the loop the specialist runtime and the scheduler run on: the service answers each call on a loop of
     its own, and the scheduler's admission is safe on its own loop only. Without it, calls run on the caller's loop.
     """
-    own = {"scopes": frozenset({SCOPE_SPECIALIST})}
     server.register(
         "request_repair",
         description=(
@@ -151,7 +149,6 @@ def register_blocked_tools(
         ),
         schema=_schema(request_id=_CANDIDATE, diagnosis="The root cause of what blocked it and the concrete repair."),
         handler=_repair(blocked, home),
-        **own,
     )
     server.register(
         "decline_repair",
@@ -161,7 +158,6 @@ def register_blocked_tools(
         ),
         schema=_schema(request_id=_CANDIDATE),
         handler=_decline(blocked, home),
-        **own,
     )
 
 

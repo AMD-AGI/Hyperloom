@@ -62,6 +62,7 @@ from hyperloom.scheduling.judge_prompt import (
     LAUNCH_CONFIG_ONLY,
     PLAYBOOK_JUDGE_PROMPT,
     REPLY_FORMAT,
+    prompt_version,
 )
 from hyperloom.contracts.llm import Completion, CompletionFailed
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, open_specialists
@@ -455,13 +456,24 @@ def _cold_start(widening: WideningSignals) -> int | str:
     return "unknown" if seconds is None else round(seconds)
 
 
+def _system_prompt(kind: WorkloadKind, *, playbook: bool) -> str:
+    if kind is WorkloadKind.AGENTX:
+        return AGENTX_PLAYBOOK_JUDGE_PROMPT if playbook else AGENTX_JUDGE_SYSTEM_PROMPT
+    return PLAYBOOK_JUDGE_PROMPT if playbook else JUDGE_SYSTEM_PROMPT
+
+
 def system_prompt(view: JudgeView) -> str:
     """The system prompt for ``view``: :data:`PLAYBOOK_JUDGE_PROMPT` when its session plays a playbook, which the view
-    then shows, and :data:`JUDGE_SYSTEM_PROMPT` otherwise; their AgentX versions in an AgentX session."""
+    then shows, and :data:`JUDGE_SYSTEM_PROMPT` otherwise; their AgentX versions in an AgentX session (a scriptable
+    session is judged with the InferenceX prompts)."""
 
-    if view.workload.kind is WorkloadKind.AGENTX:
-        return AGENTX_PLAYBOOK_JUDGE_PROMPT if view.playbook else AGENTX_JUDGE_SYSTEM_PROMPT
-    return PLAYBOOK_JUDGE_PROMPT if view.playbook else JUDGE_SYSTEM_PROMPT
+    return _system_prompt(view.workload.kind, playbook=bool(view.playbook))
+
+
+def judge_prompt_version(kind: WorkloadKind, *, playbook: bool) -> str:
+    """The version of the judge prompt a session of workload ``kind`` is judged with, playing a playbook or not."""
+
+    return prompt_version(_system_prompt(kind, playbook=playbook))
 
 
 def render_prompt(view: JudgeView) -> str:
@@ -695,6 +707,7 @@ __all__ = [
     "held_branches",
     "queued_intents",
     "hold_decision",
+    "judge_prompt_version",
     "render_prompt",
     "session_grace",
     "system_prompt",

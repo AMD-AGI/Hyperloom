@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 from collections.abc import Mapping
@@ -16,6 +15,7 @@ from difflib import SequenceMatcher
 from enum import Enum
 from typing import Any, cast
 
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.query_view import QueryView, RetrievalCapability
 from hyperloom_kb.retrieval import (
     CandidateHit,
@@ -28,13 +28,13 @@ from hyperloom_kb.schema import (
     FileRef,
     JsonValue,
     default_search_weight,
+    is_schema_ref,
 )
-from hyperloom_kb.storage import ExperienceStore
+from hyperloom_kb.storage import InMemoryExperienceStore
 
 RETRIEVAL_POLICY_VERSION = 1
 LEXICAL_FUZZY_PROVIDER_REF = "hyperloom-kb.lexical-fuzzy@v3"
 _POLICY_ID_PREFIX = "retrieval-config:sha256:"
-_SCHEMA_REF_PREFIX = "schema:sha256:"
 _RANKING_POLICIES = frozenset(
     {
         "capability-priority@v1",
@@ -54,18 +54,8 @@ class RepresentativePolicy(str, Enum):
     FIRST_MEMBER = "first_member"
 
 
-def _canonical(value: Any) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-
-
 def _config_id(manifest: Mapping[str, JsonValue]) -> str:
-    digest = hashlib.sha256(f"retrieval-config\0{_canonical(manifest)}".encode()).hexdigest()
+    digest = hashlib.sha256(f"retrieval-config\0{canonical_json(manifest)}".encode()).hexdigest()
     return f"{_POLICY_ID_PREFIX}{digest}"
 
 
@@ -77,10 +67,9 @@ def _required_text(value: Any, name: str) -> str:
 
 
 def _schema_ref(value: Any) -> str:
-    text = _required_text(value, "schema_ref")
-    if not text.startswith(_SCHEMA_REF_PREFIX) or len(text) != len(_SCHEMA_REF_PREFIX) + 64:
+    if not is_schema_ref(value):
         raise RetrievalPolicyError("schema_ref is invalid")
-    return text
+    return value
 
 
 @dataclass(frozen=True)
@@ -223,37 +212,6 @@ class RetrievalConfiguration:
             "render_budget_chars": self.render_budget_chars,
         }
 
-    def to_dict(self) -> dict[str, JsonValue]:
-        return {"configuration_id": self.configuration_id, **self.to_manifest()}
-
-    @classmethod
-    def from_dict(cls, value: Any) -> RetrievalConfiguration:
-        if not isinstance(value, dict):
-            raise RetrievalPolicyError("RetrievalConfiguration must be an object")
-        raw_capabilities = value.get("capabilities")
-        raw_limits = value.get("limits")
-        raw_providers = value.get("provider_refs")
-        if (
-            not isinstance(raw_capabilities, list)
-            or not isinstance(raw_limits, dict)
-            or not isinstance(raw_providers, dict)
-        ):
-            raise RetrievalPolicyError("RetrievalConfiguration structures are invalid")
-        raw_budget = value.get("render_budget_chars", 0)
-        return cls(
-            configuration_id=str(value.get("configuration_id") or ""),
-            schema_ref=str(value.get("schema_ref") or ""),
-            policy_version=str(value.get("policy_version") or ""),
-            capabilities=tuple(RetrievalCapability(str(item)) for item in raw_capabilities),
-            limits={RetrievalCapability(str(capability)): int(limit) for capability, limit in raw_limits.items()},
-            provider_refs={RetrievalCapability(str(capability)): str(ref) for capability, ref in raw_providers.items()},
-            ranking_policy_ref=str(value.get("ranking_policy_ref") or ""),
-            representative_policy=RepresentativePolicy(str(value.get("representative_policy") or "")),
-            max_groups=int(value.get("max_groups", 0)),
-            render_budget_chars=None if raw_budget is None else int(raw_budget),
-            version=int(value.get("version", 0)),
-        )
-
 
 class LexicalFuzzyProvider:
     """Deterministic dependency-free fuzzy recall over pinned Experiences."""
@@ -261,7 +219,7 @@ class LexicalFuzzyProvider:
     capability = RetrievalCapability.FUZZY
     provider_ref = LEXICAL_FUZZY_PROVIDER_REF
 
-    def __init__(self, experiences: ExperienceStore, declaration: ExperienceDeclaration) -> None:
+    def __init__(self, experiences: InMemoryExperienceStore, declaration: ExperienceDeclaration) -> None:
         self._experiences = experiences
         self._declaration = declaration
 

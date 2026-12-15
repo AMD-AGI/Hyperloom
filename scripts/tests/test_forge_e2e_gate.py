@@ -79,8 +79,8 @@ def test_unrelated_hyperloom_changes_do_not_trigger() -> None:
     assert not gate.requires_forge_e2e(
         [
             "docs/user-guide/quickstart.md",
-            "src/hyperloom/orchestrator/knowledge/config.py",
-            "src/hyperloom/inference_optimizer/tests/test_local_recipe_store.py",
+            "src/hyperloom/rounds/suite/config.py",
+            "src/hyperloom/recipe_kb/tests/test_client.py",
         ]
     )
 

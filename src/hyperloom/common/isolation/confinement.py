@@ -49,14 +49,21 @@ from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.fs_utils import VENV_MARKER
 
 __all__ = [
+    "GPU_DEVICES",
     "PRIVATE_PATHS",
     "Confinement",
     "PrivatePaths",
     "credential_paths",
     "interpreter_search_path",
     "is_credential_location",
+    "passwd_home",
     "toolchain_paths",
+    "within",
 ]
+
+#: The cards' device nodes, bound into a sandbox with cards where the host has them (after the root binds, so not
+#: ``nodev``).
+GPU_DEVICES = (Path("/dev/kfd"), Path("/dev/dri"))
 
 #: Variables that name where a tool keeps its login (configuration names, not paths).
 LOGIN_LOCATION_VARIABLES = frozenset(
@@ -137,6 +144,12 @@ def _real(path: str | os.PathLike[str]) -> Path:
 
 def _at_or_under(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
+
+
+def within(path: str | os.PathLike[str], trees: Iterable[str | os.PathLike[str]]) -> bool:
+    """Whether ``path``, as given, is one of ``trees`` or below one; no name is resolved."""
+    given = Path(os.path.normpath(path))
+    return any(_at_or_under(given, Path(os.path.normpath(tree))) for tree in trees)
 
 
 def _searches(path: str, roots: tuple[Path, ...]) -> bool:
@@ -450,7 +463,8 @@ def _absolute_entries(value: str) -> Iterator[Path]:
             yield Path(entry)
 
 
-def _passwd_home() -> Path | None:
+def passwd_home() -> Path | None:
+    """The home the password database names for this process's user; ``None`` when it has no entry."""
     try:
         return Path(pwd.getpwuid(os.geteuid()).pw_dir)
     except KeyError:
@@ -459,7 +473,7 @@ def _passwd_home() -> Path | None:
 
 def _app_home(environ: Mapping[str, str]) -> Path | None:
     home = environ.get("HOME")
-    return Path(home) if home and os.path.isabs(home) else _passwd_home()
+    return Path(home) if home and os.path.isabs(home) else passwd_home()
 
 
 def _expanded(value: str, environ: Mapping[str, str], home: Path | None) -> str:
@@ -575,7 +589,7 @@ def credential_paths(
     app = os.environ
     own, agent = _agent_trees(writable, None)
     written = _resolved_trees(own)
-    sources = [*_sources(app, _app_home(app), PRIVATE_PATHS.paths()), _passwd_home()]
+    sources = [*_sources(app, _app_home(app), PRIVATE_PATHS.paths()), passwd_home()]
     sources += [path for path in _sources(environ, _app_home(environ), ()) if not _agents(path, written)]
     shown = tuple(dict.fromkeys(_real(path) for path in (*allowed, *given) if not _reached(path, agent)))
     later = frozenset((*_hf_logins(app, _app_home(app)), *_hf_logins(environ, _app_home(environ))))
@@ -704,7 +718,7 @@ def _which(program: str, environ: Mapping[str, str], *, outside: tuple[Path, ...
 
 def _homes(environ: Mapping[str, str]) -> list[Path]:
     """The child's home, this process's, and this process's passwd entry's, as given."""
-    return [home for home in dict.fromkeys((_app_home(environ), _app_home(os.environ), _passwd_home())) if home]
+    return [home for home in dict.fromkeys((_app_home(environ), _app_home(os.environ), passwd_home())) if home]
 
 
 def _credential_roots(environ: Mapping[str, str]) -> tuple[Path, ...]:
@@ -719,7 +733,7 @@ def _credential_roots(environ: Mapping[str, str]) -> tuple[Path, ...]:
     ]
     found.extend(home / login for home in homes for login in HOME_LOGINS)
     found.extend(config / login for config in configs for login in CONFIG_LOGINS)
-    found.append(_passwd_home() or _ROOT)
+    found.append(passwd_home() or _ROOT)
     return tuple(dict.fromkeys(_real(path) for path in found if path != _ROOT))
 
 

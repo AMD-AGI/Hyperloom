@@ -8,14 +8,14 @@ credentials (:func:`~hyperloom.scheduling.hosted_run.require_hosted_isolation`),
 the path that launches it, never from a chooser that path does not call:
 
 - a specialist is started by the agent runner as
-  :func:`~hyperloom.agent_runtime.launch_env.resolve_launch_isolation` chooses, the function the runner
+  :func:`~hyperloom.specialist.launch.launch_env.resolve_launch_isolation` chooses, the function the runner
   calls: as an account, under bubblewrap, unconfined, or not at all where it must be isolated and cannot be;
 - an agent or dev sandbox on this host (:class:`~hyperloom.specialist.agent_sandbox.LocalAgentSandbox`)
   runs its commands under bubblewrap where :func:`~hyperloom.common.isolation.agent_isolation.choose_sandbox_isolation`, the
   function its factory calls, gives it, else unconfined;
 - a test measured on this host's cards runs in a sandbox the local toolbox's provider makes, which names no account
   for it and confines it by the runner's plan: under bubblewrap where
-  :func:`~hyperloom.sandbox.confined.local_test_isolation` gives it, else unconfined, or refused in a hosted run.
+  :func:`~hyperloom.common.isolation.agent_isolation.choose_test_isolation` gives it, else unconfined, or refused in a hosted run.
 
 A session measured in a grant's sandboxes runs its agent and dev sandboxes and its tests there (:data:`HOSTED`), not on
 this host.
@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from hyperloom.common.isolation.agent_isolation import (
@@ -35,12 +36,13 @@ from hyperloom.common.isolation.agent_isolation import (
     AccountIsolation,
     BwrapIsolation,
     IsolationRefused,
+    NoIsolation,
     choose_sandbox_isolation,
+    choose_test_isolation,
     isolation_required,
 )
 from hyperloom.common.env_safety import RunAsError
-from hyperloom.agent_runtime.launch_env import resolve_launch_isolation
-from hyperloom.sandbox.confined import local_test_isolation
+from hyperloom.specialist.launch.launch_env import resolve_launch_isolation
 
 log = logging.getLogger(__name__)
 
@@ -89,8 +91,8 @@ def launch_isolation(*, local: bool) -> LaunchIsolation:
     host's cards; never raises."""
 
     specialists, why = _specialist_isolation()
-    where, here = _local_sandbox_isolation() if local else (HOSTED, ())
-    tests, test_why = local_test_isolation() if local else (HOSTED, ())
+    where, here = _local_tier(choose_sandbox_isolation) if local else (HOSTED, ())
+    tests, test_why = _local_tier(choose_test_isolation) if local else (HOSTED, ())
     reasons = tuple(dict.fromkeys((*why, *here, *test_why)))
     return LaunchIsolation(specialists, where, tests, isolation_required(), reasons)
 
@@ -109,11 +111,14 @@ def _specialist_isolation() -> tuple[str, tuple[str, ...]]:
     return (BWRAP, ()) if isinstance(found, BwrapIsolation) else (NONE, found.reasons)
 
 
-def _local_sandbox_isolation() -> tuple[str, tuple[str, ...]]:
-    """How an agent or dev sandbox on this host is launched now, and why it is not isolated."""
+def _local_tier(choose: Callable[[], BwrapIsolation | NoIsolation]) -> tuple[str, tuple[str, ...]]:
+    """How a sandbox or test on this host is launched now, as ``choose`` gives it, and why it is not isolated. This is
+    the tier: a test sandbox whose own paths bubblewrap cannot bind safely
+    (:meth:`~hyperloom.sandbox.confined.SandboxConfiner.confine`) runs as before even where this says :data:`BWRAP`,
+    which its own WARNING says; a hosted run refuses it."""
 
     try:
-        found = choose_sandbox_isolation()
+        found = choose()
     except IsolationRefused as refused:
         return REFUSED, refused.reasons
     return (BWRAP, ()) if isinstance(found, BwrapIsolation) else (NONE, found.reasons)

@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Mapping, MutableMapping, Sequence
 
-from hyperloom_common.llm.llm_headers import format_custom_headers
+from hyperloom_common.llm.llm_headers import format_custom_headers, parse_unexpanded_headers
 
 #: Selects the gateway whose headers to emit; unset emits nothing.
 ATTRIBUTION_ENV = "HYPERLOOM_LLM_ATTRIBUTION"
@@ -162,9 +162,9 @@ def _configured_headers(env: Mapping[str, str]) -> tuple[AttributionHeader, ...]
     return PRESETS.get((env.get(ATTRIBUTION_ENV) or "").strip().lower(), ())
 
 
-def gateway_selected(env: Mapping[str, str] | None = None) -> bool:
+def gateway_selected() -> bool:
     """Whether a known gateway preset is selected, so attribution is emitted."""
-    return bool(_configured_headers(env if env is not None else os.environ))
+    return bool(_configured_headers(os.environ))
 
 
 def call_headers(
@@ -208,21 +208,6 @@ def _json_object(text: str) -> dict[str, object] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _raw_headers(raw: str | None) -> dict[str, str]:
-    """Read a raw ``*_CUSTOM_HEADERS`` setting back into header name and value."""
-    text = (raw or "").strip()
-    if not text:
-        return {}
-    if (parsed := _json_object(text)) is not None:
-        return {str(key).strip().lower(): str(value).strip() for key, value in parsed.items()}
-    found: dict[str, str] = {}
-    for line in text.splitlines():
-        name, separator, value = line.partition(":")
-        if separator and name.strip():
-            found[name.strip().lower()] = value.strip()
-    return found
-
-
 def _merge_raw(raw: str | None, headers: Mapping[str, str]) -> str:
     """Add ``headers`` to a raw ``*_CUSTOM_HEADERS`` setting, preserving its text."""
     text = (raw or "").strip()
@@ -245,7 +230,7 @@ def _inherited_context(
     """Recover the inherited attribution fields already present in ``env``."""
     recovered: dict[str, str] = {}
     for variable in (ANTHROPIC_CUSTOM_HEADERS_ENV, OPENAI_CUSTOM_HEADERS_ENV):
-        present = _raw_headers(env.get(variable))
+        present = {name.lower(): value for name, value in parse_unexpanded_headers(env.get(variable)).items()}
         if not present:
             continue
         for header in headers:

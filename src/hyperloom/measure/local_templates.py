@@ -58,7 +58,7 @@ RUNNER_SCRIPT: Final = (
     ' --out "$HYPERLOOM_SANDBOX_ROOT/out" --scratch "$HYPERLOOM_SANDBOX_ROOT/work/scratch"'
     ' --spec-wait-sec "$1"'
 )
-_DEFAULT_SPEC_WAIT_SEC = 600
+_SPEC_WAIT_SEC = 600
 #: The environment block ``exec`` gave this process: what Hyperloom sets or removes in ``os.environ`` later never
 #: shows here.
 _LAUNCH_ENVIRON = Path("/proc/self/environ")
@@ -104,13 +104,9 @@ def host_prefetch_env(environ: Mapping[str, str] | None = None) -> dict[str, str
     return {WEIGHT_PREFETCH_ENV: value} if value else {}
 
 
-def local_runner_command(
-    python: str = sys.executable, *, spec_wait_sec: int = _DEFAULT_SPEC_WAIT_SEC
-) -> tuple[str, ...]:
+def local_runner_command(python: str = sys.executable) -> tuple[str, ...]:
     """The startup argv of a local runner: the shipped runner run on ``python`` in the sandbox's own directories."""
-    if spec_wait_sec <= 0:
-        raise ValueError("spec_wait_sec must be positive")
-    return ("/bin/sh", "-c", RUNNER_SCRIPT, python, str(int(spec_wait_sec)))
+    return ("/bin/sh", "-c", RUNNER_SCRIPT, python, str(_SPEC_WAIT_SEC))
 
 
 def local_runner_template(
@@ -118,21 +114,16 @@ def local_runner_template(
     *,
     gpus: int = 1,
     python: str = sys.executable,
-    envs: Mapping[str, str] | None = None,
-    spec_wait_sec: int = _DEFAULT_SPEC_WAIT_SEC,
+    envs: Mapping[str, str],
 ) -> LocalTemplate:
-    """A sealed, signing ``measurement`` template for ``gpus`` cards whose startup command is the runner.
-
-    ``envs`` are the template's fixed variables; when omitted they are the environment this process was launched with
-    (:func:`launch_env`), its Hugging Face settings (:func:`host_hf_env`) and its checkpoint prefetch switch
-    (:func:`host_prefetch_env`), the local stand-in for what a hosted Pod and template set.
-    """
+    """A sealed, signing ``measurement`` template for ``gpus`` cards whose startup command is the runner, with the fixed
+    variables ``envs``."""
     return LocalTemplate(
         name,
         "measurement",
-        command=local_runner_command(python, spec_wait_sec=spec_wait_sec),
+        command=local_runner_command(python),
         gpus=gpus,
         sealed=True,
         signing=True,
-        envs={**launch_env(), **host_hf_env(), **host_prefetch_env()} if envs is None else dict(envs),
+        envs=dict(envs),
     )

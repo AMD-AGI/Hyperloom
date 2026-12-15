@@ -23,7 +23,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from hyperloom_common.secret_values import redact_secret_values
 from hyperloom.common.session_files import shared_options
-from hyperloom.common.url_userinfo import strip_url_userinfo
+from hyperloom.common.url_userinfo import split_url_userinfo
 from hyperloom.common.workspace import session_dir
 from hyperloom.launch.server_args import server_arg_groups
 from hyperloom.launch.server_pins import ServerPins
@@ -91,7 +91,7 @@ def _without_query(location: str) -> str:
 def _redacted_location(location: Any, *, drop_query: bool) -> Any:
     if not isinstance(location, str):
         return location
-    redacted = redact_secret_values(strip_url_userinfo(location))
+    redacted = redact_secret_values(split_url_userinfo(location).url)
     return _without_query(redacted) if drop_query else redacted
 
 

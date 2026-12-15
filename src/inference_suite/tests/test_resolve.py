@@ -185,6 +185,17 @@ def test_a_shell_user_file_records_a_literal_credential_export_as_its_sha256_onl
     assert any("HF_TOKEN" in warning and "host" in warning for warning in base.warnings)
 
 
+def test_a_shell_user_file_records_a_token_id_or_a_signed_url_export_as_written():
+    """A log masks a ``--*-token`` flag's argument and a URL's signature, but neither is a credential to refuse."""
+    url = "https://bucket.example/w.safetensors?sig=abc123"
+    gen_args = "--pad-token-id 0 --image-token 32000 --stop-token 2"
+    script = f"export WEIGHTS_URL='{url}'\nexport GEN_ARGS='{gen_args}'\npython3 -m sglang.launch_server --tp 4\n"
+    user_file = parse_user_file("launch.sh", script.encode(), framework="sglang")
+    base = _base(_fixed(), dataclasses.replace(_snapshot(), user_file=user_file))
+
+    assert base.env == {"WEIGHTS_URL": url, "GEN_ARGS": gen_args}
+
+
 @pytest.mark.parametrize(
     ("framework", "launch", "flag"),
     [

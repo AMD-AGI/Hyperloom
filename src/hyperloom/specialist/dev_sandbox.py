@@ -40,10 +40,10 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable, Coroutine, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Protocol
 
 from hyperloom.common.env_safety import operator_extra_env
@@ -52,7 +52,7 @@ from hyperloom.hosted.mcp_server import CallContext, InvalidParamsError, McpServ
 from hyperloom.frameworks.framework_paths import framework_root_env_names
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.user_tree import relocate, session_tree
-from hyperloom.agent_runtime.launch_env import worktree_git_dirs
+from hyperloom.specialist.launch.launch_env import worktree_git_dirs
 from hyperloom.common.ports import DEV_SANDBOX_PORTS
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
@@ -61,7 +61,6 @@ from hyperloom.contracts.blackboard.records import BranchLogRecord, LlmUsage, Ll
 from hyperloom.contracts.blackboard.vocab import LeaseKind, UsageSource
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.contracts.toolbox import (
-    SCOPE_SPECIALIST,
     BranchLease,
     LeaseCharge,
     QueueState,
@@ -604,8 +603,8 @@ class DevLeases:
         for ledger, now in spent.items():
             before = held.charged.get(ledger, (0.0, TokenCounts()))
             # A ledger whose total fell was restarted by a rerun in the same directory: all it holds is new.
-            new = now if _fell(now, before) else (now[0] - before[0], _less(now[1], before[1]))
-            cost, tokens = cost + new[0], _plus(tokens, new[1])
+            new = now if _fell(now, before) else (now[0] - before[0], now[1].less(before[1]))
+            cost, tokens = cost + new[0], tokens + new[1]
         if cost <= 0 and tokens == TokenCounts():
             return
         held.charged.update(spent)
@@ -668,14 +667,6 @@ def _ordinal(place: int) -> str:
     return f"{place}{'th' if digits[-2] == '1' else {'1': 'st', '2': 'nd', '3': 'rd'}.get(digits[-1], 'th')}"
 
 
-def _less(total: TokenCounts, before: TokenCounts) -> TokenCounts:
-    return TokenCounts(**{item.name: getattr(total, item.name) - getattr(before, item.name) for item in fields(total)})
-
-
-def _plus(one: TokenCounts, other: TokenCounts) -> TokenCounts:
-    return TokenCounts(**{item.name: getattr(one, item.name) + getattr(other, item.name) for item in fields(one)})
-
-
 def _fell(now: Spend, before: Spend) -> bool:
     return now[0] < before[0] or any(getattr(now[1], f.name) < getattr(before[1], f.name) for f in fields(now[1]))
 
@@ -706,7 +697,7 @@ def local_dev_sandboxes(
     """Sandboxes on this host, importing the source of every component the branch's worktree holds. Where bubblewrap
     can sandbox an agent here (asked once, at the first lease, of ``choose``), each runs in one that writes the
     lease's root only: the worktree, what its links point at and its repository
-    (:func:`~hyperloom.agent_runtime.launch_env.worktree_git_dirs`) are read-only, as the specialist edits
+    (:func:`~hyperloom.specialist.launch.launch_env.worktree_git_dirs`) are read-only, as the specialist edits
     its worktree, never a lease's command. Else each runs as before, with the image's installed frameworks protected.
     A worktree that holds the operator's own checkout runs with the checkout's paths moved onto it (:func:`_onto_tree`).
 
@@ -757,9 +748,7 @@ def _onto_tree(worktree: BranchWorktree) -> Callable[[Mapping[str, str]], dict[s
     the session's snapshot of it moved into the worktree; ``None`` for any other worktree."""
 
     held = [
-        name
-        for name, layout in COMPONENT_LAYOUTS.items()
-        if layout.spec.source_base == TREE_BASE and worktree.holds(name)
+        name for name, layout in COMPONENT_LAYOUTS.items() if layout.source_base == TREE_BASE and worktree.holds(name)
     ]
     if not held:
         return None
@@ -791,11 +780,7 @@ def hosted_dev_sandboxes(worktrees: WorktreeFor, branch_dir: Callable[[str], Pat
 def _sources(worktree: BranchWorktree) -> tuple[Path, ...]:
     """The source directory of every component ``worktree`` holds, each once."""
 
-    sources: Iterable[Path] = (
-        worktree.path / PurePosixPath(layout.upstream_prefix).parent
-        for component, layout in COMPONENT_LAYOUTS.items()
-        if worktree.holds(component)
-    )
+    sources = (worktree.source_dir(component) for component in COMPONENT_LAYOUTS if worktree.holds(component))
     return tuple(dict.fromkeys(sources))
 
 
@@ -824,7 +809,6 @@ def register_dev_sandbox_tools(
             description=tool.description,
             schema=tool.schema,
             handler=_handler(home, tool.call),
-            scopes=frozenset({SCOPE_SPECIALIST}),
         )
 
 

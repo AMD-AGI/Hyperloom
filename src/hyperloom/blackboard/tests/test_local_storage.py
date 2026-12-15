@@ -170,6 +170,24 @@ async def test_an_entry_the_blackboard_cannot_decode_is_skipped_and_the_rest_sti
     assert "undecodable request entry" in caplog.text
 
 
+async def test_each_skipped_row_counts_once_however_often_the_blackboard_is_read(tmp_path: Path) -> None:
+    blackboard = LocalBlackboard(tmp_path, Writer(Role.TOOLBOX, "toolbox"))
+    await blackboard.write_request(request("r1", intent("s1", "c0")))
+    stray = SegmentWriter(tmp_path / SEGMENTS_DIR, "toolbox.old.1.0000")
+    stray.append(
+        lambda seq: replace(_entry(stray.writer, START)(seq), kind=EntryKind.REQUEST, detail={"request_id": 7})
+    )
+    not_an_entry = {**_entry(stray.writer, START + 1)(2).to_dict(), "kind": "from_the_future"}
+    with stray.path.open("a", encoding="utf-8") as handle:
+        handle.write("{not json\n" + json.dumps(not_an_entry) + "\n")
+
+    assert blackboard.skipped_rows == 3
+
+    await blackboard.write_request(request("r2", intent("s1", "c0", "attention", "split kv")))
+    assert blackboard.skipped_rows == 3
+    assert [record.request_id for record in (await blackboard.snapshot()).records] == ["r1", "r2"]
+
+
 async def test_a_branch_head_without_a_recorded_value_has_an_empty_one(tmp_path: Path) -> None:
     scheduler = LocalBlackboard(tmp_path, Writer(Role.SCHEDULER, "scheduler"))
     await scheduler.record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))

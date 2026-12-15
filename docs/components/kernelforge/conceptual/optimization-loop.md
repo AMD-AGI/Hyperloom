@@ -42,9 +42,10 @@ wait/MFMA ratio is a primary signal:
 | 5–10 | Balanced | Profile deeper — check for local data share (LDS) or vector memory (VMEM) stalls |
 | > 10 | Memory-bound | Reduce HBM (high-bandwidth memory) traffic (occupancy, prefetch) |
 
-The `registers` tool predicts vector and scalar general-purpose register (VGPR/SGPR) usage and occupancy before building,
-so an occupancy cliff (for example VGPR crossing 256) is caught before it costs
-a build-bench cycle.
+After each benchmark the loop disassembles the built `.so` and reports its vector
+and scalar general-purpose register (VGPR/SGPR) usage against the target's occupancy
+steps, so an occupancy cliff (for example VGPR crossing 256) shows beside the
+measurement that paid for it.
 
 ## Correctness and pitfall gates
 

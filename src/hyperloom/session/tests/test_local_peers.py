@@ -49,11 +49,11 @@ from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
-    ComponentLayout,
     LocalBlobStore,
     PackageBase,
     UnsupportedComponentError,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
@@ -88,7 +88,7 @@ from hyperloom.blackboard.tests.factories import (
     result,
 )
 from hyperloom.blackboard.tests.sessions import scripted_session
-from hyperloom.contracts.toolbox import SCOPE_SPECIALIST, SpecialistGrant, WorkloadKind
+from hyperloom.contracts.toolbox import SpecialistGrant, WorkloadKind
 from hyperloom.repo.git_repo import GitExperimentRepo
 from hyperloom.rulegate.fix_case import FIX_CASE_ID, FixCase, read_case
 from hyperloom.rulegate.gate import RuleGate
@@ -106,8 +106,8 @@ from hyperloom.scheduling.hosted_peers import HostedSandboxes
 from hyperloom.session.layout import SESSION_PREFIX, SessionLayout, create_session
 from hyperloom.session import launch_isolation as launch_isolation_module, local_peers as local_peers_module
 from hyperloom.session.launch_isolation import HOSTED, launch_isolation
+from hyperloom.common.benchmark_config import AGENTX_ENV
 from hyperloom.session.local_peers import (
-    AGENTX_ENV,
     AGENTX_OUTSIDE_TRACE_SEC,
     OUTSIDE_BOOT_SEC,
     InferenceXCheckout,
@@ -177,8 +177,8 @@ from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.measure.tests._user_trees import snapshot
 from hyperloom.measure.user_tree import USER_TREE_ENV, load_snapshot
 from hyperloom.session.tests.framework_checkout import framework_checkout
-from hyperloom.agent_runtime.launch_env import LaunchPlace, specialist_confinement
-from hyperloom.agent_runtime.tests.test_model_dirs import shown
+from hyperloom.specialist.launch.launch_env import LaunchPlace, specialist_confinement
+from hyperloom.specialist.launch.tests.test_model_dirs import shown
 from hyperloom.launch.server_pins import ServerPins, read_server_pins
 from hyperloom.launch.frozen_base import ServerBase, freeze_base, frozen_base, server_base
 from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD
@@ -603,7 +603,7 @@ def test_a_specialist_model_the_price_sheet_lacks_runs_on_its_tokens_and_says_so
 
 
 HARNESS_ENV = {
-    "INFERENCE_OPTIMIZER_AGENT_BACKEND": "deepseek",
+    "HYPERLOOM_AGENT_BACKEND": "deepseek",
     "OPENAI_BASE_URL": "https://gateway.invalid/v1",
     "OPENAI_API_KEY": "dummy",
 }
@@ -632,7 +632,7 @@ def test_a_deepseek_harness_without_a_gateway_refuses_the_peers(
 ) -> None:
     for name in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "LLM_GATEWAY_KEY"):
         monkeypatch.delenv(name, raising=False)
-    env = {"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "deepseek"}
+    env = {"PATH": str(tmp_path), "HYPERLOOM_AGENT_BACKEND": "deepseek"}
 
     with pytest.raises(PeersUnavailable, match="DeepSeek Harness the specialists run cannot reach a model.*OPENAI_"):
         specialist_command(env)
@@ -650,8 +650,8 @@ def test_a_deepseek_harness_named_without_its_sdk_is_a_usage_error(
 
 
 def test_a_backend_nobody_knows_is_a_usage_error(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="INFERENCE_OPTIMIZER_AGENT_BACKEND='gemini'"):
-        specialist_command({"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "gemini"})
+    with pytest.raises(ValueError, match="HYPERLOOM_AGENT_BACKEND='gemini'"):
+        specialist_command({"PATH": str(tmp_path), "HYPERLOOM_AGENT_BACKEND": "gemini"})
 
 
 CODEX_ENV = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "dummy"}
@@ -670,7 +670,7 @@ def test_a_backend_the_operator_names_wins_over_the_one_the_credentials_pick(tmp
         **CODEX_ENV,
         "PATH": str(tmp_path),
         "ANTHROPIC_API_KEY": "dummy",
-        "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex",
+        "HYPERLOOM_AGENT_BACKEND": "codex",
         "CODEX_MODEL": "gpt-6-astra",
     }
 
@@ -693,7 +693,7 @@ def test_codex_without_its_sdk_refuses_the_peers(tmp_path: Path, monkeypatch: py
 def test_codex_without_a_gateway_url_refuses_the_peers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "LLM_GATEWAY_KEY"):
         monkeypatch.delenv(name, raising=False)
-    env = {"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex", "OPENAI_API_KEY": "dummy"}
+    env = {"PATH": str(tmp_path), "HYPERLOOM_AGENT_BACKEND": "codex", "OPENAI_API_KEY": "dummy"}
 
     with pytest.raises(PeersUnavailable, match="Codex the specialists run cannot reach a model: .*OPENAI_BASE_URL"):
         specialist_command(env)
@@ -814,7 +814,7 @@ def test_a_machine_without_the_kernel_interface_has_no_cards(tmp_path: Path, mon
 def test_a_framework_whose_source_cannot_be_laid_out_refuses_the_peers(
     framework: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def not_installed(layout: ComponentLayout) -> PackageBase:
+    def not_installed(layout: ComponentLayoutSpec) -> PackageBase:
         raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
 
     monkeypatch.setattr(compile_module, "locate_installed_package", not_installed)
@@ -828,7 +828,7 @@ def test_a_framework_whose_source_cannot_be_laid_out_refuses_the_peers(
 def test_a_server_built_from_its_checkout_refuses_the_peers_on_a_host_with_no_build_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for section in COMPONENT_LAYOUTS["llamacpp"].spec.sections:
+    for section in COMPONENT_LAYOUTS["llamacpp"].sections:
         (tmp_path / section.prefix).mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(tmp_path))
     monkeypatch.delenv("HYPERLOOM_BUILD_STORE", raising=False)
@@ -1611,7 +1611,7 @@ async def test_the_real_peers_live_inside_the_session_directory(built: _Built) -
     state = await peers.toolbox.queue_state()
     assert (state.queued, state.running) == (0, 0)
     assert isinstance(wiring.tokens, McpSpecialistTokens)
-    grant = wiring.tokens.issue("b01", frozenset({SCOPE_SPECIALIST}))
+    grant = wiring.tokens.issue("b01")
     assert grant.url == peers.mcp.url
     reply = await asyncio.to_thread(_call_tool, grant, "queue_state")
     assert reply["result"]["isError"] is False
@@ -1648,7 +1648,7 @@ async def test_a_plain_explore_runs_no_accuracy_eval_while_confirm_and_integrati
 
 
 async def test_a_session_that_lends_no_dev_sandboxes_serves_no_dev_sandbox_tools(built: _Built) -> None:
-    grant = built.wiring.tokens.issue("b01", frozenset({SCOPE_SPECIALIST}))
+    grant = built.wiring.tokens.issue("b01")
 
     tools = await asyncio.to_thread(_list_tools, grant)
 
@@ -1667,7 +1667,7 @@ async def test_a_session_lending_dev_sandboxes_leases_the_toolbox_cards_to_a_spe
         scheduler = LocalBlackboard(built.layout.blackboard, Writer(Role.SCHEDULER, "test-scheduler"))
         await scheduler.record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))
         await scheduler.record_lineage(LineageEvent(LineageKind.OPEN, "b01", from_commit="c0"))
-        grant = built.wiring.tokens.issue("b01", frozenset({SCOPE_SPECIALIST}))
+        grant = built.wiring.tokens.issue("b01")
         assert DEV_SANDBOX_TOOLS <= await asyncio.to_thread(_list_tools, grant)
 
         leased = await asyncio.to_thread(_call_tool, grant, "dev_sandbox_lease", {"cards": 1, "minutes": 5})
@@ -2431,7 +2431,7 @@ def test_the_specialists_source_base_holds_aiter_beside_the_framework_only_from_
     elif aiter == "wheel":
         installed["aiter"] = _package(tmp_path / "site", "aiter", "amd-aiter", "0.1.23.dev183+ge7d2453f2.d20261008")
 
-    def locate(layout: ComponentLayout) -> PackageBase:
+    def locate(layout: ComponentLayoutSpec) -> PackageBase:
         if layout.import_name not in installed:
             raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
         return installed[layout.import_name]
@@ -2450,7 +2450,7 @@ def test_the_specialists_source_base_holds_aiter_beside_the_framework_only_from_
 
 
 async def test_a_fix_case_a_specialist_declares_is_stored_in_the_session_blob_store(built: _Built) -> None:
-    grant = built.wiring.tokens.issue("b01", frozenset({SCOPE_SPECIALIST}))
+    grant = built.wiring.tokens.issue("b01")
     case = FixCase("#!/bin/bash\nexit 0\n", "fp8 scales overflow at 8k context; clamp them before the cast")
 
     reply = await asyncio.to_thread(
@@ -2524,7 +2524,7 @@ def test_a_session_on_a_host_that_builds_native_code_lays_out_the_native_tree_an
     }
     roles: list[str] = []
 
-    def locate(layout: ComponentLayout) -> PackageBase:
+    def locate(layout: ComponentLayoutSpec) -> PackageBase:
         if layout.import_name not in installed:
             raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
         return installed[layout.import_name]

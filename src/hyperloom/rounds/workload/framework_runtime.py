@@ -10,7 +10,11 @@ import os
 from typing import Any
 
 from hyperloom_common.env import env_bool
-from hyperloom.frameworks.framework_paths import framework_root_env_names, operator_benchmark_script
+from hyperloom.frameworks.framework_paths import (
+    GENERIC_FRAMEWORK_ROOT_ENV,
+    framework_root_env_names,
+    operator_benchmark_script,
+)
 
 log = logging.getLogger(__name__)
 
@@ -58,13 +62,13 @@ def _sync_repo_aliases(
 
 
 def _publish_scriptable_repo_root(framework: str, repo_path: str) -> None:
-    """Publish a scriptable framework's checkout into the orchestrator's own env.
+    """Publish a scriptable framework's checkout into the session process's own env.
 
     A scriptable framework runs out of a repo checkout rather than a pip-installed
     package, so ``resolve_kernel_search_roots`` can only find it through
     ``<FRAMEWORK>_REPO_PATH`` / ``<FRAMEWORK>_DIR`` in ``os.environ``. Writing the
     resolved path into the materialized YAML reaches the *benchmark* subprocess
-    but not the orchestrator — so without this the framework's own code is absent
+    but not the session process — so without this the framework's own code is absent
     from the roots the specialist is pointed at and from the trees a patch can be
     grounded against, on a session that otherwise looks correctly configured.
 
@@ -117,7 +121,7 @@ def _resolve_framework_repo_path(
 
 
 #: Source-root envs Hyperloom writes into a vLLM launch; vLLM reports them as unknown.
-VLLM_SOURCE_ROOT_ENVS: tuple[str, ...] = ("FRAMEWORK_REPO_PATH", "VLLM_REPO_PATH", "VLLM_DIR")
+VLLM_SOURCE_ROOT_ENVS: tuple[str, ...] = (GENERIC_FRAMEWORK_ROOT_ENV, "VLLM_REPO_PATH", "VLLM_DIR")
 
 
 def _vllm_image_source(bench: dict[str, Any], envs: dict[str, Any]) -> str:
@@ -165,7 +169,7 @@ def apply_scriptable_runtime_defaults(
 
     ``--extra-env`` is the only channel an operator has for the knobs their own
     script reads, so those pins are written into ``benchmark.envs`` rather than
-    left in the orchestrator's environment: the materialized config is what the
+    left in the session process's environment: the materialized config is what the
     measurement contract is read from, and a pin that never lands there is
     neither delivered to the benchmark nor protected from being overwritten by
     a variant.
@@ -198,5 +202,5 @@ def apply_scriptable_runtime_defaults(
     # later. Config envs are
     # applied on top of that inherited environment, so this is what actually
     # reaches the script.
-    envs["FRAMEWORK_REPO_PATH"] = repo_path
+    envs[GENERIC_FRAMEWORK_ROOT_ENV] = repo_path
     _publish_scriptable_repo_root("custom", repo_path)

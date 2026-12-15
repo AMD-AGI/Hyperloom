@@ -35,6 +35,7 @@ from inference_suite.contracts import (
     VersionBasis,
     Workload,
 )
+from inference_suite.contracts.base_launch import document_digest
 from inference_suite.golden import golden_owned_settings
 
 _COMMIT = "a" * 40
@@ -265,6 +266,15 @@ def test_digest_reads_flag_equals_value_and_json_spacing_as_one_launch():
     spaced = _base(args=("--tp=8", "--json-model-override-args", '{"a":1}', "--disable-radix-cache"))
     assert spaced.digest() == _base().digest()
     assert spaced.args == _base().args
+
+
+def test_the_digest_bytes_are_pinned():
+    """A digest is persisted beside a run and compared across rounds: its bytes may not drift."""
+    assert _base().digest() == "sha256:855fe6c16e4c93ef2b2eff2db4cf8e65b252f81c7a4335f4470fc00a9cca44af"
+    assert (
+        document_digest({"b": [1, 2.5, None], "a": "\u00e9"})
+        == "sha256:d764fee2563da33e3d57334755404e635da33c995824b0adfabc4b6e1af4f608"
+    )
 
 
 def test_digest_keeps_argv_order():

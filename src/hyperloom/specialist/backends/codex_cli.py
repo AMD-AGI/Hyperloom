@@ -9,7 +9,7 @@ every later message are written to the CLI's stdin as stream-json user messages,
 session reads turn ends, tool calls and token counts from. ``codex exec`` reads one prompt and ends; Codex holds a
 thread across turns only behind its app-server, which the Codex SDK drives. This module is the process in between,
 started as ``python -m hyperloom.specialist.backends.codex_cli`` on
-:func:`~hyperloom.specialist.backends.dsh.bridge_env`: it holds one app-server through the SDK, runs each
+:func:`~hyperloom.specialist.backends.base.bridge_env`: it holds one app-server through the SDK, runs each
 message it reads as one turn of one thread, and writes what the app-server reports as the rows a Claude CLI writes:
 
 - ``system``/``init`` once the app-server is up and the thread is open (a resumed one: once it was restored);
@@ -36,10 +36,10 @@ read, no MCP server is connected, and web search, sub-agents, apps, plugins, the
 (:func:`reading_overrides`).
 
 The app-server reports a model call's token counts once the call ends. While a turn runs the bridge writes a
-``system``/``tool_call`` row every :data:`~hyperloom.specialist.backends.dsh_cli.IN_FLIGHT_ROW_S` while a
+``system``/``tool_call`` row every :data:`~hyperloom.specialist.backends.bridge.IN_FLIGHT_ROW_S` while a
 tool call runs, and a ``system``/``model_request`` row while none does and the turn has said nothing since: Codex fails
 a model call whose stream stays idle for minutes, so a call still in flight is one that receives. Past
-:data:`~hyperloom.specialist.backends.dsh_cli.IN_FLIGHT_MAX_S` a call is vouched for no longer.
+:data:`~hyperloom.specialist.backends.bridge.IN_FLIGHT_MAX_S` a call is vouched for no longer.
 """
 
 from __future__ import annotations
@@ -54,10 +54,10 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 
 from hyperloom.common.codex_session import (
     CODEX_BASE_OVERRIDES,
@@ -70,23 +70,24 @@ from hyperloom.common.codex_session import (
 )
 from hyperloom_common.fs_utils import read_text_nofollow, write_text_nofollow
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, resolve_forge_llm_model
-from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG, HOME_ENV, MODULE
-from hyperloom.specialist.backends.dsh import IMPORT_PATH_ENV, other_imports
-from hyperloom.specialist.backends.dsh_cli import (
+from hyperloom.specialist.backends.bridge import (
     CONTEXT_EXCEEDED_STOP,
-    IN_FLIGHT_MAX_S,
-    IN_FLIGHT_ROW_S,
     MODEL_REQUEST,
+    SYSTEM,
+    TEXT,
     TOOL_CALL,
-    Inbox,
+    USAGE_NAMES,
+    Refused,
     Rows,
-    prompt_of,
+    arguments,
+    runtime_env,
+    runtime_home,
+    say_calls_in_flight,
+    serve,
+    text_of,
 )
+from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG, HOME_ENV, MODULE
 
-#: The token counts of a row, by the names an Anthropic ``usage`` block gives them.
-USAGE_NAMES = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-#: The type of the rows that are no message of the conversation, and of a content block that is text.
-SYSTEM, TEXT = "system", "text"
 #: The role of a tool result's row, and who reviews what the app-server asks to run.
 USER = "user"
 ENCODING = "utf-8"
@@ -171,37 +172,6 @@ RG_LONG_OPTIONS = frozenset(
     }
 )
 _SED_PRINT = re.compile(r"\d+(,\d+)?p")
-
-
-def text_of(blocks: object) -> str:
-    """The text of a list of content blocks."""
-    return "".join(
-        str(block.get("text") or "")
-        for block in (blocks if isinstance(blocks, list) else [])
-        if isinstance(block, dict) and block.get("type") == TEXT
-    )
-
-
-def messages(stream: TextIO) -> Iterator[str]:
-    """The prompt of each message ``stream`` brings, a line each."""
-    for line in stream:
-        if line.strip():
-            yield prompt_of(line)
-
-
-def whole(stream: TextIO) -> Iterator[str]:
-    """All ``stream`` brings, as one prompt."""
-    yield stream.read()
-
-
-def runtime_env(env: Mapping[str, str]) -> dict[str, str]:
-    """``env`` for the app-server and the commands its tools run, which import as they did before the bridge's launch
-    put this app first: the SDK lays it over this process's environment, so the variable is set anew."""
-    return {**env, IMPORT_PATH_ENV: os.pathsep.join(other_imports(env))}
-
-
-class Refused(RuntimeError):
-    """The app-server cannot serve the conversation the command line asks for."""
 
 
 @dataclass(frozen=True)
@@ -394,27 +364,16 @@ def _tool_use(item: Mapping[str, object], kind: str) -> dict[str, object]:
         )
         name, tool_input = TOOL_NAMES[kind], {"paths": paths}
     elif kind == "mcpToolCall":
-        name, tool_input = f"mcp__{item.get('server')}__{item.get('tool')}", _arguments(item.get("arguments"))
+        name, tool_input = f"mcp__{item.get('server')}__{item.get('tool')}", arguments(item.get("arguments"))
     elif kind == "webSearch":
         name, tool_input = TOOL_NAMES[kind], {"query": item.get("query")}
     elif kind == "imageView":
         name, tool_input = TOOL_NAMES[kind], {"file_path": item.get("path")}
     else:
-        name, tool_input = str(item.get("tool") or kind), _arguments(item.get("arguments"))
+        name, tool_input = str(item.get("tool") or kind), arguments(item.get("arguments"))
     block = {"type": "tool_use", "id": str(item.get("id") or ""), "name": name, "input": tool_input}
     message = {"id": str(item.get("id") or ""), "type": "message", "role": ASSISTANT, "content": [block]}
     return {"type": ASSISTANT, "message": message}
-
-
-def _arguments(raw: object) -> object:
-    if isinstance(raw, dict):
-        return raw
-    if isinstance(raw, str):
-        with contextlib.suppress(json.JSONDecodeError):
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                return parsed
-    return {"arguments": raw}
 
 
 def _tool_result(item: Mapping[str, object], kind: str) -> dict[str, object]:
@@ -469,13 +428,6 @@ def _plain(payload: object) -> Mapping[str, Any]:
     if hasattr(payload, "model_dump"):
         payload = payload.model_dump(mode="json", by_alias=True)
     return payload if isinstance(payload, dict) else {}
-
-
-def _home() -> Path:
-    value = os.environ.get(HOME_ENV, "").strip()
-    if not os.path.isabs(value):
-        raise Refused(f"{HOME_ENV} must name Codex's home, an absolute path the launcher sets")
-    return Path(value)
 
 
 def _sessions(home: Path) -> dict[str, str]:
@@ -597,7 +549,7 @@ class Bridge:
         Raises:
             Refused: The app-server did not start, or it cannot restore the conversation to resume.
         """
-        options, home = self._options, _home()
+        options, home = self._options, runtime_home(HOME_ENV, "Codex's")
         thread_id = _sessions(home).get(self._session_id, "") if options.resume else ""
         if options.resume and not thread_id:
             raise Refused(f"no thread in {home} holds conversation {self._session_id}")
@@ -640,7 +592,8 @@ class Bridge:
                 f"cannot resume conversation {self._session_id}" if options.resume else "the app-server did not start"
             )
             raise Refused(f"{what}: {error}") from error
-        threading.Thread(target=self._say_calls_in_flight, name="codex-calls-in-flight", daemon=True).start()
+        in_flight = (self._closed, self._rows, self._session_id, self._in_flight)
+        threading.Thread(target=say_calls_in_flight, args=in_flight, name="codex-calls-in-flight", daemon=True).start()
         self._rows.write(
             {
                 "type": SYSTEM,
@@ -701,18 +654,9 @@ class Bridge:
             with contextlib.suppress(OSError):
                 client.close()
 
-    def _say_calls_in_flight(self) -> None:
-        """Write a row for a model call or a tool call that has been in flight since the log's last row, every
-        :data:`IN_FLIGHT_ROW_S`, for as long as it is vouched for."""
-        while not self._closed.wait(IN_FLIGHT_ROW_S / 4):
-            turn = self._turn
-            if turn is None or self._clock() - self._rows.written_at < IN_FLIGHT_ROW_S:
-                continue
-            vouched = [(what, waited) for what, waited in turn.in_flight().items() if waited <= IN_FLIGHT_MAX_S]
-            if vouched:
-                what, waited = vouched[0]
-                row = {"type": SYSTEM, "subtype": what, "session_id": self._session_id, "waited_s": int(waited)}
-                self._rows.write(row)
+    def _in_flight(self) -> dict[str, float]:
+        turn = self._turn
+        return turn.in_flight() if turn is not None else {}
 
 
 def parse(argv: Sequence[str] | None) -> Options:
@@ -748,20 +692,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the messages stdin brings as turns of one thread until it ends, or, for ``--print``, the one prompt it
     holds; the exit code."""
     options = parse(argv)
-    inbox = Inbox(sys.stdin, whole if options.one_shot else messages)
-    bridge = Bridge(options, Rows(sys.stdout))
-    try:
-        bridge.start(Path.cwd())
-        for prompt in inbox:
-            succeeded = bridge.turn(prompt)
-            if options.one_shot:
-                return 0 if succeeded else 1
-        return 0
-    except Refused as refused:
-        print(f"codex: {refused}", file=sys.stderr, flush=True)
-        return 1
-    finally:
-        bridge.close()
+    return serve(Bridge(options, Rows(sys.stdout)), one_shot=options.one_shot, program="codex")
 
 
 __all__ = [

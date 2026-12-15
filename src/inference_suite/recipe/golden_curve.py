@@ -31,7 +31,13 @@ from inference_suite.argv import (
 )
 from inference_suite.contracts.base_launch import DEFAULT_THINKING_MODE, GoldenCurve, LaunchQuery
 from inference_suite.frameworks import DraftSpelling, framework_facts, framework_named
-from inference_suite.golden import SGLANG_ALGORITHM_FLAGS, SIMULATED_FLAG_PREFIXES
+from inference_suite.golden import (
+    REJECTION_SAMPLER_KEY,
+    SGLANG_ALGORITHM_FLAGS,
+    SIMULATED_FLAG_PREFIXES,
+    SYNTHETIC_LENGTH_KEY,
+    SYNTHETIC_SAMPLER,
+)
 from inference_suite.recipe.inferencex import GOLDEN_DIR, model_prefixes
 from inference_suite.recipe.model import (
     RecipeSourceError,
@@ -48,7 +54,6 @@ _FIELDS = ContractFields(RecipeSourceError)
 _SGLANG_SIMULATION = ("SGLANG_SIMULATE_ACC_LEN", "SGLANG_SIMULATE_ACC_METHOD", "SGLANG_SIMULATE_ACC_TOKEN_MODE")
 _SIMULATION_METHOD = "match-expected"
 _SIMULATION_TOKEN_MODE = "real-draft-token"
-_SYNTHETIC = "synthetic"
 #: Hyperloom's own name for what ATOM streams under forced acceptance; ATOM has no token-mode setting to read.
 _ATOM_SIMULATION_TOKEN_MODE = "synthetic-text"
 
@@ -165,8 +170,8 @@ def _vllm_draft(occurrences: list[tuple[str, str]], env: Mapping[str, str]) -> L
     if "num_speculative_tokens" in spec:
         # A per-key flag carries the count as text, and golden_length reads only an integer.
         spec["num_speculative_tokens"] = _count(str(spec["num_speculative_tokens"]))
-    method = spec.get("rejection_sample_method")
-    verify = "block" if method == _SYNTHETIC else str(method or "standard")
+    method = spec.get(REJECTION_SAMPLER_KEY)
+    verify = "block" if method == SYNTHETIC_SAMPLER else str(method or "standard")
     # vLLM's synthetic sampler streams the drafted tokens it accepts, as sglang's real-draft-token mode does.
     return LaunchDraft(spec, verify, method, _SIMULATION_TOKEN_MODE)
 
@@ -191,7 +196,7 @@ def _force_sglang(launch: SourceLaunch, request: GoldenRequest, value: float) ->
 
 
 def _force_vllm(launch: SourceLaunch, request: GoldenRequest, value: float) -> SourceLaunch:
-    spec = {**request.spec, "rejection_sample_method": _SYNTHETIC, "synthetic_acceptance_length": value}
+    spec = {**request.spec, REJECTION_SAMPLER_KEY: SYNTHETIC_SAMPLER, SYNTHETIC_LENGTH_KEY: value}
     args = (*without_speculative_config(launch.args), f"--{SPECULATIVE_CONFIG_FLAG}", json.dumps(spec))
     return dataclasses.replace(launch, args=args)
 

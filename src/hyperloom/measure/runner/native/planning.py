@@ -35,11 +35,11 @@ from hyperloom.contracts.recipe import ComponentPatches
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
     BlobStore,
-    ComponentLayout,
     PatchApplyError,
     UnsupportedComponentError,
     patch_targets,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.jit.native.needs import EXECUTABLE_ROOT, EnvEntry, EnvRoot, NativeStack
 from hyperloom.measure.jit.native.key import BuildInputs
 from hyperloom.measure.jit.native.store import BuildInfraError
@@ -92,7 +92,7 @@ class NativePlanner:
     native (their ``native`` patterns) and which no build takes (their ``refuse`` patterns)."""
 
     def __init__(
-        self, site: NativeSite, blobs: BlobStore, layouts: Mapping[str, ComponentLayout] = COMPONENT_LAYOUTS
+        self, site: NativeSite, blobs: BlobStore, layouts: Mapping[str, ComponentLayoutSpec] = COMPONENT_LAYOUTS
     ) -> None:
         self._site, self._blobs, self._layouts = site, blobs, layouts
         self._planned: dict[str, PlannedBuild] = {}
@@ -159,7 +159,7 @@ class NativePlanner:
             raise BuildInfraError(f"no stack of {inputs.component} was planned under {inputs.key} in this process")
         return found
 
-    def _changes_native(self, component: ComponentPatches, recipe: NativeRecipe, layout: ComponentLayout) -> bool:
+    def _changes_native(self, component: ComponentPatches, recipe: NativeRecipe, layout: ComponentLayoutSpec) -> bool:
         """Whether the stack changes a native file of the package layout; a change to the build definition, to a
         build product, or to a file a checkout's layout neither places nor names native is refused."""
         native = False
@@ -168,14 +168,14 @@ class NativePlanner:
             for relative in patch_targets(text, recipe.source_dir, ref.path):
                 path = PurePosixPath(recipe.source_dir, relative).as_posix()
                 _refuse_build_definition(path, relative, component.component, ref.path)
-                if (pattern := layout.spec.refused_by(path)) is not None:
+                if (pattern := layout.refused_by(path)) is not None:
                     raise PatchApplyError(
                         f"{ref.path}: {path!r} is a build product of {component.component} ({pattern}), never a "
                         "source a native build takes from a patch"
                     )
-                named = layout.spec.native_by(path) is not None
-                if not named and layout.spec.source_base == CHECKOUT_BASE:
-                    prefixes = ", ".join(f"{section.prefix}/" for section in layout.spec.sections)
+                named = layout.native_by(path) is not None
+                if not named and layout.source_base == CHECKOUT_BASE:
+                    prefixes = ", ".join(f"{section.prefix}/" for section in layout.sections)
                     raise PatchApplyError(
                         f"{ref.path}: {path!r} is outside the checkout's sections ({prefixes}) and no native source of "
                         f"{component.component}'s build; no measurement takes a change to it"

@@ -5,7 +5,7 @@
 
 import pytest
 
-from hyperloom.sandbox import SandboxUnavailable
+from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.toolbox.node_cards import HOME, PLACE_HOLD_SEC, NodeCards, NodeLeftOut
 
 

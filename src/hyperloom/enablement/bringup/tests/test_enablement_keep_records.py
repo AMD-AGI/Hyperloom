@@ -43,5 +43,5 @@ def test_an_empty_drop_in_directory_is_not_a_credential_store(tmp_path):
 
 
 def test_the_probe_names_the_interpreter_it_ran():
-    closure, _assertions = probe_environment_closure(sys.executable, env=os.environ)
+    closure = probe_environment_closure(sys.executable, env=os.environ)
     assert closure["interpreter"] == sys.executable

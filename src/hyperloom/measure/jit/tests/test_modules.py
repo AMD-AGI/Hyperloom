@@ -14,21 +14,19 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure.jit.modules import (
-    CKTILE_MODULE_BUILD_LIMIT_SEC,
     CKTILE_MODULE_SECONDS,
     ESTIMATED_MODULE_SECONDS,
-    MODULE_BUILD_LIMIT_SEC,
     TABLE_GEMM_MODULE_SECONDS,
     SourceTree,
     build_env_names,
     config_path,
     env_touched_entries,
-    module_build_limit_sec,
     module_build_seconds,
     prebuilt_names,
     touched_entries,
     touched_modules,
 )
+from inference_suite.server_log import CKTILE_MODULE_BUILD_LIMIT_SEC, MODULE_BUILD_LIMIT_SEC, module_build_limit_sec
 from hyperloom.measure.tests._recipes import write_tree
 
 CSRC = "f'{AITER_CSRC_DIR}/"

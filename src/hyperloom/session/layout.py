@@ -70,7 +70,6 @@ SESSION_SUBDIRS: tuple[str, ...] = (
     BRANCHES_DIR,
     TOOLBOX_DIR,
     INTEGRATION_DIR,
-    FINAL_DIR,
     REPORTS_DIR,
     LOGS_DIR,
 )

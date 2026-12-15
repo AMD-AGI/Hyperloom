@@ -37,6 +37,7 @@ from hyperloom.measure.runner.cache_build import (
 from hyperloom.measure.runner.cache_build_lock import CacheBuildError
 from hyperloom.measure.runner.cache_layout import (
     CACHE_ENV,
+    LOCK_FILE,
     MANIFEST_NAME,
     SDISTS_DIR,
     SOURCE_ARCHIVE,
@@ -219,7 +220,7 @@ def test_a_source_distribution_that_builds_a_platform_wheel_is_refused(rig: Rig,
     work.mkdir()
 
     def lock_of_the_platform_sdist(repo: Path) -> None:
-        (repo / "requirements" / "runner.lock").write_text(
+        (repo / LOCK_FILE).write_text(
             lock_text(
                 lock_pkg=("1.0", rig.lock_pkg_sha256),
                 sdist_pkg=("1.0", sdist_sha),
@@ -462,27 +463,27 @@ def test_a_commit_the_repository_does_not_have_or_that_is_abbreviated_builds_not
 
 
 def _tools_pin(repo: Path) -> str:
-    pins = parse_lock((repo / "requirements" / "runner.lock").read_text())
+    pins = parse_lock((repo / LOCK_FILE).read_text())
     return "".join(
         requirement_line(pin.name, pin.version, sorted(pin.hashes)) for pin in pins if pin.name == "setuptools"
     )
 
 
 def _lock_without_hashes(repo: Path) -> None:
-    (repo / "requirements" / "runner.lock").write_text("lock_pkg==1.0\nalready_pkg==1.0\n" + _tools_pin(repo))
+    (repo / LOCK_FILE).write_text("lock_pkg==1.0\nalready_pkg==1.0\n" + _tools_pin(repo))
 
 
 def _lock_with_a_pin_the_wheelhouse_lacks(repo: Path) -> None:
-    lock = repo / "requirements" / "runner.lock"
+    lock = repo / LOCK_FILE
     lock.write_text(lock.read_text() + lock_text(ghost_pkg=("1.0", "0" * 64)))
 
 
 def _lock_that_is_not_a_lock(repo: Path) -> None:
-    (repo / "requirements" / "runner.lock").write_text("lock_pkg>=1\n")
+    (repo / LOCK_FILE).write_text("lock_pkg>=1\n")
 
 
 def _no_lock(repo: Path) -> None:
-    (repo / "requirements" / "runner.lock").unlink()
+    (repo / LOCK_FILE).unlink()
 
 
 @pytest.mark.parametrize(
@@ -491,7 +492,7 @@ def _no_lock(repo: Path) -> None:
         (_lock_without_hashes, "Hashes are required"),
         (_lock_with_a_pin_the_wheelhouse_lacks, "No matching distribution found for ghost_pkg==1.0"),
         (_lock_that_is_not_a_lock, "runner.lock line 1 is not a pin or a hash"),
-        (_no_lock, "has no requirements/runner.lock"),
+        (_no_lock, f"has no {LOCK_FILE}"),
     ],
 )
 def test_a_lock_that_cannot_be_downloaded_fails_the_build_and_leaves_no_entry(
@@ -508,7 +509,7 @@ def test_a_lock_that_cannot_be_downloaded_fails_the_build_and_leaves_no_entry(
 
 def test_a_lock_that_does_not_pin_setuptools_cannot_have_a_source_distribution_built(rig: Rig, tmp_path: Path) -> None:
     def lock_without_the_build_tool(repo: Path) -> None:
-        (repo / "requirements" / "runner.lock").write_text(
+        (repo / LOCK_FILE).write_text(
             lock_text(
                 lock_pkg=("1.0", rig.lock_pkg_sha256),
                 already_pkg=("1.0", rig.already_pkg_sha256),
@@ -553,9 +554,7 @@ def test_wheels_that_do_not_match_the_lock_pin_for_pin_fail_the_build(
     sha256 = hashlib.sha256(b"lock").hexdigest()
 
     def lock_pinned_to_the_served_bytes(repo: Path) -> None:
-        (repo / "requirements" / "runner.lock").write_text(
-            lock_text(lock_pkg=("1.0", sha256), already_pkg=("1.0", "e" * 64))
-        )
+        (repo / LOCK_FILE).write_text(lock_text(lock_pkg=("1.0", sha256), already_pkg=("1.0", "e" * 64)))
 
     commit = commit_edit(rig, work, lock_pinned_to_the_served_bytes)
     monkeypatch.setattr(f"{_BUILD}._download_wheels", _fake_download(served))

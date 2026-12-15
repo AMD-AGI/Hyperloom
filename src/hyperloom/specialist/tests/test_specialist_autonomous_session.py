@@ -31,7 +31,7 @@ from hyperloom.contracts.recipe import (
     apply,
 )
 from hyperloom.measure.compile import LocalBlobStore, PackageBase, kernel_rows_only
-from hyperloom.sandbox import SandboxGone
+from hyperloom.sandbox.socket import SandboxGone
 from hyperloom.sandbox.launch_line import NodeUnreached
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.lifecycle import BranchTask

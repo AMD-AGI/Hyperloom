@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 from hyperloom_common.jsonio import extract_last_json_with_key
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom_common.kb_store import MODEL_TYPE_LABEL
+from hyperloom.contracts.blackboard.vocab import StopCause, split_stop_reason
 from hyperloom.blackboard.rsi.archive import SearchTree, TreeBranch
 from hyperloom.blackboard.rsi.history import (
     MAX_POSITION,
@@ -62,7 +63,6 @@ from hyperloom.blackboard.rsi.history import (
 from hyperloom.blackboard.rsi.playbook import H0, Playbook, PlaybookNumbers, replaced
 from hyperloom.blackboard.rsi.report import number, table
 from hyperloom.blackboard.rsi.similarity import workload_kind
-from hyperloom.blackboard.rsi.stops import JUDGE_CAUSE
 
 REPLAY_RUNS = 200
 BOOTSTRAP_DRAWS = 1000
@@ -99,7 +99,6 @@ STOP_REPLY = (
 )
 ON_PROBATION = "on probation"
 _STOP_KEY = "stop"
-_SESSION_END = "session_end"
 #: The key of a branch's opening among a replay's events, before its name.
 _OPENS = "opens:"
 #: The key of a judge's round among a judged replay's events.
@@ -234,8 +233,7 @@ class RunOutcome:
 
 
 def _cause(branch: TreeBranch) -> str:
-    cause, said, _ = branch.stop_reason.partition(":")
-    return cause.strip() if said else ""
+    return split_stop_reason(branch.stop_reason)[0]
 
 
 def _steered(tree: SearchTree) -> list[TreeBranch]:
@@ -389,7 +387,7 @@ class _ArchiveRun(_Run):
             recorded = _recorded(source, offset=0.0, base=source.fork_gain_pct, until=_last_test(source))
             tests = (_Test(at, gain) for at, gain in recorded)
             self.start(_Branch(source.name, tests, _gpu_per_test(source), math.inf))
-            if _cause(source) == JUDGE_CAUSE:
+            if _cause(source) == StopCause.JUDGE:
                 self.stops += 1
         while self.events:
             _, _, key = heapq.heappop(self.events)
@@ -485,7 +483,7 @@ class _PlaybookRun(_Run):
         base = source.fork_gain_pct + self.best - self.archive_gain_at(source.opened_s)
         cause = _cause(source)
         recorded = list(_recorded(source, offset=offset, base=base, until=_last_test(source)))
-        extendable = cause in (JUDGE_CAUSE, _SESSION_END, "") or source.closed_s is None
+        extendable = cause in (StopCause.JUDGE, StopCause.SESSION_END, "") or source.closed_s is None
         hard_end = math.inf if extendable else _end(source, self.tree) + offset
         gap = _median_gap([when for when, _ in recorded]) or self.session_gap
         rate = _gpu_per_test(source) or self.session_gpu

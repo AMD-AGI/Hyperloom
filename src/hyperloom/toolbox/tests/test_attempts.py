@@ -21,7 +21,6 @@ from hyperloom.contracts.measurement import (
 )
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY
-from hyperloom.measure import hosted
 from hyperloom.measure.failures import (
     FOREIGN_PROCESS_ON_CARD,
     FRAMEWORK_VERSION_MISMATCH,
@@ -581,8 +580,6 @@ def test_the_blameless_names_are_the_ones_the_runner_and_the_backend_report() ->
     assert NODE_BLAMELESS_INFRA_REASONS - {HUB_RATE_LIMITED} <= INFRA_ERROR_CLASSES, (
         "the ones a log, not a status, names"
     )
-    assert RUNNER_LOST == hosted.RUNNER_LOST
-    assert SANDBOX_CREATE_FAILED == hosted.SANDBOX_CREATE_FAILED
 
 
 class _TimedOutExecutor(_ScriptedExecutor):

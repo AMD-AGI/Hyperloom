@@ -34,7 +34,8 @@ from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.forks import WAITING_FOR_NODE, AdmittedBranch, ForkDesk, NamedAgent
 from hyperloom.scheduling.placement import HOME, HomeOnly, Places
 from hyperloom.session.processes import ProcessRegistry
-from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster, StopCause
+from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import RosterCaps
 from hyperloom.specialist.map_session import MapCalls
 from hyperloom.scheduling.tests.peer_fakes import (

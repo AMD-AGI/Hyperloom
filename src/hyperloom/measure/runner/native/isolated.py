@@ -6,9 +6,10 @@
 A compile runs code the candidate controls (its sources, and the build's own scripts over them), so it must not share a
 process, a user or a network with the build service, which signs what the store holds. :class:`IsolatedBuilds` lays the
 tree in this process (nothing of the candidate runs then), hands it to a child process (:mod:`.child`) that runs under
-:class:`Isolation`, with none of this process's variables but ``PATH`` and the library search path ``LD_LIBRARY_PATH``
-(:data:`~hyperloom.measure.runner.native.recipes.CHILD_PASSED_ENV_NAMES`, whose absolute directories bubblewrap binds
-read-only), and reads back only what the child staged: its record, as untrusted data, and its output files, which the
+:class:`Isolation`, with none of this process's variables but ``PATH``, the library search path ``LD_LIBRARY_PATH``
+(whose absolute directories bubblewrap binds read-only) and the ROCm root variables ``ROCM_HOME``, ``CUDA_HOME``,
+``ROCM_PATH`` and ``HIP_PATH`` (:data:`~hyperloom.measure.runner.native.recipes.CHILD_PASSED_ENV_NAMES`; they are read,
+not bound, and resolve under the image's system roots), and reads back only what the child staged: its record, as untrusted data, and its output files, which the
 store copies by hash. The service then signs (:func:`~hyperloom.measure.
 runner.native.service.ensure_build`).
 
@@ -79,7 +80,7 @@ from hyperloom.measure.jit.store import SnapshotInvalid, read_bounded
 from hyperloom.measure.runner.native.builder import LaidTree, children_cpu_seconds
 from hyperloom.measure.runner.native.planning import NativePlanner, PlannedBuild
 from hyperloom.measure.runner.native.process_group import run_in_group
-from hyperloom.measure.runner.native.recipes import CHILD_PASSED_ENV_NAMES
+from hyperloom.measure.runner.native.recipes import confined_environment
 from hyperloom.measure.runner.native.service import Build, Staged
 
 __all__ = [
@@ -419,7 +420,7 @@ class IsolatedBuilds:
     def _command(self, isolation: Isolation, work: Path, laid: LaidTree) -> tuple[list[str], dict[str, str]]:
         """The child's command line under ``isolation`` and its environment; the work directory is given to the
         compile's user first, when it has one of its own."""
-        env, command = _child_environment(work), self._child.command(work)
+        env, command = confined_environment(work), self._child.command(work)
         if isolation.bwrap is None:
             if isolation.uid is not None:
                 _give(work, isolation.uid)
@@ -470,22 +471,6 @@ def _give(work: Path, uid: int) -> None:
     for directory, names, files in os.walk(work):
         for name in (*names, *files):
             os.lchown(os.path.join(directory, name), uid, uid)
-
-
-def _child_environment(work: Path) -> dict[str, str]:
-    """The child's whole environment: ``PATH``, a home and temporary directory in ``work``, and this process's
-    :data:`~hyperloom.measure.runner.native.recipes.CHILD_PASSED_ENV_NAMES` where they are set; no other variable of this process (none of its credentials,
-    proxies, key paths or preloads).
-
-    The image's torch may load a library only that search path names (a ROCm SDK's ``libamd_smi.so`` beside the
-    image's packages): without it the child's preflight cannot import torch, nor can the compile."""
-    return {
-        "PATH": os.environ.get("PATH", os.defpath),
-        "HOME": str(work),
-        "TMPDIR": str(work),
-        "LC_ALL": "C.UTF-8",
-        **{name: os.environ[name] for name in CHILD_PASSED_ENV_NAMES if os.environ.get(name)},
-    }
 
 
 def staged_record(work: Path, timing: tuple[float, float]) -> Staged:

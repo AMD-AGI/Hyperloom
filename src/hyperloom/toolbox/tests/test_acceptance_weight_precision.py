@@ -11,12 +11,16 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.contracts.recipe import ConfigDelta, LaunchConfig, Recipe, RecipeDelta, apply
-from hyperloom.contracts.toolbox import REJECTION_CODES, RequestRejected
-from hyperloom.toolbox.acceptance import DELTA_NOT_APPLICABLE_CODE, Acceptance, AcceptanceSetup
+from hyperloom.contracts.toolbox import RejectionCode, RequestRejected
+from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom.toolbox.tests.helpers import IMAGE, PARENT, FakePlanner, FakeRepo, build, req
 from hyperloom.toolbox.weight_precision import ambiguous_words, weight_precision_changes
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 ROOT = "r0"
 SAME_PRECISION = "the weight precision of the session cannot change"
@@ -58,7 +62,7 @@ async def _refusal(tmp_path: Path, repo: FakeRepo, change: RecipeDelta, **fields
 async def _refused_naming(tmp_path: Path, repo: FakeRepo, change: RecipeDelta, *changes: str) -> None:
     refused = await _refusal(tmp_path, repo, change)
     assert refused is not None, "a change of the weight precision was accepted"
-    assert refused.code == DELTA_NOT_APPLICABLE_CODE
+    assert refused.code == RejectionCode.DELTA_NOT_APPLICABLE
     assert SAME_PRECISION in str(refused)
     assert f"commit {ROOT}" in str(refused)
     for change_named in changes:
@@ -66,7 +70,7 @@ async def _refused_naming(tmp_path: Path, repo: FakeRepo, change: RecipeDelta, *
 
 
 def test_the_refusal_code_is_a_documented_rejection_code() -> None:
-    assert DELTA_NOT_APPLICABLE_CODE in REJECTION_CODES
+    assert RejectionCode.DELTA_NOT_APPLICABLE in _CODES
 
 
 # --- each setting: added, changed, removed ---------------------------------------------------------------------------
@@ -295,7 +299,7 @@ async def test_a_candidate_that_restores_the_root_precision_over_its_parent_is_a
 async def test_a_rerun_of_a_parent_that_carries_a_change_is_refused(tmp_path: Path, purpose: Purpose) -> None:
     repo = _repo("", parent_args="--quantization fp8")
     refused = await _refusal(tmp_path, repo, RecipeDelta(), purpose=purpose)
-    assert refused is not None and refused.code == DELTA_NOT_APPLICABLE_CODE
+    assert refused is not None and refused.code == RejectionCode.DELTA_NOT_APPLICABLE
 
 
 async def test_a_request_an_earlier_toolbox_accepted_is_not_withdrawn_by_the_rule() -> None:
@@ -304,7 +308,7 @@ async def test_a_request_an_earlier_toolbox_accepted_is_not_withdrawn_by_the_rul
     await acceptance.prepare(dataclasses.replace(request, request_id="r1"), replay=True)
     with pytest.raises(RequestRejected) as refused:
         await acceptance.prepare(request)
-    assert refused.value.code == DELTA_NOT_APPLICABLE_CODE
+    assert refused.value.code == RejectionCode.DELTA_NOT_APPLICABLE
 
 
 # --- the comparison itself -----------------------------------------------------------------------------------------
@@ -838,7 +842,7 @@ async def _refused_as_ambiguous(
 ) -> None:
     refused = await _refusal(tmp_path, repo, change, **fields)
     assert refused is not None, "a launch the frameworks read in two ways was accepted"
-    assert refused.code == DELTA_NOT_APPLICABLE_CODE
+    assert refused.code == RejectionCode.DELTA_NOT_APPLICABLE
     assert AMBIGUOUS in str(refused)
     assert "(--flag.key=value)" in str(refused)
     assert repr(pair) in str(refused), str(refused)
@@ -947,7 +951,7 @@ async def test_a_confirm_that_adds_a_word_read_two_ways_is_refused(
     acceptance = Acceptance(AcceptanceSetup(_repo(root_args), FakePlanner(), IMAGE), is_accepted=lambda _: True)
     with pytest.raises(RequestRejected) as refused:
         await acceptance.prepare(req(purpose=Purpose.CONFIRM, retest_of="r1", change=change))
-    assert refused.value.code == DELTA_NOT_APPLICABLE_CODE
+    assert refused.value.code == RejectionCode.DELTA_NOT_APPLICABLE
     assert AMBIGUOUS in str(refused.value)
     assert repr(pair) in str(refused.value)
 
@@ -1203,7 +1207,9 @@ async def test_an_xdit_candidate_that_quantizes_the_weights_as_it_loads_them_is_
     tmp_path: Path, server_args: str
 ) -> None:
     refused = await _refusal(tmp_path, _repo(), _delta(server_args))
-    assert refused is not None and refused.code == DELTA_NOT_APPLICABLE_CODE and SAME_PRECISION in refused.reason
+    assert (
+        refused is not None and refused.code == RejectionCode.DELTA_NOT_APPLICABLE and SAME_PRECISION in refused.reason
+    )
 
 
 async def test_an_xdit_candidate_that_quantizes_only_its_attention_is_accepted(tmp_path: Path) -> None:

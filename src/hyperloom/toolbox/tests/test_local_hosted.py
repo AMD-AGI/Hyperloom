@@ -470,8 +470,8 @@ def _link_area(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (hop / "a").symlink_to(hop / "b")
     (hop / "d").symlink_to(root / "home" / ".ssh")
     (hop / "tok").symlink_to(root / "home" / "tokdir")
-    monkeypatch.setattr(local_hosted, "_passwd_home", lambda: root / "pw")
-    monkeypatch.setattr(confinement, "_passwd_home", lambda: root / "pw")
+    monkeypatch.setattr(local_hosted, "passwd_home", lambda: root / "pw")
+    monkeypatch.setattr(confinement, "passwd_home", lambda: root / "pw")
     model = root / "model"
     model.mkdir()
     return model

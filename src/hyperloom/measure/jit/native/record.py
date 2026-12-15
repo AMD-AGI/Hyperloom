@@ -17,7 +17,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from hyperloom.measure.docs import Reader, canonical_json, parse_json_object, relative_path, string_map
+from hyperloom.measure.docs import Reader, parse_json_object, relative_path, string_map
+from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.jit.native.key import BuildInputs
 
 __all__ = ["COMPILE_ENV_PREFIX", "FAILED", "LOG_NAME", "READY", "RECORD_FILES", "BuildRecord", "OutputFile"]

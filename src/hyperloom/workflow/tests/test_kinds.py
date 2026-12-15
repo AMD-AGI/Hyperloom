@@ -18,6 +18,7 @@ from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.enablement import handover, rebuild
 from hyperloom.enablement.bringup import launch
 from hyperloom.enablement.verdict import Origin, StopReason, Verdict
+from hyperloom.launch.frozen_base import BASE_LAUNCH_FILE
 from hyperloom.scheduling.conc_sweep import report as sweep_report
 from hyperloom.session import layout
 from hyperloom.workflow import driver, fixed, kinds, steps
@@ -41,7 +42,7 @@ class _Enablement:
             directory.mkdir(parents=True)
             (directory / handover.VERDICT_FILE).write_text(json.dumps(self.verdict.to_document()), encoding="utf-8")
             if self.verdict.enabled and self.base:
-                (directory / launch.BASE_LAUNCH_FILE).write_text("{}", encoding="utf-8")
+                (directory / BASE_LAUNCH_FILE).write_text("{}", encoding="utf-8")
             if self.left:
                 (directory / rebuild.REBUILD_FILE).write_text("#!/bin/bash\n", encoding="utf-8")
         return self.code
@@ -49,7 +50,7 @@ class _Enablement:
 
 def test_the_names_are_the_command_s_own():
     assert kinds.HANDOVER_DIR == launch.HANDOVER_DIR
-    assert kinds.BASE_LAUNCH_FILE == launch.BASE_LAUNCH_FILE
+    assert kinds.BASE_LAUNCH_FILE == BASE_LAUNCH_FILE
     assert kinds.VERDICT_FILE == handover.VERDICT_FILE
     assert kinds.REBUILD_FILE == rebuild.REBUILD_FILE
 
@@ -61,7 +62,7 @@ def test_an_enabled_combo_leaves_the_record_a_session_starts_from(tmp_path):
     result = _result(out)
     given = out / "enablement"
     assert result["enabled"] is True and result["exit_code"] == 0 and result["status"] == kinds.ENABLED
-    assert result["reference_script"] == str(given / launch.HANDOVER_DIR / launch.BASE_LAUNCH_FILE)
+    assert result["reference_script"] == str(given / launch.HANDOVER_DIR / BASE_LAUNCH_FILE)
     assert result["left_in_place"] == [] and result["rebuild"] is None
     assert result["verdict"]["schema"] == Verdict(enabled=True, origin=Origin.NONE, rounds=0).to_document()["schema"]
     # The command line is one the command's own parser takes.
@@ -74,7 +75,7 @@ def test_a_directory_of_its_own_is_named_in_the_config_and_never_in_argv(tmp_pat
     ran = _Enablement(Verdict(enabled=True, origin=Origin.BOOT, rounds=2), 0)
     out, given = tmp_path / "job", tmp_path / "elsewhere"
     assert kinds.enablement({"argv": ["--model", "/m"], "enablement_out": str(given)}, out, run=ran) == 0
-    assert _result(out)["reference_script"] == str(given / launch.HANDOVER_DIR / launch.BASE_LAUNCH_FILE)
+    assert _result(out)["reference_script"] == str(given / launch.HANDOVER_DIR / BASE_LAUNCH_FILE)
     with pytest.raises(SystemExit, match="enablement_out"):
         kinds.enablement({"argv": ["--model", "/m", "--out", str(given)]}, out, run=ran)
 
@@ -273,7 +274,7 @@ def test_a_flow_of_fixed_steps_runs_both_jobs_and_keeps_what_the_next_step_reads
     booked = steps.latest_state(flow)[1]["steps"]
     assert commands.ran == ["enablement", "quantize"]
     assert booked["repair"]["rc"] == 0 and booked["repair"]["status"] == kinds.ENABLED
-    assert Path(booked["repair"]["reference_script"]).name == launch.BASE_LAUNCH_FILE
+    assert Path(booked["repair"]["reference_script"]).name == BASE_LAUNCH_FILE
     assert booked["quantize"]["rc"] == 0 and booked["quantize"]["status"] == "success"
     assert booked["quantize"]["model_link"] == str(link) and link.is_symlink()
 

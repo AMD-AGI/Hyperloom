@@ -33,7 +33,8 @@ from hyperloom.scheduling.forks import (
     NamedAgent,
     PendingBranch,
 )
-from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster, StopCause
+from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import RosterCaps
 from hyperloom.scheduling.tests.peer_fakes import tagged
 

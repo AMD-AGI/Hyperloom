@@ -20,7 +20,8 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV
-from hyperloom.measure.compile import ComponentLayout, PackageBase
+from hyperloom.measure.compile import PackageBase
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.specialist.worktree import BranchWorktree, Changes
 
@@ -39,7 +40,7 @@ def compile_change(worktree: BranchWorktree, component: str) -> int:
     return _compile_written(worktree.path, worktree.changed(component))
 
 
-def check_change(worktree: BranchWorktree, component: str, layout: ComponentLayout, package: PackageBase) -> int:
+def check_change(worktree: BranchWorktree, component: str, layout: ComponentLayoutSpec, package: PackageBase) -> int:
     """Check the worktree's change to ``component``; returns how many Python files compiled."""
     changes = worktree.changed(component)
     compiled = _compile_written(worktree.path, changes)
@@ -71,7 +72,7 @@ def _compile_written(root: Path, changes: Changes) -> int:
     return len(written)
 
 
-def _import_env(layout: ComponentLayout, package: PackageBase) -> dict[str, str] | None:
+def _import_env(layout: ComponentLayoutSpec, package: PackageBase) -> dict[str, str] | None:
     if layout.import_name != "aiter" or os.environ.get(AITER_META_DIR_ENV):
         return None
     # aiter imports csrc from its meta dir, which it derives from where the package sits; the mirror would make it the

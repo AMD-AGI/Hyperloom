@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import errno
 import hashlib
-import json
 import os
 import re
 import tempfile
@@ -12,12 +11,11 @@ import threading
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Protocol, runtime_checkable
 
-from hyperloom_kb.schema import Experience, ExperienceStatus
+from hyperloom_common.jsonio import canonical_json
+from hyperloom_kb.schema import Experience, ExperienceStatus, is_schema_ref
 
 _EXPERIENCE_ID_RE = re.compile(r"^exp-[0-9a-f]{32}$")
-_SCHEMA_REF_RE = re.compile(r"^schema:sha256:([0-9a-f]{64})$")
 
 
 class StorageContractError(RuntimeError):
@@ -36,13 +34,7 @@ class InsertStatus(str, Enum):
 def canonical_experience_bytes(experience: Experience) -> bytes:
     """Encode one Experience independently of any page or SQL representation."""
 
-    return json.dumps(
-        experience.to_dict(),
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
+    return canonical_json(experience.to_dict()).encode()
 
 
 def experience_content_hash(experience: Experience) -> str:
@@ -68,49 +60,29 @@ class InsertResult:
     status: InsertStatus
 
 
-@runtime_checkable
-class ExperienceStore(Protocol):
-    """Atomic immutable storage for complete canonical Experiences.
-
-    ``insert_complete`` must be linearizable for one Experience id:
-    equal content returns ``UNCHANGED`` and different content raises
-    ``ImmutableExperienceConflict``. A read after success returns the exact
-    stored record.
-    """
-
-    def insert_complete(self, experience: Experience) -> InsertResult:
-        """Atomically insert or idempotently replay one complete Experience."""
-
-    def get_experience(self, experience_id: str) -> StoredExperience | None:
-        """Return one exact record, or ``None`` only when it does not exist."""
-
-    def list_experiences(self, schema_ref: str) -> tuple[StoredExperience, ...]:
-        """Return records for one exact schema_ref in stable id order."""
-
-
 def _experience_id(value: str) -> str:
     if not isinstance(value, str) or not _EXPERIENCE_ID_RE.fullmatch(value):
         raise StorageContractError("experience_id is invalid")
     return value
 
 
-def _schema_digest(schema_ref: str) -> str:
-    if not isinstance(schema_ref, str):
+def _schema_ref(schema_ref: str) -> None:
+    if not is_schema_ref(schema_ref):
         raise StorageContractError("schema_ref is invalid")
-    match = _SCHEMA_REF_RE.fullmatch(schema_ref)
-    if match is None:
-        raise StorageContractError("schema_ref is invalid")
-    return match.group(1)
 
 
 def _stored(experience: Experience) -> StoredExperience:
     if experience.status is not ExperienceStatus.COMPLETE:
-        raise StorageContractError("ExperienceStore accepts complete Experiences only")
+        raise StorageContractError("the Experience store accepts complete Experiences only")
     return StoredExperience(experience, experience_content_hash(experience))
 
 
 class InMemoryExperienceStore:
-    """Thread-safe reference implementation of immutable Experience storage."""
+    """Thread-safe immutable storage for complete canonical Experiences.
+
+    ``insert_complete`` is linearizable for one Experience id: equal content returns ``UNCHANGED`` and different
+    content raises ``ImmutableExperienceConflict``. A read after success returns the exact stored record.
+    """
 
     def __init__(self) -> None:
         self._records: dict[str, StoredExperience] = {}
@@ -133,7 +105,7 @@ class InMemoryExperienceStore:
             return self._records.get(experience_id)
 
     def list_experiences(self, schema_ref: str) -> tuple[StoredExperience, ...]:
-        _schema_digest(schema_ref)
+        _schema_ref(schema_ref)
         with self._lock:
             return tuple(
                 self._records[experience_id]
@@ -178,7 +150,6 @@ def _atomic_write(path: Path, data: bytes) -> None:
 
 
 __all__ = [
-    "ExperienceStore",
     "ImmutableExperienceConflict",
     "InMemoryExperienceStore",
     "InsertResult",

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, last_alias_value
 
 #: HRX selectors narrow the cards within the guard's assignment; they must not reach an assigned server.
@@ -746,6 +747,18 @@ _FACTS: dict[Framework, FrameworkFacts] = {
     Framework.CUSTOM: FrameworkFacts(kind=FrameworkKind.SCRIPTABLE, python_package=None),
 }
 
+#: Every device mask a launch's processes read: the visible-devices masks, which the guard sets and clears
+#: (``pin_cards``), the variables through which the guard assigns the cards of a server that reads no ROCr mask
+#: (``FrameworkFacts.gpu_assignment_env``), and HRX's selectors. The runner owns them all: no layer may set any, and a
+#: source's own are stripped.
+DEVICE_MASK_ENVS = frozenset(
+    {
+        *GPU_MASK_ENV_NAMES,
+        *(facts.gpu_assignment_env for facts in _FACTS.values() if facts.gpu_assignment_env),
+        *HRX_GPU_SCHEME_MASK_ENVS,
+    }
+)
+
 
 def framework_facts(framework: Framework) -> FrameworkFacts:
     """The launch facts of ``framework``."""
@@ -761,6 +774,7 @@ def framework_named(name: str) -> Framework | None:
 
 
 __all__ = [
+    "DEVICE_MASK_ENVS",
     "SGLANG_PROFILER_DIR_ENV",
     "AdminKey",
     "ContextLengthFlag",

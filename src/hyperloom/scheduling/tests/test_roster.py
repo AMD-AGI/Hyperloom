@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.toolbox import RequestRejected
@@ -25,7 +26,7 @@ from hyperloom.scheduling.roster import (
     StopCause,
 )
 from hyperloom.session.settings import RosterCaps
-from hyperloom.toolbox.queue import BRANCH_STOPPED, WorkQueue
+from hyperloom.toolbox.queue import WorkQueue
 
 NOW = 1000.0
 ROOT = "root"
@@ -138,7 +139,7 @@ def test_quota_lists_only_started_live_branches_and_the_toolbox_refuses_the_rest
     for refused in (stopped, fork):
         with pytest.raises(RequestRejected) as rejection:
             _submitted_by(queue, refused)
-        assert rejection.value.code == BRANCH_STOPPED
+        assert rejection.value.code == RejectionCode.BRANCH_STOPPED
     assert roster.started(fork, "fix").status is BranchStatus.RUNNING
     assert roster.quota_policy((), {}).k_for(fork) == 1
 

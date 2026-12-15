@@ -221,8 +221,13 @@ def read_kept_change(
     ``served`` (``source.adds``) is laid over ``started``'s launch. A whole config is what it changes from ``served``
     laid over ``started``'s launch: a flag of ``served`` beyond the recipe's that the agent runs without, or that a
     variable of it needs off, is removed (:attr:`KeptChange.removed`), and a variable of the base it runs without stays,
-    since a recipe unsets none of the base's."""
+    since a recipe unsets none of the base's. Of a ``state`` that does not match ``source.where`` only the variables
+    that load a kernel table are read, laid over ``started``'s launch: the rest of it is no launch, but a table only
+    adds rows. A variable ``source.unparsed`` lists the agent could not split runs as it was served."""
 
+    tables_only = any(
+        (state.get(key) if isinstance(state, Mapping) else None) != value for key, value in source.where.items()
+    )
     try:
         args, envs = read_field(state, source.server_args), read_field(state, source.envs)
     except (KeyError, IndexError, ValueError, TypeError) as exc:
@@ -234,7 +239,12 @@ def read_kept_change(
     named = (
         _assignments(envs, source) if isinstance(envs, str) else {str(name): str(value) for name, value in envs.items()}
     )
-    since = ("", {}) if source.adds else (served.server_flags, served.server_env)
+    if tables_only:
+        tables = {name: value for name, value in named.items() if _loads_table(name)}
+        args, named = "", {name: value for name, value in tables.items() if value != served.server_env.get(name)}
+    elif source.unparsed:
+        named = {**_unparsed(state, source.unparsed, served.server_env), **named}
+    since = ("", {}) if source.adds or tables_only else (served.server_flags, served.server_env)
     over = _over((started.server_args, started.envs), since, args, named, _Options.of(framework))
     named, dropped = _without_measurement(over.envs)
     kept = replace(
@@ -246,6 +256,17 @@ def read_kept_change(
         still_served=over.still_served,
     )
     return without_conflicts(kept, over.inherited)
+
+
+def _unparsed(state: object, path: str, served: Mapping[str, str]) -> dict[str, str]:
+    """The ``served`` value of each variable the words at ``path`` of ``state`` name; none when it lists none."""
+
+    try:
+        words = read_field(state, path)
+    except KeyError:
+        return {}
+    names = {piece.partition("=")[0].strip() for word in words for piece in str(word).split(";")}
+    return {name: served[name] for name in names & served.keys()}
 
 
 def _assignments(words: str, source: ConfigSource) -> dict[str, str]:

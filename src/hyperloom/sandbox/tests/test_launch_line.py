@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.sandbox import RunSettings, SandboxGone, SandboxUnavailable
+from hyperloom.sandbox.socket import RunSettings, SandboxGone, SandboxUnavailable
 from hyperloom.sandbox.launch_line import NOT_HELD, NOT_HELD_EXIT, TEMPLATE, LaunchLineSandbox, held_on_node
 from hyperloom.sandbox.socket import NODE_NAME_KEY, DirEntry
 

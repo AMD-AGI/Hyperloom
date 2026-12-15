@@ -41,7 +41,6 @@ from hyperloom.contracts.blackboard.records import (
     TestRecord,
 )
 from hyperloom.contracts.blackboard.vocab import Conclusion, LearningKind, LineageKind
-from hyperloom.blackboard.knowledge.learning_recall import LearningRecall
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.knowledge.recall import (
     INTERACTIVITY_OBJECTIVE,
@@ -67,6 +66,7 @@ from hyperloom.blackboard.knowledge.warm_start import (
 from hyperloom.blackboard.knowledge.lessons import clipped
 from hyperloom.blackboard.learning_search import LEARNINGS_LOG, RetrievalLog
 from hyperloom.blackboard.rsi import briefing as briefing_module
+from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.briefing import (
     KNOWN_DEFECT,
     ON_HEAD,
@@ -661,7 +661,7 @@ async def test_the_lessons_hold_what_this_session_and_past_sessions_learnt_about
         "decision": "measured",
     }
     log = tmp_path / LEARNINGS_LOG
-    recall = LearningRecall(FakeExperienceReader(completed_read(past)), log=RetrievalLog(log))
+    recall = LessonRecall(FakeExperienceReader(completed_read(past)), log=RetrievalLog(log))
 
     briefing = CrossSessionBriefing(
         blackboard,
@@ -698,7 +698,7 @@ async def test_the_brief_logs_the_leads_it_kept_under_its_cap_with_the_change_ea
 ) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
     log = tmp_path / LEARNINGS_LOG
-    recall = LearningRecall(FakeExperienceReader(completed_read()), log=RetrievalLog(log))
+    recall = LessonRecall(FakeExperienceReader(completed_read()), log=RetrievalLog(log))
     reader = _reader(_recalled("exp-faster", "keep", 1100.0))
     full = CrossSessionBriefing(
         blackboard,

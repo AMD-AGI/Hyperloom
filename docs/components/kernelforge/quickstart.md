@@ -22,8 +22,6 @@ Before installing KernelForge, verify the following requirements are met.
 | Claude auth | API key, subscription token, **or** Claude Code Max | `echo $ANTHROPIC_API_KEY` / `echo $CLAUDE_CODE_OAUTH_TOKEN` **or** `claude --version` |
 | Codex auth (instead of Claude) | OpenAI-side key and endpoint | `echo $OPENAI_API_KEY` / `echo $OPENAI_BASE_URL` |
 
-**Billing choice:** `kernelforge forge-loop` drives its agent sessions through `claude-agent-sdk.query()`, which spawns the `claude` CLI as a subprocess, so whatever that CLI authenticates with is what gets billed. A `claude` logged in with Claude Code Max bills against your Max subscription and needs **no `ANTHROPIC_API_KEY`**. Where a login cannot persist — a container, CI — `CLAUDE_CODE_OAUTH_TOKEN` reaches the same subscription. Set `ANTHROPIC_API_KEY` only if you want API-credit billing instead; the CLI reads it ahead of the subscription token, so setting both bills the key. To run on Codex instead, pass `--agent-backend codex` or configure only the OpenAI side (`OPENAI_BASE_URL` + `OPENAI_API_KEY`); sessions then run through the Codex SDK, billed to that key, with `CODEX_MODEL` as the model.
-
 Optional but recommended: AITER repo cloned at `/work/aiter-amd` (or wherever your kernel workspace is).
 
 ## Step 1: Install
@@ -50,75 +48,23 @@ kernelforge forge-loop --help
 
 ## Step 2: Configure
 
-Set your GPU target, then whichever Anthropic setup you use (the workspace is
-passed to each command with `--workspace`):
+Set your GPU target (the workspace is passed to each command with `--workspace`):
 
 ```bash
 export GPU_TARGET=gfx950
 ```
 
-- **Claude Code Max, at a terminal:** Nothing to configure — as above, a `claude`
-CLI already logged in supplies its own endpoint and billing. `claude login` puts
-those credentials in `~/.claude/.credentials.json`, on the machine you ran it on.
-- **Claude Code Max, headless:** That file is what a container does not have: its
-`claude` is a fresh `npm install` and your host's home is not mounted in. Mint a
-long-lived token instead and pass it in the environment, which is the only route
-to subscription billing in a container or CI job:
-
-```bash
-claude setup-token   # once, at a terminal with a browser
-export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...
-```
-
-The CLI defaults the endpoint here too, so this one variable is the whole
-configuration. Leave `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` unset — the
-CLI resolves either of them first, and the run would bill to the key instead.
-
-**API-credit billing:** Only the key is required; the CLI defaults to `api.anthropic.com`, so
-`ANTHROPIC_BASE_URL` is optional:
-
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-```
-
-**Anthropic-compatible gateway:** Here both halves are required — the endpoint has
-no sensible default — and you authenticate with the gateway's bearer token rather
-than a console key:
-
-```bash
-export ANTHROPIC_BASE_URL=https://your-gateway.example/api/v1/llm-proxy
-export ANTHROPIC_AUTH_TOKEN=...
-```
-
-Fusion discovery runs through the registered agent harness, so it uses whichever
-line the selected provider reads — the Anthropic one above for a Claude model.
-
-The Codex supervisor speaks the OpenAI-compatible protocol, which is a separate
-line. Set it only if you use it. Both halves are required here — KernelForge
-builds the client itself, so a missing endpoint would silently target
-`api.openai.com`:
-
-```bash
-export OPENAI_BASE_URL=https://your-gateway.example/api/v1/llm-proxy/v1
-export OPENAI_API_KEY=...
-```
-
-That is the whole credential contract. Corporate gateways sometimes demand headers
-on top of it, an APIM subscription key or a caller id. Set those on the line they
-belong to; only that line's headers are sent:
-
-```bash
-export ANTHROPIC_CUSTOM_HEADERS='Ocp-Apim-Subscription-Key: <subscription-key>'
-```
-
-One header per line as `Name: value`, or a JSON object. Only `${ANTHROPIC_API_KEY}`,
-`${ANTHROPIC_AUTH_TOKEN}` and `${OPENAI_API_KEY}` are expanded from the environment;
-any other `${VAR}` is sent as written. `OPENAI_CUSTOM_HEADERS` is the
-equivalent for the OpenAI line; both forms work on either. Comma-separated pairs on
-a single line are *not* split — a header value can legitimately contain commas — so
-`user: alice, x-foo: bar` becomes one header whose value is `alice, x-foo: bar`.
-
-Or create a `.env` file (see `.env.example`).
+Agent sessions run through the `claude` CLI, so a run bills to whatever that CLI
+authenticates with: a `claude` logged in at a terminal needs nothing else. A
+container or CI job has no login of its own; give it `CLAUDE_CODE_OAUTH_TOKEN` from
+`claude setup-token` for a Claude subscription, `ANTHROPIC_API_KEY` for API credits,
+or a gateway's `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`. To run on Codex
+instead, pass `--agent-backend codex` or configure only the OpenAI side
+(`OPENAI_BASE_URL` + `OPENAI_API_KEY`, with `CODEX_MODEL` as the model); Codex
+refuses to start without `OPENAI_BASE_URL`.
+{doc}`Authentication and credentials </reference/authentication>` says which
+credential wins when several are set, and how to send the headers a corporate
+gateway requires.
 
 ## Step 3: Run your first campaign
 
@@ -145,7 +91,7 @@ kernelforge forge-loop \
     --max-hours 1
 ```
 
-`--kernel-backend` picks which kernel backend's domain knowledge is injected into the agent's prompt: `ck`, `flydsl`, `triton`, `gluon`, `aiter`, `hip`, or `hipblaslt`. Omit it and the backend is inferred from the kernel sources.
+`--kernel-backend` picks which kernel backend's domain knowledge is injected into the agent's prompt; the {doc}`architecture </components/kernelforge/conceptual/architecture>` lists them. Omit it and the backend is inferred from the kernel sources.
 
 **In a container:** On a GPU host, a ROCm image with torch and your backend already installed needs nothing else from the environment except the credential line and a `claude` CLI on PATH:
 
@@ -214,19 +160,23 @@ git -C /tmp/forge_softmax log --oneline
 python /tmp/forge_softmax/driver.py --warmup 10 --iters 200 --bench-mode
 ```
 
-The result file:
+The result file, abridged -- the decision and the validation of the kept
+candidate sit under `checkpoint`:
 
 ```json
 {
-  "decision": "KEEP",
   "baseline_ms": 0.040921,
   "best_ms": 0.032640,
   "mean_case_speedup": 1.253676,
   "improved": true,
   "best_iteration": 7,
   "best_commit": "9f3c1ab...",
-  "validation_passed": true,
-  "snr_db": 62.1
+  "iteration_count": 12,
+  "checkpoint": {
+    "decision": "KEEP",
+    "validation_passed": true,
+    "snr_db": 62.1
+  }
 }
 ```
 
@@ -292,11 +242,10 @@ The loop:
 - Auto-benches the pristine kernel as a baseline anchor when the driver
   doesn't supply one (so iteration 1 isn't kept unconditionally)
 
-When the search stalls, `--supervisor-backend codex|claude` escalates to a
-supervisor after three consecutive iterations without a new best, or after two
-at `--lanes 1`, where every iteration is a whole session. Interventions
-remain available for the full time budget. The supervisor adds API
-calls only while stuck; bench remains the final gate on every accepted edit.
+When the search stalls, `--supervisor-backend codex|claude` brings in a
+supervisor; {doc}`the autonomous loop </components/kernelforge/how-to/autonomous-loop>`
+says when. The supervisor adds API calls only while stuck; bench remains the final
+gate on every accepted edit.
 
 ## Example tasks
 
@@ -320,15 +269,11 @@ The two rewrite tasks use the other command, `kernelforge forge-rewrite-by-flyds
 
 ## Writing your own task
 
-A task is a directory of files plus a launch script:
-
-| File | Required | Role | forge edits it? |
-|------|----------|------|-----------------|
-| kernel source | yes | What forge optimizes — the `--kernel` anchor (one file, or the entry file of a multi-file operator / repo) | Yes — the edited target(s) |
-| `driver.py` | yes | Measurement driver: correctness oracle + perf measurer | Never (protected) |
-| `graph_harness.py` | recommended | Operator-agnostic CUDA/HIP graph timing harness — the default way to bench | Never (protected) |
-| `program.md` | recommended | Free-form guidance for the agent, passed with `--program-md-file` | Never |
-| `run_example.sh` | yes | Prepares a scratch git workspace and launches the loop for this task | Never |
+A task is a git workspace laid out as
+{doc}`Run a campaign </components/kernelforge/how-to/run-a-campaign>` describes under
+*Prepare the workspace*, plus a `run_example.sh` that copies it into a scratch git
+workspace and launches the loop. The loop edits only the kernel sources; the driver,
+`graph_harness.py`, `program.md` and `run_example.sh` are never edited.
 
 The kernel source must expose a stable public entry point the driver calls, and it must pass the driver's correctness gate as shipped — the loop measures the pristine kernel first, so that measurement is the baseline every candidate is scored against.
 

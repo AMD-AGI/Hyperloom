@@ -25,7 +25,7 @@ from pathlib import Path
 
 from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.common.ports import pick_server_port
-from hyperloom.common.round_measurement import load_measured
+from hyperloom.rounds.round_measurement import load_measured
 from inference_suite import RoundResult, stop
 from inference_suite.contracts import Lifecycle, LifecycleMode
 

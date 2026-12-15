@@ -24,7 +24,7 @@ from hyperloom.contracts.blackboard.records import (
     TestRecord,
 )
 from hyperloom.contracts.blackboard.vocab import FrontierBasis, MergeOutcome
-from hyperloom.contracts.toolbox import BuildStatus
+from hyperloom.contracts.toolbox import BuildStatus, WorkloadKind
 from hyperloom.contracts.judgement import Verdict
 from hyperloom.blackboard import STALL_TESTS, LocalBlackboard
 from hyperloom.blackboard.rsi.frontier import (
@@ -38,7 +38,7 @@ from hyperloom.blackboard.tests.factories import intent, judgement, request, res
 from hyperloom.scheduling.branches import REPAIR_PROTECTED_SECONDS
 from hyperloom.scheduling.build_waits import waiting_builds
 from hyperloom.session.clock import Clock
-from hyperloom.scheduling.events import MB_BIG_GAIN_BARS, MB_BOTTLENECK_SHIFT_PP, EventKind, SessionEvent
+from hyperloom.scheduling.events import BIG_GAIN_BARS, BOTTLENECK_SHIFT_PP, EventKind, SessionEvent
 from hyperloom.scheduling.judge import (
     ENVELOPE_HOLDS,
     HeldOrder,
@@ -55,6 +55,7 @@ from hyperloom.scheduling.judge import (
     envelope_holds,
     held_branches,
     hold_decision,
+    judge_prompt_version,
     parse_decision,
     queued_intents,
     render_prompt,
@@ -75,7 +76,8 @@ from hyperloom.scheduling.judge_prompt import (
 )
 from hyperloom.scheduling.forks import PendingBranch
 from hyperloom.contracts.llm import CompletionFailed, CompletionReply
-from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, StopCause
+from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind, InferenceXShape, RosterCaps, Workload
 from hyperloom.scheduling.similarity import SimilarBranch
 from hyperloom.scheduling.widening import WideningSignals
@@ -465,7 +467,7 @@ def test_the_prompt_shows_and_explains_the_events_and_how_far_each_branch_lies_b
     prompt = " ".join(JUDGE_SYSTEM_PROMPT.split())
     for field in ("events", "integration_moved", "environment_changed", "behind_integration_pct"):
         assert field in prompt
-    assert f"at least {MB_BIG_GAIN_BARS} times the bar threshold_pct" in prompt
+    assert f"at least {BIG_GAIN_BARS} times the bar threshold_pct" in prompt
     assert "or merged a foundation fix (foundation_fix true), which merges whatever its gain" in prompt
 
 
@@ -531,7 +533,7 @@ def test_the_prompt_explains_a_bottleneck_that_moved() -> None:
     }
     prompt = " ".join(JUDGE_SYSTEM_PROMPT.split())
     assert "bottleneck_moved" in prompt
-    assert f"fell by more than {MB_BOTTLENECK_SHIFT_PP} percentage points" in prompt
+    assert f"fell by more than {BOTTLENECK_SHIFT_PP} percentage points" in prompt
 
 
 def test_the_prompt_shows_no_event_when_none_happened() -> None:
@@ -637,6 +639,23 @@ def test_prompt_weighs_an_early_stop_against_the_explore_time_left() -> None:
 
     assert "refill the free slots rather than stop the session" in prose
     assert "an early stop is your judgement that the time left cannot be spent at all" in prose
+
+
+@pytest.mark.parametrize(
+    ("kind", "playbook", "version"),
+    [
+        (WorkloadKind.INFERENCEX, False, JUDGE_PROMPT_VERSION),
+        (WorkloadKind.INFERENCEX, True, PLAYBOOK_JUDGE_PROMPT_VERSION),
+        (WorkloadKind.AGENTX, False, AGENTX_JUDGE_PROMPT_VERSION),
+        (WorkloadKind.AGENTX, True, AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION),
+        (WorkloadKind.SCRIPTABLE, False, JUDGE_PROMPT_VERSION),
+        (WorkloadKind.SCRIPTABLE, True, PLAYBOOK_JUDGE_PROMPT_VERSION),
+    ],
+)
+def test_the_recorded_judge_prompt_version_is_that_of_the_system_prompt_the_session_is_judged_with(
+    kind: WorkloadKind, playbook: bool, version: str
+) -> None:
+    assert judge_prompt_version(kind, playbook=playbook) == version
 
 
 def test_the_prompt_version_is_derived_from_the_prompt_text() -> None:

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The experiment blackboard: the one shared store a multibranch session's branches, rule gate, integrator, toolbox and
+"""The experiment blackboard: the one shared store a session's branches, rule gate, integrator, toolbox and
 scheduler coordinate through, by its test records, claims with same-state dedup, branch logs, learnings and inbox.
 
 The other modules code against the protocols of :mod:`hyperloom.contracts.blackboard`; :class:`LocalBlackboard`

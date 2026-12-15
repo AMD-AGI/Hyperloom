@@ -193,11 +193,15 @@ def server_url(server: ServerConfig) -> str:
     return f"http://{server.host}:{server.port}"
 
 
+def inherited_env(server: ServerConfig) -> dict[str, str]:
+    """The host environment the round's children may see: the names ``server.env.inherit`` allows that are set."""
+    return {name: os.environ[name] for name in server.env_inherit if name in os.environ}
+
+
 def server_process_env(server: ServerConfig, framework: Framework, env: Mapping[str, str]) -> dict[str, str]:
     """Make the server environment with its launch settings winning over the allowed host variables."""
     excluded = framework_facts(framework).gpu_assignment_excludes
-    inherited = {name: os.environ[name] for name in server.env_inherit if name in os.environ}
-    return {name: value for name, value in {**inherited, **env}.items() if name not in excluded}
+    return {name: value for name, value in {**inherited_env(server), **env}.items() if name not in excluded}
 
 
 class ServerLifecycle:
@@ -371,4 +375,13 @@ class ServerLifecycle:
         return LogRange(self._log_start, self._log_start + copied)
 
 
-__all__ = ["Released", "Server", "ServerLaunch", "ServerLifecycle", "server_process_env", "server_url", "stop"]
+__all__ = [
+    "Released",
+    "Server",
+    "ServerLaunch",
+    "ServerLifecycle",
+    "inherited_env",
+    "server_process_env",
+    "server_url",
+    "stop",
+]

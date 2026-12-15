@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What ``hyperloom-multibranch hosted run`` reads from the host and writes back to it.
+"""What ``hyperloom hosted run`` reads from the host and writes back to it.
 
 The campaign spec maps onto the options of ``run`` (:func:`run_argv`), so a hosted session is built by the one builder
 of :class:`~hyperloom.session.settings.RunSettings` a command-line session is. Besides the common part
-the legacy entry validated, a multi-branch session needs ``multibranch.workload`` (``--workload``),
+:mod:`hyperloom.hosted.campaign` validates, a session needs ``multibranch.workload`` (``--workload``),
 ``workload.conc`` and ``workload.precision``; ``multibranch.inferencex_commit`` is ``--inferencex-commit``,
 ``multibranch.reference_script`` ``--reference-script``, ``multibranch.max_branches`` ``--max-branches``,
 ``multibranch.dev_leases`` ``--dev-leases``, each source of ``multibranch.autonomous_agents`` one
@@ -68,6 +68,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -85,19 +86,23 @@ from hyperloom_common.io import WriteOptions, atomic_write_json
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom_common.shared_storage import child_umask, make_shared_dirs, ownership
 from hyperloom.common.isolation.agent_isolation import IsolationRefused, layer_bwrap, require_agent_isolation
-from hyperloom.hosted.campaign import MEASUREMENT_LOCAL, CampaignSpec, parse_campaign
+from hyperloom.hosted.campaign import (
+    CARD_SETTING_NAMES,
+    MEASUREMENT_LOCAL,
+    POWER_NUMBERS,
+    CampaignSpec,
+    parse_campaign,
+)
 from hyperloom.hosted.entry import write_exit
-from hyperloom.hosted.host_info import GrantLimits as HostGrantLimits
 from hyperloom.hosted.host_info import HostInfo, Var
 from hyperloom.measure.pins import ImagePinError, active_image
-from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
+from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.toolbox import WorkloadKind
-from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.scheduling.budget import (
-    MB_CLOSE_GRACE_CAP_SECONDS,
+    CLOSE_GRACE_CAP_SECONDS,
     FinalWork,
 )
 from hyperloom.scheduling.final import sweep_unfinished
@@ -118,7 +123,7 @@ from hyperloom.session.environment import EnvironmentIncomplete
 from hyperloom.session.settings import RunSettings, Workload
 from hyperloom.session.specialist_reach import require_specialist_reach
 from hyperloom.scheduling.stops import SessionStopReason
-from hyperloom.toolbox.hosted_leases import GrantLimits, lease_shortfall
+from hyperloom.toolbox.hosted_leases import lease_shortfall
 from hyperloom.toolbox.resume_guard import BaselineNotReusable, check_hosted_baseline_reusable
 
 SESSION_FILE = "session.json"
@@ -142,7 +147,6 @@ RESTART_READER = "restart"
 #: :func:`~hyperloom.hosted.entry.write_exit`).
 _DURABLE = WriteOptions(fsync=True, shared=True)
 #: The values ``multibranch.agentx_objective`` takes, as ``run --agentx-objective`` does.
-_AGENTX_OBJECTIVES = tuple(objective.value for objective in AgentXObjective)
 _ENCODING = "utf-8"
 
 log = logging.getLogger(__name__)
@@ -175,20 +179,22 @@ def campaign_spec(host: HostInfo) -> CampaignSpec:
 
 def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[str]:
     """The ``run`` command line of ``spec``, its session lasting ``max_hours`` and running at most ``parallel_tests``
-    tests at once; every value is written ``--option=value`` so that one starting with ``-`` is no option.
+    tests at once; every value is written ``--option=value`` so that one starting with ``-`` is no option. The spec's
+    fields are typed by :func:`~hyperloom.hosted.campaign.parse_campaign`; ``run`` checks their ranges.
 
     Raises:
-        HostedRefused: When the spec lacks what a multi-branch session needs, naming each missing field, or sets a
-            launch field the session would not read.
+        HostedRefused: When the spec lacks what a session needs, naming each missing field, sets a field its workload
+            does not take, or sets a launch field the session would not read.
     """
 
-    section = _multibranch_section(spec.multibranch)
+    section = spec.multibranch or {}
     _refuse_launch_fields(spec)
+    _refuse_agentx_fields(spec)
     values: dict[str, Any] = {
         "model": spec.model_path,
         "framework": spec.framework_name,
         "gpu-type": spec.gpu_type,
-        "workload": section.get("workload"),
+        "workload": spec.workload,
         "tp": spec.tp,
         "conc": spec.conc,
         "precision": spec.precision,
@@ -201,112 +207,52 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
     missing = [field for option, field in required.items() if values[option] is None]
     if missing:
         raise HostedRefused(f"a multibranch run needs {', '.join(missing)}")
+    concs = spec.conc_sweep_concs
     values |= {
         "ep": spec.ep,
-        "inferencex-commit": _inferencex_commit(section.get("inferencex_commit")),
-        "reference-script": _reference_script(section.get("reference_script")),
+        "inferencex-commit": spec.inferencex_commit,
+        "reference-script": spec.reference_script,
         "max-hours": max_hours,
         "max-gpu-hours": spec.max_gpu_hours,
         "max-llm-usd": spec.max_llm_usd,
-        "max-branches": section.get("max_branches"),
-        "dev-leases": section.get("dev_leases"),
+        "max-branches": spec.max_branches,
+        "dev-leases": spec.dev_leases,
         "max-parallel-tests": min(spec.max_parallel_tests, parallel_tests),
-        **_agentx_values(section),
-        **_declared_values(section),
-        **_power_budget_values(section),
-        "xdit-model-name": _text(section, "xdit_model_name"),
-        "boot-budget-sec": _whole_seconds(section, "boot_budget_sec"),
-        "conc-sweep-concs": _conc_sweep_concs(section.get("conc_sweep_concs")),
-        "conc-sweep-parallel": section.get("conc_sweep_parallel"),
+        "agentx-duration-sec": spec.agentx_duration_sec,
+        "agentx-objective": spec.agentx_objective,
+        **{name.replace("_", "-"): getattr(spec, name) for name in (*POWER_NUMBERS, *CARD_SETTING_NAMES)},
+        "xdit-model-name": spec.xdit_model_name,
+        "boot-budget-sec": spec.boot_budget_sec,
+        "conc-sweep-concs": None if concs is None else ",".join(map(str, concs)),
+        "conc-sweep-parallel": spec.conc_sweep_parallel,
         "pin-server-args": _pin_server_args(section.get("pin_server_args")),
     }
     agents = [f"--autonomous-agent={source}" for source in _agent_sources(section.get("autonomous_agents"))]
-    switches = _switches(section)
-    held = ["--no-source-changes"] if spec.source_changes is False else []
     return [
         "run",
         *(f"--{option}={value}" for option, value in values.items() if value is not None),
         *agents,
-        *switches,
-        *held,
+        *_switches(spec),
+        *(["--no-source-changes"] if spec.source_changes is False else []),
     ]
 
 
-def _agentx_values(section: Mapping[str, Any]) -> dict[str, Any]:
-    """``multibranch.agentx_duration_sec`` and ``multibranch.agentx_objective`` as ``run``'s options; refused when
-    either is not of its type, or is given for a workload other than ``agentx``, as ``run`` refuses its options."""
+def _refuse_agentx_fields(spec: CampaignSpec) -> None:
+    """Refuse ``multibranch.agentx_duration_sec`` and ``multibranch.agentx_objective`` for a workload other than
+    ``agentx``, as ``run`` refuses its options."""
 
-    duration = _whole_seconds(section, "agentx_duration_sec")
-    objective = section.get("agentx_objective")
-    if objective is not None and objective not in _AGENTX_OBJECTIVES:
-        raise HostedRefused(f"multibranch.agentx_objective must be one of {', '.join(_AGENTX_OBJECTIVES)}")
     given = [
         field
-        for field, value in (("agentx_duration_sec", duration), ("agentx_objective", objective))
+        for field, value in (
+            ("agentx_duration_sec", spec.agentx_duration_sec),
+            ("agentx_objective", spec.agentx_objective),
+        )
         if value is not None
     ]
-    if given and section.get("workload") != WorkloadKind.AGENTX.value:
+    if given and spec.workload != WorkloadKind.AGENTX.value:
         raise HostedRefused(
             f"multibranch.{' and multibranch.'.join(given)} are taken by multibranch.workload 'agentx' only"
         )
-    return {"agentx-duration-sec": duration, "agentx-objective": objective}
-
-
-def _declared_values(section: Mapping[str, Any]) -> dict[str, Any]:
-    """What the spec declares the session's cards run at, as ``run``'s options of the same names: the numbers of
-    ``multibranch.gpu_power_cap_w``, ``gpu_sclk_max_mhz`` and ``node_power_limit_w`` and the names of
-    ``gpu_perf_level``, ``node_power_management`` and ``compute_partition_mode``; ``run`` checks each value."""
-
-    numbers = ("gpu_power_cap_w", "gpu_sclk_max_mhz", "node_power_limit_w")
-    names = ("gpu_perf_level", "node_power_management", "compute_partition_mode")
-    return {
-        **{field.replace("_", "-"): _number(section, field) for field in numbers},
-        **{field.replace("_", "-"): _text(section, field) for field in names},
-    }
-
-
-def _power_budget_values(section: Mapping[str, Any]) -> dict[str, Any]:
-    """The session's power budget, ``multibranch.max_power_w`` and ``multibranch.max_per_gpu_power_w``, as ``run``'s
-    options of the same names; ``run`` checks each value and the workload it is given for."""
-
-    return {field.replace("_", "-"): _number(section, field) for field in ("max_power_w", "max_per_gpu_power_w")}
-
-
-def _number(section: Mapping[str, Any], field: str) -> float | None:
-    """``multibranch.<field>``, a number when given; ``run`` checks its range."""
-
-    value = section.get(field)
-    if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
-        raise HostedRefused(f"multibranch.{field} must be a number")
-    return value
-
-
-def _text(section: Mapping[str, Any], field: str) -> str | None:
-    """``multibranch.<field>``, a non-empty string when given; ``run`` checks the workload takes it."""
-
-    value = section.get(field)
-    if value is not None and (not isinstance(value, str) or not value.strip()):
-        raise HostedRefused(f"multibranch.{field} must be a non-empty string")
-    return value
-
-
-def _whole_seconds(section: Mapping[str, Any], field: str) -> int | None:
-    """``multibranch.<field>``, a positive whole number of seconds when given; ``run`` checks its range."""
-
-    seconds = section.get(field)
-    if seconds is not None and (isinstance(seconds, bool) or not isinstance(seconds, int) or seconds <= 0):
-        raise HostedRefused(f"multibranch.{field} must be a positive whole number of seconds")
-    return seconds
-
-
-def _conc_sweep_concs(concs: object) -> str | None:
-    """``multibranch.conc_sweep_concs``, a list of positive whole concurrencies, as ``run``'s ``C1,C2,...``."""
-
-    if concs is None:
-        return None
-    if not isinstance(concs, list) or not all(isinstance(c, int) and not isinstance(c, bool) and c > 0 for c in concs):
-        raise HostedRefused("multibranch.conc_sweep_concs must be a list of positive whole concurrencies")
-    return ",".join(map(str, concs))
 
 
 def _pin_server_args(names: object) -> str | None:
@@ -324,29 +270,13 @@ def _flag_name(name: object) -> bool:
     return isinstance(name, str) and bool(name.strip()) and "," not in name
 
 
-def _switches(section: Mapping[str, Any]) -> list[str]:
-    """The on/off options of ``section``: ``multibranch.conc_sweep`` as ``--[no-]enable-conc-sweep``, nothing when the
+def _switches(spec: CampaignSpec) -> list[str]:
+    """The on/off options of the spec: ``multibranch.conc_sweep`` as ``--[no-]enable-conc-sweep``, nothing when the
     spec leaves it to ``run``'s default (on), and ``multibranch.allow_shared_npm_node`` as ``--allow-shared-npm-node``
     when ``true``."""
 
-    sweep, shared = section.get("conc_sweep"), section.get("allow_shared_npm_node")
-    for field, value in (("conc_sweep", sweep), ("allow_shared_npm_node", shared)):
-        if value is not None and not isinstance(value, bool):
-            raise HostedRefused(f"multibranch.{field} must be true or false")
-    sweeps = [] if sweep is None else ["--enable-conc-sweep" if sweep else "--no-enable-conc-sweep"]
-    return [*sweeps, *(["--allow-shared-npm-node"] if shared else [])]
-
-
-def _inferencex_commit(commit: object) -> str | None:
-    if commit is not None and not isinstance(commit, str):
-        raise HostedRefused("multibranch.inferencex_commit must be a string")
-    return commit
-
-
-def _reference_script(path: object) -> str | None:
-    if path is not None and (not isinstance(path, str) or not path.strip()):
-        raise HostedRefused("multibranch.reference_script must be the path of a launch script")
-    return path
+    sweep = [] if spec.conc_sweep is None else ["--enable-conc-sweep" if spec.conc_sweep else "--no-enable-conc-sweep"]
+    return [*sweep, *(["--allow-shared-npm-node"] if spec.allow_shared_npm_node else [])]
 
 
 def _refuse_launch_fields(spec: CampaignSpec) -> None:
@@ -411,7 +341,7 @@ def _refuse_unlendable(host: HostInfo, tp: int) -> None:
             f"dev sandboxes and autonomous agents need a dev template of the session's {tp} cards in"
             f" {Var.SANDBOX_TEMPLATES}; its dev templates serve {sorted(templates)}"
         )
-    grant = toolbox_grant(host.grant_limits)
+    grant = host.sandbox_grant()
     shortfall = None if grant is None else lease_shortfall(grant, tp)
     if shortfall is not None:
         raise HostedRefused(f"dev sandboxes and autonomous agents cannot run in this grant: {shortfall}")
@@ -468,54 +398,20 @@ def require_hosted_isolation(spec: CampaignSpec, env: Mapping[str, str]) -> None
         raise PeersUnavailable(f"a hosted run launches nothing unconfined beside its credentials, and here {problems}")
 
 
-def _multibranch_section(section: object) -> dict[str, Any]:
-    if section is None:
-        return {}
-    if not isinstance(section, dict):
-        raise HostedRefused("multibranch must be an object")
-    return section
-
-
 def grant_tests_that_fit(host: HostInfo) -> Callable[[int], int]:
     """How many tests of a TP the grant ``host`` holds runs at once, as the hosted toolbox runs them; raises ValueError
-    when one does not fit, ImportError without the ``hosted`` extra."""
+    when the grant states only its runtime (:meth:`~hyperloom.hosted.host_info.HostInfo.sandbox_grant`) or one test
+    does not fit, ImportError without the ``hosted`` extra."""
 
-    # hosted_toolbox loads the sandbox SDK, which only the hosted extra installs.
+    # hosted_toolbox loads the sandbox SDK, which only the hosted extra installs: a run without it ends here.
     from hyperloom.toolbox.hosted_toolbox import parallel_tests_for
 
-    grant = toolbox_grant(host.grant_limits)
-
-    def tests_that_fit(tp: int) -> int:
-        return parallel_tests_for(grant, tp)
-
-    return tests_that_fit
-
-
-def toolbox_grant(limits: HostGrantLimits | None) -> GrantLimits | None:
-    """The grant ``limits`` as the hosted toolbox reads it, ``None`` when the host gave none.
-
-    Raises:
-        HostedRefused: When the grant states only some of its totals: the toolbox needs all of them or none.
-        ValueError: When a total is below what one test needs.
-    """
-
-    if limits is None:
-        return None
-    totals = {
-        "max_sandboxes": limits.max_sandboxes,
-        "max_gpus": limits.max_gpus,
-        "gpu_hours": limits.gpu_hours,
-        "max_runtime_sec": limits.max_runtime_sec,
-    }
-    unstated = [name for name, total in totals.items() if total is None]
-    if unstated:
-        raise HostedRefused(f"{Var.GRANT_LIMITS} states no {', '.join(unstated)}; a hosted session needs all or none")
-    return GrantLimits(**totals)  # type: ignore[arg-type]
+    return functools.partial(parallel_tests_for, host.sandbox_grant())
 
 
 @dataclass(frozen=True)
 class GrantDeadline:
-    """The seconds left in the grant, ``None`` when it states no runtime."""
+    """The seconds left in the grant, ``None`` when the host gave none."""
 
     left_sec: float | None
 
@@ -523,7 +419,7 @@ class GrantDeadline:
     def stop_after_sec(self) -> float | None:
         """When the process is sent SIGTERM, in seconds from now: one CLOSE grace before the grant ends."""
 
-        return None if self.left_sec is None else self.left_sec - MB_CLOSE_GRACE_CAP_SECONDS
+        return None if self.left_sec is None else self.left_sec - CLOSE_GRACE_CAP_SECONDS
 
     def session_hours(self, spec_hours: float) -> float:
         """``spec_hours``, cut so that the session's hard stop -- its deadline and one CLOSE grace -- comes a margin
@@ -535,11 +431,11 @@ class GrantDeadline:
 
         if self.left_sec is None:
             return spec_hours
-        usable = self.left_sec - MB_CLOSE_GRACE_CAP_SECONDS - GRANT_MARGIN_SECONDS
+        usable = self.left_sec - CLOSE_GRACE_CAP_SECONDS - GRANT_MARGIN_SECONDS
         if usable <= 0:
             raise HostedRefused(
                 f"the grant has {max(self.left_sec, 0.0):.0f} s left, no more than a CLOSE grace of"
-                f" {MB_CLOSE_GRACE_CAP_SECONDS:.0f} s and a margin of {GRANT_MARGIN_SECONDS:.0f} s"
+                f" {CLOSE_GRACE_CAP_SECONDS:.0f} s and a margin of {GRANT_MARGIN_SECONDS:.0f} s"
             )
         usable_hours = usable / SECONDS_PER_HOUR
         return min(spec_hours, usable_hours) if spec_hours else usable_hours
@@ -549,7 +445,7 @@ def grant_deadline(host: HostInfo, now: datetime) -> GrantDeadline:
     """How much of the grant ``host`` states is left at ``now``: its runtime from when the run was created."""
 
     limits = host.grant_limits
-    if limits is None or limits.max_runtime_sec is None:
+    if limits is None:
         return GrantDeadline(None)
     return GrantDeadline(limits.max_runtime_sec - (now - host.run_created_at).total_seconds())
 
@@ -584,7 +480,7 @@ class GrantEnd:
         """When the session's tests must have ended: when the process is sent SIGTERM, one CLOSE grace before the
         grant ends (:attr:`GrantDeadline.stop_after_sec`), which ends FINAL."""
 
-        return self.at - MB_CLOSE_GRACE_CAP_SECONDS
+        return self.at - CLOSE_GRACE_CAP_SECONDS
 
     def explore_cap(self, work: FinalWork) -> float:
         """The latest EXPLORE may end at for FINAL to end a margin before :attr:`tests_end_by`, given the validation
@@ -594,17 +490,17 @@ class GrantEnd:
 
 
 def grant_end(host: HostInfo) -> GrantEnd | None:
-    """When the grant ``host`` states ends, ``None`` when it states no runtime. Every start of the run reads the same
+    """When the grant ``host`` states ends, ``None`` when the host gave none. Every start of the run reads the same
     creation time, so a restart's grant ends when its first start's did."""
 
     limits = host.grant_limits
-    if limits is None or limits.max_runtime_sec is None:
+    if limits is None:
         return None
     return GrantEnd(host.run_created_at.timestamp() + limits.max_runtime_sec)
 
 
 def grant_tests_end_by(host: HostInfo) -> float | None:
-    """:attr:`GrantEnd.tests_end_by` of ``host``'s grant, ``None`` without a grant runtime."""
+    """:attr:`GrantEnd.tests_end_by` of ``host``'s grant, ``None`` without a grant."""
 
     end = grant_end(host)
     return None if end is None else end.tests_end_by
@@ -617,13 +513,6 @@ def arm_grant_stop(seconds: float) -> threading.Timer:
     timer.daemon = True
     timer.start()
     return timer
-
-
-def stop_before_grant_ends(deadline: GrantDeadline) -> None:
-    """Arm this process's stop one CLOSE grace before ``deadline``'s grant ends (at once if passed; never untimed)."""
-
-    if deadline.stop_after_sec is not None:
-        arm_grant_stop(max(0.0, deadline.stop_after_sec))
 
 
 @dataclass(frozen=True)
@@ -970,11 +859,9 @@ __all__ = [
     "run_argv",
     "share_with_the_group",
     "started_session",
-    "stop_before_grant_ends",
     "sweep_stop_reason",
     "swept_session",
     "take_over_earlier_session",
     "take_over_swept_session",
-    "toolbox_grant",
     "write_final_exit",
 ]

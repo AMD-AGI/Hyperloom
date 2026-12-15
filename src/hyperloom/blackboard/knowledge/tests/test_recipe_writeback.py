@@ -71,11 +71,9 @@ def _sha(content: bytes) -> str:
 
 @pytest.fixture
 def final(tmp_path: Path) -> FinalRecipe:
-    checkout = tmp_path / "checkout"
-    (checkout / "patch" / "vllm").mkdir(parents=True)
-    (checkout / "kernel" / "gemm").mkdir(parents=True)
-    (checkout / "patch" / "vllm" / "0001-moe.patch").write_bytes(PATCH)
-    (checkout / "kernel" / "gemm" / "moe.json").write_bytes(KERNEL)
+    blobs = LocalBlobStore(tmp_path / "blobs")
+    blobs.put(PATCH)
+    blobs.put(KERNEL)
     recipe = Recipe(
         base_image_digest="rocm/vllm@sha256:" + "a" * 64,
         launch=LaunchConfig(server_args="--max-num-seqs 256"),
@@ -89,7 +87,7 @@ def final(tmp_path: Path) -> FinalRecipe:
         ),
         kernels=(KernelArtifact(KernelKind.GEMM, "moe_e8", "kernel/gemm/moe.json", _sha(KERNEL)),),
     )
-    return FinalRecipe("i1", recipe, checkout, METRIC, ImageSource.STACK)
+    return FinalRecipe("i1", recipe, METRIC, ImageSource.STACK, blobs)
 
 
 def _champion(value: float) -> dict[str, object]:
@@ -303,42 +301,23 @@ def test_a_write_the_kb_store_refuses_is_logged_as_an_error_and_raised(
     assert (store.knowledge, store.promoted) == (None, None)
 
 
-def test_a_file_that_differs_from_its_pinned_hash_stops_the_write(
+def test_a_blob_that_differs_from_its_pinned_hash_stops_the_write(
     snapshot: BlackboardSnapshot, final: FinalRecipe
 ) -> None:
-    (final.files_root / "kernel" / "gemm" / "moe.json").write_bytes(b"{}")
+    blob = final.blobs.root / _sha(KERNEL)
+    blob.chmod(0o644)
+    blob.write_bytes(b"{}")
     store = FakeRecipeStore()
 
-    with pytest.raises(RecipeError, match="the recipe pins"):
-        publish_final_recipe(RemoteRecipeClient(store), snapshot, final)
-    (final.files_root / "kernel" / "gemm" / "moe.json").unlink()
-    with pytest.raises(RecipeError, match="not in the checkout"):
+    with pytest.raises(RecipeError, match="does not hash to its address"):
         publish_final_recipe(RemoteRecipeClient(store), snapshot, final)
     assert store.uploads == {}
-
-
-def test_with_the_session_blob_store_the_files_come_from_it_by_hash(
-    snapshot: BlackboardSnapshot, final: FinalRecipe, tmp_path: Path
-) -> None:
-    blobs = LocalBlobStore(tmp_path / "blobs")
-    blobs.put(PATCH)
-    blobs.put(KERNEL)
-    empty_checkout = tmp_path / "recipe-only"
-    empty_checkout.mkdir()
-    store = FakeRecipeStore(champion=_champion(1000.0))
-
-    outcome = publish_final_recipe(
-        RemoteRecipeClient(store), snapshot, dataclasses.replace(final, files_root=empty_checkout, blobs=blobs)
-    )
-
-    assert outcome.status == "written"
-    assert store.uploads == {OVERLAY: PATCH, "kernel/gemm/moe.json": KERNEL}
 
 
 def test_a_blob_missing_from_the_store_stops_the_write(
     snapshot: BlackboardSnapshot, final: FinalRecipe, tmp_path: Path
 ) -> None:
-    blobs = LocalBlobStore(tmp_path / "blobs")
+    blobs = LocalBlobStore(tmp_path / "other-blobs")
     blobs.put(PATCH)
     store = FakeRecipeStore()
 
@@ -475,6 +454,15 @@ def test_a_recipe_other_than_the_one_the_blackboard_recorded_is_not_written(
 
     assert (refused.status, refused.reason) == ("skipped", "recipe_digest_mismatch")
     assert written.status == "written"
+
+
+def test_the_published_server_args_carry_no_credential(snapshot: BlackboardSnapshot, final: FinalRecipe) -> None:
+    store = FakeRecipeStore(champion=_champion(1000.0))
+    launch = LaunchConfig(server_args="--max-num-seqs 256 --api-key secret")
+    keyed = dataclasses.replace(final, recipe=dataclasses.replace(final.recipe, launch=launch))
+
+    assert publish_final_recipe(RemoteRecipeClient(store), snapshot, keyed).status == "written"
+    assert store.knowledge["value"]["config"]["extra_server_args"] == "--max-num-seqs 256"
 
 
 def test_a_recipe_that_leaves_part_of_the_measured_environment_out_is_not_written(

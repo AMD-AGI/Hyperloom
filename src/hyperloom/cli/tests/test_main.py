@@ -77,7 +77,7 @@ def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.
     assert cli.main(["--help"]) == 0
     listed = {line.split()[0] for line in capsys.readouterr().out.splitlines() if line.startswith("  ")}
     assert listed == set(
-        "setup check run final-only review enablement conc-sweep quantize hosted engine workflow".split()
+        "setup check run final-only review inspect enablement conc-sweep quantize hosted engine workflow".split()
     )
 
 
@@ -121,6 +121,7 @@ def test_run_is_a_one_branch_run_of_the_session_command_in_this_process_with_thi
         ["run", "--res=s"],
         ["final-only", "s"],
         ["review", "--session", "s", "approve"],
+        ["inspect", "--session-dir", "s", "--replay"],
         ["conc-sweep", "s", "--conc-sweep-concs", "1,2"],
         ["enablement", "--model", "m", "--out", "d"],
     ],

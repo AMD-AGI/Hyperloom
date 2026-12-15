@@ -174,7 +174,7 @@ class TestEntrypointAndCheckout:
         """The operator's only channel for their own knobs has to land in envs."""
         from hyperloom.rounds.workload import framework_runtime as fr
 
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", '{"MYFW_STEPS": "50", "MYFW_CKPT": "/w/x.pt"}')
+        monkeypatch.setenv("HYPERLOOM_EXTRA_ENV", '{"MYFW_STEPS": "50", "MYFW_CKPT": "/w/x.pt"}')
         bench, envs = self._bench(), {}
         fr.apply_scriptable_runtime_defaults(bench, envs, gpu_type="mi355x", explicit_benchmark_script=False)
         assert envs["MYFW_STEPS"] == "50"
@@ -184,7 +184,7 @@ class TestEntrypointAndCheckout:
         """setdefault, not overwrite: a variant's override still has to win."""
         from hyperloom.rounds.workload import framework_runtime as fr
 
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", '{"MYFW_STEPS": "50"}')
+        monkeypatch.setenv("HYPERLOOM_EXTRA_ENV", '{"MYFW_STEPS": "50"}')
         bench, envs = self._bench(), {"MYFW_STEPS": "4"}
         fr.apply_scriptable_runtime_defaults(bench, envs, gpu_type="mi355x", explicit_benchmark_script=False)
         assert envs["MYFW_STEPS"] == "4"
@@ -192,7 +192,7 @@ class TestEntrypointAndCheckout:
     def test_an_unparseable_pin_does_not_take_the_run_down(self, monkeypatch):
         from hyperloom.rounds.workload import framework_runtime as fr
 
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "{not json")
+        monkeypatch.setenv("HYPERLOOM_EXTRA_ENV", "{not json")
         bench, envs = self._bench(), {}
         fr.apply_scriptable_runtime_defaults(bench, envs, gpu_type="mi355x", explicit_benchmark_script=False)
         assert envs == {}
@@ -200,7 +200,7 @@ class TestEntrypointAndCheckout:
     def test_extra_env_pins_stay_out_of_other_frameworks(self, monkeypatch):
         from hyperloom.rounds.workload import framework_runtime as fr
 
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", '{"MYFW_STEPS": "50"}')
+        monkeypatch.setenv("HYPERLOOM_EXTRA_ENV", '{"MYFW_STEPS": "50"}')
         envs: dict = {}
         fr.apply_scriptable_runtime_defaults(
             {"framework": "xdit"}, envs, gpu_type="mi355x", explicit_benchmark_script=False

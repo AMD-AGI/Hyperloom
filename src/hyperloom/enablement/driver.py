@@ -28,11 +28,11 @@ from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
-from hyperloom.enablement.bringup import check_environment, round_advanced, write_trees
+from hyperloom.enablement.bringup import missing_checkpoint, round_advanced, write_trees
 from hyperloom.enablement.bringup.launch import LaunchNotHandedOver, measured_base
 from hyperloom.enablement.bringup.mandate import build_mandate
 from hyperloom.enablement.bringup.trees import TreeIdentity, tree_roots
-from hyperloom.common.bringup import BootObservation
+from hyperloom.enablement.bringup.boot_observation import BootObservation
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.enablement.artifacts import ArtifactRefused, artifact_changes
@@ -179,9 +179,8 @@ class Driver:
 
     async def run(self) -> Ending:
         """Try the baseline and repair it; returns once the combo is enabled or the repair stops."""
-        fault = check_environment(model=self.combo.workload.model)
-        if fault.terminal:
-            return self.stopped(StopReason.ENVIRONMENT_FAULT, fault.detail)
+        if fault := missing_checkpoint(self.combo.workload.model):
+            return self.stopped(StopReason.ENVIRONMENT_FAULT, fault)
         write_trees(self.combo.trees, self.records.directory)
         try:
             self._last = await self._graded(RecipeDelta())

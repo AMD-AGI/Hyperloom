@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from inference_suite.compose import GPU_MASK_ENV, Refusal, compose
+from hyperloom_common.visible_devices import ROCR_LEVEL_VARS
+from inference_suite.compose import Refusal, compose
 from inference_suite.contracts import ProfileConfig, WorkloadKind
 from inference_suite.contracts.base_launch import Workload
 from inference_suite.contracts.config import PromptDataset
@@ -118,7 +119,7 @@ def test_the_guard_assigns_the_cards_through_hrx_beside_the_rocr_mask(launch):
         _ASSIGNMENT,
         LayerSource.GUARD,
     )
-    assert GPU_MASK_ENV in sources
+    assert ROCR_LEVEL_VARS[0] in sources
 
 
 def test_a_launch_script_keeps_its_flags_and_leaves_the_address_to_the_runner():

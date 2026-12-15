@@ -22,18 +22,15 @@ import pytest
 from hyperloom.contracts.measurement import Purpose, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.hosted.mcp_server import (
-    SPECIALIST_KIND,
     CallContext,
     McpPrincipal,
     McpServer,
-    McpServerConfig,
     ReplyCall,
 )
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.blackboard.vocab import InboxKind
 from hyperloom.contracts.blackboard.records import InboxItem, InboxPage, StartupBrief
 from hyperloom.contracts.toolbox import (
-    SCOPE_SPECIALIST,
     Backpressure,
     BuildState,
     BuildStatus,
@@ -138,7 +135,7 @@ async def seeded(tmp_path: Path) -> tuple[Path, FakeClock]:
 def _running(seeded: tuple[Path, FakeClock], options: SpecialistToolOptions) -> Iterator[Rig]:
     root, clock = seeded
     toolbox = FakeToolbox()
-    server = McpServer(McpServerConfig(), campaign="camp")
+    server = McpServer(campaign="camp")
 
     def blackboards(branch: str) -> LocalBlackboard:
         return LocalBlackboard(root, Writer(Role.SPECIALIST_RUNTIME, branch, branch), clock=clock)
@@ -601,7 +598,7 @@ def test_blackboard_errors_are_error_results(rig: Rig) -> None:
 
 
 def test_missing_wrong_and_revoked_tokens(rig: Rig) -> None:
-    grant = McpSpecialistTokens(rig.server).issue("s1", frozenset({SCOPE_SPECIALIST}))
+    grant = McpSpecialistTokens(rig.server).issue("s1")
     assert rig.call(grant.token, "queue_state")[0] == 200
     assert rig.call(None, "queue_state")[0] == 401
     assert rig.call("wrong-token-0123456789", "queue_state")[0] == 401
@@ -614,32 +611,25 @@ def test_unknown_tool_over_http(rig: Rig) -> None:
 
 def test_tokens_are_per_branch_stable_across_issue_and_gone_after_revoke(rig: Rig) -> None:
     tokens = McpSpecialistTokens(rig.server)
-    scopes = frozenset({SCOPE_SPECIALIST})
-    grant = tokens.issue("s1", scopes)
+    grant = tokens.issue("s1")
     assert (grant.url, grant.token_env) == (rig.server.url, SPECIALIST_TOKEN_ENV)
     assert grant.token not in repr(grant)
-    assert tokens.issue("s1", scopes) == grant  # a restarted specialist keeps its token
-    other = tokens.issue("s2", scopes)
+    assert tokens.issue("s1") == grant  # a restarted specialist keeps its token
+    other = tokens.issue("s2")
     assert other.token != grant.token
     tokens.revoke("s1")
     assert rig.call(grant.token, "queue_state")[0] == 401
     assert rig.call(other.token, "queue_state")[0] == 200
-    fresh = tokens.issue("s1", scopes)
+    fresh = tokens.issue("s1")
     assert fresh.token != grant.token and rig.call(fresh.token, "queue_state")[0] == 200
     tokens.revoke("s1")
     tokens.revoke("s1")  # revoking twice is harmless
 
 
 def test_the_token_acts_for_the_branch_it_was_issued_for(rig: Rig) -> None:
-    grant = McpSpecialistTokens(rig.server).issue("s1", frozenset({SCOPE_SPECIALIST}))
+    grant = McpSpecialistTokens(rig.server).issue("s1")
     rig.ok(grant.token, "submit_test", kind="test", purpose="explore", parent_commit="c1")
     assert rig.toolbox.submitted[-1].branch_id == "s1"
-
-
-def test_a_token_cannot_be_issued_with_host_scope_or_no_scope(rig: Rig) -> None:
-    for scopes in (frozenset({"host"}), frozenset(), frozenset({"specialist", "host"}), frozenset({"admin"})):
-        with pytest.raises(ValueError, match="issued scopes"):
-            McpSpecialistTokens(rig.server).issue("s1", scopes)
 
 
 def test_jsonable_turns_contract_objects_into_json_data() -> None:
@@ -664,16 +654,13 @@ def test_jsonable_turns_contract_objects_into_json_data() -> None:
 
 
 def test_the_grants_heartbeat_sink_beats_during_a_blocking_call_over_http(rig: Rig) -> None:
-    server = McpServer(McpServerConfig(), campaign="camp", heartbeat_seconds=0.1)
+    server = McpServer(campaign="camp", heartbeat_seconds=0.1)
     server.register(
-        "block",
-        schema={"type": "object"},
-        handler=lambda arguments, ctx: time.sleep(0.65) or {"done": True},
-        scopes={SCOPE_SPECIALIST},
+        "block", schema={"type": "object"}, handler=lambda arguments, ctx: time.sleep(0.65) or {"done": True}
     )
     server.start()
     try:
-        grant = McpSpecialistTokens(server).issue("s1", frozenset({SCOPE_SPECIALIST}))
+        grant = McpSpecialistTokens(server).issue("s1")
         beats: list[int] = []
         grant.heartbeat_sink(lambda: beats.append(1))
         request = urllib.request.Request(
@@ -716,7 +703,7 @@ async def test_toolbox_calls_run_on_the_loop_the_toolbox_was_registered_from() -
             seen.append(asyncio.get_running_loop())
             return await super().queue_state()
 
-    server = McpServer(McpServerConfig(), campaign="camp")
+    server = McpServer(campaign="camp")
     toolbox = LoopRecordingToolbox()
 
     class Blackboards:
@@ -1020,7 +1007,7 @@ class ScriptedInbox:
 
 
 def _scripted_rig(inbox: ScriptedInbox) -> Rig:
-    server = McpServer(McpServerConfig(), campaign="camp")
+    server = McpServer(campaign="camp")
     register_specialist_tools(server, toolbox=FakeToolbox(), blackboards=lambda branch: inbox)  # type: ignore[arg-type,return-value]
     server.start()
     return Rig(server, FakeToolbox(), Path(), FakeClock())
@@ -1086,7 +1073,7 @@ class CursorInbox:
         return InboxPage(tuple(self.items[start:]), f"at-{len(self.items)}")
 
 
-_S1 = McpPrincipal(SPECIALIST_KIND, "specialist-s1", "s1", "camp", frozenset({SCOPE_SPECIALIST}))
+_S1 = McpPrincipal("specialist-s1", "s1", "camp")
 
 
 async def _unread(inbox: CursorInbox, cursor: str) -> tuple[InboxItem, ...]:

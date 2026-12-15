@@ -27,7 +27,7 @@ from typing import Any
 
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
-from hyperloom.common.launch_credentials import credentials_in_the_clear
+from hyperloom.launch.launch_credentials import credentials_in_the_clear
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure.checkpoint import CheckpointPlan
@@ -48,12 +48,12 @@ from hyperloom.measure.docs import (
     SHA256_RE,
     DocumentError,
     Reader,
-    canonical_json,
     env_name,
     parse_json_object,
     relative_path,
     string_map,
 )
+from hyperloom_common.jsonio import canonical_json
 
 SPEC_SCHEMA = "hyperloom.measurement-spec/v2"
 #: The most bytes the carried base launch may take as canonical JSON; a resolved base is a few KiB, and the sheet is
