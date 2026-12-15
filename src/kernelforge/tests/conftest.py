@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 import kernelforge
-from hyperloom_common.checkout import checkout_of
+from hyperloom_common.checkout import checkout_of, import_roots
 
 #: Root of the installed package. Everything under it is read-only at runtime:
 #: it may live in a root-owned site-packages and is replaced wholesale on
@@ -27,14 +27,19 @@ _PACKAGE_PREFIX = str(PACKAGE_ROOT) + os.sep
 #: ``site-packages`` under a wheel install.
 SRC_ROOT = PACKAGE_ROOT.parent
 
+#: Every directory a process imports the app from: ``SRC_ROOT`` first, then the others a checkout holds
+#: packages in. ``SRC_ROOT`` alone under a wheel install and in a checkout that keeps the packages together.
+IMPORT_ROOTS = import_roots(PACKAGE_ROOT)
+
 
 @pytest.fixture(scope="session", autouse=True)
-def _src_root_on_child_pythonpath() -> None:
+def _import_roots_on_child_pythonpath() -> None:
     """Extend pytest's in-process ``pythonpath`` to subprocesses."""
     existing = os.environ.get("PYTHONPATH", "")
     parts = [part for part in existing.split(os.pathsep) if part]
-    if str(SRC_ROOT) not in parts:
-        os.environ["PYTHONPATH"] = os.pathsep.join([str(SRC_ROOT), *parts])
+    missing = [str(root) for root in IMPORT_ROOTS if str(root) not in parts]
+    if missing:
+        os.environ["PYTHONPATH"] = os.pathsep.join([*missing, *parts])
 
 
 #: Repository root, or ``None`` under a wheel install. Tests that genuinely need
