@@ -819,6 +819,12 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
   must hold it in its own environment, given by whoever starts the container there; a command that names one the
   node lacks is refused there, with the missing names. `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` does not
   withhold a credential on a node: a command there has what the node's container was given.
+- **A command on a node finds what a command at home finds.** It is given this machine's `PATH` before the node's
+  container's own, so `python3` in a branch's command there is the session's interpreter, and the session's tools
+  and the agent's CLI are found where a command at home finds them. The node's container must have them at the
+  same paths, which it has when it is what the home's is: the same image and the same install. An agent's install
+  runs `python3 -m pip`, and with the image's own interpreter it would write to the image's packages, which the
+  session's account cannot.
 - **The home node** is not in the file: its cards are the session's own.
 - **Where an agent's branch is placed:** on another node first, while that node has the lease's cards free (a lease
   is `--tp` cards); then at home, when home's cards can take the lease and still leave one test's cards; else it
@@ -834,11 +840,12 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
   just wrote there, has no process on the cards it was given with, and those cards read as the session declares its
   own. It also holds each credential the session names, and `HF_TOKEN` when this environment holds it for a
   measured server; it can read the model where that is a path, and what the gate's client reads (the staged tools,
-  a dataset's prompts, an AgentX round's trace corpus, the packages its command runs with); and its clock is
-  within 30 s of the home's. A node with a problem is left out, with the problem in the log and in
-  `MB-toolbox/nodes/nodes.json`, which names the home node too and says what each node was asked (`asked`: the
-  paths and the credentials' names) and what none was (`not_asked`: paths the session names that are not there at
-  home). With no node that passes, the log says so once and every branch runs at home.
+  a dataset's prompts, an AgentX round's trace corpus, the packages its command runs with); it has the programs a
+  branch's commands run by name, the session's `python3` and the agent's CLI, at the paths this machine's `PATH`
+  finds them, where the session's account can run them; and its clock is within 30 s of the home's. A node with a
+  problem is left out, with the problem in the log and in `MB-toolbox/nodes/nodes.json`, which names the home node
+  too and says what each node was asked (`asked`: the paths, the credentials' names and, under `runs`, those
+  programs) and what none was (`not_asked`: paths the session names that are not there at home). With no node that passes, the log says so once and every branch runs at home.
 - **A node that stops answering** takes no further branch in that leg: one that answers no call for ten minutes,
   or on which a branch's processes could not be confirmed ended.
 - **What a node needs and the session does not prove:** its own way out to the LLM gateway and, unless the image
