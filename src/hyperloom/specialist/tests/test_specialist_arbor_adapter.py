@@ -783,8 +783,8 @@ def test_arbor_is_given_mb_s_rules_as_directives_the_dossier_copies(
     fixed, kept, launch, accuracy = rules
     assert launch == agentx_rules[2]
     assert "a flag is '-' or '--', a letter or digit, then letters, digits, '_', '.' and '-'" in launch
-    assert unlaunchable_flags(["--kernel-config.ir_op_priority.rms_norm+=native"]), "MB's own check refuses that word"
-    assert not unlaunchable_flags(["--kernel-config", '{"ir_op_priority": {"rms_norm": ["native"]}}'])
+    assert unlaunchable_flags(["--some-config.its.list+=one"]), "MB's own check refuses a flag that appends"
+    assert not unlaunchable_flags(["--some-config", '{"its": {"list": ["one"]}}']), "and takes its JSON value"
     assert "inferencex at concurrency 8, isl 1024, osl 1024" in fixed
     owned = fixed.split("A change never sets ")[1].split(": MB owns them")[0].split(", ")
     assert measurement_envs(owned) == owned and {"ISL", "CONC", "DATASET_PATH"} <= set(owned)
