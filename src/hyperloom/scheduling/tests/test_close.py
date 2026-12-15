@@ -334,7 +334,7 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     assert "Chosen: integration `i1`" in markdown
     header = (
         f"| candidate | commit | eligible | {METRIC} at conc 64 | gain over baseline % | reproduced | vs its record % "
-        "| refused by | waived for the root | regression cases | degraded concs | error |"
+        "| refused by | waived (the root, or a record of another node) | regression cases | degraded concs | error |"
     )
     assert header in markdown
     assert f"Experiences: {DISABLED} {NO_KB}" in markdown

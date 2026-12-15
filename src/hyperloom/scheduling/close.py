@@ -141,7 +141,8 @@ def _final_lines(final: FinalChoice | None) -> list[str]:
     head = f"Chosen: {chosen.label} `{chosen.commit}` on {chosen.branch}" if chosen else "Chosen: none"
     header = (
         f"| candidate | commit | eligible | {final.metric} at conc {final.primary_conc} | gain over baseline % "
-        "| reproduced | vs its record % | refused by | waived for the root | regression cases | degraded concs | error |"
+        "| reproduced | vs its record % | refused by | waived (the root, or a record of another node) | regression cases "
+        "| degraded concs | error |"
     )
     lines = [head, f"Reason: {final.reason}", "", header, "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for check in final.checks:
