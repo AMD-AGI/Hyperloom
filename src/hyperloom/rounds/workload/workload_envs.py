@@ -85,7 +85,7 @@ from ..serving.server_argv import (
     seal_server_argv,
     server_trusts_remote_code,
 )
-from ..profile_setup import _profiler_bound_holds, _profiler_flag_value, apply_atom_profile
+from ..profile_setup import SGLANG_GRAPH_PROFILE_FLAG, _profiler_bound_holds, _profiler_flag_value, apply_atom_profile
 from ..profile_setup import fit_capture_to_speculative
 from .agentx_switch import agentx_env_for_conc, apply_agentx_switch
 from .framework_runtime import (
@@ -104,19 +104,13 @@ log = logging.getLogger(__name__)
 
 _XDIT_EXTRA_ARGS_ENV = framework_registry.extra_args_env("xdit")
 
-# SGLang graph-capture profiling flag shipped by the profile YAML, and the
-# eager flag that makes it a no-op. Literals rather than an import from
-# ``baseline``: that module imports this one, so the dependency only goes one
-# way.
-_SGLANG_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
-
 
 def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
     """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when the disable flags leave no graph
     capture to profile."""
     if not sglang_graph_disabled(tokens):
         return tokens
-    return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
+    return [token for token in tokens if token != SGLANG_GRAPH_PROFILE_FLAG]
 
 
 # The scriptable quality gate's reference artifact: the baseline writes it via
@@ -529,7 +523,7 @@ def _settle_merged_server_args(bench: dict[str, Any], framework_env: str) -> Non
             envs[framework_env] = " ".join(_kept)
             log.info(
                 "Dropping %s: the cuda graph is disabled, so there is no graph capture to profile.",
-                _SGLANG_PROFILE_CUDA_GRAPH_FLAG,
+                SGLANG_GRAPH_PROFILE_FLAG,
             )
 
 
