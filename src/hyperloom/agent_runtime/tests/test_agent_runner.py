@@ -221,7 +221,6 @@ async def test_poll_reports_lost_while_the_process_is_still_up(tmp_path: Path) -
             os.utime(path, (old, old))
         status = await runner.poll(handle)
         assert status.state == "lost"
-        assert status.last_heartbeat_unix == pytest.approx(old, abs=1.0)
         assert status.returncode is None
     finally:
         await runner.cancel(handle)
@@ -261,7 +260,6 @@ async def test_fresh_heartbeat_keeps_a_quiet_process_running(tmp_path: Path) -> 
         os.utime(ws / "process.log", (real_time.time() - 1000, real_time.time() - 1000))
         status = await runner.poll(handle)
         assert status.state == "running"
-        assert status.last_heartbeat_unix == pytest.approx(real_time.time(), abs=5.0)
     finally:
         await runner.cancel(handle)
         await wait_finished(runner, handle)
@@ -561,7 +559,7 @@ async def test_poll_reads_a_files_activity_as_the_reap_loop_does(
         status = await runner.poll(handle)
     finally:
         await stop_and_collect(runner, handle)
-    assert (status.state, status.last_heartbeat_unix) == ("running", stamp)
+    assert status.state == "running"
     assert {spec.heartbeat_path, spec.workspace / reap_watch.PROCESS_LOG_NAME} <= set(read)
 
 

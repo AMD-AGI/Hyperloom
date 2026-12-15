@@ -66,7 +66,6 @@ async def test_the_mcp_services_beat_keeps_a_session_in_a_call_from_being_judged
         await asyncio.sleep(0.6)  # inside the 1.2 s call: the service has beaten several times
         status = await runner.poll(handle)
         assert status.state == "running"
-        assert status.last_heartbeat_unix is not None and time.time() - status.last_heartbeat_unix < 2.0
 
         await handle.session.task
         assert (workspace / "call_status").read_text() == "200"  # the Bearer header carried the real token

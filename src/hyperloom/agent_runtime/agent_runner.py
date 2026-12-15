@@ -123,7 +123,6 @@ class AgentEnded(RuntimeError):
 class AgentStatus:
     state: Literal["running", "exited", "lost"]
     returncode: int | None
-    last_heartbeat_unix: float | None
     timed_out: bool = False
     error: str = ""
 
@@ -303,14 +302,14 @@ def _ended(session: _Session) -> bool:
     return (session.task is not None and session.task.done()) or session.proc.poll() is not None
 
 
-def _ended_status(session: _Session, heartbeat: float | None) -> AgentStatus:
+def _ended_status(session: _Session) -> AgentStatus:
     """The status of an ended session, from what the reap loop recorded; ``lost`` when it ended the CLI as silent."""
     outcome = session.outcome
     returncode = outcome.get("exit_code", session.proc.poll())
     error = str(outcome.get("error", ""))
     if outcome.get("stale_heartbeat"):
-        return AgentStatus(STATE_LOST, returncode, heartbeat, error=error)
-    return AgentStatus("exited", returncode, heartbeat, timed_out=bool(outcome.get("timed_out")), error=error)
+        return AgentStatus(STATE_LOST, returncode, error=error)
+    return AgentStatus("exited", returncode, timed_out=bool(outcome.get("timed_out")), error=error)
 
 
 def _close_stdin(session: _Session) -> None:
@@ -498,17 +497,17 @@ class LocalAgentRunner:
 
     async def poll(self, handle: AgentHandle) -> AgentStatus:
         session: _Session = handle.session
-        heartbeat = newest_activity((session.spec.heartbeat_path, session.spec.workspace / PROCESS_LOG_NAME))
         if not _ended(session):
+            heartbeat = newest_activity((session.spec.heartbeat_path, session.spec.workspace / PROCESS_LOG_NAME))
             silent = await self._silent(session, heartbeat)
             # The look at the CLI runs on a thread, while the reap loop may end the session; a deadline kill takes
             # the tool down first, so a look taken during it sees silence. How the session ended outranks that look.
             if not _ended(session):
                 if silent:
                     error = f"no heartbeat for more than {self._lost_after:.0f}s"
-                    return AgentStatus(STATE_LOST, None, heartbeat, error=error)
-                return AgentStatus("running", None, heartbeat)
-        return _ended_status(session, heartbeat)
+                    return AgentStatus(STATE_LOST, None, error=error)
+                return AgentStatus("running", None)
+        return _ended_status(session)
 
     async def _silent(self, session: _Session, heartbeat: float | None) -> bool:
         """Whether nothing shows the session alive. A beat, the CLI's process log or the session's start within the
