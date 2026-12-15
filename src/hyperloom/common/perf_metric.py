@@ -72,7 +72,7 @@ EXTRA_FAILED_REQUESTS = "extra_failed_requests"
 # ``tpot_p50_ms`` it is derived from. The exceptions are the unserved and total request counts the guard prefers when
 # both sides carry them: they join once a ``main`` producer stamps them, together with dropping the error-rate fallback
 # in ``_failure_rates_pct``. The checkpoint median is record-only: it gates the early stop, which
-# ``agentx_checkpoint.json`` and the REVERT reason record, not the verdict.
+# ``agentx_checkpoint.json`` and the stop reason record, not the verdict.
 GRADED_AXIS_KEYS = (
     GRADED_INTVTY,
     GRADED_INTVTY_P50,
@@ -91,7 +91,7 @@ GRADED_AXIS_KEYS = (
 # to the top of that range instead of rejecting movement upstream would call noise.
 _DEFAULT_INTVTY_NOISE_PCT = 5.0
 
-# Median interactivity over the first half hour of profiling. On 808 graded rounds no KEEP trailed its reference here
+# Median interactivity over the first half hour of profiling. On 808 graded rounds no landed candidate trailed its reference here
 # by more than 0.47%, so a candidate behind by more than the drop is stopped instead of measured to the end.
 GRADED_INTVTY_P50_CHECKPOINT = "e2e_norm_intvty_p50_1800s"
 AGENTX_CHECKPOINT_SEC = 1800.0
@@ -137,8 +137,7 @@ def snapshot_axis(metric: str) -> str:
 
 def graded_axes_of(source: Mapping[str, Any] | None) -> dict[str, float]:
     """The graded axes *source* carries, for stamping onto a winner record."""
-    # A KEEP's ``current_best`` becomes the next candidate's anchor, and an anchor missing an axis degrades the whole
-    # session to output grading. Axes are absent rather than None so a partial record is not read as a measured zero.
+    # Axes are absent rather than None so a partial record is not read as a measured zero.
     if not isinstance(source, Mapping):
         return {}
     axes: dict[str, float] = {}
@@ -206,7 +205,7 @@ def incomparability_reason(candidate: Mapping[str, float], anchor: Mapping[str, 
 
     Failures are the unserved requests when both sides counted them, so a short reply never refuses a pair. Fails
     closed on an unreported input. A truncated round still publishes plausible rates, so treating "no evidence" as
-    "comparable" is what lets one KEEP on a window it never ran.
+    "comparable" is what lets a candidate land on a window it never ran.
     """
     rates = _failure_rates_pct(candidate, anchor)
     ref_duration = axis_of(anchor, GRADED_DURATION)
@@ -276,7 +275,7 @@ BASELINE_OVER_LATENCY_BUDGET = "baseline_over_latency_budget"
 #: What an operator is told for :data:`BASELINE_OVER_LATENCY_BUDGET`.
 BASELINE_OVER_LATENCY_BUDGET_EXPLANATION = (
     "The baseline's own mean end-to-end latency exceeded --max-latency-ms, or the baseline reported no "
-    "end-to-end latency at all, so the run stopped before optimizing. The budget refuses any KEEP over the "
+    "end-to-end latency at all, so the run stopped before optimizing. The budget refuses any candidate over the "
     "ceiling or without a measured latency, and the reference the run is measured against already fails it — no "
     "candidate built on it could have been promoted, so continuing would have spent the whole time budget "
     "refusing every winner in turn. If the baseline reported no latency, make the workload's entrypoint write "
@@ -310,7 +309,7 @@ def add_latency_budget_argument(parser: argparse._ActionsContainer, frameworks: 
         type=_positive_ms_arg,
         default=None,
         help=(
-            f"Scriptable frameworks ({', '.join(frameworks)}) only. Refuse any KEEP whose mean "
+            f"Scriptable frameworks ({', '.join(frameworks)}) only. Refuse any candidate whose mean "
             "end-to-end latency exceeds N ms. Off by default. A candidate that "
             "reported no end-to-end latency is refused too, since an unmeasured "
             "constraint is not a satisfied one."
@@ -319,7 +318,7 @@ def add_latency_budget_argument(parser: argparse._ActionsContainer, frameworks: 
 
 
 #: Every measurement field a session constraint reads, with the mean power reported beside the per-card figures. A
-#: carrier that hands a measurement to a KEEP decision copies them together, so no lane drops one.
+#: carrier that hands a measurement to the rule gate copies them together, so no lane drops one.
 CONSTRAINT_FIELDS = (
     E2EL_MEAN_MS,
     "gpu_power_avg_w",
