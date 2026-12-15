@@ -431,10 +431,18 @@ def run_window(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: 
     return _held(plan, config, state, out, compare)
 
 
-def trial(runners: Mapping[str, Runner], arms: Sequence[Arm], plan: WindowPlan, out: Path, started: float) -> dict:
+def trial(
+    runners: Mapping[str, Runner],
+    arms: Sequence[Arm],
+    plan: WindowPlan,
+    out: Path,
+    started: float,
+    lengths: RunLengths | None = None,
+) -> dict:
     """Each arm on its own: :attr:`WindowPlan.repeats` rounds of one throughput run each, its speed and peak memory.
     An arm that fails is tried no more: a layout that runs out of memory or that the framework refuses fails the same
-    way every time. No arm is a reference, so none failing stops the trial; its cap does."""
+    way every time. No arm is a reference, so none failing stops the trial; its cap does. Each run's length is kept in
+    ``lengths`` at its arm's scale."""
 
     readings: dict[str, list[float | None]] = {arm.name: [None] * plan.repeats for arm in arms}
     peaks: dict[str, float] = {}
@@ -447,10 +455,13 @@ def trial(runners: Mapping[str, Runner], arms: Sequence[Arm], plan: WindowPlan, 
             if plan.max_gpu_hours is not None and plan.charged(time.time() - started) >= plan.max_gpu_hours:
                 stopped = f"the window reached its cap of {plan.max_gpu_hours:g} charged GPU-hours"
                 break
+            begun = time.time()
             summary = perf(runners[arm.name], arm.tree, out / f"r{r + 1}-{arm.name}", None)
             if summary["status"] != "ok":
                 failures[arm.name] = f"{summary.get('blame')}: {summary.get('error')}"
                 continue
+            if lengths is not None:
+                lengths.add(RunLengths.scale(plan.nodes, arm.envs.get("HL_SCALE_ARGS", "")), time.time() - begun)
             readings[arm.name][r] = float(summary["tokens_per_sec_per_gpu"])
             if "peak_mem_gb" in summary:
                 peaks[arm.name] = max(peaks.get(arm.name, 0.0), float(summary["peak_mem_gb"]))
@@ -532,7 +543,7 @@ def run_trials(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: 
     its record, measured when any arm was."""
 
     def tried(runners: Mapping[str, Runner], record: dict[str, Any], ready: float) -> None:
-        record.update(trial(runners, plan.arms, plan, out / "runs", ready))
+        record.update(trial(runners, plan.arms, plan, out / "runs", ready, state.lengths))
         measured = any(value is not None for values in record["readings"].values() for value in values)
         record["status"] = MEASURED if measured else NOT_MEASURED
 
