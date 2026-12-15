@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom_common.jsonio import read_json
-from inference_suite.contracts.base_launch import DIGEST_PREFIX
+from inference_suite.contracts.base_launch import document_digest
 from inference_suite.contracts.config import SuiteConfig
 from inference_suite.contracts.launch import EvalInvocation, Launch
 from inference_suite.contracts.layout import RunLayout
@@ -89,7 +89,7 @@ def _sha256(data: bytes) -> str:
 
 def definition_digest(definition: EvalDefinition) -> str:
     """The identity of ``definition``: scores with different digests do not compare."""
-    return DIGEST_PREFIX + _sha256(_canonical(definition.to_document()).encode())
+    return document_digest(definition.to_document())
 
 
 def _native_context(model_dir: Path | None) -> int | None:

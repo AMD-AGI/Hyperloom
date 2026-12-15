@@ -30,6 +30,8 @@ from inference_suite.golden import golden_owned_settings
 
 BASE_LAUNCH_SCHEMA = "hyperloom-base-launch/1"
 DIGEST_PREFIX = "sha256:"
+#: A digest :func:`document_digest` returns.
+DIGEST = re.compile(re.escape(DIGEST_PREFIX) + r"[0-9a-f]{64}")
 DEFAULT_THINKING_MODE = "thinking_on"
 #: The frameworks an AgentX launch is published for.
 AGENTX_FRAMEWORKS = frozenset(framework.value for framework in Framework if framework_facts(framework).agentx)
@@ -38,7 +40,6 @@ AGENTX_FRAMEWORKS = frozenset(framework.value for framework in Framework if fram
 _ARGS = "args"
 _ENV = "env"
 _RUNNER_OWNED_ENV = "the runner-owned env"
-_COMMIT = re.compile(r"[0-9a-f]{40}")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _OPTION = re.compile(r"--[A-Za-z0-9][\w.-]*")
 _VERSION = re.compile(r"\d+(?:\.\d+)+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?")
@@ -83,6 +84,11 @@ class VersionBasis(str, Enum):
 
 def _canonical(document: object) -> str:
     return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def document_digest(document: object) -> str:
+    """The identity of a JSON ``document``: equal for two documents exactly when their canonical forms are equal."""
+    return DIGEST_PREFIX + hashlib.sha256(_canonical(document).encode()).hexdigest()
 
 
 def _env_names(names: Sequence[str], what: str) -> None:
@@ -221,13 +227,13 @@ class LaunchSource:
             raise BaseLaunchError("a source names its repository and commit together, or neither")
         _FIELDS.optional_text(self.repo, "the source repository")
         if self.commit is not None:
-            _FIELDS.matching(_COMMIT, self.commit, "the source commit")
+            _FIELDS.commit(self.commit, "the source commit")
         for name in ("path", "entry", "locator", "strategy"):
             _FIELDS.optional_text(getattr(self, name), f"the source {name}")
         for path, sha256 in _FIELDS.string_map(self.files, "the source files").items():
             _FIELDS.sha256(sha256, f"the sha256 of source file {path}")
         for tool, commit in _FIELDS.string_map(self.tools, "the source tools").items():
-            _FIELDS.matching(_COMMIT, commit, f"the commit of tool {tool}")
+            _FIELDS.commit(commit, f"the commit of tool {tool}")
 
     def to_document(self) -> dict[str, object]:
         return {
@@ -288,7 +294,7 @@ class UpstreamRevision:
         if source is UpstreamSource.VLLM_RECIPES:
             _FIELDS.sha256(self.revision, "the sha256 of a vLLM recipes response")
         else:
-            _FIELDS.matching(_COMMIT, self.revision, f"the {source.value} commit")
+            _FIELDS.commit(self.revision, f"the {source.value} commit")
 
     def to_document(self) -> dict[str, object]:
         return {"source": self.source.value, "location": self.location, "revision": self.revision}
@@ -565,7 +571,7 @@ class GoldenCurve:
 
     def __post_init__(self) -> None:
         _FIELDS.text(self.repo, "the golden curve's repository")
-        _FIELDS.matching(_COMMIT, self.commit, "the golden curve's commit")
+        _FIELDS.commit(self.commit, "the golden curve's commit")
         _FIELDS.text(self.path, "the golden curve's path")
         _FIELDS.sha256(self.sha256, "the golden curve's sha256")
 
@@ -652,7 +658,7 @@ class ClientLaunch:
 
     def __post_init__(self) -> None:
         _FIELDS.text(self.tool, "the client tool")
-        _FIELDS.matching(_COMMIT, self.commit, "the client commit")
+        _FIELDS.commit(self.commit, "the client commit")
         object.__setattr__(self, _ARGS, _argv(self.args, "the client args"))
         _env_names(list(_FIELDS.string_map(self.env, "the client env")), "the client env")
 
@@ -832,7 +838,7 @@ class BaseLaunch:
         return {**identity, "client": self.client.identity()}
 
     def digest(self) -> str:
-        return DIGEST_PREFIX + hashlib.sha256(_canonical(self._identity()).encode()).hexdigest()
+        return document_digest(self._identity())
 
     def _body(self) -> dict[str, object]:
         return {
@@ -906,6 +912,7 @@ __all__ = [
     "AGENTX_FRAMEWORKS",
     "BASE_LAUNCH_SCHEMA",
     "DEFAULT_THINKING_MODE",
+    "DIGEST",
     "DIGEST_PREFIX",
     "BaseLaunch",
     "BaseLaunchError",
@@ -930,6 +937,7 @@ __all__ = [
     "UpstreamSource",
     "VersionBasis",
     "Workload",
+    "document_digest",
     "frozen_env",
     "held_env",
 ]

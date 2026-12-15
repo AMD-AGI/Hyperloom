@@ -19,7 +19,7 @@ from pathlib import PurePosixPath
 from hyperloom_common.contract_fields import ContractFields, field_names
 from hyperloom_common.gpu_telemetry import fast_interval
 from inference_suite.argv import canonical_flag_name, is_flag, normalize_argv, parse_removal_specs
-from inference_suite.contracts.base_launch import _ENV_NAME, BaseLaunch, Workload
+from inference_suite.contracts.base_launch import _ENV_NAME, DIGEST, BaseLaunch, Workload
 
 CONFIG_SCHEMA = "inference-suite-config/1"
 DEFAULT_MAX_TOKENS_CAP = 4096
@@ -36,11 +36,9 @@ AGENTX_FAST_MODE_ENV = "AIPERF_EXPERIMENTAL_FAST"
 #: The profiling window InferenceX's agentx scenario replays when the caller names none.
 AGENTX_DEFAULT_DURATION_SEC = 3600
 
-_BASE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 #: A scriptable parameter that reads as an acceptance threshold (``XDIT_QUALITY_LPIPS_MAX``); D2 keeps those with
 #: the caller.
 _THRESHOLD_NAME = re.compile(r"threshold|_(?:max|min)$", re.IGNORECASE)
-_MAX_PORT = 65535
 
 
 class ConfigError(ValueError):
@@ -131,7 +129,7 @@ class BaseRef:
 
     def __post_init__(self) -> None:
         _FIELDS.text(self.path, "the base path")
-        _FIELDS.matching(_BASE_DIGEST, self.digest, "the base digest")
+        _FIELDS.matching(DIGEST, self.digest, "the base digest")
 
     def to_document(self) -> dict[str, object]:
         return {"path": self.path, "digest": self.digest}
@@ -271,9 +269,7 @@ class ServerConfig:
     def __post_init__(self) -> None:
         for name in ("model_path", "served_model_name", "host", "framework_python"):
             _FIELDS.text(getattr(self, name), f"the server's {name}")
-        port = _FIELDS.integer(self.port, "the server port", minimum=1)
-        if port > _MAX_PORT:
-            raise ConfigError(f"the server port must be at most {_MAX_PORT}, got {port}")
+        _FIELDS.port(self.port, "the server port")
         if not isinstance(self.gpus, tuple) or not self.gpus:
             raise ConfigError(f"the server's gpus must be a non-empty tuple, got {self.gpus!r}")
         for gpu in self.gpus:

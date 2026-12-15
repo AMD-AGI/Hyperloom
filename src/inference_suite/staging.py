@@ -40,7 +40,6 @@ import importlib.metadata
 import io
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -128,7 +127,6 @@ PUBLISHING_PREFIX = ".staging-"
 _LOCK_DIR = Path(__file__).resolve().parent
 _RUNNER_LOCK = "runner.lock"
 _VERSION_LOCK = "runner-cp{digits}.lock"
-_COMMIT = re.compile(r"[0-9a-f]{40}")
 _GIT = "git"
 _SCHEMA_KEY = "schema"
 _TOOLS_KEY = "tools"
@@ -153,7 +151,7 @@ class StagedTool:
     files: Mapping[str, str]
 
     def __post_init__(self) -> None:
-        _FIELDS.matching(_COMMIT, self.commit, "the staged commit")
+        _FIELDS.commit(self.commit, "the staged commit")
         files = _FIELDS.string_map(self.files, "the staged files")
         if not files:
             raise StagingError(f"the tool staged at {self.commit} lists no files")

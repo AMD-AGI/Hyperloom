@@ -402,6 +402,10 @@ def test_a_launch_document_without_an_entrypoint_is_refused():
         Launch.from_document(json.loads(json.dumps(document)))
 
 
+def test_the_launch_digest_bytes_are_pinned():
+    assert _launch().digest() == "sha256:78d366bc1f5693544a56dc08c451fe6c4861f22f5de04e554d6920378b842ba0"
+
+
 def test_round_trip_through_json_keeps_the_launch_and_its_digest():
     launch = _launch()
     document = json.loads(json.dumps(launch.to_document()))

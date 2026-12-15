@@ -10,8 +10,6 @@ with itself. :meth:`Launch.digest` covers the argv, env, client, eval and base d
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -21,12 +19,13 @@ from hyperloom_common.contract_fields import ContractFields, field_names
 from inference_suite.argv import is_flag, normalize_argv
 from inference_suite.contracts.base_launch import (
     _ENV_NAME,
-    DIGEST_PREFIX,
+    DIGEST,
     BaseLaunch,
     EnvValue,
     GoldenAcceptance,
     Redacted,
     VersionBasis,
+    document_digest,
 )
 from inference_suite.contracts.config import GoldenUse
 from inference_suite.frameworks import Framework, framework_facts
@@ -35,7 +34,6 @@ LAUNCH_SCHEMA = "inference-suite-launch/1"
 STAGING_MANIFEST_KEY = "staging_manifest_sha256"
 
 _FLAG = re.compile(r"--?[A-Za-z0-9][\w.-]*")
-_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class LaunchError(ValueError):
@@ -69,10 +67,6 @@ class VersionCheck(str, Enum):
     NOT_HELD = "not_held"
     #: The recipe's image tag names no version, so the base's version is an assumed latest release, not a floor.
     ASSUMED_NOT_HELD = "assumed_not_held"
-
-
-def _canonical(document: object) -> str:
-    return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
 def _sources(value: object, what: str) -> tuple[LayerSource, ...]:
@@ -282,7 +276,7 @@ class EvalInvocation:
     def __post_init__(self) -> None:
         if not _FIELDS.string_tuple(self.argv, "the eval argv"):
             raise LaunchError("the eval argv must not be empty")
-        _FIELDS.matching(_DIGEST, self.definition_digest, "the eval definition digest")
+        _FIELDS.matching(DIGEST, self.definition_digest, "the eval definition digest")
 
     def to_document(self) -> dict[str, object]:
         return {"argv": list(self.argv), "definition_digest": self.definition_digest}
@@ -396,7 +390,7 @@ class Launch:
             "eval": None if self.eval is None else self.eval.to_document(),
             "base_digest": self.base.digest(),
         }
-        return DIGEST_PREFIX + hashlib.sha256(_canonical(identity).encode()).hexdigest()
+        return document_digest(identity)
 
     def to_document(self) -> dict[str, object]:
         golden = self.golden

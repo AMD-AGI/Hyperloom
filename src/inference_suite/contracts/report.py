@@ -11,19 +11,15 @@ the caller's mapper (D2).
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 
 from hyperloom_common.contract_fields import ContractFields, field_names
-from inference_suite.contracts.base_launch import DIGEST_PREFIX
+from inference_suite.contracts.base_launch import DIGEST
 from inference_suite.contracts.config import ConfigError, EvalProbe, WorkloadKind
 
 REPORT_SCHEMA = "inference-suite-report/4"
-
-_DIGEST = re.compile(re.escape(DIGEST_PREFIX) + r"[0-9a-f]{64}")
-_MAX_PORT = 65535
 
 
 class ReportError(ValueError):
@@ -97,7 +93,7 @@ class FailedStep(str, Enum):
 
 
 def _optional_digest(value: object, what: str) -> str | None:
-    return None if value is None else _FIELDS.matching(_DIGEST, value, what)
+    return None if value is None else _FIELDS.matching(DIGEST, value, what)
 
 
 def _optional_count(value: object, what: str) -> int | None:
@@ -633,7 +629,7 @@ class EvalResult:
         _FIELDS.optional_text(self.task_version, "the eval task version")
         if not isinstance(self.definition, EvalDefinition):
             raise ReportError(f"the eval definition must be an EvalDefinition, got {self.definition!r}")
-        _FIELDS.matching(_DIGEST, self.definition_digest, "the eval definition digest")
+        _FIELDS.matching(DIGEST, self.definition_digest, "the eval definition digest")
         _FIELDS.optional_text(self.results_file, "the eval results file")
         if not isinstance(self.probe, ProbeOutcome):
             raise ReportError(f"the eval probe outcome must be a ProbeOutcome, got {self.probe!r}")
@@ -737,8 +733,7 @@ class ServerFacts:
 
     def __post_init__(self) -> None:
         _FIELDS.text(self.host, "the server host")
-        if _FIELDS.integer(self.port, "the server port", minimum=1) > _MAX_PORT:
-            raise ReportError(f"the server port must be at most {_MAX_PORT}, got {self.port}")
+        _FIELDS.port(self.port, "the server port")
         _FIELDS.text(self.served_model_name, "the served model name")
         _FIELDS.boolean(self.reused, "the server's reused")
         if self.log_range is not None and not isinstance(self.log_range, LogRange):

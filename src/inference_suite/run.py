@@ -45,7 +45,13 @@ from hyperloom_common.gpu_telemetry import (
 from hyperloom_common.io import atomic_write_json
 from inference_suite import framework_version, parser_check, staging
 from inference_suite.compose import Refusal, RoundFacts, compose
-from inference_suite.contracts.base_launch import DIGEST_PREFIX, BaseLaunch, CredentialNotHeld, EnvValue, held_env
+from inference_suite.contracts.base_launch import (
+    BaseLaunch,
+    CredentialNotHeld,
+    EnvValue,
+    document_digest,
+    held_env,
+)
 from inference_suite.contracts.config import ConfigError, LifecycleMode, SuiteConfig, WorkloadKind
 from inference_suite.contracts.launch import ClientInvocation, Launch, LaunchError, VersionCheck
 from inference_suite.contracts.layout import RunLayout
@@ -139,14 +145,6 @@ class RoundResult:
 
 def _not_cancelled() -> str:
     return ""
-
-
-def _canonical(document: object) -> str:
-    return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-
-
-def _digest(document: object) -> str:
-    return DIGEST_PREFIX + hashlib.sha256(_canonical(document).encode()).hexdigest()
 
 
 def _file_sha256(path: Path) -> str | None:
@@ -666,7 +664,7 @@ class _Round:
             codes=self.codes,
             failed_step=None if stop is None else stop.step,
             failure_detail=None if stop is None else stop.detail,
-            workload_digest=None if workload is None else _digest(workload.to_document()),
+            workload_digest=None if workload is None else document_digest(workload.to_document()),
             concurrency=getattr(workload, "concurrency", None),
             server=self.server,
             gpu_monitor=power.gpu_monitor,
