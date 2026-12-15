@@ -16,7 +16,7 @@ from hyperloom_kb.query_view import (
     CapabilityState,
     QueryView,
     QueryViewRef,
-    QueryViewStore,
+    InMemoryQueryViewStore,
     RepeatAnnotations,
     RetrievalCapability,
 )
@@ -29,7 +29,7 @@ from hyperloom_kb.schema import (
     JsonValue,
     RenderedRef,
 )
-from hyperloom_kb.storage import ExperienceStore
+from hyperloom_kb.storage import InMemoryExperienceStore
 
 
 class RetrievalError(RuntimeError):
@@ -154,8 +154,8 @@ class LocalRetrievalService:
 
     def __init__(
         self,
-        experiences: ExperienceStore,
-        views: QueryViewStore,
+        experiences: InMemoryExperienceStore,
+        views: InMemoryQueryViewStore,
         *,
         providers: tuple[CandidateProvider, ...] = (),
         leases: ReadLeaseManager | None = None,
@@ -321,7 +321,7 @@ class LocalRetrievalService:
                 raise ViewUnavailable(f"{experience_id} is not visible in {view.view_id}")
             record = self._experiences.get_experience(experience_id)
             if record is None:
-                raise ViewUnavailable(f"{experience_id} is missing from ExperienceStore")
+                raise ViewUnavailable(f"{experience_id} is missing from the Experience store")
             if record.content_hash != snapshot.experience_hashes.get(experience_id):
                 raise ViewUnavailable(f"{experience_id} content does not match pinned Query View")
             experiences.append(record.experience)

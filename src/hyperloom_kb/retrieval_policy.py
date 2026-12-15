@@ -29,7 +29,7 @@ from hyperloom_kb.schema import (
     JsonValue,
     default_search_weight,
 )
-from hyperloom_kb.storage import ExperienceStore
+from hyperloom_kb.storage import InMemoryExperienceStore
 
 RETRIEVAL_POLICY_VERSION = 1
 LEXICAL_FUZZY_PROVIDER_REF = "hyperloom-kb.lexical-fuzzy@v3"
@@ -251,7 +251,7 @@ class LexicalFuzzyProvider:
     capability = RetrievalCapability.FUZZY
     provider_ref = LEXICAL_FUZZY_PROVIDER_REF
 
-    def __init__(self, experiences: ExperienceStore, declaration: ExperienceDeclaration) -> None:
+    def __init__(self, experiences: InMemoryExperienceStore, declaration: ExperienceDeclaration) -> None:
         self._experiences = experiences
         self._declaration = declaration
 

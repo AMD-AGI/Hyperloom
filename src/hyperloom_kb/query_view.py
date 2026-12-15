@@ -7,7 +7,7 @@ import statistics
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
 
 from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.schema import (
@@ -447,18 +447,6 @@ def _build_groups(
     return dict(sorted(groups.items())), dict(sorted(experience_groups.items()))
 
 
-@runtime_checkable
-class QueryViewStore(Protocol):
-    def publish_view(self, view: QueryView) -> QueryViewRef:
-        """Atomically publish an immutable view and advance current."""
-
-    def get_view(self, view_id: str) -> QueryView | None:
-        """Return one immutable view by id."""
-
-    def current_view(self, schema_ref: str) -> QueryView | None:
-        """Return the current view for one exact schema_ref."""
-
-
 class InMemoryQueryViewStore:
     def __init__(self) -> None:
         self._views: dict[str, QueryView] = {}
@@ -490,7 +478,6 @@ __all__ = [
     "QueryViewBuilder",
     "QueryViewError",
     "QueryViewRef",
-    "QueryViewStore",
     "RepeatAnnotations",
     "RepeatGroup",
     "RetrievalCapability",

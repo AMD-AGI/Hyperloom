@@ -11,7 +11,6 @@ import threading
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Protocol, runtime_checkable
 
 from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.schema import Experience, ExperienceStatus
@@ -62,26 +61,6 @@ class InsertResult:
     status: InsertStatus
 
 
-@runtime_checkable
-class ExperienceStore(Protocol):
-    """Atomic immutable storage for complete canonical Experiences.
-
-    ``insert_complete`` must be linearizable for one Experience id:
-    equal content returns ``UNCHANGED`` and different content raises
-    ``ImmutableExperienceConflict``. A read after success returns the exact
-    stored record.
-    """
-
-    def insert_complete(self, experience: Experience) -> InsertResult:
-        """Atomically insert or idempotently replay one complete Experience."""
-
-    def get_experience(self, experience_id: str) -> StoredExperience | None:
-        """Return one exact record, or ``None`` only when it does not exist."""
-
-    def list_experiences(self, schema_ref: str) -> tuple[StoredExperience, ...]:
-        """Return records for one exact schema_ref in stable id order."""
-
-
 def _experience_id(value: str) -> str:
     if not isinstance(value, str) or not _EXPERIENCE_ID_RE.fullmatch(value):
         raise StorageContractError("experience_id is invalid")
@@ -99,12 +78,16 @@ def _schema_digest(schema_ref: str) -> str:
 
 def _stored(experience: Experience) -> StoredExperience:
     if experience.status is not ExperienceStatus.COMPLETE:
-        raise StorageContractError("ExperienceStore accepts complete Experiences only")
+        raise StorageContractError("the Experience store accepts complete Experiences only")
     return StoredExperience(experience, experience_content_hash(experience))
 
 
 class InMemoryExperienceStore:
-    """Thread-safe reference implementation of immutable Experience storage."""
+    """Thread-safe immutable storage for complete canonical Experiences.
+
+    ``insert_complete`` is linearizable for one Experience id: equal content returns ``UNCHANGED`` and different
+    content raises ``ImmutableExperienceConflict``. A read after success returns the exact stored record.
+    """
 
     def __init__(self) -> None:
         self._records: dict[str, StoredExperience] = {}
@@ -172,7 +155,6 @@ def _atomic_write(path: Path, data: bytes) -> None:
 
 
 __all__ = [
-    "ExperienceStore",
     "ImmutableExperienceConflict",
     "InMemoryExperienceStore",
     "InsertResult",
