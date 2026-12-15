@@ -44,20 +44,10 @@ IMPORT_ERROR_REASON = f"{failure_signature.IMPORT_ERROR}: ModuleNotFoundError: N
 def test_the_hosted_return_codes_are_distinct_negative_and_clear_of_the_local_sentinels() -> None:
     codes = sorted(returncodes.HOSTED_RETURNCODES)
     assert len(codes) == 5 and all(code < 0 for code in codes)
-    mod = importlib.import_module("hyperloom.rounds.subprocess_kill")
+    mod = importlib.import_module("hyperloom.rounds.round_stops")
     local = {v for k, v in vars(mod).items() if k.endswith(("_RC", "_RETURNCODE")) and isinstance(v, int)}
     assert local, "no local sentinel found: the collection is stale"
     assert not local & set(codes)
-
-
-def test_the_literal_sentinels_in_failures_equal_their_definitions() -> None:
-    kill = importlib.import_module("hyperloom.rounds.subprocess_kill")
-    from hyperloom.measure import failures
-
-    assert failures._SESSION_TIME_EXHAUSTED_RC == kill.SESSION_TIME_EXHAUSTED_RETURNCODE
-    assert failures._ORCHESTRATOR_CANCELLED_RC == kill.ORCHESTRATOR_CANCELLED_RETURNCODE
-    assert failures._AGENTX_EARLY_STOP_RC == kill.AGENTX_EARLY_STOP_RETURNCODE
-    assert failures.AGENTX_EARLY_STOP == kill.AGENTX_EARLY_STOP_ERROR_CLASS
 
 
 def test_a_server_that_was_not_ready_in_time_is_the_candidates_failure_unless_its_log_names_another_cause() -> None:

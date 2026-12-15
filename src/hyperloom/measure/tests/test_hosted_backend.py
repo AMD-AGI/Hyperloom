@@ -20,7 +20,8 @@ from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
 from hyperloom.measure import hosted_copy, signing
 from hyperloom.measure.bundle import RejectReason, ResultRejected
 from hyperloom.measure.failures import RESULT_DOWNLOAD_INCOMPLETE, SANDBOX_ACQUIRE_TIMEOUT
-from hyperloom.measure.hosted import STOPPED_RETURNCODE, HostedMeasurementBackend, HostedStartError
+from hyperloom.measure.hosted import HostedMeasurementBackend, HostedStartError
+from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE
 from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT, STATE_SUBMITTED
 from hyperloom.measure.hosted_logs import INDEX_FILE, PREFIX
 from hyperloom.measure.manifest import encode_manifest
@@ -171,7 +172,7 @@ def test_a_running_tests_live_output_is_what_its_runner_reports_and_ends_with_th
     finally:
         r.backend.withdraw("req-1")
         worker.join(30)
-    assert not worker.is_alive() and result[0].returncode == STOPPED_RETURNCODE
+    assert not worker.is_alive() and result[0].returncode == RUN_CANCELLED_RETURNCODE
     assert r.backend.live_output("req-1") is None, "what a test said is not kept after it ended"
 
 
@@ -761,7 +762,7 @@ def test_a_restarted_application_that_withdraws_the_test_a_dead_one_left_ends_it
         backend.withdraw("req-1")
     finally:
         worker.join(30)
-    assert not worker.is_alive() and result[0].returncode == STOPPED_RETURNCODE
+    assert not worker.is_alive() and result[0].returncode == RUN_CANCELLED_RETURNCODE
     assert left.sandbox_id not in {info.sandbox_id for info in r.provider.find({}, role="measurement")}
     assert backend.pool.active == 0
 

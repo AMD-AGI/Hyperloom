@@ -73,6 +73,7 @@ from hyperloom.measure.manifest import JitCacheFacts, ResultManifest
 from hyperloom.measure.phases import ACQUIRED, LANDED, RUNNER_DONE, HostTimeline
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY, PRE_READY_SILENCE_SEC, PreReadySilence
 from hyperloom.measure.runner.rounds import ROUNDS_FILE, WARMUP_DIR
+from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS, RUN_CANCELLED_RETURNCODE
 from hyperloom.measure.returncodes import (
     HOSTED_INFRA_FAILURE_RC,
     HOSTED_RESULT_REJECTED_RC,
@@ -113,12 +114,8 @@ __all__ = [
     "HostedMeasurementBackend",
     "HostedStartError",
     "Reverified",
-    "STOPPED_RETURNCODE",
 ]
 
-#: ``ORCHESTRATOR_CANCELLED_RETURNCODE`` of the local flow; a stopped hosted test returns the same code.
-STOPPED_RETURNCODE = -917
-STOPPED_REASON = "orchestrator_cancelled"
 RUNNER_LOST = "runner_lost"
 #: The platform made a test's sandbox and it failed before it ran (``SandboxCreateFailed``); the reason carries the
 #: platform's message.
@@ -467,7 +464,9 @@ class HostedMeasurementBackend:
         timeline.mark(ACQUIRED)
         try:
             if stop.is_set():  # told to stop while it waited for the sandbox: nothing is sent to it
-                return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the test was stopped before it started")
+                return _refusal(
+                    call, RUN_CANCELLED_RETURNCODE, RUN_CANCELLED_CLASS, "the test was stopped before it started"
+                )
             if not runner.public_key_pem:
                 return _refusal(
                     call, HOSTED_RESULT_REJECTED_RC, "no_signing_key", "the platform reported no signing key"
@@ -503,7 +502,7 @@ class HostedMeasurementBackend:
         except SandboxDenied as exc:
             return _refusal(call, HOSTED_SPEC_REJECTED_RC, "sandbox_denied", str(exc))
         except PoolClosed:
-            return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the pool is closed")
+            return _refusal(call, RUN_CANCELLED_RETURNCODE, RUN_CANCELLED_CLASS, "the pool is closed")
 
     def _create_failed(self, call: TestCall, number: int, reason: str, message: str) -> TestOutcome:
         """A create that made no usable sandbox: the platform's message goes to the outcome and to the journal, the only
@@ -565,7 +564,7 @@ class HostedMeasurementBackend:
             if self._stops.withdrawn(call.task_id):  # nobody wants it: it is closed, where a closing run leaves it
                 self._pool.discard(str(previous.sandbox_id))
                 self._mark_finished(previous, {"verdict": "withdrawn"})
-            return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the pool is closed")
+            return _refusal(call, RUN_CANCELLED_RETURNCODE, RUN_CANCELLED_CLASS, "the pool is closed")
         timeline.mark(ACQUIRED)
         try:
             try:
@@ -648,7 +647,7 @@ class HostedMeasurementBackend:
                 )
             if attempt.stop.is_set():
                 self._save_logs(handle, call)
-                return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the run is stopping")
+                return _refusal(call, RUN_CANCELLED_RETURNCODE, RUN_CANCELLED_CLASS, "the run is stopping")
             silent = silence.silent_for(self._clock())
             if silent is not None:
                 self._save_logs(handle, call)

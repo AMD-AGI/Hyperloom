@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.measure.hosted import STOPPED_RETURNCODE
+from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE
 from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT
 from hyperloom.measure.socket import TestOutcome
 from hyperloom.measure.tests.hosted_fixtures import Crash, Rig, make_call, point_yaml, rigs
@@ -58,7 +58,7 @@ def test_a_withdrawn_running_test_closes_its_sandbox_and_frees_its_card(rig, tmp
     _until(lambda: r.provider.pool.free_cards() == () and r.backend.journal.latest("req-1") is not None, "the runner")
     r.backend.withdraw("req-1")
     _joined(worker)
-    assert outcomes[0].returncode == STOPPED_RETURNCODE and outcomes[0].failure_class is None
+    assert outcomes[0].returncode == RUN_CANCELLED_RETURNCODE and outcomes[0].failure_class is None
     assert r.provider.pool.free_cards() == (0,), "the card is back in the pool"
     assert _running(r) == 0
     assert r.backend.journal.latest("req-1").state == STATE_FINISHED, "a restart does not re-attach to it"
@@ -72,7 +72,7 @@ def test_a_test_that_starts_after_its_withdrawal_makes_no_sandbox(rig, tmp_path)
     r.backend.withdraw("req-1")  # the worker thread of a test can start after the toolbox withdrew it
     call = make_call(tmp_path, "req-1", point=point_yaml(tmp_path, fake_mode="hang"))
     outcome = r.backend.run_test(call)
-    assert outcome.returncode == STOPPED_RETURNCODE and made == []
+    assert outcome.returncode == RUN_CANCELLED_RETURNCODE and made == []
     assert r.backend.journal.records() == [] and r.provider.pool.free_cards() == (0,)
 
 
@@ -85,7 +85,7 @@ def test_a_withdrawal_ends_that_test_and_no_other(rig, tmp_path) -> None:
     held = {rec.request_id: rec.sandbox_id for rec in r.backend.journal.records()}
     r.backend.withdraw("req-1")
     _joined(first)
-    assert first_out[0].returncode == STOPPED_RETURNCODE
+    assert first_out[0].returncode == RUN_CANCELLED_RETURNCODE
     time.sleep(0.3)  # several polls: the other test must not have been touched
     assert second.is_alive() and second_out == []
     assert [i.sandbox_id for i in r.provider.find({}, role="measurement")] == [held["req-2"]]
@@ -104,7 +104,7 @@ def test_a_test_waiting_for_a_slot_leaves_the_wait_when_it_is_withdrawn(rig, tmp
     assert waiting.is_alive(), "the second test waits for the only slot"
     r.backend.withdraw("req-2")
     _joined(waiting)
-    assert waiting_out[0].returncode == STOPPED_RETURNCODE
+    assert waiting_out[0].returncode == RUN_CANCELLED_RETURNCODE
     assert holder.is_alive() and _running(r) == 1, "the test that holds the slot runs on"
     assert r.backend.journal.latest("req-2") is None, "nothing was ever sent for the withdrawn one"
     r.backend.withdraw("req-1")
@@ -127,7 +127,7 @@ def test_a_withdrawn_test_that_would_re_attach_closes_the_sandbox_an_earlier_pro
     restarted = r.another_backend()
     restarted.withdraw("req-1")  # the withdrawal reaches the test before it re-attached
     outcome = restarted.run_test(call)
-    assert outcome.returncode == STOPPED_RETURNCODE
+    assert outcome.returncode == RUN_CANCELLED_RETURNCODE
     assert _running(r) == 0 and r.provider.pool.free_cards() == (0,), "the left sandbox is closed, its card is back"
     assert restarted.journal.latest("req-1").state == STATE_FINISHED, "and a later start does not re-attach to it"
 

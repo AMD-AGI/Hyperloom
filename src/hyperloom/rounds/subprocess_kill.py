@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A round's time budgets, and the sentinel returncodes of a round the run stopped."""
+"""A round's time budgets."""
 
 from __future__ import annotations
 
@@ -29,17 +29,6 @@ COOPERATIVE_REAP_BUDGET_SEC: float = (
     STOP_GATE_POLL_SECONDS + TERM_GRACE_SEC + _REAP_COLLECT_SECONDS + _CAPTURE_DRAIN_SECONDS
 )
 
-
-# Sentinel ``returncode`` when the session wall-clock budget ran out mid-round and the tree was reaped.
-SESSION_TIME_EXHAUSTED_RETURNCODE: int = -915
-
-# Sentinel ``returncode`` when the orchestrator cancelled the action this child was launched for -- a shutdown, or a
-# budget that is spent.
-ORCHESTRATOR_CANCELLED_RETURNCODE: int = -917
-
-# Sentinel ``returncode`` and ``error_class`` of an AgentX round its checkpoint stopped for trailing the reference.
-AGENTX_EARLY_STOP_RETURNCODE: int = -919
-AGENTX_EARLY_STOP_ERROR_CLASS: str = "agentx_early_stop"
 
 # The operator's two grants. They are the operator's to set, read from the process env and
 # validated there once by preflight, so nothing re-reads them from an env a variant composed.
@@ -177,14 +166,10 @@ class AgentxCheckpointMissed(Exception):
 
 
 __all__ = [
-    "AGENTX_EARLY_STOP_ERROR_CLASS",
-    "AGENTX_EARLY_STOP_RETURNCODE",
     "BENCHMARK_SILENCE_TIMEOUT_ENV",
     "BENCHMARK_TIMEOUT_ENV",
     "AgentxCheckpointMissed",
     "COOPERATIVE_REAP_BUDGET_SEC",
-    "ORCHESTRATOR_CANCELLED_RETURNCODE",
-    "SESSION_TIME_EXHAUSTED_RETURNCODE",
     "composed_benchmark_timeout_sec",
     "default_benchmark_timeout_sec",
     "resolve_benchmark_timeouts",

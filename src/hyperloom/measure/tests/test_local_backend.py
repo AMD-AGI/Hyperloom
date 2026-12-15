@@ -28,7 +28,7 @@ from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.tests import eval_refusal_logs, test_hf_cache_permission, test_log_causes
 from hyperloom.measure.tests._inferencex import CLIENT, CLIENT_PATH, LIBRARY, LIBRARY_PATH, stock_checkout
 from hyperloom.measure.tests.run_dirs import write_run_dir
-from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
+from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
 from hyperloom.rounds.grid.grid_runner import GridLaunch
 from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.subprocess_kill import resolve_boot_budget_sec
@@ -1376,7 +1376,7 @@ def test_a_cancel_during_the_boot_ends_the_sweep_without_stepping_down(grid, ser
     outcome = _run(_sweep_call(tmp_path, 8, 4))
 
     assert [c["grid"][0].name for c in grid.calls] == ["c8"]
-    assert outcome.returncode == ORCHESTRATOR_CANCELLED_RETURNCODE
+    assert outcome.returncode == RUN_CANCELLED_RETURNCODE
 
 
 def _agentx_point(tmp_path, monkeypatch, conc: int = 4, **launch_envs: str) -> Path:

@@ -23,11 +23,8 @@ from hyperloom.rounds.workload.agentx_checkpoint import (
 )
 from hyperloom.rounds.grid.grid_base import SuiteRoundExit
 from hyperloom.rounds.grid.grid_runner import GridRecipe, GridStop, GridVariant, run_grid
-from hyperloom.rounds.subprocess_kill import (
-    AGENTX_EARLY_STOP_ERROR_CLASS,
-    AGENTX_EARLY_STOP_RETURNCODE,
-    AgentxCheckpointMissed,
-)
+from hyperloom.rounds.round_stops import AGENTX_EARLY_STOP_ERROR_CLASS, AGENTX_EARLY_STOP_RETURNCODE
+from hyperloom.rounds.subprocess_kill import AgentxCheckpointMissed
 from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
 
 from hyperloom.rounds.tests._baseline_fakes import write_benchmark_yaml

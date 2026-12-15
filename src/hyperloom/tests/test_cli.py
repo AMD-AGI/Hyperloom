@@ -207,7 +207,7 @@ SCRIPTABLE_ARGS = [
 #: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
 ROUND_STATELESS_MODULES = (
-    "hyperloom.rounds.stop_attribution",
+    "hyperloom.rounds.round_stops",
     "hyperloom.rounds.runtime_findings",
 )
 IMPORT_PROBE = (

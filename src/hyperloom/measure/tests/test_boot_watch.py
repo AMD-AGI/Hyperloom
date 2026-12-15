@@ -30,10 +30,10 @@ from hyperloom.measure.boot_watch import BOOT_SHARE, boot_limit_sec, boot_second
 from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.socket import TestCall
-from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
+from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
 from hyperloom.rounds.tests.cancellable_child import run_until_cancelled
 from hyperloom.rounds.grid.grid_base import VariantResult
-from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
+from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS
 
 #: A server that tunes kernels for as long as it is allowed to and never says it is ready.
 TUNING_SERVER = (
@@ -89,7 +89,7 @@ class _ServerGrid:
         returncode = await asyncio.to_thread(
             run_until_cancelled, [sys.executable, "-c", self.script, str(log)], timeout_sec=30
         )
-        stopped = returncode == ORCHESTRATOR_CANCELLED_RETURNCODE
+        stopped = returncode == RUN_CANCELLED_RETURNCODE
         return [
             VariantResult(
                 name=name,
@@ -99,7 +99,7 @@ class _ServerGrid:
                 returncode=returncode,
                 workspace=str(slot),
                 server_log_path=str(log),
-                error_class=ORCHESTRATOR_CANCELLED_CLASS if stopped else "",
+                error_class=RUN_CANCELLED_CLASS if stopped else "",
                 error="the round was reaped" if stopped else None,
             )
         ]

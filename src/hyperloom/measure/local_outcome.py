@@ -20,16 +20,10 @@ from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC, SERVER_BOOT_T
 from hyperloom.measure.round_marks import ROLE_WARMUP, step_failure
 from hyperloom.measure.second_tracer import SecondTracer as _Tracer
 from hyperloom.measure.socket import RoundOutcome, TestCall
-from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
 from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
 from hyperloom.rounds.grid.grid_base import VariantResult
-from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
+from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, stop_returncode
 
-#: Return codes of rounds the run itself stopped, keyed by the class the result carries.
-_STOP_RETURNCODES = {
-    SESSION_TIME_EXHAUSTED_CLASS: SESSION_TIME_EXHAUSTED_RETURNCODE,
-    ORCHESTRATOR_CANCELLED_CLASS: ORCHESTRATOR_CANCELLED_RETURNCODE,
-}
 _BOOT_ONLY_NOTE = "server_lifecycle_boot_only"
 ACCURACY = "accuracy"
 #: What ``run_grid`` writes on a point whose warmup round it discarded, with the throughput of that round.
@@ -65,7 +59,7 @@ class Run:
     def add(self, point: int, result: VariantResult) -> bool:
         """Record one result; say whether the test must go on."""
         self.results.append((point, result))
-        stop = _STOP_RETURNCODES.get(result.error_class)
+        stop = stop_returncode(result.error_class)
         if stop is not None:
             self.stopped_rc = stop
         return stop is None
@@ -92,7 +86,7 @@ def stamped_phases(run: Run) -> tuple[PhaseTiming, ...]:
 def _result_returncode(result: VariantResult) -> int:
     if result.returncode is not None:
         return int(result.returncode)
-    stop = _STOP_RETURNCODES.get(result.error_class)
+    stop = stop_returncode(result.error_class)
     if stop is not None:
         return stop
     return 1 if is_failure(result) else 0
@@ -143,7 +137,7 @@ def _clean_returncode(run: Run) -> int:
 def _boot_timeout_detail(run: Run, failing: list[VariantResult]) -> str:
     """What the boot guard saw when it ended the test, or ``""`` when it did not: the limit, the time aiter's module builds
     were left out of it, and where the log stopped."""
-    if run.boot is None or run.boot.expired_after is None or run.stopped_rc != ORCHESTRATOR_CANCELLED_RETURNCODE:
+    if run.boot is None or run.boot.expired_after is None or run.stopped_rc != RUN_CANCELLED_RETURNCODE:
         return ""
     logs = [log_causes.log_tail(result.server_log_path) for result in failing]
     ends = log_causes.last_line(next((text for text in logs if text), ""))

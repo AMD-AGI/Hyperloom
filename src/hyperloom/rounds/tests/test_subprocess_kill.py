@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """The round time budgets: the operator's benchmark caps, a session deadline handed to another process, and the
-sentinel returncodes of a round the run stopped."""
+sentinel returncodes of a round the run stopped (``round_stops``)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import time
 
 import pytest
 
-from hyperloom.rounds.subprocess_kill import SESSION_TIME_EXHAUSTED_RETURNCODE, session_deadline_to_remaining_sec
+from hyperloom.rounds.round_stops import SESSION_TIME_EXHAUSTED_RETURNCODE
+from hyperloom.rounds.subprocess_kill import session_deadline_to_remaining_sec
 
 
 @pytest.mark.parametrize(
@@ -54,15 +55,15 @@ class TestSessionDeadlineCrossesAProcessBoundary:
 
 def _sentinel_returncodes() -> dict[int, set[str]]:
     """Map every sentinel returncode to the qualified names that claim it."""
-    from hyperloom.rounds import subprocess_kill
+    from hyperloom.rounds import round_stops
 
     assigned: dict[int, set[str]] = {}
-    for name, value in vars(subprocess_kill).items():
+    for name, value in vars(round_stops).items():
         if not isinstance(value, int) or isinstance(value, bool):
             continue
         if not (name.endswith(("_RETURNCODE", "_RC"))):
             continue
-        assigned.setdefault(value, set()).add(f"subprocess_kill.{name}")
+        assigned.setdefault(value, set()).add(f"round_stops.{name}")
     return assigned
 
 

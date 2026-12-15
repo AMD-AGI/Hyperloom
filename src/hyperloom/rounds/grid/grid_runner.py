@@ -25,22 +25,19 @@ from hyperloom.common.deadline import Deadline
 from hyperloom_common.secret_values import redact_secret_values
 
 from hyperloom.rounds import failure_evidence
-from ..stop_attribution import (
-    ORCHESTRATOR_CANCELLED_CLASS,
+from ..round_stops import (
+    AGENTX_EARLY_STOP_ERROR_CLASS,
+    AGENTX_EARLY_STOP_RETURNCODE,
     PHASE_TIME_EXHAUSTED_CLASS,
     SESSION_TIME_EXHAUSTED_CLASS,
+    SESSION_TIME_EXHAUSTED_RETURNCODE,
+    STOPPED_BY_RETURNCODE,
     STOPPED_BY_THE_RUN,
     StoppedByTheRun,
 )
 from ..workload.benchmark_runtime import apply_runtime_benchmark_overrides
 from ..workload.agentx_checkpoint import AgentxCheckpoint, checkpoint_summary, read_checkpoint
-from ..subprocess_kill import (
-    AGENTX_EARLY_STOP_ERROR_CLASS,
-    AGENTX_EARLY_STOP_RETURNCODE,
-    ORCHESTRATOR_CANCELLED_RETURNCODE,
-    SESSION_TIME_EXHAUSTED_RETURNCODE,
-    composed_benchmark_timeout_sec,
-)
+from ..subprocess_kill import composed_benchmark_timeout_sec
 from ..benchmark_result import round_succeeded
 from ..suite.held_test import HeldPass, HeldTest, RoundPurpose, warms_up
 from ..suite.rounds import SuiteRoundRefused, suite_route
@@ -186,19 +183,11 @@ class GridStop:
         )
 
 
-# The returncode side of :mod:`hyperloom.rounds.stop_attribution`: the same two causes, keyed by the sentinel a subprocess comes
-# back with.
-_STOPPED_BY_THE_RUN: dict[int, StoppedByTheRun] = {
-    SESSION_TIME_EXHAUSTED_RETURNCODE: STOPPED_BY_THE_RUN[SESSION_TIME_EXHAUSTED_CLASS],
-    ORCHESTRATOR_CANCELLED_RETURNCODE: STOPPED_BY_THE_RUN[ORCHESTRATOR_CANCELLED_CLASS],
-}
-
-
 def stopped_by_the_run(returncode: int | None) -> StoppedByTheRun | None:
     """Return how to record a round the run itself stopped, if it did."""
     if returncode is None:
         return None
-    return _STOPPED_BY_THE_RUN.get(int(returncode))
+    return STOPPED_BY_RETURNCODE.get(int(returncode))
 
 
 def _invalid_measurement_error(proc: SuiteRoundExit, *, death_excerpt: str) -> RoundError:
@@ -733,9 +722,6 @@ def _attach_grid_launch_evidence(
 
 __all__ = [
     "GridVariant",
-    "ORCHESTRATOR_CANCELLED_CLASS",
-    "SESSION_TIME_EXHAUSTED_CLASS",
-    "StoppedByTheRun",
     "VariantResult",
     "run_grid",
     "stopped_by_the_run",

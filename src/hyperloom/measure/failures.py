@@ -34,6 +34,7 @@ from hyperloom.common.failure_signature import (
     EVAL_RUNTIME_FAILURE,
     HIP_KERNEL_MISSING,
     HIP_RUNTIME_ERROR,
+    HOST_GPUS_UNAVAILABLE,
     IMPORT_ERROR,
     RESOURCE_CONSTRAINT,
     SERVE_FLAG,
@@ -44,6 +45,11 @@ from hyperloom.common.failure_signature import (
 from hyperloom.contracts.measurement import FailureClass
 from hyperloom.measure import log_causes
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY
+from hyperloom.rounds.round_stops import (
+    AGENTX_EARLY_STOP_ERROR_CLASS,
+    AGENTX_EARLY_STOP_RETURNCODE,
+    STOPPED_BY_RETURNCODE,
+)
 from hyperloom.measure.returncodes import (
     HOSTED_INFRA_FAILURE_RC,
     HOSTED_RESULT_REJECTED_RC,
@@ -162,10 +168,6 @@ _CODE_ERRORS = frozenset(
     }
 )
 
-#: The AgentX checkpoint stopped the measured round for trailing its reference by more than the allowed drop
-#: (``measure.checkpoint``): a ruling on the candidate, never retried. The ruling itself is in the round's slot.
-AGENTX_EARLY_STOP = "agentx_early_stop"
-
 #: The server died in the memory-snapshot dump SGLang's CUDA-graph profile runs after the capture
 #: (``torch.cuda.memory._dump_snapshot``; on a ROCm PyTorch ``RuntimeError: stoi`` from its addr2line symbolizer). Only a
 #: profile's ``--enable-profile-cuda-graph`` runs that dump, and it fails on what the image's PyTorch makes of the stacks it
@@ -236,8 +238,6 @@ TEST_TIMEOUT_REASON = "timeout"
 PORT_IN_USE_REASON = "port_in_use"
 #: The server did not report ready within the boot limit (``hyperloom.measure.boot_watch``).
 SERVER_BOOT_TIMEOUT_REASON = "server_boot_timeout"
-#: A requested GPU was not visible, or another process held it, when the suite checked before boot.
-HOST_GPUS_UNAVAILABLE_REASON = "host_gpus_unavailable"
 #: The server went quiet while serving (``FailedStep.SERVER_STALLED``): a hang or a slow candidate end alike.
 SERVER_STALLED_REASON = "server_stalled"
 #: The serving interpreter could not report its framework (``FailedStep.FRAMEWORK_VERSION_UNKNOWN``) in a test that
@@ -253,7 +253,7 @@ _FAILED_STEP_VERDICTS: dict[FailedStep, tuple[FailureClass, str]] = {
     # The composed launch no longer serves a flag the operator pinned; refused before the server starts.
     FailedStep.PINNED_ARG_CHANGED: (FailureClass.CANDIDATE, FailedStep.PINNED_ARG_CHANGED.value),
     FailedStep.PORT_IN_USE: (FailureClass.INFRA, PORT_IN_USE_REASON),
-    FailedStep.GPUS_UNAVAILABLE: (FailureClass.INFRA, HOST_GPUS_UNAVAILABLE_REASON),
+    FailedStep.GPUS_UNAVAILABLE: (FailureClass.INFRA, HOST_GPUS_UNAVAILABLE),
     FailedStep.SERVER_SILENT_BEFORE_READY: (FailureClass.INFRA, HUNG_BEFORE_READY),
     FailedStep.TEARDOWN_INCOMPLETE: (FailureClass.INFRA, FailedStep.TEARDOWN_INCOMPLETE.value),
     FailedStep.SERVER_STALLED: (FailureClass.UNCLEAR, SERVER_STALLED_REASON),
@@ -304,13 +304,6 @@ _DECISIVE_REASONS = frozenset(
 )
 _PORT_IN_USE = re.compile(r"address already in use|\[Errno 98\]", re.IGNORECASE)
 
-# Sentinel return codes of the local flow (``rounds/subprocess_kill.py``). The names stay
-# literal here because ``measure`` must not import another package's private module; ``test_failures`` pins every
-# value to its definition.
-_SESSION_TIME_EXHAUSTED_RC = -915
-_ORCHESTRATOR_CANCELLED_RC = -917
-_AGENTX_EARLY_STOP_RC = -919
-
 _INFRA_RETURNCODES = {
     HOSTED_RUNNER_UNAVAILABLE_RC: "runner_unavailable",
     HOSTED_INFRA_FAILURE_RC: "infra_failure",
@@ -318,10 +311,6 @@ _INFRA_RETURNCODES = {
 _PROGRAM_ERROR_RETURNCODES = {
     HOSTED_SPEC_REJECTED_RC: "spec_rejected",
     HOSTED_RESULT_REJECTED_RC: "result_rejected",
-}
-_STOPPED_RETURNCODES = {
-    _SESSION_TIME_EXHAUSTED_RC: "session_time_exhausted",
-    _ORCHESTRATOR_CANCELLED_RC: "orchestrator_cancelled",
 }
 
 
@@ -403,12 +392,13 @@ def classify_test_failure(
         return _from_error_class(error_class)
     if returncode in _PROGRAM_ERROR_RETURNCODES:
         return FailureClassification(Disposition.PROGRAM_ERROR, failure_reason=_PROGRAM_ERROR_RETURNCODES[returncode])
-    if returncode in _STOPPED_RETURNCODES:
-        return FailureClassification(Disposition.STOPPED, failure_reason=_STOPPED_RETURNCODES[returncode])
+    if returncode in STOPPED_BY_RETURNCODE:
+        return FailureClassification(Disposition.STOPPED, failure_reason=STOPPED_BY_RETURNCODE[returncode].error_class)
     if returncode in _INFRA_RETURNCODES:
         return _infra(_INFRA_RETURNCODES[returncode])
-    if returncode == _AGENTX_EARLY_STOP_RC:
-        return _candidate(AGENTX_EARLY_STOP)
+    if returncode == AGENTX_EARLY_STOP_RETURNCODE:
+        # The AgentX checkpoint's ruling on the candidate, never retried; the ruling itself is in the round's slot.
+        return _candidate(AGENTX_EARLY_STOP_ERROR_CLASS)
     if timed_out:
         return _unclear(TEST_TIMEOUT_REASON)
     if returncode == 0:
@@ -453,8 +443,8 @@ def _from_error_class(error_class: str) -> FailureClassification:
         return _infra(error_class)
     if error_class in PROGRAM_ERROR_CLASSES:
         return FailureClassification(Disposition.PROGRAM_ERROR, failure_reason=error_class)
-    if error_class == AGENTX_EARLY_STOP:
-        return _candidate(AGENTX_EARLY_STOP)
+    if error_class == AGENTX_EARLY_STOP_ERROR_CLASS:
+        return _candidate(AGENTX_EARLY_STOP_ERROR_CLASS)
     # A class nobody handles is a framework defect. Calling it a candidate failure would write a false negative and
     # calling it infra would retry it forever, so it stops the line like any other program error.
     return FailureClassification(Disposition.PROGRAM_ERROR, failure_reason=f"unknown_error_class:{error_class}")
