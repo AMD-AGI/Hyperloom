@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.gpu_card import canon_arch
 from kernelforge.workflows.rewrite_controller.contracts import KernelRewriteTask
 from kernelforge.workflows.rewrite_controller.worktree import (
@@ -77,15 +78,17 @@ class ForgeLoopOutcome:
         return str((self.result or {}).get("agent_model") or "")
 
 
-def _local_src_root() -> Path:
-    return Path(__file__).resolve().parents[3]
+def _local_src_roots() -> tuple[str, ...]:
+    """The directories this process imports the app's packages from: this package's first, then the others its
+    checkout keeps packages in. The forge loop imports more than this package."""
+    return tuple(map(str, import_roots(Path(__file__).resolve().parents[2])))
 
 
 def _child_environment() -> dict[str, str]:
     env = dict(os.environ)
-    src_root = str(_local_src_root())
+    src_roots = _local_src_roots()
     current = [entry for entry in env.get("PYTHONPATH", "").split(os.pathsep) if entry]
-    env["PYTHONPATH"] = os.pathsep.join([src_root, *(entry for entry in current if entry != src_root)])
+    env["PYTHONPATH"] = os.pathsep.join([*src_roots, *(entry for entry in current if entry not in src_roots)])
     return env
 
 
