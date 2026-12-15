@@ -31,7 +31,7 @@ def test_no_configuration_returns_true_noop() -> None:
     assert session.decide(change={"knob": "x"}, rationale={"reasoning": "ignored"}) is None
     assert session.complete(outcome={"decision": "failed"}, reflection={"text": "ignored"}) is None
     assert session.publish() is None
-    assert kb.read("Select the next action.", {}).status is ReadStatus.DISABLED
+    assert kb.read("Select the next action.", {}).status == ReadStatus.DISABLED.value
 
 
 def test_a_service_url_and_token_build_the_remote_collector(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -10,13 +10,14 @@ from pathlib import Path
 from typing import TypeAlias
 
 from hyperloom_kb.config import PACKAGED_DECLARATION, load_declaration
-from hyperloom_kb.knowledge_read import ReadResult, ReadStatus
+from hyperloom_kb.knowledge_read import ReadStatus
 from hyperloom_kb.remote import (
     ExperienceStart,
     RemoteClient,
     RemoteClientError,
     RemoteConfig,
     RemoteExperienceKB,
+    RemoteReadResult,
     SessionValue,
 )
 from hyperloom_kb.schema import ExperienceDeclaration, JsonValue, RenderedRef
@@ -72,8 +73,8 @@ class NoOpExperienceKB:
         self,
         decision: str,
         context: Mapping[str, JsonValue],
-    ) -> ReadResult:
-        return ReadResult(ReadStatus.DISABLED, "", ())
+    ) -> RemoteReadResult:
+        return RemoteReadResult("", ReadStatus.DISABLED.value, "", (), ())
 
 
 ConfiguredExperienceKB: TypeAlias = NoOpExperienceKB | RemoteExperienceKB
