@@ -18,7 +18,8 @@ where a job's folder is and how a job ended.
   runs, so the runner starts the next test when one ends. The tests themselves run where the session's toolbox runs
   them.
 - **A job is a task of the caller's loop** (:func:`run_tests`), not a launch line: a test is a call on the session's
-  own toolbox, in the session's process. The task leaves the job's ``rc`` when the test has ended.
+  own toolbox, in the session's process. The task leaves the job's ``rc`` when the test has ended, and the job's
+  launch record says that the driver awaits it (``awaited``).
 - **How a job ends.** 0: every point of the test was measured. 1: the test ended and a point was not (it failed, was
   refused, or would have ended past the sweep's deadline); what the sweep recorded of each point is in the job's
   ``result.json``. 75: the test was cut by a stop before it ended. The runner books nothing for a job that was cut,
@@ -215,6 +216,9 @@ class _Task:
     """The handle of a job that runs as a task of the loop: its launch is over when the task is."""
 
     pid = None
+    #: The test runs in the driver's own process, and the launch record says so. A job whose process died with
+    #: its test left no ``rc``: a driver that starts on the run again finds it pending, and waits for no launch.
+    awaited = True
 
     def __init__(self, task: asyncio.Task[None]) -> None:
         self.task = task

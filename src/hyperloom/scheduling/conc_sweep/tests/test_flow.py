@@ -123,6 +123,35 @@ async def test_a_cancelled_drive_takes_its_tests_with_it_and_each_is_left_as_cut
     assert not [task for task in asyncio.all_tasks() if task is not asyncio.current_task()], "no task is left"
 
 
+async def test_a_test_whose_process_died_with_it_is_started_again_by_the_next_drive_on_its_run(tmp_path: Path):
+    """A test's launch record says the driver awaits it. So a job that left no ``rc``, as one whose process was
+    killed leaves none, is pending again when a driver next starts on the run: no launch is waited for, and nothing
+    is booked as lost."""
+
+    flow = new_flow(tmp_path / "runs", TESTS[:1], 1)
+    job = flow.workdir / "run" / f"s0-{TESTS[0].name}"
+    running = asyncio.Event()
+    records: list[Mapping[str, Any]] = []
+
+    async def killed(test: SweepTest) -> Mapping[str, Any]:
+        records.append(steps.read(job / steps.STARTED))
+        running.set()
+        await asyncio.Event().wait()
+        return _measured(test)
+
+    drive = asyncio.ensure_future(run_tests(flow, killed))
+    await asyncio.wait_for(running.wait(), PATIENCE)
+    drive.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await drive
+    (job / "rc").unlink()  # a cancelled task leaves the rc of a cut job; a killed process leaves none
+
+    assert records[0]["awaited"] is True
+    assert await asyncio.wait_for(run_tests(flow, _async(_measured)), PATIENCE) == 0
+    assert list(_state(flow)["tests"]) == [TESTS[0].name]
+    assert steps.tries(flow, {"id": f"s0-{TESTS[0].name}"}).get("cut") == 1
+
+
 async def test_each_run_has_a_folder_of_its_own_beside_the_earlier_ones(tmp_path: Path):
     first = new_flow(tmp_path / "runs", TESTS[:1], 1)
     second = new_flow(tmp_path / "runs", TESTS[1:2], 1)
