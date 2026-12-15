@@ -181,6 +181,8 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 |---|---|
 | `MB-manifest.json` | The session's settings, deadline, image and code version; what a resume reads. |
 | `MB-logs/MB-scheduler.log` | The scheduler's log. |
+| `MB-repo/` | The experiment repository, a bare git repository: one recipe document per commit, from the root commit PRELUDE makes. |
+| `MB-blobs/` | The patch and kernel files the session's recipes name, each under its sha256. |
 | `MB-scheduling/MB-decisions.jsonl` | One line per scheduling decision: phases, judge calls, branches opened and stopped. |
 | `MB-scheduling/MB-judge.jsonl` | Every judge call: its prompt, the reply and any error. |
 | `MB-scheduling/MB-roster.json` | The branches, where each started, its K and why it stopped. |
