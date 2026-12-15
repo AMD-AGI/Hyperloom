@@ -38,7 +38,6 @@ import asyncio
 import contextlib
 import logging
 import os
-import pwd
 import sys
 import tempfile
 import time
@@ -50,7 +49,7 @@ from typing import Final
 from hyperloom.agents.framework.sources.github import token_configured
 from hyperloom.common import hf_cache
 from hyperloom_common.fs_utils import VENV_MARKER, lies_within, local_path, path_aliases
-from hyperloom.common.isolation.confinement import credential_paths
+from hyperloom.common.isolation.confinement import credential_paths, passwd_home
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, rule_pack_identity
 from hyperloom.measure.archive import DirResultArchive
@@ -494,13 +493,6 @@ class OperatorReadRefused(ValueError):
     builds' dependency directory) lies where its bind would show credentials."""
 
 
-def _passwd_home() -> Path | None:
-    try:
-        return Path(pwd.getpwuid(os.geteuid()).pw_dir)
-    except KeyError:
-        return None
-
-
 @dataclass(frozen=True)
 class _LinkRule:
     """Where a model entry's link may lead (all paths resolved): never to or below one of the credential
@@ -555,7 +547,7 @@ def _link_rule(model_dir: Path | None, hub: Path | None, envs: Mapping[str, str]
     place the masks read it from, and its passwd entry) and of the runner (``envs``), every credential location of
     either (:func:`~hyperloom.common.isolation.confinement.credential_paths` with nothing allowed names each, whole), and the
     model's directory and the hub cache ``hub``, which the plan reads whole."""
-    homes = (os.environ.get("HOME"), envs.get("HOME"), _passwd_home())
+    homes = (os.environ.get("HOME"), envs.get("HOME"), passwd_home())
     return _LinkRule(
         homes=tuple(dict.fromkeys(_real(home) for home in homes if home and os.path.isabs(home))),
         locations=credential_paths(envs),
