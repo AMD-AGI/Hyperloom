@@ -32,8 +32,8 @@ echo here
 INHERITED = "/inherited"
 #: Each layout: the folder this package is in, and the folder the shared package is in (none: it is nowhere).
 IN_ONE_FOLDER = ("src", "src")
-IN_FOLDERS_OF_THEIR_OWN = ("hyperloom/scheduler", "hyperloom/libs")
-SHARED_NOWHERE = ("hyperloom/scheduler", None)
+IN_FOLDERS_OF_THEIR_OWN = ("hyperloom/program", "hyperloom/libs")
+SHARED_NOWHERE = ("hyperloom/program", None)
 
 
 def _tree(tmp_path: Path, own: str, shared: str | None) -> Path:

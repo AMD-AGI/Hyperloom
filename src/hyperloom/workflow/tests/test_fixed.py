@@ -129,14 +129,14 @@ def test_a_step_s_command_puts_every_folder_of_the_tree_s_packages_ahead_of_the_
 
     def roots(package: Path) -> tuple[Path, ...]:
         asked.append(Path(package))
-        return (Path("/tree/scheduler"), Path("/tree/libs"))
+        return (Path("/tree/program"), Path("/tree/libs"))
 
     monkeypatch.setattr(fixed, "import_roots", roots)
     flow = _flow(_spec(tmp_path, [_say("a")]))
 
     command = fixed.command_of(flow.spec, {}, fixed.plan_block(flow.spec, {}, 0)[0])
 
-    assert " PYTHONPATH=/tree/scheduler:/tree/libs${PYTHONPATH:+:$PYTHONPATH} " in command
+    assert " PYTHONPATH=/tree/program:/tree/libs${PYTHONPATH:+:$PYTHONPATH} " in command
     assert asked == [Path(fixed.__file__).resolve().parent.parent], "the folder of the package this module is in"
 
 
