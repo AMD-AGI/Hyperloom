@@ -263,6 +263,18 @@ def test_a_keep_leaves_out_the_evaluation_settings_an_adapter_names_which_mb_giv
     assert kept.dropped == {"GSM8K_MIN": "0.5", "GSM8K_LIMIT": "400"}
 
 
+@pytest.mark.parametrize("held", ["hf_a_value_the_agent_wrote", {"sha256": "ab" * 32}], ids=["a-value", "its-digest"])
+def test_a_keep_never_carries_a_credential_a_launch_lends_and_names_its_value_nowhere(held: object) -> None:
+    # An agent whose config holds the lent credential, as the digest it was given or as a value it wrote itself.
+    source = ConfigSource("agent/config.json", "server_flags", "server_env")
+    state = {"server_flags": "--tp 1", "server_env": {"SGLANG_A": "0", "HF_TOKEN": held}}
+
+    kept = read_kept_change(_started(ROOT.launch), state, source, ROOT_SERVED, SGLANG_FRAMEWORK)
+
+    assert kept.envs == {"SGLANG_A": "0"}
+    assert kept.dropped == {}
+
+
 def test_a_keep_whose_config_the_source_cannot_read_is_refused_naming_the_file() -> None:
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
 

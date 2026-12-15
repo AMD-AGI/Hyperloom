@@ -43,7 +43,14 @@ from hyperloom.blackboard.local.agent_manifest import REDACTED
 from hyperloom.specialist.agent_manifest import EXIT_FILE, AgentManifest
 from hyperloom.specialist.agent_spec import AgentSpec
 from inference_suite.argv import reserialize_json_blobs
-from inference_suite.contracts import BASE_LAUNCH_SCHEMA, BaseLaunch, BaseLaunchError, CredentialNotHeld, held_env
+from inference_suite.contracts import (
+    BASE_LAUNCH_SCHEMA,
+    BaseLaunch,
+    BaseLaunchError,
+    CredentialNotHeld,
+    Redacted,
+    held_env,
+)
 
 if TYPE_CHECKING:
     from hyperloom.contracts.recipe import LaunchConfig
@@ -96,6 +103,10 @@ class ResolvedLaunch:
     record: str = ""
     digest: str = ""
     entrypoint: tuple[str, ...] = ()
+    #: The variables whose values a base launch record keeps out, each with its value's sha256 as the record has it;
+    #: ``server_env`` holds their values from this host. An agent that takes a credential by its digest
+    #: (``ComponentAgent.lends_by_digest``) is given these, and reads the value from its own environment.
+    lent: Mapping[str, str] = field(default_factory=dict)
 
 
 #: What a test starts its server with for a recipe's launch (:func:`served_on` on the session's canonical measurement).
@@ -136,17 +147,30 @@ def read_launch(path: Path) -> ResolvedLaunch:
     return ResolvedLaunch(flags, env, texts["model_name"])
 
 
-def served_config(config: Mapping[str, Any], spec: AgentSpec) -> dict[str, Any]:
+def served_config(config: Mapping[str, Any], spec: AgentSpec, by_digest: bool = False) -> dict[str, Any]:
     """``config`` as MB stores it, every credential masked, with each masked ``server_env`` value that ``spec``'s
-    launch file serves read from it again (:func:`read_launch`): a frozen base's from this host. Raise
+    launch file serves read from it again (:func:`read_launch`): a frozen base's from this host, or, for an agent
+    that takes a lent credential ``by_digest``, that value's digest as its config held it (:func:`lent_digest`). Raise
     :class:`AgentRefused` when the host no longer holds that value."""
 
     env = config.get("server_env")
     masked = [name for name, value in env.items() if value == REDACTED] if isinstance(env, Mapping) else []
     if not masked or not spec.launch:
         return dict(config)
-    served = read_launch(Path(spec.launch)).server_env
-    return {**config, "server_env": {**env, **{name: served[name] for name in masked if name in served}}}
+    launch = read_launch(Path(spec.launch))
+    again = {
+        name: lent_digest(launch.lent[name]) if by_digest and name in launch.lent else launch.server_env[name]
+        for name in masked
+        if name in launch.server_env
+    }
+    return {**config, "server_env": {**env, **again}}
+
+
+def lent_digest(sha256: str) -> dict[str, str]:
+    """A credential's value in a config that must not hold it: its ``sha256``, in the form a base launch record
+    redacts a value in. The agent reads the value from the variable of its own environment."""
+
+    return Redacted(sha256).to_document()
 
 
 def _read_record(path: Path, document: Mapping[str, Any]) -> ResolvedLaunch:
@@ -176,6 +200,7 @@ def _read_record(path: Path, document: Mapping[str, Any]) -> ResolvedLaunch:
         record=str(path),
         digest=base.digest(),
         entrypoint=base.entrypoint,
+        lent={name: value.sha256 for name, value in base.env.items() if isinstance(value, Redacted)},
     )
 
 
@@ -310,7 +335,17 @@ class ComponentAgent:
     map's open directions into disjoint plans, in order; each raises :class:`SplitFailed` with what the agent printed.
     ``dossier_index`` is the file that makes a directory one of its dossiers, ``pass_dossier`` the dossier a pass wrote
     in its checkout, ``None`` without one, and ``dossier_notes`` what a branch should note of the dossier it was
-    given."""
+    given.
+
+    ``lends_by_digest`` says the agent's config holds a credential its launch lends as the value's digest
+    (:func:`lent_digest`), the agent reading the value from its own environment, so no file of its run holds the
+    value; an agent that says nothing is served the value in its config, as a launch file's is.
+
+    ``plan_file`` is the file in its checkout a branch's plan is carried to, so whoever reads a branch an earlier
+    leg left can tell a run that was given its directions from one that mapped them for itself; ``""`` for an agent
+    that keeps none. ``done_file`` is the file a run leaves in its session when it has closed every direction it was
+    given, the agent's own word for it; ``""`` for an agent that leaves none. An exit reason does not say as much: a
+    run that is stopped ends for the same reason as one that is done."""
 
     name: str
     recognises: Callable[[Path], bool]
@@ -323,6 +358,9 @@ class ComponentAgent:
     dossier_index: str
     pass_dossier: Callable[[Path, Path], Path | None]
     dossier_notes: Callable[[Path, str | None], tuple[str, ...]]
+    lends_by_digest: bool = False
+    plan_file: str = ""
+    done_file: str = ""
 
 
 @functools.cache
@@ -432,6 +470,7 @@ __all__ = [
     "eval_envs",
     "exit_reason",
     "installed",
+    "lent_digest",
     "mapped",
     "read_launch",
     "refused_reasons",

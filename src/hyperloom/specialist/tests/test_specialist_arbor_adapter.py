@@ -41,6 +41,7 @@ from hyperloom.specialist.agent_manifest import REFUSED_FILE, AgentManifest
 from hyperloom.specialist.agent_onboarding import PROFILE_FILE, make_ready, root_profile
 from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.arbor_adapter import (
+    ADAPTER,
     ARBOR_PYTHON,
     DOSSIER_DIR,
     INSTALL,
@@ -48,6 +49,7 @@ from hyperloom.specialist.arbor_adapter import (
     OBJECTIVE_KEY,
     OBJECTIVE_MODULE,
     PLAN_FILE,
+    SECRET_ENV_MODULE,
     SESSION_DOSSIER_DIRS,
     TPOT_P50,
     arbor_config,
@@ -958,12 +960,42 @@ def test_a_frozen_base_s_credential_is_served_to_arbor_from_the_host_and_its_sta
     frozen = frozen_credential_base(tmp_path, monkeypatch)
     monkeypatch.setenv("HF_TOKEN", TOKEN)
 
-    config = arbor_config(_credential_spec(tmp_path, frozen), tmp_path / "checkout", BRANCH_RUN)
+    spec = _credential_spec(tmp_path, frozen)
+    config = arbor_config(spec, tmp_path / "checkout", BRANCH_RUN)
 
-    assert isinstance(frozen.launch.env["HF_TOKEN"], Redacted)
-    assert config["server_env"]["HF_TOKEN"] == TOKEN
+    lent = frozen.launch.env["HF_TOKEN"]
+    assert isinstance(lent, Redacted)
+    assert config["server_env"]["HF_TOKEN"] == {"sha256": lent.sha256}  # its digest: the config is a file
+    assert TOKEN not in json.dumps(config)
     assert config["component"]["base_launch"]["path"] == str(frozen.path)
     assert _arbor_start_check(config) == []
+    # A recipe that sets the lent name does not put a value in the digest's place.
+    recipe = replace(spec, envs={"HF_TOKEN": "hf_from_a_recipe", "SGLANG_A": "1"})
+    served = arbor_config(recipe, tmp_path / "checkout", BRANCH_RUN)["server_env"]
+    assert (served["HF_TOKEN"], served["SGLANG_A"]) == ({"sha256": lent.sha256}, "1")
+
+
+def test_a_lent_credential_is_given_only_to_an_arbor_that_takes_it_by_its_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frozen = frozen_credential_base(tmp_path, monkeypatch)
+    monkeypatch.setenv("HF_TOKEN", TOKEN)
+    monkeypatch.setattr(arbor_adapter, "locate_installed_package", _located(tmp_path / "none"))
+    spec = _credential_spec(tmp_path, frozen)
+    takes = _write(tmp_path / "takes", {**CHECKOUT_FILES, OBJECTIVE_MODULE: OBJECTIVE_STRUCTURED})
+    older = _write(tmp_path / "older", {**CHECKOUT_FILES, OBJECTIVE_MODULE: OBJECTIVE_STRUCTURED})
+    (older / SECRET_ENV_MODULE).unlink()
+
+    manifest = arbor_manifest(spec, AgentCheckout("arbor", "abc123", takes), BRANCH_RUN)
+    with pytest.raises(AgentRefused) as refused:
+        arbor_manifest(spec, AgentCheckout("arbor", "abc123", older), BRANCH_RUN)
+
+    assert manifest.config["server_env"]["HF_TOKEN"] == {"sha256": frozen.launch.env["HF_TOKEN"].sha256}
+    assert TOKEN not in json.dumps(manifest.to_document())
+    assert ADAPTER.lends_by_digest
+    [reason] = refused.value.reasons
+    assert reason.startswith("the launch lends HF_TOKEN, which MB gives Arbor by its digest and never by its value")
+    assert TOKEN not in reason
 
 
 def test_a_frozen_base_s_credential_the_host_does_not_hold_is_refused_before_arbor_starts(

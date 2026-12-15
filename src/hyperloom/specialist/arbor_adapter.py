@@ -96,6 +96,7 @@ from hyperloom.specialist.component_agent import (
     ComponentRun,
     ResolvedLaunch,
     SplitFailed,
+    lent_digest,
     read_launch,
     shell_line,
 )
@@ -204,6 +205,12 @@ SITE_SINCE = "v0.9.2.1"
 #: Pointed at an empty file, so a local run never takes the running user's settings (an ``ARBOR_ROLL``, a review gate,
 #: an agent backend) past the preflight that refuses them in the environment.
 SETTINGS_ENV = "ARBOR_SETTINGS"
+#: The file a run of Arbor that was given its directions leaves in its session once every one of them has its
+#: verdict. Its exit reason says less: a run that is stopped ends ``done`` too.
+DONE_FILE = "LANE_CLOSED.json"
+#: The module of an Arbor that takes a credential in its config's server environment as the value's digest, and
+#: reads the value from its own environment. MB gives it a lent credential in no other form.
+SECRET_ENV_MODULE = "arbor/secret_env.py"
 #: :data:`PYTHON` run as Arbor: with no site settings file, and given :data:`SITE_ENV` where the sandbox's pip installs
 #: out of reach.
 ARBOR_PYTHON = f'env {SETTINGS_ENV}=/dev/null ${{PIP_TARGET:+"{SITE_ENV}=$PIP_TARGET"}} {PYTHON}'
@@ -411,6 +418,7 @@ def arbor_manifest(spec: AgentSpec, checkout: AgentCheckout, run: ComponentRun) 
     reasons = [
         *_launch_refusals(spec),
         *_objective_refusals(config, path),
+        *_lent_refusals(config, path),
         *refusals(config, declared_keys(path)),
     ]
     if reasons:
@@ -578,11 +586,16 @@ def arbor_config(spec: AgentSpec, checkout: Path, run: ComponentRun) -> dict[str
     when it gives one, which a run that stops at its map does not take. A spec with a launch file is served the file's
     launch with the recipe's added to it.
 
+    A credential the launch lends goes into the server's environment as its digest, never its value
+    (:func:`~hyperloom.specialist.component_agent.lent_digest`): the config is a file in the agent's checkout,
+    and Arbor reads the value from the variable of its own environment, refusing its start without it.
+
     The cards are numbered from 0, as the sandbox shows them; Arbor never masks them itself in this mode."""
 
     name = spec.pack or PACK
     pack = checkout / "packs" / name
     launch = read_launch(Path(spec.launch)) if spec.launch else ResolvedLaunch()
+    lent = {variable: lent_digest(sha256) for variable, sha256 in launch.lent.items()}
     component: dict[str, Any] = {"host": HOST, "deadline": int(spec.deadline), "root": spec.root, "outbox": OUTBOX}
     if spec.knowledge:
         component["notes"] = spec.knowledge
@@ -614,7 +627,12 @@ def arbor_config(spec: AgentSpec, checkout: Path, run: ComponentRun) -> dict[str
         "model_name": launch.model_name or _client_value(spec.client, MODEL) or spec.model,
         "tp": spec.tp,
         "server_flags": server_flags(spec, launch.server_flags),
-        "server_env": {ACCURACY_FLOOR_ENV: str(DEFAULT_ENABLEMENT_ACCURACY_FLOOR), **launch.server_env, **spec.envs},
+        "server_env": {
+            ACCURACY_FLOOR_ENV: str(DEFAULT_ENABLEMENT_ACCURACY_FLOOR),
+            **launch.server_env,
+            **spec.envs,
+            **lent,  # last: no recipe's value stands in a lent credential's place
+        },
         "bench_script": str(pack / validator_script(pack, "bench", BENCH_SCRIPT)),
         "correctness_script": str(pack / validator_script(pack, "correctness", CORRECTNESS_SCRIPT)),
         "workspace_root": spec.workspace,
@@ -926,6 +944,20 @@ def _objective_refusals(config: Mapping[str, Any], checkout: Path) -> list[str]:
     return [f"the pinned Arbor has no structured {OBJECTIVE_KEY}: it needs Arbor {OBJECTIVE_SINCE} or later"]
 
 
+def _lent_refusals(config: Mapping[str, Any], checkout: Path) -> list[str]:
+    """A credential the launch lends, which the Arbor in ``checkout`` cannot take by its digest: one without
+    :data:`SECRET_ENV_MODULE` reads a server environment of strings alone, and MB writes the value into no file."""
+
+    env = config.get("server_env")
+    lent = sorted(name for name, value in env.items() if isinstance(value, Mapping)) if isinstance(env, Mapping) else []
+    if not lent or (checkout / SECRET_ENV_MODULE).is_file():
+        return []
+    return [
+        f"the launch lends {', '.join(lent)}, which MB gives Arbor by its digest and never by its value: the pinned"
+        f" Arbor takes none in that form (it has no {SECRET_ENV_MODULE}); pin a later Arbor"
+    ]
+
+
 def _objective_forms(checkout: Path) -> frozenset[str]:
     """The forms :data:`OBJECTIVE_MODULE` lists as ``FORMS``, read without importing Arbor; empty for a checkout
     without that module, or whose forms cannot be read."""
@@ -1055,6 +1087,9 @@ ADAPTER = ComponentAgent(
     dossier_index=DOSSIER_INDEX,
     pass_dossier=pass_dossier,
     dossier_notes=dossier_notes,
+    lends_by_digest=True,
+    plan_file=PLAN_FILE,
+    done_file=DONE_FILE,
 )
 
 
@@ -1068,6 +1103,7 @@ __all__ = [
     "BUILT",
     "COMPONENT_MODULE",
     "CONTRACT_KEYS",
+    "DONE_FILE",
     "DOSSIER_DIR",
     "DOSSIER_INDEX",
     "EVAL_ENVS",
@@ -1082,6 +1118,7 @@ __all__ = [
     "PLAN_FILE",
     "REVIEW_GATE_KEY",
     "REVIEW_KEY",
+    "SECRET_ENV_MODULE",
     "SESSION_DOSSIER_DIRS",
     "SETTINGS_ENV",
     "SITE_ENV",

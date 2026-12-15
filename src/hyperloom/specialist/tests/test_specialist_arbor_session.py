@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 
 """A branch's session on Arbor's adapter, end to end on a fake Arbor checkout: its keeps imported, its start's kernel
-tables, its end, its resume after a crash, served the host's credential again, and its refusal."""
+tables, its end, its resume after a crash, given the lent credential's digest again, and its refusal."""
 
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -102,7 +103,8 @@ async def test_an_arbor_started_with_too_little_time_ends_its_branch_as_finished
 async def test_an_arbor_restarted_after_a_crash_is_resumed_by_its_stored_manifest_without_onboarding_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The branch is served a frozen base that exports a credential, which the stored manifest masks.
+    # The branch is served a frozen base that exports a credential: Arbor's config holds its digest, and the stored
+    # manifest masks even that.
     monkeypatch.setenv("HF_TOKEN", TOKEN)
     launch = served_launch(frozen_credential_base(tmp_path, monkeypatch), "")
     source = _arbor_repo(tmp_path, Component(keeps=(), exit=3, tail=0.6))
@@ -122,8 +124,9 @@ async def test_an_arbor_restarted_after_a_crash_is_resumed_by_its_stored_manifes
     stored = (tmp_path / BRANCH / "session" / MANIFEST_FILE).read_text()
     assert (json.loads(stored)["launch"], json.loads(stored)["resume"]) == (LAUNCH, LAUNCH)
     assert rig.sandbox.started == [LAUNCH, LAUNCH] and rig.sandbox.prompts == []
-    assert TOKEN not in stored and json.loads(written)["server_env"]["HF_TOKEN"] == TOKEN
-    assert config.read_text() == written, "the resumed Arbor is served the host's credential again"
+    assert TOKEN not in stored and TOKEN not in written
+    assert json.loads(written)["server_env"]["HF_TOKEN"] == {"sha256": hashlib.sha256(TOKEN.encode()).hexdigest()}
+    assert config.read_text() == written, "the resumed Arbor is given the credential's digest again"
     assert any(note == f"{NOTICE} the agent resumed with `{LAUNCH}`" for note in await rig.notices())
 
 

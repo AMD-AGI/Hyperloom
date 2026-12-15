@@ -116,7 +116,7 @@ from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.agent_session import BranchPlace
 from hyperloom.specialist.agent_spend import AgentSpend, newest_write
 from hyperloom.specialist.component_agent import EXIT_REFUSED, exit_reason, refused_reasons, served_config
-from hyperloom.specialist.component_agent import Served, started_on
+from hyperloom.specialist.component_agent import Served, adapter_for, started_on
 from hyperloom.specialist.dev_sandbox import MINUTE, TOO_MANY
 from hyperloom.rulegate.rules import RETRACTION_ID
 from hyperloom.specialist.judging import NOTICE
@@ -520,9 +520,11 @@ class AutonomousSession:
             return self._manifest, self._process, self._sandbox
         document = json.loads((self._place.workspace / MANIFEST_FILE).read_text(encoding=ENCODING))
         stored = AgentManifest.read(document)
-        manifest = replace(stored, config=served_config(stored.config, self._setup.spec))
-        command = manifest.resume or manifest.launch
         checkout, env = self._agent_dir / SOURCE_DIR, agent_env(self._agent_dir)
+        adapter = adapter_for(checkout)
+        by_digest = adapter is not None and adapter.lends_by_digest
+        manifest = replace(stored, config=served_config(stored.config, self._setup.spec, by_digest))
+        command = manifest.resume or manifest.launch
         sandbox: AgentSandbox | None = None
         if (self._place.workspace / LEASE_FILE).exists():
             try:

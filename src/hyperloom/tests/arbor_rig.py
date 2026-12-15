@@ -36,6 +36,7 @@ CHECKOUT_FILES = {
     "arbor/__main__.py": FAKE_MAIN,
     "arbor/component.py": "# component mode\n",
     "arbor/directions.py": FAKE_DIRECTIONS,
+    "arbor/secret_env.py": "# a credential in server_env by its digest\n",
     "docs/hosts.md": "# Running Arbor inside a host (component mode)\n",
     "packs/serving/pack.yaml": "name: serving\n",
     "packs/serving/validator/bench.sh": "#!/usr/bin/env bash\n",

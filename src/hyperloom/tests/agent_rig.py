@@ -614,6 +614,8 @@ MAP = {
 
 #: Where the stand-in's adapter copies a branch's plan in its checkout, beside its config.
 PLAN_FILE = f"{MB_DIR}/plan.json"
+#: The file a run of the stand-in leaves in its session when it has closed every direction it was given.
+DONE_FILE = "plan-closed.json"
 #: Where the stand-in ships dossiers of its own, and the one of them a pass never wrote.
 DOSSIER_DIR, SHIPPED = "docs/dossier", "shipped"
 
@@ -734,6 +736,8 @@ def stand_in_agent(install: tuple[str, ...] = ()) -> ComponentAgent:
         dossier_index="README.md",
         pass_dossier=_pass_dossier,
         dossier_notes=lambda checkout, dossier: (),
+        plan_file=PLAN_FILE,
+        done_file=DONE_FILE,
     )
 
 

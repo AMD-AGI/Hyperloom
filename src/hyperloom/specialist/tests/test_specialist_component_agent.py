@@ -263,8 +263,10 @@ def test_a_frozen_base_s_credential_is_served_from_the_host(tmp_path: Path, monk
 
     launch = read_launch(Path(served_launch(frozen, "")))
 
-    assert isinstance(frozen.launch.env["HF_TOKEN"], Redacted)
+    lent = frozen.launch.env["HF_TOKEN"]
+    assert isinstance(lent, Redacted)
     assert launch.server_env["HF_TOKEN"] == TOKEN and launch.record == str(frozen.path)
+    assert launch.lent == {"HF_TOKEN": lent.sha256}  # what an agent that takes a credential by its digest is given
 
 
 @pytest.mark.parametrize(
@@ -297,6 +299,8 @@ def test_a_stored_config_s_masked_credential_is_served_again_from_the_host_s(
     stored = {"server_flags": "--tp 1", "server_env": {"HF_TOKEN": REDACTED, "OTHER": "1"}}
 
     assert served_config(stored, spec) == {"server_flags": "--tp 1", "server_env": {"HF_TOKEN": TOKEN, "OTHER": "1"}}
+    digest = {"sha256": frozen.launch.env["HF_TOKEN"].sha256}  # for an agent that takes a lent credential by its digest
+    assert served_config(stored, spec, by_digest=True)["server_env"] == {"HF_TOKEN": digest, "OTHER": "1"}
     assert served_config(stored, replace(spec, launch=None)) == stored
     assert served_config({"server_flags": "--tp 1", "server_env": {"OTHER": "1"}}, spec)["server_env"] == {"OTHER": "1"}
     monkeypatch.delenv("HF_TOKEN")

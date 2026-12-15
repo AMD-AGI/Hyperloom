@@ -68,6 +68,7 @@ from hyperloom.frameworks.traits import flag_conflicts, image_aiter_configs
 from hyperloom.specialist.agent_manifest import ConfigSource, read_field
 from hyperloom.specialist.component_agent import ResolvedLaunch, eval_envs
 from hyperloom.specialist.worktree import BranchWorktree, Upstream
+from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES
 from inference_suite.argv import canonical_flag_name, is_flag
 from inference_suite.frameworks import framework_facts, framework_named
 from hyperloom.measure.framework.base import image_configs
@@ -370,10 +371,14 @@ def _by_flag(args: str) -> dict[str, list[list[str]]]:
 
 def _without_measurement(envs: Mapping[str, str]) -> tuple[dict[str, str], dict[str, str]]:
     """``envs`` without the variables the measurement sets itself, which a test refuses in its launch, and the
-    evaluation settings of a component agent (:func:`~.component_agent.eval_envs`), which MB gives it; and those."""
+    evaluation settings of a component agent (:func:`~.component_agent.eval_envs`), which MB gives it; and those.
 
-    owned = {*measurement_envs(envs), *(name for name in envs if name in eval_envs())}
-    return {name: value for name, value in envs.items() if name not in owned}, {name: envs[name] for name in owned}
+    A credential a launch lends (:data:`~hyperloom_common.credential_names.LENT_CREDENTIAL_ENV_NAMES`) is in neither:
+    it is the host's, no keep carries it into a recipe, and nothing that is written down names its value."""
+
+    owned = {*measurement_envs(envs), *(name for name in envs if name in eval_envs())} - LENT_CREDENTIAL_ENV_NAMES
+    kept = {name: value for name, value in envs.items() if name not in owned and name not in LENT_CREDENTIAL_ENV_NAMES}
+    return kept, {name: envs[name] for name in owned}
 
 
 def _flag_groups(args: str) -> list[tuple[str, list[str]]]:
