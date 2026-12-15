@@ -27,6 +27,7 @@ import yaml
 
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_DIR
+from hyperloom.measure.failures import PREFLIGHT_MISMATCH, SPEC_REJECTED
 from hyperloom.measure.farm import (
     Farm,
     FarmError,
@@ -94,8 +95,6 @@ FRAMEWORK_PYTHON_ENV = "HYPERLOOM_FRAMEWORK_PYTHON"
 _PYTHONPATH, _FRAMEWORK_PYTHON = "PYTHONPATH", FRAMEWORK_PYTHON_ENV
 _DIRECTORY = "dir"
 _UTF8 = "utf-8"
-_PREFLIGHT_MISMATCH = "preflight_mismatch"
-_SPEC_REJECTED = "spec_rejected"
 _MODULE_SUFFIX = ".so"
 #: Where below aiter's package the image keeps FlyDSL's compiled launches of aiter's own kernels: aiter points FlyDSL there
 #: when nothing else names a directory (``aiter/__init__.py``).
@@ -171,7 +170,7 @@ def build_session(
             else "the GPU architecture is not known"
         )
         if needs_jit_dir:
-            raise RunnerFailure(_PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=why))
+            raise RunnerFailure(PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=why))
         if root:
             around.notes.append("jit cache: the GPU architecture is not known, so the compiled-code cache is not used")
         return None
@@ -205,13 +204,13 @@ def _module_build(spec: MeasurementSpec, around: Surroundings) -> _ModuleBuild |
         return None
     foreign = [ref.root_id for ref in named if roots[ref.root_id].import_name != AITER_PACKAGE]
     if foreign:
-        raise RunnerFailure(_SPEC_REJECTED, f"{foreign[0]}: a package root whose modules no CPU build makes")
+        raise RunnerFailure(SPEC_REJECTED, f"{foreign[0]}: a package root whose modules no CPU build makes")
     try:
         store = store_from_environment(around.environ)
         builds = sheet_builds(tuple(named), store, spec.image.digest)
         record = builds.module_record(named[0].root_id)  # type: ignore[union-attr]  # sheet_builds refused None
     except (BuildStoreConfigError, NativeLayError) as exc:
-        raise RunnerFailure(_SPEC_REJECTED, str(exc)) from None
+        raise RunnerFailure(SPEC_REJECTED, str(exc)) from None
     return _ModuleBuild(record, partial(_fetch, builds, record))
 
 
@@ -236,7 +235,7 @@ def _require_jit_dir(plans: list[KindPlan], disabled: Mapping[str, str], environ
     """Refuse unless the aiter kind has a plan, or the test rebuilds every module itself (``AITER_REBUILD``)."""
     if any(plan.kind is AITER_JIT for plan in plans) or build_surface((), environment, {}).rebuild:
         return
-    raise RunnerFailure(_PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=disabled.get(AITER_JIT.name, "it has no plan")))
+    raise RunnerFailure(PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=disabled.get(AITER_JIT.name, "it has no plan")))
 
 
 def _plans(inputs: _Inputs) -> tuple[list[KindPlan], dict[str, str]]:

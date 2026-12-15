@@ -44,6 +44,7 @@ from hyperloom.common.failure_signature import (
 )
 from hyperloom.contracts.measurement import FailureClass
 from hyperloom.measure import log_causes
+from hyperloom.measure.archive import ARCHIVE_FAILED
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY
 from hyperloom.rounds.round_stops import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
@@ -201,24 +202,44 @@ PROFILER_DIED = "profiler_died"
 #: test with it at once). The reason is ``<this>: <the refused request and the status>``.
 PROFILE_REFUSED = FailedStep.PROFILE_REFUSED.value
 
+#: The runner could not start: the signing key, the cards it found held, or what its sandbox was given.
+RUNNER_START_FAILED = "runner_start_failed"
+#: No instruction sheet arrived before the runner stopped waiting for one.
+NO_SPEC = "no_spec"
+#: The runner refused the instruction sheet (hash mismatch, incompatible version).
+SPEC_REJECTED = "spec_rejected"
+#: What the sheet asks for is not what the sandbox holds (an interpreter, a compiled-code directory).
+PREFLIGHT_MISMATCH = "preflight_mismatch"
+#: The node's GPUs changed for the worse across the test (fewer visible, new uncorrectable ECC errors).
+NODE_FAULT = "node_fault"
+#: The hosted backend lost the test's sandbox.
+RUNNER_LOST = "runner_lost"
+#: The platform made a test's sandbox and it failed before it ran (``SandboxCreateFailed``); the reason carries the
+#: platform's message.
+SANDBOX_CREATE_FAILED = "sandbox_create_failed"
+#: The hosted backend could not read the result a runner signed.
+RESULT_READ_FAILED = "result_read_failed"
+#: The result bundle failed verification.
+RESULT_REJECTED = "result_rejected"
+
 #: ``error_class`` values a runner, the hosted backend or the platform reports that are not about the candidate.
 INFRA_ERROR_CLASSES: frozenset[str] = frozenset(
     {
-        "runner_start_failed",
+        RUNNER_START_FAILED,
         RUNNER_START_TIMEOUT,
         SANDBOX_ACQUIRE_TIMEOUT,
-        "runner_lost",
-        "preflight_mismatch",
+        RUNNER_LOST,
+        PREFLIGHT_MISMATCH,
         FOREIGN_PROCESS_ON_CARD,
         DISK_FULL,
         FRAMEWORK_VERSION_MISMATCH,
         HF_CACHE_PERMISSION,
-        "node_fault",
-        "no_spec",
-        "sandbox_create_failed",
-        "result_read_failed",
+        NODE_FAULT,
+        NO_SPEC,
+        SANDBOX_CREATE_FAILED,
+        RESULT_READ_FAILED,
         RESULT_DOWNLOAD_INCOMPLETE,
-        "archive_failed",
+        ARCHIVE_FAILED,
         # The test went silent before its server was ready (``boot_watch``): a hang a new sandbox does not repeat.
         HUNG_BEFORE_READY,
         RUNNER_EXITED,
@@ -227,7 +248,7 @@ INFRA_ERROR_CLASSES: frozenset[str] = frozenset(
 )
 #: ``error_class`` values that mean the framework or the result is wrong, not the measurement or the candidate.
 PROGRAM_ERROR_CLASSES: frozenset[str] = frozenset(
-    {"spec_rejected", "result_rejected", CARDS_UNOBSERVABLE, UNSAFE_OUTPUT, RUNNER_ERROR}
+    {SPEC_REJECTED, RESULT_REJECTED, CARDS_UNOBSERVABLE, UNSAFE_OUTPUT, RUNNER_ERROR}
 )
 
 #: The test ran past its own timeout: unclear, since a hung server and a test longer than its timeout end alike.
@@ -309,8 +330,8 @@ _INFRA_RETURNCODES = {
     HOSTED_INFRA_FAILURE_RC: "infra_failure",
 }
 _PROGRAM_ERROR_RETURNCODES = {
-    HOSTED_SPEC_REJECTED_RC: "spec_rejected",
-    HOSTED_RESULT_REJECTED_RC: "result_rejected",
+    HOSTED_SPEC_REJECTED_RC: SPEC_REJECTED,
+    HOSTED_RESULT_REJECTED_RC: RESULT_REJECTED,
 }
 
 

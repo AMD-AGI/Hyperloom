@@ -14,7 +14,14 @@ from typing import Any
 from hyperloom_common.io import JsonFormat, WriteOptions, atomic_write_json
 
 from hyperloom.measure.boot_watch import server_ready
-from hyperloom.measure.failures import FOREIGN_PROCESS_ON_CARD
+from hyperloom.measure.failures import (
+    FOREIGN_PROCESS_ON_CARD,
+    NODE_FAULT,
+    NO_SPEC,
+    PREFLIGHT_MISMATCH,
+    RUNNER_START_FAILED,
+    SPEC_REJECTED,
+)
 from hyperloom.measure.live_log import last_output
 from hyperloom.measure.boot_watch import SERVER_READY_KEY
 
@@ -29,11 +36,11 @@ __all__ = [
 
 #: Exit code by ``error_class``; anything not listed exits 1.
 EXIT_CODES = {
-    "no_spec": 0,
-    "runner_start_failed": 2,
-    "spec_rejected": 3,
-    "preflight_mismatch": 4,
-    "node_fault": 5,
+    NO_SPEC: 0,
+    RUNNER_START_FAILED: 2,
+    SPEC_REJECTED: 3,
+    PREFLIGHT_MISMATCH: 4,
+    NODE_FAULT: 5,
     FOREIGN_PROCESS_ON_CARD: 6,
 }
 _REFRESH_SEC = 20.0

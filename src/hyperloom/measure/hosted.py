@@ -30,7 +30,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from hyperloom.contracts.measurement import AccuracyValue, FailureClass, SandboxFacts
 from hyperloom.measure import bundle as bundle_mod
-from hyperloom.measure.archive import MANIFEST_NAME as ARCHIVED_MANIFEST, ArchiveError, ResultArchive
+from hyperloom.measure.archive import ARCHIVE_FAILED, MANIFEST_NAME as ARCHIVED_MANIFEST, ArchiveError, ResultArchive
 from hyperloom.measure.bundle import (
     BundleExpectation,
     MaterializeError,
@@ -41,9 +41,14 @@ from hyperloom.measure.bundle import (
 )
 from hyperloom.measure.failures import (
     RESULT_DOWNLOAD_INCOMPLETE,
+    RESULT_READ_FAILED,
+    RESULT_REJECTED,
     RUNNER_EXITED,
+    RUNNER_LOST,
     RUNNER_START_TIMEOUT,
     SANDBOX_ACQUIRE_TIMEOUT,
+    SANDBOX_CREATE_FAILED,
+    SPEC_REJECTED,
     Disposition,
     FailureClassification,
     FailureEvidence,
@@ -116,10 +121,6 @@ __all__ = [
     "Reverified",
 ]
 
-RUNNER_LOST = "runner_lost"
-#: The platform made a test's sandbox and it failed before it ran (``SandboxCreateFailed``); the reason carries the
-#: platform's message.
-SANDBOX_CREATE_FAILED = "sandbox_create_failed"
 HOSTED_DIR_NAME = "hosted"
 BACKEND_NAME = "hosted"
 READY_PATH, SPEC_PATH = "/in/READY", "/in/spec.json"
@@ -694,13 +695,13 @@ class HostedMeasurementBackend:
         verdict = classify_test_failure(returncode=0, error_class=error_class)
         self._save_logs(_handle(attempt.runner), call)
         rc = HOSTED_INFRA_FAILURE_RC if verdict.disposition is Disposition.FAILED else HOSTED_SPEC_REJECTED_RC
-        if verdict.disposition is Disposition.PROGRAM_ERROR and error_class != "spec_rejected":
+        if verdict.disposition is Disposition.PROGRAM_ERROR and error_class != SPEC_REJECTED:
             rc = HOSTED_RESULT_REJECTED_RC
         reported = runner_status(status)
         text = f"{error_class}: {reported['message']}"
         if rc == HOSTED_INFRA_FAILURE_RC:  # where it failed matters for the node; a refused sheet is the sheet's
             text = f"{text} ({where(*_place(attempt.runner))})"
-        elif error_class == "spec_rejected":  # a runner of an older version names only the versions it reads
+        elif error_class == SPEC_REJECTED:  # a runner of an older version names only the versions it reads
             text = f"{text} (the sheet is {SPEC_SCHEMA})"
         outcome = _outcome(call, rc, facts=_facts_of(attempt.runner, None), stderr=text, failure=verdict)
         self._finish_record(attempt, outcome, {"verdict": error_class, "runner_status": reported})
@@ -729,8 +730,8 @@ class HostedMeasurementBackend:
             # The sandbox is still up: keep the runner's logs, so a refused result can be diagnosed (best effort,
             # every failure of the save is caught and logged inside it, so the refusal stays the outcome).
             self._save_logs(_handle(attempt.runner), call)
-            outcome = _refusal(call, HOSTED_RESULT_REJECTED_RC, "result_rejected", str(exc))
-            extra = {"verdict": "result_rejected", "reject": exc.reason.value, "detail": bounded(exc.detail)}
+            outcome = _refusal(call, HOSTED_RESULT_REJECTED_RC, RESULT_REJECTED, str(exc))
+            extra = {"verdict": RESULT_REJECTED, "reject": exc.reason.value, "detail": bounded(exc.detail)}
             self._finish_record(attempt, outcome, extra)
             return outcome
         except DownloadIncomplete as exc:
@@ -740,7 +741,7 @@ class HostedMeasurementBackend:
             self._finish_record(attempt, outcome, {"verdict": RESULT_DOWNLOAD_INCOMPLETE, "detail": str(exc)})
             return outcome
         except (ArchiveError, MaterializeError, SandboxError, OSError, ValueError) as exc:
-            error_class = "archive_failed" if isinstance(exc, ArchiveError) else "result_read_failed"
+            error_class = ARCHIVE_FAILED if isinstance(exc, ArchiveError) else RESULT_READ_FAILED
             outcome = _infra(call, HOSTED_INFRA_FAILURE_RC, error_class, f"{type(exc).__name__}: {exc}")
             self._finish_record(attempt, outcome, {"verdict": error_class})
             return outcome
