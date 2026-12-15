@@ -74,6 +74,7 @@ from hyperloom_multibranch.training.windows import (
     MEASURED,
     Arm,
     WindowPlan,
+    RunLengths,
     WindowState,
     run_convergence,
     run_window,
@@ -192,14 +193,14 @@ def _pct(value: float | None) -> str:
     return "none" if value is None else f"{value:.2f}%"
 
 
-def window_hours(root: dict[str, Any], arms: int, repeats: int, loss_check: bool) -> float:
+def window_hours(lengths: dict[str, Any], arms: int, repeats: int, loss_check: bool) -> float:
     """A window's expected length: its overhead, a warm-up and ``repeats`` rounds of ``arms`` throughput runs, and its
-    loss runs, each a run of the search's root's length scaled by :data:`WINDOW_RUN_FACTOR`."""
+    loss runs, of the run lengths ``lengths`` gives (:meth:`_Windows.lengths`)."""
 
     perf_runs = 1 + repeats * arms
     loss_runs = (arms + 1) if loss_check else 0
-    seconds = perf_runs * root["perf_seconds"] + loss_runs * root["loss_seconds"]
-    return WINDOW_OVERHEAD_HOURS + WINDOW_RUN_FACTOR * seconds / 3600
+    seconds = perf_runs * lengths["perf_seconds"] + loss_runs * lengths["loss_seconds"]
+    return WINDOW_OVERHEAD_HOURS + seconds / 3600
 
 
 #: The share of a proxy run that is its startup (launch, initialization, compiles), for a root measured before its
@@ -348,6 +349,15 @@ class _Windows:
             # rgpu refused or could not hold the allocation: nothing ran, nothing was spent.
             return f"its nodes were not booked: {refused}"
 
+    def lengths(self, nodes: int, scale: str, estimate: dict[str, Any]) -> dict[str, Any]:
+        """The run lengths of a window on ``nodes`` at ``scale``: those its runs took there before, else ``estimate``
+        (the search root's, :func:`at_scale`) lengthened by :data:`WINDOW_RUN_FACTOR`."""
+
+        measured = self.state.lengths.seconds(RunLengths.scale(nodes, scale))
+        if measured is not None:
+            return {"perf_seconds": measured, "loss_seconds": measured, "measured": True}
+        return {mode: WINDOW_RUN_FACTOR * estimate[mode] for mode in ("perf_seconds", "loss_seconds")}
+
     def scaled(self, scale: str) -> RunnerConfig:
         """The search's runner config, its runs at ``scale`` with no memory gate."""
 
@@ -399,10 +409,11 @@ def _sweep(
     arms = (Arm("kept", kept, _with_variant(scale, {})),) + tuple(
         Arm(name, kept, _with_variant(scale, variant)) for name, variant in variants.items()
     )
-    lengths = at_scale(root, work(target if at_target else proxy, search))
+    nodes = target.nodes if at_target else options.window_nodes
+    lengths = windows.lengths(nodes, scale, at_scale(root, work(target if at_target else proxy, search)))
     hours = window_hours(lengths, len(arms), options.repeats, loss_check=False)
     plan = WindowPlan(
-        "sweep", target.nodes if at_target else options.window_nodes, options.cluster, arms, options.account,
+        "sweep", nodes, options.cluster, arms, options.account,
         max(1.0, math.ceil(2 * hours)), repeats=options.repeats, loss_check=False,
     )  # fmt: skip
     booked = windows.book(plan, windows.scaled(scale), hours)
@@ -439,7 +450,8 @@ def _window_tier(
 ) -> dict[str, Any] | str:
     """The root and the kept tree at the window proxy's scale, its loss checked."""
 
-    hours = window_hours(at_scale(root, work(proxy, search)), len(arms), options.repeats, True)
+    lengths = windows.lengths(options.window_nodes, layout_args(proxy), at_scale(root, work(proxy, search)))
+    hours = window_hours(lengths, len(arms), options.repeats, True)
     plan = WindowPlan(
         "t2", options.window_nodes, options.cluster, arms, options.account, max(1.0, math.ceil(2 * hours)),
         repeats=options.repeats, loss_iters=options.window_loss_iters,
@@ -496,14 +508,14 @@ def _target_window(
     """The root and the kept tree on the target's nodes, full depth, its runs timed out at
     :data:`TARGET_RUN_TIMEOUT` times their expected length."""
 
-    deep = at_scale(root, work(target, search))
+    deep = windows.lengths(target.nodes, layout_args(target), at_scale(root, work(target, search)))
     hours = window_hours(deep, len(arms), 2, False)
     plan = WindowPlan(
         "t3", target.nodes, options.t3_cluster, arms, options.t3_account, max(1.0, math.ceil(2 * hours)),
         charge=options.t3_charge, repeats=2, loss_check=False,
     )  # fmt: skip
     config = windows.scaled(layout_args(target))
-    timeout = int(TARGET_RUN_TIMEOUT * WINDOW_RUN_FACTOR * deep["perf_seconds"])
+    timeout = int(TARGET_RUN_TIMEOUT * deep["perf_seconds"])
     config = dataclasses.replace(config, timeouts=dataclasses.replace(config.timeouts, perf_sec=timeout))
     return windows.book(plan, config, hours)
 

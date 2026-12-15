@@ -112,16 +112,50 @@ class WindowPlan:
             raise ValueError("a window's bar needs at least two runs of the root")
 
 
+class RunLengths:
+    """How long a throughput run took at a scale (its nodes and its ``HL_SCALE_ARGS``), kept in a JSON file:
+    ``{scale: [seconds, ...]}``, the most recent :data:`KEPT_LENGTHS` of each."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    @staticmethod
+    def scale(nodes: int, scale_args: str) -> str:
+        return f"{nodes}|{scale_args}"
+
+    def seconds(self, scale: str) -> float | None:
+        """The median length of a throughput run at ``scale``, None before one was measured there."""
+
+        held = json.loads(self._path.read_text()).get(scale) if self._path.is_file() else None
+        return statistics.median(held) if held else None
+
+    def add(self, scale: str, seconds: float) -> None:
+        held = json.loads(self._path.read_text()) if self._path.is_file() else {}
+        held[scale] = [*held.get(scale, []), round(seconds, 1)][-KEPT_LENGTHS:]
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._path.write_text(json.dumps(held, indent=1) + "\n")
+
+
+#: The run lengths kept for each scale.
+KEPT_LENGTHS = 10
+
+
 @dataclass(frozen=True)
 class WindowState:
-    """What windows on a cluster share: its network baseline and its quarantined nodes."""
+    """What windows on a cluster share: its network baseline, its quarantined nodes and the run lengths measured at
+    each scale."""
 
     baseline: NetBaseline
     quarantine: Quarantine
+    lengths: RunLengths
 
     @classmethod
     def at(cls, directory: Path) -> WindowState:
-        return cls(NetBaseline(directory / "net-baseline.json"), Quarantine(directory / "quarantine.json"))
+        return cls(
+            NetBaseline(directory / "net-baseline.json"),
+            Quarantine(directory / "quarantine.json"),
+            RunLengths(directory / "run-lengths.json"),
+        )
 
 
 def rounds(names: Sequence[str], repeats: int) -> list[list[str]]:
@@ -204,13 +238,20 @@ class _Stop(Exception):
 
 
 def measure(
-    runners: Mapping[str, Runner], arms: Sequence[Arm], plan: WindowPlan, out: Path, started: float
+    runners: Mapping[str, Runner],
+    arms: Sequence[Arm],
+    plan: WindowPlan,
+    out: Path,
+    started: float,
+    lengths: RunLengths | None = None,
 ) -> dict[str, Any]:
     """The arms' throughput and peak memory, :func:`rounds` of one run each; the root's runs set the bar.
 
     An arm whose run failed (the runner having run once more a run the nodes failed) is measured no more; when that
     arm is the root, or the window's charged GPU-hours reach :attr:`WindowPlan.max_gpu_hours`, the window stops
-    (``stopped`` says why)."""
+    (``stopped`` says why). Each run's length is kept in ``lengths``; once the first is known, a window whose runs
+    would not all end within its cap and its allocation stops at once (:func:`_fits`), rather than when either cuts it
+    short."""
 
     trees = {arm.name: arm.tree for arm in arms}
     readings: dict[str, list[float | None]] = {arm.name: [None] * plan.repeats for arm in arms}
@@ -219,12 +260,24 @@ def measure(
     dropped: set[str] = set()
     root = arms[0].name
 
+    config = runners[root].config
+    scale = RunLengths.scale(config.nodes, config.envs.get("HL_SCALE_ARGS", ""))
+    planned = plan.repeats * len(arms) + (len(arms) + 1 if plan.loss_check else 0)
+    done = 0
+
     def run(name: str, r: int) -> None:
+        nonlocal done
         if plan.max_gpu_hours is not None and plan.charged(time.time() - started) >= plan.max_gpu_hours:
             raise _Stop(f"the window reached its cap of {plan.max_gpu_hours:g} charged GPU-hours")
         # The runner runs once more a run the nodes failed: a failure here is the arm's own, or the nodes' twice.
+        begun = time.time()
         summary = perf(runners[name], trees[name], out / f"r{r + 1}-{name}", None)
+        done += 1
         if summary["status"] == "ok":
+            if lengths is not None:
+                lengths.add(scale, time.time() - begun)
+            if done == 1:
+                _fits(plan, time.time() - started, time.time() - begun, planned - done)
             readings[name][r] = float(summary["tokens_per_sec_per_gpu"])
             if "peak_mem_gb" in summary:
                 peaks[name] = max(peaks.get(name, 0.0), float(summary["peak_mem_gb"]))
@@ -255,6 +308,24 @@ def measure(
         "gains_pct": gains,
         "verdicts": {name: verdict(gain, bar) if bar is not None else None for name, gain in gains.items()},
     }
+
+
+def _fits(plan: WindowPlan, elapsed: float, run_seconds: float, runs_left: int) -> None:
+    """Raises :class:`_Stop` when ``runs_left`` more runs of ``run_seconds`` each would end the window past its cap of
+    charged GPU-hours or past its allocation's hours: a window either cuts short has spent its hours on a comparison
+    it cannot finish."""
+
+    ends = elapsed + runs_left * run_seconds
+    if plan.max_gpu_hours is not None and plan.charged(ends) > plan.max_gpu_hours:
+        raise _Stop(
+            f"at {run_seconds:.0f} s a run, its {runs_left} runs left would end the window at "
+            f"{plan.charged(ends):.0f} charged GPU-hours, past its cap of {plan.max_gpu_hours:g}"
+        )
+    if ends > plan.hours * 3600:
+        raise _Stop(
+            f"at {run_seconds:.0f} s a run, its {runs_left} runs left would end the window "
+            f"{ends / 3600:.1f} h after its nodes were ready, past their {plan.hours:g} h"
+        )
 
 
 def loss_check(runners: Mapping[str, Runner], arms: Sequence[Arm], out: Path, iters: int) -> dict[str, Any]:
@@ -351,7 +422,7 @@ def run_window(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: 
     def compare(runners: Mapping[str, Runner], record: dict[str, Any], ready: float) -> None:
         if not _warm_up(runners[plan.arms[0].name], plan.arms[0], out / "warmup", record):
             return
-        record.update(measure(runners, plan.arms, plan, out / "runs", ready))
+        record.update(measure(runners, plan.arms, plan, out / "runs", ready, state.lengths))
         if plan.loss_check and not record["stopped"]:
             record["loss"] = loss_check(runners, plan.arms, out / "loss", plan.loss_iters)
         root_runs = [value for value in record["readings"][plan.arms[0].name] if value is not None]

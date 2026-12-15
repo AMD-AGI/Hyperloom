@@ -19,6 +19,7 @@ from hyperloom_multibranch.training.windows import (
     NOT_MEASURED,
     SAME,
     Arm,
+    RunLengths,
     WindowPlan,
     paired_gains,
     rounds,
@@ -145,6 +146,28 @@ def test_a_window_past_its_cap_starts_no_more_runs(cluster, tmp_path):
     record = run_window(plan, cluster["config"], cluster["state"], tmp_path / "w8")
     assert record["stopped"] == "the window reached its cap of 0 charged GPU-hours"
     assert record["status"] == NOT_MEASURED and _perf_runs(cluster["home"]) == 1
+
+
+def test_a_window_s_run_lengths_are_kept_for_its_scale_and_one_that_cannot_finish_stops_after_its_first_run(
+    cluster, tmp_path
+):
+    record = run_window(_plan(cluster), cluster["config"], cluster["state"], tmp_path / "w9")
+    scale = RunLengths.scale(2, cluster["config"].envs.get("HL_SCALE_ARGS", ""))
+    assert record["status"] == MEASURED and cluster["state"].lengths.seconds(scale) is not None
+    # A window allocated for less time than its runs take stops once its first run says so, not when it is cut off.
+    short = WindowPlan(name="w", nodes=2, cluster="cluster-b", arms=_plan(cluster).arms, hours=1e-6)
+    record = run_window(short, cluster["config"], cluster["state"], tmp_path / "w10")
+    assert "runs left would end the window" in record["stopped"] and "past their 1e-06 h" in record["stopped"]
+    assert record["status"] == NOT_MEASURED
+
+
+def test_run_lengths_keep_the_most_recent_of_each_scale(tmp_path):
+    lengths = RunLengths(tmp_path / "run-lengths.json")
+    assert lengths.seconds("16|x") is None
+    for seconds in range(1, 13):
+        lengths.add("16|x", float(seconds))
+    lengths.add("1|x", 99.0)
+    assert lengths.seconds("16|x") == 7.5 and lengths.seconds("1|x") == 99.0
 
 
 def test_a_tail_loss_is_the_mean_of_a_curve_s_last_tenth():

@@ -145,6 +145,16 @@ def test_a_window_the_budget_cannot_pay_for_is_not_booked(cluster, tmp_path):
     assert not (cluster["home"] / "calls.jsonl").exists()
 
 
+def test_a_window_at_a_scale_its_runs_were_measured_at_is_reckoned_from_them(cluster, tmp_path):
+    session, state = tmp_path / "funnel", tmp_path / "state"
+    _searched(cluster, session)
+    state.mkdir()
+    (state / "run-lengths.json").write_text(json.dumps({f"2|{_scale(2, 12, 256)}": [36000.0]}))
+    assert main(_argv(session, state)) == 0
+    report = json.loads((session / "funnel.json").read_text())
+    assert report["t2"] is None and report["t2_skipped"].endswith("exceed the budget's 64")
+
+
 def test_a_tree_the_window_confirmed_goes_to_the_target_window_at_full_scale(cluster, tmp_path):
     session = tmp_path / "funnel"
     _searched(cluster, session)
