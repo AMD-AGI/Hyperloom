@@ -494,7 +494,7 @@ def _merge_caller_overrides(
     #     config.json instead cover 0.4% of what the runtime actually asks for;
     #   * apply verification counts hits to decide whether a tuned artifact was
     #     ever read. Without hit lines, "0 hits" and "hit logging was off" are
-    #     indistinguishable, and treating the latter as the former would REVERT
+    #     indistinguishable, and treating the latter as the former would refuse
     #     every arm.
     # A scan of 60 production server logs found the flag set in none of them, so
     # this is not a hypothetical gap. setdefault keeps an operator override.
@@ -731,7 +731,7 @@ def _restate_profile_capture(
     if window.vllm_profiler_flags and framework_env == "EXTRA_VLLM_ARGS":
         # The profile path's iteration bounds have to be the LAST word on this env,
         # because three separate steps above can drop them: a candidate carrying
-        # ``args_mode="replace"`` (which writeback sets as soon as a KEEP needs
+        # ``args_mode="replace"`` (which writeback sets as soon as a candidate needs
         # ``remove_args``) overwrites the whole flag string, ``extra_envs`` can
         # override it outright, and ``remove_args`` itself strips flags by name.
         # vLLM reads a missing ``max_iterations`` as "profile until stop_profile",
