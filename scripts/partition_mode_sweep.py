@@ -19,14 +19,14 @@ Every figure here is therefore the sum over a mode's partitions with all of them
 loaded at once, and a mode whose partitions cannot all be loaded is reported as
 unmeasured rather than as slow.
 
-**Why the privileged set lives here and not in the optimizer.** Changing the
+**Why the privileged set lives here and not in the session.** Changing the
 mode is a card-wide privileged operation that evicts every process holding a GPU
 context. That is reasonable between benchmarks in an operator-run script and
 unreasonable inside an optimization loop that also runs agent-authored code, so
 ``hyperloom`` itself only ever *reads* the mode -- see
 ``hyperloom.common.gpu_partition`` -- and refuses at launch any session whose
 streams will not fit one partition. This script is the other half of that
-split: the boundary that establishes the shape the optimizer then treats as
+split: the boundary that establishes the shape the session then treats as
 fixed for the whole session.
 
 **Device indices are not portable between tools, so partitions are matched on CU
@@ -818,7 +818,7 @@ def render(results: Sequence[ModeResult], *, entry_mode: str) -> list[str]:
         "reported only when every one of its partitions returned a measurement. The\n"
         "latency column is the worst partition's mean, not the average of them.\n"
         "\n"
-        "This chooses a mode. It does not tune one: run the optimizer in the winning\n"
+        "This chooses a mode. It does not tune one: run a session in the winning\n"
         "mode to do that, and pass --compute-partition-mode so the session refuses to\n"
         "start if the card is not actually in it."
     )
