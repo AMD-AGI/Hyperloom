@@ -213,37 +213,6 @@ class RetrievalConfiguration:
             "render_budget_chars": self.render_budget_chars,
         }
 
-    def to_dict(self) -> dict[str, JsonValue]:
-        return {"configuration_id": self.configuration_id, **self.to_manifest()}
-
-    @classmethod
-    def from_dict(cls, value: Any) -> RetrievalConfiguration:
-        if not isinstance(value, dict):
-            raise RetrievalPolicyError("RetrievalConfiguration must be an object")
-        raw_capabilities = value.get("capabilities")
-        raw_limits = value.get("limits")
-        raw_providers = value.get("provider_refs")
-        if (
-            not isinstance(raw_capabilities, list)
-            or not isinstance(raw_limits, dict)
-            or not isinstance(raw_providers, dict)
-        ):
-            raise RetrievalPolicyError("RetrievalConfiguration structures are invalid")
-        raw_budget = value.get("render_budget_chars", 0)
-        return cls(
-            configuration_id=str(value.get("configuration_id") or ""),
-            schema_ref=str(value.get("schema_ref") or ""),
-            policy_version=str(value.get("policy_version") or ""),
-            capabilities=tuple(RetrievalCapability(str(item)) for item in raw_capabilities),
-            limits={RetrievalCapability(str(capability)): int(limit) for capability, limit in raw_limits.items()},
-            provider_refs={RetrievalCapability(str(capability)): str(ref) for capability, ref in raw_providers.items()},
-            ranking_policy_ref=str(value.get("ranking_policy_ref") or ""),
-            representative_policy=RepresentativePolicy(str(value.get("representative_policy") or "")),
-            max_groups=int(value.get("max_groups", 0)),
-            render_budget_chars=None if raw_budget is None else int(raw_budget),
-            version=int(value.get("version", 0)),
-        )
-
 
 class LexicalFuzzyProvider:
     """Deterministic dependency-free fuzzy recall over pinned Experiences."""
