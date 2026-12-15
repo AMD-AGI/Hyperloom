@@ -89,7 +89,8 @@ from hyperloom.measure.round_marks import ROLE_BOOT, ROLE_EVAL, ROLE_MEASURE, RO
 from hyperloom.measure.round_marks import read_runs, round_boundaries
 from hyperloom.sandbox.node import node_name
 from hyperloom.measure.socket import MeasurementTimeout, TestCall, TestOutcome
-from hyperloom.rounds.subprocess_kill import BOOT_BUDGET_ENV
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
+from hyperloom.rounds.subprocess_kill import BENCHMARK_SILENCE_TIMEOUT_ENV, BENCHMARK_TIMEOUT_ENV, BOOT_BUDGET_ENV
 from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
 from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run_dirs
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
@@ -332,11 +333,11 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     facts = call.session_facts
     session = Path(tempfile.mkdtemp(prefix="hl-session-"))
     settings = {
-        "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR": str(session),
-        "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": str(int(call.timeout_sec)),
+        ENV_CURRENT_SESSION_DIR: str(session),
+        BENCHMARK_TIMEOUT_ENV: str(int(call.timeout_sec)),
     }
     if call.silence_timeout_sec is not None:
-        settings["INFERENCE_OPTIMIZER_BENCHMARK_SILENCE_TIMEOUT_SEC"] = str(call.silence_timeout_sec)
+        settings[BENCHMARK_SILENCE_TIMEOUT_ENV] = str(call.silence_timeout_sec)
     if facts is not None and facts.inferencex_path:
         settings["INFERENCEX_PATH"] = facts.inferencex_path
     settings.update({str(key): str(value) for key, value in call.env_overrides.items()})
