@@ -47,7 +47,9 @@ installed version.
 - AMD Instinct GPU host (MI300X / MI325X / MI355X) with ROCm, `/dev/kfd` and
   `/dev/dri` present, and `amd-smi` or `rocm-smi` working.
 - Python 3.10+ and `pip` on the machine that runs the install.
-- LLM credentials: Anthropic API access, or the AMD LLM gateway.
+- LLM credentials for Claude (an Anthropic API key, through the official endpoint, the
+  AMD LLM gateway or a custom gateway, or a Claude Pro/Max subscription), for Codex (an
+  OpenAI-compatible `/v1` endpoint and its key), or for both.
 - A dedicated empty directory, opened in the agent as the workspace.
 
 Confirm the shell you are in is on the GPU host before installing: everything here
