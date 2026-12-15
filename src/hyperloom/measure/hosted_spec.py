@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import io
 import os
-import re
 import tarfile
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
@@ -29,6 +28,7 @@ from hyperloom.common.outside_facts import ENV_TP
 from hyperloom.contracts.measurement import AttachmentRef
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom.measure.attachments import placeholder_ids
 from hyperloom.measure.compile import BlobError
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.docs import DocumentError, canonical_json
@@ -62,7 +62,6 @@ _MIB = 1024 * 1024
 MAX_ATTACHMENT_BYTES = 64 * _MIB
 _HASH_CHUNK_BYTES = _MIB
 _POINT_UNREADABLE = "point_unreadable"
-_PLACEHOLDER = re.compile(r"\$\{HL_ATTACH:([A-Za-z0-9][A-Za-z0-9._-]{0,63})\}")
 
 
 class SpecRefused(ValueError):
@@ -253,7 +252,7 @@ def _point_configs(call: TestCall) -> tuple[list[str], BenchmarkPoint]:
 
 
 def _refuse_unknown_placeholders(configs: list[str], attachments: Mapping[str, object]) -> None:
-    unknown = sorted({p for text in configs for p in _PLACEHOLDER.findall(text)} - set(attachments))
+    unknown = sorted({p for text in configs for p in placeholder_ids(text)} - set(attachments))
     if unknown:
         raise SpecRefused("placeholder_unknown", f"the YAML names attachments {unknown} that nothing provides")
 

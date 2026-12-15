@@ -76,6 +76,7 @@ from hyperloom.measure.jit.native.needs import (
     NativeStack,
     check_runtime_sources,
 )
+from hyperloom.measure.attachments import attachment_placeholder
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER
 from hyperloom.measure.jit.modules import (
     CONFIG_FILE,
@@ -96,7 +97,6 @@ from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
 from hyperloom_common.tunableop import DEVICE_ORDINALS
 
 
-ATTACH_PLACEHOLDER = "${HL_ATTACH:%s}"
 #: ``KernelArtifact.metadata["load"] = {"via": ..., ...}`` says how the service picks an artifact up. Only one form is supported:
 #: the file is attached and the named environment variable points at it (gemm tuning tables).
 KERNEL_LOAD_KEY = "load"
@@ -306,12 +306,6 @@ def locate_source(layout: ComponentLayoutSpec) -> PackageBase:
 
 
 # --- the compiled overlay --------------------------------------------------------------------------------------------
-
-
-def attachment_placeholder(attachment: AttachmentRef) -> str:
-    """What the test YAML carries where the attachment's path would be; the runner substitutes the real path."""
-
-    return ATTACH_PLACEHOLDER % attachment.id
 
 
 @dataclass(frozen=True)
@@ -720,7 +714,7 @@ def kernel_attachments(
 def _table_value(artifact: KernelArtifact, table: AttachmentRef) -> str:
     """What the variable holds: the table's placeholder, behind the image's default table for a rows-only table."""
 
-    placeholder = attachment_placeholder(table)
+    placeholder = attachment_placeholder(table.id)
     return os.pathsep.join([DEFAULT_TABLE_PLACEHOLDER, placeholder]) if kernel_rows_only(artifact) else placeholder
 
 
@@ -873,7 +867,6 @@ class EnvironmentCompiler:
 
 
 __all__ = [
-    "ATTACH_PLACEHOLDER",
     "COMPONENT_LAYOUTS",
     "BaseImageMismatchError",
     "BlobError",
@@ -889,7 +882,6 @@ __all__ = [
     "UnsupportedComponentError",
     "apply_component_stack",
     "apply_patch_stack",
-    "attachment_placeholder",
     "check_base_image",
     "decode_patch_text",
     "editable_source_dir",

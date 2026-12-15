@@ -42,7 +42,8 @@ from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeError
 from hyperloom.frameworks import framework_registry
 from hyperloom.launch.server_args import merge_server_args
 from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
-from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, attachment_placeholder
+from hyperloom.measure.attachments import attachment_placeholder
+from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler
 from hyperloom.measure.eval_context import check_eval_context
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.long_context.plan import LongContextPlan
@@ -96,7 +97,7 @@ class QualityGate:
         """The rendering options that make a point's script compare with the reference, or write it."""
         if self.reference is None:
             return {"establish_quality_ref": True, "quality_ref": str(QUALITY_REFERENCE_FILE)}
-        placed = attachment_placeholder(self.reference)
+        placed = attachment_placeholder(self.reference.id)
         if self.reference.kind == "dir":
             placed = f"{placed}/{QUALITY_REFERENCE_FILE.name}"
         return {"quality_ref": placed}
