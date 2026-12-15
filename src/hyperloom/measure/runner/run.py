@@ -46,6 +46,7 @@ from hyperloom.measure.failures import (
     is_disk_full,
 )
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
+from hyperloom.sandbox.socket import NODE_NAME_ENV, SIGNING_KEY_FILE_ENV
 from hyperloom.measure.manifest import encode_manifest, manifest_notes, ManifestFile, RESULT_SCHEMA
 from hyperloom.measure.phases import (
     BOOTSTRAP,
@@ -133,7 +134,6 @@ _SERVED_DIR = "jit-served"
 _FAILED = "failed"
 _PROFILE = "profile"
 _FILES_DIR = "files"
-_KEY_ENV = "HYPERLOOM_SIGNING_KEY_FILE"
 #: The unix times the start-up script began and ended, which the script sets (``measure.runner.bootstrap``).
 _BOOTSTRAP_STARTED_ENV = "HYPERLOOM_BOOTSTRAP_STARTED_UNIX"
 _BOOTSTRAP_ENDED_ENV = "HYPERLOOM_BOOTSTRAP_ENDED_UNIX"
@@ -189,9 +189,9 @@ def _visible(environ: MutableMapping[str, str]) -> list[int]:
 
 
 def _load_key(environ: MutableMapping[str, str]):
-    path = environ.pop(_KEY_ENV, "")
+    path = environ.pop(SIGNING_KEY_FILE_ENV, "")
     if not path:
-        raise RunnerFailure(RUNNER_START_FAILED, f"{_KEY_ENV} is not set")
+        raise RunnerFailure(RUNNER_START_FAILED, f"{SIGNING_KEY_FILE_ENV} is not set")
     try:
         key = signing.load_private_key(Path(path))
     except (signing.SigningError, OSError) as exc:
@@ -527,7 +527,7 @@ def _write_bundle(ctx: _Context, signed: _Signed, outcome: dict, found: _Finding
             "runner": {
                 "sandbox_id": ctx.environ.get("E2B_SANDBOX_ID", ""),
                 "signing_key_fingerprint": signing.public_key_fingerprint(pem),
-                "node_name": ctx.environ.get("NODE_NAME"),
+                "node_name": ctx.environ.get(NODE_NAME_ENV),
                 "image_digest": spec.image.digest,
                 "gpu_model": (first.card.name or None) if first else None,
                 "power_cap_w": first.power_cap_w if first else None,

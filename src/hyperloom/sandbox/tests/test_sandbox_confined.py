@@ -33,7 +33,7 @@ from hyperloom.common.isolation.agent_isolation import (
     choose_test_isolation,
 )
 from hyperloom.sandbox import confined
-from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
+from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
 from hyperloom.sandbox.confined import UNCONFINED_TESTS, local_test_isolation
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate, ProcessUsers, RunnerPlan

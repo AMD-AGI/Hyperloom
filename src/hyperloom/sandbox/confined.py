@@ -19,7 +19,7 @@ a sandbox that is not sealed (the app's logs of its commands, which the app open
 process of the app's.
 
 The launcher runs inside, so its subreaper keeps what the command leaves in the command's tree, and the sandbox's id
-(:data:`~hyperloom.sandbox.card_occupancy.SANDBOX_TAG_ENV`) is set inside only: bubblewrap's own processes carry no
+(:data:`~hyperloom.sandbox.socket.SANDBOX_TAG_ENV`) is set inside only: bubblewrap's own processes carry no
 mark, a reap's SIGTERM reaches the sandbox's processes with their grace, and the tag sweep and the card guard find
 them by it as before. A sealed sandbox runs one command, in a pid namespace of its own; any other runs its commands in
 one holder's (:class:`~hyperloom.common.isolation.bwrap.Holder`), so a later command sees and stops what an earlier one started,
@@ -60,7 +60,7 @@ from hyperloom.common.isolation.agent_isolation import (
     choose_test_isolation,
 )
 from hyperloom.common.isolation.confinement import Confinement, credential_paths, toolchain_paths
-from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
+from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
 from hyperloom.sandbox.socket import SandboxDenied
 
 __all__ = [

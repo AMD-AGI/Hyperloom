@@ -23,7 +23,7 @@ import pytest
 from hyperloom_common import proctree
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.sandbox import local_sandbox, reaper
-from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
+from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
 from hyperloom.sandbox.gpu_pool import GpuPool
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate
 from hyperloom.sandbox.socket import (
