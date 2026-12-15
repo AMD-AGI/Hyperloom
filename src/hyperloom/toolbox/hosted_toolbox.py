@@ -22,6 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from hyperloom.hosted.host_info import Var
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure.archive import DirResultArchive
 from hyperloom.measure.framework.base import SESSION_SNAPSHOT_DIR, framework_envs
@@ -76,7 +77,6 @@ from hyperloom.toolbox.acceptance import AcceptanceSetup
 __all__ = [
     "DEV_TEMPLATES",
     "MEASUREMENT_TEMPLATES",
-    "SOURCE_SHA_ENV",
     "HostedOptions",
     "HostedToolbox",
     "HostedToolboxInputs",
@@ -91,7 +91,6 @@ MEASUREMENT_TEMPLATES, DEV_TEMPLATES = "measurement", "dev"
 #: What the runner's start-up script installs from: the full commit hash that names its entry of the runner cache. It
 #: and ``MANIFEST_PIN_ENV`` (when the host has the manifest's digest) are the runner template's accepted create
 #: environment, passed on every ``measurement`` create.
-SOURCE_SHA_ENV = "HYPERLOOM_SOURCE_SHA"
 #: Where the base builds of the frameworks built from a pinned checkout are laid, below the session directory the runner
 #: sandboxes read at the same path.
 _BASE_BUILDS = "base-builds"
@@ -163,7 +162,7 @@ class HostedToolboxInputs:
     def create_envs(self) -> dict[str, str]:
         """The environment every ``measurement`` sandbox is created with: the commit that names its runner cache entry
         and, when the host has it, the digest of the manifest it must be."""
-        envs = {SOURCE_SHA_ENV: self.source_sha}
+        envs = {Var.SOURCE_SHA: self.source_sha}
         if self.runner_cache_manifest_sha256 is not None:
             envs[MANIFEST_PIN_ENV] = self.runner_cache_manifest_sha256
         return envs

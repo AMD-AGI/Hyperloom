@@ -122,6 +122,7 @@ import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from hyperloom.hosted.host_info import Var
 from hyperloom.measure.runner import cache_layout
 
 __all__ = [
@@ -153,7 +154,7 @@ IN_DIR=${HYPERLOOM_IN_DIR:-/in}
 OUT_DIR=${HYPERLOOM_OUT_DIR:-/out}
 BASE_PY=${HYPERLOOM_BASE_PYTHON:-python3}
 CACHE=${@CACHE_ENV@:-@DEFAULT_CACHE@}
-SHA=${HYPERLOOM_SOURCE_SHA:-}
+SHA=${@SOURCE_SHA_ENV@:-}
 REQS=$SCRATCH/@REQUIREMENTS_FILE@
 VENV=$SCRATCH/hl-venv
 LOG=${TMPDIR:-/tmp}/hl-bootstrap.$$.log
@@ -200,7 +201,7 @@ step() {
     }
 }
 
-[ -n "$SHA" ] || refuse cache "HYPERLOOM_SOURCE_SHA is not set"
+[ -n "$SHA" ] || refuse cache "@SOURCE_SHA_ENV@ is not set"
 step cache "$BASE_PY" -I - "$CACHE" "$SHA" "$SCRATCH" <<'PY'
 @CACHE_CHECK@
 PY
@@ -237,6 +238,7 @@ exec "$VENV/bin/python" -m hyperloom.measure.runner run --in "$IN_DIR" --out "$O
 
 BOOTSTRAP_SCRIPT = (
     _SCRIPT.replace("@CACHE_ENV@", cache_layout.CACHE_ENV)
+    .replace("@SOURCE_SHA_ENV@", Var.SOURCE_SHA)
     .replace("@DEFAULT_CACHE@", cache_layout.DEFAULT_CACHE_DIR)
     .replace("@REQUIREMENTS_FILE@", cache_layout.REQUIREMENTS_FILE)
     .replace("@LOCAL_SOURCE@", cache_layout.LOCAL_SOURCE_DIR)
@@ -251,7 +253,7 @@ _VERIFY_FAILED = json.dumps(
         "message": (
             f"runner bootstrap, step verify, exit 1: {cache_layout.BOOTSTRAP_NAME} or {cache_layout.MANIFEST_NAME} of the "
             f"cache entry is missing or not the one {cache_layout.MANIFEST_PIN_ENV} pins, or that or "
-            "HYPERLOOM_SOURCE_SHA is not set"
+            f"{Var.SOURCE_SHA} is not set"
         ),
         "state": "failed",
     }
@@ -259,9 +261,9 @@ _VERIFY_FAILED = json.dumps(
 
 #: The checked start of :func:`runner_start_shell_line`: ``e`` the entry, ``d`` a private copy, ``o`` the outputs.
 _VERIFIED_START = (
-    'e="${@CACHE_ENV@:-@DEFAULT_CACHE@}/${HYPERLOOM_SOURCE_SHA:-}" d="${TMPDIR:-/tmp}/hl-start.$$" '
+    'e="${@CACHE_ENV@:-@DEFAULT_CACHE@}/${@SOURCE_SHA_ENV@:-}" d="${TMPDIR:-/tmp}/hl-start.$$" '
     'o="${HYPERLOOM_OUT_DIR:-/out}"; '
-    'if [ -n "${HYPERLOOM_SOURCE_SHA:-}" ] && [ -n "${@PIN_ENV@:-}" ] && mkdir -m 700 "$d" '
+    'if [ -n "${@SOURCE_SHA_ENV@:-}" ] && [ -n "${@PIN_ENV@:-}" ] && mkdir -m 700 "$d" '
     '&& cp "$e/@MANIFEST@" "$e/@SCRIPT@" "$d/" '
     '&& printf \'%s  %s\\n\' "$@PIN_ENV@" "$d/@MANIFEST@" | sha256sum -c - >&2 '
     '&& h=$(sed -n \'s/^  "bootstrap_sha256": "\\([0-9a-f]\\{64\\}\\)",*$/\\1/p\' "$d/@MANIFEST@") '
@@ -290,6 +292,7 @@ def runner_start_shell_line(*runner_args: str) -> str:
     """
     line = (
         _VERIFIED_START.replace("@CACHE_ENV@", cache_layout.CACHE_ENV)
+        .replace("@SOURCE_SHA_ENV@", Var.SOURCE_SHA)
         .replace("@DEFAULT_CACHE@", cache_layout.DEFAULT_CACHE_DIR)
         .replace("@PIN_ENV@", cache_layout.MANIFEST_PIN_ENV)
         .replace("@MANIFEST@", cache_layout.MANIFEST_NAME)
