@@ -12,7 +12,7 @@ deployments.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV` | Unset (`1`) | Specialist subprocesses inherit the limited provider credential set by default: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_CUSTOM_HEADERS`, and AWS Bedrock credential/config vars. Set to `0` only when the `claude` CLI is authenticated through its own config and env credentials must be suppressed; a specialist in a bubblewrap sandbox cannot read that config, so where bubblewrap would sandbox it the launch runs unconfined, or is refused where it must be isolated (see [Agent isolation](#agent-isolation)). Unrelated secrets such as GitHub and KB tokens remain blocked. It governs a multi-branch session's confined and remote agent sandboxes the same way; one that runs without bubblewrap inherits the app's whole environment (see [Agent isolation](#agent-isolation)). |
+| `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV` | Unset (`1`) | Specialist subprocesses inherit the limited provider credential set by default: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_CUSTOM_HEADERS`, and AWS Bedrock credential/config vars. Set to `0` only when the `claude` CLI is authenticated through its own config and env credentials must be suppressed; a specialist in a bubblewrap sandbox cannot read that config, so where bubblewrap would sandbox it the launch runs unconfined, or is refused where it must be isolated (see [Agent isolation](#agent-isolation)). Unrelated secrets such as GitHub and KB tokens remain blocked. It governs a session's confined and remote agent sandboxes the same way; one that runs without bubblewrap inherits the app's whole environment (see [Agent isolation](#agent-isolation)). |
 | `HYPERLOOM_SPECIALIST_USER` | Unset (no change) | Account name to run specialist subprocesses as (the `claude`, `codex` and `dsh` CLIs), so they cannot read the app's files, `/proc/<pid>/environ` or key files. Needs a Hyperloom process that can start a child as another user and later stop it: root, or all of `CAP_SETUID`, `CAP_SETGID` and `CAP_KILL` (`CAP_KILL` is what lets the deadline, stale-heartbeat, done-file and cancel reaps signal the child; without it none of them could be confirmed). The launch fails with a clear error, and no specialist runs, if one of those is missing, the account does not exist, is uid 0, is the app's own user, or belongs to group 0, or its uid, its group or a supplementary group is not mapped in the app's user namespace (`/proc/self/uid_map`, `/proc/self/gid_map`: in a container that maps only its root, a switch to any other id fails with `EINVAL`, or under a fakeroot `LD_PRELOAD` appears to succeed while the child stays root). The child gets that account's `HOME`, `USER` and `LOGNAME`, supplementary groups, and `umask 007` (group full access, others none); the Hyperloom process's own umask is left alone, and each launch re-shares the workspace and worktree, so files the app rebuilt in between become group-writable again. The child starts through `setpriv` (util-linux, required), which clears its inheritable and ambient capabilities and sets `no_new_privs`, so a non-root app that holds `CAP_SETUID` as an ambient capability does not hand it to the child. Each task's workspace and worktree stay owned by the app but get the account's group with group read-write (setgid directories); the app must be root or a member of that group to do so, and the account must be able to traverse every parent directory of the session directory (the app never changes the modes of those parents), read the checkout the worktree is branched from, and execute the agent CLI. The worktree's `.git` file and its admin directory under the repository's `.git/worktrees` are shared read-only (git inside the worktree works for status, diff and log, not for writes), and a copy of the `--mcp-config` file is staged in the workspace. The app reads and writes the paths the child can rewrite (`specialist_done.json`, `patches/`, the harvested patch, the Codex config, `prompt.md`, `process.log` and its redaction copy, the `dsh` home and session logs) without following symlinks. The agent runner (`LocalAgentRunner`, `agent_runtime/agent_runner.py`) demotes the same way, sharing the session's working directory as the worktree; there an unusable account fails the launch with `AgentConfigError`. For the isolation chooser below, setting the variable also makes a specialist's isolation required (see [Agent isolation](#agent-isolation)). |
 ## Agent isolation
 
@@ -51,7 +51,7 @@ started elsewhere run as the app and can read what it can, in a hosted run too:
   runs only under `hyperloom quantize`, which a hosted run does not start.
 
 The one-shot Claude calls start no agent with tools. `hyperloom hosted run` hands every run to
-`hyperloom-multibranch hosted run`, which makes the isolation check (below) at its start, with the layer bubblewrap, and
+the session command's `hosted run`, which makes the isolation check (below) at its start, with the layer bubblewrap, and
 also ends the run, naming which and why, when the agent runner would start its specialists unconfined or refuse them.
 
 **Specialists in a bubblewrap sandbox** (`agent_runtime/launch_env.py`; the dispatcher and the agent
@@ -74,7 +74,7 @@ directory that holds the session, or is itself a credential location such as a h
 it, which is then shown alone and named in a WARNING) and the `server_options.json` the session keeps of that server, the
 programs of the stdio MCP servers they start (each named in one
 WARNING: nothing else such a server reads is bound unless the confinement shows it), and, for an agent runner launch,
-`AgentLaunchSpec.readable` (a multi-branch specialist's: the session's `MB-reference/<name>` directories, the
+`AgentLaunchSpec.readable` (a specialist's: the session's `MB-reference/<name>` directories, the
 directory its workload's model is served from, those model directories of its base launch and that
 `server_options.json`, the files its worktree links and its branch's own dev lease area,
 `branch-sandboxes/<branch>` of a local toolbox or the branch's `dev` directory of a hosted one, so it applies a Forge
@@ -134,7 +134,7 @@ host, as before: they can read this account's files and credentials (<reasons>)`
 INFO line. That includes a launch that runs unconfined although bubblewrap was found usable (its probe gave no answer
 in time on a loaded host, say, or a `claude` CLI with no login in its environment).
 
-A multi-branch session's local agent sandboxes (autonomous branches, the dossier pass, dev leases) run every command
+A session's local agent sandboxes (autonomous branches, the dossier pass, dev leases) run every command
 of one sandbox in one bubblewrap sandbox whose user and pid namespaces all its commands share, so a server one command
 starts is seen, signalled and stopped by a later one (`pkill`, or its PID file against the sandbox's own `/proc`). They
 share the sandbox's private `/tmp` and full-size `/dev/shm`, each command has its own IPC namespace (System V IPC does
@@ -160,7 +160,7 @@ defaults, its own writable tree, where the image's prebuilt JIT modules and FlyD
 bubblewrap cannot bind safely (before 0.12, nothing may be bound below the shared `/tmp`, so a session directory under
 `/tmp` cannot be) runs unconfined, as before, with a WARNING; a hosted run refuses it.
 
-A multi-branch session measured on this host's cards runs each test's runner, and the server it starts with the
+A session measured on this host's cards runs each test's runner, and the server it starts with the
 branch's patches, in a local sandbox (`hyperloom.sandbox.confined`) under the same rule: where its provider names no
 account for it (`ProcessUsers`), bubblewrap where `choose_test_isolation()` gives it, else as before with one WARNING
 (`tests run unconfined on this host, as before: they can read this account's files and credentials (<reasons>)`); a
@@ -187,10 +187,10 @@ in time leaves only that launch's test unconfined: the next sandbox is chosen fo
 cannot swap a link to the app's files in between a check and the open.
 
 A hosted run uses only its hosting layer's bubblewrap, by the path its entry names, never one found on `PATH` (the
-framework image may carry its own); a local run uses the `bwrap` on `PATH`. `hyperloom-multibranch hosted run` names
+framework image may carry its own); a local run uses the `bwrap` on `PATH`. `hyperloom hosted run` names
 `bin/bwrap` in the directory `HYPERLOOM_HOST_LAYER` names (whitespace around it
 ignored), which the layer's `start.sh` sets to its own; with the variable unset, blank or relative, no launch of the run
-uses bubblewrap. `hyperloom-multibranch hosted run` checks before anything it launches runs: where neither tier
+uses bubblewrap. `hyperloom hosted run` checks before anything it launches runs: where neither tier
 works, the run ends with a final `exit.json` (return code 2) whose `error` names both reasons; a probe that gave no
 answer in time ends the leg without one, so the host starts it again. The probe (`python -I -m
 hyperloom.common.isolation.bwrap probe [--bwrap PATH]`) refuses a setuid bubblewrap and one older than 0.5.0, then runs a canary
@@ -225,7 +225,7 @@ bound read-only under bubblewrap. The build record's `isolation` entry is `uid+n
 machine's, naming both reasons as its choice found them; a bubblewrap whose probe gives no answer in time is not
 refused but logged, and each build asks again.
 
-A multi-branch session records in its manifest and `MB-report.json` (`agent_isolation`) how the paths that launch its
+A session records in its manifest and `MB-report.json` (`agent_isolation`) how the paths that launch its
 agents and tests start them (`hyperloom.session.launch_isolation`): its specialists as the agent runner's
 chooser gives them now (`account`, `bwrap`, else `none` with the reasons, or `refused` where they must be isolated and
 no tier can); its agent and dev sandboxes and its tests on this host as their choosers give them now (`bwrap`, else
@@ -233,7 +233,7 @@ no tier can); its agent and dev sandboxes and its tests on this host as their ch
 grant's sandboxes run them. A sandbox whose own paths bubblewrap cannot bind safely runs as before even where the record
 says `bwrap`, which its own WARNING says. `MB-report.md` has the same as one line (`agent isolation: specialists <...>,
 sandboxes <...>, tests <...>: <reasons>`), and the session logs one WARNING at its start naming what runs unconfined. A
-multi-branch `hosted run` starts only when nothing it launches in the app container would run unconfined or be refused:
+`hosted run` starts only when nothing it launches in the app container would run unconfined or be refused:
 with the layer's bubblewrap its specialists, and with `placement.measurement: local` its sandboxes and tests too, run
 under it; a spec measured there ends before anything starts while one of them would not.
 

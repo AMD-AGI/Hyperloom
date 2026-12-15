@@ -7,7 +7,7 @@ myst:
 # Hyperloom Variables intentionally not exposed
 
 Hyperloom sets these for a process it starts (a KernelForge worker or rewrite driver,
-the multi-branch remote sandbox's launch script, a repro case, the measurement runner and its server, a session's
+the remote sandbox's launch script, a repro case, the measurement runner and its server, a session's
 agents and tools), which reads them back. Do not set them by hand:
 `FORGE_AITER_CACHE_{OWNER_PID,ROOT}`, `FORGE_{CAMPAIGN,SESSION}_OWNER`, `FORGE_FUSION_FRAMEWORK_ROOT`,
 `FORGE_NPROC_PER_NODE`, `FORGE_NUMERICAL_REQUEST`,
