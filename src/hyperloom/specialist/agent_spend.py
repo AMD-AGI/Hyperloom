@@ -19,12 +19,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from hyperloom_common.io import atomic_write_json
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.contracts.blackboard.interfaces import UsageSink
 from hyperloom.contracts.blackboard.records import LlmUsage
@@ -63,10 +63,7 @@ class _Ledger:
             raise ValueError(f"{path} holds no spend ledger: {error!r}") from error
 
     def save(self, path: Path) -> None:
-        document = {"offsets": self.offsets, "counted": sorted(self.counted)}
-        written = path.with_name(f"{path.name}.tmp")
-        written.write_text(json.dumps(document), encoding=ENCODING)
-        os.replace(written, path)
+        atomic_write_json(path, {"offsets": self.offsets, "counted": sorted(self.counted)})
 
 
 @dataclass
