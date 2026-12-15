@@ -41,6 +41,17 @@ def test_the_module_is_a_planner_of_the_workflow_runner():
     assert planner.load(sweep_flow.MODULE) is sweep_flow
 
 
+def test_the_runner_reads_the_bound_of_a_test_from_the_planner_by_its_name(tmp_path: Path):
+    """No line of the module uses ``JOB_HOURS``: the runner asks its planner for it by that name. Without it a test
+    would have the runner's own bound of a job, which a sweep's test may outlast."""
+
+    flow = new_flow(tmp_path / "runs", TESTS[:1], 1)
+
+    assert flow.constant("JOB_HOURS")[sweep_flow.TEST] == sweep_flow.JOB_HOURS[sweep_flow.TEST]
+    assert sweep_flow.JOB_HOURS[sweep_flow.TEST] > steps.DEFAULT_JOB_HOURS
+    assert "JOB_HOURS" in sweep_flow.__all__
+
+
 async def test_the_tests_start_in_their_order_as_many_at_once_as_the_flow_has_slots(tmp_path: Path):
     flow = new_flow(tmp_path / "runs", TESTS, 2)
     started: list[str] = []

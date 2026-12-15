@@ -842,6 +842,12 @@ def kept_arms(points: Mapping[str, Mapping[str, Any]], arms: int, here: str) -> 
     return set(points) if whole else set(points) - elsewhere
 
 
+def _wall_clock() -> float:
+    """The wall clock, read when it is asked for: ``time.time`` is looked up at each call, not when a sweep is made."""
+
+    return time.time()
+
+
 @dataclass
 class ConcSweep:
     """One sweep's inputs and the points its arms have measured so far, by arm and concurrency.
@@ -861,7 +867,7 @@ class ConcSweep:
     started_at: float = field(default_factory=time.time)
     measured: dict[str, dict[int, dict[str, Any]]] = field(default_factory=lambda: {BASELINE: {}, OPTIMIZED: {}})
     cancel_reason: str = ""
-    now: Callable[[], float] = field(default=lambda: time.time())
+    now: Callable[[], float] = _wall_clock
 
     @property
     def arms(self) -> tuple[tuple[str, str], ...]:

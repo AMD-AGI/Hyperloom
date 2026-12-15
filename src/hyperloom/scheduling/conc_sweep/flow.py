@@ -60,7 +60,7 @@ SPEC_FILE = "spec.json"
 #: What a job leaves in its folder beside its ``rc``: what the sweep recorded of each of its points.
 RESULT = "result.json"
 #: A test is bounded by the toolbox that runs it, and a task of the loop is nothing the runner could stop: the
-#: runner's own bound of a job is set where it never comes first.
+#: runner's own bound of a job is set where it never comes first. The runner reads it from its planner by this name.
 JOB_HOURS = {TEST: 24.0 * 365}
 #: How long the drive waits for a job to end before it looks again anyway, in seconds.
 LOOK_AGAIN_S = steps.POLL_S
@@ -141,6 +141,8 @@ def collect(spec: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
         try:
             got.update(json.loads((out / RESULT).read_text(encoding=UTF8)))
         except ValueError:
+            # A result that does not read is left out: the job's exit code says how the test ended, and what it
+            # measured is in the sweep's own report.
             pass
     return got
 
@@ -321,4 +323,18 @@ async def _job(out: Path, test: SweepTest, run_test: RunTest, ended: Callable[[]
         ended()
 
 
-__all__ = ["BLOCK", "MODULE", "RESULT", "SPEC_FILE", "TEST", "RunTest", "SweepTest", "new_flow", "run_tests"]
+#: ``ENDED``, ``FAILED`` and ``JOB_HOURS`` are the planner's constants: the runner reads them from this module by name.
+__all__ = [
+    "BLOCK",
+    "ENDED",
+    "FAILED",
+    "JOB_HOURS",
+    "MODULE",
+    "RESULT",
+    "SPEC_FILE",
+    "TEST",
+    "RunTest",
+    "SweepTest",
+    "new_flow",
+    "run_tests",
+]
