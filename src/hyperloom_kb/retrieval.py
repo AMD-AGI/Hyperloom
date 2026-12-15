@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol, TypeAlias, runtime_checkable
 
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.query_view import (
     CapabilityState,
     QueryView,
@@ -231,7 +232,7 @@ class LocalRetrievalService:
             if values is None:
                 candidate_ids.clear()
                 break
-            candidate_ids.intersection_update(values.get(_value_key(value), ()))
+            candidate_ids.intersection_update(values.get(canonical_json(value), ()))
         return tuple(CandidateHit(experience_id, capability) for experience_id in sorted(candidate_ids)[:limit])
 
     def recall(
@@ -372,16 +373,6 @@ class LocalRetrievalService:
         if snapshot.ref != view:
             raise MixedQueryViews("stored Query View does not match requested reference")
         return snapshot
-
-
-def _value_key(value: JsonScalar) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
 
 
 #: Where a file's content can be read on this host.

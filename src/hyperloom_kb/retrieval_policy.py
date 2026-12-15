@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 from collections.abc import Mapping
@@ -16,6 +15,7 @@ from difflib import SequenceMatcher
 from enum import Enum
 from typing import Any, cast
 
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.query_view import QueryView, RetrievalCapability
 from hyperloom_kb.retrieval import (
     CandidateHit,
@@ -54,18 +54,8 @@ class RepresentativePolicy(str, Enum):
     FIRST_MEMBER = "first_member"
 
 
-def _canonical(value: Any) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-
-
 def _config_id(manifest: Mapping[str, JsonValue]) -> str:
-    digest = hashlib.sha256(f"retrieval-config\0{_canonical(manifest)}".encode()).hexdigest()
+    digest = hashlib.sha256(f"retrieval-config\0{canonical_json(manifest)}".encode()).hexdigest()
     return f"{_POLICY_ID_PREFIX}{digest}"
 
 

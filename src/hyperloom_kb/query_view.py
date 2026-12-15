@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import statistics
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.schema import (
     CATEGORIES,
     OUTCOME,
@@ -43,22 +43,8 @@ class CapabilityState(str, Enum):
     UNAVAILABLE = "unavailable"
 
 
-def _canonical(value: Any) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-
-
 def _digest(kind: str, value: Any) -> str:
-    return hashlib.sha256(f"{kind}\0{_canonical(value)}".encode()).hexdigest()
-
-
-def _field_key(value: JsonScalar) -> str:
-    return _canonical(value)
+    return hashlib.sha256(f"{kind}\0{canonical_json(value)}".encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -379,7 +365,7 @@ def _build_lookup(
     staged: dict[str, dict[str, list[str]]] = {}
     for experience in experiences:
         for field, value in _lookup_fields(declaration, experience).items():
-            staged.setdefault(field, {}).setdefault(_field_key(value), []).append(experience.id)
+            staged.setdefault(field, {}).setdefault(canonical_json(value), []).append(experience.id)
     return {
         field: {value: tuple(sorted(ids)) for value, ids in sorted(values.items())}
         for field, values in sorted(staged.items())

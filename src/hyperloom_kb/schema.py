@@ -8,7 +8,6 @@ weights, the outcome a read filters and counts by, and the measurement its stati
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 from collections import Counter
@@ -20,6 +19,7 @@ from enum import Enum
 from pathlib import PurePosixPath
 from typing import Any, TypeAlias
 
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.identity import derive_experience_id
 
 CURRENT_SCHEMA_VERSION = 2
@@ -980,13 +980,7 @@ def derive_schema_ref(declaration: ExperienceDeclaration) -> str:
 
     if not isinstance(declaration, ExperienceDeclaration):
         raise SchemaValidationError("schema_ref requires an ExperienceDeclaration")
-    encoded = json.dumps(
-        declaration.to_dict(),
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
+    encoded = canonical_json(declaration.to_dict()).encode()
     return f"schema:sha256:{hashlib.sha256(encoded).hexdigest()}"
 
 

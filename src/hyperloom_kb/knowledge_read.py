@@ -16,6 +16,7 @@ from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
 from hyperloom_common.env import env_float, env_int
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_common.llm import llm_config
 from hyperloom_kb.query_view import QueryViewRef, RepeatAnnotations, RetrievalCapability
 from hyperloom_kb.retrieval import (
@@ -244,18 +245,8 @@ class ReadStatus(str, Enum):
     FAILED = "failed"
 
 
-def _canonical(value: Any) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-
-
 def _content_id(prefix: str, value: Mapping[str, JsonValue]) -> str:
-    payload = f"{prefix}\0{_canonical(value)}".encode()
+    payload = f"{prefix}\0{canonical_json(value)}".encode()
     return f"{prefix}:sha256:{hashlib.sha256(payload).hexdigest()}"
 
 
@@ -270,7 +261,7 @@ def _json_object(value: Any, name: str) -> dict[str, JsonValue]:
     if not isinstance(value, dict):
         raise QueryPlanValidationError(f"{name} must be an object")
     try:
-        normalized = json.loads(_canonical(value))
+        normalized = json.loads(canonical_json(value))
     except (TypeError, ValueError) as exc:
         raise QueryPlanValidationError(f"{name} must contain JSON values") from exc
     if not isinstance(normalized, dict):
@@ -640,7 +631,7 @@ class LLMQueryPlanner:
         request: ReadRequest,
         declaration: ExperienceDeclaration,
     ) -> WeightedQueryPlan:
-        payload = _canonical(
+        payload = canonical_json(
             {
                 "request": request.to_dict(),
                 "allowed_structured_fields": sorted(declaration.lookup_fields()),
@@ -695,7 +686,7 @@ class LLMQueryPlanner:
             self.configuration.configuration_id,
             self.configuration.model,
             self.configuration.prompt_hash,
-            hashlib.sha256(_canonical(request.to_dict()).encode()).hexdigest(),
+            hashlib.sha256(canonical_json(request.to_dict()).encode()).hexdigest(),
         )
         return WeightedQueryPlan.create(
             schema_ref,

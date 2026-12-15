@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import errno
 import hashlib
-import json
 import os
 import re
 import tempfile
@@ -14,6 +13,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from hyperloom_common.jsonio import canonical_json
 from hyperloom_kb.schema import Experience, ExperienceStatus
 
 _EXPERIENCE_ID_RE = re.compile(r"^exp-[0-9a-f]{32}$")
@@ -36,13 +36,7 @@ class InsertStatus(str, Enum):
 def canonical_experience_bytes(experience: Experience) -> bytes:
     """Encode one Experience independently of any page or SQL representation."""
 
-    return json.dumps(
-        experience.to_dict(),
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
+    return canonical_json(experience.to_dict()).encode()
 
 
 def experience_content_hash(experience: Experience) -> str:
