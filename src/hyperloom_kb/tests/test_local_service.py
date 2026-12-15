@@ -373,6 +373,30 @@ def test_a_service_that_cannot_start_is_reported_with_its_log(tmp_path: Path) ->
     assert "cannot open the Experience KB database" in (home / "service.log").read_text(encoding="utf-8")
 
 
+def test_a_started_service_imports_from_every_folder_the_app_s_packages_are_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: dict[str, str] = {}
+
+    def start(command: list[str], *, env: dict[str, str], **how: object) -> None:
+        started.update(env)
+
+    asked: list[Path] = []
+
+    def folders(package: Path) -> tuple[Path, ...]:
+        asked.append(package)
+        return (Path("/app/knowledge"), Path("/app/libs"))
+
+    monkeypatch.setattr(local_service, "import_roots", folders)
+    monkeypatch.setattr(subprocess, "Popen", start)
+
+    local_service._spawn("127.0.0.1", 1, tmp_path / "home", TOKEN, {"PYTHONPATH": "/opt/other"})
+
+    # This package's folder first, then the app's others, then what the caller's environment already named.
+    assert started["PYTHONPATH"] == os.pathsep.join(["/app/knowledge", "/app/libs", "/opt/other"])
+    assert asked == [Path(local_service.__file__).resolve().parent]
+
+
 def test_a_home_that_cannot_hold_the_service_is_a_local_service_error(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.write_text("not a directory", encoding="utf-8")

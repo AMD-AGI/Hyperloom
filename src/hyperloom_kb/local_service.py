@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from hyperloom_common.checkout import import_roots
 from hyperloom_kb.config import PACKAGED_DECLARATION, load_declaration
 from hyperloom_kb.experience_service import code_digest
 from hyperloom_kb.http_service import SERVICE_LOCK, ServiceSettings
@@ -62,8 +63,10 @@ def _listening(host: str, port: int) -> bool:
 def _spawn(host: str, port: int, home: Path, token: str, env: Mapping[str, str]) -> subprocess.Popen[bytes]:
     child_env = dict(env)
     child_env["HYPERLOOM_KB_TOKEN"] = token
-    package_root = str(Path(__file__).resolve().parent.parent)
-    child_env["PYTHONPATH"] = os.pathsep.join(path for path in (package_root, child_env.get("PYTHONPATH", "")) if path)
+    # The folder this package is imported from, then the others the app's packages are in: the service imports
+    # more than this package.
+    packages = map(str, import_roots(Path(__file__).resolve().parent))
+    child_env["PYTHONPATH"] = os.pathsep.join(path for path in (*packages, child_env.get("PYTHONPATH", "")) if path)
     command = [
         sys.executable,
         "-m",
