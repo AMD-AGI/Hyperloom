@@ -50,7 +50,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hyperloom.common.isolation import confinement
-from hyperloom.contracts.measurement import TestRequest
+from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.compile import BlobStore
 from hyperloom.measure.jit.native.config import (
     BUILD_STORE_ENV,
@@ -126,10 +126,9 @@ class NativeBuilds:
     reads: tuple[Path, ...] = ()
 
 
-def compiled_needs(request: TestRequest, environment: object) -> tuple[BuildInputs, ...]:
-    """The driver's plan: the inputs of each build acceptance compiled (``AcceptedMeasurement.environment``)."""
-    compiled = getattr(environment, "environment", None)
-    return tuple(need.inputs for need in getattr(compiled, "builds", ()))
+def compiled_needs(accepted: AcceptedMeasurement) -> tuple[BuildInputs, ...]:
+    """The driver's plan: the inputs of each build acceptance compiled."""
+    return tuple(need.inputs for need in accepted.environment.builds)
 
 
 def _required(environ: Mapping[str, str], name: str) -> str:

@@ -22,6 +22,7 @@ import statistics
 from collections.abc import Callable, Iterator, Mapping
 
 from hyperloom.contracts.measurement import TestRequest
+from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.jit.native.key import BuildInputs
 from hyperloom.measure.jit.native.record import BuildRecord
 from hyperloom.measure.jit.native.store import BuildStore
@@ -32,7 +33,7 @@ from hyperloom.measure.runner.native.service import Build, Ensured, ensure_build
 logger = logging.getLogger(__name__)
 
 #: The inputs of each build an accepted request's stack needs, as acceptance planned them.
-Plan = Callable[[TestRequest, object], tuple[BuildInputs, ...]]
+Plan = Callable[[AcceptedMeasurement], tuple[BuildInputs, ...]]
 
 
 class StoreBuildDriver:
@@ -52,10 +53,10 @@ class StoreBuildDriver:
     ) -> None:
         self._store, self._signer, self._recipes, self._plan, self._runner = store, signer, recipes, plan, runner
 
-    def needs(self, request: TestRequest, environment: object) -> tuple[BuildInputs, ...]:
+    def needs(self, request: TestRequest, environment: AcceptedMeasurement) -> tuple[BuildInputs, ...]:
         """The inputs of each build the stack needs, as planned."""
 
-        return self._plan(request, environment)
+        return self._plan(environment)
 
     def lookup(self, inputs: BuildInputs) -> BuildRecord | None:
         """The verified entry of ``inputs``; ``None`` also for an entry that fails a check, which ``ensure`` then
