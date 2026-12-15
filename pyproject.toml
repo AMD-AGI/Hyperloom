@@ -524,7 +524,6 @@ target-version = "py310"
 line-length = 120
 # Generated / vendored trees that ship their own linting.
 extend-exclude = [
-    "_audit_artifacts",
     "build",
     ".venv",
     "InferenceX",
@@ -612,7 +611,6 @@ exclude = [
     ".*/tests/.*",
     "build",
     ".venv",
-    "_audit_artifacts",
 ]
 ignore_missing_imports = true
 warn_return_any = true
