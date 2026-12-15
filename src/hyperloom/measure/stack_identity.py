@@ -88,7 +88,7 @@ def stack_identity(framework: str) -> StackIdentity:
     versions: dict[str, str] = {}
     components = (*BASE_COMPONENTS, framework)
     layout = COMPONENT_LAYOUTS.get(framework)
-    if layout is not None and layout.spec.source_base == TREE_BASE:
+    if layout is not None and layout.source_base == TREE_BASE:
         try:
             facts[f"{framework}.{TREE_BASE}"] = session_tree(os.environ).sha256
         except UserTreeError as exc:

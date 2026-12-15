@@ -784,7 +784,7 @@ def role_prompt(
 
 def _laid_over(components: Sequence[str], base: str) -> tuple[str, ...]:
     """Those of ``components`` whose source lies over ``base``."""
-    return tuple(name for name in components if COMPONENT_LAYOUTS[name].spec.source_base == base)
+    return tuple(name for name in components if COMPONENT_LAYOUTS[name].source_base == base)
 
 
 _TREE = """
@@ -897,7 +897,7 @@ def _checkout(component: str, test_outputs: Path, options: OptionList | None) ->
     )
     return _CHECKOUT.format(
         component=component,
-        trees=", ".join(f"{section.prefix}/" for section in COMPONENT_LAYOUTS[component].spec.sections),
+        trees=", ".join(f"{section.prefix}/" for section in COMPONENT_LAYOUTS[component].sections),
         refused=", ".join(NATIVE_BUILD_REFUSE),
         kernels=_CHECKOUT_KERNELS.format(component=component, dirs=", ".join(dirs)) if dirs else "",
         knobs=_CHECKOUT_KNOBS if knobs else "",

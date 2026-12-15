@@ -34,7 +34,7 @@ from pathlib import Path, PurePosixPath
 
 from hyperloom.common.outside_facts import component_layouts
 from hyperloom_common.rocm import ROCM_ROOT_VARIABLES, rocm_root
-from hyperloom.measure.compile import ComponentLayout
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.runner.native.preflight import Preflight, native_preflight
 from hyperloom.build_runtime.build_actions import TargetedBuildAction
 from hyperloom.build_runtime.targeted_build import SglKernelBuild, VllmBuild, default_budget_sec
@@ -168,9 +168,9 @@ class NativeRecipe:
     #: installs loads the ones its own packages carry.
     image_blas_kernels: bool = False
 
-    def layout(self) -> ComponentLayout:
+    def layout(self) -> ComponentLayoutSpec:
         """The native section: the build directory of the upstream tree, the build definition refused."""
-        return ComponentLayout(self.import_name, self.source_dir, refuse=NATIVE_BUILD_REFUSE)
+        return ComponentLayoutSpec.single(self.import_name, self.source_dir, refuse=NATIVE_BUILD_REFUSE)
 
     def build_version(self, upstream_ref: str) -> str:
         """The recipe version a build key carries: a pinned checkout's commit is no image's, so the key names it, and

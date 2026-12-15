@@ -99,7 +99,7 @@ if TYPE_CHECKING:
     from hyperloom.hosted.mcp_server import McpServer
     from hyperloom.rounds.workload.workload_envs import WorkloadShape
     from inference_suite.contracts import BaseLaunch
-    from hyperloom.measure.compile import ComponentLayout
+    from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.measure.pins import ActiveImage
     from hyperloom.measure.points import CanonicalMeasurement
@@ -806,7 +806,7 @@ def require_framework_package(framework: str) -> None:
     from hyperloom.measure.jit.native.config import BUILD_STORE_ENV
 
     layout = _framework_source(framework)
-    if layout.spec.source_base == CHECKOUT_BASE and not os.environ.get(BUILD_STORE_ENV, "").strip():
+    if layout.source_base == CHECKOUT_BASE and not os.environ.get(BUILD_STORE_ENV, "").strip():
         raise PeersUnavailable(
             f"{framework} is built from its checkout and this host has no build store ({BUILD_STORE_ENV}): source the"
             " build.env that hyperloom.toolbox.build_setup writes"
@@ -1100,7 +1100,7 @@ def served_frameworks() -> tuple[str, ...]:
     return tuple(served)
 
 
-def _framework_source(framework: str) -> ComponentLayout:
+def _framework_source(framework: str) -> ComponentLayoutSpec:
     """The layout of ``framework``'s package, whose source this host holds; raises :class:`PeersUnavailable` when it
     has none, or its source cannot be a base."""
 

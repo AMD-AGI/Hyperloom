@@ -757,9 +757,7 @@ def _onto_tree(worktree: BranchWorktree) -> Callable[[Mapping[str, str]], dict[s
     the session's snapshot of it moved into the worktree; ``None`` for any other worktree."""
 
     held = [
-        name
-        for name, layout in COMPONENT_LAYOUTS.items()
-        if layout.spec.source_base == TREE_BASE and worktree.holds(name)
+        name for name, layout in COMPONENT_LAYOUTS.items() if layout.source_base == TREE_BASE and worktree.holds(name)
     ]
     if not held:
         return None

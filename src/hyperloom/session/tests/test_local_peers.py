@@ -49,11 +49,11 @@ from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
-    ComponentLayout,
     LocalBlobStore,
     PackageBase,
     UnsupportedComponentError,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
@@ -814,7 +814,7 @@ def test_a_machine_without_the_kernel_interface_has_no_cards(tmp_path: Path, mon
 def test_a_framework_whose_source_cannot_be_laid_out_refuses_the_peers(
     framework: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def not_installed(layout: ComponentLayout) -> PackageBase:
+    def not_installed(layout: ComponentLayoutSpec) -> PackageBase:
         raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
 
     monkeypatch.setattr(compile_module, "locate_installed_package", not_installed)
@@ -828,7 +828,7 @@ def test_a_framework_whose_source_cannot_be_laid_out_refuses_the_peers(
 def test_a_server_built_from_its_checkout_refuses_the_peers_on_a_host_with_no_build_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for section in COMPONENT_LAYOUTS["llamacpp"].spec.sections:
+    for section in COMPONENT_LAYOUTS["llamacpp"].sections:
         (tmp_path / section.prefix).mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(tmp_path))
     monkeypatch.delenv("HYPERLOOM_BUILD_STORE", raising=False)
@@ -2431,7 +2431,7 @@ def test_the_specialists_source_base_holds_aiter_beside_the_framework_only_from_
     elif aiter == "wheel":
         installed["aiter"] = _package(tmp_path / "site", "aiter", "amd-aiter", "0.1.23.dev183+ge7d2453f2.d20261008")
 
-    def locate(layout: ComponentLayout) -> PackageBase:
+    def locate(layout: ComponentLayoutSpec) -> PackageBase:
         if layout.import_name not in installed:
             raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
         return installed[layout.import_name]
@@ -2524,7 +2524,7 @@ def test_a_session_on_a_host_that_builds_native_code_lays_out_the_native_tree_an
     }
     roles: list[str] = []
 
-    def locate(layout: ComponentLayout) -> PackageBase:
+    def locate(layout: ComponentLayoutSpec) -> PackageBase:
         if layout.import_name not in installed:
             raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
         return installed[layout.import_name]

@@ -19,12 +19,12 @@ from pathlib import Path, PurePosixPath
 from hyperloom.contracts.recipe import ComponentPatches, PatchRef
 from hyperloom.measure.compile import (
     BlobStore,
-    ComponentLayout,
     PackageBase,
     apply_patch_stack,
     decode_patch_text,
     patch_targets,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.contracts.sources import SourceRoot
 from hyperloom.repo.rebase import Files
 
@@ -61,7 +61,9 @@ def stack_files(
     for root, stack, touched in _by_root(component, roots, scratch):
         files.update({_upstream(root, path): _read(root.path / path) for path in touched})
         package = PackageBase(component.component, root.path, None, None)
-        applied = apply_patch_stack(stack, ComponentLayout(component.component, root.prefix), package, scratch)
+        applied = apply_patch_stack(
+            stack, ComponentLayoutSpec.single(component.component, root.prefix), package, scratch
+        )
         files.update(
             {
                 _upstream(root, entry.path): None if entry.blob is None else scratch.get(entry.blob)

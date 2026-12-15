@@ -81,7 +81,8 @@ from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure import points, stack_identity
-from hyperloom.measure.compile import ComponentLayout, PackageBase, UnsupportedComponentError
+from hyperloom.measure.compile import PackageBase, UnsupportedComponentError
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.points import PointError
@@ -3043,7 +3044,7 @@ def test_run_without_resume_still_requires_the_model(
 def _installed(monkeypatch: pytest.MonkeyPatch, *frameworks: str) -> None:
     """This machine holds the packages of ``frameworks`` alone."""
 
-    def locate(layout: ComponentLayout) -> PackageBase:
+    def locate(layout: ComponentLayoutSpec) -> PackageBase:
         if layout.import_name not in frameworks:
             raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
         return PackageBase(layout.import_name, Path("/site-packages") / layout.import_name, None, None)

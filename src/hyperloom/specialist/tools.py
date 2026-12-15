@@ -126,13 +126,13 @@ def _check(worktrees: WorktreeFor) -> Callable[[dict[str, Any], CallContext], An
         worktree = worktrees(ctx.principal.branch)
         _require_held(worktree, component)
         layout = COMPONENT_LAYOUTS[component]
-        if layout.spec.source_base == CHECKOUT_BASE:
+        if layout.source_base == CHECKOUT_BASE:
             raise ToolError(
                 f"{component} is compiled from its checkout, not imported: submit_test builds your change before the "
                 "test, and a change that does not compile ends the test as compile_error with the compiler's lines"
             )
         try:
-            if layout.spec.source_base == TREE_BASE:
+            if layout.source_base == TREE_BASE:
                 compiled = await asyncio.to_thread(_holding, worktree, lambda: compile_change(worktree, component))
                 return {"component": component, "compiled": compiled}
             package = locate_source(layout)
