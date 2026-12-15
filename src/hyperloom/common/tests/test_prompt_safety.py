@@ -23,12 +23,3 @@ def test_flatten_for_prompt_covers_all_splitlines_separators():
             lines = flat.splitlines()
             forged = [ln for ln in lines if _SECTION_RE.match(ln)]
             assert not forged, f"U+{cp:04X} ({c!r}) slips through flatten_for_prompt and forges a section header"
-
-
-# --- agent-routing split --- Verifies the agent_name branch at conversation.py:751.
-
-
-# --- KILLED_OVERTIME writeback and gap-mint integration ---
-
-
-# --- short-session reloop boundary ---
