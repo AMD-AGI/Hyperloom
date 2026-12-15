@@ -27,7 +27,7 @@ import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, ROCR_LEVEL_VARS, pin_cards
+from hyperloom_common.visible_devices import ROCR_LEVEL_VARS, pin_cards
 from inference_suite.argv import (
     PinDecision,
     argv_flag_occurrences,
@@ -56,9 +56,9 @@ from inference_suite.contracts.launch import (
 )
 from inference_suite.contracts.report import FailedStep
 from inference_suite.frameworks import (
+    DEVICE_MASK_ENVS,
     Framework,
     FrameworkFacts,
-    HRX_GPU_SCHEME_MASK_ENVS,
     ModelFileError,
     ServerCommand,
     ServerFlags,
@@ -70,10 +70,6 @@ from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, golden_owned_setti
 #: server opens another card: under a HIP mask alone ROCr opens every GPU and keeps memory on each, which a test running
 #: beside the round on the other cards takes for a foreign holder of its own.
 GPU_MASK_ENV = ROCR_LEVEL_VARS[0]
-#: Every device mask a launch's processes read: the visible-devices masks, which the guard sets and clears
-#: (``pin_cards``), and HRX's, through which the guard assigns the cards of a server that reads no ROCr mask
-#: (``FrameworkFacts.gpu_assignment_env``). No layer may set any.
-_DEVICE_MASK_ENVS = (*GPU_MASK_ENV_NAMES, "HAL_AMD_GPU_ASSIGNMENT", *HRX_GPU_SCHEME_MASK_ENVS)
 #: What the guard sets a framework's ready timeout (``FrameworkFacts.ready_timeout_env``) to: the largest value an
 #: InferenceX recipe sets, and above Hyperloom's default boot limit (7200 s), so the round's ``boot_sec`` ends a slow
 #: start and names the step before the server gives up on its own. ``boot_sec`` leaves aiter builds out and the
@@ -151,7 +147,7 @@ def runner_owned(base: BaseLaunch) -> RunnerOwned:
     flag. A launch a round composed spells them, so a layer replayed from it leaves them out."""
     spec = framework_facts(Framework(base.framework))
     flags = {*base.runner_owned.args, *spec.round_flags()}
-    return RunnerOwned(args=tuple(sorted(flags)), env=tuple(sorted({*base.runner_owned.env, *_DEVICE_MASK_ENVS})))
+    return RunnerOwned(args=tuple(sorted(flags)), env=tuple(sorted({*base.runner_owned.env, *DEVICE_MASK_ENVS})))
 
 
 def _owned(base: BaseLaunch) -> _Touch:
