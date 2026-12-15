@@ -9,11 +9,11 @@ The repository's top level is `docs/`, `examples/`, `scripts/` and this director
 
 | Folder | What belongs in it | Where that is today |
 | --- | --- | --- |
-| [`engine/`](engine/README.md) | What searches for a better recipe: the engine a session can give a branch to | not in this tree |
-| [`scheduler/`](scheduler/README.md) | What runs a session: its phases, its branches, its tests and its cards, on one node or several, in one job or a chain of them | `src/hyperloom` |
-| [`tools/`](tools/README.md) | What a session and an engine measure and look with: the bench, and a tracer | `src/inference_suite`; the tracer is not in this tree |
-| [`libs/`](libs/README.md) | What the others build on, and that depends on none of them: the shared helpers, and the kernel agent | `src/hyperloom_common`, `src/kernelforge` |
-| [`knowledge/`](knowledge/README.md) | What is known and kept: recipes, and pages an agent reads | `src/hyperloom_kb` |
+| [`campaign/`](campaign/README.md) | What searches for a better recipe: the engine a session can give a branch to, and what it needs beside its code | not in this tree |
+| [`program/`](program/README.md) | What runs a session: its phases, its branches, its tests and its cards, on one node or several, in one job or a chain of them | `src/hyperloom` |
+| [`workload/`](workload/README.md) | What a session measures on: the bench, the contracts a launch and a result are written in, and the recipes | `src/inference_suite` |
+| [`tools/`](tools/README.md) | What a session and an engine look with: a tracer | not in this tree |
+| [`libs/`](libs/README.md) | What the others build on, and that depends on none of them: the shared helpers and the recipe knowledge base | `src/hyperloom_common`, `src/hyperloom_kb` |
 | [`skills/`](skills/README.md) | What tells an agent how to use the rest | `src/hyperloom/skills`, `src/hyperloom_kb/skills` |
 
 ## What does not change
