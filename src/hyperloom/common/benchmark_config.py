@@ -239,10 +239,10 @@ def prompt_dataset(env: Mapping[str, str] | None = None) -> str:
     return str((os.environ if env is None else env).get(DATASET_PATH_ENV) or bound or "").strip()
 
 
-def request_lengths_from_data(env: Mapping[str, str] | None = None) -> bool:
+def request_lengths_from_data() -> bool:
     """Whether a round's requests take their lengths from a corpus (AgentX traces, a prompt dataset), so that ISL and
     OSL do not bound them."""
-    return agentx_enabled(env) or bool(prompt_dataset(env))
+    return agentx_enabled() or bool(prompt_dataset())
 
 
 def is_agentx_mode(benchmark_mode: Any) -> bool:

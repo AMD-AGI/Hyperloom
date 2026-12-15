@@ -73,7 +73,7 @@ def parse_mode(raw: str | None) -> str:
     return name
 
 
-def _amd_smi_json(args: Sequence[str], timeout_s: float = _READ_TIMEOUT_S) -> object:
+def _amd_smi_json(args: Sequence[str]) -> object:
     """Run a read-only ``amd-smi`` subcommand with ``--json`` and parse it."""
     cmd = ["amd-smi", *args, "--json"]
     try:
@@ -81,13 +81,13 @@ def _amd_smi_json(args: Sequence[str], timeout_s: float = _READ_TIMEOUT_S) -> ob
             cmd,
             capture_output=True,
             text=True,
-            timeout=timeout_s,
+            timeout=_READ_TIMEOUT_S,
             check=False,
         )
     except FileNotFoundError as exc:
         raise PartitionError("amd-smi not found; reading compute partitioning needs it on PATH") from exc
     except subprocess.TimeoutExpired as exc:
-        raise PartitionError(f"amd-smi {' '.join(args)} timed out after {timeout_s}s") from exc
+        raise PartitionError(f"amd-smi {' '.join(args)} timed out after {_READ_TIMEOUT_S}s") from exc
     if proc.returncode != 0:
         raise PartitionError(f"amd-smi {' '.join(args)} failed ({proc.returncode}): {proc.stderr.strip()}")
     try:

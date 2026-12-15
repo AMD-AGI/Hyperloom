@@ -32,7 +32,6 @@ def conc_pair_comparison(
     optimized_points: list[dict[str, Any]],
     *,
     metric_key: str = "output_throughput",
-    guard_noise_pct: float | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Pair curve points by CONC (outer join), compute per-conc speedup on *metric_key*, and aggregate.
 
@@ -61,7 +60,7 @@ def conc_pair_comparison(
         opt_axes = graded_axes_of(o)
         guard_holds: bool | None = None
         if base_axes.get(guard_axis) and opt_axes.get(guard_axis):
-            guard_holds = holds_within_band(opt_axes, base_axes, guard_axis, noise_pct=guard_noise_pct)
+            guard_holds = holds_within_band(opt_axes, base_axes, guard_axis)
         rows.append(
             {
                 "conc": c,

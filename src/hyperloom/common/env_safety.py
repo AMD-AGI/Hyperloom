@@ -547,19 +547,13 @@ def ungrounded_env_file_reason(envs: Mapping[str, object] | None) -> str | None:
     return None
 
 
-def operator_extra_env(raw: str | None = None) -> dict[str, str]:
-    """Return the operator's ``--extra-env`` pins from the CLI handoff blob.
+def operator_extra_env() -> dict[str, str]:
+    """Return the operator's ``--extra-env`` pins from the CLI handoff blob in the environment.
 
-    The pins are also exported under their own names; this blob is what survives a state roundtrip and what a
-    resume reads to tell which names the previous launch set.
-
-    Args:
-        raw: The serialized blob, or ``None`` to read it from the environment.
-
-    Returns:
-        The pins; empty when unset or unparseable, because a malformed pin must not take the run down with it.
+    The pins are also exported under their own names; the blob is what tells a reader which names the operator set.
+    Empty when unset or unparseable, because a malformed pin must not take the run down with it.
     """
-    blob = (os.environ.get(OPERATOR_EXTRA_ENV_VAR, "") if raw is None else raw).strip()
+    blob = os.environ.get(OPERATOR_EXTRA_ENV_VAR, "").strip()
     if not blob:
         return {}
     try:
