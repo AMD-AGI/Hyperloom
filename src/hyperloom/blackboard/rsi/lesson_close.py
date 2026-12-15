@@ -40,8 +40,15 @@ from hyperloom.contracts.blackboard.records import (
 from hyperloom.contracts.blackboard.vocab import LearningKind
 from hyperloom.blackboard.families import note_family
 from hyperloom.blackboard.knowledge.learnings import measures
-from hyperloom.blackboard.learning_search import current_learnings, outcome_of, word_overlap, words
-from hyperloom.blackboard.rsi.learning_eval import PAST, first_shown, rediscoveries
+from hyperloom.blackboard.learning_search import (
+    PAST,
+    current_learnings,
+    first_shown,
+    outcome_of,
+    rediscoveries,
+    word_overlap,
+    words,
+)
 from hyperloom.blackboard.rsi.lessons import (
     Lesson,
     LessonEvidence,

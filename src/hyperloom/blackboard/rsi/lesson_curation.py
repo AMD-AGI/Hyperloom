@@ -32,11 +32,10 @@ from typing import Any
 from hyperloom_common.jsonio import extract_last_json_with_key
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.contracts.llm import CompletionFailed
-from hyperloom.blackboard.learning_search import word_overlap, words
+from hyperloom.blackboard.learning_search import REDISCOVERY_OVERLAP, word_overlap, words
 from hyperloom.blackboard.local.blackboard import LEARNING_MAX_CHARS, LEARNING_MIN_CHARS
 from hyperloom.blackboard.rsi.archive import NO_ARCHIVE, SKIPPED, TreeArchive
 from hyperloom.blackboard.rsi.ladder import Complete
-from hyperloom.blackboard.rsi.learning_eval import REDISCOVERY_OVERLAP
 from hyperloom.blackboard.rsi.lessons import (
     Lesson,
     LessonPool,

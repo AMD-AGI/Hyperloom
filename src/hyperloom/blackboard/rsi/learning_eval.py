@@ -19,7 +19,7 @@ lesson's (:mod:`rsi.lessons`). An Experience is counted, not matched. A pooled l
 this session's learnings are, by the direction and kind its revision gives, and counts apart from them: whether the
 branches avoided its pitfalls, took up its insights, and how the tests in its directions fared. Given the pool's live
 lessons, a learning of this session that says one of another session again, its branch never shown it, is a
-*rediscovery*: what the retrieval missed (:func:`rediscoveries`, which CLOSE's lesson standings use too).
+*rediscovery*: what the retrieval missed (:func:`~hyperloom.blackboard.learning_search.rediscoveries`, which CLOSE's lesson standings use too).
 
 A lead a startup brief showed counts once too, at its first showing to a branch: *taken up* when a later test of the
 branch makes every change the lead names (each word of its change, as the Experience export summarizes a change), and
@@ -30,7 +30,7 @@ counts; what they mean for the retrieval and the briefs, vector search included,
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -41,15 +41,19 @@ from hyperloom.contracts.blackboard.records import Learning, BlackboardSnapshot,
 from hyperloom.contracts.blackboard.vocab import COMMITTING, LearningKind, Role
 from hyperloom.blackboard.families import Family, Mechanism, family_of
 from hyperloom.blackboard.knowledge.experience import change_document
-from hyperloom.blackboard.learning_search import current_learnings, family_of_learning, word_overlap, words
+from hyperloom.blackboard.learning_search import (
+    PAST,
+    current_learnings,
+    family_of_learning,
+    first_shown,
+    rediscoveries,
+)
 from hyperloom.blackboard.local.blackboard import LocalBlackboard
 from hyperloom.blackboard.rsi.archive import TreeArchive
 from hyperloom.blackboard.rsi.lessons import LessonPool, LessonRevision
 from hyperloom.blackboard.rsi.report import share, table
 
 STUDY_WRITER = "rsi-study"
-#: A learning that shares this share of the smaller word set with a lesson says that lesson again.
-REDISCOVERY_OVERLAP = 0.5
 _TAKEN_UP = frozenset({LearningKind.INSIGHT, LearningKind.HYPOTHESIS})
 
 
@@ -125,10 +129,6 @@ class LearningEvaluation:
         )
 
 
-#: The retrieval log's field of this session's learnings shown, and of past sessions' (Experience or lesson ids).
-HERE, PAST = "here", "past"
-
-
 @dataclass(frozen=True)
 class BranchTest:
     """One test a branch requested: when, whether it committed, the words of its change, and its families: of what
@@ -170,16 +170,6 @@ def in_direction(about: Family | None, test: BranchTest) -> bool:
         found.target == about.target and (open_mechanism or found.mechanism is about.mechanism)
         for found in test.families
     )
-
-
-def first_shown(log: Sequence[Mapping[str, Any]], ids: str = HERE) -> dict[tuple[str, str], float]:
-    """When each branch was first shown each id of the log lines' ``ids`` field, by (branch, id)."""
-
-    shown: dict[tuple[str, str], float] = {}
-    for line in sorted(log, key=lambda item: float(item["at"])):
-        for entry_id in line.get(ids, ()):
-            shown.setdefault((str(line["branch"]), str(entry_id)), float(line["at"]))
-    return shown
 
 
 def _uptake(
@@ -233,25 +223,6 @@ def _leads(log: Sequence[Mapping[str, Any]], tests: Mapping[str, list[BranchTest
         counts["taken_up"] += bool(taken)
         counts["committed"] += any(test.committed for test in taken)
     return counts
-
-
-def rediscoveries(
-    snapshot: BlackboardSnapshot, lessons: Mapping[str, tuple[str, str]], shown: Collection[tuple[str, str]]
-) -> set[tuple[str, str]]:
-    """The (branch, lesson) pairs where a current learning of the session says again a lesson of another session,
-    ``lessons`` giving each lesson's session and text, the branch never shown it (``shown`` holds what was)."""
-
-    session_id = snapshot.profile.session_id if snapshot.profile is not None else ""
-    found = set()
-    for record in current_learnings(snapshot):
-        mine = words(record.learning.content)
-        for lesson_id, (origin, text) in lessons.items():
-            pair = (record.learning.branch, lesson_id)
-            if origin == session_id or pair in shown or pair in found:
-                continue
-            if word_overlap(mine, words(text)) >= REDISCOVERY_OVERLAP:
-                found.add(pair)
-    return found
 
 
 def evaluate_learnings(
@@ -333,16 +304,11 @@ async def read_session(blackboard_root: Path, log_path: Path, archive: Path | No
 
 
 __all__ = [
-    "HERE",
-    "PAST",
-    "REDISCOVERY_OVERLAP",
     "STUDY_WRITER",
     "BranchTest",
     "LearningEvaluation",
     "branch_tests",
     "evaluate_learnings",
-    "first_shown",
     "in_direction",
     "read_session",
-    "rediscoveries",
 ]

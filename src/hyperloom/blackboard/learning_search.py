@@ -23,11 +23,11 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from hyperloom_common.io import append_shared_jsonl
 from hyperloom.contracts.intent import Intent
@@ -53,6 +53,10 @@ NOTES = 5
 #: The :func:`kinship` of two notes about one family.
 SAME_FAMILY = 2
 LEARNINGS_LOG_FORMAT = "multibranch.learnings-log.v1"
+#: The retrieval log's field of this session's learnings shown, and of past sessions' (Experience or lesson ids).
+HERE, PAST = "here", "past"
+#: A learning that shares this share of the smaller word set with a lesson says that lesson again.
+REDISCOVERY_OVERLAP = 0.5
 #: The retrieval log's usual name in the session's reports folder.
 LEARNINGS_LOG = "learnings.jsonl"
 
@@ -108,8 +112,8 @@ class RetrievalLog:
             "branch": retrieval.branch,
             "source": retrieval.source.value,
             "query": retrieval.query,
-            "here": [record.entry_id for record in here],
-            "past": list(past),
+            HERE: [record.entry_id for record in here],
+            PAST: list(past),
             "past_status": past_status,
         }
         if retrieval.leads:
@@ -361,7 +365,41 @@ def note_lines(rendered: Sequence[str]) -> list[str]:
     return [NOTES_HEADING, *rendered] if rendered else []
 
 
+def first_shown(log: Sequence[Mapping[str, Any]], ids: str = HERE) -> dict[tuple[str, str], float]:
+    """When each branch was first shown each id of the log lines' ``ids`` field, by (branch, id)."""
+
+    shown: dict[tuple[str, str], float] = {}
+    for line in sorted(log, key=lambda item: float(item["at"])):
+        for entry_id in line.get(ids, ()):
+            shown.setdefault((str(line["branch"]), str(entry_id)), float(line["at"]))
+    return shown
+
+
+def rediscoveries(
+    snapshot: BlackboardSnapshot, lessons: Mapping[str, tuple[str, str]], shown: Collection[tuple[str, str]]
+) -> set[tuple[str, str]]:
+    """The (branch, lesson) pairs where a current learning of the session says again a lesson of another session,
+    ``lessons`` giving each lesson's session and text, the branch never shown it (``shown`` holds what was)."""
+
+    session_id = snapshot.profile.session_id if snapshot.profile is not None else ""
+    found = set()
+    for record in current_learnings(snapshot):
+        mine = words(record.learning.content)
+        for lesson_id, (origin, text) in lessons.items():
+            pair = (record.learning.branch, lesson_id)
+            if origin == session_id or pair in shown or pair in found:
+                continue
+            if word_overlap(mine, words(text)) >= REDISCOVERY_OVERLAP:
+                found.add(pair)
+    return found
+
+
 __all__ = [
+    "HERE",
+    "PAST",
+    "REDISCOVERY_OVERLAP",
+    "first_shown",
+    "rediscoveries",
     "LEARNINGS_LOG",
     "LEARNINGS_LOG_FORMAT",
     "NOTES",
