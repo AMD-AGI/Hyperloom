@@ -31,7 +31,7 @@ from hyperloom_kb.collect.expressions import (
     compile_expression,
 )
 from hyperloom_kb.config import ConfigurationError, load_declaration
-from hyperloom_kb.schema import ExperienceDeclaration, FieldKind
+from hyperloom_kb.schema import CATEGORIES, IDENTITY, ExperienceDeclaration, FieldKind
 
 MAPPING_FORMAT = "hyperloom-kb.collect.v2"
 _PACKAGE_ROOT = Path(__file__).resolve().parent.parent
@@ -75,7 +75,7 @@ _EXPERIENCE_FIELDS: dict[str, bool | dict[str, bool]] = {
     "supersedes": False,
 }
 #: The categories whose fields a mapping maps one by one, as the declaration names them.
-DECLARED_CATEGORIES = ("baseline", "rationale", "change", "outcome", "reflection")
+DECLARED_CATEGORIES = tuple(category for category in CATEGORIES if category != IDENTITY)
 
 
 @dataclass(frozen=True)
