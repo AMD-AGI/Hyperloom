@@ -42,6 +42,7 @@ from hyperloom.specialist.agent_session import (
 from hyperloom.specialist.dev_sandbox import DevLeases, DevLimits, LeaseTerm
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG, MODULE as CODEX_CLI
+from hyperloom.specialist.backends import base as backend_base
 from hyperloom.specialist.backends.base import PACKAGES as APP_PACKAGES
 from hyperloom.specialist.judging import NOTICE
 from hyperloom.specialist.runtime import SessionCrashed, SessionIdle, SessionStart, restart_notice
@@ -809,6 +810,21 @@ def test_the_deepseek_harness_s_bridge_is_told_where_the_app_it_is_a_module_of_i
     assert (APP_PACKAGES / DSH_CLI.replace(".", os.sep)).with_suffix(".py").is_file()
     # A CLI that is a program of its own imports nothing of the app.
     assert AgentCommand("claude", "claude").cli.launch_env({"HOME": "/h"}) == {"HOME": "/h"}
+
+
+def test_a_bridge_is_told_every_folder_the_app_s_packages_are_imported_from(monkeypatch):
+    # The folder this package is in comes first, and where every package is in one folder it is the only one.
+    assert backend_base.IMPORT_ROOTS[0] == APP_PACKAGES
+    monkeypatch.setattr(backend_base, "IMPORT_ROOTS", (Path("/app/scheduler"), Path("/app/libs")))
+    harness = AgentCommand("deepseek", sys.executable).cli
+    elsewhere = os.pathsep.join(["/opt/other", "/app/libs", "/app/scheduler"])
+
+    assert harness.launch_env({"HOME": "/h"})["PYTHONPATH"] == os.pathsep.join(["/app/scheduler", "/app/libs"])
+    assert harness.launch_env({"PYTHONPATH": elsewhere})["PYTHONPATH"] == os.pathsep.join(
+        ["/app/scheduler", "/app/libs", "/opt/other"]
+    )
+    # What a runtime's own commands import is the path without any of the app's folders.
+    assert backend_base.other_imports({"PYTHONPATH": elsewhere}) == ["/opt/other"]
 
 
 _STAND_IN = """#!/usr/bin/env python3

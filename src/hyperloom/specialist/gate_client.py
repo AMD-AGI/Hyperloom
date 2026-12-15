@@ -16,6 +16,7 @@ reading of that server, and the agent needs no client or trace of its own.
 
 from __future__ import annotations
 
+import os
 import shlex
 import sys
 from dataclasses import dataclass, replace
@@ -29,6 +30,7 @@ from hyperloom.common.benchmark_config import is_agentx
 from hyperloom.rounds.round_measurement import agentx_report_field
 from hyperloom.rounds.suite.rounds import external_agentx_config, staged_tool_cache
 from hyperloom.rounds.suite.config import fixed_workload
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
 from inference_suite import (
     ClientPass,
@@ -141,7 +143,7 @@ class AgentxGateClient:
         path = result_dir.with_name(f"{result_dir.name}{CONFIG_SUFFIX}")
         make_shared_dirs(path.parent)
         write_shared_text(path, yaml.safe_dump(config.to_document(), sort_keys=False))
-        packages = Path(inference_suite.__file__).resolve().parents[1]
+        packages = os.pathsep.join(map(str, _suite_packages()))
         argv = [sys.executable, "-m", "inference_suite", "run", "--config", str(path), "--run-dir", str(result_dir)]
         return shlex.join([f"PYTHONPATH={packages}", *argv])
 
@@ -150,12 +152,17 @@ class AgentxGateClient:
 
         agentx = self.config.agentx
         corpus = () if agentx is None else (("the trace corpus of the gate's AgentX round", agentx.dataset),)
-        packages = Path(inference_suite.__file__).resolve().parents[1]
         return (
             *corpus,
             ("the staged tools the gate's round runs", self.config.paths.tool_cache),
-            ("the packages the gate's round is run with", str(packages)),
+            *(("the packages the gate's round is run with", str(packages)) for packages in _suite_packages()),
         )
+
+
+def _suite_packages() -> tuple[Path, ...]:
+    """The directories the suite this process imports is imported from: its own first, then the others its checkout
+    keeps what the suite imports in. One directory where the app's packages are side by side."""
+    return import_roots(Path(inference_suite.__file__).resolve().parent)
 
 
 def read_gate_client(canonical: Path, session_dir: Path, timeout_sec: float) -> GateClient:
