@@ -76,6 +76,7 @@ __all__ = [
     "check_framework_versions",
     "inherited_environment",
     "lay_tree",
+    "load_point",
     "locate_package",
     "patched_configs",
     "patches_aiter_sources",
@@ -646,7 +647,8 @@ def server_python(config: Mapping[str, Any], *, default: str) -> str:
     return named_python(config) or (_AGENTX_DEFAULT_PYTHON if agentx else default)
 
 
-def _loaded(config_path: Path) -> dict[str, Any]:
+def load_point(config_path: Path) -> dict[str, Any]:
+    """The configuration the point YAML at ``config_path`` holds; ``{}`` for an empty file."""
     return yaml.safe_load(config_path.read_text(encoding=_UTF8)) or {}
 
 
@@ -706,13 +708,13 @@ def place_farm(config_path: Path, farm: Farm, inherited: Mapping[str, str]) -> M
     checkout moves every variable, and every element of a path list, that names the checkout or its snapshot, or a path
     below either, to the same place in the copy.
     """
-    config = _loaded(config_path)
+    config = load_point(config_path)
     agentx = BenchmarkPoint.from_document(config, source=str(config_path)).agentx
     if agentx:
         python = named_python(config)
         overlay = str(farm.site) if farm.imports else ""
         apply_native_runtime(config_path, {"runtime_python_exe": python} if python else {}, overlay)
-        config = _loaded(config_path)
+        config = load_point(config_path)
     envs = launch_environment(config)
     if farm.tree is not None:
         envs.update(relocate(_texts(envs), farm.tree.snapshot.moves_to(farm.tree.path)))

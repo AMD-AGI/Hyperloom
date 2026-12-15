@@ -23,7 +23,6 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-import yaml
 
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_DIR
@@ -32,6 +31,7 @@ from hyperloom.measure.failures import PREFLIGHT_MISMATCH, SPEC_REJECTED
 from hyperloom.measure.farm import (
     Farm,
     FarmError,
+    load_point,
     locate_package,
     patches_aiter_sources,
     server_environment,
@@ -174,11 +174,11 @@ def build_session(
         if root:
             around.notes.append("jit cache: the GPU architecture is not known, so the compiled-code cache is not used")
         return None
-    config = yaml.safe_load(points[0].read_text(encoding=_UTF8)) or {}
+    config = load_point(points[0])
     sheet = _sheet_environment(spec, config)
     inherited = {name: value for name, value in around.environ.items() if name not in spec.unset_envs}
     environment = {**inherited, **sheet}
-    servers = (environment, *({**inherited, **_sheet_environment(spec, _point(path))} for path in points[1:]))
+    servers = (environment, *({**inherited, **_sheet_environment(spec, load_point(path))} for path in points[1:]))
     machine = Machine(spec.image.digest, arch, spec.hardware.gpu_type, None)
     python = server_python(config, default="python3")
     inputs = _Inputs(spec, machine, environment, sheet, farm, python, around, servers, _module_build(spec, around))
@@ -219,10 +219,6 @@ def _fetch(builds: SheetBuilds, record: BuildRecord, directory: Path) -> None:
         builds.fetch(record, directory)
     except NativeLayError as exc:
         raise ValueError(str(exc)) from None
-
-
-def _point(path: Path) -> dict:
-    return yaml.safe_load(path.read_text(encoding=_UTF8)) or {}
 
 
 def _sheet_environment(spec: MeasurementSpec, config: Mapping) -> dict[str, str]:

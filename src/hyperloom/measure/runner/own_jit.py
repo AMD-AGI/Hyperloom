@@ -20,9 +20,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import yaml
 
-from hyperloom.measure.farm import Farm, FarmError, locate_package, server_environment, server_python
+from hyperloom.measure.farm import Farm, FarmError, load_point, locate_package, server_environment, server_python
 from hyperloom.measure.framework.table_modules import stale_table_modules
 from hyperloom.measure.jit.key import AITER_PACKAGE
 from hyperloom.measure.jit.modules import (
@@ -43,7 +42,6 @@ __all__ = ["OWN_AITER_JIT_DIR", "own_aiter_jit", "point_configs", "server_enviro
 OWN_AITER_JIT_DIR = "aiter_jit"
 #: The directory of the aiter package that holds its prebuilt modules (aiter's ``get_user_jit_dir()`` by default).
 _JIT_DIR = "jit"
-_UTF8 = "utf-8"
 
 
 def own_aiter_jit(
@@ -83,7 +81,7 @@ def own_aiter_jit(
 
 def point_configs(call: TestCall) -> list[dict]:
     """The configuration of each of the test's points."""
-    return [yaml.safe_load(Path(point).read_text(encoding=_UTF8)) or {} for point in call.points]
+    return [load_point(Path(point)) for point in call.points]
 
 
 def server_environments(call: TestCall, configs: list[dict], environ: Mapping[str, str]) -> list[dict[str, str]]:
