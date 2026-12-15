@@ -62,7 +62,14 @@ from typing import Any
 
 from hyperloom_multibranch.training.arbor import detach
 from hyperloom_multibranch.training.canary import run_canary
-from hyperloom_multibranch.training.layouts import LayoutSearch, LayoutSpace, WindowRun, layout_of, search_layouts
+from hyperloom_multibranch.training.layouts import (
+    LAYOUT_RUN_SECONDS,
+    LayoutSearch,
+    LayoutSpace,
+    WindowRun,
+    layout_of,
+    search_layouts,
+)
 from hyperloom_multibranch.training.prior import PriorArt, prior_art
 from hyperloom_multibranch.training.prior import render as render_prior
 from hyperloom_multibranch.training.projection import read_projection
@@ -528,7 +535,7 @@ def _search(options: argparse.Namespace, t1: Path, search: Proxy, target: Layout
         subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True, env=os.environ)
 
 
-def _layout_search(options: argparse.Namespace, recipe: Layout) -> LayoutSearch:
+def _layout_search(options: argparse.Namespace, recipe: Layout, run_seconds: float | None = None) -> LayoutSearch:
     root = subprocess.run(
         ["git", "-C", str(options.checkout), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
     ).stdout.strip()
@@ -546,11 +553,13 @@ def _layout_search(options: argparse.Namespace, recipe: Layout) -> LayoutSearch:
     space = LayoutSpace(
         tp=tuple(options.layout_tp), pp=tuple(options.layout_pp), ep=tuple(options.layout_ep),
         micro_batch=tuple(options.layout_micro_batch), vpp=tuple(options.layout_vpp),
+        splits=options.layout_splits, head_layers=options.layout_head_layers,
     )  # fmt: skip
     depths = (options.proxy_layers, 2 * options.proxy_layers)
     nodes = recipe.nodes if options.layouts_at_target else options.window_nodes
     return LayoutSearch(
         recipe, space, options.memory_gb, options.checkout.resolve(), config, nodes, depths, best=options.layout_arms,
+        run_seconds=run_seconds or LAYOUT_RUN_SECONDS,
     )  # fmt: skip
 
 
@@ -705,7 +714,8 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
         return report
     chosen = None
     if options.search_layouts:
-        chosen = search_layouts(_layout_search(options, target), session / "t0", windows.book)
+        measured = windows.state.lengths.seconds(RunLengths.scale(target.nodes, layout_args(target)))
+        chosen = search_layouts(_layout_search(options, target, measured), session / "t0", windows.book)
         if chosen.get("chosen"):
             target = layout_of(chosen)
     search = build_proxy(target, 1, num_layers=options.proxy_layers, microbatches=options.proxy_microbatches)
@@ -874,6 +884,18 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--layout-micro-batch", type=int, nargs="+", default=[1, 2])
     parser.add_argument("--layout-vpp", type=int, nargs="+", default=[1])
     parser.add_argument("--layout-arms", type=int, default=2, help="the projected layouts the layout window measures")
+    parser.add_argument(
+        "--layout-splits",
+        type=int,
+        default=0,
+        help="other splits of a pipelined target's layers into its stages to project, the most even in time first",
+    )
+    parser.add_argument(
+        "--layout-head-layers",
+        type=float,
+        default=2.0,
+        help="what the last stage's output layer and loss cost, in transformer layers (the splits balance it)",
+    )
     parser.add_argument(
         "--layouts-at-target",
         action="store_true",

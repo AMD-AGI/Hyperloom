@@ -14,7 +14,8 @@
 #                    nodes with HL_SCALE_ARGS and at HL_TARGET_NODES with HL_TARGET_ARGS: $RGPU_OUT/memory-run.log and
 #                    $RGPU_OUT/memory-target.log
 #   HL_MODE=projection  Primus's simulated memory and performance projections (no GPU) of every layout the file
-#                    HL_PROJECTIONS (in the checkout) lists, one "name|nodes|overrides" a line:
+#                    HL_PROJECTIONS (in the checkout) lists, one "name|nodes|stage ranks|overrides" a line (the stage
+#                    ranks: a pipelined layout's first rank of each stage, whose fullest its memory is, or empty):
 #                    $RGPU_OUT/projections/<name>/memory.log and performance.log; HL_PROJECTION_ARGS are the
 #                    performance projection's own options (e.g. --gpu-arch mi325x --enable-deepep)
 #   HL_MODE=canary   what the cluster gives a run: the checkout's, the root's and HL_ROOT's file systems, whether
@@ -241,12 +242,13 @@ project() {  # kind nodes log args...: kind memory or performance
     python3 "${main[@]}" projection "$kind" --config "$CONFIG" "$@" > "$log" 2>&1
 }
 if [ "$MODE" = projection ]; then
-  while IFS='|' read -r name nodes overrides; do
+  while IFS='|' read -r name nodes ranks overrides; do
     [ -n "$name" ] || continue
     mkdir -p "$OUT/projections/$name"
     words layout "$overrides"
     words projection "${HL_PROJECTION_ARGS:-}"
-    project memory "$nodes" "$OUT/projections/$name/memory.log" --memory-mode simulate "${layout[@]}" || true
+    STAGE_RANKS=$ranks project memory "$nodes" "$OUT/projections/$name/memory.log" --memory-mode simulate "${layout[@]}" \
+      || true
     project performance "$nodes" "$OUT/projections/$name/performance.log" --profiling-mode simulate \
       --target-nodes "$nodes" "${projection[@]}" "${layout[@]}" || true
   done < "${HL_PROJECTIONS:?the projection mode projects the layouts HL_PROJECTIONS lists}"

@@ -60,7 +60,7 @@ print(re.sub(r'(?<=\| )(\d+\.\d+)', lambda m: f'{float(m.group(1)) * scale:.2f}'
     python3 - "$HL_PROJECTIONS" "$RGPU_OUT/projections" <<'PY'
 import os, re, sys
 for line in open(sys.argv[1]):
-    name, nodes, args = line.rstrip("\n").split("|")
+    name, nodes, ranks, args = line.rstrip("\n").split("|", 3)
     size = {key: int(value) for key, value in re.findall(r"--(\w+) (\d+)", args)}
     pp, ep, mb = size["pipeline_model_parallel_size"], size["expert_model_parallel_size"], size["micro_batch_size"]
     memory = 60 + 180 / pp + (40 if mb == 2 else 0)

@@ -29,6 +29,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import json
+import zlib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,18 +57,46 @@ PROJECTIONS_FILE = f"{LAUNCH_DIR}/projections.txt"
 
 @dataclass(frozen=True)
 class LayoutSpace:
-    """The sizes a layout search tries."""
+    """The sizes a layout search tries, and how many other splits of a pipelined target's layers into its stages
+    (:func:`pipeline_splits`), with what the last stage's output layer and loss cost in transformer layers."""
 
     tp: tuple[int, ...] = (1, 2)
     pp: tuple[int, ...] = (1, 2, 4)
     ep: tuple[int, ...] = (8, 16, 32)
     micro_batch: tuple[int, ...] = (1, 2)
     vpp: tuple[int, ...] = (1,)
+    splits: int = 0
+    head_layers: float = 2.0
 
 
 def name_of(layout: Layout) -> str:
     vpp = f"-vpp{layout.vpp}" if layout.vpp > 1 else ""
-    return f"tp{layout.tp}-pp{layout.pp}{vpp}-ep{layout.ep}-cp{layout.cp}-mb{layout.micro_batch}"
+    split = f"-split{zlib.crc32(layout.pipeline_layout.encode()):08x}" if layout.pipeline_layout else ""
+    return f"tp{layout.tp}-pp{layout.pp}{vpp}-ep{layout.ep}-cp{layout.cp}-mb{layout.micro_batch}{split}"
+
+
+def pipeline_splits(target: Layout, head_layers: float, count: int) -> list[Layout]:
+    """Up to ``count`` other explicit splits of ``target``'s layers into its pipeline stages, the most even in time
+    first. A pipeline's step waits for its slowest stage: the last also runs the output layer and the loss
+    (``head_layers`` transformer layers' worth), so it holds fewer layers; the others share the rest evenly, the later
+    ones taking the remainder, since a later stage keeps fewer micro-batches in flight and so needs less activation
+    memory. Whether a split fits is the projection's to say."""
+
+    if target.pp < 2 or count < 1:
+        return []
+    ranked: dict[str, tuple[float, int, int]] = {}
+    for last in range(1, target.num_layers - target.pp + 2):
+        base, extra = divmod(target.num_layers - last, target.pp - 1)
+        if base < 1:
+            continue
+        stages = [base] * (target.pp - 1 - extra) + [base + 1] * extra
+        costs = [*stages, last + head_layers]
+        slowest = max(costs)
+        text = "|".join(("E" if s == 0 else "") + f"t*{n}" for s, n in enumerate([*stages, last])) + ",L"
+        # Of splits as even in time, the one with the fewest stages at its most layers: the most memory to spare.
+        ranked[text] = (slowest, sum(cost == slowest for cost in costs), stages.count(max(stages)))
+    best = sorted((text for text in ranked if text != target.pipeline_layout), key=ranked.__getitem__)[:count]
+    return [dataclasses.replace(target, pipeline_layout=text) for text in best]
 
 
 def _legal(layout: Layout) -> bool:
@@ -83,7 +112,7 @@ def _legal(layout: Layout) -> bool:
 def candidates(target: Layout, space: LayoutSpace) -> list[Layout]:
     """Every layout of ``space`` the target's GPUs, depth and global batch admit, the target's own first."""
 
-    out = [target]
+    out = [target, *pipeline_splits(target, space.head_layers, space.splits)]
     for tp, pp, ep, mb, vpp in itertools.product(space.tp, space.pp, space.ep, space.micro_batch, space.vpp):
         layout = target.reshaped(tp=tp, pp=pp, ep=ep, micro_batch=mb, vpp=vpp)
         if layout not in out and _legal(layout):
@@ -136,7 +165,11 @@ def project_layouts(runner: Runner, tree: Path, layouts: Iterable[Layout], out: 
         listing = tree / PROJECTIONS_FILE
         listing.parent.mkdir(parents=True, exist_ok=True)
         listing.write_text(
-            "".join(f"{name}|{layout.nodes}|{layout_args(layout)}\n" for name, layout in missing.items())
+            "".join(
+                f"{name}|{layout.nodes}|{','.join(map(str, layout.stage_ranks)) if layout.pp > 1 else ''}|"
+                f"{layout_args(layout)}\n"
+                for name, layout in missing.items()
+            )
         )
         runner.run(tree, PROJECTION, TrainingJob((), {"HL_PROJECTIONS": PROJECTIONS_FILE}), out)
     return {name: _read(done / name, layout) for name, layout in named.items()}
@@ -421,7 +454,8 @@ class LayoutSearch:
     """What a layout search needs: the recipe's own layout, the sizes to try, the target's memory per GPU, the tree it
     runs, the runner config of its runs (the recipe, the bench script, the cluster), the window's nodes and the
     proxies' depths (two: a pipeline's measured cost is carried to the target's depth), how many projected layouts the
-    window measures, and its measuring rounds."""
+    window measures, its measuring rounds, and the length of one of its runs (one measured at the target's scale,
+    else :data:`LAYOUT_RUN_SECONDS`)."""
 
     recipe: Layout
     space: LayoutSpace
@@ -432,6 +466,7 @@ class LayoutSearch:
     depths: tuple[int, ...]
     best: int = 3
     repeats: int = 2
+    run_seconds: float = LAYOUT_RUN_SECONDS
 
     @property
     def at_target(self) -> bool:
@@ -475,7 +510,7 @@ def search_layouts(search: LayoutSearch, out: Path, book: Booker) -> dict[str, A
     window: dict[str, Any] | str | None = None
     if len({name_of(arm.layout) for arm in arms}) > 1:
         runs = 1 + search.repeats * len(arms)
-        hours = LAYOUT_WINDOW_OVERHEAD_HOURS + runs * LAYOUT_RUN_SECONDS / 3600
+        hours = LAYOUT_WINDOW_OVERHEAD_HOURS + runs * search.run_seconds / 3600
         plan = WindowPlan(
             "t0-layouts",
             search.window_nodes,
@@ -518,6 +553,7 @@ __all__ = [
     "at_depth",
     "gap_at",
     "candidates",
+    "pipeline_splits",
     "choose_from_trials",
     "choose",
     "layout_of",

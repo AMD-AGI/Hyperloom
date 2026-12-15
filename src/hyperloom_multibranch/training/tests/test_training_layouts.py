@@ -221,3 +221,18 @@ def test_of_layouts_the_noise_cannot_tell_apart_the_one_that_leaves_the_most_mem
     # Faster by more than the noise, the fastest is chosen whatever memory it leaves.
     record["readings"][name_of(one_stage)] = [13100.0, 13150.0]
     assert choose_from_trials(ranked, arms, record, 288.0)["chosen"] == name_of(one_stage)
+
+
+def test_a_pipelined_target_s_other_splits_even_out_its_stages_time_the_last_holding_the_output_layer():
+    from hyperloom_multibranch.training.layouts import pipeline_splits
+    from hyperloom_multibranch.training.proxy import pipeline_stages
+
+    # Inkling Large's 16-stage recipe: its slowest stages hold 6 layers, or 5 and the output layer.
+    stages = "Et*3|t*3|t*3|t*3|t*3|t*4|t*4|t*4|t*4|t*4|t*5|t*5|t*5|t*5|t*6|t*5,L"
+    recipe = Layout(16, 8, 1, 16, 8, 1, 1, 1024, 66, pipeline_layout=stages)
+    splits = pipeline_splits(recipe, 2.0, 3)
+    assert len(splits) == 3 and all(pipeline_stages(s.pipeline_layout) == (16, 66) for s in splits)
+    # The most even: twelve stages of 4, three of 5 and the last of 3 beside the output layer, all within 5 layers.
+    assert splits[0].pipeline_layout == "Et*4|" + "t*4|" * 11 + "t*5|t*5|t*5|t*3,L"
+    assert len({name_of(s) for s in [recipe, *splits]}) == 4
+    assert pipeline_splits(Layout(8, 8, 1, 1, 8, 1, 1, 1024, 36), 2.0, 3) == []

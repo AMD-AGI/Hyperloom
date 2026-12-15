@@ -38,10 +38,17 @@ anything else (`training/layouts.py`, recorded in `t0/layout.json`):
    (Primus-Turbo's grouped GEMM refuses it), and virtual pipeline stages need stages that split the layers evenly and
    micro-batches that are a multiple of the stages. A pipeline whose stages cannot split the layers evenly gives its
    first and last stages fewer layers (`--decoder_first_pipeline_num_layers`, `--decoder_last_pipeline_num_layers`).
+   A target with an explicit pipeline layout (its recipe's `pipeline_model_parallel_layout`) keeps it, and
+   `--layout-splits N` adds the N other splits of its layers into its stages that are most even in time: the last
+   stage runs the output layer and the loss too (`--layout-head-layers`, their cost in transformer layers, default 2),
+   so it holds fewer layers, and the later stages, which keep fewer micro-batches in flight, take the remainder.
+   Inkling Large's 16-stage recipe has its slowest stages at 6 layers, or 5 and the output layer; the most even
+   split is twelve stages of 4, three of 5 and the last of 3.
 2. **Project.** Primus's simulated memory and performance projection of each layout at the target, in one run of the
    bench script's `projection` mode on one node. `--projection-args` passes the performance projection's own options,
    such as `--gpu-arch mi325x --enable-deepep --sync-free-stage 2`. Layouts whose simulated memory alone exceeds the
-   target's are dropped. The rest are ranked by projected tokens/s/GPU.
+   target's are dropped. The rest are ranked by projected tokens/s/GPU. A pipelined layout's memory is its fullest
+   stage's.
 3. **Measure.**
    - With `--layouts-at-target` (a cluster that books the target's nodes in one job), the recipe's own layout and
      the best `--layout-arms` projected layouts are each tried whole, full depth, on the target's nodes. That gives
