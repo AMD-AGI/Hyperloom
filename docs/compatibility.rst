@@ -46,7 +46,7 @@ The following table lists the minimum requirements for running Hyperloom.
 | Inference Framework | SGLang (>= 0.5.14), vLLM (>= 0.21.0),                  |
 |                     | ATOM (preinstalled or setup-installed; see below),     |
 |                     | llama.cpp (built from your checkout; see below),       |
-|                     | plus ``custom``                                        |
+|                     | Loom (not validated), plus ``custom``                  |
 |                     | benchmark script                                       |
 +---------------------+--------------------------------------------------------+
 | Kernel Languages    | HIP, Triton, FlyDSL                                    |
@@ -102,7 +102,7 @@ The following inference frameworks are supported:
      - Notes
    * - SGLang
      - 10.0 (docker) / 7.2.4 (bare-metal wheel)
-     - Default framework. Validated ``docker`` images use ROCm 10.0 (``rocm10`` tags below). On a ROCm 7.2.x bare-metal host the installer still derives ``SGLANG_ROCM_EXTRA=rocm724`` from ``torch.version.hip`` (see below).
+     - Validated ``docker`` images use ROCm 10.0 (``rocm10`` tags below). On a ROCm 7.2.x bare-metal host the installer still derives ``SGLANG_ROCM_EXTRA=rocm724`` from ``torch.version.hip`` (see below).
    * - vLLM
      - 10.1 (docker) / 10.0 (bare-metal source)
      - Validated ``docker`` image is the ROCm 10.1 build below. On bare metal the
@@ -117,10 +117,13 @@ The following inference frameworks are supported:
      - AMD out-of-tree engine, launched as ``python3 -m atom.entrypoints.openai_server``. Supports Docker, direct execution in a preinstalled ATOM/ROCm torch environment, or a bare-metal source install with ``--install-framework atom``. The recorded image-based stack used ``rocm/atom-dev:v0.1.7-rc0`` on MI355X. ATOM v0.1.6 is the minimum: every round passes ``--served-model-name``, which older servers do not take, so the pre-launch flag check refuses them as ``flag_unknown``. An AgentX profile on v0.1.6 records no tensor shapes (``ATOM_PROFILER_RECORD_SHAPES`` arrived in v0.1.7). Other builds require local validation.
    * - llama.cpp
      - The image's own (HIP build)
-     - Served by a ``llama-server`` the session builds from the checkout ``FRAMEWORK_REPO_PATH`` names, with HIP on for the card's architecture; no image or wheel is installed. An image that installs ROCm as Python packages, such as the vLLM ROCm image, serves it too: the build is given the image's ROCm root and the server its rocBLAS and hipBLASLt kernels. Run with GGUF models on Radeon PRO W7900D (gfx1100), in single-branch and multi-branch sessions, and on Radeon AI PRO R9700 and R9600D (gfx1201), in a multi-branch session; a single-branch session has not been run on R9700. Pass ``--framework llamacpp --gpu-type w7900d`` (or ``r9700``, ``r9600d``) and the base launch as ``--reference-script``. See :doc:`/how-to/framework-from-checkout`.
+     - Served by a ``llama-server`` the session builds from the checkout ``FRAMEWORK_REPO_PATH`` names, with HIP on for the card's architecture; no image or wheel is installed. An image that installs ROCm as Python packages, such as the vLLM ROCm image, serves it too: the build is given the image's ROCm root and the server its rocBLAS and hipBLASLt kernels. Run with GGUF models on Radeon PRO W7900D (gfx1100) and on Radeon AI PRO R9700 and R9600D (gfx1201). Pass ``--framework llamacpp --gpu-type w7900d`` (or ``r9700``, ``r9600d``) and the base launch as ``--reference-script``. See :doc:`/how-to/framework-from-checkout`.
+   * - Loom
+     - Not validated
+     - AMD Loom's ``loom-serve``, from the ``hrx-loom`` SDK (``--framework loom``). The framework is registered, but no combination of it is validated.
    * - ``custom``
      - Host-defined
-     - Escape hatch for your own benchmark script; Hyperloom does not manage the server lifecycle. Requires ``--framework-path`` (or ``FRAMEWORK_REPO_PATH``) and ``--benchmark-scripts-dir`` (or ``HYPERLOOM_BYPASS_SCRIPTS_DIR``); the CLI exits with status 2 when either is missing.
+     - Escape hatch for your own benchmark script, run as a scriptable workload (``--workload scriptable``); Hyperloom does not manage the server lifecycle. Requires ``--framework-path`` and ``--benchmark-scripts-dir``; the CLI exits with status 2 when either is missing.
 
 Container images
 ----------------
