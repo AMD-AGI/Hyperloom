@@ -122,9 +122,8 @@ def test_a_spec_without_a_flow_execs_into_the_session_module_with_the_environmen
     assert run.probed == []  # the command checks the isolation of its specialists itself
 
 
-def test_a_spec_naming_the_multibranch_flow_is_handed_over_with_its_section_unread(run):
+def test_a_spec_naming_the_multibranch_flow_is_handed_over(run):
     doc = {**FULL, "flow": "multibranch", "placement": {"profile": "hosted-gpu", "measurement": "hosted"}}
-    doc["multibranch"] = ["opaque", {"never": "validated"}, 3]
     _break_spec(run, doc)
     assert entry.main(["run"]) == 0
     assert len(run.handed.calls) == 1
@@ -163,6 +162,16 @@ def test_a_command_that_cannot_start_is_final_with_return_code_2(run, monkeypatc
         (lambda r, m: m.delenv(Var.RUN_ID), Var.RUN_ID),
         (lambda r, m: m.setenv(Var.E2B_API_URL, "not a url"), Var.E2B_API_URL),
         (lambda r, m: m.setenv("USER_DATA_PATH", "relative"), "USER_DATA_PATH must be set to an absolute path"),
+        pytest.param(
+            lambda r, m: m.setenv(Var.GRANT_LIMITS, json.dumps({"max_gpus": 4, "max_runtime_sec": 86400})),
+            "states no max_sandboxes, gpu_hours",
+            id="a-grant-that-states-only-some-totals",
+        ),
+        pytest.param(
+            lambda r, m: _break_spec(r, {**MINIMAL, "multibranch": {"workload": "inferencex", "boot_budget_sec": "1"}}),
+            "multibranch.boot_budget_sec must be an integer >= 1",
+            id="a-malformed-multibranch-field",
+        ),
         pytest.param(
             lambda r, m: _break_spec(r, {**MINIMAL, "flow": "single"}),
             "campaign spec refused: flow must be one of 'multibranch', 'conc_sweep', got 'single'",

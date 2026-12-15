@@ -86,7 +86,13 @@ from hyperloom_common.io import WriteOptions, atomic_write_json
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom_common.shared_storage import child_umask, make_shared_dirs, ownership
 from hyperloom.common.isolation.agent_isolation import IsolationRefused, layer_bwrap, require_agent_isolation
-from hyperloom.hosted.campaign import MEASUREMENT_LOCAL, CampaignSpec, parse_campaign
+from hyperloom.hosted.campaign import (
+    CARD_SETTING_NAMES,
+    MEASUREMENT_LOCAL,
+    POWER_NUMBERS,
+    CampaignSpec,
+    parse_campaign,
+)
 from hyperloom.hosted.entry import write_exit
 from hyperloom.hosted.host_info import HostInfo, Var
 from hyperloom.measure.pins import ImagePinError, active_image
@@ -95,7 +101,6 @@ from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.toolbox import WorkloadKind
-from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.scheduling.budget import (
     MB_CLOSE_GRACE_CAP_SECONDS,
     FinalWork,
@@ -142,7 +147,6 @@ RESTART_READER = "restart"
 #: :func:`~hyperloom.hosted.entry.write_exit`).
 _DURABLE = WriteOptions(fsync=True, shared=True)
 #: The values ``multibranch.agentx_objective`` takes, as ``run --agentx-objective`` does.
-_AGENTX_OBJECTIVES = tuple(objective.value for objective in AgentXObjective)
 _ENCODING = "utf-8"
 
 log = logging.getLogger(__name__)
@@ -175,20 +179,22 @@ def campaign_spec(host: HostInfo) -> CampaignSpec:
 
 def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[str]:
     """The ``run`` command line of ``spec``, its session lasting ``max_hours`` and running at most ``parallel_tests``
-    tests at once; every value is written ``--option=value`` so that one starting with ``-`` is no option.
+    tests at once; every value is written ``--option=value`` so that one starting with ``-`` is no option. The spec's
+    fields are typed by :func:`~hyperloom.hosted.campaign.parse_campaign`; ``run`` checks their ranges.
 
     Raises:
-        HostedRefused: When the spec lacks what a multi-branch session needs, naming each missing field, or sets a
-            launch field the session would not read.
+        HostedRefused: When the spec lacks what a session needs, naming each missing field, sets a field its workload
+            does not take, or sets a launch field the session would not read.
     """
 
-    section = _multibranch_section(spec.multibranch)
+    section = spec.multibranch or {}
     _refuse_launch_fields(spec)
+    _refuse_agentx_fields(spec)
     values: dict[str, Any] = {
         "model": spec.model_path,
         "framework": spec.framework_name,
         "gpu-type": spec.gpu_type,
-        "workload": section.get("workload"),
+        "workload": spec.workload,
         "tp": spec.tp,
         "conc": spec.conc,
         "precision": spec.precision,
@@ -201,112 +207,52 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
     missing = [field for option, field in required.items() if values[option] is None]
     if missing:
         raise HostedRefused(f"a multibranch run needs {', '.join(missing)}")
+    concs = spec.conc_sweep_concs
     values |= {
         "ep": spec.ep,
-        "inferencex-commit": _inferencex_commit(section.get("inferencex_commit")),
-        "reference-script": _reference_script(section.get("reference_script")),
+        "inferencex-commit": spec.inferencex_commit,
+        "reference-script": spec.reference_script,
         "max-hours": max_hours,
         "max-gpu-hours": spec.max_gpu_hours,
         "max-llm-usd": spec.max_llm_usd,
-        "max-branches": section.get("max_branches"),
-        "dev-leases": section.get("dev_leases"),
+        "max-branches": spec.max_branches,
+        "dev-leases": spec.dev_leases,
         "max-parallel-tests": min(spec.max_parallel_tests, parallel_tests),
-        **_agentx_values(section),
-        **_declared_values(section),
-        **_power_budget_values(section),
-        "xdit-model-name": _text(section, "xdit_model_name"),
-        "boot-budget-sec": _whole_seconds(section, "boot_budget_sec"),
-        "conc-sweep-concs": _conc_sweep_concs(section.get("conc_sweep_concs")),
-        "conc-sweep-parallel": section.get("conc_sweep_parallel"),
+        "agentx-duration-sec": spec.agentx_duration_sec,
+        "agentx-objective": spec.agentx_objective,
+        **{name.replace("_", "-"): getattr(spec, name) for name in (*POWER_NUMBERS, *CARD_SETTING_NAMES)},
+        "xdit-model-name": spec.xdit_model_name,
+        "boot-budget-sec": spec.boot_budget_sec,
+        "conc-sweep-concs": None if concs is None else ",".join(map(str, concs)),
+        "conc-sweep-parallel": spec.conc_sweep_parallel,
         "pin-server-args": _pin_server_args(section.get("pin_server_args")),
     }
     agents = [f"--autonomous-agent={source}" for source in _agent_sources(section.get("autonomous_agents"))]
-    switches = _switches(section)
-    held = ["--no-source-changes"] if spec.source_changes is False else []
     return [
         "run",
         *(f"--{option}={value}" for option, value in values.items() if value is not None),
         *agents,
-        *switches,
-        *held,
+        *_switches(spec),
+        *(["--no-source-changes"] if spec.source_changes is False else []),
     ]
 
 
-def _agentx_values(section: Mapping[str, Any]) -> dict[str, Any]:
-    """``multibranch.agentx_duration_sec`` and ``multibranch.agentx_objective`` as ``run``'s options; refused when
-    either is not of its type, or is given for a workload other than ``agentx``, as ``run`` refuses its options."""
+def _refuse_agentx_fields(spec: CampaignSpec) -> None:
+    """Refuse ``multibranch.agentx_duration_sec`` and ``multibranch.agentx_objective`` for a workload other than
+    ``agentx``, as ``run`` refuses its options."""
 
-    duration = _whole_seconds(section, "agentx_duration_sec")
-    objective = section.get("agentx_objective")
-    if objective is not None and objective not in _AGENTX_OBJECTIVES:
-        raise HostedRefused(f"multibranch.agentx_objective must be one of {', '.join(_AGENTX_OBJECTIVES)}")
     given = [
         field
-        for field, value in (("agentx_duration_sec", duration), ("agentx_objective", objective))
+        for field, value in (
+            ("agentx_duration_sec", spec.agentx_duration_sec),
+            ("agentx_objective", spec.agentx_objective),
+        )
         if value is not None
     ]
-    if given and section.get("workload") != WorkloadKind.AGENTX.value:
+    if given and spec.workload != WorkloadKind.AGENTX.value:
         raise HostedRefused(
             f"multibranch.{' and multibranch.'.join(given)} are taken by multibranch.workload 'agentx' only"
         )
-    return {"agentx-duration-sec": duration, "agentx-objective": objective}
-
-
-def _declared_values(section: Mapping[str, Any]) -> dict[str, Any]:
-    """What the spec declares the session's cards run at, as ``run``'s options of the same names: the numbers of
-    ``multibranch.gpu_power_cap_w``, ``gpu_sclk_max_mhz`` and ``node_power_limit_w`` and the names of
-    ``gpu_perf_level``, ``node_power_management`` and ``compute_partition_mode``; ``run`` checks each value."""
-
-    numbers = ("gpu_power_cap_w", "gpu_sclk_max_mhz", "node_power_limit_w")
-    names = ("gpu_perf_level", "node_power_management", "compute_partition_mode")
-    return {
-        **{field.replace("_", "-"): _number(section, field) for field in numbers},
-        **{field.replace("_", "-"): _text(section, field) for field in names},
-    }
-
-
-def _power_budget_values(section: Mapping[str, Any]) -> dict[str, Any]:
-    """The session's power budget, ``multibranch.max_power_w`` and ``multibranch.max_per_gpu_power_w``, as ``run``'s
-    options of the same names; ``run`` checks each value and the workload it is given for."""
-
-    return {field.replace("_", "-"): _number(section, field) for field in ("max_power_w", "max_per_gpu_power_w")}
-
-
-def _number(section: Mapping[str, Any], field: str) -> float | None:
-    """``multibranch.<field>``, a number when given; ``run`` checks its range."""
-
-    value = section.get(field)
-    if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
-        raise HostedRefused(f"multibranch.{field} must be a number")
-    return value
-
-
-def _text(section: Mapping[str, Any], field: str) -> str | None:
-    """``multibranch.<field>``, a non-empty string when given; ``run`` checks the workload takes it."""
-
-    value = section.get(field)
-    if value is not None and (not isinstance(value, str) or not value.strip()):
-        raise HostedRefused(f"multibranch.{field} must be a non-empty string")
-    return value
-
-
-def _whole_seconds(section: Mapping[str, Any], field: str) -> int | None:
-    """``multibranch.<field>``, a positive whole number of seconds when given; ``run`` checks its range."""
-
-    seconds = section.get(field)
-    if seconds is not None and (isinstance(seconds, bool) or not isinstance(seconds, int) or seconds <= 0):
-        raise HostedRefused(f"multibranch.{field} must be a positive whole number of seconds")
-    return seconds
-
-
-def _conc_sweep_concs(concs: object) -> str | None:
-    """``multibranch.conc_sweep_concs``, a list of positive whole concurrencies, as ``run``'s ``C1,C2,...``."""
-
-    if concs is None:
-        return None
-    if not isinstance(concs, list) or not all(isinstance(c, int) and not isinstance(c, bool) and c > 0 for c in concs):
-        raise HostedRefused("multibranch.conc_sweep_concs must be a list of positive whole concurrencies")
-    return ",".join(map(str, concs))
 
 
 def _pin_server_args(names: object) -> str | None:
@@ -324,29 +270,13 @@ def _flag_name(name: object) -> bool:
     return isinstance(name, str) and bool(name.strip()) and "," not in name
 
 
-def _switches(section: Mapping[str, Any]) -> list[str]:
-    """The on/off options of ``section``: ``multibranch.conc_sweep`` as ``--[no-]enable-conc-sweep``, nothing when the
+def _switches(spec: CampaignSpec) -> list[str]:
+    """The on/off options of the spec: ``multibranch.conc_sweep`` as ``--[no-]enable-conc-sweep``, nothing when the
     spec leaves it to ``run``'s default (on), and ``multibranch.allow_shared_npm_node`` as ``--allow-shared-npm-node``
     when ``true``."""
 
-    sweep, shared = section.get("conc_sweep"), section.get("allow_shared_npm_node")
-    for field, value in (("conc_sweep", sweep), ("allow_shared_npm_node", shared)):
-        if value is not None and not isinstance(value, bool):
-            raise HostedRefused(f"multibranch.{field} must be true or false")
-    sweeps = [] if sweep is None else ["--enable-conc-sweep" if sweep else "--no-enable-conc-sweep"]
-    return [*sweeps, *(["--allow-shared-npm-node"] if shared else [])]
-
-
-def _inferencex_commit(commit: object) -> str | None:
-    if commit is not None and not isinstance(commit, str):
-        raise HostedRefused("multibranch.inferencex_commit must be a string")
-    return commit
-
-
-def _reference_script(path: object) -> str | None:
-    if path is not None and (not isinstance(path, str) or not path.strip()):
-        raise HostedRefused("multibranch.reference_script must be the path of a launch script")
-    return path
+    sweep = [] if spec.conc_sweep is None else ["--enable-conc-sweep" if spec.conc_sweep else "--no-enable-conc-sweep"]
+    return [*sweep, *(["--allow-shared-npm-node"] if spec.allow_shared_npm_node else [])]
 
 
 def _refuse_launch_fields(spec: CampaignSpec) -> None:
@@ -466,14 +396,6 @@ def require_hosted_isolation(spec: CampaignSpec, env: Mapping[str, str]) -> None
     problems = launch_isolation(local=spec.measurement == MEASUREMENT_LOCAL).problems()
     if problems:
         raise PeersUnavailable(f"a hosted run launches nothing unconfined beside its credentials, and here {problems}")
-
-
-def _multibranch_section(section: object) -> dict[str, Any]:
-    if section is None:
-        return {}
-    if not isinstance(section, dict):
-        raise HostedRefused("multibranch must be an object")
-    return section
 
 
 def grant_tests_that_fit(host: HostInfo) -> Callable[[int], int]:

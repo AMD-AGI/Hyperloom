@@ -136,10 +136,22 @@ def test_every_problem_is_reported_at_once():
     assert len(raised.value.problems) == 2
 
 
-@pytest.mark.parametrize("multibranch", [None, 42, "text", [], {}, {"specialists": "many", "sandboxes": -1}])
-def test_the_multibranch_section_is_not_validated_and_is_kept_as_given(multibranch):
-    doc = {**MINIMAL, "multibranch": multibranch}
-    assert parse_campaign(doc).multibranch == multibranch
+@pytest.mark.parametrize("multibranch", [None, 42, "text", []])
+def test_a_multibranch_section_that_is_no_object_is_refused(multibranch):
+    with pytest.raises(CampaignError, match="multibranch must be an object"):
+        parse_campaign({**MINIMAL, "multibranch": multibranch})
+
+
+def test_the_multibranch_section_is_typed_and_kept_as_given_with_what_the_table_does_not_name():
+    section = {"workload": "agentx", "max_branches": 3.0, "autonomous_agents": ["/agents/a"], "future": 1}
+    spec = parse_campaign({**MINIMAL, "multibranch": section})
+    assert (spec.workload, spec.max_branches, spec.multibranch) == ("agentx", 3, section)
+    with pytest.raises(CampaignError) as raised:
+        parse_campaign({**MINIMAL, "multibranch": {"max_branches": 0, "conc_sweep": "yes"}})
+    assert raised.value.problems == (
+        "multibranch.max_branches must be an integer >= 1, got 0",
+        "multibranch.conc_sweep must be true or false, got 'yes'",
+    )
 
 
 def test_unknown_fields_are_ignored():
@@ -247,7 +259,7 @@ def test_the_table_and_the_schema_name_the_same_fields_with_the_same_bounds():
         if node.get("type") == "object"
         for leaf in node.get("properties", {})
     } | {key for key, node in schema["properties"].items() if node.get("type") != "object"}
-    assert in_table == in_schema - {"schema", "multibranch"}
+    assert in_table == in_schema - {"schema"}
     assert set(schema["required"]) == {"schema", *campaign.REQUIRED_SECTIONS}
 
 
