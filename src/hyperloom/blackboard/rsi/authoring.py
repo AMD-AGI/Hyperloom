@@ -93,7 +93,7 @@ number>}}, and "measure" one of {", ".join(MEASURES)}; or {{"none": "<why nothin
 short name in lower case, such as stall-5 or probation-share-0.5."""
 
 
-def _number_line(name: str, champion: Playbook) -> str:
+def number_line(name: str, champion: Playbook) -> str:
     low, high = BOUNDS[name]
     value = getattr(champion.numbers, name)
     return f"- {name}: {'default' if value is None else f'{value:g}'} (bounds {low:g} to {high:g})"
@@ -116,7 +116,7 @@ def _opening_lines(tree: SearchTree) -> list[str]:
     return lines
 
 
-def _ledger_lines(pool: PlaybookPool) -> list[str]:
+def ledger_lines(pool: PlaybookPool) -> list[str]:
     """Each playbook of ``pool``: what it changed of its parent, why, and whether it was crowned, retired or is on
     trial."""
 
@@ -145,7 +145,7 @@ def playbook_prompt(tree: SearchTree, audit: StopAudit, champion: Playbook, play
 
     lines = [
         "The numbers, the champion's value of each and its bounds:",
-        *(_number_line(name, champion) for name in BOUNDS),
+        *(number_line(name, champion) for name in BOUNDS),
         "",
         "The champion:",
         champion.render(),
@@ -158,7 +158,7 @@ def playbook_prompt(tree: SearchTree, audit: StopAudit, champion: Playbook, play
         *(_opening_lines(tree) or ["- none opened after the root"]),
         "",
         "The evidence ledger:",
-        *_ledger_lines(pool),
+        *ledger_lines(pool),
     ]
     return "\n".join(lines)
 
@@ -369,7 +369,9 @@ __all__ = [
     "NO_MEASURE",
     "PLAYBOOK_SYSTEM_PROMPT",
     "author_playbook",
+    "ledger_lines",
     "measures_line",
+    "number_line",
     "playbook_prompt",
     "read_change",
 ]
