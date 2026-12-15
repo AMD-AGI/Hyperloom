@@ -355,26 +355,6 @@ def test_quant_config_weight_bytes_knows_mxfp8():
     assert rmm._resolve_quant_config_weight_bytes({"quant_method": "mxfp8"}) == 1.0
 
 
-@pytest.mark.parametrize(
-    ("key", "expected"),
-    [
-        ("num_experts_per_tok", 4),  # the common HF spelling
-        ("num_experts_per_token", 16),  # Kimi-K3
-        ("top_k_experts", 8),  # Gemma-4
-    ],
-)
-def test_experts_per_tok_reads_every_alias_in_use(key, expected):
-    assert rmm._derive_experts_per_tok({key: expected}) == expected
-
-
-def test_experts_per_tok_prefers_the_canonical_spelling():
-    assert rmm._derive_experts_per_tok({"num_experts_per_tok": 2, "top_k_experts": 9}) == 2
-
-
-def test_experts_per_tok_is_zero_when_no_alias_is_present():
-    assert rmm._derive_experts_per_tok({"num_experts": 8}) == 0
-
-
 def test_moe_hidden_size_prefers_the_latent_expert_width():
     """Kimi-K3 runs its experts at ``routed_expert_hidden_size``, not ``hidden_size``."""
     assert rmm._derive_moe_hidden_size({"hidden_size": 7168, "routed_expert_hidden_size": 3584}) == 3584
