@@ -68,9 +68,13 @@ def carry_dossier(checkout: Path, dossier: Path, name: str = "") -> None:
 def dossier_notes(checkout: Path, dossier: str | None) -> tuple[str, ...]:
     """A note for the branch when ``dossier``, the session's dossier pass's, is named but neither there nor already in
     ``checkout``, as a copy an earlier start carried: :func:`carry_dossier` copies nothing then, and the branch runs
-    on its share with no dossier."""
+    on its share with no dossier. A copy is a dossier git does not track there; when git cannot list the ones it
+    tracks (:func:`shipped`), no dossier can be told for a copy, and the note is given."""
 
-    if not dossier or Path(dossier).is_dir() or _written(checkout / DOSSIER_DIR, shipped(checkout)):
+    if not dossier or Path(dossier).is_dir():
+        return ()
+    ships = shipped(checkout)
+    if ships is not None and _written(checkout / DOSSIER_DIR, ships):
         return ()
     return (f"the dossier pass's dossier {dossier} is not there: started without a dossier",)
 
@@ -81,20 +85,22 @@ def pass_dossier(checkout: Path, session: Path) -> Path | None:
     in the run's ``session``, where its agent writes it when it works from there (:data:`SESSION_DOSSIER_DIRS`);
     ``None`` when it wrote none."""
 
-    written = _written(checkout / DOSSIER_DIR, shipped(checkout))
+    written = _written(checkout / DOSSIER_DIR, shipped(checkout) or frozenset())
     for directory in SESSION_DOSSIER_DIRS:
         written.extend(_written(session / directory, frozenset()))
     return max(written, key=lambda path: (path / DOSSIER_INDEX).stat().st_mtime, default=None)
 
 
-def shipped(checkout: Path) -> frozenset[str]:
+def shipped(checkout: Path) -> frozenset[str] | None:
     """The dossiers ``checkout`` ships, the ones git tracks under :data:`DOSSIER_DIR`, read with no program the
-    checkout's config names run (:func:`pinned_git`): Arbor writes it."""
+    checkout's config names run (:func:`pinned_git`): Arbor writes it. ``None`` when git could not list them."""
 
     try:
         listed = pinned_git(checkout, "ls-files", "--", DOSSIER_DIR)
     except (OSError, subprocess.SubprocessError):
-        return frozenset()
+        return None
+    if listed.returncode != 0:
+        return None
     depth = len(PurePosixPath(DOSSIER_DIR).parts)
     tracked = (PurePosixPath(line).parts for line in listed.stdout.splitlines())
     return frozenset(parts[depth] for parts in tracked if len(parts) > depth)

@@ -694,8 +694,9 @@ def host_rules(spec: AgentSpec) -> list[str]:
         f"{HOST_RULE}: MB refuses a keep, before it measures it, whose server arguments hold a word it cannot read as"
         " a flag: a flag is '-' or '--', a letter or digit, then letters, digits, '_', '.' and '-'. Any other character"
         " belongs in the flag's value: an option that appends or nests is given as its flag and one value (its JSON"
-        " object, say), spelled so that the server reads it the same. MB does not tell Arbor of a refusal, so every"
-        " KEEP's arguments hold to this form.",
+        " object, say), spelled so that the server reads it the same. A value that begins with '-' is a number with a"
+        " digit next (-1, -0.5, never -.5): MB reads any other such word as a flag, after '=' too. MB does not tell"
+        " Arbor of a refusal, so every KEEP's arguments hold to this form.",
     ]
     if kind == AGENTX:
         rules.append(

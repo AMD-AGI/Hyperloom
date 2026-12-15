@@ -428,13 +428,27 @@ def test_the_name_a_carried_dossier_gets_is_the_one_a_real_arbor_gives_the_campa
 
 def test_a_dossier_that_is_gone_is_noted_unless_the_checkout_already_has_a_copy(tmp_path: Path) -> None:
     dossier = _write(tmp_path / "pass" / "docs" / "dossier" / "qwen3-8b", {"README.md": "# the pass's\n"})
-    checkout, gone = _write(tmp_path / "checkout", CHECKOUT_FILES), str(tmp_path / "gone" / "qwen3-8b")
+    checkout, gone = _arbor_repo(tmp_path), str(tmp_path / "gone" / "qwen3-8b")
     said = f"the dossier pass's dossier {gone} is not there: started without a dossier"
 
     assert dossier_notes(checkout, str(dossier)) == dossier_notes(checkout, None) == dossier_notes(checkout, "") == ()
     assert dossier_notes(checkout, gone) == (said,)
     carry_dossier(checkout, dossier)
     assert dossier_notes(checkout, gone) == (), "the copy an earlier start made is the same dossier"
+
+
+def test_a_dossier_that_is_gone_is_noted_where_git_cannot_tell_a_copy_from_the_dossiers_arbor_ships(
+    tmp_path: Path,
+) -> None:
+    # No repository here, so git lists nothing it tracks: each dossier Arbor ships would pass for a copy.
+    checkout, gone = _write(tmp_path / "checkout", CHECKOUT_FILES), str(tmp_path / "gone" / "qwen3-8b")
+    _write(checkout / DOSSIER_DIR / "shipped", {"README.md": "# Arbor's own\n"})
+
+    assert arbor_dossier.shipped(checkout) is None
+    assert dossier_notes(checkout, gone) == (
+        f"the dossier pass's dossier {gone} is not there: started without a dossier",
+    )
+    assert pass_dossier(checkout, checkout / SESSION_DIR) == checkout / DOSSIER_DIR / "shipped", "as before"
 
 
 def test_the_dossier_a_run_wrote_is_found_in_its_session_or_its_checkout_and_never_one_arbor_ships(
@@ -785,6 +799,10 @@ def test_arbor_is_given_mb_s_rules_as_directives_the_dossier_copies(
     assert "a flag is '-' or '--', a letter or digit, then letters, digits, '_', '.' and '-'" in launch
     assert unlaunchable_flags(["--some-config.its.list+=one"]), "MB's own check refuses a flag that appends"
     assert not unlaunchable_flags(["--some-config", '{"its": {"list": ["one"]}}']), "and takes its JSON value"
+    assert "A value that begins with '-' is a number with a digit next (-1, -0.5, never -.5)" in launch
+    for word in (["--some-option", "-.5"], ["--some-option=-.5"]):
+        assert unlaunchable_flags(word), "a value that begins with '-' and no digit reads as a flag, after '=' too"
+    assert not unlaunchable_flags(["--some-option", "-1"]) and not unlaunchable_flags(["--some-option=-0.5"])
     assert "inferencex at concurrency 8, isl 1024, osl 1024" in fixed
     owned = fixed.split("A change never sets ")[1].split(": MB owns them")[0].split(", ")
     assert measurement_envs(owned) == owned and {"ISL", "CONC", "DATASET_PATH"} <= set(owned)
