@@ -244,21 +244,22 @@ def is_openai_only(env: Mapping[str, str] | None = None) -> bool:
     return has_openai_side(env) and not has_anthropic_side(env)
 
 
-def has_usable_provider_side(env: Mapping[str, str] | None = None) -> bool:
+def has_usable_provider_side() -> bool:
     """True when at least one provider side can authenticate a run.
 
     A side's base URL may be omitted against the provider's official endpoint, so the credential decides alone.
     """
-    return anthropic_agent_credentialed(env) or openai_agent_credentialed(env)
+    return anthropic_agent_credentialed() or openai_agent_credentialed()
 
 
-def credential_shape_conflict(env: Mapping[str, str] | None = None) -> str:
-    """Describe how *env* pairs one provider's endpoint with only the other provider's key, or ``""`` when it does not.
+def credential_shape_conflict() -> str:
+    """Describe how the environment pairs one provider's endpoint with only the other provider's key, or ``""`` when it
+    does not.
 
     Read from the raw environment, before any side is resolved: resolving first would fill in the side the pairing
     left out and so hide it.
     """
-    source = env if env is not None else os.environ
+    source = os.environ
     openai_url = (source.get(_OPENAI_BASE_URL_ENV) or "").strip()
     anthropic_url = (source.get("ANTHROPIC_BASE_URL") or "").strip()
     openai_key = (source.get("OPENAI_API_KEY") or "").strip()
@@ -321,17 +322,19 @@ def agent_backend_rank(*, credentialed: bool, sdk_installed: bool) -> tuple[int,
 UNRUNNABLE_AGENT_RANK: tuple[int, int] = agent_backend_rank(credentialed=False, sdk_installed=False)
 
 
-def explicit_agent_backend(env: Mapping[str, str] | None = None, *, env_name: str = AGENT_BACKEND_ENV) -> str:
-    """Return the agent backend ``env_name`` names, or ``""`` when unset.
+def explicit_agent_backend(env: Mapping[str, str] | None = None) -> str:
+    """Return the agent backend :data:`AGENT_BACKEND_ENV` names, or ``""`` when unset.
 
     Raises:
         ValueError: When it names no known backend, or the DeepSeek Harness without its SDK.
     """
-    requested = ((env if env is not None else os.environ).get(env_name) or "").strip().lower()
+    requested = ((env if env is not None else os.environ).get(AGENT_BACKEND_ENV) or "").strip().lower()
     if requested and requested not in AGENT_BACKEND_CHOICES:
-        raise ValueError(f"{env_name}={requested!r} not in {set(AGENT_BACKEND_CHOICES)}")
+        raise ValueError(f"{AGENT_BACKEND_ENV}={requested!r} not in {set(AGENT_BACKEND_CHOICES)}")
     if requested == AGENT_BACKEND_DEEPSEEK and not deepseek_harness_sdk_installed():
-        raise ValueError(f"{env_name}=deepseek requires the DeepSeek Harness SDK: install the 'deepseek' extra")
+        raise ValueError(
+            f"{AGENT_BACKEND_ENV}=deepseek requires the DeepSeek Harness SDK: install the 'deepseek' extra"
+        )
     return requested
 
 

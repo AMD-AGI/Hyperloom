@@ -27,14 +27,10 @@ def kb_store_url(
     return DEFAULT_KB_STORE_URL if knowledge_store_mode(source) == "local" else ""
 
 
-def pr_monitor_base_url(
-    value: str | None = None,
-    *,
-    env: Mapping[str, str] | None = None,
-) -> str:
+def pr_monitor_base_url(*, env: Mapping[str, str] | None = None) -> str:
     """Return the co-hosted PR Monitor service root."""
 
-    base = kb_store_url(value, env=env)
+    base = kb_store_url(env=env)
     return f"{base}/{PR_MONITOR_MOUNT}" if base else ""
 
 

@@ -241,13 +241,13 @@ def session_card(environ: Mapping[str, str] = os.environ) -> GpuCard | None:
     return GpuCard(**json.loads(published)) if published else None
 
 
-def session_gfx(environ: Mapping[str, str] = os.environ) -> str:
+def session_gfx() -> str:
     """The session's gfx target: the operator's :data:`GFX_ARCH_ENV`, else the arch of the card the session
     published; empty for neither."""
-    override = canon_arch(environ.get(GFX_ARCH_ENV, ""))
+    override = canon_arch(os.environ.get(GFX_ARCH_ENV, ""))
     if override:
         return override
-    card = session_card(environ)
+    card = session_card()
     return card.gfx if card else ""
 
 

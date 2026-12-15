@@ -339,14 +339,14 @@ def make_shared_dirs(path: Path, *, mode: int = SHARED_DIR_MODE) -> Path:
     return path
 
 
-def share_new_directory(directory: Path, *, mode: int = SHARED_DIR_MODE) -> None:
-    """Give a directory this process has just made (``mkdir``, ``mkdtemp``) its shared ``mode``, by ``fchmod`` on the
+def share_new_directory(directory: Path) -> None:
+    """Give a directory this process has just made (``mkdir``, ``mkdtemp``) :data:`SHARED_DIR_MODE`, by ``fchmod`` on the
     directory opened without following a link, in its parent reached as :func:`open_directory` reaches it, when that
     parent is shared storage (:func:`parent_is_shared`); logged as in :func:`make_shared_dirs` when it does not keep
     setgid. Anywhere else it is left as it was made; a link at its name is refused either way."""
     with shared_parent(directory) as (parent, name, widen):
         if widen:
-            _share(parent, name, mode, directory)
+            _share(parent, name, SHARED_DIR_MODE, directory)
         else:
             os.close(os.open(name, _DIRECTORY, dir_fd=parent))  # a link at its name is refused (ELOOP)
 
@@ -410,10 +410,10 @@ def create_shared_file(path: Path) -> None:
     write_shared_bytes(path, b"")
 
 
-def open_shared(path: Path, access: int, mode: int = SHARED_FILE_MODE) -> int:
+def open_shared(path: Path, access: int) -> int:
     """Open ``path`` for ``access`` (``os.O_RDWR``, ``os.O_WRONLY | os.O_APPEND``) and return the descriptor, creating it
-    when it is not there: with ``mode`` below shared storage (:func:`parent_is_shared`), else as the umask leaves it
-    (a narrower ``mode`` is kept as asked, shared or not).
+    when it is not there: with :data:`SHARED_FILE_MODE` below shared storage (:func:`parent_is_shared`), else as the
+    umask leaves it.
 
     It is reached through its parent as :func:`open_directory` reaches it, and never through a link. A file that exists
     is opened as it is, never truncated, chmodded or replaced by rename: a lock or a log that another process holds open
@@ -427,7 +427,7 @@ def open_shared(path: Path, access: int, mode: int = SHARED_FILE_MODE) -> int:
         except FileExistsError:
             return os.open(name, access | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
         try:
-            os.fchmod(descriptor, _final_mode(mode, widen))
+            os.fchmod(descriptor, _final_mode(SHARED_FILE_MODE, widen))
         except BaseException:
             os.close(descriptor)
             raise
@@ -477,17 +477,17 @@ def write_shared_bytes(
                 os.close(flushed)
 
 
-def open_shared_replacement(path: Path, *, mode: int = SHARED_FILE_MODE) -> int:
-    """A new, empty file with ``mode``, already renamed over ``path``: a descriptor open for writing it.
+def open_shared_replacement(path: Path) -> int:
+    """A new, empty file with :data:`SHARED_FILE_MODE`, already renamed over ``path``: a descriptor open for writing it.
 
     For a file a process keeps writing while it runs (a log): the file is made beside ``path`` under a new name of its
     own (``O_EXCL``, so never through a link there) and put in place before the first byte, so ``path`` names this
     process's file from the start. What was at ``path`` (another leg's file, a link a member of the group put there)
-    is replaced, never opened. ``mode`` is masked by the umask outside shared storage (:func:`parent_is_shared`). The
+    is replaced, never opened. The mode is masked by the umask outside shared storage (:func:`parent_is_shared`). The
     caller closes the descriptor.
     """
     with shared_parent(path) as (directory, name, widen):
-        descriptor, temporary = _new_temporary(directory, name, _final_mode(mode, widen))
+        descriptor, temporary = _new_temporary(directory, name, _final_mode(SHARED_FILE_MODE, widen))
         try:
             os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
         except BaseException:

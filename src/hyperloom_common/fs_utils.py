@@ -152,12 +152,14 @@ def _stage_transformed(source: IO[str], dir_fd: int, staged: str, transform: Cal
     return changed
 
 
-def append_text_nofollow(base: Path, rel: Sequence[str], text: str, *, mode: int = _PRIVATE_MODE) -> None:
+def append_text_nofollow(base: Path, rel: Sequence[str], text: str) -> None:
     """Append ``text`` to the regular file ``base/<rel...>``, creating it; refuse a symlink or a multiply linked file."""
     *dirs, name = rel
     dir_fd = _open_below(base, dirs, create=True)
     try:
-        fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=dir_fd)
+        fd = os.open(
+            name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, _PRIVATE_MODE, dir_fd=dir_fd
+        )
     finally:
         os.close(dir_fd)
     with os.fdopen(fd, "a", encoding="utf-8") as handle:

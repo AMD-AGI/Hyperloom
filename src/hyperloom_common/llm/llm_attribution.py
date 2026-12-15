@@ -162,9 +162,9 @@ def _configured_headers(env: Mapping[str, str]) -> tuple[AttributionHeader, ...]
     return PRESETS.get((env.get(ATTRIBUTION_ENV) or "").strip().lower(), ())
 
 
-def gateway_selected(env: Mapping[str, str] | None = None) -> bool:
+def gateway_selected() -> bool:
     """Whether a known gateway preset is selected, so attribution is emitted."""
-    return bool(_configured_headers(env if env is not None else os.environ))
+    return bool(_configured_headers(os.environ))
 
 
 def call_headers(
