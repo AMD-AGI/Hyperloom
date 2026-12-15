@@ -534,11 +534,12 @@ def test_the_role_names_the_session_s_reference_material_only_when_it_has_some(t
     assert "Reference material for this session" not in role_prompt(WORKLOAD)
 
 
-def test_a_reference_the_role_knows_is_described_and_another_is_not(tmp_path):
-    described = role_prompt(WORKLOAD, references={"inferencex": tmp_path / "inferencex"})
+@pytest.mark.parametrize(("name", "holds"), [("inferencex", "benchmarks/single_node"), ("geak", "perf_knowledge")])
+def test_a_reference_the_role_knows_is_described_and_another_is_not(tmp_path, name, holds):
+    described = role_prompt(WORKLOAD, references={name: tmp_path / name})
     plain = role_prompt(WORKLOAD, references={"notes": tmp_path / "notes"})
 
-    assert "benchmarks/single_node" in described and "benchmarks/single_node" not in plain
+    assert holds in described and holds not in plain
 
 
 def _logged(entry_id: str, kind: BranchLogType, content: str, supersedes: str | None = None) -> BranchLogRecord:

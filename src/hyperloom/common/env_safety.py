@@ -97,6 +97,7 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "DATASET_PATH",
         "DSH_MODEL",
         "FRAMEWORK",
+        "GEAK_CLAUDE_MODEL",
         # The pull-request search's token, either spelling the GitHub CLI reads.
         "GH_TOKEN",
         "GITHUB_TOKEN",
@@ -203,6 +204,8 @@ AGENT_CLI_ENV_NAMES: frozenset[str] = frozenset(
         "CLAW_SESSION_ID",
         "CODEX_MODEL",
         "CURL_CA_BUNDLE",
+        # The model GEAK's own Claude runs take on an autonomous branch.
+        "GEAK_CLAUDE_MODEL",
         "GIT_SSL_CAINFO",
         "HF_ENDPOINT",
         "HF_HUB_OFFLINE",
