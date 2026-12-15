@@ -8,15 +8,15 @@ myst:
 
 InferenceSuite (`src/inference_suite/`) resolves a session's base launch and runs
 every benchmark round Hyperloom measures. It builds only on `hyperloom_common` and
-third-party libraries. It records what a round measured; thresholds, KEEP decisions
+third-party libraries. It records what a round measured; thresholds, judgements
 and validity stay in Hyperloom.
 
 ## Base launch
 
 A fresh session resolves its base launch once, at launch, and freezes it as
-`<session>/base_launch.json` (schema `hyperloom-base-launch/1`). A resume reads
+`<session>/MB-toolbox/base_launch.json` (schema `hyperloom-base-launch/1`). A resume reads
 that file and resolves nothing. The freeze writes the base's digest beside it,
-in `<session>/base_launch.digest`, and a session whose `base_launch.json` is not
+in `<session>/MB-toolbox/base_launch.digest`, and a session whose `base_launch.json` is not
 the base that digest names, or is gone, is refused. An InferenceX base also records, under `point`,
 the concurrencies its arm publishes (`source_concs`) and the launch the arm binds
 at each (`source_launches`: `conc`, `args`, `env`, laid out as the base's own),
@@ -31,14 +31,14 @@ gives the base:
 1. the operator's `--reference-script`: a shell launch script, or a
    `base_launch.json` frozen by an earlier session; a script's exports are
    recorded as written, whatever their names, so a secret belongs in the shell,
-   or in the workspace `.env` a Hyperloom session loads (the standalone
-   `inference-suite` command loads none), never in the script. Three things
+   or in the workspace `.env` a Hyperloom session loads (`python -m
+   inference_suite` loads none), never in the script. Three things
    are known exactly and kept out: `HF_TOKEN` is recorded as its sha256 only,
    and a round takes it from its host, which must hold the value the script
    set; one of Hyperloom's own credentials (`OPENAI_API_KEY`,
    `ANTHROPIC_API_KEY`, ...) and a value that is recognisably a token
    (`hf_...`, `ghp_...`, `sk-...`, `Bearer ...`) are refused when the base is
-   resolved, by a session and by `inference-suite resolve --user-file` alike,
+   resolved, by a session and by `python -m inference_suite resolve --user-file` alike,
    naming the export and writing no base. A measured child inherits no
    variable named like a credential but `HF_TOKEN`, so a knob with such a name
    (`FOO_TOKEN_LAYOUT`) reaches the server only when the script exports it. A
@@ -152,8 +152,7 @@ the installed framework:
   `launch.json`, the directory the interpreter imports the framework package from,
   and each package the server config names in `import_packages` that it can import.
   Hyperloom names the kernel libraries (`aiter`, `aiter_meta`, `sgl_kernel`): a
-  kernel rewrite is written against those trees, and a kernel integration that
-  wrote into another copy of one of them is reverted (`patch_outside_served_roots`).
+  kernel rewrite is written against those trees.
 
 A round against a server it did not start (`external`) runs none of these probes,
 and records no import roots.
@@ -416,8 +415,10 @@ the kernel refuses are left out and the readable ones are numbered in order.
 number on each, decides only when that kernel list cannot be read (the reason is
 logged): then a process holds a card when amd-smi reports more than 1 GiB of VRAM for
 it there, or reports none at all.
-Hyperloom stops
-the session on the first `gpus_unavailable` with `stop_reason=host_gpus_unavailable`.
+In a session a
+`gpus_unavailable` round fails its test as an infrastructure failure
+(`host_gpus_unavailable`), not the candidate's, and the test is tried again,
+up to three times.
 
 A server is ready when `/health` answers 200, its process is alive and its log
 shows a ready marker. Every child runs in a session of its own with a run mark in
