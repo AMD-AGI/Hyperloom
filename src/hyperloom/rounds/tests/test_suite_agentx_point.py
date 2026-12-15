@@ -32,7 +32,6 @@ from inference_suite.compose import RoundFacts, compose
 from inference_suite.contracts import (
     AGENTX_DEFAULT_DURATION_SEC,
     ConfigError,
-    GoldenUse,
     LaunchDelta,
     Lifecycle,
     LifecycleMode,
@@ -80,7 +79,6 @@ def test_an_agentx_point_replays_on_its_launch_over_the_base_with_the_golden_lay
     config = suite_config(_point(), base, _settings())
 
     assert (config.workload, config.fixed, config.eval.enabled) == (WorkloadKind.AGENTX, None, False)
-    assert config.server.golden is GoldenUse.APPLY
     assert config.server.model_path == "/models/glm"
     assert config.server.user == LaunchDelta(
         args_add=("--mem-fraction-static", "0.85", "--cuda-graph-max-bs", "64"),

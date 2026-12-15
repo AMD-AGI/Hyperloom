@@ -40,7 +40,7 @@ from inference_suite.argv import (
     unset_pin_setter,
 )
 from inference_suite.contracts.base_launch import BaseLaunch, EnvValue, RunnerOwned
-from inference_suite.contracts.config import GoldenUse, LaunchDelta, ServerConfig, SuiteConfig
+from inference_suite.contracts.config import LaunchDelta, ServerConfig, SuiteConfig
 from inference_suite.contracts.launch import (
     ClientInvocation,
     EvalInvocation,
@@ -342,7 +342,7 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
 
     composer = _Composer(base)
     composer.apply_delta(server.user, LayerSource.USER)
-    if server.golden is GoldenUse.APPLY and base.golden_al is not None:
+    if base.golden_al is not None:
         composer.add_args(base.golden_al.args, LayerSource.GOLDEN)
         composer.set_env(base.golden_al.env, LayerSource.GOLDEN)
     try:
@@ -364,7 +364,6 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
     return Launch(
         base=base,
         config_sha256=facts.config_sha256,
-        golden_use=server.golden,
         entrypoint=command.argv(server.framework_python),
         args=tuple(composer.args),
         env_sources=tuple(composer.env.values()),

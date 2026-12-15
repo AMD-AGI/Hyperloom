@@ -117,7 +117,6 @@ def test_profiled_and_unprofiled_llamacpp_launches_have_different_server_digests
         VersionBasis,
         Workload,
     )
-    from inference_suite.contracts.config import GoldenUse
     from inference_suite.contracts.launch import FrameworkCheck, Launch, LaunchArg, LayerSource, ToolPins, VersionCheck
 
     base = BaseLaunch(
@@ -147,7 +146,6 @@ def test_profiled_and_unprofiled_llamacpp_launches_have_different_server_digests
     unprofiled = Launch(
         base=base,
         config_sha256="1" * 64,
-        golden_use=GoldenUse.APPLY,
         entrypoint=("llama-server",),
         args=(LaunchArg("-m", ("/models/qwen.gguf",), LayerSource.GUARD),),
         env_sources=(),

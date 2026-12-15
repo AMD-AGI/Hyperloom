@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Contract of ``config.yaml``: round trip, unknown keys refused, golden exclude bound to a golden base, probe required."""
+"""Contract of ``config.yaml``: round trip, unknown keys refused, probe required."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ from inference_suite.contracts import (
     EvalConfig,
     EvalProbe,
     FixedWorkload,
-    GoldenUse,
     GpuTelemetry,
     LaunchDelta,
     Lifecycle,
@@ -108,16 +107,13 @@ def _config(base_digest: str | None = None, **changes) -> SuiteConfig:
     return replace(config, **changes)
 
 
-def _accuracy_round(**changes) -> SuiteConfig:
-    server = replace(_config().server, golden=GoldenUse.EXCLUDE)
-    return _config(
-        server=server, workload=WorkloadKind.NONE, agentx=None, eval=_eval(), profile=ProfileConfig(False), **changes
-    )
+def _eval_round(**changes) -> SuiteConfig:
+    return _config(workload=WorkloadKind.NONE, agentx=None, eval=_eval(), profile=ProfileConfig(False), **changes)
 
 
 @pytest.mark.parametrize(
     "config",
-    [_config(), _accuracy_round(), _config(server=replace(_config().server, cpus=(32, 33)))],
+    [_config(), _eval_round(), _config(server=replace(_config().server, cpus=(32, 33)))],
     ids=["agentx-profile", "accuracy-round", "pinned-server"],
 )
 def test_round_trip_through_json(config):
@@ -293,22 +289,6 @@ def test_a_gpu_sampling_interval_too_long_to_keep_the_energy_window_valid_is_ref
 def test_unknown_schema_is_refused():
     with pytest.raises(ConfigError, match="schema"):
         SuiteConfig.from_document({**_config().to_document(), "schema": "inference-suite-config/2"})
-
-
-def test_golden_exclude_is_refused_on_a_base_without_golden():
-    base = _base(golden_al=None)
-    config = _accuracy_round()
-    config = replace(config, server=replace(config.server, base=BaseRef(path="/b", digest=base.digest())))
-
-    with pytest.raises(ConfigError, match="golden exclude needs a base with a golden layer"):
-        config.check_base(base)
-    _accuracy_round().check_base(_base())
-
-
-def test_golden_exclude_is_only_the_accuracy_round():
-    server = replace(_config().server, golden=GoldenUse.EXCLUDE)
-    with pytest.raises(ConfigError, match="accuracy round"):
-        _config(server=server, profile=ProfileConfig(False))
 
 
 def test_base_with_another_digest_is_refused():

@@ -22,12 +22,10 @@ from inference_suite.contracts.base_launch import (
     DIGEST,
     BaseLaunch,
     EnvValue,
-    GoldenAcceptance,
     Redacted,
     VersionBasis,
     document_digest,
 )
-from inference_suite.contracts.config import GoldenUse
 from inference_suite.frameworks import Framework, framework_facts
 
 LAUNCH_SCHEMA = "inference-suite-launch/1"
@@ -319,13 +317,12 @@ class Launch:
     """The launch one round ran.
 
     ``entrypoint`` is the server command before its flags: the framework's server module under the framework python
-    the round probed, not the base's ``PATH`` spelling. ``golden`` is the golden layer when the round applied it; such
-    a launch forces acceptance, so its output is not the target model's own text.
+    the round probed, not the base's ``PATH`` spelling. A round applies the base's golden layer whenever the base has one;
+    such a launch forces acceptance, so its output is not the target model's own text.
     """
 
     base: BaseLaunch
     config_sha256: str
-    golden_use: GoldenUse
     entrypoint: tuple[str, ...]
     args: tuple[LaunchArg, ...]
     env_sources: tuple[LaunchEnv, ...]
@@ -340,9 +337,6 @@ class Launch:
         _FIELDS.sha256(self.config_sha256, "the config sha256")
         if not _FIELDS.string_tuple(self.entrypoint, "the launch entrypoint") or not all(self.entrypoint):
             raise LaunchError(f"the launch entrypoint must be non-empty words, got {self.entrypoint!r}")
-        object.__setattr__(self, "golden_use", _FIELDS.enum(GoldenUse, self.golden_use, "the golden use"))
-        if self.golden_use is not GoldenUse.APPLY and self.base.golden_al is None:
-            raise LaunchError(f"golden {self.golden_use.value} needs a base with a golden layer")
         _FIELDS.unique([entry.name for entry in self.env_sources], "launch env names")
         if self.framework.name.value != self.base.framework:
             raise LaunchError(f"the launch runs {self.framework.name.value}, its base {self.base.framework}")
@@ -375,12 +369,8 @@ class Launch:
         return {entry.name: entry.value for entry in self.env_sources}
 
     @property
-    def golden(self) -> GoldenAcceptance | None:
-        return self.base.golden_al if self.golden_use is GoldenUse.APPLY else None
-
-    @property
     def forced_acceptance(self) -> bool:
-        return self.golden is not None
+        return self.base.golden_al is not None
 
     def digest(self) -> str:
         identity = {
@@ -393,7 +383,7 @@ class Launch:
         return document_digest(identity)
 
     def to_document(self) -> dict[str, object]:
-        golden = self.golden
+        golden = self.base.golden_al
         return {
             "schema": LAUNCH_SCHEMA,
             "base": self.base.to_document(),
@@ -404,7 +394,6 @@ class Launch:
             "args": [arg.to_document() for arg in self.args],
             "env_sources": [entry.to_document() for entry in self.env_sources],
             "removed": [removal.to_document() for removal in self.removed],
-            "golden_use": self.golden_use.value,
             "entrypoint": list(self.entrypoint),
             "golden": None if golden is None else golden.to_document(),
             "forced_acceptance": self.forced_acceptance,
@@ -428,7 +417,6 @@ class Launch:
         launch = cls(
             base=base,
             config_sha256=fields.get("config_sha256"),
-            golden_use=fields.get("golden_use"),
             entrypoint=_FIELDS.strings(fields.get("entrypoint"), "the launch entrypoint"),
             args=tuple(LaunchArg.from_document(item) for item in _FIELDS.items(fields.get("args"), "the args")),
             env_sources=tuple(

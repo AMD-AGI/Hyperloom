@@ -48,12 +48,6 @@ class ConfigError(ValueError):
 _FIELDS = ContractFields(ConfigError)
 
 
-class GoldenUse(str, Enum):
-    APPLY = "apply"
-    #: The D9 accuracy round: the base's golden layer is left out so eval scores the target model's own text.
-    EXCLUDE = "exclude"
-
-
 class WorkloadKind(str, Enum):
     FIXED = "fixed"
     AGENTX = "agentx"
@@ -219,7 +213,6 @@ def _pinned_unset(value: object, pinned_args: tuple[str, ...]) -> tuple[str, ...
 _SERVER_KEYS = (
     "base",
     "user",
-    "golden",
     "model_path",
     "served_model_name",
     "host",
@@ -256,7 +249,6 @@ class ServerConfig:
     port: int
     gpus: tuple[int, ...]
     framework_python: str
-    golden: GoldenUse = GoldenUse.APPLY
     user: LaunchDelta = field(default_factory=LaunchDelta)
     source_files: Mapping[str, str] = field(default_factory=dict)
     absent_source_files: tuple[str, ...] = ()
@@ -275,7 +267,6 @@ class ServerConfig:
         for gpu in self.gpus:
             _FIELDS.integer(gpu, "a server gpu", minimum=0)
         _FIELDS.unique(self.gpus, "server gpus")
-        object.__setattr__(self, "golden", _FIELDS.enum(GoldenUse, self.golden, "the server's golden use"))
         for path, sha256 in _FIELDS.string_map(self.source_files, "the source files").items():
             _FIELDS.sha256(sha256, f"the sha256 of source file {path}")
         absent = _FIELDS.string_tuple(self.absent_source_files, "the absent source files")
@@ -298,7 +289,6 @@ class ServerConfig:
         document = {
             "base": self.base.to_document(),
             "user": self.user.to_document(),
-            "golden": self.golden.value,
             "model_path": self.model_path,
             "served_model_name": self.served_model_name,
             "host": self.host,
@@ -325,7 +315,6 @@ class ServerConfig:
         return cls(
             base=BaseRef.from_document(fields.get("base")),
             user=LaunchDelta.from_document(fields.get("user", {})),
-            golden=fields.get("golden", GoldenUse.APPLY.value),
             model_path=fields.get("model_path"),
             served_model_name=fields.get("served_model_name"),
             host=fields.get("host"),
@@ -845,8 +834,6 @@ class SuiteConfig:
             raise ConfigError("a round with no workload boots a server or runs eval")
         if kind is WorkloadKind.SCRIPTABLE and self.eval.enabled:
             raise ConfigError("a scriptable round runs no eval: its script serves no endpoint lm-eval can query")
-        if self.server.golden is GoldenUse.EXCLUDE and not (kind is WorkloadKind.NONE and self.eval.enabled):
-            raise ConfigError("golden exclude is the accuracy round: no workload, eval enabled")
         if self.mlperf is not None and self.mlperf.model != self.server.served_model_name:
             raise ConfigError(
                 f"the MLPerf harness requests {self.mlperf.model!r}, the server serves {self.server.served_model_name!r}"
@@ -857,15 +844,11 @@ class SuiteConfig:
             self.profile.check_window(kind)
 
     def check_base(self, base: BaseLaunch) -> None:
-        """Refuse ``base`` unless it is the base this config names and can serve the config's golden use."""
+        """Refuse ``base`` unless it is the base this config names and serves the config's workload."""
 
         if base.digest() != self.server.base.digest:
             raise ConfigError(
                 f"base_digest_mismatch: the config names {self.server.base.digest}, the base gives {base.digest()}"
-            )
-        if self.server.golden is not GoldenUse.APPLY and base.golden_al is None:
-            raise ConfigError(
-                f"golden {self.server.golden.value} needs a base with a golden layer, and this base has none"
             )
         expected = _BASE_WORKLOAD.get(self.workload)
         if expected is not None and base.query.workload is not expected:
@@ -931,7 +914,6 @@ __all__ = [
     "EvalProbe",
     "EvalTask",
     "FixedWorkload",
-    "GoldenUse",
     "GpuTelemetry",
     "LaunchDelta",
     "Lifecycle",

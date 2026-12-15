@@ -21,7 +21,7 @@ from inference_suite.compose import (
     ready_timeout_sec,
     runner_owned,
 )
-from inference_suite.contracts import FailedStep, GoldenUse, LaunchDelta, ProfileConfig, WorkloadKind
+from inference_suite.contracts import FailedStep, LaunchDelta, ProfileConfig, WorkloadKind
 from inference_suite.contracts.launch import (
     LAUNCH_SCHEMA,
     ClientInvocation,
@@ -35,7 +35,7 @@ from inference_suite.contracts.launch import (
 from inference_suite.recipe.image_version import recipe_image_facts
 from inference_suite.contracts.base_launch import Workload
 from inference_suite.tests.test_base_launch_contract import _base
-from inference_suite.tests.test_config_contract import _FIXED, _SHA, _accuracy_round, _config
+from inference_suite.tests.test_config_contract import _FIXED, _SHA, _config
 
 _FACTS = RoundFacts(
     config_sha256="d" * 64,
@@ -356,14 +356,9 @@ def test_an_applied_golden_layer_forces_acceptance():
     assert document["golden"] == _base().golden_al.to_document()
 
 
-def test_the_accuracy_round_leaves_golden_out_and_forces_nothing():
-    base = _base()
-    config = _accuracy_round()
-    config = replace(config, server=replace(config.server, base=replace(config.server.base, digest=base.digest())))
-    launch = compose(config, base, replace(_FACTS, client=None))
+def test_a_base_without_a_golden_layer_forces_nothing():
+    launch = _launch(_base(golden_al=None))
 
-    assert isinstance(launch, Launch)
-    assert launch.golden_use is GoldenUse.EXCLUDE
     assert launch.forced_acceptance is False
     assert launch.to_document()["golden"] is None
     assert "--speculative-algorithm" not in launch.argv
