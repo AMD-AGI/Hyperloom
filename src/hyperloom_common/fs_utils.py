@@ -169,14 +169,6 @@ def append_text_nofollow(base: Path, rel: Sequence[str], text: str) -> None:
         handle.write(text)
 
 
-def relative_posix(path: Path, root: Path) -> str:
-    """``path`` relative to ``root`` as a POSIX string, both resolved; ``str(path)`` when it is not under ``root``."""
-    try:
-        return path.resolve().relative_to(root.resolve()).as_posix()
-    except (ValueError, OSError):
-        return str(path)
-
-
 def file_sha256(path: Path) -> str:
     """The SHA-256 of a file's bytes, read in chunks."""
     digest = hashlib.sha256()
