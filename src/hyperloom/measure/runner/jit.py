@@ -28,6 +28,7 @@ from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_DIR
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.measure.failures import PREFLIGHT_MISMATCH, SPEC_REJECTED
+from hyperloom.rounds.runtime_environment import FRAMEWORK_PYTHON_ENV
 from hyperloom.measure.farm import (
     Farm,
     FarmError,
@@ -79,7 +80,6 @@ from hyperloom.measure.runner.service import RunnerFailure
 from hyperloom.measure.spec import EnvRoot, MeasurementSpec
 
 __all__ = [
-    "FRAMEWORK_PYTHON_ENV",
     "JIT_CACHE_ENV",
     "STAGING_DIR",
     "Surroundings",
@@ -91,7 +91,6 @@ __all__ = [
 
 JIT_CACHE_ENV = "HYPERLOOM_JIT_CACHE"
 STAGING_DIR = "jit-cache"
-FRAMEWORK_PYTHON_ENV = "HYPERLOOM_FRAMEWORK_PYTHON"
 _PYTHONPATH, _FRAMEWORK_PYTHON = "PYTHONPATH", FRAMEWORK_PYTHON_ENV
 _DIRECTORY = "dir"
 _UTF8 = "utf-8"

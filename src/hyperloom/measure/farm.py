@@ -62,6 +62,7 @@ from hyperloom.measure.jit.native.record import BuildRecord
 from hyperloom.measure.spec import EnvEntry, EnvRoot
 from hyperloom.measure.user_tree import UserTree, relocate, session_tree
 from hyperloom.rounds.agentx_point import apply_native_runtime
+from hyperloom.rounds.runtime_environment import FRAMEWORK_PYTHON_ENV
 
 __all__ = [
     "BASE_BINS_ENV",
@@ -633,7 +634,7 @@ def named_python(config: Mapping[str, Any]) -> str:
     An AgentX server's interpreter can also be the ``executable`` its launch already carries.
     """
     point = BenchmarkPoint.from_document(config)
-    named = point.server_envs.get("HYPERLOOM_FRAMEWORK_PYTHON")
+    named = point.server_envs.get(FRAMEWORK_PYTHON_ENV)
     return str(named or (point.agentx_launch.executable if point.agentx else ""))
 
 

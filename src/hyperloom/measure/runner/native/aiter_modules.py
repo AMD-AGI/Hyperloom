@@ -60,7 +60,8 @@ from hyperloom.measure.jit.native.record import READY, BuildRecord
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.runner.native.builder import BuildMachine, LaidTree, tree_dir
 from hyperloom.measure.runner.native.planning import NativePlanner
-from hyperloom.measure.runner.jit import FRAMEWORK_PYTHON_ENV, interpreter_identity
+from hyperloom.measure.runner.jit import interpreter_identity
+from hyperloom.rounds.runtime_environment import FRAMEWORK_PYTHON_ENV
 from hyperloom.measure.runner.native.recipes import PYTHON_PLACEHOLDER, NativeRecipe, runner_preflight
 from hyperloom.measure.spec import EnvRoot as SheetRoot
 from hyperloom.build_runtime.targeted_build import AiterBuild, default_budget_sec
