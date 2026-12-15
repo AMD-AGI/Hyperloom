@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Contract of ``server_log``: the one ready-marker table, and what the incremental log cursor reports."""
+"""Contract of ``server_log``: the one ready-marker table, what the incremental log cursor reports, and the aiter
+build lines it names a module of."""
 
 from __future__ import annotations
 
+import pytest
 
 from inference_suite import server_log
 from inference_suite.server_log import READY_MARKERS, LogCursor, death_excerpt
@@ -431,3 +433,21 @@ def test_death_excerpt_keeps_the_exception_below_the_marker(tmp_path):
     assert excerpt is not None
     assert "EngineCore failed to start" in excerpt
     assert is_engine_capacity_error(excerpt)
+
+
+@pytest.mark.parametrize(
+    ("line", "module"),
+    [
+        (
+            "[aiter] [pid=7 pname=Process-1] start build [module_gemm_a8w8_bpreshuffle_cktile] under /x",
+            "module_gemm_a8w8_bpreshuffle_cktile",
+        ),
+        ("\x1b[33m[aiter] start build [module_rmsnorm] under /x\x1b[0m", "module_rmsnorm"),
+        ("[aiter] start build /x/build/libmha_fwd", ""),
+        ("[aiter] finish build [module_rmsnorm], cost 12.0s", None),
+        ("[aiter] import [module_rmsnorm] under /x", None),
+        ("INFO: loading weights", None),
+    ],
+)
+def test_the_module_a_build_line_names(line: str, module: str | None) -> None:
+    assert server_log.aiter_build_module(line) == module

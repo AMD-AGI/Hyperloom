@@ -10,7 +10,7 @@ aiter rebuilds such a module when the first request reaches the kernel. sglang's
 launch sets ``--watchdog-timeout``) can fire while every rank is still in the build, and the test then ends as
 ``jit_build_timeout``. For such a test the runner raises the watchdog of every sglang point to cover building the stale
 modules one after another, each for as long as a module of its kind may take
-(:func:`~hyperloom.measure.jit.modules.module_build_limit_sec`: 2700 s for a CK-tile module, whose build is slowest
+(:func:`~inference_suite.server_log.module_build_limit_sec`: 2700 s for a CK-tile module, whose build is slowest
 when several tests build at once, 600 s for any other): it adds the flag to a launch that sets none, and raises a value the launch
 sets (sglang AgentX launches carry a default one, a recipe or a candidate may set their own) when the estimate is
 higher. It never lowers one: the watchdog only bounds a hang, so a longer one changes no measurement, and a hang still
@@ -32,7 +32,7 @@ from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.frameworks.framework_registry import FRAMEWORKS
 from hyperloom.measure.farm import Farm, FarmError, locate_package, server_python
 from hyperloom.measure.jit.key import AITER_PACKAGE
-from hyperloom.measure.jit.modules import module_build_limit_sec
+from inference_suite.server_log import module_build_limit_sec
 from hyperloom.measure.runner.own_jit import point_configs, server_environments, stale_entries
 from hyperloom.measure.socket import TestCall
 

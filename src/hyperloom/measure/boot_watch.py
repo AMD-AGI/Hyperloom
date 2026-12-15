@@ -12,7 +12,7 @@ A server that builds an aiter JIT module is not tuning: aiter writes ``start bui
 the module is built, and a CK-tile GEMM builds slowest when several tests build at once, long enough that with a CK
 GEMM and the rest of a boot it can overrun half of a round. So the time the newest server log's last line says aiter is
 building a module is not counted against the limit, each build for at most as long as a module of its kind may take
-(:func:`~hyperloom.measure.jit.modules.module_build_limit_sec`: 2700 s for a CK-tile module, 600 s for any other). A
+(:func:`~inference_suite.server_log.module_build_limit_sec`: 2700 s for a CK-tile module, 600 s for any other). A
 build that hangs counts again from there, and a boot that does anything else is bounded as before.
 
 The guard watches a round's server boot only, so a test that hangs anywhere else before ready (a runner that stopped
@@ -40,7 +40,6 @@ The limit is generous: an aiter JIT build of a few minutes and the slowest phase
 from __future__ import annotations
 
 import contextlib
-import re
 import threading
 import time
 from collections.abc import Iterator, Mapping
@@ -49,11 +48,11 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.common.benchmark_config import BenchmarkPoint
-from hyperloom.measure.jit.modules import module_build_limit_sec
 from hyperloom.common.deadline import CancelScope
 from inference_suite.contracts import DEFAULT_PRE_READY_SILENCE_SEC
 from inference_suite.contracts.layout import READY_STAMP, SERVER_LOG, ReadyStamp, parse_ready_stamp
 from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
+from inference_suite.server_log import aiter_build_module, module_build_limit_sec
 
 __all__ = [
     "BOOT_CANCEL_REASON",
@@ -66,7 +65,6 @@ __all__ = [
     "PreReadySilence",
     "boot_limit_sec",
     "boot_seconds",
-    "building_module",
     "read_ready_stamp",
     "server_ready",
 ]
@@ -169,13 +167,13 @@ class BootGuard:
         logs = [log for log in logs if log[0] >= started]
         if not logs:
             return None
-        return building_module(_last_line(max(logs)[2]))
+        return aiter_build_module(_last_line(max(logs)[2]))
 
 
 @dataclass
 class BuildTime:
     """The seconds of a boot that aiter spent building modules, as readings of what it is building say, each build
-    excused for at most :func:`~hyperloom.measure.jit.modules.module_build_limit_sec` of its module."""
+    excused for at most :func:`~inference_suite.server_log.module_build_limit_sec` of its module."""
 
     last: float
     excused: float = 0.0
@@ -193,15 +191,6 @@ class BuildTime:
         else:
             self.module = None
         self.last = now
-
-
-def building_module(line: str) -> str | None:
-    """The module a line in which aiter says it started a build names; ``""`` for one it names by a path that is not a
-    module's name, ``None`` for a line that says no build started."""
-    found = _JIT_BUILD_MODULE.search(line)
-    if found is None:
-        return None
-    return found.group(1) or ""
 
 
 def _last_line(path: Path) -> str:
@@ -266,12 +255,6 @@ _COLLECTING = "collecting"
 #: A log written within this many seconds of the last write seen is the same write, seen again through the clock jitter
 #: of ``updated_unix - last_log_age_sec``.
 _WRITE_RESOLUTION_SEC = 1.0
-#: The line aiter writes as it starts building a JIT module, with or without the process tag it puts first (``[aiter]
-#: [pid=1234 pname=Process-1] start build [module_gemm_a8w8_bpreshuffle_cktile] under ...``), searched for anywhere in
-#: the line, as the runner keeps only the end of a long one.
-_JIT_BUILD_STARTED = re.compile(r"\[aiter\] (?:\[[^\]]*\] )*start build ")
-#: The same, with the module it names in brackets (aiter's own form); a path in place of the name gives none.
-_JIT_BUILD_MODULE = re.compile(r"\[aiter\] (?:\[[^\]]*\] )*start build (?:\[([A-Za-z0-9_.-]+)\])?")
 
 
 def _log_written_at(progress: Mapping[str, Any]) -> float | None:
@@ -307,7 +290,7 @@ class PreReadySilence:
         rewritten = written is not None and (
             self._written_at is None or written > self._written_at + _WRITE_RESOLUTION_SEC
         )
-        building = _JIT_BUILD_STARTED.search(str(progress.get("last_line") or "")) is not None
+        building = aiter_build_module(str(progress.get("last_line") or "")) is not None
         if seen != self._seen or rewritten or building:
             self._active_at = now
         self._seen = seen

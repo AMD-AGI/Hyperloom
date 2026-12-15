@@ -327,24 +327,6 @@ def test_a_module_built_again_after_a_reading_that_says_none_is_under_way_has_it
     assert clock.excused == 5 + 10, "the 5 s before the gap, then a second build's 10 s from the reading that began it"
 
 
-@pytest.mark.parametrize(
-    ("line", "module"),
-    [
-        (
-            "[aiter] [pid=7 pname=Process-1] start build [module_gemm_a8w8_bpreshuffle_cktile] under /x",
-            "module_gemm_a8w8_bpreshuffle_cktile",
-        ),
-        ("\x1b[33m[aiter] start build [module_rmsnorm] under /x\x1b[0m", "module_rmsnorm"),
-        ("[aiter] start build /x/build/libmha_fwd", ""),
-        ("[aiter] finish build [module_rmsnorm], cost 12.0s", None),
-        ("[aiter] import [module_rmsnorm] under /x", None),
-        ("INFO: loading weights", None),
-    ],
-)
-def test_the_module_a_build_line_names(line: str, module: str | None) -> None:
-    assert boot_watch.building_module(line) == module
-
-
 def test_the_guard_reads_the_last_line_of_the_newest_server_log(tmp_path: Path) -> None:
     old, new = tmp_path / "variant_00_a" / "server.log", tmp_path / "variant_00_b" / "server.log"
     for path, text in [
