@@ -23,7 +23,11 @@ waits until a person approves or rejects that map and its dossier, holding no GP
     moves by the pause. In a leg that is told its time (`HYPERLOOM_LEG_UNTIL`) the session does not pause: it asks
     for the review and hands itself over at once, with stop reason `review_awaited` and exit 75, and the next leg
     takes the decision up; see
-    [A session across several legs](run-multibranch.md#a-session-across-several-legs).
+    [A session across several legs](run-multibranch.md#a-session-across-several-legs). Give that next leg the time
+    the agents need: of EXPLORE in that leg, `--agent-share-minutes` (63 by default) and an agent's start-up, plus
+    two of the session's longest tests, and one more such test when the leg may land on another node, where the
+    baseline is measured again before EXPLORE. With less, no agent's branch opens in that leg: the session says
+    why, and the leg after it asks again.
   - **A decision stands.** A session taken up again with `run --resume` does not ask again for a review that was
     decided, while the map and the dossier are what the session read when a run of it first read the decision; a
     file edited after that is asked about again.
