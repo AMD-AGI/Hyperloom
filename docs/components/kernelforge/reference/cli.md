@@ -81,6 +81,9 @@ immutable inputs are snapshotted into
 `run_state.json`. The result dict (`baseline_ms`, `best_ms`,
 `mean_case_speedup`, `improved`, `experiment_id`, `iteration_count`) is printed
 to stdout wrapped in `__FORGE_RESULT__` sentinels.
+{doc}`Campaign state </components/kernelforge/reference/campaign-state>` describes
+everything under `forge_experiments/`, what a resume requires, and how a candidate is
+scored.
 
 Stop a running campaign with `touch <workspace>/.stop`; the loop checks for that
 file at the next iteration boundary.

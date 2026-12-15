@@ -180,32 +180,17 @@ tool names in the prompt are not on a command line for another session's
 pattern to match.
 
 A session does not write a takeaway for the next one. After the round's verdict
-a separate lesson turn asks each of its sessions to record what it explored,
-including the directions it kept or dropped, on the lines `HELD-FIXED`,
-`NEGATIVES`, and `DISPROOF`. The turns run one after another, the lane whose
-stop check scored lowest first and the merge session last, and a round of
-several sessions sets each record under its own heading. The loop then appends
-the scope and outcome lines. That file is `lessons/iter_NNN.md`, and it is the
-only reasoning record. Each turn also returns the campaign's insight list as it
-should stand, which is stored apart in `insights.md` and read in full by every
-later session, alongside one line of measured negatives for each past
-iteration; because the turns are serial, each one reads the list the one before
-it left. When the loop
+a separate lesson turn asks each of its sessions to record what it explored, in
+`lessons/iter_NNN.md`, and to restate the campaign's insight list, in `insights.md`.
+{doc}`Campaign state </components/kernelforge/reference/campaign-state>` describes
+both, the measured negatives every later session reads, when the Analysis bundle is
+refreshed after a KEEP, and how many Analysis sessions a commit gets. When the loop
 starts it hides `forge_experiments/` from git with a `forge_experiments/.gitignore`
 holding `*`, so nothing written there is committed or rejected by the workspace
 guard as a new file, whatever the workspace itself ignores.
 `kernelforge export-runs` turns the whole lesson into the reasoning of a run's
 Experiences; see
 {doc}`the CLI reference </components/kernelforge/reference/cli>`.
-
-After a KEEP, the previous Analysis bundle remains available and is marked
-stale. The loop refreshes it only after the canonical mean-case score has
-improved by the code-level 5% threshold from the evidence score, or
-immediately before a Supervisor intervention when the evidence does not match
-the current canonical. Until then, the round's sessions receive the previous
-bundle, current timings, and the cumulative diff between the evidence and
-canonical commits, and the lanes keep the focuses that bundle gave them. That
-diff may span multiple accepted KEEP commits.
 
 What an Analysis session delivers is a brief. `report.md` holds, in order, where
 each scored case's time goes, the bottlenecks ranked by their effect on the
@@ -222,17 +207,6 @@ the deadline still leaves one.
 
 Hardware profiling uses the same long-horizon gate: sessions at or below two
 hours keep Analysis static-only and omit Implementer self-profiling guidance.
-
-If the cumulative diff cannot be generated within its independent 60-second
-timeout, the loop keeps the old bundle as explicitly degraded historical
-evidence and continues. A missing auxiliary diff never forces profiling or
-terminates the campaign.
-
-Analysis is limited to two session attempts per commit across resume. The loop
-does not issue the same Analysis request twice in one iteration, but a
-failed request is eligible for the next iteration while the service still has
-an attempt available. PARTIAL evidence may use the second attempt; an exhausted
-commit continues with its published or checkpoint evidence.
 
 The campaign is TIME-driven (`--max-hours`). When the search stalls, the loop
 hands it to another Agent profile (see *Model relay* below), or the supervisor

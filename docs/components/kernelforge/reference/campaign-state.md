@@ -1,4 +1,11 @@
-# KernelForge long-horizon state
+---
+myst:
+  html_meta:
+    "description": "KernelForge campaign state: the forge_experiments layout, run_state.json, the event stream, the resume contract, round artifacts, lessons and KEEP scoring."
+    "keywords": "KernelForge, forge-loop, forge_experiments, run_state.json, events.jsonl, resume, lessons, insights, KEEP, scoring"
+---
+
+# KernelForge campaign state
 
 Forge-loop stores durable control state under
 `<workspace>/forge_experiments/`. Files are the source of truth; prompts contain
@@ -195,7 +202,8 @@ without a new best and stays there until a round produces one.
 
 After a round's verdict, each of its sessions -- every lane, then the merge --
 is resumed read-only, one after another, to write a free-form factual record of actions it actually attempted and results it
-actually observed. The prompt forbids global optimization conclusions and
+actually observed, the directions it held fixed or dropped included on the lines
+`HELD-FIXED`, `NEGATIVES` and `DISPROOF`. The prompt forbids global optimization conclusions and
 recommendations to future iterations. The loop appends its machine-authored
 `OUTCOME` line after canonical validation and benchmarking.
 
