@@ -17,6 +17,7 @@ from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom_common.credential_names import (
     CONTROL_PLANE_CREDENTIAL_ENV_NAMES,
     is_credential_env_name,
+    is_credential_flag,
 )
 from hyperloom_common.env import env_bool
 from hyperloom.common.proxy_names import PROXY_ENV_NAMES
@@ -343,8 +344,8 @@ def is_launch_provided_env_name(key: object) -> bool:
     return upper.startswith(LAUNCH_PROVIDED_ENV_PREFIXES)
 
 
-def _is_credential_flag(word: str) -> bool:
-    return word.startswith("-") and is_credential_env_name(word)
+def _is_credential_option(word: str) -> bool:
+    return word.startswith("-") and is_credential_flag(word)
 
 
 def credential_arg_indices(argv: Sequence[str]) -> list[int]:
@@ -355,10 +356,9 @@ def credential_arg_indices(argv: Sequence[str]) -> list[int]:
     """
     found = []
     for index, word in enumerate(argv):
-        flag, joined, _ = word.partition("=")
-        if (joined and _is_credential_flag(flag)) or redact_secret_values(word) != word:
+        if ("=" in word and _is_credential_option(word)) or redact_secret_values(word) != word:
             found.append(index)
-        elif index and _is_credential_flag(argv[index - 1]) and not word.startswith("-"):
+        elif index and _is_credential_option(argv[index - 1]) and not word.startswith("-"):
             found.append(index)
     return found
 

@@ -133,6 +133,8 @@ def test_a_credential_flag_value_is_found_in_both_forms(argv, indices):
         ("--suffix-decoding-min-token-prob", "0.1"),
         ("--prefill-delayer-token-usage-low-watermark", "0.7"),
         ("-", "x"),
+        # The name is read before the ``=``: ``--token-map=x`` names no credential, so ``y`` is no value of one.
+        ("--token-map=x", "y"),
     ],
 )
 def test_a_flag_that_carries_no_credential_is_not_found(argv):
