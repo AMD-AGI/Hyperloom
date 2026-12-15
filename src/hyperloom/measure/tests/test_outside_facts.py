@@ -27,12 +27,12 @@ import yaml
 
 import hyperloom
 from hyperloom.common import outside_facts
+from hyperloom.common.outside_facts.rule_pack import default_pack
 
 #: Owned names whose value is a bare ``0`` or a shell-level phrase rather than a name: too common to scan for. So are
 #: the keys of aiperf's per-request export that are ordinary words (``error``, ``type``, ``metadata``, ``metrics``).
 _NOT_SCANNED = frozenset(
     {
-        "HIP_GRAPH_PACKET_CAPTURE_NODE_BY_NODE",
         "KFD_NODES",
         "KFD_NODE_GPU_ID",
         "KFD_NODE_PROPERTIES",
@@ -314,24 +314,22 @@ def _entries(node: Any, key: str) -> list[Any]:
 
 def test_every_profile_yaml_copy_holds_the_owners_replay_setting() -> None:
     """The profile files are data, so they stay literal; each copy of the HIP graph-replay setting is the owner's."""
+    replay = default_pack().env_default("hip_graph_packet_capture")
     holders = {}
     for path in sorted(_PROFILES.glob("profile_*.yaml")):
-        values = _entries(yaml.safe_load(path.read_text(encoding="utf-8")), outside_facts.HIP_GRAPH_PACKET_CAPTURE_ENV)
+        values = _entries(yaml.safe_load(path.read_text(encoding="utf-8")), replay.name)
         if values:
             holders[path.name] = values
     assert {"profile_sglang.yaml", "profile_atom.yaml", "profile_vllm.yaml"} <= set(holders)
-    assert {
-        name: values
-        for name, values in holders.items()
-        if values != [outside_facts.HIP_GRAPH_PACKET_CAPTURE_NODE_BY_NODE]
-    } == {}
+    assert {name: values for name, values in holders.items() if values != [replay.value]} == {}
 
 
 def test_the_sglang_profile_yaml_holds_the_owners_symbolizer_setting() -> None:
     """Only the SGLang profile turns on the graph-capture snapshot dump; its copy of the setting is the owner's."""
+    symbolize = default_pack().env_default("torch_symbolize_mode")
     holders = {}
     for path in sorted(_PROFILES.glob("*.yaml")):
-        values = _entries(yaml.safe_load(path.read_text(encoding="utf-8")), outside_facts.TORCH_SYMBOLIZE_MODE_ENV)
+        values = _entries(yaml.safe_load(path.read_text(encoding="utf-8")), symbolize.name)
         if values:
             holders[path.name] = values
-    assert holders == {"profile_sglang.yaml": [outside_facts.TORCH_SYMBOLIZE_BY_LOADER]}
+    assert holders == {"profile_sglang.yaml": [symbolize.value]}

@@ -125,8 +125,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "DRM_VRAM_KEY": "drm-memory-vram",
     "DRM_VRAM_TOTAL_FILE": "mem_info_vram_total",
     "DRM_VRAM_USED_FILE": "mem_info_vram_used",
-    "HIP_GRAPH_PACKET_CAPTURE_ENV": "DEBUG_CLR_GRAPH_PACKET_CAPTURE",
-    "HIP_GRAPH_PACKET_CAPTURE_NODE_BY_NODE": "0",
     "HIP_NO_BINARY_FOR_GPU": "hipErrorNoBinaryForGpu",
     "HIP_NO_KERNEL_IMAGE": "no kernel image is available",
     "HIP_UNDEFINED_SYMBOL": "undefined symbol",
@@ -178,8 +176,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "TRANSFORMERS_DOES_NOT_RECOGNIZE": "Transformers does not recognize",
     "TRANSFORMERS_UNKNOWN_ARCHITECTURE": "does not recognize this architecture",
     "TORCH_MEMORY_SNAPSHOT_FRAME": r"\bin (?:_dump_snapshot|_post_process_after_profile)\s*$|\b_cuda_memorySnapshot\(",
-    "TORCH_SYMBOLIZE_BY_LOADER": "dladdr",
-    "TORCH_SYMBOLIZE_MODE_ENV": "TORCH_SYMBOLIZE_MODE",
     "TUNABLEOP_ENABLED_ENV": "PYTORCH_TUNABLEOP_ENABLED",
     "TUNABLEOP_TABLE_ENV": "PYTORCH_TUNABLEOP_FILENAME",
     "TUNABLEOP_TUNING_ENV": "PYTORCH_TUNABLEOP_TUNING",
@@ -289,8 +285,9 @@ def test_every_entry_of_the_reference_pack_is_read_by_outside_facts() -> None:
         and call.args
     }
     entries = load_pack(DEFAULT_PACK_PATH).entries
-    # The knobs are read as a kind (kernel_knobs), not by their ids.
-    read |= {entry_id for entry_id, entry in entries.items() if entry.kind is Kind.KERNEL_KNOB}
+    # The knobs are read as a kind (kernel_knobs), not by their ids; the env defaults are held by the shipped profile
+    # YAMLs, which test_outside_facts.py checks against the pack.
+    read |= {entry_id for entry_id, entry in entries.items() if entry.kind in (Kind.KERNEL_KNOB, Kind.ENV_DEFAULT)}
     assert read == set(entries)
 
 
