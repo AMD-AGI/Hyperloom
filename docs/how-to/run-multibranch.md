@@ -866,8 +866,7 @@ same run takes over the lock its earlier start left in the session. The runner s
 ## Launcher contract
 
 A launcher that starts a session detached (`setsid nohup ... &`) is not its parent. `run`, `run --resume`,
-`final-only` and `conc-sweep` tell it which process serves which session with the launch line below (see also
-[Launcher contract](../reference/operations.md#launcher-contract) in the operations reference).
+`final-only` and `conc-sweep` tell it which process serves which session with the launch line below.
 
 ### Launch line
 
