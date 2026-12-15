@@ -215,8 +215,12 @@ def test_a_job_that_hands_itself_over_too_often_is_booked_failed_with_why(tmp_pa
     spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1"]}], extra=" --hand-over 5")
     assert _run(spec) == 0
     (job,) = _state(spec)["jobs"]
-    assert job["state"] == "failed" and job["result"]["rc"] == 75 and len(_launches(tmp_path)) == 2
+    assert job["state"] == "failed" and len(_launches(tmp_path)) == 2
     assert "handed itself over 2 times, and 1 is the most" in job["result"]["why"] and not _claims(tmp_path)
+    # It is booked, so it has ended: with a code of its own, in the record and in its folder. 75 stays "not ended".
+    assert job["result"]["rc"] == steps.HANDED_OVER_TOO_OFTEN != steps.HANDED_OVER
+    jdir = Path(_flow(spec).planner.job_dir(_flow(spec).spec, job))
+    assert (jdir / "rc").read_text().strip() == str(steps.HANDED_OVER_TOO_OFTEN)
 
 
 def test_a_job_past_its_bound_is_stopped_and_booked_failed(tmp_path):

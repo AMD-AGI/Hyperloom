@@ -32,7 +32,11 @@ The spec is a JSON file:
   (``keep``; ``status`` when it lists none). What the step left in full stays in its folder.
 - **A step that was started is not changed:** the runner refuses a spec whose started step has another job, kind
   or config. Start a new workdir for another request.
-- **A step may hand itself over** (exit 75), as any job of the runner may: it is launched again and goes on.
+- **A step may hand itself over** (exit 75), as any job of the runner may: it has not ended. The run ends there,
+  with 75, and the next run of the flow launches the step again, which goes on. A step of a flow is a command of
+  its own, and one that hands itself over does so because its time is up or it waits for a person: launching it
+  again at once is never right. A spec that wants the runner's own way says ``"handover": "again"``: the step is
+  then launched again in the same run, up to the runner's limit.
 
 A step's command is this module's own (``python -m hyperloom.workflow.fixed <job> <kind> --config FILE --out
 DIR``), which holds ``needs`` and then calls the job. ``inline`` runs a step in the caller's own process in place
@@ -49,6 +53,8 @@ import re
 import shlex
 import sys
 from pathlib import Path
+
+from hyperloom.workflow.steps import HANDED_OVER
 
 ENDED, FAILED = "ended", "failed"
 #: The keys of a step's result that the run's state keeps, for a spec that lists none (``keep``).
@@ -71,6 +77,7 @@ def load_spec(path) -> dict:
     keep = spec.get("keep", list(KEEP))
     if not isinstance(keep, list) or not all(isinstance(key, str) for key in keep):
         raise SystemExit(f"{path}: `keep` lists the keys of a step's result that the run's state keeps")
+    spec.setdefault("handover", "stop")  # a run ends where a step hands itself over, unless the spec says otherwise
     spec["_workdir"] = str((path.parent / spec.get("workdir", "run")).resolve())
     spec["_flow"] = [
         {
@@ -234,19 +241,22 @@ def render(st: dict, title: str = "") -> str:
 
 def unmet(needs: Path, out: Path) -> int | None:
     """For a step that needs another: ``None`` when that one ended with 0. Else this step does not run: that one's
-    result is left as this one's, with ``not_run`` saying why, and its exit code is returned."""
+    result is left as this one's, with ``not_run`` saying why, and its exit code is returned. A needed step that
+    handed itself over has not ended: this step ends with 1, never with the code that means "carry me on"."""
     try:
         code = int((needs / "rc").read_text(encoding=UTF8).strip())
     except (OSError, ValueError):
         code = 1  # it has not ended, or left no code
     if code == 0:
         return None
+    why = f"the step it needs ({needs.name}) ended with {code}"
+    if code == HANDED_OVER:
+        code, why = 1, f"the step it needs ({needs.name}) has not ended: it handed itself over"
     try:
         result = json.loads((needs / RESULT).read_text(encoding=UTF8))
     except (OSError, ValueError):
         result = {}
     result = result if isinstance(result, dict) else {}
-    why = f"the step it needs ({needs.name}) ended with {code}"
     (out / RESULT).write_text(json.dumps({**result, "not_run": why}, indent=2) + "\n", encoding=UTF8)
     print(f"not run: {why}", file=sys.stderr)
     return code

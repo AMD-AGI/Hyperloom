@@ -452,8 +452,10 @@ def test_in_a_flow_a_session_that_handed_itself_over_is_carried_on_and_then_swep
     commands = _Commands(**{"run": session, "conc-sweep": _Recorded(0)})
     monkeypatch.setattr(kinds, "run_command", commands)
     flow = _session_flow(tmp_path)
+    # A run ends where the session hands itself over, with 75, and the step that needs it has not run.
+    assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == steps.HANDED_OVER and commands.ran == ["run"]
     assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
-    # The runner launched the step a second time, and that launch carried the same session on: no second one.
+    # The next run launched the step a second time, and that launch carried the same session on: no second one.
     assert commands.ran == ["run", "run", "conc-sweep"]
     first, again = (line[line.index("run") :] for line in session.argv)
     assert "--resume" not in first and again[:3] == ["run", "--resume", str(tmp_path / "MB-session")]

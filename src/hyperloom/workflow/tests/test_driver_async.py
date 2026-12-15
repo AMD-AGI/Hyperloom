@@ -78,7 +78,8 @@ def _ready(flow: steps.Flow, k: int) -> Path:
 
 async def test_the_coroutine_ends_a_workflow_as_run_does(tmp_path):
     listed = [_say("a"), _say("b", code=3), {**_say("c"), "needs": "b"}, {"id": "h", "kind": "hand", "config": {}}]
-    by_run, by_arun = _flow(tmp_path / "run", listed), _flow(tmp_path / "arun", listed)
+    again = {"handover": "again"}  # the step that hands itself over is launched again in the same run
+    by_run, by_arun = _flow(tmp_path / "run", listed, **again), _flow(tmp_path / "arun", listed, **again)
     assert driver.run(by_run, POLL) == 0
     assert await driver.arun(by_arun, POLL) == 0
     assert _booked(by_arun) == _booked(by_run) == {"a": 0, "b": 3, "c": 3, "h": 0}

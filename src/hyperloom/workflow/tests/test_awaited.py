@@ -145,7 +145,7 @@ async def test_an_entry_that_is_cancelled_has_not_ended_and_leaves_no_code(tmp_p
 
 
 async def test_an_entry_that_hands_itself_over_is_awaited_again_or_ends_the_drive_when_the_spec_says_so(tmp_path):
-    flow, entries = _flow(tmp_path / "again", ["a", "b"]), _Entries()
+    flow, entries = _flow(tmp_path / "again", ["a", "b"], handover="again"), _Entries()
     assert await _drive(flow, _jobs(a=entries.handing_over_once, b=entries.well)) == 0
     assert entries.ran == ["a", "a", "b"] and _booked(flow)["a"]["rc"] == 0
 

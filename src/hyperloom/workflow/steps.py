@@ -78,6 +78,9 @@ HANDED_OVER = 75
 #: How often one job may hand itself over before the runner books it failed. A planner may give its own number
 #: (``MAX_HANDOVERS``).
 MAX_HANDOVERS = 16
+#: The ``rc`` a job is booked with once it handed itself over more often than that: it failed. A code of its own,
+#: so that ``HANDED_OVER`` means one thing wherever it is read: not ended, and to be carried on.
+HANDED_OVER_TOO_OFTEN = 76
 
 
 class NoNode(RuntimeError):
@@ -791,7 +794,8 @@ def handed_over(jdir: Path) -> bool:
 def handover(flow: Flow, job: dict, rec: dict) -> dict:
     """A job that handed itself over: it has not ended, so nothing is booked. Its launch record, its ``rc`` and
     what it printed are set aside, its node goes back to the pool, and it is pending again (``AGAIN``): its next
-    launch carries it on. After ``MAX_HANDOVERS`` it is booked failed instead, with why."""
+    launch carries it on. After ``MAX_HANDOVERS`` it is booked failed instead, with why and with a code of its own
+    (``HANDED_OVER_TOO_OFTEN``), which its folder's ``rc`` says too: a job that is booked has ended."""
     spec, node, k = flow.spec, rec["node"], block_of(job["id"])
     jdir = flow.planner.job_dir(spec, job)
     had = tries(flow, job)
@@ -799,7 +803,8 @@ def handover(flow: Flow, job: dict, rec: dict) -> dict:
     write(jdir / TRIES, {**had, "handed_over": count, "handed_over_on": [*(had.get("handed_over_on") or []), node]})
     most = getattr(flow.planner, "MAX_HANDOVERS", MAX_HANDOVERS)
     if count > most:
-        return {"rc": HANDED_OVER, "why": f"it handed itself over {count} times, and {most} is the most"}
+        (jdir / "rc").write_text(f"{HANDED_OVER_TOO_OFTEN}\n")
+        return {"rc": HANDED_OVER_TOO_OFTEN, "why": f"it handed itself over {count} times, and {most} is the most"}
     os.replace(jdir / STARTED, jdir / f"handover-{count}.json")  # that launch's record is set aside
     os.replace(jdir / "rc", jdir / f"handover-{count}.rc")
     if (jdir / JOB_LOG).is_file():  # the next launch writes its log anew: this launch's is kept beside its record

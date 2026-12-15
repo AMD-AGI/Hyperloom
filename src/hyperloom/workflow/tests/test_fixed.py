@@ -201,16 +201,32 @@ def test_a_spec_that_names_no_job_runs_the_tree_s_own_kinds(tmp_path):
     assert fixed.argv_of(spec, job)[:2] == ["hyperloom.workflow.kinds", "enablement"]
 
 
-def test_a_step_that_hands_itself_over_is_launched_again_and_booked_once(tmp_path):
-    spec = _spec(tmp_path, [{"id": "h", "kind": "hand", "config": {"times": 2}}, _say("b")])
+def test_a_spec_that_says_again_has_a_step_that_hands_itself_over_launched_again_in_the_same_run(tmp_path):
+    spec = _spec(tmp_path, [{"id": "h", "kind": "hand", "config": {"times": 2}}, _say("b")], handover="again")
     assert _run(spec) == 0
     assert _calls(tmp_path) == ["s0-h", "s0-h", "s0-h", "s1-b"]
     assert _booked(spec)["h"] == {"rc": 0, "status": "ended in run 3", "out": str(tmp_path / "run" / "run" / "s0-h")}
     assert len(steps.latest_state(_flow(spec))[1]["jobs"]) == 2
 
 
-def test_with_handover_stop_the_driver_ends_where_a_step_hands_over_and_the_next_one_carries_on(tmp_path):
-    spec = _spec(tmp_path, [{"id": "h", "kind": "hand", "config": {"times": 1}}, _say("b")], handover="stop")
+def test_a_step_that_hands_itself_over_too_often_fails_with_a_code_of_its_own_and_so_does_the_step_that_needs_it(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(steps, "MAX_HANDOVERS", 2)
+    listed = [{"id": "h", "kind": "hand", "config": {"times": 99}}, {**_say("after"), "needs": "h"}]
+    spec = _spec(tmp_path, listed, handover="again")
+
+    assert _run(spec) == 0
+    assert _calls(tmp_path) == ["s0-h"] * 3, "launched up to the limit and once more, and the step after it never ran"
+    booked, state = _booked(spec), steps.latest_state(_flow(spec))[1]
+    assert booked["h"]["rc"] == booked["after"]["rc"] == steps.HANDED_OVER_TOO_OFTEN
+    assert fixed.code_of(_flow(spec).spec, state) == steps.HANDED_OVER_TOO_OFTEN != steps.HANDED_OVER
+    assert not [line for line in state["log"] if "s1-after: handed over" in line], "a step not run hands nothing over"
+    assert _run(spec) == 0 and _calls(tmp_path) == ["s0-h"] * 3, "the flow is over: a run more launches nothing"
+
+
+def test_a_run_ends_where_a_step_hands_itself_over_and_the_next_run_carries_the_flow_on(tmp_path):
+    spec = _spec(tmp_path, [{"id": "h", "kind": "hand", "config": {"times": 1}}, _say("b")])  # no `handover` said
     assert _run(spec) == steps.HANDED_OVER
     assert _calls(tmp_path) == ["s0-h"] and not _booked(spec)
     assert _run(spec) == 0
