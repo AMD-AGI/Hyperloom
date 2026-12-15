@@ -66,7 +66,7 @@ from hyperloom.measure.runner.native.aiter_modules import AITER_COMPONENT, aiter
 from hyperloom.measure.runner.native.builder import BUILD_PYTHON_ENV, BuildMachine
 from hyperloom.measure.runner.native.isolated import Isolation, Unisolated, build_cpus, local_isolation
 from hyperloom.measure.runner.native.planning import NativeSite
-from hyperloom.measure.runner.native.recipes import CommitSource, native_recipes
+from hyperloom.measure.runner.native.recipes import CommitSource, NativeRecipe, native_recipes
 from hyperloom.measure.runner.native.session import BuildStatus, NativeBuildSession, open_session, pinned_checkouts
 from hyperloom.measure.runner.native.session_builds import lay_executables
 from hyperloom.frameworks.traits import image_components
@@ -183,16 +183,16 @@ def _signer(path: Path) -> Signer:
         raise BuildStoreConfigError(f"{BUILD_SIGNING_KEY_ENV} cannot be used: {type(exc).__name__}") from None
 
 
-def blas_kernel_envs(image_root: Path, gfx_arch: str, components: Iterable[str]) -> dict[str, str]:
-    """The rocBLAS and hipBLASLt kernel directories a llama.cpp server built against the image's ROCm needs, when that
-    ROCm is installed as Python packages and the session builds llama.cpp; none otherwise.
+def blas_kernel_envs(image_root: Path, gfx_arch: str, recipes: Iterable[NativeRecipe]) -> dict[str, str]:
+    """The rocBLAS and hipBLASLt kernel directories the executables of the session's builds need, when one of their
+    ``recipes`` links the image's ROCm BLAS (``NativeRecipe.image_blas_kernels``) and that ROCm is installed as Python
+    packages; none otherwise.
 
     Such an image's ROCm root (``_rocm_sdk_devel``) holds the libraries the build links but none of their kernels, so
-    without these every GEMM the server runs fails (``Cannot read ... TensileLibrary.dat``). A framework installed in
-    the image loads the kernels its own packages carry, so a session that builds no llama.cpp is left alone, as is a
-    directory the image does not have.
+    without these every GEMM such a server runs fails (``Cannot read ... TensileLibrary.dat``). A directory the image
+    does not have is left out.
     """
-    if "llamacpp" not in components:
+    if not any(recipe.image_blas_kernels for recipe in recipes):
         return {}
     libraries = image_root / _ROCM_SDK_LIBRARIES / "lib"
     found = {
@@ -238,7 +238,8 @@ def native_builds(
     prefix = environ.get(BUILD_DEP_PREFIX_ENV, "").strip()
     reads = (Path(prefix),) if prefix else ()
     recipes = native_recipes(_cmake_args(environ), reads)
-    runner_envs.update(blas_kernel_envs(image_root, machine.gfx_arch, commits))
+    built_here = [recipes[component] for component in commits if component in recipes]
+    runner_envs.update(blas_kernel_envs(image_root, machine.gfx_arch, built_here))
     site = NativeSite(machine, recipes, sources, image_root, commits, build_cpus(environ))
     session = open_session(store, signer, site, blobs, isolation)
     built = {**recipes, AITER_COMPONENT: aiter_module_recipe()}

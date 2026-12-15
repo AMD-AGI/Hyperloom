@@ -163,6 +163,10 @@ class NativeRecipe:
     configure_args: tuple[str, ...] = ()
     #: The operator's directories outside the system roots that a sandboxed compile reads; not part of the build's key.
     reads: tuple[Path, ...] = ()
+    #: Whether the build's executables link the image's ROCm BLAS libraries and so need their kernels at run time: an
+    #: image that installs ROCm as Python packages keeps those apart from the libraries, and a framework the image
+    #: installs loads the ones its own packages carry.
+    image_blas_kernels: bool = False
 
     def layout(self) -> ComponentLayout:
         """The native section: the build directory of the upstream tree, the build definition refused."""
@@ -270,6 +274,7 @@ def llamacpp_recipe() -> NativeRecipe:
         against_image=False,
         commit_source=CommitSource.PINNED_CHECKOUT,
         executables=tuple(f"bin/{target}" for target in _LLAMACPP_TARGETS),
+        image_blas_kernels=True,
     )
 
 
