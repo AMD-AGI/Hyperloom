@@ -189,3 +189,4 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 | `MB-toolbox/` | The frozen base launch (`base_launch.json`) and every test's output. |
 | `MB-reports/MB-report.json`, `MB-report.md` | How the session ended (`stop_reason`), the commit FINAL chose, and the exports. |
 | `MB-reports/session_breakdown.json` | The session's tests, branches, lineage, spend and final choice, for dashboards and the RSI. |
+| `MB-reports/conc_sweep_summary.json`, `conc_sweep_raw.csv`, `conc_sweep_curve.png` | The [concurrency sweep after CLOSE](../how-to/run-multibranch.md#concurrency-sweep-after-close), which runs unless `--no-enable-conc-sweep` is given: its summary (also carried into `session_breakdown.json`), every point measured and, with matplotlib installed, the curve. |
