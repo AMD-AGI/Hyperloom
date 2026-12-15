@@ -573,7 +573,8 @@ hand-off time behaves as the sections above say.
   starts no point that would end too late. With points left the command exits 75 though
   the session has ended: the report shows the commit FINAL chose, and it is a result to
   report, with the sweep still owed. The next leg is the same resume, which is then
-  admitted though FINAL chose, runs the sweep alone and exits 0 once no point is left.
+  admitted though FINAL chose, runs the sweep alone and exits 0 once no point is left
+  for want of time. A point that failed is not left: the sweep's report says so.
 - **One 75 waits for a person:** with `stop_reason` `review_awaited` the session handed
   over because a leg does not wait at the review of an agent map (a map given with
   `--agent-directions`, the review on). The chain starts no next leg while

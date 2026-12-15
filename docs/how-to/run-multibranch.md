@@ -987,7 +987,9 @@ esac
   want of time, 75 when points are left again. A sweep a stop signal cut is left too, and the command then exits
   with the session's own code, not 75. `--extend-hours` on a session whose sweep is left goes on with the session
   instead, when FINAL chose nothing (a session that chose is refused, as before): the sweep that round left is
-  not run, and the round it then runs ends with a sweep of its own. `hyperloom conc-sweep DIR` works as before.
+  not run, and the round it then runs ends with a sweep of its own. A point that was measured and failed, or that
+  the toolbox refused, is not left: the command exits 0 with such a report, whose status may be `partial` or
+  `failed`, and `hyperloom conc-sweep DIR`, which works as before, is what tries a failed point again.
 - **A review in a leg:** a leg does not wait for a person. A session that reaches the review of its agent map
   before EXPLORE (a map given with `--agent-directions`, the review on) in a leg that is told its time writes
   `MB-review/REVIEW.md` and a pending `MB-review/review.json` and hands itself over at once: `stop_reason`
