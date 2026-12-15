@@ -19,6 +19,7 @@ from typing import Any, NamedTuple, NoReturn
 import yaml
 from inference_suite import stop
 from inference_suite.contracts import FailedStep, RunLayout
+from inference_suite.contracts.layout import SERVER_LOG
 from inference_suite.server_log import death_excerpt
 
 from hyperloom.common.deadline import Deadline
@@ -403,7 +404,7 @@ async def _run_warmup_round(run: _GridRun, at: _VariantSlot, rounds: _VariantRou
     )
     stopped = stopped_by_the_run(proc.returncode)
     if stopped is not None:
-        attempt = _RoundAttempt(at, proc.returncode, started_unix, warmup_slot / "server.log", test.stop())
+        attempt = _RoundAttempt(at, proc.returncode, started_unix, warmup_slot / SERVER_LOG, test.stop())
         _abort_on_round_stop(run, stopped, attempt, round_label="warmup")
     return _warmup_throughput(run, at, _BenchmarkPass(proc, started_unix), test)
 
@@ -423,7 +424,7 @@ def _warmup_throughput(run: _GridRun, at: _VariantSlot, pass_: _BenchmarkPass, t
         )
         return warmup_tput
     test.stop()
-    warmup_server_log = warmup_slot / "server.log"
+    warmup_server_log = warmup_slot / SERVER_LOG
     found = argv_refusal(measurement_server_log_path(warmup_server_log, workspace)) or RoundError(
         death_excerpt(str(warmup_server_log)) or redact_secret_values(pass_.proc.detail[-2000:])
         if returncode != 0
@@ -508,7 +509,7 @@ def _abort_on_early_stop(at: _VariantSlot, round_: _BenchmarkPass) -> NoReturn:
         _VariantFailure(AGENTX_EARLY_STOP_ERROR_CLASS, checkpoint_summary(ruling), halt=_Halt.CONTINUE),
         returncode=round_.proc.returncode,
         runtime_sec=round(max(0.0, time.time() - round_.started_unix), 2),
-        server_log_path=_existing_log_path(at.path / "server.log"),
+        server_log_path=_existing_log_path(at.path / SERVER_LOG),
         intvty_p50_checkpoint=ruling.get("candidate_p50"),
     )
 
@@ -519,7 +520,7 @@ def _refuse_reaped_round(run: _GridRun, at: _VariantSlot, round_: _BenchmarkPass
         _abort_on_early_stop(at, round_)
     stopped = stopped_by_the_run(returncode)
     if stopped is not None:
-        attempt = _RoundAttempt(at, returncode, round_.started_unix, at.path / "server.log", round_.server_survivors)
+        attempt = _RoundAttempt(at, returncode, round_.started_unix, at.path / SERVER_LOG, round_.server_survivors)
         _abort_on_round_stop(run, stopped, attempt, round_label="measured")
 
 
@@ -534,7 +535,7 @@ def _round_warnings(measurement: dict[str, Any], measured: _MeasuredVariant) -> 
 def _abort_on_failed_round(run: _GridRun, at: _VariantSlot, outcome: _VariantOutcome) -> NoReturn:
     returncode = outcome.measured.round.proc.returncode
     workspace = outcome.measured.round.proc.run_dir
-    server_log = at.path / "server.log"
+    server_log = at.path / SERVER_LOG
     found = argv_refusal(measurement_server_log_path(server_log, workspace)) or _invalid_measurement_error(
         outcome.measured.round.proc, death_excerpt=death_excerpt(str(server_log))
     )
@@ -705,7 +706,7 @@ def _attach_grid_launch_evidence(
         slot = variant_slot(output_root, idx, grid[idx].name)
         config_path = slot / VARIANT_CONFIG_FILE
         workspace = Path(result.workspace) if result.workspace else None
-        primary_log = Path(result.server_log_path) if result.server_log_path else slot / "server.log"
+        primary_log = Path(result.server_log_path) if result.server_log_path else slot / SERVER_LOG
         actual_log = measurement_server_log_path(primary_log, workspace, slot=slot)
         if not actual_log and ready_server_log:
             actual_log = _existing_log_path(Path(ready_server_log))
