@@ -745,7 +745,6 @@ class RecipeDiff:
     args: tuple[ValueChange, ...]
     envs: tuple[ValueChange, ...]
     refs: tuple[RefChange, ...]
-    shared_patches: frozenset[str]
     patches_only_in_first: frozenset[str]
     patches_only_in_second: frozenset[str]
     kernels_only_in_first: frozenset[str]
@@ -786,7 +785,6 @@ def diff(first: Recipe, second: Recipe) -> RecipeDiff:
         args=_value_changes(_launch_values(first.launch), _launch_values(second.launch)),
         envs=_value_changes(first.launch.envs, second.launch.envs),
         refs=_ref_changes(first, second),
-        shared_patches=frozenset(first_patches & second_patches),
         patches_only_in_first=frozenset(first_patches - second_patches),
         patches_only_in_second=frozenset(second_patches - first_patches),
         kernels_only_in_first=frozenset(first_kernels - second_kernels),
