@@ -16,11 +16,13 @@ operating point that decides ranks the candidates, gives each its gain over the 
 reason states.
 The session's root, the integration head of a session that merged nothing, is the reference every recorded value was
 measured against, so a cold start of it is not held to the tolerance or the rule's speed gates: one that measures
-slower than its baseline is noise in the reference, not a defect of the commit. Every other refusal still holds it
-back, as dropped or failed requests do. Every check records its reproduction's gain over the root's PRELUDE baseline,
-what that reproduction measured against the commit's record, what refused it and, for the root, the speed refusals it
-was not held to; a FINAL that chooses nothing names each candidate's reason. FINAL waits for every validation test it
-started, past its reserve and the session's deadline if need be.
+slower than its baseline is noise in the reference, not a defect of the commit. A candidate whose value was recorded
+on another node than FINAL runs on is not held to them either: its cold start here says how the commit runs on this
+node, not whether it reproduces the other node's record. Every other refusal still holds either back, as dropped or
+failed requests do. Every check records its reproduction's gain over the root's PRELUDE baseline, what that
+reproduction measured against the commit's record, what refused it and, for a reproduction that was not held to
+them, the speed refusals it was not held to; a FINAL that chooses nothing names each candidate's reason. FINAL waits
+for every validation test it started, past its reserve and the session's deadline if need be.
 A candidate whose sweep points fall more than :data:`MB_SWEEP_DEGRADATION_PCT` below the other candidate's at the same
 conc is passed over while the other one does not degrade in turn. A sweep that fails does not void the candidate: it
 is compared at the operating point that decides alone, and the choice's reason says so. An AgentX workload defines no
@@ -255,7 +257,8 @@ class CandidateCheck:
     primary conc alone.
     ``gain_pct`` is its reproduction's gain over the root's PRELUDE baseline and ``reproduction_pct`` how far that
     reproduction measured from the commit's record, each ``None`` when none was judged; ``refused_by`` is what kept the
-    reproduction from holding, and ``waived`` the speed refusals a root's reproduction was not held to.
+    reproduction from holding, and ``waived`` the speed refusals it was not held to: the root's reproduction, and
+    that of a candidate whose record is another node's.
     ``cache_states_differ`` is its reproduction judgement's (:attr:`~..contracts.judgement.Judgement.cache_states_differ`).
     """
 
@@ -394,7 +397,8 @@ class _Reproduction:
     """A cold start of a candidate: ``reproduced`` when it measures within :data:`MB_REPRODUCTION_TOLERANCE_PCT` of the
     commit's own recorded value and nothing but the missing gain refused it (not dropped requests, a broken guard, a
     pair that did not measure the same work), and ``accuracy_passed`` when it clears the accuracy gate. The root's
-    reproduction is not held to the tolerance or the rule's speed gates; ``waived`` names those that refused it.
+    reproduction, and that of a candidate whose record is another node's, is not held to the tolerance or the rule's
+    speed gates; ``waived`` names those that refused it.
     ``refused_by`` is what kept it from holding and ``reproduction_pct`` how far it measured from the record.
 
     ``value`` is what it measured of the primary metric at the operating point that decides, which the candidate is
