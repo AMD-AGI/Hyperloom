@@ -20,7 +20,7 @@ nothing.
 
 A session whose tests run on the cards of the machine that submits them is the other case: there the node is what
 its tests are measured on. A scheduler's next job may land on another node of the same kind, with the same image, as
-many cards and the same base launch, and one launch does not read the same on two such nodes.
+many cards and the same base launch, and one launch need not read the same on two such nodes.
 :func:`check_local_baseline` is the guard of that resume: it refuses what a hosted restart refuses, and says
 whether the baseline was measured on this node. Where it was not, the caller measures the commits its next tests are
 judged against again on this node before it judges any, and then records where the baseline now is.

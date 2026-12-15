@@ -92,8 +92,8 @@ async def _moved_after_a_merge(tmp_path: Path) -> tuple[Bench, str, str]:
 
 
 async def test_a_merge_on_another_node_is_judged_on_the_difference_between_the_nodes(tmp_path: Path) -> None:
-    """What the resume of a session on its own cards does today on another node: ``c2`` gains on the head, and its
-    merge test, read here, is held to the head's value as the first node read it."""
+    """A merge judged on another node with no baseline of that node: ``c2`` gains on the head, and its merge test,
+    read here, is held to the head's value as the first node read it, so it is refused as a regression."""
 
     bench, head, c2 = await _moved_after_a_merge(tmp_path)
 
