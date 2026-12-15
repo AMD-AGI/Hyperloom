@@ -308,8 +308,8 @@ it.
 - **LLM settings take effect as documented.** `HYPERLOOM_REASONING_EFFORT` sets the Claude orchestrator's and Codex
   sessions' and specialists' effort; an unrecognized value is refused everywhere. `*_CUSTOM_HEADERS` expand only the
   three allowlisted key references, Hyperloom's own requests included. A `CLAUDE_CODE_USE_BEDROCK`-only host passes
-  preflight, and the installers accept every credential shape the CLI does. Forge and TraceLens default to the model a
-  known gateway serves; `ANTHROPIC_MODEL` no longer names TraceLens's. `install.sh` no longer persists a derived
+  preflight, and the installers accept every credential shape the CLI does. Forge defaults to the model a known
+  gateway serves. `install.sh` no longer persists a derived
   `GEAK_CLAUDE_MODEL` or overwrites `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`. A `CLAUDE_MODEL` / `CODEX_MODEL` or
   provider side set only in `.env` reaches orchestration and the specialists. See [Upgrade](reference/upgrade.md).
 - **Boolean switches share one vocabulary, and malformed values stop the run.** **Breaking:** `1/true/yes/on` is on,
@@ -563,27 +563,21 @@ it.
   variables. See [Upgrade](reference/upgrade.md).
 
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
-  optional.** No session needs TraceLens, and no profile round patches the
-  framework. The digest reads the profile's trace in process, with no model,
-  and writes `digest.md`, `ops.csv` and `trace_digest.json`; a roofline adds
-  `kernel_candidates.json`. The session no longer reads `analysis.md`,
-  `analysis.json` or `perf_report.xlsx`, and fusion and system findings are
-  gone. The multi-branch `tracelens` and `roofline` tools are one tool,
-  `trace`, whose result carries the digest. Efficiencies and ceilings are
-  against the card's vendor peaks, so they read lower than TraceLens'
-  achievable-peak figures. With `HYPERLOOM_TRACELENS_REPORT=1`, `install.sh`
-  still clones TraceLens and each digest also starts TraceLens's analysis of
-  the same trace in the background, into `tracelens/` beside it: on the
-  single-branch side its `agent` route by default, whose `analysis.md` GEAK's
-  profiler reads as before (on vLLM, which writes no graph-capture traces,
-  TraceLens's deterministic fallback). TraceLens's modules moved to
-  `hyperloom.orchestrator.trace_analysis.tracelens`. The TraceLens variables
-  are read only by that report; `HYPERLOOM_ENABLE_PATCH`,
-  `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND` and the other patch and
-  shape-discovery variables are no longer read. A vLLM profile round now
-  records shapes and detailed step annotations, an ATOM profile round records
-  step annotations and shapes, and only the latest framework versions are
-  supported for profiling. See [Upgrade](reference/upgrade.md).
+  removed.** **Breaking:** TraceLens is no longer installed, run or read, and
+  no profile round patches the framework. The digest reads the profile's trace
+  in process, with no model, and writes `digest.md`, `ops.csv` and
+  `trace_digest.json`. The session no longer reads or produces `analysis.md`,
+  `analysis.json`, `perf_report.xlsx` or TraceLens's CSVs, and fusion and
+  system findings are gone. The multi-branch `tracelens` and `roofline` tools
+  are one tool, `trace`, whose result carries the digest. Efficiencies and
+  ceilings are against the card's vendor peaks, so they read lower than
+  TraceLens' achievable-peak figures. The TraceLens variables,
+  `HYPERLOOM_ENABLE_PATCH`, `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND` and the
+  other patch and shape-discovery variables are no longer read. A vLLM profile
+  round now records shapes and detailed step annotations, an ATOM profile
+  round records step annotations and shapes, and only the latest framework
+  versions are supported for profiling. See
+  [Upgrade](reference/upgrade.md#required-tracelens-is-removed).
 
 - **A test whose patch the compiled-code cache key does not cover adds to a
   key of its own patch tree.** A test that carries a patched framework file a

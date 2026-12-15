@@ -1176,14 +1176,12 @@ or read, and there is no switch that brings it back.
   or `TL_EXTENSION` into `.env` or the kernel-agent env file, and no longer
   prunes `TraceLens@<sha>` checkouts under `$HYPERLOOM_CACHE_DIR`: delete one an
   earlier install left there by hand.
-* **No TraceLens report.** The optional report beside the digest is gone with
-  `HYPERLOOM_TRACELENS_REPORT`. The multi-branch `trace` tool's result no
-  longer carries `tracelens_report_dir`, its summary no longer names a
-  TraceLens report, and no `tracelens/` directory is written beside the
-  digest's files. A reader of `tracelens_report_dir`, or of anything that
-  directory held, reads the digest's `digest.md`, `ops.csv` and
-  `trace_digest.json` instead. Nothing writes `kernel_candidates.json`, and the
-  kernel rewrite opportunity analysis no longer looks for it.
+* **No TraceLens report.** A profile no longer produces TraceLens's
+  `perf_report.xlsx`, its `perf_report_csvs/*.csv`, `analysis.md` or
+  `kernel_candidates.json`, and the multi-branch `tracelens` tool's result no
+  longer names a `trace_report_path`. A reader of any of them reads the
+  digest's `digest.md`, `ops.csv` and `trace_digest.json` instead; the kernel
+  rewrite opportunity analysis no longer looks for `kernel_candidates.json`.
 * **Removed modules.** `hyperloom.trace_analysis.tracelens` is removed
   (`python -m hyperloom.trace_analysis.tracelens.tracelens_analysis` fails with
   `No module named`), and with it the helpers only it used:
@@ -1208,26 +1206,24 @@ or read, and there is no switch that brings it back.
   `hyperloom.trace_analysis.rocprofv3_analysis`, which nothing called, is
   removed too. Out-of-tree Python that imports any of them fails with
   `ImportError`.
-* **Environment variables no longer read.** Drop `HYPERLOOM_TRACELENS_REPORT`,
-  `TRACELENS_ROOT`, `TRACELENS_INTERNAL_ROOT`, `TL_EXTENSION`,
-  `TRACELENS_MIRROR_DIR`, `HYPERLOOM_TRACE_ANALYSIS_ROUTE`,
+* **Environment variables no longer read.** Drop `TRACELENS_ROOT`,
+  `TRACELENS_INTERNAL_ROOT`, `TL_EXTENSION`, `TRACELENS_MIRROR_DIR`,
+  `HYPERLOOM_TRACE_ANALYSIS_ROUTE`,
   `HYPERLOOM_TRACELENS_STREAM_IDLE_TIMEOUT_SEC`,
   `HYPERLOOM_TRACELENS_TOOL_IDLE_TIMEOUT_SEC`,
   `HYPERLOOM_STRICT_GATEWAY_MARKERS`,
-  `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` and
-  `HYPERLOOM_CODEX_SANDBOX_MODE` from `.env` and your launchers. The TraceLens
-  split, capture-folder, benchmark-timeout, threshold and repository variables
-  are not read either (see
-  [Recommended: drop variables Hyperloom no longer reads](#recommended-drop-variables-hyperloom-no-longer-reads)).
-* **Environment variables no longer read.** Drop these from `.env` and your
-  launchers: `HYPERLOOM_MN_PD_GATE_POLICY`, `HYPERLOOM_ENABLE_PATCH`,
+  `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES`, `HYPERLOOM_CODEX_SANDBOX_MODE`,
+  `HYPERLOOM_MN_PD_GATE_POLICY`, `HYPERLOOM_ENABLE_PATCH`,
   `HYPERLOOM_SGLANG_PATCH_EXACT_VERSIONS`,
   `HYPERLOOM_SGLANG_PATCH_ALLOWED_MINORS`,
   `HYPERLOOM_VLLM_PATCH_EXACT_VERSIONS`, `HYPERLOOM_SGLANG_VERSION_PIN`,
   `HYPERLOOM_PROFILE_SHAPE_DISCOVERY`,
   `HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE`,
   `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND` and
-  `HYPERLOOM_MN_PROFILE_COMPUTE_BOUND`.
+  `HYPERLOOM_MN_PROFILE_COMPUTE_BOUND` from `.env` and your launchers. The
+  TraceLens split, capture-folder, benchmark-timeout, threshold and repository
+  variables are not read either (see
+  [Recommended: drop variables Hyperloom no longer reads](#recommended-drop-variables-hyperloom-no-longer-reads)).
 * **No runtime patches.** No profile round patches vLLM, SGLang or xDiT, and
   the multi-node `apply-tracelens-patch` command is gone. A rendered point YAML
   no longer carries `HYPERLOOM_TRACELENS_PATCH_STATUS`,
