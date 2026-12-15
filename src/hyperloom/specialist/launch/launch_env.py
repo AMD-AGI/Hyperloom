@@ -69,7 +69,11 @@ from hyperloom_common.proctree import (
 )
 from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
 
+from hyperloom.specialist.backends.claude import CONFIG_DIRNAME as CLAUDE_CONFIG_DIRNAME
+from hyperloom.specialist.backends.claude import CONFIG_ENV as CLAUDE_CONFIG_ENV
 from hyperloom.specialist.backends.claude import bedrock_files
+from hyperloom.specialist.backends.codex import HOME_DIRNAME as CODEX_HOME_DIRNAME
+from hyperloom.specialist.backends.codex import HOME_ENV as CODEX_HOME_ENV
 from hyperloom.specialist.backends.cli_config import SpecialistAgentUnavailableError, load_mcp_servers
 from .sandbox_network import SANDBOX_DROPPED, SOCKET_DIR, NetworkBridge, Reach, specialist_reach
 
@@ -89,8 +93,8 @@ SANDBOX_HOME = ".home"
 #: and a cache shared with the app would let an agent decide what a later measurement runs. Unset, each tool falls
 #: back to a place under the home or ``/tmp``, which the sandbox writes.
 SANDBOX_DIRECTORIES = {
-    "CLAUDE_CONFIG_DIR": (".claude-config",),
-    "CODEX_HOME": (".codex",),
+    CLAUDE_CONFIG_ENV: (CLAUDE_CONFIG_DIRNAME,),
+    CODEX_HOME_ENV: (CODEX_HOME_DIRNAME,),
     "XDG_CACHE_HOME": (_CACHE_DIR,),
     "TRITON_CACHE_DIR": (_CACHE_DIR, "triton"),
     "TORCHINDUCTOR_CACHE_DIR": (_CACHE_DIR, "torchinductor"),

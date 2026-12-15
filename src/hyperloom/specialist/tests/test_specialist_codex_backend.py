@@ -13,12 +13,13 @@ import pytest
 
 from hyperloom_common.llm import llm_config
 
-import hyperloom.specialist.backends.cli_config as agent_cli_config
+import hyperloom.specialist.backends.cli_config as cli_config
+from hyperloom.specialist.backends.codex import codex_mcp_config
 
 AGENT_BACKEND_CLAUDE = llm_config.AGENT_BACKEND_CLAUDE
 AGENT_BACKEND_CODEX = llm_config.AGENT_BACKEND_CODEX
-SpecialistAgentUnavailableError = agent_cli_config.SpecialistAgentUnavailableError
-build_specialist_env = agent_cli_config.build_specialist_env
+SpecialistAgentUnavailableError = cli_config.SpecialistAgentUnavailableError
+build_specialist_env = cli_config.build_specialist_env
 preferred_agent_backend = llm_config.preferred_agent_backend
 
 # Every provider-shape signal ``llm_config`` consults, so a test can pin an exact deployment shape instead of
@@ -119,7 +120,7 @@ def test_codex_mcp_env_accepts_identical_benign_existing_value(
         encoding="utf-8",
     )
 
-    lines, additions = agent_cli_config.codex_mcp_config(
+    lines, additions = codex_mcp_config(
         str(mcp_path),
         source={"SHARED_BENIGN_SETTING": "same-value"},
         child_env={"SHARED_BENIGN_SETTING": "same-value"},
@@ -138,7 +139,7 @@ def _write_mcp_config(tmp_path: Path, servers: dict[str, Any]) -> str:
 
 def test_load_mcp_servers_validates_without_naming_any_cli(tmp_path: Path) -> None:
     """Both renderers read this list, so what it rejects is rejected for either CLI."""
-    servers = agent_cli_config.load_mcp_servers(
+    servers = cli_config.load_mcp_servers(
         _write_mcp_config(
             tmp_path,
             {
@@ -167,5 +168,5 @@ def test_load_mcp_servers_validates_without_naming_any_cli(tmp_path: Path) -> No
     ],
 )
 def test_load_mcp_servers_rejects_what_no_cli_may_run(tmp_path: Path, server: dict[str, Any], message: str) -> None:
-    with pytest.raises(agent_cli_config.SpecialistAgentUnavailableError, match=message):
-        agent_cli_config.load_mcp_servers(_write_mcp_config(tmp_path, {"srv": server}))
+    with pytest.raises(cli_config.SpecialistAgentUnavailableError, match=message):
+        cli_config.load_mcp_servers(_write_mcp_config(tmp_path, {"srv": server}))

@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 
-import hyperloom.specialist.backends.dsh_launch as dsh_launch
+from hyperloom.specialist.backends import dsh
 
 
 _PROVIDER_ENV_KEYS: tuple[str, ...] = (
@@ -87,11 +87,9 @@ def test_mcp_servers_become_dsh_client_rows_without_their_secrets(tmp_path: Path
         ),
         encoding="utf-8",
     )
-    request = dsh_launch.DshSessionHome(tmp_path / ".dsh", "deepseek-v4-flash", mcp_config_path=str(mcp_config))
+    request = dsh.DshSessionHome(tmp_path / ".dsh", "deepseek-v4-flash", mcp_config_path=str(mcp_config))
 
-    boot = dsh_launch.prepare_session_home(
-        request, {**_SESSION_GATEWAY, "PR_TOKEN": "pr-secret", "TOOL_KEY": "tool-secret"}
-    )
+    boot = dsh.prepare_session_home(request, {**_SESSION_GATEWAY, "PR_TOKEN": "pr-secret", "TOOL_KEY": "tool-secret"})
     env_additions = boot.env_additions
 
     patch = boot.patch.read_text(encoding="utf-8")
@@ -110,7 +108,7 @@ def test_mcp_servers_become_dsh_client_rows_without_their_secrets(tmp_path: Path
 
 def _session_patch(tmp_path: Path, env: dict[str, str]) -> str:
     """The patch a conversation's home is written with for ``env``."""
-    boot = dsh_launch.prepare_session_home(dsh_launch.DshSessionHome(tmp_path / ".dsh", "claude-opus-5.5"), env)
+    boot = dsh.prepare_session_home(dsh.DshSessionHome(tmp_path / ".dsh", "claude-opus-5.5"), env)
     return boot.patch.read_text(encoding="utf-8")
 
 
@@ -222,9 +220,9 @@ _SESSION_GATEWAY = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API
 def test_a_conversation_s_route_keeps_a_prompt_cached_for_as_long_as_its_home_asks(
     tmp_path: Path, asked: str, declared: str | None
 ) -> None:
-    request = dsh_launch.DshSessionHome(tmp_path / ".dsh", "deepseek-v4-flash", cache_retention=asked)
+    request = dsh.DshSessionHome(tmp_path / ".dsh", "deepseek-v4-flash", cache_retention=asked)
 
-    boot = dsh_launch.prepare_session_home(request, _SESSION_GATEWAY)
+    boot = dsh.prepare_session_home(request, _SESSION_GATEWAY)
 
     route = _patch_rows(boot.patch.read_text(encoding="utf-8"))["llm-pi-ai"]["config"]["providers"]["gateway"]
     assert route.get("cacheRetention") == declared

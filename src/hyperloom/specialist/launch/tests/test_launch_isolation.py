@@ -36,7 +36,12 @@ from hyperloom.specialist.launch import launch_env
 from hyperloom.specialist.launch import reap as reap_module
 from hyperloom.specialist.launch.reap import kill_tree_of
 from hyperloom.specialist.backends.cli_config import SpecialistAgentUnavailableError
-from hyperloom.specialist.backends.claude import CLAUDE_LOGIN_REFUSAL, CLAUDE_LOGIN_UNCONFINED, bedrock_files, claude_login_isolation
+from hyperloom.specialist.backends.claude import (
+    CLAUDE_LOGIN_REFUSAL,
+    CLAUDE_LOGIN_UNCONFINED,
+    bedrock_files,
+    claude_login_isolation,
+)
 from hyperloom.specialist.launch.launch_env import (
     LaunchPlace,
     LaunchStatus,

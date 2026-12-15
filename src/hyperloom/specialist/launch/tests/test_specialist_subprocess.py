@@ -173,7 +173,7 @@ _demote_skip = pytest.mark.skipif(
 
 
 def test_the_codex_config_is_not_written_through_a_planted_link(tmp_path: Path):
-    from hyperloom.specialist.backends.cli_config import write_private_codex_config
+    from hyperloom.specialist.backends.codex import write_private_codex_config
 
     home = tmp_path / ".codex"
     home.mkdir()

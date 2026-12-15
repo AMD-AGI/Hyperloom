@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common.proctree import descendants
-from hyperloom.specialist.backends.dsh_launch import dsh_home
+from hyperloom.specialist.backends.dsh import dsh_home
 from hyperloom.specialist.launch.reap_watch import cli_alive
 
 WINDOW = 60.0

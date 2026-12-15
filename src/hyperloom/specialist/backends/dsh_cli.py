@@ -23,7 +23,6 @@ from types import SimpleNamespace
 from typing import Any
 
 from hyperloom.specialist.backends.cli_config import SpecialistAgentUnavailableError
-from hyperloom.specialist.backends.dsh_launch import DshSessionHome, dsh_sdk_version, prepare_session_home
 from hyperloom_common.fs_utils import write_text_nofollow
 from hyperloom_common.llm.deepseek_session import (
     COMPACTION_PATCH,
@@ -58,7 +57,14 @@ from hyperloom.specialist.backends.bridge import (
     serve,
     text_of,
 )
-from hyperloom.specialist.backends.dsh import CACHE_TTL_ENV, HOME_ENV, MODULE
+from hyperloom.specialist.backends.dsh import (
+    CACHE_TTL_ENV,
+    HOME_ENV,
+    MODULE,
+    DshSessionHome,
+    dsh_sdk_version,
+    prepare_session_home,
+)
 
 SESSION_PROFILE, READING_PROFILE = "sdk", "sdk-minimal"
 UNATTENDED_OFF = ("tool-ask-user", "tool-plugin-manager", "tool-schedule")
