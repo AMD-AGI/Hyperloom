@@ -35,8 +35,10 @@ An explicit `--gpu-type mi300x` keeps `mi300x` for results, recipe lookup and
 custom script selection. The session still publishes the MI300A card and logs
 a warning naming both labels. A hosted measurement requires an explicit GPU type.
 
+The session hands the card it read to every process it starts on its own host in `HYPERLOOM_GPU_CARD` (see
+[Variables intentionally not exposed](env-vars-not-exposed.md)); the manifest archives the same card as `gpu_card`.
+
 | Variable | Set by | Description |
 |----------|--------|-------------|
-| `HYPERLOOM_GPU_CARD` | The session | The card the session read, as JSON (`name`, `device_id`, `gfx`, `compute_units`, `memory_mib`, `memory_bandwidth_gbps`, `engine_clock_mhz`); unset when it read none. Every process the session starts on its own host inherits it, specialists included, and reads the card from it instead of probing the GPU again. Not an operator setting: each start and resume overwrites or clears it. The manifest archives the same card as `gpu_card`. |
 | `HYPERLOOM_GFX_ARCH` | Operator | Stands in for the card's arch (`gfx950`; a suffix such as `:sramecc+` is dropped) wherever the session asks for its gfx target: provenance (`gfx_arch`), the recipe KB identity, the enablement build's `PYTORCH_ROCM_ARCH`, quantization's scheme check, native builds (the llama.cpp server a session compiles) and their knob sweep. The launch row and the FP4 gate follow the card. |
 | `HYPERLOOM_RUNNER_GPU_CARD` | Operator, on the app host | Path on the app host to a recording of `amd-smi static --json` taken on a node the measurement sandboxes run on. Required for a hosted multi-branch session whose tests run in measurement sandboxes: the app container holds none of their cards, so the session takes its card from this file and every runner checks its own cards against it before a test. A missing, unreadable or mixed recording stops the session before any test; see [Run hosted multi-branch on a new cluster](../../how-to/hosted-multibranch-new-cluster.md). |
