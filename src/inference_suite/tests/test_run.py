@@ -57,6 +57,7 @@ from inference_suite.contracts import (
 )
 from inference_suite.contracts.base_launch import LaunchSource, SourceKind, Workload
 from inference_suite.contracts.launch import Launch, LayerSource, VersionCheck
+from inference_suite.contracts.layout import SERVER_PID
 from inference_suite.contracts.report import GPU_METRIC_KEYS, Report
 from inference_suite.eval.definition import EvalPlan
 from inference_suite.framework_probe import FrameworkInstall, FrameworkProbeError
@@ -392,7 +393,7 @@ def test_a_fixed_round_with_eval_reports_what_it_measured_and_leaves_its_run_dir
     assert report.eval.definition_digest == launch.eval.definition_digest
     assert report.eval.results_file == "eval/served/results_2026-11-06T00-00-00.json"
     assert report.server is not None and not report.server.reused and report.server.log_range is None
-    assert not layout.server_pid.exists()
+    assert not (layout.root / SERVER_PID).exists()
     assert rig.probe_cwds == [layout.root, layout.root]
 
     settled = _snapshot(layout.root)
@@ -758,7 +759,7 @@ def test_an_mlperf_round_runs_the_harness_against_its_own_server_and_maps_its_re
     assert json.loads(layout.inferencex_result.read_text())["accuracy_score"] == pytest.approx(0.7178)
     marks = _marks(layout)
     assert marks[Phase.MEASURED.value] < marks[Phase.FINISHED.value]
-    assert not layout.server_pid.exists(), "the round owns its server and takes it down"
+    assert not (layout.root / SERVER_PID).exists(), "the round owns its server and takes it down"
 
 
 def _relative_to(config: SuiteConfig, root: Path) -> SuiteConfig:
@@ -1016,7 +1017,7 @@ def test_a_cancelled_round_stops_and_reaps_its_server(rig):
 
     assert (report.run_status, report.failed_step) == (RunStatus.STOPPED, FailedStep.CANCELLED)
     assert report.failure_detail == "the operator cancelled"
-    assert not RunLayout(rig.tmp / "r1").server_pid.exists()
+    assert not (rig.tmp / "r1" / SERVER_PID).exists()
 
 
 def test_a_boot_round_writes_a_relative_pid_dir_below_the_callers_directory(rig, monkeypatch):
