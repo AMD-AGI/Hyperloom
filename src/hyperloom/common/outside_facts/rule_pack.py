@@ -66,16 +66,13 @@ class RulePackIdentity(TypedDict):
 
 
 class Kind(Enum):
-    """The closed list of entry kinds. ``arg_value`` and ``kernel_table`` are reserved: no rule reads one yet, so a pack
-    that holds one is refused until the rule that does arrives with its evaluator."""
+    """The closed list of entry kinds; a kind arrives with the rule that reads it."""
 
     NAMES = "names"
     LOG_REGEX = "log_regex"
     ENV_DEFAULT = "env_default"
     COMPONENT_LAYOUT = "component_layout"
     KERNEL_KNOB = "kernel_knob"
-    ARG_VALUE = "arg_value"
-    KERNEL_TABLE = "kernel_table"
 
 
 class EnvDefault(NamedTuple):
@@ -244,8 +241,6 @@ def _parse_entry(where: str, raw: object) -> Entry:
         raise RulePackError(
             f"{where}: kind {raw.get('kind')!r} is not one of {[kind.value for kind in Kind]}"
         ) from None
-    if kind not in _READABLE:
-        raise RulePackError(f"{where}: kind {kind.value} is reserved; no rule reads one yet")
     own_fields, check = _READABLE[kind]
     expected = _COMMON_FIELDS | own_fields
     if set(raw) != expected:

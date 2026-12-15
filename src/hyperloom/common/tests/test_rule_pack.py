@@ -348,7 +348,6 @@ def test_every_entry_of_the_reference_pack_is_read_by_outside_facts() -> None:
         ),
         (_drop("component_layout_torch", "refuse"), "component_layout_torch", "holds exactly"),
         (_drop("component_layout_vllm", "native"), "component_layout_vllm", "holds exactly"),
-        (_set("aiter_meta_dir", "kind", "arg_value"), "aiter_meta_dir", "reserved"),
         (_set("aiter_meta_dir", "kind", "predicate"), "aiter_meta_dir", "is not one of"),
     ],
     ids=[
@@ -367,7 +366,6 @@ def test_every_entry_of_the_reference_pack_is_read_by_outside_facts() -> None:
         "layout-native-example-placed",
         "layout-lacks-a-field",
         "layout-lacks-native",
-        "reserved-kind",
         "unknown-kind",
     ],
 )
