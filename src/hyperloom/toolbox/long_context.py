@@ -60,7 +60,8 @@ from hyperloom.measure.long_context.outputs import OutputsError, OutputsFile, Pr
 from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR, OUTPUTS_FILE, LongContextPlan
 from hyperloom.measure.long_context.prompts import PromptSetError
 from hyperloom.measure.long_context.resolve import StagedSet, staged_set
-from hyperloom.measure.long_context.staging import CACHE_ENV, EVALSETS_DIR, cache_root, entry_key
+from hyperloom.measure.long_context.staging import EVALSETS_DIR, cache_root, entry_key
+from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.points import launch_carriers
 from hyperloom.toolbox.check_triggers import (
     MODEL_PATH_ENV,

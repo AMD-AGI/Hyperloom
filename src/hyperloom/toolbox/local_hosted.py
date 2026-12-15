@@ -73,7 +73,7 @@ from hyperloom.measure.local_templates import (
     launch_env,
     local_runner_template,
 )
-from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
+from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.rule_pack_stage import rule_pack_envs

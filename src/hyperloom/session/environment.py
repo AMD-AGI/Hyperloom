@@ -33,7 +33,7 @@ from hyperloom_common.env import EnvValueError, knowledge_local_root
 from hyperloom.recipe_kb.kb_store_local import LocalKBStore
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, expand_custom_header_env_refs, resolve_agent_backend
 from hyperloom_common.shared_storage import make_shared_dirs, setgid_warnings, writable_problems
-from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
+from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.recipe_kb.client import RemoteRecipeClient, RemoteRecipeConfigurationError
 from hyperloom.contracts.llm_prices import price_of
 from hyperloom.contracts.toolbox import WorkloadKind

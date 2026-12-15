@@ -90,7 +90,7 @@ from hyperloom.hosted.entry import write_exit
 from hyperloom.hosted.host_info import GrantLimits as HostGrantLimits
 from hyperloom.hosted.host_info import HostInfo, Var
 from hyperloom.measure.pins import ImagePinError, active_image
-from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
+from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import Role, Writer
