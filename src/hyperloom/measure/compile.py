@@ -745,6 +745,24 @@ def kernel_load_env(artifact: KernelArtifact) -> str:
     return env_name
 
 
+def kernel_occupant(recipe: Recipe, artifact: KernelArtifact) -> KernelArtifact | None:
+    """The artifact of ``recipe`` that ``artifact`` would replace or meet: the one in its slot, else the one loading
+    through the same variable, which no launch can set twice."""
+
+    in_slot = next((current for current in recipe.kernels if current.slot == artifact.slot), None)
+    env = _load_env_or_none(artifact)
+    if in_slot is not None or env is None:
+        return in_slot
+    return next((current for current in recipe.kernels if _load_env_or_none(current) == env), None)
+
+
+def _load_env_or_none(artifact: KernelArtifact) -> str | None:
+    try:
+        return kernel_load_env(artifact)
+    except KernelLoadError:
+        return None
+
+
 def kernel_rows_only(artifact: KernelArtifact) -> bool:
     """Whether ``artifact`` holds only tuned rows to load over the image's default table.
 
@@ -885,6 +903,7 @@ __all__ = [
     "editable_source_dir",
     "kernel_attachments",
     "kernel_load_env",
+    "kernel_occupant",
     "kernel_rows_only",
     "locate_checkout",
     "locate_installed_package",
