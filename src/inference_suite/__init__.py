@@ -27,7 +27,7 @@ damaged cache or a failed staging. A runner that runs
 the round in another process runs ``python -m inference_suite run``, which exits :data:`EXIT_REFUSED` when it refuses
 the config before the round starts. :func:`inferencex_root` is the staged InferenceX in a tool cache, and
 :data:`CLIENT_FILE` its benchmark client under that root. A round's ``launch.json`` names the GPUs its server ran
-on under :data:`GPU_MASK_ENV`; :func:`runner_owned` names the flags and environment a round sets itself, which no
+on under ``ROCR_VISIBLE_DEVICES``; :func:`runner_owned` names the flags and environment a round sets itself, which no
 layer a host hands it may set. The AgentX client staging installs is patched to export the output token count of a
 reply it found nothing in under :data:`ERROR_OSL_METRIC` on that request's export line, and to log the error of a
 warmup request that aborts the replay after :data:`WARMUP_ERROR_PREFIX` on the line of its warmup abort. That client's
@@ -55,9 +55,8 @@ from __future__ import annotations
 from inference_suite.aiperf_patch import ERROR_OSL_METRIC, WARMUP_ERROR_PREFIX
 from inference_suite.cli import EXIT_REFUSED
 from inference_suite.client_env import CLIENT_SITE_PACKAGES
-from inference_suite.compose import GPU_MASK_ENV, runner_owned
+from inference_suite.compose import runner_owned
 from inference_suite.contracts.base_launch import LaunchQuery
-from inference_suite.contracts.layout import RunDirError
 from inference_suite.framework_probe import FrameworkProbeError, native_executable, native_help
 from inference_suite.parser_check import HelpOption, help_options
 from inference_suite.load.dataset_client import read_prompts
@@ -83,7 +82,6 @@ from inference_suite.recipe.sources import (
 )
 from inference_suite.recipe.user_file import UserFile, UserFileError, parse_user_file
 from inference_suite.load.scriptable import scriptable_base
-from inference_suite.frameworks import SGLANG_PROFILER_DIR_ENV
 from inference_suite.run import RoundResult, run_round
 from inference_suite.runtime.process import PidfileError
 from inference_suite.runtime.server import stop
@@ -112,7 +110,6 @@ __all__ = [
     "ERROR_OSL_METRIC",
     "EXIT_REFUSED",
     "FrameworkProbeError",
-    "GPU_MASK_ENV",
     "GSM8K_TASK",
     "HelpOption",
     "GoldenLookupError",
@@ -125,8 +122,6 @@ __all__ = [
     "PidfileError",
     "RequestRecord",
     "RoundResult",
-    "RunDirError",
-    "SGLANG_PROFILER_DIR_ENV",
     "SourceFetchError",
     "SourceGolden",
     "SourceSnapshot",

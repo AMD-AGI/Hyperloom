@@ -27,7 +27,7 @@ import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from hyperloom_common.visible_devices import ROCR_LEVEL_VARS, pin_cards
+from hyperloom_common.visible_devices import pin_cards
 from inference_suite.argv import (
     PinDecision,
     argv_flag_occurrences,
@@ -66,10 +66,6 @@ from inference_suite.frameworks import (
 )
 from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, golden_owned_settings, is_golden_owned_flag
 
-#: The mask that names the server's cards, by their machine numbers. ROCr enumerates only these, so no process of the
-#: server opens another card: under a HIP mask alone ROCr opens every GPU and keeps memory on each, which a test running
-#: beside the round on the other cards takes for a foreign holder of its own.
-GPU_MASK_ENV = ROCR_LEVEL_VARS[0]
 #: What the guard sets a framework's ready timeout (``FrameworkFacts.ready_timeout_env``) to: the largest value an
 #: InferenceX recipe sets, and above Hyperloom's default boot limit (7200 s), so the round's ``boot_sec`` ends a slow
 #: start and names the step before the server gives up on its own. ``boot_sec`` leaves aiter builds out and the
@@ -383,7 +379,6 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
 
 
 __all__ = [
-    "GPU_MASK_ENV",
     "READY_MARGIN_SEC",
     "READY_TIMEOUT_SEC",
     "Refusal",

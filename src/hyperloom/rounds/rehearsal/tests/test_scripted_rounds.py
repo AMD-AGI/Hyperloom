@@ -29,7 +29,7 @@ from hyperloom.rounds.rehearsal import (
     VirtualClock,
     installed_clock,
 )
-from inference_suite import RunDirError
+from inference_suite.contracts import RunDirError
 from inference_suite.contracts import (
     Deadlines,
     FailedStep,
