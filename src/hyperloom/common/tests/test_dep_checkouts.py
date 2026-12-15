@@ -43,6 +43,40 @@ def test_the_cache_of_a_packaged_install_is_beside_the_package(tmp_path, monkeyp
     assert dep_checkouts.deps_cache_root() == site / ".cache"
 
 
+def _module_in(package: Path) -> str:
+    """An empty stand-in for this module in the ``hyperloom`` package folder ``package``, by its path."""
+    module = package / "common" / "dep_checkouts.py"
+    module.parent.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    module.write_text("", encoding="utf-8")
+    return str(module)
+
+
+@pytest.mark.parametrize("folder", ["src", "hyperloom/scheduler"])
+def test_the_root_of_a_checkout_is_found_wherever_the_package_sits_in_it(tmp_path, monkeypatch, folder):
+    checkout = tmp_path / "checkout"
+    monkeypatch.setattr(dep_checkouts, "__file__", _module_in(checkout / folder / "hyperloom"))
+    (checkout / "pyproject.toml").write_text("", encoding="utf-8")
+    assert dep_checkouts.repo_root() == checkout
+
+
+def test_a_wheel_below_another_project_s_root_is_not_that_project_s_checkout(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    site = project / ".venv" / "lib" / "site-packages"
+    monkeypatch.setattr(dep_checkouts, "__file__", _module_in(site / "hyperloom"))
+    (project / "pyproject.toml").write_text("", encoding="utf-8")
+    assert dep_checkouts.repo_root() == site
+
+
+def test_a_workspace_right_inside_a_folder_with_a_pyproject_has_that_folder_for_its_root(tmp_path, monkeypatch):
+    # As it has always been: the directory above the one holding the package counts when it has a pyproject.toml,
+    # whether or not it is a checkout.
+    outer = tmp_path / "outer"
+    monkeypatch.setattr(dep_checkouts, "__file__", _module_in(outer / "workspace" / "hyperloom"))
+    (outer / "pyproject.toml").write_text("", encoding="utf-8")
+    assert dep_checkouts.repo_root() == outer
+
+
 def test_an_explicit_cache_dir_wins(tmp_path, monkeypatch):
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "custom"))
     monkeypatch.setenv("REPO_ROOT", str(tmp_path / "repo"))

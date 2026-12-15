@@ -23,6 +23,7 @@ from hyperloom.common.env_safety import (
     is_allowed_kernel_agent_env_key,
     is_lent_not_private_dotenv_assignment,
 )
+from hyperloom_common.checkout import package_dir
 from hyperloom_common.env import env_bool
 from hyperloom_common.llm.llm_config import is_anthropic_only, is_openai_only, provider_model_defaults
 
@@ -49,7 +50,10 @@ def _resolve_dotenv_file() -> Path | None:
     candidates = [repo_root()]
     if not os.environ.get("REPO_ROOT", "").strip():
         cwd = Path.cwd()
-        if (cwd / "pyproject.toml").is_file() and (cwd / "src" / "hyperloom").is_dir():
+        # A checkout of the repository: its root file, and the package in ``src`` or wherever a checkout keeps it.
+        if (cwd / "pyproject.toml").is_file() and (
+            (cwd / "src" / "hyperloom").is_dir() or package_dir(cwd, "hyperloom") is not None
+        ):
             candidates.append(cwd)
     for root in candidates:
         env_file = root / ".env"
