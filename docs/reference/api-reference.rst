@@ -1,18 +1,19 @@
 .. meta::
-  :description: Browse the Hyperloom API reference, generated from source docstrings for the single src-layout hyperloom package.
-  :keywords: Hyperloom, API reference, Python, hyperloom, inference optimizer, agents, docstrings, ROCm, AMD GPU, LLM inference
+  :description: Browse the Hyperloom API reference, generated from source docstrings for the hyperloom package.
+  :keywords: Hyperloom, API reference, Python, hyperloom, inference optimizer, docstrings, ROCm, AMD GPU, LLM inference
 
 ***********************
 Hyperloom API reference
 ***********************
 
-The pages below are generated automatically from the project's source
-docstrings for the importable ``hyperloom`` package.
+The pages below are generated automatically from the source docstrings of the
+importable ``hyperloom`` package.
 
-The reference covers the importable ``hyperloom`` package (single src-layout
-namespace). ``ci`` is a script collection that is not laid out as an
-importable package, so it is documented through its in-code docstrings rather
-than these autosummary pages.
+The source tree ships four more packages: ``kernelforge`` (see the
+:doc:`KernelForge API reference </components/kernelforge/reference/api-reference>`),
+``inference_suite``, ``hyperloom_common`` and ``hyperloom_kb``, which these pages
+do not cover. The CI scripts (``scripts/ci_*.py``) are not a package and are
+documented through their docstrings.
 
 .. autosummary::
    :toctree: generated
