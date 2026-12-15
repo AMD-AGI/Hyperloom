@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Kernel optimization variables for Hyperloom: aiter tuned-config hit logging and KernelForge settings."
-        "keywords": "Hyperloom, environment variables, kernel optimization, AITER_LOG_TUNED_CONFIG, forge"
+        "keywords": "Hyperloom, environment variables, kernel optimization, AITER_LOG_TUNED_CONFIG, forge, FORGE_FUSION_CALIBRATION"
 ---
 # Hyperloom kernel optimization variables
 
@@ -21,6 +21,7 @@ The following variable controls aiter's tuned-config hit logging.
 | `FORGE_EVIDENCE_MAX_LINES` | `2000000` | Serving-log lines the GEMM demand parse reads; a warning names it when the log is longer. Zero, negative or non-integer raises `EnvValueError`. |
 | `FORGE_EVIDENCE_MAX_KEYS` | `50000` | Distinct demand keys listed per tuning table; a warning names it when a table reaches it. Zero, negative or non-integer raises `EnvValueError`. |
 | `FORGE_ISOLATE_SHAPES` | Unset (off) | Opt-in: truthy runs the aiter dense and fused-MoE tuners one shape per process and blocklists shapes that fault. |
+| `FORGE_FUSION_CALIBRATION` | Unset (built-in discount) | Opt-in: path to a JSON list of measured `{"share", "gain"}` points. When set, `forge-fuse` interpolates a fusion recipe's predicted gain from them instead of the built-in discount. |
 
 The example scripts under `src/kernelforge/examples/` read three more:
 
