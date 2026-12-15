@@ -41,6 +41,7 @@ from hyperloom.specialist.agent_onboarding import AgentSandbox, OnboardingSetup
 from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.specialist.agent_sandbox import (
+    HOME_DIR,
     FrameworkProtection,
     LocalAgentSandbox,
     SandboxIsolation,
@@ -59,11 +60,11 @@ from hyperloom.specialist.dossier_pass import (
     DossierStart,
     run_dossier_pass,
 )
+from hyperloom.specialist.backends.claude import CONFIG_ENV, STATE_DIRNAME
 from hyperloom.specialist.gate_client import GateClient
 from hyperloom.specialist.map_session import MapCalls, MapSession
 from hyperloom.specialist.model_sessions import ModelSessions, branch_place
 from hyperloom.specialist.remote_sandbox import (
-    HOME_DIR,
     RemoteAgentSandbox,
     claude_config_dir,
     forwarded_env,
@@ -75,9 +76,6 @@ from hyperloom.toolbox.hosted_leases import HostedBranchLease
 if TYPE_CHECKING:
     from hyperloom.toolbox.toolbox import RealToolbox
 
-#: Where a Claude CLI keeps its state, transcripts included, unless the environment names another directory.
-CLAUDE_CONFIG_ENV = "CLAUDE_CONFIG_DIR"
-DEFAULT_CLAUDE_CONFIG = ".claude"
 #: Ports a branch's agent may give its servers, from its spec's ``port`` on.
 PORTS_PER_AGENT = 10
 #: Where, in a branch's agent directory, the gate's client writes the results of the agent's measurements.
@@ -155,7 +153,7 @@ class LocalAgentSandboxes:
         isolation = self.isolation if made is None else made.isolation
         if isinstance(isolation, BwrapIsolation):
             return claude_config_dir(place.workspace / SANDBOX_DIR)
-        return Path(os.environ.get(CLAUDE_CONFIG_ENV) or Path.home() / DEFAULT_CLAUDE_CONFIG)
+        return Path(os.environ.get(CONFIG_ENV) or Path.home() / STATE_DIRNAME)
 
 
 @dataclass

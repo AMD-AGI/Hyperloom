@@ -94,6 +94,7 @@ from hyperloom.frameworks.traits import read_only_components, sandbox_env
 from hyperloom.repo.isolated_git import AGENT_IDENTITY
 from hyperloom.specialist.agent_onboarding import CommandResult
 from hyperloom.specialist.agent_session import Processes
+from hyperloom.specialist.backends.claude import CONFIG_ENV, STATE_DIRNAME
 from hyperloom.specialist.agent_watch import (
     GRACE_SECONDS,
     MARKER,
@@ -147,10 +148,9 @@ SandboxIsolation = BwrapIsolation | NoIsolation
 UNCONFINED = NoIsolation(())
 #: Where a confined command finds its temporary directory: the sandbox's own, bound there for every command.
 CONFINED_TMP = Path("/tmp")
-#: A confined sandbox's home, below its root unless its factory names another (:attr:`SandboxPaths.home`), and where
-#: in it the Claude CLI keeps its state and transcripts, and Python its user base.
+#: A sandbox's home, below its root unless its factory names another (:attr:`SandboxPaths.home`), and where in it
+#: Python keeps its user base.
 HOME_DIR = "home"
-CLAUDE_DIR = ".claude"
 USER_BASE = ".local"
 #: Where in a confined home pip installs (``PIP_TARGET``), with every dependency an install brings: on no import path,
 #: so no inference server a command starts imports those ahead of the image's and runs other packages than the
@@ -824,7 +824,7 @@ class LocalAgentSandbox:
             IsolationRefused: In a hosted run, which refuses that.
         """
         home = self.paths.home or self.root / HOME_DIR
-        make_shared_dirs(home / CLAUDE_DIR)
+        make_shared_dirs(home / STATE_DIRNAME)
         lease = launch_env() if self.lease_env is None else self.lease_env
         env = confined_env(lease, self._base(), home, self.forwarded)
         scratch = Scratch.create()
@@ -974,7 +974,7 @@ def confined_env(
     kept.update(
         {
             "HOME": str(home),
-            "CLAUDE_CONFIG_DIR": str(home / CLAUDE_DIR),
+            CONFIG_ENV: str(home / STATE_DIRNAME),
             "XDG_CACHE_HOME": str(home / ".cache"),
             "PYTHONUSERBASE": str(home / USER_BASE),
             "PIP_TARGET": str(home / SITE_DIR),

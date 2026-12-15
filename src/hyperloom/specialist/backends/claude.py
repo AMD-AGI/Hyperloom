@@ -26,6 +26,10 @@ if TYPE_CHECKING:
     from hyperloom.common.isolation.agent_isolation import AgentIsolation
     from hyperloom.specialist.agent_session import AgentCommand
 
+#: The variable naming the directory a Claude CLI keeps its state in, transcripts included, and that directory in its
+#: home when the variable names none.
+CONFIG_ENV = "CLAUDE_CONFIG_DIR"
+STATE_DIRNAME = ".claude"
 #: The config dir a launch that isolates it gives the CLI, in the task's workspace.
 CONFIG_DIRNAME = ".claude-config"
 _PLUGIN_ENV_PREFIXES = ("CLAUDE_CODE_PLUGIN", "CLAUDE_PLUGIN")
@@ -146,7 +150,7 @@ class Claude(AgentBackend):
             settings = config_dir / "settings.json"
             if not settings.exists():
                 write_text_nofollow(config_dir, (settings.name,), json.dumps({"enabledPlugins": {}}) + "\n")
-            env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+            env[CONFIG_ENV] = str(config_dir)
 
     def config_dir_mode(self, spec: AgentLaunchSpec) -> str | None:
         return spec.claude_config_dir
@@ -155,9 +159,11 @@ class Claude(AgentBackend):
 __all__ = [
     "ALLOWED_TOOLS",
     "CONFIG_DIRNAME",
+    "CONFIG_ENV",
     "Claude",
     "INSTALLED_CLI_DIR",
     "PROMPT_CACHE_TTL_ENV",
+    "STATE_DIRNAME",
     "TOOLS",
     "anthropic_single_call",
 ]

@@ -58,7 +58,8 @@ from hyperloom.sandbox import RunSettings, Sandbox, SandboxGone, SandboxUnavaila
 from hyperloom.frameworks.traits import sandbox_env
 from hyperloom.repo.isolated_git import AGENT_IDENTITY
 from hyperloom.specialist.agent_onboarding import ENCODING, CommandResult
-from hyperloom.specialist.agent_sandbox import TIMED_OUT, read_tail
+from hyperloom.specialist.agent_sandbox import HOME_DIR, TIMED_OUT, read_tail
+from hyperloom.specialist.backends.claude import CONFIG_ENV, STATE_DIRNAME
 from hyperloom.specialist.agent_watch import GRACE_SECONDS, MARKER, PROCESS_MARKER
 
 logger = logging.getLogger(__name__)
@@ -71,7 +72,7 @@ PROBE_SECONDS = 30.0
 CONTROL_SECONDS = 60.0
 #: The sandbox's temporary directory, on its local disk.
 SANDBOX_TMP = "/tmp/hl"
-BIN_DIR, LOG_DIR, RUN_DIR, HOME_DIR, CACHE_DIR = "bin", "logs", "run", "home", "cache"
+BIN_DIR, LOG_DIR, RUN_DIR, CACHE_DIR = "bin", "logs", "run", "cache"
 LAUNCHER, PROCS = "hl-launch.sh", "hl-procs.sh"
 #: The scripts' mode: run by the sandbox's account, rewritten by none (a new leg's account replaces them by rename).
 _SCRIPT_MODE = 0o755
@@ -150,7 +151,7 @@ def _forwarded(name: str, secrets: bool) -> bool:
 
 def claude_config_dir(root: Path) -> Path:
     """Where the Claude CLI of the sandbox at ``root`` keeps its state and transcripts."""
-    return root / HOME_DIR / ".claude"
+    return root / HOME_DIR / STATE_DIRNAME
 
 
 @dataclass
@@ -278,7 +279,7 @@ class RemoteAgentSandbox:
         merged = {
             **self.forwarded,
             "HOME": str(home),
-            "CLAUDE_CONFIG_DIR": str(claude_config_dir(self.root)),
+            CONFIG_ENV: str(claude_config_dir(self.root)),
             "XDG_CACHE_HOME": str(self.root / CACHE_DIR),
             "TMPDIR": SANDBOX_TMP,
             # On the sandbox's own disk, not :attr:`cache_root`: the shared storage refuses the directory renames a
