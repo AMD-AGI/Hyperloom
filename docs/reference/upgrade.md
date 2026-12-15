@@ -206,6 +206,8 @@ Every environment variable Hyperloom still reads under the `INFERENCE_OPTIMIZER_
 `HYPERLOOM_`, with the same meaning and default. The old names are not read: a variable set under its old name is
 ignored, and a `.env` line with the prefix is no longer loaded. Rename each one in your shell profile, `.env`,
 launcher, container spec or CI job. The distribution name `hyperloom-inference_optimizer` is unchanged.
+`install.sh` writes the new name into the kernel-agent env file but leaves the old line there: re-run `install.sh`,
+then delete the `INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS` line from that file.
 
 | 1.2.1 name | New name |
 |---|---|
