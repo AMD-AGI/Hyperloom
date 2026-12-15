@@ -284,7 +284,18 @@ def _t1_command(options: argparse.Namespace, session: Path, proxy: Proxy, target
 def _summary_of(record: dict[str, Any] | None) -> dict[str, Any] | None:
     if record is None:
         return None
-    keys = ("status", "nodes", "cluster", "gains_pct", "verdicts", "bar_pct", "loss", "gpu_hours", "queue_seconds")
+    keys = (
+        "status",
+        "nodes",
+        "cluster",
+        "gains_pct",
+        "verdicts",
+        "bar_pct",
+        "peaks",
+        "loss",
+        "gpu_hours",
+        "queue_seconds",
+    )
     out = {key: record.get(key) for key in keys}
     out["preflight_ok"] = (record.get("preflight") or {}).get("ok")
     out["preflight_reasons"] = (record.get("preflight") or {}).get("reasons")
@@ -757,6 +768,17 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     return report
 
 
+def _measured_peaks(report: dict[str, Any]) -> str:
+    """The peaks a window at the target's scale measured, beside the estimate, which a projection's bias can carry far
+    from them."""
+
+    record = report.get("t3") or report.get("t2")
+    if not record or record.get("nodes") != report["target"]["nodes"] or not record.get("peaks"):
+        return ""
+    peaks = ", ".join(f"{name} {peak:g}" for name, peak in record["peaks"].items())
+    return f"; measured at the target's scale: {peaks} GB"
+
+
 def _window_rows(report: dict[str, Any]) -> list[str]:
     """The report table's rows of the windows: the target's and the convergence run."""
 
@@ -810,7 +832,7 @@ def render(report: dict[str, Any]) -> str:
         f"Predicted gain at the target: {_pct(promoted['predicted_target_pct'])}"
         + (f" (compute share {report['compute_share']:.3f})." if report["compute_share"] else " (no projection)."),
         f"Memory at the target: the root's estimated peak {memory['root_target_peak_gb']} GB per GPU of "
-        f"{memory['target_gb']:g} GB.",
+        f"{memory['target_gb']:g} GB" + _measured_peaks(report) + ".",
         f"GPU-hours: {report['gpu_hours']['total']:.1f} in all; holding the target's nodes for the search would have "
         f"cost {report['hold_target_gpu_hours']:.1f}. Agents' spend: ${t1['llm_usd'] or 0:.2f}.",
         f"Calibration (T1->T2): {report['calibration']['pairs']} pairs, rank correlation "
