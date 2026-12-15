@@ -132,7 +132,6 @@ log = logging.getLogger(__name__)
 #: Below the test's compile directory: what the host served of the compiled-code cache, read as the session's store.
 _SERVED_DIR = "jit-served"
 _FAILED = "failed"
-_PROFILE = "profile"
 _FILES_DIR = "files"
 #: The unix times the start-up script began and ended, which the script sets (``measure.runner.bootstrap``).
 _BOOTSTRAP_STARTED_ENV = "HYPERLOOM_BOOTSTRAP_STARTED_UNIX"
