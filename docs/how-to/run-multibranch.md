@@ -848,6 +848,12 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
   is `--tp` cards); then at home, when home's cards can take the lease and still leave one test's cards; else it
   waits. With the file above, at `--tp 1` both engine branches go to `node-b`; at `--tp 4` the first goes to
   `node-b`, and the second runs at home when home has eight cards, or waits.
+- **A branch on another node keeps its home and its caches on that node,** in a directory of its own below `/tmp`
+  in that node's container and not in the session's directory: what its commands compile there (a framework's
+  kernels, a compiled model) is thousands of files and no part of the session's record. They go with the
+  container, so a later leg in another container compiles again; and the container's `/tmp` needs room for them,
+  which a small one or one kept in memory has not. The branch's logs and the agent's transcripts stay in the
+  session's directory.
 - **The variable is a leg's:** the file is read each time a session starts or is carried on, so a
   `hyperloom run --resume` names the nodes it has, which need not be those the session began with. A leg without
   the variable runs on one node, as before. A branch that ran on a node the next leg is not given is not carried

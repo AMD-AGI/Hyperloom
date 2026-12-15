@@ -126,7 +126,9 @@ it.
   session declares, the credentials by name, the model and what the gate's client reads, the session's `python3`
   and the agent's CLI, its clock), and a node with a problem is left out, with the problem in the log and in
   `MB-toolbox/nodes/nodes.json`. A credential is never sent to a node: the node's container must hold it. A
-  session given other nodes must be in a directory no other account can reach, and is refused otherwise (exit 1).
+  branch on another node keeps its home and its caches on that node, below `/tmp` in its container and not in the
+  session's directory, so a later leg in another container compiles again. A session given other nodes must be in
+  a directory no other account can reach, and is refused otherwise (exit 1).
   See [A session on several nodes](how-to/run-multibranch.md#a-session-on-several-nodes).
 
 - **A session resumed on another node measures its baseline there, and FINAL reads each value against its own
