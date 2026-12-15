@@ -22,7 +22,6 @@ from hyperloom_common.contract_fields import ContractFields, field_names
 
 NORMALISED_SCHEMA = "inference-suite-normalised/1"
 
-_COMMIT = re.compile(r"[0-9a-f]{40}")
 _NAME_SEPARATORS = re.compile(r"[-_.]+")
 _SCHEMA_KEY = "schema"
 
@@ -75,7 +74,7 @@ class NormalisedManifest:
     packages: tuple[PackageIdentity, ...]
 
     def __post_init__(self) -> None:
-        _FIELDS.matching(_COMMIT, self.inferencex, "the InferenceX pin")
+        _FIELDS.commit(self.inferencex, "the InferenceX pin")
         _FIELDS.text(self.interpreter_version, "the interpreter version")
         _FIELDS.sha256(self.interpreter_sha256, "the interpreter build sha256")
         packages = tuple(sorted(self.packages, key=lambda package: package.name))

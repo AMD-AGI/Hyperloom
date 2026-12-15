@@ -128,7 +128,7 @@ _FRAMEWORK_VERSION_MODULES: Final[dict[str, str]] = {
 
 def detect_framework_version(framework_name: str) -> str:
     """Best-effort version of ``framework_name``: its pin (:func:`pinned_framework_version`), else the version
-    installed in the interpreter preflight resolved to serve it, else by importing its top-level package and reading
+    installed in this interpreter, else by importing its top-level package and reading
     ``__version__``.
     """
     fw_slug = _slug(framework_name, "")
@@ -141,7 +141,7 @@ def detect_framework_version(framework_name: str) -> str:
     if not module_name:
         return DEFAULT_FRAMEWORK_VERSION_SLUG
     # An isolated framework venv is not importable from this interpreter.
-    served = framework_distribution_version(os.environ, fw_slug)
+    served = framework_distribution_version(fw_slug)
     if served:
         return _slug(served, DEFAULT_FRAMEWORK_VERSION_SLUG)
     try:

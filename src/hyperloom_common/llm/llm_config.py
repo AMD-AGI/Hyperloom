@@ -13,7 +13,7 @@ import sys
 import time
 from contextlib import AsyncExitStack, ExitStack
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Sequence, cast
+from typing import Any, Iterable, Mapping, cast
 from urllib.parse import urlsplit
 
 from hyperloom_common.env import is_truthy
@@ -52,6 +52,9 @@ class OpenAIClientConfig:
 
 
 _OPENAI_BASE_URL_ENV = "OPENAI_BASE_URL"
+
+#: The prefixes of the two LLM gateways' settings (``ANTHROPIC_BASE_URL``, ``OPENAI_API_KEY``, ...).
+LLM_GATEWAY_ENV_PREFIXES: tuple[str, ...] = ("ANTHROPIC_", "OPENAI_")
 
 # Subscription credential minted by ``claude setup-token``.
 CLAUDE_OAUTH_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
@@ -181,7 +184,7 @@ AGENT_BACKEND_DEEPSEEK = "deepseek"
 #: so it is a route an operator asks for rather than one a credential shape can
 #: select. The harness model comes from ``DSH_MODEL``. Quantization honours
 #: only ``deepseek``: any other value leaves it on Claude.
-AGENT_BACKEND_ENV = "INFERENCE_OPTIMIZER_AGENT_BACKEND"
+AGENT_BACKEND_ENV = "HYPERLOOM_AGENT_BACKEND"
 
 AGENT_BACKEND_CHOICES: tuple[str, ...] = (AGENT_BACKEND_CLAUDE, AGENT_BACKEND_CODEX, AGENT_BACKEND_DEEPSEEK)
 
@@ -244,21 +247,22 @@ def is_openai_only(env: Mapping[str, str] | None = None) -> bool:
     return has_openai_side(env) and not has_anthropic_side(env)
 
 
-def has_usable_provider_side(env: Mapping[str, str] | None = None) -> bool:
+def has_usable_provider_side() -> bool:
     """True when at least one provider side can authenticate a run.
 
     A side's base URL may be omitted against the provider's official endpoint, so the credential decides alone.
     """
-    return anthropic_agent_credentialed(env) or openai_agent_credentialed(env)
+    return anthropic_agent_credentialed() or openai_agent_credentialed()
 
 
-def credential_shape_conflict(env: Mapping[str, str] | None = None) -> str:
-    """Describe how *env* pairs one provider's endpoint with only the other provider's key, or ``""`` when it does not.
+def credential_shape_conflict() -> str:
+    """Describe how the environment pairs one provider's endpoint with only the other provider's key, or ``""`` when it
+    does not.
 
     Read from the raw environment, before any side is resolved: resolving first would fill in the side the pairing
     left out and so hide it.
     """
-    source = env if env is not None else os.environ
+    source = os.environ
     openai_url = (source.get(_OPENAI_BASE_URL_ENV) or "").strip()
     anthropic_url = (source.get("ANTHROPIC_BASE_URL") or "").strip()
     openai_key = (source.get("OPENAI_API_KEY") or "").strip()
@@ -321,17 +325,19 @@ def agent_backend_rank(*, credentialed: bool, sdk_installed: bool) -> tuple[int,
 UNRUNNABLE_AGENT_RANK: tuple[int, int] = agent_backend_rank(credentialed=False, sdk_installed=False)
 
 
-def explicit_agent_backend(env: Mapping[str, str] | None = None, *, env_name: str = AGENT_BACKEND_ENV) -> str:
-    """Return the agent backend ``env_name`` names, or ``""`` when unset.
+def explicit_agent_backend(env: Mapping[str, str] | None = None) -> str:
+    """Return the agent backend :data:`AGENT_BACKEND_ENV` names, or ``""`` when unset.
 
     Raises:
         ValueError: When it names no known backend, or the DeepSeek Harness without its SDK.
     """
-    requested = ((env if env is not None else os.environ).get(env_name) or "").strip().lower()
+    requested = ((env if env is not None else os.environ).get(AGENT_BACKEND_ENV) or "").strip().lower()
     if requested and requested not in AGENT_BACKEND_CHOICES:
-        raise ValueError(f"{env_name}={requested!r} not in {set(AGENT_BACKEND_CHOICES)}")
+        raise ValueError(f"{AGENT_BACKEND_ENV}={requested!r} not in {set(AGENT_BACKEND_CHOICES)}")
     if requested == AGENT_BACKEND_DEEPSEEK and not deepseek_harness_sdk_installed():
-        raise ValueError(f"{env_name}=deepseek requires the DeepSeek Harness SDK: install the 'deepseek' extra")
+        raise ValueError(
+            f"{AGENT_BACKEND_ENV}=deepseek requires the DeepSeek Harness SDK: install the 'deepseek' extra"
+        )
     return requested
 
 
@@ -752,33 +758,6 @@ class AnthropicMessageResult:
     usage: object | None
 
 
-@dataclass(frozen=True)
-class AnthropicCompletionRequest:
-    """One single-shot Anthropic completion: the Messages body and the time budget it may take.
-
-    ``timeout_s`` bounds the whole call on both transports. ``timeout`` is the HTTP client's (``timeout_s`` when unset):
-    it bounds connecting and each wait for the next event of the streamed reply, not the reply as a whole.
-    """
-
-    model: str
-    messages: Sequence[Mapping[str, object]]
-    max_tokens: int
-    system: str | None = None
-    timeout: object | None = None
-    timeout_s: float | None = None
-
-    def http_params(self) -> dict[str, object]:
-        """Assemble the Messages request body, omitting an absent system prompt."""
-        params: dict[str, object] = {
-            "model": self.model,
-            "messages": list(self.messages),
-            "max_tokens": int(self.max_tokens),
-        }
-        if self.system:
-            params["system"] = self.system
-        return params
-
-
 def _attribution_tag_kwargs(component: str, operation: str = "") -> dict[str, object]:
     """Build the request keyword carrying the attribution header, if any."""
     headers = _headers_for(component, operation)
@@ -956,10 +935,6 @@ async def aanthropic_messages(
 ANTHROPIC_TRANSPORT_HTTP = "http"
 ANTHROPIC_TRANSPORT_SDK = "sdk"
 
-_ANTHROPIC_NO_CREDENTIAL = (
-    f"no Anthropic credential configured: set one of {' / '.join(ANTHROPIC_CREDENTIAL_ENV_ORDER)}"
-)
-
 
 def anthropic_transport(env: Mapping[str, str] | None = None) -> str:
     """Pick the single-shot Anthropic transport the credential can authenticate."""
@@ -971,57 +946,6 @@ def anthropic_transport(env: Mapping[str, str] | None = None) -> str:
     return ""
 
 
-def _one_shot_client(
-    timeout_s: float | None,
-    env: Mapping[str, str] | None,
-    component: str = "",
-    operation: str = "",
-) -> object:
-    """Build the Claude CLI one-shot client, imported late to avoid a cycle."""
-    from .claude_oneshot import ClaudeOneShotClient
-
-    if timeout_s is None:
-        return ClaudeOneShotClient(env=env, component=component, operation=operation)
-    return ClaudeOneShotClient(
-        timeout_s=float(timeout_s),
-        env=env,
-        component=component,
-        operation=operation,
-    )
-
-
-async def aanthropic_completion(
-    *,
-    request: AnthropicCompletionRequest,
-    env: Mapping[str, str] | None = None,
-    component: str = "",
-    operation: str = "",
-) -> AnthropicMessageResult:
-    """Issue one single-shot Anthropic completion over whichever transport works."""
-    transport = anthropic_transport(env)
-    if transport == ANTHROPIC_TRANSPORT_SDK:
-        client = _one_shot_client(request.timeout_s, env, component, operation)
-        return await client.amessages(  # type: ignore[attr-defined]
-            model=request.model,
-            messages=request.messages,
-            system=request.system,
-            max_tokens=request.max_tokens,
-        )
-    if not transport:
-        raise LLMConfigError(_ANTHROPIC_NO_CREDENTIAL)
-    http_client = get_async_anthropic_client(
-        env=dict(env) if env is not None else None, timeout=request.timeout or request.timeout_s
-    )
-    async with http_client:  # type: ignore[attr-defined]
-        return await aanthropic_messages(
-            http_client,
-            component=component,
-            operation=operation,
-            timeout_s=request.timeout_s,
-            **request.http_params(),
-        )
-
-
 __all__ = [
     "AGENT_BACKEND_CHOICES",
     "AGENT_BACKEND_CLAUDE",
@@ -1031,9 +955,9 @@ __all__ = [
     "ANTHROPIC_CONNECT_RETRIES",
     "ANTHROPIC_CREDENTIAL_ENV_ORDER",
     "ANTHROPIC_SYNTHESIZABLE_KEY_ENVS",
+    "LLM_GATEWAY_ENV_PREFIXES",
     "ANTHROPIC_TRANSPORT_HTTP",
     "ANTHROPIC_TRANSPORT_SDK",
-    "AnthropicCompletionRequest",
     "AnthropicMessageResult",
     "CLAUDE_GATEWAY_SIGNAL_KEYS",
     "CLAUDE_OAUTH_TOKEN_ENV",
@@ -1048,7 +972,6 @@ __all__ = [
     "LLMConfigError",
     "OpenAIClientConfig",
     "UNRUNNABLE_AGENT_RANK",
-    "aanthropic_completion",
     "aanthropic_messages",
     "achat_completion",
     "agent_backend_rank",

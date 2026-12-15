@@ -22,7 +22,6 @@ Each session's outcomes are kept beside the archive (:class:`OutcomePool`), so t
 from __future__ import annotations
 
 import dataclasses
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,10 +31,11 @@ from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.blackboard.families import Family
-from hyperloom.blackboard.rsi.archive import SearchTree, TreeArchive
+from hyperloom.blackboard.rsi.archive import SearchTree, TreeArchive, session_record_path
 from hyperloom.blackboard.rsi.family_stats import FamilyStat, family_stats
 from hyperloom.blackboard.rsi.lessons import publish_record, published_records
-from hyperloom.blackboard.rsi.menu import LoggedMenu, explored, in_control, record_family
+from hyperloom.blackboard.families import record_family
+from hyperloom.blackboard.rsi.menu import LoggedMenu, explored, in_control
 from hyperloom.blackboard.rsi.report import table
 
 #: Fewer tests of the session's model type than this make a family one to explore.
@@ -210,7 +210,7 @@ def specialist_outcomes(
         if branch not in group:
             continue
         add(branch, GroupOutcome(gpu_seconds=record.result.gpu_seconds if record.result is not None else 0.0))
-        family = record_family(snapshot, record) if explored(record) else None
+        family = record_family(record, snapshot.intents) if explored(record) else None
         if family is not None:
             exploring = tried.get(family.label, 0.0) < EXPLORE_TRIALS
             shown = _last_menu(menus, branch, record.requested_at)
@@ -229,13 +229,12 @@ class OutcomePool:
 
     @classmethod
     def beside(cls, archive: TreeArchive) -> OutcomePool:
-        return cls(archive.root.parent / _OUTCOMES)
+        return cls(archive.base / _OUTCOMES)
 
     def record(self, outcomes: SpecialistOutcomes) -> bool:
         """Keep ``outcomes``, once a session; ``False`` when they were kept already."""
 
-        path = self.root / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', outcomes.session_id)}.json"
-        return publish_record(path, OUTCOMES_FORMAT, outcomes)
+        return publish_record(session_record_path(self.root, outcomes.session_id), OUTCOMES_FORMAT, outcomes)
 
     def sessions(self) -> tuple[SpecialistOutcomes, ...]:
         return tuple(published_records(self.root, SpecialistOutcomes, OUTCOMES_FORMAT, "outcome"))

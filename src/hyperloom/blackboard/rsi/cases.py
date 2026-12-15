@@ -84,7 +84,7 @@ class CasePool:
     def beside(cls, archive: TreeArchive) -> CasePool:
         """The pool beside ``archive``, read as of the time it is."""
 
-        return cls(archive.root.parent / CASES_DIR, archive.as_of)
+        return cls(archive.base / CASES_DIR, archive.as_of)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> CasePool | None:

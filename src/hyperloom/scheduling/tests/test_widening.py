@@ -15,7 +15,7 @@ from hyperloom.contracts.toolbox import QueueState
 from hyperloom.blackboard.rsi.frontier import FrontierPolicy
 from hyperloom.scheduling.branches import SPECIALIST_START_SECONDS, BranchFocus
 from hyperloom.scheduling.widening import (
-    MB_MIN_USEFUL_COLD_STARTS,
+    MIN_USEFUL_COLD_STARTS,
     Widening,
     WideningSignals,
     min_useful_seconds,
@@ -50,7 +50,7 @@ def test_the_start_up_and_cold_starts_bound_it_when_they_take_longer() -> None:
 
     useful = min_useful_seconds(frontier, _queue(cold_start=600.0))
 
-    assert useful == SPECIALIST_START_SECONDS + MB_MIN_USEFUL_COLD_STARTS * 600.0 > frontier.window_seconds
+    assert useful == SPECIALIST_START_SECONDS + MIN_USEFUL_COLD_STARTS * 600.0 > frontier.window_seconds
 
 
 def test_before_the_first_cold_start_the_cold_starts_are_left_out() -> None:
@@ -115,7 +115,7 @@ def test_the_cold_start_the_real_toolbox_measured_is_what_the_signals_carry_to_t
 
     assert (before.cold_start_seconds, before.min_useful_seconds) == (None, SPECIALIST_START_SECONDS)
     assert after.cold_start_seconds == 82.2
-    assert after.min_useful_seconds == SPECIALIST_START_SECONDS + MB_MIN_USEFUL_COLD_STARTS * 82.2
+    assert after.min_useful_seconds == SPECIALIST_START_SECONDS + MIN_USEFUL_COLD_STARTS * 82.2
 
 
 SHARES = OpShares("c-head", "job-1", "profile-1", {"attention": 22.0, "moe_gemm": 41.5, "allreduce": 9.0})

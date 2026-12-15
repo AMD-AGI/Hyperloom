@@ -190,8 +190,8 @@ def test_ld_library_path_prefix_multi_entry_order(monkeypatch):
 
 def test_runtime_env_merged():
     envs = {}
-    apply_runtime_override(envs, {"runtime_env": {"INFERENCE_OPTIMIZER_AITER_JIT_DIR": "/j", "AITER_REBUILD": "1"}})
-    assert envs["INFERENCE_OPTIMIZER_AITER_JIT_DIR"] == "/j"
+    apply_runtime_override(envs, {"runtime_env": {"HYPERLOOM_AITER_JIT_DIR": "/j", "AITER_REBUILD": "1"}})
+    assert envs["HYPERLOOM_AITER_JIT_DIR"] == "/j"
     assert envs["AITER_REBUILD"] == "1"
 
 
@@ -250,7 +250,7 @@ def test_extended_runtime_override_lands_in_yaml(tmp_path):
         "path_prefix": "/attempt/bin",
         "framework_bin": "/attempt/bin",
         "pythonpath_prefixes": [str(tmp_path / "pkg")],
-        "runtime_env": {"INFERENCE_OPTIMIZER_AITER_JIT_DIR": str(tmp_path / "jit")},
+        "runtime_env": {"HYPERLOOM_AITER_JIT_DIR": str(tmp_path / "jit")},
         "entrypoint_bin_dir": "/attempt/console",
     }
 
@@ -262,5 +262,5 @@ def test_extended_runtime_override_lands_in_yaml(tmp_path):
     with out_yaml.open(encoding="utf-8") as f:
         envs = yaml.safe_load(f)["benchmark"]["envs"]
     assert str(tmp_path / "pkg") in envs["PYTHONPATH"]
-    assert envs["INFERENCE_OPTIMIZER_AITER_JIT_DIR"] == str(tmp_path / "jit")
+    assert envs["HYPERLOOM_AITER_JIT_DIR"] == str(tmp_path / "jit")
     assert "/attempt/console" in envs["PATH"]

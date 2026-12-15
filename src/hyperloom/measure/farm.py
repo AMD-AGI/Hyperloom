@@ -62,6 +62,7 @@ from hyperloom.measure.jit.native.record import BuildRecord
 from hyperloom.measure.spec import EnvEntry, EnvRoot
 from hyperloom.measure.user_tree import UserTree, relocate, session_tree
 from hyperloom.rounds.agentx_point import apply_native_runtime
+from hyperloom.rounds.runtime_environment import FRAMEWORK_PYTHON_ENV
 
 __all__ = [
     "BASE_BINS_ENV",
@@ -76,6 +77,7 @@ __all__ = [
     "check_framework_versions",
     "inherited_environment",
     "lay_tree",
+    "load_point",
     "locate_package",
     "patched_configs",
     "patches_aiter_sources",
@@ -93,7 +95,7 @@ _FIND_SPEC = (
     "print('\\n'.join(spec.submodule_search_locations or []) if spec else '')\n"
 )
 _PROBE_TIMEOUT_SEC = 120
-_AGENTX_DEFAULT_PYTHON = "python3"
+_DEFAULT_PYTHON = "python3"
 _UTF8 = "utf-8"
 _CONFIGS_DIR = "configs"
 _DELETE = "delete"
@@ -617,17 +619,13 @@ def prepend_base_bins(environ: MutableMapping[str, str]) -> None:
         _prepend_path(environ, bins, {})
 
 
-def _server_envs(point: BenchmarkPoint) -> Mapping[str, Any]:
-    return point.agentx_launch.env if point.agentx else point.envs
-
-
 def server_environment(config: Mapping[str, Any]) -> Mapping[str, Any]:
     """The variables the framework server of ``config`` is launched with, read-only (:func:`launch_environment` writes).
 
     An AgentX server is launched from ``agentx.launch_overrides.env``, never from ``benchmark.envs``;
     any other server gets ``benchmark.envs``.
     """
-    return _server_envs(BenchmarkPoint.from_document(config))
+    return BenchmarkPoint.from_document(config).server_envs
 
 
 def named_python(config: Mapping[str, Any]) -> str:
@@ -636,21 +634,18 @@ def named_python(config: Mapping[str, Any]) -> str:
     An AgentX server's interpreter can also be the ``executable`` its launch already carries.
     """
     point = BenchmarkPoint.from_document(config)
-    named = _server_envs(point).get("HYPERLOOM_FRAMEWORK_PYTHON")
+    named = point.server_envs.get(FRAMEWORK_PYTHON_ENV)
     return str(named or (point.agentx_launch.executable if point.agentx else ""))
 
 
-def server_python(config: Mapping[str, Any], *, default: str) -> str:
-    """The interpreter the server of ``config`` runs with: the one it names, else its launcher's default.
-
-    An AgentX server starts with ``python3`` unless the launch names an executable; any other server uses
-    ``default``.
-    """
-    agentx = BenchmarkPoint.from_document(config).agentx
-    return named_python(config) or (_AGENTX_DEFAULT_PYTHON if agentx else default)
+def server_python(config: Mapping[str, Any]) -> str:
+    """The interpreter the server of ``config`` runs with: the one it names, else ``python3``, which every launcher
+    starts a server with."""
+    return named_python(config) or _DEFAULT_PYTHON
 
 
-def _loaded(config_path: Path) -> dict[str, Any]:
+def load_point(config_path: Path) -> dict[str, Any]:
+    """The configuration the point YAML at ``config_path`` holds; ``{}`` for an empty file."""
     return yaml.safe_load(config_path.read_text(encoding=_UTF8)) or {}
 
 
@@ -660,9 +655,6 @@ def launch_environment(config: dict[str, Any]) -> dict[str, Any]:
     bench = config.setdefault("benchmark", {})
     if not is_agentx(bench):
         return bench.setdefault("envs", {})
-    if not isinstance(bench["agentx"], dict):
-        # ``agentx: true`` or an enabling word carries no launch to write into; the mapping it becomes stays enabled.
-        bench["agentx"] = {"enabled": True}
     return bench["agentx"].setdefault("launch_overrides", {}).setdefault("env", {})
 
 
@@ -710,13 +702,13 @@ def place_farm(config_path: Path, farm: Farm, inherited: Mapping[str, str]) -> M
     checkout moves every variable, and every element of a path list, that names the checkout or its snapshot, or a path
     below either, to the same place in the copy.
     """
-    config = _loaded(config_path)
+    config = load_point(config_path)
     agentx = BenchmarkPoint.from_document(config, source=str(config_path)).agentx
     if agentx:
         python = named_python(config)
         overlay = str(farm.site) if farm.imports else ""
         apply_native_runtime(config_path, {"runtime_python_exe": python} if python else {}, overlay)
-        config = _loaded(config_path)
+        config = load_point(config_path)
     envs = launch_environment(config)
     if farm.tree is not None:
         envs.update(relocate(_texts(envs), farm.tree.snapshot.moves_to(farm.tree.path)))

@@ -18,10 +18,27 @@ from pathlib import Path, PurePosixPath
 
 from hyperloom.measure.spec import Attachment
 
-__all__ = ["AttachmentError", "place_attachments", "safe_members", "substitute"]
+__all__ = [
+    "AttachmentError",
+    "attachment_placeholder",
+    "place_attachments",
+    "placeholder_ids",
+    "safe_members",
+    "substitute",
+]
 
 _PLACEHOLDER = re.compile(r"\$\{HL_ATTACH:([A-Za-z0-9][A-Za-z0-9._-]{0,63})\}")
 _MAX_MEMBERS = 100_000
+
+
+def attachment_placeholder(attachment_id: str) -> str:
+    """How a YAML names the attachment ``attachment_id``."""
+    return "${HL_ATTACH:%s}" % attachment_id
+
+
+def placeholder_ids(text: str) -> set[str]:
+    """The ids of the attachments ``text`` names."""
+    return set(_PLACEHOLDER.findall(text))
 
 
 class AttachmentError(Exception):

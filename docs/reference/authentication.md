@@ -31,8 +31,8 @@ Hyperloom needs at most two classes of configuration:
    is writable, otherwise to `session/` under the current directory); setup
    writes the runtime env files and updates `.env`.
 
-A side is configured by `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`, or by
-`OPENAI_BASE_URL` + `OPENAI_API_KEY`, or both. A half-configured side fails
+The configurations preflight accepts are listed under
+[LLM gateway credentials](#llm-gateway-credentials). A half-configured side fails
 preflight rather than being silently completed from the other provider.
 
 No key, endpoint or header is ever taken from the other side, and none is derived for
@@ -53,8 +53,8 @@ checkout another account can write:
 | `$KERNEL_AGENT_ENV` (container-local)       | Only for the Anthropic-side credentials missing from the shell, when `.env` keeps none and lends none ([below](#a-checkout-another-account-can-write)). |
 
 Shell environment variables always win over `.env`.
-`hyperloom run`, `hyperloom final-only`, every `hyperloom-multibranch` command
-but `hosted run` and `review`, and
+Every `hyperloom` session command but `hosted run` and `review` (`run`,
+`final-only`, `conc-sweep` and `enablement`), and
 `src/hyperloom/host_setup/assets/install.sh` honor this rule. A
 session reads the `$KERNEL_AGENT_ENV` file `install.sh` writes when it is there
 and runs without it when it is not. It reads `$REPO_ROOT/.env`, else the `.env`
@@ -70,9 +70,8 @@ If neither source supplies a provider side that can authenticate (one of
 `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN` /
 `CLAUDE_CODE_USE_BEDROCK`, or `OPENAI_API_KEY`), the CLI, `install.sh` and
 `install_baremetal.sh` fail fast with a message naming the missing pieces. The
-installers apply the CLI's rules, not a copy of them. `hyperloom-multibranch`
-applies the same rule and fails with exit code 1, before it creates the session
-directory.
+installers apply the CLI's rules, not a copy of them. A session fails with
+exit code 1, before it creates the session directory.
 
 Preflight also rejects a *mispaired* configuration: a base URL whose only key
 belongs to the other provider, or a key whose only endpoint would come from the
@@ -125,7 +124,7 @@ key, export the new one and re-run `install.sh`.
 Nor does such a `.env` lend anything that would let that account run code as you
 or see your traffic. `install.sh` and the CLI preflight take from it only a few
 choices among values Hyperloom ships, each with one of its listed values:
-`FRAMEWORK` (`atom`, `custom`, `llamacpp`, `sglang`, `vllm`, `xdit`), `HF_HUB_OFFLINE` and
+`FRAMEWORK` (`atom`, `custom`, `llamacpp`, `loom`, `sglang`, `vllm`, `xdit`), `HF_HUB_OFFLINE` and
 `HF_DATASETS_OFFLINE` (`0`, `1`), `HYPERLOOM_RUN_MODE` (`baremetal`, `docker`),
 `HYPERLOOM_FRAMEWORK_ENV` (`isolated`, `shared`) and `HYPERLOOM_DOTENV_CREDENTIALS`
 (`kernel-agent-env`).
@@ -156,17 +155,23 @@ it.
 
 ## LLM gateway credentials
 
-A provider side is configured by both its base URL and its own key. Exactly
-three shapes are accepted; anything else fails preflight.
+A provider side is configured by its own key and its own base URL; only an
+Anthropic-side key for `api.anthropic.com` may leave its base URL out. These
+shapes are accepted; anything else fails preflight, except an `OPENAI_API_KEY`
+without `OPENAI_BASE_URL`, which preflight passes and Codex refuses when it
+starts ("OPENAI_BASE_URL is not set; Codex needs an explicit OpenAI-compatible
+gateway"):
 
 | Shape | Set | Effect |
 |-------|-----|--------|
 | OpenAI side only | `OPENAI_BASE_URL` + `OPENAI_API_KEY` | Codex runs; Claude is disabled |
-| Anthropic side only | `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY` | Claude runs; Codex (OpenAI-protocol) is disabled |
-| Both sides | all four, each side self-consistent | Everything runs |
+| Anthropic side only | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` unless the key is for `api.anthropic.com` | Claude runs; Codex (OpenAI-protocol) is disabled |
+| Both sides | `OPENAI_BASE_URL` + `OPENAI_API_KEY`, and an Anthropic-side key with its own `ANTHROPIC_BASE_URL` | Everything runs |
+| Claude Max/Pro subscription | `CLAUDE_CODE_OAUTH_TOKEN` alone (see [Anthropic-side credential forms](#anthropic-side-credential-forms)) | Claude runs on the subscription; Codex is disabled unless the OpenAI side is also configured |
+| AWS Bedrock | `CLAUDE_CODE_USE_BEDROCK=1` and the AWS credentials (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or `AWS_SHARED_CREDENTIALS_FILE` / `AWS_CONFIG_FILE`) | Claude runs through Bedrock. Not available on a hosted run, which removes the AWS variables |
 
-One gateway serving both providers is the third shape: point both base URLs at
-it and set both keys, even when the key value is the same.
+One gateway serving both providers is the "both sides" shape: point both base
+URLs at it and set both keys, even when the key value is the same.
 
 | Variable             | Issuer                | Where to obtain                                                             | Format              |
 |----------------------|-----------------------|-----------------------------------------------------------------------------|---------------------|
@@ -231,7 +236,7 @@ side is ever completed from the other.
 To pin models in split mode:
 
 ```bash
-export CLAUDE_MODEL=orchestration-model-id-on-the-anthropic-side
+export CLAUDE_MODEL=model-id-on-the-anthropic-side
 export CODEX_MODEL=model-id-on-the-openai-side
 ```
 
@@ -262,7 +267,7 @@ your own LiteLLM-compatible gateway (Vultr, TensorWave, on-prem, etc.) and
 pin models your gateway actually serves:
 
 ```bash
-export CLAUDE_MODEL=your-gateway-orchestration-model
+export CLAUDE_MODEL=your-gateway-claude-model
 export CODEX_MODEL=your-gateway-kernel-model
 ```
 
@@ -313,36 +318,10 @@ side is a second provider rather than part of the same gateway credential.
 
 ## Path environment
 
-These are *not* secrets. You normally do not hand-export
-`INFERENCE_SUITE_TOOL_CACHE` — `install.sh` and its chained
-kernel-agent installer clone, stage and pin the open-source tools when missing.
-Runtime paths are persisted into `.env` by the installer; the CLI preflight
-loads them and derives `PATH` / `LD_LIBRARY_PATH` from `ROCM_PATH` /
-`VIRTUAL_ENV` / `VLLM_VENV_ROOT` at launch, so no separate file needs sourcing.
-
-### Workspace variables
-
-| Variable               | Set by operator? | Default                                          | Description                                                                                                      |
-|------------------------|------------------|--------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
-| `USER_DATA_PATH`       | recommended      | `/workspace/hyperloom` if `/workspace` is writable, else `<cwd>/session` | Writable root for session dirs, `runtime/` and `logs/`. Bare-metal hosts without a writable `/workspace` take the second form, which is also what setup offers. |
-| `REPO_ROOT`            | rarely           | auto-detected from script location               | This Hyperloom checkout. Locates `.env`, skills, scripts.                                                        |
-| `KERNEL_AGENT_ENV`     | rarely           | `${TMPDIR:-/tmp}/hyperloom-<uid>-<key>/kernel-agent.env.sh` | Output of `install.sh`; exports resolved paths, LLM aliases and the Anthropic credentials. Kept on the container's own disk in a mode-`0700` directory, never under `USER_DATA_PATH`; see [Environment variables](environment-variables.md). |
-| `HYPERLOOM_RUNTIME_DIR`| rarely           | `$USER_DATA_PATH/runtime`                        | Shared runtime tree (Recipe KB bookkeeping); no credentials.                                                     |
-
-### Dependency checkout variables
-
-Open-source dependencies default under `HYPERLOOM_CACHE_DIR`
-(`$REPO_ROOT/.cache`). The cache is
-repo-local and writable, so open-source runs need no privileged `/opt` mount.
-
-Leave these variables unset unless you maintain your own checkouts. An
-explicit path pointing at a missing directory fails preflight.
-
-| Variable                     | Set by operator? | Default / auto-clone target                                | Description                                                                                                         |
-|------------------------------|------------------|------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
-| `HYPERLOOM_CACHE_DIR`        | rarely           | `$REPO_ROOT/.cache`                                        | Writable, repo-local root for open-source deps and the InferenceSuite tool cache. |
-| `INFERENCEX_PATH`            | optional         | unset                                                      | An [SemiAnalysisAI/InferenceX](https://github.com/SemiAnalysisAI/InferenceX) checkout of your own, read for reference launch scripts. Benchmark rounds run the client staged in `INFERENCE_SUITE_TOOL_CACHE` instead; nothing clones it. |
-| `INFERENCE_SUITE_TOOL_CACHE` | rarely            | `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/inference-suite-tools`| Tool cache holding the pinned InferenceX client, GSM8K task and AgentX harness that every benchmark round reads; `install.sh` stages it.                |
+Paths are not secrets. `USER_DATA_PATH`, `REPO_ROOT`, `KERNEL_AGENT_ENV`,
+`HYPERLOOM_RUNTIME_DIR`, `HYPERLOOM_CACHE_DIR`, `INFERENCEX_PATH`,
+`INFERENCE_SUITE_TOOL_CACHE` and the files the installer writes are described on
+[Path variables](environment-variables/env-vars-paths.md).
 
 ---
 

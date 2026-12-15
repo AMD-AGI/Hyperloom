@@ -161,10 +161,8 @@ def _dedupe_existing_dirs(candidates: list[Path], unreadable: list[str] | None =
 
 
 def _serving_context() -> tuple[Path, Path] | None:
-    """This process's aiter package root and runtime ``jit/build``; ``INFERENCE_OPTIMIZER_AITER_JIT_DIR`` names both."""
-    return resolve_serving_context(
-        os.environ.get("INFERENCE_OPTIMIZER_AITER_JIT_DIR"), jit_probe_paths=AITER_JIT_PROBE_PATHS
-    )
+    """This process's aiter package root and runtime ``jit/build``; ``HYPERLOOM_AITER_JIT_DIR`` names both."""
+    return resolve_serving_context(os.environ.get("HYPERLOOM_AITER_JIT_DIR"), jit_probe_paths=AITER_JIT_PROBE_PATHS)
 
 
 def _runtime_jit_dirs() -> list[Path]:
@@ -196,7 +194,7 @@ def _resolve_lock_sweep_dirs(aiter_jit_dir: Path | None, unreadable: list[str] |
     if aiter_root and os.environ.get("AITER_JIT_DIR", ""):
         # Forge sets both variables for a private attempt.
         return _dedupe_existing_dirs([*candidates, *_runtime_jit_dirs()], unreadable)
-    override = os.environ.get("INFERENCE_OPTIMIZER_AITER_JIT_DIR", "").strip()
+    override = os.environ.get("HYPERLOOM_AITER_JIT_DIR", "").strip()
     if override:
         override_path = Path(override)
         # Preserve the legacy explicit-override contract: callers use this variable to constrain a diagnostic/test

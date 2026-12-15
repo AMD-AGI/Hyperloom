@@ -22,7 +22,7 @@ def _seed_base_envs(tmp_path, monkeypatch, envs):
     sd = tmp_path / "session"
     sd.mkdir(parents=True, exist_ok=True)
     freeze_session_base(sd, env=envs)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(sd))
+    monkeypatch.setenv("HYPERLOOM_CURRENT_SESSION_DIR", str(sd))
 
 
 def _stub_server_arg_injectors(monkeypatch):

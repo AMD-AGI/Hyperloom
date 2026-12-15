@@ -8,7 +8,7 @@ import pytest
 
 from hyperloom.contracts.measurement import AttachmentRef
 from hyperloom.hosted.mcp_server import ToolError
-from hyperloom.contracts.toolbox import SCOPE_SPECIALIST, RequestRejected
+from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.rulegate.fix_case import FIX_CASE_ID, FixCase, read_case
 from hyperloom.specialist.fix_tools import register_fix_tools
 
@@ -31,8 +31,8 @@ class _Server:
     def __init__(self) -> None:
         self.tools = {}
 
-    def register(self, name, *, description, schema, handler, scopes):
-        self.tools[name] = SimpleNamespace(schema=schema, handler=handler, scopes=scopes)
+    def register(self, name, *, description, schema, handler):
+        self.tools[name] = SimpleNamespace(schema=schema, handler=handler)
 
     async def call(self, name: str, **arguments):
         context = SimpleNamespace(principal=SimpleNamespace(branch="s1"))
@@ -57,11 +57,10 @@ async def test_a_case_is_stored_as_the_attachment_a_test_carries(rig):
     assert read_case(data) == FixCase(SCRIPT, DIAGNOSIS)
 
 
-async def test_the_tool_is_a_specialist_s_and_takes_exactly_a_script_and_a_diagnosis(rig):
+async def test_the_tool_takes_exactly_a_script_and_a_diagnosis(rig):
     server, _writer = rig
     tool = server.tools["fix_case"]
 
-    assert tool.scopes == frozenset({SCOPE_SPECIALIST})
     assert (set(tool.schema["required"]), tool.schema["additionalProperties"]) == ({"repro_sh", "diagnosis"}, False)
 
 

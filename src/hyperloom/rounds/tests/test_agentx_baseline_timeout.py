@@ -15,7 +15,7 @@ def _clear(monkeypatch):
         "AGENTX_WARMUP_GRACE_PERIOD",
         "AGENTX_WARMUP_GRACE_CONC",
         "CONC",
-        "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC",
+        "HYPERLOOM_BENCHMARK_TIMEOUT_SEC",
     ):
         monkeypatch.delenv(key, raising=False)
 

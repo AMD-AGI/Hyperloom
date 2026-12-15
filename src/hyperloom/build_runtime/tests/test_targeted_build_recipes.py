@@ -55,7 +55,7 @@ class FakeIsolation:
         self.worktree_dir = worktree_dir
         self.venv_dir = venv_dir
 
-    def prepare_candidate_workspace(self, candidate, *, repo_url, work_dir, index):
+    def prepare_candidate_workspace(self, ref, *, repo_url, work_dir, index):
         self.venv_dir.mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(worktree_dir=self.worktree_dir, venv_dir=self.venv_dir)
 
@@ -98,7 +98,7 @@ def _patch_aiter_isolation(monkeypatch, tmp_path):
 
     fake = FakeIsolation(worktree, venv)
 
-    import hyperloom.agents.framework.isolation as iso_mod
+    import hyperloom.build_runtime.isolation as iso_mod
 
     monkeypatch.setattr(iso_mod, "_run_git", lambda *a, **kw: None)
     monkeypatch.setattr(iso_mod, "_run_subprocess", lambda *a, **kw: None)
@@ -191,7 +191,7 @@ def _sglang_python_dir(worktree):
 
 
 def _patch_isolation(monkeypatch, worktree, venv):
-    import hyperloom.agents.framework.isolation as iso_mod
+    import hyperloom.build_runtime.isolation as iso_mod
 
     monkeypatch.setattr(iso_mod, "_run_git", lambda *a, **kw: None)
     monkeypatch.setattr(iso_mod, "_run_subprocess", lambda *a, **kw: None)
@@ -364,13 +364,13 @@ def test_aiter_build_no_live_tree_mutation(monkeypatch, tmp_path):
     for env in install_envs:
         home = env.get("HOME", "")
         aiter_root = env.get("AITER_ROOT_DIR", "")
-        jit = env.get("INFERENCE_OPTIMIZER_AITER_JIT_DIR", "")
+        jit = env.get("HYPERLOOM_AITER_JIT_DIR", "")
         if aiter_root:
             assert os.path.expanduser("~/.aiter") not in aiter_root
         if jit:
             assert os.path.expanduser("~") not in jit or "attempt" in jit
         attempt_root = str(tmp_path / "attempt")
-        for key, val in [("HOME", home), ("AITER_ROOT_DIR", aiter_root), ("INFERENCE_OPTIMIZER_AITER_JIT_DIR", jit)]:
+        for key, val in [("HOME", home), ("AITER_ROOT_DIR", aiter_root), ("HYPERLOOM_AITER_JIT_DIR", jit)]:
             if val:
                 assert attempt_root in val
 
@@ -939,7 +939,7 @@ def _failing_on(needle, exc, ok_run):
 
 def _run_recipe(recipe, monkeypatch, tmp_path, *, stage, exc):
     """Run a recipe with ``exc`` injected at ``stage`` (a ``_STAGES`` key or the vLLM build-requires pre-install)."""
-    import hyperloom.agents.framework.isolation as iso_mod
+    import hyperloom.build_runtime.isolation as iso_mod
 
     build, make_action, make_run = _RECIPES[recipe]
     wt = tmp_path / "wt"
@@ -1035,7 +1035,7 @@ def test_build_system_requires_propagates_an_unexpected_parser_failure(monkeypat
 
 @pytest.fixture
 def _room_on_disk(monkeypatch):
-    import hyperloom.agents.framework.isolation as iso_mod
+    import hyperloom.build_runtime.isolation as iso_mod
 
     monkeypatch.setattr(iso_mod, "disk_preflight", _noop_disk)
 

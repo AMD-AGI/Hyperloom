@@ -91,7 +91,7 @@ output-throughput grading.
 | Variable                       | Default                       | Description                                                                                                                                                                                       |
 |--------------------------------|-------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `HYPERLOOM_PERF_NOISE_PCT`     | `5.0`                         | Noise band in percent applied to the guards. A candidate whose slow tail, total token throughput or decode speed sits within this band of the anchor is not considered worse on that axis; the median has its own fixed bar and is not subject to the band. The default is the top of the 1–5% run-to-run noise upstream records for this workload. An unparseable value raises `EnvValueError` naming the variable, rather than grading against a band nobody chose. |
-| `HYPERLOOM_AGENTX_EARLY_STOP`  | `shadow`                      | AgentX checkpoint after 1800 s of profiling: the round's median interactivity over the requests finished by then, against the reference's own first 1800 s. The ruling is written to `agentx_checkpoint.json` in the round's slot. `enforce` stops an explore test that trails by more than 2%; `shadow` only writes the ruling; `off` skips the checkpoint. Any other value raises `EnvValueError`. A reference measured without a checkpoint median is never compared. A session reads it once at start, keeps the mode in `MB-manifest.json`, and judges only explore tests under `p50_interactivity`; see [Run a multi-branch session](../../how-to/run-multibranch.md#environment). |
+| `HYPERLOOM_AGENTX_EARLY_STOP`  | `shadow`                      | AgentX checkpoint after 1800 s of profiling: the round's median interactivity over the requests finished by then, against the reference's own first 1800 s. The ruling is written to `agentx_checkpoint.json` in the round's slot. `enforce` stops an explore test that trails by more than 2%; `shadow` only writes the ruling; `off` skips the checkpoint. Any other value raises `EnvValueError`. A reference measured without a checkpoint median is never compared. A session reads it once at start, keeps the mode in `MB-manifest.json`, and judges only explore tests under `p50_interactivity`; see [Run a Hyperloom session](../../how-to/run-multibranch.md#environment). |
 
 ## MLPerf agentic backend
 
@@ -112,7 +112,7 @@ every candidate to the harness's inline accuracy (`scores.json` `score`) against
 baseline's smoke score, within the usual accuracy tolerance. A round with
 unscored turns, or over the 10% error-rate ceiling, fails that gate. A baseline
 without a fully scored inline accuracy stops the session
-(`baseline_accuracy_failed`), so the gate is never left without a reference.
+(`prelude_baseline_failed`), so the gate is never left without a reference.
 
 Search runs the 150-trajectory smoke set. The canonical 613-trajectory
 submission is not run by Hyperloom: run `run_agentic.sh full` and upstream
@@ -135,7 +135,7 @@ harness requests, on the round's `PORT`, which the harness is given.
 | `MLPERF_AGENTIC_HARDWARE` | The session's GPU type (`$GPU_TYPE`) | Hardware key passed to `run_agentic.sh`. With neither set, the point is refused in suite config. |
 
 Preflight also refuses a non-SGLang framework and a model path that is not
-Kimi. With `INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC` unset, the benchmark cap
+Kimi. With `HYPERLOOM_BENCHMARK_TIMEOUT_SEC` unset, the benchmark cap
 defaults to `trajectories × 26 s × 2 + 1800 s` (26 s per trajectory measured on
 8×MI355X at concurrency 16, doubled for a cold first round, plus boot), and never
 below the stock 7800 s: about 9600 s for smoke and 33,700 s for `full`.
@@ -147,9 +147,9 @@ image identity, required for custom models.
 Canonical replay warms up 11 requests per lane plus one probe before it opens its
 fixed profiling window, so its round grows with the concurrency being measured
 while the window does not. That shape is fixed by `CANON_WARMUP_PER_LANE` and
-`CANON_PROFILING_WINDOW_SEC` in `hyperloom.common.agentx_workload`; Hyperloom
+`CANON_PROFILING_WINDOW_SEC` in `hyperloom.rounds.agentx_workload`; Hyperloom
 composes only `CONC`, and the numbers below have to be re-measured when either moves. With
-`INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC` unset and a `CONC` pinned, the cap
+`HYPERLOOM_BENCHMARK_TIMEOUT_SEC` unset and a `CONC` pinned, the cap
 defaults to `(11 × CONC + 1) × 20 s + 3640 s + 300 s + 1800 s` (20 s per warmup
 request, sized to the slowest rung of one 8×MI355X sweep -- 18.8 s at `CONC` 20 --
 with about 6% over it, plus the `metric_window_s` window, metrics finalisation and

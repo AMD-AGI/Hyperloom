@@ -23,7 +23,7 @@ _MEASURED = {
 
 def _workspace(tmp_path: Path, export: dict | None) -> Path:
     """An AgentX run_dir whose client left ``export`` as aiperf's summary, one level below the run_dir."""
-    from hyperloom.common.tests.test_round_measurement import _agentx
+    from hyperloom.rounds.tests.test_round_measurement import _agentx
     from inference_suite.contracts import RunLayout
 
     run_dir = tmp_path / "run"

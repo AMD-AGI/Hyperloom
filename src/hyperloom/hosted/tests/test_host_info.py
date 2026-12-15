@@ -16,7 +16,7 @@ import pytest
 from hyperloom_common.child_env import without_credentials
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.hosted import host_info
-from hyperloom.hosted.host_info import HostGroup, HostInfoError, Var, read_host_info, take_host_info
+from hyperloom.hosted.host_info import GrantRuntime, HostGroup, HostInfoError, Var, read_host_info, take_host_info
 from hyperloom.sandbox import socket
 
 #: Every host-only input whose value is a credential.
@@ -309,10 +309,24 @@ def test_the_grant_limits_are_optional_and_read_when_set(env):
     assert dataclasses.asdict(read_host_info(env).grant_limits) == _GRANT
 
 
-def test_a_total_the_host_did_not_state_is_none_and_an_unknown_key_is_ignored(env):
-    env[Var.GRANT_LIMITS] = json.dumps({"max_gpus": 8, "roles": {"dev": 1}})
-    limits = read_host_info(env).grant_limits
-    assert (limits.max_gpus, limits.max_sandboxes, limits.gpu_hours, limits.max_runtime_sec) == (8, None, None, None)
+def test_an_unknown_key_of_the_grant_is_ignored(env):
+    env[Var.GRANT_LIMITS] = json.dumps({**_GRANT, "roles": {"dev": 1}})
+    assert dataclasses.asdict(read_host_info(env).grant_limits) == _GRANT
+
+
+def test_a_grant_that_states_only_its_runtime_is_read_as_a_runtime_grant(env):
+    env[Var.GRANT_LIMITS] = json.dumps({"max_runtime_sec": 7200})
+    info = read_host_info(env)
+    assert info.grant_limits == GrantRuntime(7200)
+    with pytest.raises(ValueError, match="states only max_runtime_sec"):
+        info.sandbox_grant()
+
+
+def test_a_grant_that_states_some_of_its_totals_is_refused_naming_the_others(env):
+    env[Var.GRANT_LIMITS] = json.dumps({"max_sandboxes": 2, "max_gpus": 8})
+    with pytest.raises(HostInfoError) as raised:
+        read_host_info(env)
+    assert "states no max_runtime_sec, gpu_hours" in raised.value.invalid[Var.GRANT_LIMITS]
 
 
 @pytest.mark.parametrize(
@@ -320,10 +334,11 @@ def test_a_total_the_host_did_not_state_is_none_and_an_unknown_key_is_ignored(en
     [
         ("not json", "is not valid JSON"),
         ("[1, 2]", "must be a JSON object"),
-        ('{"max_gpus": -1}', "max_gpus must be a number >= 0"),
-        ('{"gpu_hours": "12"}', "gpu_hours must be a number >= 0"),
-        ('{"max_sandboxes": true}', "max_sandboxes must be a number >= 0"),
-        ('{"max_runtime_sec": 1.5}', "max_runtime_sec must be a whole number"),
+        (json.dumps({**_GRANT, "max_gpus": -1}), "max_gpus must be a number >= 1"),
+        (json.dumps({**_GRANT, "gpu_hours": "12"}), "gpu_hours must be a number > 0"),
+        (json.dumps({**_GRANT, "max_sandboxes": True}), "max_sandboxes must be a number >= 1"),
+        (json.dumps({**_GRANT, "max_runtime_sec": 1.5}), "max_runtime_sec must be a whole number"),
+        (json.dumps({**_GRANT, "max_gpus": 0}), "a grant has at least one sandbox, one GPU"),
     ],
 )
 def test_malformed_grant_limits_are_refused_with_the_reason(env, value, reason):

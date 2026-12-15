@@ -138,9 +138,6 @@ def apply_launch_changes(
     from .spec_decode_pin import refuse_unpinned_speculative_change
 
     agentx = benchmark["agentx"]
-    if not isinstance(agentx, dict):
-        agentx = {"enabled": True}
-        benchmark["agentx"] = agentx
     launch = agentx.setdefault("launch_overrides", {"version": 1})
     accepted_args = _launch_server_args(launch)
     accepted_envs = _launch_envs(benchmark, launch)

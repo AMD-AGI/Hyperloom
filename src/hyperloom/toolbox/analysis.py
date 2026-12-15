@@ -28,6 +28,7 @@ from typing import Any, Protocol
 
 import yaml
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.contracts.blackboard.interfaces import NotRecorded, RecordSearch, UnknownRequest
 from hyperloom.contracts.blackboard.records import TestRecord
@@ -44,14 +45,6 @@ from hyperloom.toolbox.tools.upstream_pr import UPSTREAM_PR_TOOL, build_search
 
 #: The ceiling of what a specialist may start; the toolbox serves those of them its registry holds, never more.
 ANALYSIS_TOOLS = (TRACE_TOOL, KNOB_TUNE_TOOL, UPSTREAM_PR_TOOL)
-CODE_TOOL_NOT_ALLOWED = "tool_not_allowed"
-CODE_SERVER_OWNED_PARAM = "server_owned_param"
-CODE_COMMIT_UNKNOWN = "commit_unknown"
-CODE_PROFILE_UNVERIFIED = "profile_request_unverified"
-CODE_PROFILE_REQUIRED = "profile_required"
-CODE_NO_EXECUTOR = "no_tool_executor"
-CODE_TOOL_UNAVAILABLE = "tool_unavailable_on_backend"
-CODE_PROFILE_WITHOUT_TRACE = "profile_without_trace"
 TRACE_INPUT_PARAM = "trace_input"
 #: The YAML the grid runner wrote for each point a test ran, in the test's landed directory.
 _POINT_CONFIG_GLOB = "variant_*/config.yaml"
@@ -85,10 +78,10 @@ async def _head(repo: ExperimentRepo, branch: str) -> str:
         head = await repo.head(branch)
     except Exception as exc:  # the repository knows no such branch, or cannot be read: there is no commit to profile
         raise RequestRejected(
-            f"the head commit of branch {branch!r} cannot be read: {exc}", CODE_COMMIT_UNKNOWN
+            f"the head commit of branch {branch!r} cannot be read: {exc}", RejectionCode.COMMIT_UNKNOWN
         ) from exc
     if not head:
-        raise RequestRejected(f"branch {branch!r} has no head commit", CODE_COMMIT_UNKNOWN)
+        raise RequestRejected(f"branch {branch!r} has no head commit", RejectionCode.COMMIT_UNKNOWN)
     return head
 
 
@@ -109,7 +102,7 @@ async def _verified_profile(
             return record
     raise RequestRejected(
         f"{request_id!r} is not a profile test of {commit}, the head commit of branch {branch!r}",
-        CODE_PROFILE_UNVERIFIED,
+        RejectionCode.PROFILE_REQUEST_UNVERIFIED,
     )
 
 
@@ -130,14 +123,15 @@ def _trace_input(record: TestRecord, root: Path | None) -> str:
     location = record.result.profile_location if record.result is not None else ""
     if not location:
         raise RequestRejected(
-            f"profile test {record.request_id!r} left no trace location to analyse", CODE_PROFILE_WITHOUT_TRACE
+            f"profile test {record.request_id!r} left no trace location to analyse", RejectionCode.PROFILE_WITHOUT_TRACE
         )
     if root is None:
         return location
     resolved = _in_session(location, root)
     if resolved is None:
         raise RequestRejected(
-            f"the trace location of profile test {record.request_id!r} leaves the session", CODE_PROFILE_WITHOUT_TRACE
+            f"the trace location of profile test {record.request_id!r} leaves the session",
+            RejectionCode.PROFILE_WITHOUT_TRACE,
         )
     return str(resolved)
 
@@ -235,13 +229,15 @@ async def analysis_request(
     """
     if ask.tool not in ANALYSIS_TOOLS:
         allowed = f"{', '.join(ANALYSIS_TOOLS[:-1])} and {ANALYSIS_TOOLS[-1]}"
-        raise RequestRejected(f"a specialist starts only {allowed} here, not {ask.tool!r}", CODE_TOOL_NOT_ALLOWED)
+        raise RequestRejected(
+            f"a specialist starts only {allowed} here, not {ask.tool!r}", RejectionCode.TOOL_NOT_ALLOWED
+        )
     owned = sorted(_SERVER_OWNED_PARAMS & set(ask.params))
     if owned:
         raise RequestRejected(
             f"{', '.join(owned)} in params is set by the server (from the branch's own commit, or the profile test it "
             "names), not by the caller",
-            CODE_SERVER_OWNED_PARAM,
+            RejectionCode.SERVER_OWNED_PARAM,
         )
     if ask.tool == UPSTREAM_PR_TOOL:
         return _pr_search_request(ask)
@@ -250,7 +246,7 @@ async def analysis_request(
     if not ask.profile_request_id:
         raise RequestRejected(
             f"{ask.tool} reads the trace of a profile test: name the profile test with profile_request_id",
-            CODE_PROFILE_REQUIRED,
+            RejectionCode.PROFILE_REQUIRED,
         )
     commit = await _head(repo, ask.branch)
     record = await _verified_profile(records, ask.branch, commit, ask.profile_request_id)

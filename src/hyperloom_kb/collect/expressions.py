@@ -16,12 +16,13 @@ than on the first document that reaches it.
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+from hyperloom_common import jsonio
 
 Scope = Mapping[str, Any]
 
@@ -58,13 +59,7 @@ def truth(value: Any) -> bool:
 
 def canonical_json(value: Any) -> str:
     try:
-        return json.dumps(
-            value,
-            ensure_ascii=False,
-            allow_nan=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        return jsonio.canonical_json(value)
     except (TypeError, ValueError) as exc:
         raise EvaluationError(f"value is not canonical JSON: {exc}") from exc
 

@@ -245,6 +245,8 @@ def fp8_is_per_channel_per_token(model_path: str) -> bool:
 
 _MLA_KEYS = ("kv_lora_rank", "qk_rope_head_dim", "qk_nope_head_dim", "q_lora_rank")
 _MOE_EXPERT_KEYS = ("num_experts", "n_routed_experts", "num_local_experts")
+# Routed experts activated per token: the canonical spelling first, then the ones Kimi-K3, Gemma-4 and others use.
+_EXPERTS_PER_TOKEN_KEYS = ("num_experts_per_tok", "num_experts_per_token", "top_k_experts", "moe_topk")
 _SHARED_EXPERT_KEYS = ("n_shared_experts", "num_shared_experts", "moe_num_shared_experts")
 # Each family names its multi-token-prediction layer count differently (DeepSeek/GLM, Qwen3.5, MiniMax).
 _MTP_LAYER_KEYS = ("num_nextn_predict_layers", "mtp_num_hidden_layers", "num_mtp_modules")
@@ -277,9 +279,7 @@ def _derive_attention_type(cfg: dict) -> str:
     if any(cfg.get(k) for k in _MLA_KEYS):
         return "MLA"
     heads = to_int(cfg.get("num_attention_heads")) or 0
-    kv_raw = cfg.get("num_key_value_heads")
-    kv = to_int(kv_raw) if kv_raw is not None else heads
-    kv = kv or 0
+    kv = kv_heads(cfg)
     if heads <= 0 or kv <= 0:
         return ""
     if kv == 1:
@@ -389,15 +389,45 @@ def _derive_model_family(model_type: str, model_path: str) -> str:
     return mt.split("_")[0]
 
 
+def first_config_int(cfg: dict, *keys: str) -> int:
+    """The first non-zero integer any of the alias ``keys`` carries in ``cfg``, or 0."""
+    for key in keys:
+        value = to_int(cfg.get(key))
+        if value:
+            return value
+    return 0
+
+
+def routed_experts(cfg: dict) -> int:
+    """The routed-expert count of a merged config (:func:`merge_config_scopes`), across its spellings; 0 for dense."""
+    return first_config_int(cfg, *_MOE_EXPERT_KEYS)
+
+
+def experts_per_token(cfg: dict) -> int:
+    """The routed experts each token activates, across its spellings; 0 when none is named."""
+    return first_config_int(cfg, *_EXPERTS_PER_TOKEN_KEYS)
+
+
+def kv_heads(cfg: dict) -> int:
+    """The key/value head count: ``num_key_value_heads`` when stated, else every attention head (multi-head)."""
+    kv_raw = cfg.get("num_key_value_heads")
+    return (to_int(kv_raw) if kv_raw is not None else to_int(cfg.get("num_attention_heads"))) or 0
+
+
+def head_dim(cfg: dict) -> int:
+    """``head_dim`` as stated, else ``hidden_size // num_attention_heads``; 0 when neither answers."""
+    stated = to_int(cfg.get("head_dim"))
+    if stated:
+        return stated
+    hidden, heads = to_int(cfg.get("hidden_size")), to_int(cfg.get("num_attention_heads"))
+    return hidden // heads if hidden and heads else 0
+
+
 def _attention_shape(cfg: dict) -> dict:
     """The attention head counts and head dimension this config states or implies."""
     heads = to_int(cfg.get("num_attention_heads")) or 0
-    kv_raw = cfg.get("num_key_value_heads")
-    kv = (to_int(kv_raw) if kv_raw is not None else heads) or 0
-    head_dim = to_int(cfg.get("head_dim"))
-    hidden = to_int(cfg.get("hidden_size"))
-    if not head_dim and hidden and heads:
-        head_dim = hidden // heads
+    kv = kv_heads(cfg)
+    dim = head_dim(cfg)
     shape: dict = {}
     attn = _derive_attention_type(cfg)
     if attn:
@@ -406,18 +436,9 @@ def _attention_shape(cfg: dict) -> dict:
         shape["num_attention_heads"] = heads
     if kv:
         shape["num_key_value_heads"] = kv
-    if head_dim:
-        shape["head_dim"] = head_dim
+    if dim:
+        shape["head_dim"] = dim
     return shape
-
-
-def _first_int_under(cfg: dict, keys) -> int:
-    """The first non-zero integer any of these keys carries, or 0."""
-    for key in keys:
-        value = to_int(cfg.get(key))
-        if value:
-            return value
-    return 0
 
 
 def _moe_shape(cfg: dict) -> dict:
@@ -426,8 +447,8 @@ def _moe_shape(cfg: dict) -> dict:
     Shared-expert detection is reported only alongside ``is_moe``, so a dense
     model carrying a shared-looking key is not read as having one.
     """
-    num_experts = _first_int_under(cfg, _MOE_EXPERT_KEYS)
-    experts_per_tok = to_int(cfg.get("num_experts_per_tok")) or 0
+    num_experts = routed_experts(cfg)
+    experts_per_tok = experts_per_token(cfg)
     shape: dict = {"is_moe": num_experts > 0}
     if num_experts > 0:
         shape["num_experts"] = num_experts
@@ -435,7 +456,7 @@ def _moe_shape(cfg: dict) -> dict:
         shape["num_experts_per_tok"] = experts_per_tok
     if not shape["is_moe"]:
         return shape
-    num_shared = _first_int_under(cfg, _SHARED_EXPERT_KEYS)
+    num_shared = first_config_int(cfg, *_SHARED_EXPERT_KEYS)
     shared_evidence = (
         num_shared > 0 or bool(cfg.get("shared_expert_intermediate_size")) or bool(cfg.get("shared_experts"))
     )
@@ -476,7 +497,7 @@ def summarize_model_config(model_path: str) -> dict:
 
     out.update(_moe_shape(cfg))
     # Always written, so an absent key marks a summary that predates the field, not a model without MTP.
-    out["mtp_layers"] = _first_int_under(cfg, _MTP_LAYER_KEYS)
+    out["mtp_layers"] = first_config_int(cfg, *_MTP_LAYER_KEYS)
 
     quant = _derive_quantization(cfg)
     if quant:

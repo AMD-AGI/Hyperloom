@@ -17,7 +17,7 @@ import pytest
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.hosted.mcp_server import McpPrincipal, ReplyCall
 from hyperloom.contracts.recipe import ComponentPatches, ConfigDelta, LaunchConfig, Recipe, RecipeDelta, apply
-from hyperloom.agent_runtime.agent_runner import AgentEnded, AgentHandle, AgentStatus, LocalAgentRunner
+from hyperloom.specialist.launch.agent_runner import AgentEnded, AgentHandle, AgentStatus, LocalAgentRunner
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.lifecycle import BranchTask
@@ -42,7 +42,7 @@ from hyperloom.specialist.agent_session import (
 from hyperloom.specialist.dev_sandbox import DevLeases, DevLimits, LeaseTerm
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG, MODULE as CODEX_CLI
-from hyperloom.specialist.backends.dsh import PACKAGES as APP_PACKAGES
+from hyperloom.specialist.backends.base import PACKAGES as APP_PACKAGES
 from hyperloom.specialist.judging import NOTICE
 from hyperloom.specialist.runtime import SessionCrashed, SessionIdle, SessionStart, restart_notice
 from hyperloom.tests.branch_rig import branch_rig
@@ -57,10 +57,10 @@ ROOT = Recipe(
     LaunchConfig(server_args="--max-num-seqs 128"),
     components=(ComponentPatches("vllm", "https://github.com/vllm-project/vllm", "1" * 40),),
 )
-EXITED_WELL = AgentStatus("exited", 0, None)
+EXITED_WELL = AgentStatus("exited", 0)
 IDLE_TURNS = len(NUDGE_WAITS_S)
 NO_WAITS = (0.0,) * IDLE_TURNS
-LOST = AgentStatus("lost", None, None, error="no heartbeat for more than 300s")
+LOST = AgentStatus("lost", None, error="no heartbeat for more than 300s")
 
 
 class _Clock:
@@ -120,7 +120,7 @@ class _Runner:
             return self.done[n]
         ended = self.ends.pop(n, None)
         if ended is None:
-            return AgentStatus("running", None, None)
+            return AgentStatus("running", None)
         self.clock.now += ended[1]
         self.done[n] = ended[0]
         return ended[0]
@@ -128,7 +128,7 @@ class _Runner:
     async def cancel(self, handle):
         self.cancelled.append(handle.pid - FIRST_PID)
         if handle.pid - FIRST_PID not in self.done:
-            self.ends.setdefault(handle.pid - FIRST_PID, (AgentStatus("exited", -9, None), 0.0))
+            self.ends.setdefault(handle.pid - FIRST_PID, (AgentStatus("exited", -9), 0.0))
 
     async def collect(self, handle):
         self.collected.append(handle.pid - FIRST_PID)
@@ -138,7 +138,7 @@ class _Tokens:
     def __init__(self) -> None:
         self.issued, self.revoked = [], []
 
-    def issue(self, branch, scopes):
+    def issue(self, branch):
         self.issued.append(branch)
         return SpecialistGrant("http://127.0.0.1:9/mcp", TOKEN_ENV, f"token-of-{branch}")
 
@@ -214,7 +214,7 @@ async def test_a_session_that_ends_as_it_should_is_followed_by_a_fresh_one(rig):
     await session.set_k(4)
     rig.runner.end(1, EXITED_WELL, 3600.0)
     await _until(lambda: len(rig.runner.specs) == 2, "a fresh session")
-    rig.runner.end(2, AgentStatus("exited", -9, None, timed_out=True), 6 * 3600.0)
+    rig.runner.end(2, AgentStatus("exited", -9, timed_out=True), 6 * 3600.0)
     await _until(lambda: len(rig.runner.specs) == 3, "a session after the deadline")
     await session.stop()
     await asyncio.wait_for(running, 1)
@@ -557,7 +557,7 @@ async def test_a_build_item_reaches_the_next_tool_reply_unless_that_reply_carrie
     box, driver = _building(rig)
     request_id = await box.submit_test(_native_test(rig))
     annotate = reply_inbox(lambda branch: rig.blackboard)
-    principal = McpPrincipal("specialist", BRANCH, BRANCH)
+    principal = McpPrincipal(BRANCH, BRANCH)
 
     def call(tool: str, **arguments) -> ReplyCall:
         return ReplyCall(principal, tool, arguments, is_error=False)
@@ -750,7 +750,7 @@ async def test_a_loss_after_a_session_that_worked_says_so(rig):
 
 @pytest.mark.parametrize(
     ("status", "seconds", "said"),
-    [(AgentStatus("exited", 1, None, error="auth failed"), 3600.0, "exited 1"), (EXITED_WELL, 30.0, "too soon")],
+    [(AgentStatus("exited", 1, error="auth failed"), 3600.0, "exited 1"), (EXITED_WELL, 30.0, "too soon")],
     ids=["error-exit", "too-soon"],
 )
 async def test_a_session_that_errs_or_ends_within_minutes_is_raised(rig, status, seconds, said):
@@ -853,7 +853,7 @@ async def test_a_real_session_feeds_its_cli_the_prompt_and_the_mcp_service(tmp_p
 
 
 _INIT = {"type": "system", "subtype": "init", "session_id": "from-the-cli"}
-CRASHED = AgentStatus("exited", 1, None, error="API Error: 529 overloaded")
+CRASHED = AgentStatus("exited", 1, error="API Error: 529 overloaded")
 
 
 def _call(context: int) -> dict:
@@ -1132,7 +1132,7 @@ async def test_a_resume_the_cli_refuses_at_once_falls_back_to_a_fresh_session_in
 
     refused = {"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 0}
     (rig.workspace / "process.log").write_text(json.dumps(refused) + "\n")
-    rig.runner.end(2, AgentStatus("exited", 1, None), 0.5)
+    rig.runner.end(2, AgentStatus("exited", 1), 0.5)
     await _until(lambda: len(rig.runner.specs) == 3, "a fresh launch")
     await session.stop()
     await asyncio.wait_for(running, 1)

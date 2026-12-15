@@ -25,6 +25,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from hyperloom_common.kb_store import MODEL_TYPE_LABEL
+from hyperloom.contracts.blackboard.vocab import StopCause, split_stop_reason
 from hyperloom.blackboard.rsi.archive import SearchTree, TreeBranch, TreeProbation
 from hyperloom.blackboard.rsi.history import (
     HORIZON_TESTS,
@@ -35,8 +36,6 @@ from hyperloom.blackboard.rsi.history import (
 from hyperloom.blackboard.rsi.report import NOT_AVAILABLE, number, share, table
 from hyperloom.blackboard.rsi.similarity import TaskConditions, workload_kind
 
-#: The cause the scheduler names a judge's stop by, before the reason the judge gave: its ``StopCause.JUDGE``.
-JUDGE_CAUSE = "judge"
 #: How few judged tests past a commit make a stop early.
 EARLY_STOP_TESTS = 2
 #: How much of a stop's reason a row of the audit keeps.
@@ -77,7 +76,7 @@ class StopRecord:
 
     @property
     def by_judge(self) -> bool:
-        return self.cause == JUDGE_CAUSE
+        return self.cause == StopCause.JUDGE
 
     @property
     def early(self) -> bool:
@@ -248,13 +247,13 @@ def _stop(branch: TreeBranch, closed_s: float, odds: StallOdds | None) -> StopRe
     judged = judged_tests(branch)
     since = max((when for when in _anchors(branch) if when <= closed_s), default=branch.opened_s)
     stalled = sum(1 for when in judged if since < when <= closed_s)
-    cause, said, reason = branch.stop_reason.partition(":")
+    cause, reason = split_stop_reason(branch.stop_reason)
     held = [item for item in branch.probations if since <= item.t_s <= closed_s]
     return StopRecord(
         branch=branch.name,
         stopped_min=closed_s / _MINUTE,
-        cause=cause.strip() if said else "",
-        reason=reason.strip() if said else branch.stop_reason,
+        cause=cause,
+        reason=reason,
         stalled_tests=stalled,
         stalled_min=(closed_s - since) / _MINUTE,
         commits=sum(1 for commit in branch.own_commits if commit.t_s <= closed_s),
@@ -340,7 +339,6 @@ def stall_study(trees: Sequence[SearchTree]) -> StallStudy:
 
 __all__ = [
     "EARLY_STOP_TESTS",
-    "JUDGE_CAUSE",
     "REASON_CHARS",
     "ProbationOutcome",
     "StallStudy",

@@ -16,10 +16,11 @@ import yaml
 from hyperloom_common.llm import deepseek_session
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.specialist.agent_session import TurnLog
-from hyperloom.specialist.backends import dsh_cli
-from hyperloom.specialist.backends.dsh import PACKAGES
+from hyperloom.specialist.backends import bridge, dsh_cli
+from hyperloom.specialist.backends.base import PACKAGES
 from hyperloom.specialist.backends.dsh_cli import READING_PATCH, UNATTENDED_OFF, WAITING_NOTE
-from hyperloom.specialist.backends.dsh_cli import Rows, Turn, prompt_of, result_row
+from hyperloom.specialist.backends.bridge import Rows, prompt_of
+from hyperloom.specialist.backends.dsh_cli import Turn, result_row
 from hyperloom.specialist.llm_usage import launch_usage
 
 SID, CHILD, MODEL = "0b9c3f6e-conversation", "session-of-a-sub-agent", "deepseek-v4-flash"
@@ -801,7 +802,7 @@ def test_a_model_call_or_a_tool_call_in_flight_is_said_in_the_log_while_it_waits
     stalls = threading.Event()
     monkeypatch.setattr(_Harness, "stalls", stalls)
     monkeypatch.setattr(_Harness, "stalls_in", stalls_in)
-    monkeypatch.setattr(dsh_cli, "IN_FLIGHT_ROW_S", 0.05)
+    monkeypatch.setattr(bridge, "IN_FLIGHT_ROW_S", 0.05)
     said = threading.Event()
     write = Rows.write
 

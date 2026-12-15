@@ -16,10 +16,10 @@ from hyperloom.contracts.recipe import ComponentPatches, PatchRef
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
     CompileError,
-    ComponentLayout,
     LocalBlobStore,
     PatchApplyError,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.jit.native.config import BuildStoreConfigError
 from hyperloom.measure.jit.native.needs import BuildNotReady
 from hyperloom.measure.jit.native.record import FAILED, LOG_NAME
@@ -57,7 +57,7 @@ from hyperloom.measure.runner.native.tests._native import (
 from hyperloom.measure.tests._native_llamacpp import git, llama_checkout
 from hyperloom.measure.tests._recipes import COMMIT, IMAGE, git_patch, put_patch, write_tree
 
-LAYOUT = ComponentLayout(COMPONENT, f"native/python/{COMPONENT}", native=("*.c",))
+LAYOUT = ComponentLayoutSpec.single(COMPONENT, f"native/python/{COMPONENT}", native=("*.c",))
 LLAMACPP_COMMIT = "e" * 40
 
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """What makes work stop: an absolute instant it must stop by, with the arithmetic that keeps it absolute, and the
-cooperative cancellation channel between the dispatcher and blocking work."""
+cooperative cancellation channel between the scheduler and blocking work."""
 
 from __future__ import annotations
 

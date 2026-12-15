@@ -18,10 +18,10 @@ import openai
 import pytest
 from claude_agent_sdk import ClaudeSDKError
 
+from hyperloom_common.llm.claude_oneshot import AnthropicCompletionRequest
 from hyperloom_common.llm.llm_config import (
     DEFAULT_CODEX_MODEL,
     DEFAULT_DEEPSEEK_HARNESS_MODEL,
-    AnthropicCompletionRequest,
     AnthropicMessageResult,
     ChatCompletionResult,
 )
@@ -85,14 +85,14 @@ async def test_a_reply_may_take_as_long_as_the_caller_allows_it(monkeypatch: pyt
 
     await llm.anthropic_completion(CALL, component="c", operation="judge")("sys", "user")
     await llm.anthropic_completion(
-        CALL, component="c", operation="patch_resolve", read_seconds=llm.MB_RESOLVER_READ_TIMEOUT_SECONDS
+        CALL, component="c", operation="patch_resolve", read_seconds=llm.RESOLVER_READ_TIMEOUT_SECONDS
     )("sys", "user")
 
     judge, resolver = asked
-    assert judge.timeout_s == llm.MB_LLM_READ_TIMEOUT_SECONDS
-    assert resolver.timeout_s == llm.MB_RESOLVER_READ_TIMEOUT_SECONDS > llm.MB_LLM_READ_TIMEOUT_SECONDS
+    assert judge.timeout_s == llm.LLM_READ_TIMEOUT_SECONDS
+    assert resolver.timeout_s == llm.RESOLVER_READ_TIMEOUT_SECONDS > llm.LLM_READ_TIMEOUT_SECONDS
     assert (judge.timeout.read, resolver.timeout.read) == (judge.timeout_s, resolver.timeout_s)
-    assert judge.timeout.connect == resolver.timeout.connect == llm.MB_LLM_CONNECT_TIMEOUT_SECONDS
+    assert judge.timeout.connect == resolver.timeout.connect == llm.LLM_CONNECT_TIMEOUT_SECONDS
 
 
 async def test_a_reply_may_be_as_long_as_the_caller_allows_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -101,12 +101,12 @@ async def test_a_reply_may_be_as_long_as_the_caller_allows_it(monkeypatch: pytes
     asked = _answering(monkeypatch, {})
 
     await llm.anthropic_completion(CALL, component="c", operation="judge")("sys", "user")
-    await llm.anthropic_completion(
-        CALL, component="c", operation="patch_resolve", max_tokens=llm.MB_RESOLVER_MAX_TOKENS
-    )("sys", "user")
+    await llm.anthropic_completion(CALL, component="c", operation="patch_resolve", max_tokens=llm.RESOLVER_MAX_TOKENS)(
+        "sys", "user"
+    )
 
     judge, resolver = asked
-    assert judge.max_tokens == llm.COMPLETION_MAX_TOKENS < resolver.max_tokens == llm.MB_RESOLVER_MAX_TOKENS
+    assert judge.max_tokens == llm.COMPLETION_MAX_TOKENS < resolver.max_tokens == llm.RESOLVER_MAX_TOKENS
 
 
 async def test_cache_writes_split_by_lifetime_are_priced_at_their_own_rates(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -303,7 +303,7 @@ async def test_a_chat_completions_call_asks_the_gateway_and_prices_the_reply(mon
     assert call["max_completion_tokens"] == llm.COMPLETION_MAX_TOKENS
     assert call["client"].closed
     timeout = call["client"].timeout
-    assert (timeout.connect, timeout.read) == (llm.MB_LLM_CONNECT_TIMEOUT_SECONDS, llm.MB_LLM_READ_TIMEOUT_SECONDS)
+    assert (timeout.connect, timeout.read) == (llm.LLM_CONNECT_TIMEOUT_SECONDS, llm.LLM_READ_TIMEOUT_SECONDS)
 
 
 async def test_a_chat_reply_cut_off_at_its_cap_stops_as_a_capped_message_does(monkeypatch: pytest.MonkeyPatch) -> None:

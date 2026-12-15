@@ -94,21 +94,19 @@ AGENTX_COLUMNS = {
 
 @dataclass(frozen=True)
 class FinalRecipe:
-    """The commit CLOSE publishes, its recipe, and where the patch and kernel files the recipe names are read from.
+    """The commit CLOSE publishes, its recipe, and the session's blob store, which every patch and kernel file the
+    recipe names is read from by its pinned sha256.
 
     ``metric`` is the recorded-value metric the session is graded on: output throughput for InferenceX, the
-    objective's metric for AgentX (only a key of :data:`AGENTX_COLUMNS` is published). With ``blobs`` (the session's
-    blob store) every file is read from it by its pinned sha256 and ``files_root`` is not read; without it the files
-    are taken from the checkout at ``files_root``. ``base_image_source`` says whether the recipe's base image was named
+    objective's metric for AgentX (only a key of :data:`AGENTX_COLUMNS` is published). ``base_image_source`` says whether the recipe's base image was named
     by the session's launcher or is the identity of the software stack it ran on.
     """
 
     commit_id: str
     recipe: Recipe
-    files_root: Path
     metric: str
     base_image_source: ImageSource
-    blobs: BlobStore | None = None
+    blobs: BlobStore
 
 
 def serving_identity(profile: SessionProfile) -> RecipeIdentity:
@@ -230,14 +228,12 @@ def _outputs(scope: RecipeScope) -> dict[str, bool]:
     return {"outputs_checked": False} if scope.identity_scheme == AGENTX else {}
 
 
-def stage_files(recipe: Recipe, files_root: Path, staging: Path, blobs: BlobStore | None = None) -> list[Artifact]:
-    """Stage each patch and kernel file under the ref ``value`` names it by; raises on a file the recipe does not pin.
-
-    The bytes come from ``blobs`` by sha256 when it is given, otherwise from the checkout at ``files_root``.
-    """
+def stage_files(recipe: Recipe, staging: Path, blobs: BlobStore) -> list[Artifact]:
+    """Stage each patch and kernel file, read from ``blobs`` by sha256, under the ref ``value`` names it by; raises on a
+    file the recipe does not pin."""
 
     def stage(path: str, ref: str, sha256: str) -> Artifact:
-        content = blobs.get(sha256) if blobs is not None else _checked_out(files_root / path)
+        content = blobs.get(sha256)
         found = hashlib.sha256(content).hexdigest()
         if found != sha256:
             raise RecipeError(f"{path} has sha256 {found}; the recipe pins {sha256}")
@@ -253,12 +249,6 @@ def stage_files(recipe: Recipe, files_root: Path, staging: Path, blobs: BlobStor
     ]
     artifacts.extend(stage(kernel.ref, kernel.ref, kernel.sha256) for kernel in recipe.kernels)
     return artifacts
-
-
-def _checked_out(source: Path) -> bytes:
-    if not source.is_file():
-        raise RecipeError(f"{source} is not in the checkout")
-    return source.read_bytes()
 
 
 def publish_final_recipe(
@@ -300,7 +290,7 @@ def publish_final_recipe(
     )
     with tempfile.TemporaryDirectory(prefix="hyperloom-multibranch-recipe-") as temporary:
         staging = Path(temporary)
-        bundle = KnowledgeBundle(knowledge, stage_files(final.recipe, final.files_root, staging, final.blobs))
+        bundle = KnowledgeBundle(knowledge, stage_files(final.recipe, staging, final.blobs))
         value = float(knowledge[metric])
         selection = KBSelectionProfile(scope, metric, value, objective, {metric: value})
         try:

@@ -11,18 +11,12 @@ one of three ways: a stop gate tripped, the child exited non-zero, or it wrote t
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping
 from pathlib import Path
 
 from inference_suite.contracts.config import ServerConfig
 from inference_suite.contracts.report import FailedStep
 from inference_suite.runtime.watch import Exited, Stop
-
-
-def inherited_env(server: ServerConfig) -> dict[str, str]:
-    """The host environment the round's children may see: the names ``server.env.inherit`` allows that are set."""
-    return {name: os.environ[name] for name in server.env_inherit if name in os.environ}
 
 
 def server_tp(server: ServerConfig) -> str:
@@ -52,4 +46,4 @@ def read_result(path: Path, what: str) -> Mapping[str, object] | Stop:
     return document
 
 
-__all__ = ["exit_stop", "inherited_env", "read_result", "server_tp"]
+__all__ = ["exit_stop", "read_result", "server_tp"]

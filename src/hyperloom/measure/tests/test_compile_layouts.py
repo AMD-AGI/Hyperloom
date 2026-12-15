@@ -14,12 +14,12 @@ import pytest
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
-    ComponentLayout,
     EnvironmentCompiler,
     LocalBlobStore,
     PackageBase,
     PatchApplyError,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.tests._recipes import IMAGE, git_patch, put_patch, recipe_with, write_tree
 
 OLD, NEW = "x = 1\n", "x = 2\n"
@@ -157,14 +157,14 @@ def test_every_layout_refuses_only_compiled_files_in_every_session_and_names_non
 def test_the_binary_names_of_aiter_are_refused_and_its_python_is_not(tmp_path):
     aiter = COMPONENT_LAYOUTS["aiter"]
 
-    assert aiter.spec.refused_by("aiter/jit/module_activation.so") == "*.so"
-    assert aiter.spec.refused_by("hsa/gfx942/pa/pa.co") == "*.co"
-    assert aiter.spec.refused_by("aiter/ops/mha.py") is None
-    assert aiter.spec.refused_by("csrc/kernels/activation_kernels.cu") is None
+    assert aiter.refused_by("aiter/jit/module_activation.so") == "*.so"
+    assert aiter.refused_by("hsa/gfx942/pa/pa.co") == "*.co"
+    assert aiter.refused_by("aiter/ops/mha.py") is None
+    assert aiter.refused_by("csrc/kernels/activation_kernels.cu") is None
 
 
 def test_a_layout_built_by_hand_is_one_package_section_that_refuses_nothing(tmp_path, blobs):
-    layout = ComponentLayout("sglang", "python/sglang")
+    layout = ComponentLayoutSpec.single("sglang", "python/sglang")
 
-    assert layout.spec.place("python/sglang/srt/a.py") is not None and layout.spec.place("python/other/a.py") is None
-    assert layout.spec.refused_by("python/sglang/srt/kernel.so") is None
+    assert layout.place("python/sglang/srt/a.py") is not None and layout.place("python/other/a.py") is None
+    assert layout.refused_by("python/sglang/srt/kernel.so") is None

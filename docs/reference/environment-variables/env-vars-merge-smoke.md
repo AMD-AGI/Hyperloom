@@ -2,11 +2,11 @@
 myst:
     html_meta:
         "description": "Merge smoke variable for Hyperloom: controls whether Python import smoke-testing runs on patched files before a test is given a sandbox or GPU cards."
-        "keywords": "Hyperloom, environment variables, merge smoke, HYPERLOOM_MERGE_SMOKE, byte-compile, import check, patched module, multi-branch"
+        "keywords": "Hyperloom, environment variables, merge smoke, HYPERLOOM_MERGE_SMOKE, byte-compile, import check, patched module"
 ---
 # Hyperloom Merge smoke
 
-Before a test that carries patches is given a sandbox or cards, the multi-branch toolbox (hosted and local) byte-compiles
+Before a test that carries patches is given a sandbox or cards, the toolbox (hosted and local) byte-compiles
 every Python file the test's patch stack changes and imports each patched component on CPU, with every GPU hidden and the
 point's server variables set. A file that does not compile, or, while the image's own copy imports, an `ImportError`
 (not `ModuleNotFoundError`) for a name a patched module lacks or an `AttributeError` raised on a patched module, fails

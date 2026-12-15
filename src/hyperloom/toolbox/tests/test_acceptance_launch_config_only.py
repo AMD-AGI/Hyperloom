@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.contracts.recipe import (
     ComponentChange,
@@ -26,9 +27,12 @@ from hyperloom.contracts.recipe import (
     Recipe,
     RecipeDelta,
 )
-from hyperloom.contracts.toolbox import LAUNCH_CONFIG_ONLY_CODE, REJECTION_CODES, RequestRejected
+from hyperloom.contracts.toolbox import RejectionCode, RequestRejected
 from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom.toolbox.tests.helpers import IMAGE, FakePlanner, FakeRepo, build, req
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 FRAMEWORK_REPO = "https://github.com/sgl-project/sglang"
 FRAMEWORK_REF = "9f5d8712" + "0" * 32
@@ -69,7 +73,7 @@ async def _code_of(
 
 
 def test_the_code_is_a_documented_rejection_code() -> None:
-    assert LAUNCH_CONFIG_ONLY_CODE in REJECTION_CODES
+    assert RejectionCode.LAUNCH_CONFIG_ONLY in _CODES
 
 
 @pytest.mark.parametrize("change", [WITH_PATCH, WITH_TABLE, WITH_COMPONENT], ids=["patch", "kernel_table", "component"])
@@ -77,12 +81,12 @@ def test_the_code_is_a_documented_rejection_code() -> None:
 async def test_a_candidate_that_holds_a_patch_a_kernel_table_or_a_new_component_is_refused_whatever_submits_it(
     tmp_path: Path, change: RecipeDelta, purpose: Purpose
 ) -> None:
-    assert await _code_of(tmp_path, change, purpose=purpose) == LAUNCH_CONFIG_ONLY_CODE
+    assert await _code_of(tmp_path, change, purpose=purpose) == RejectionCode.LAUNCH_CONFIG_ONLY
 
 
 async def test_a_change_to_settings_carried_with_a_patch_is_refused_whole(tmp_path: Path) -> None:
     both = dataclasses.replace(WITH_PATCH, config=SETTINGS.config)
-    assert await _code_of(tmp_path, both) == LAUNCH_CONFIG_ONLY_CODE
+    assert await _code_of(tmp_path, both) == RejectionCode.LAUNCH_CONFIG_ONLY
 
 
 async def test_the_refusal_names_what_the_recipe_holds_and_the_option(tmp_path: Path) -> None:
@@ -120,7 +124,7 @@ async def test_the_check_that_queues_nothing_refuses_as_a_submit_does(tmp_path: 
     rig = build(tmp_path, repo=FakeRepo(_root()), source_changes=False)
     with pytest.raises(RequestRejected) as refused:
         await rig.toolbox.check_test(req(purpose=Purpose.INTEGRATION, change=WITH_PATCH))
-    assert refused.value.code == LAUNCH_CONFIG_ONLY_CODE
+    assert refused.value.code == RejectionCode.LAUNCH_CONFIG_ONLY
     await rig.toolbox.check_test(req(purpose=Purpose.INTEGRATION, change=SETTINGS))
 
 
@@ -147,7 +151,7 @@ async def test_a_setting_that_names_a_file_under_the_session_directory_is_refuse
     with pytest.raises(RequestRejected) as refused:
         await Acceptance(setup, is_accepted=lambda _: True).prepare(req(change=_naming(written, where)))
 
-    assert refused.value.code == LAUNCH_CONFIG_ONLY_CODE
+    assert refused.value.code == RejectionCode.LAUNCH_CONFIG_ONLY
     assert f"a file of this session named by {named}" in refused.value.reason
 
 
@@ -172,6 +176,6 @@ async def test_the_recipe_is_judged_not_the_delta(tmp_path: Path) -> None:
     acceptance = Acceptance(setup, is_accepted=lambda _: True)
     with pytest.raises(RequestRejected) as refused:
         await acceptance.prepare(req(change=SETTINGS))
-    assert refused.value.code == LAUNCH_CONFIG_ONLY_CODE
+    assert refused.value.code == RejectionCode.LAUNCH_CONFIG_ONLY
     removed = RecipeDelta(components=(ComponentChange("sglang", remove_patches=(PATCH.path,)),))
     await acceptance.prepare(req(change=removed))

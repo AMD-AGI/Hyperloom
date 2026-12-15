@@ -49,7 +49,6 @@ from hyperloom.common.outside_facts.component_layout import (
     PACKAGE_BASE,
     TREE_BASE,
     ComponentLayoutSpec,
-    LayoutSection,
 )
 from hyperloom.contracts.measurement import AttachmentRef
 from hyperloom.contracts.recipe import (
@@ -77,6 +76,7 @@ from hyperloom.measure.jit.native.needs import (
     NativeStack,
     check_runtime_sources,
 )
+from hyperloom.measure.attachments import attachment_placeholder
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER
 from hyperloom.measure.jit.modules import (
     CONFIG_FILE,
@@ -94,10 +94,9 @@ from hyperloom.measure.framework.table_modules import named_table_modules
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.measure.user_tree import UserTreeError, session_tree
 from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
-from hyperloom_common.tunableop import DEVICE_ORDINALS
+from hyperloom_common.tunableop import DEVICE_ORDINALS, device_table_path
 
 
-ATTACH_PLACEHOLDER = "${HL_ATTACH:%s}"
 #: ``KernelArtifact.metadata["load"] = {"via": ..., ...}`` says how the service picks an artifact up. Only one form is supported:
 #: the file is attached and the named environment variable points at it (gemm tuning tables).
 KERNEL_LOAD_KEY = "load"
@@ -107,10 +106,9 @@ LOAD_VIA_ENV_FILE = "env_file"
 LOAD_ROWS_ONLY_KEY = "rows_only"
 #: Kernel kinds whose artifacts are loaded as files through a variable; others have no loading convention yet.
 LOADABLE_KERNEL_KINDS = frozenset({KernelKind.GEMM})
-#: Variables whose value PyTorch turns into one file per device: TunableOp reads ``<stem><ordinal><extension>`` (``x.csv``
-#: is read as ``x0.csv`` on device 0, ``x1.csv`` on device 1; the ordinal counts the devices the process sees, so a test
-#: on N cards reads 0..N-1). A table loaded through one of them is placed under the name the variable holds and under the
-#: name of each of the ``DEVICE_ORDINALS`` of a node, so a test on any number of its cards finds its file.
+#: Variables whose value PyTorch turns into one file per device (:func:`hyperloom_common.tunableop.device_table_path`). A
+#: table loaded through one of them is placed under the name the variable holds and under the name of each of the
+#: ``DEVICE_ORDINALS`` of a node, so a test on any number of its cards finds its file.
 PER_DEVICE_TABLE_ENVS = frozenset({TUNABLEOP_TABLE_ENV})
 TABLE_EXTENSION = ".csv"
 #: Directories an editable-installed source tree may live in and still count as part of the image.
@@ -202,38 +200,7 @@ class LocalBlobStore:
 # --- where a component lives ---------------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class ComponentLayout:
-    """How a component's upstream repository maps onto the package installed in the image.
-
-    ``sections`` are the layout's parts (an upstream prefix, the base it lies over and where in the base it starts); a
-    layout without any is the one package section at ``upstream_prefix``. ``refuse`` are the patterns of the files no
-    patch can change, ``native`` those of the files only a native build measures (each of a file's name, or with a slash
-    of its upstream path: :mod:`~hyperloom.common.outside_facts.component_layout`), and ``generated`` the package
-    directories the runtime writes builds into. The rule pack owns all of it (``component_layout`` entries).
-    """
-
-    import_name: str
-    #: The package directory's path inside the upstream repository; patches are relative to the repository root.
-    upstream_prefix: str
-    sections: tuple[LayoutSection, ...] = ()
-    refuse: tuple[str, ...] = ()
-    generated: tuple[str, ...] = ()
-    native: tuple[str, ...] = ()
-
-    @classmethod
-    def from_spec(cls, spec: ComponentLayoutSpec) -> ComponentLayout:
-        return cls(spec.import_name, spec.sections[0].prefix, spec.sections, spec.refuse, spec.generated, spec.native)
-
-    @property
-    def spec(self) -> ComponentLayoutSpec:
-        sections = self.sections or (LayoutSection(self.upstream_prefix),)
-        return ComponentLayoutSpec(self.import_name, sections, self.refuse, self.generated, self.native)
-
-
-COMPONENT_LAYOUTS: Mapping[str, ComponentLayout] = {
-    name: ComponentLayout.from_spec(spec) for name, spec in component_layouts().items()
-}
+COMPONENT_LAYOUTS: Mapping[str, ComponentLayoutSpec] = dict(component_layouts())
 
 
 @dataclass(frozen=True)
@@ -246,7 +213,7 @@ class PackageBase:
     dist_version: str | None
 
 
-PackageLocator = Callable[[ComponentLayout], PackageBase]
+PackageLocator = Callable[[ComponentLayoutSpec], PackageBase]
 
 
 def editable_source_dir(dist: importlib.metadata.Distribution) -> Path | None:
@@ -264,7 +231,7 @@ def editable_source_dir(dist: importlib.metadata.Distribution) -> Path | None:
     return Path(url[len("file://") :]) if editable and url.startswith("file://") else None
 
 
-def locate_installed_package(layout: ComponentLayout, image_roots: tuple[str, ...] = IMAGE_SOURCE_ROOTS) -> PackageBase:
+def locate_installed_package(layout: ComponentLayoutSpec) -> PackageBase:
     """Find the package in the running image, without importing it.
 
     Accepts a package under ``site-packages`` or ``dist-packages``, and an editable-installed source tree inside the
@@ -285,7 +252,7 @@ def locate_installed_package(layout: ComponentLayout, image_roots: tuple[str, ..
     dist = importlib.metadata.distribution(dist_names[0]) if dist_names else None
     in_site = any(part in _PACKAGE_DIST_DIRS for part in path.parts)
     editable = editable_source_dir(dist) if dist else None
-    in_image = any(path == Path(root) or Path(root) in path.parents for root in image_roots)
+    in_image = any(path == Path(root) or Path(root) in path.parents for root in IMAGE_SOURCE_ROOTS)
     if not in_site and not (editable is not None and in_image):
         raise UnsupportedComponentError(
             f"package {name} at {path} is neither installed in site-packages nor an editable tree inside the image; "
@@ -294,7 +261,7 @@ def locate_installed_package(layout: ComponentLayout, image_roots: tuple[str, ..
     return PackageBase(name, path, dist.metadata["Name"] if dist else None, dist.version if dist else None)
 
 
-def locate_checkout(layout: ComponentLayout, environ: Mapping[str, str] = os.environ) -> PackageBase:
+def locate_checkout(layout: ComponentLayoutSpec, environ: Mapping[str, str] = os.environ) -> PackageBase:
     """The pinned checkout of the component's upstream: the framework checkout the session names
     (``FRAMEWORK_REPO_PATH``), when it holds the directory of every section of the layout."""
 
@@ -304,7 +271,7 @@ def locate_checkout(layout: ComponentLayout, environ: Mapping[str, str] = os.env
             f"{layout.import_name} is built from a pinned checkout and {GENERIC_FRAMEWORK_ROOT_ENV} names none"
         )
     root = Path(named).resolve()
-    missing = [section.prefix for section in layout.spec.sections if not (root / section.prefix).is_dir()]
+    missing = [section.prefix for section in layout.sections if not (root / section.prefix).is_dir()]
     if missing:
         raise UnsupportedComponentError(
             f"{GENERIC_FRAMEWORK_ROOT_ENV} {root} is not a checkout of {layout.import_name}: it has no {missing}"
@@ -312,36 +279,30 @@ def locate_checkout(layout: ComponentLayout, environ: Mapping[str, str] = os.env
     return PackageBase(layout.import_name, root, None, None)
 
 
-def locate_tree(layout: ComponentLayout, environ: Mapping[str, str] = os.environ) -> PackageBase:
+def locate_tree(layout: ComponentLayoutSpec) -> PackageBase:
     """The session's snapshot of the operator's checkout (:func:`~hyperloom.measure.user_tree.session_tree`), never the
     checkout itself, which the operator may change while the session runs; the snapshot's hash is its version."""
 
     try:
-        tree = session_tree(environ)
+        tree = session_tree()
     except UserTreeError as exc:
         raise UnsupportedComponentError(f"{layout.import_name} lies over the session's snapshot: {exc}") from exc
     return PackageBase(layout.import_name, tree.path, layout.import_name, tree.sha256)
 
 
-def locate_source(layout: ComponentLayout) -> PackageBase:
+def locate_source(layout: ComponentLayoutSpec) -> PackageBase:
     """What the component's patches are laid over, as its layout says: its installed package, the pinned checkout of
     its upstream, or the session's snapshot of the operator's checkout
     (:attr:`~hyperloom.common.outside_facts.component_layout.ComponentLayoutSpec.source_base`)."""
 
-    if layout.spec.source_base == CHECKOUT_BASE:
+    if layout.source_base == CHECKOUT_BASE:
         return locate_checkout(layout)
-    if layout.spec.source_base == TREE_BASE:
+    if layout.source_base == TREE_BASE:
         return locate_tree(layout)
     return locate_installed_package(layout)
 
 
 # --- the compiled overlay --------------------------------------------------------------------------------------------
-
-
-def attachment_placeholder(attachment: AttachmentRef) -> str:
-    """What the test YAML carries where the attachment's path would be; the runner substitutes the real path."""
-
-    return ATTACH_PLACEHOLDER % attachment.id
 
 
 @dataclass(frozen=True)
@@ -438,17 +399,17 @@ def _package_path(path: str, prefix: str, patch: str) -> str:
     return str(PurePosixPath(*parts[len(prefix_parts) :]))
 
 
-def _place(path: str, layout: ComponentLayout, patch: str) -> PlacedPath:
+def _place(path: str, layout: ComponentLayoutSpec, patch: str) -> PlacedPath:
     _safe_parts(path, patch)
-    pattern = layout.spec.refused_by(path) or layout.spec.native_by(path)
+    pattern = layout.refused_by(path) or layout.native_by(path)
     if pattern is not None:
         raise PatchApplyError(
             f"{patch}: {path!r} is a native or binary file ({pattern}) of {layout.import_name}; a patch changes its "
             "Python only, so the compiled code in the image would stay as it is"
         )
-    placed = layout.spec.place(path)
+    placed = layout.place(path)
     if placed is None:
-        prefixes = ", ".join(f"{section.prefix}/" for section in layout.spec.sections)
+        prefixes = ", ".join(f"{section.prefix}/" for section in layout.sections)
         raise PatchApplyError(
             f"{patch}: {path!r} is outside the installed package ({prefixes}); a runner cannot apply it to the image"
         )
@@ -479,7 +440,7 @@ def patch_targets(text: str, prefix: str, patch: str) -> list[str]:
     return _scan_patch(text, patch, lambda path: _package_path(path, prefix, patch))
 
 
-def layout_targets(text: str, layout: ComponentLayout, patch: str) -> list[PlacedPath]:
+def layout_targets(text: str, layout: ComponentLayoutSpec, patch: str) -> list[PlacedPath]:
     """The files a git patch reads or writes, each placed by ``layout``; refuses a file outside its sections and one it
     cannot measure, by path."""
 
@@ -554,7 +515,7 @@ def _entries(
 
 
 def _apply_stack(
-    component: ComponentPatches, layout: ComponentLayout, bases: Mapping[str, PackageBase], blobs: BlobStore
+    component: ComponentPatches, layout: ComponentLayoutSpec, bases: Mapping[str, PackageBase], blobs: BlobStore
 ) -> dict[str, tuple[EnvEntry, ...]]:
     """Apply the component's patches, each to the upstream paths it names, over copies of the files they touch."""
 
@@ -564,7 +525,7 @@ def _apply_stack(
         staged: dict[tuple[str, str], str] = {}
         for ref in component.patches:
             data = blobs.get(ref.sha256)
-            for placed in layout_targets(_decode(data, ref.path), layout, ref.path):
+            for placed in layout_targets(decode_patch_text(data, ref.path), layout, ref.path):
                 _stage(bases, tree, placed, staged)
             patch_file = Path(scratch) / "current.patch"
             patch_file.write_bytes(data)
@@ -579,7 +540,7 @@ _SOURCE_ROOT_KIND = {TREE_BASE: TREE_ROOT}
 
 
 def apply_component_stack(
-    component: ComponentPatches, layout: ComponentLayout, bases: Mapping[str, PackageBase], blobs: BlobStore
+    component: ComponentPatches, layout: ComponentLayoutSpec, bases: Mapping[str, PackageBase], blobs: BlobStore
 ) -> tuple[EnvRoot, ...]:
     """Lay the component's patches over copies of the files they touch; each root is what ended up different in one base.
 
@@ -588,7 +549,7 @@ def apply_component_stack(
     """
 
     entries = _apply_stack(component, layout, bases, blobs)
-    source = layout.spec.source_base
+    source = layout.source_base
     package = bases[source]
     roots = [
         EnvRoot(
@@ -706,14 +667,19 @@ def _refuse_slow_build(names: list[str], total: float, where: str) -> None:
 
 
 def apply_patch_stack(
-    component: ComponentPatches, layout: ComponentLayout, base: PackageBase, blobs: BlobStore
+    component: ComponentPatches, layout: ComponentLayoutSpec, base: PackageBase, blobs: BlobStore
 ) -> EnvRoot:
     """Lay the component's patches over a copy of the files they touch; the root is what ended up different."""
 
     return apply_component_stack(component, layout, {PACKAGE_BASE: base}, blobs)[0]
 
 
-def _decode(data: bytes, name: str) -> str:
+def decode_patch_text(data: bytes, name: str) -> str:
+    """``data`` as the UTF-8 text of the patch ``name``.
+
+    Raises:
+        PatchApplyError: When it is not UTF-8.
+    """
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -745,7 +711,7 @@ def kernel_attachments(
 def _table_value(artifact: KernelArtifact, table: AttachmentRef) -> str:
     """What the variable holds: the table's placeholder, behind the image's default table for a rows-only table."""
 
-    placeholder = attachment_placeholder(table)
+    placeholder = attachment_placeholder(table.id)
     return os.pathsep.join([DEFAULT_TABLE_PLACEHOLDER, placeholder]) if kernel_rows_only(artifact) else placeholder
 
 
@@ -755,7 +721,8 @@ def _table_attachments(artifact: KernelArtifact, env_name: str) -> tuple[Attachm
     stem = f"k-{artifact.sha256[:16]}"
     if env_name not in PER_DEVICE_TABLE_ENVS:
         return (AttachmentRef(stem, "file", artifact.sha256),)
-    names = [stem + TABLE_EXTENSION, *(f"{stem}{ordinal}{TABLE_EXTENSION}" for ordinal in DEVICE_ORDINALS)]
+    named = stem + TABLE_EXTENSION
+    names = [named, *(device_table_path(named, ordinal).name for ordinal in DEVICE_ORDINALS)]
     return tuple(AttachmentRef(name, "file", artifact.sha256) for name in names)
 
 
@@ -776,6 +743,24 @@ def kernel_load_env(artifact: KernelArtifact) -> str:
     if not isinstance(env_name, str) or not _ENV_NAME.fullmatch(env_name):
         raise KernelLoadError(f"{artifact.ref}: metadata.{KERNEL_LOAD_KEY}.env must name an environment variable")
     return env_name
+
+
+def kernel_occupant(recipe: Recipe, artifact: KernelArtifact) -> KernelArtifact | None:
+    """The artifact of ``recipe`` that ``artifact`` would replace or meet: the one in its slot, else the one loading
+    through the same variable, which no launch can set twice."""
+
+    in_slot = next((current for current in recipe.kernels if current.slot == artifact.slot), None)
+    env = _load_env_or_none(artifact)
+    if in_slot is not None or env is None:
+        return in_slot
+    return next((current for current in recipe.kernels if _load_env_or_none(current) == env), None)
+
+
+def _load_env_or_none(artifact: KernelArtifact) -> str | None:
+    try:
+        return kernel_load_env(artifact)
+    except KernelLoadError:
+        return None
 
 
 def kernel_rows_only(artifact: KernelArtifact) -> bool:
@@ -806,7 +791,7 @@ class EnvironmentCompiler:
     blobs: BlobStore
     active_image_digest: str
     locator: PackageLocator = field(default=locate_source)
-    layouts: Mapping[str, ComponentLayout] = field(default_factory=lambda: COMPONENT_LAYOUTS)
+    layouts: Mapping[str, ComponentLayoutSpec] = field(default_factory=lambda: COMPONENT_LAYOUTS)
     #: The native builds a stack needs; without one a stack that changes a native source is refused by its layout.
     native: NativePlan | None = None
     #: The CPU build of aiter's touched modules; without one the test's server builds them on its card.
@@ -873,7 +858,7 @@ class EnvironmentCompiler:
     def _tree(self, component: ComponentPatches) -> bool:
         """Whether ``component`` lies over the session's snapshot: every test lays the snapshot, patched or not."""
         layout = self.layouts.get(component.component)
-        return layout is not None and layout.spec.source_base == TREE_BASE
+        return layout is not None and layout.source_base == TREE_BASE
 
     def _roots(
         self, component: ComponentPatches, table_variables: Collection[str] = ()
@@ -885,8 +870,8 @@ class EnvironmentCompiler:
                 f"{component.component} has no package layout; its patches cannot be applied"
             )
         package = self.locator(layout)
-        bases = {layout.spec.source_base: package}
-        if any(section.base == META_BASE for section in layout.spec.sections):
+        bases = {layout.source_base: package}
+        if any(section.base == META_BASE for section in layout.sections):
             bases[META_BASE] = PackageBase(
                 AITER_META_WHEEL_DIR, image_aiter_meta(package.path), package.dist_name, package.dist_version
             )
@@ -898,14 +883,12 @@ class EnvironmentCompiler:
 
 
 __all__ = [
-    "ATTACH_PLACEHOLDER",
     "COMPONENT_LAYOUTS",
     "BaseImageMismatchError",
     "BlobError",
     "BlobStore",
     "CompileError",
     "CompiledEnvironment",
-    "ComponentLayout",
     "EnvironmentCompiler",
     "KernelLoadError",
     "LocalBlobStore",
@@ -915,11 +898,12 @@ __all__ = [
     "UnsupportedComponentError",
     "apply_component_stack",
     "apply_patch_stack",
-    "attachment_placeholder",
     "check_base_image",
+    "decode_patch_text",
     "editable_source_dir",
     "kernel_attachments",
     "kernel_load_env",
+    "kernel_occupant",
     "kernel_rows_only",
     "locate_checkout",
     "locate_installed_package",

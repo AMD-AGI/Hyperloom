@@ -376,10 +376,14 @@ def _extract_offending_file(text: str, *, near: int | None = None) -> str:
     return ""
 
 
-def _excerpt_for(match: re.Match[str], text: str, span: int = 200) -> str:
+#: How many characters of the log from the match on an excerpt keeps.
+_EXCERPT_CHARS = 200
+
+
+def _excerpt_for(match: re.Match[str], text: str) -> str:
     """Return a trimmed one-line-ish excerpt around a regex match."""
     start = match.start()
-    raw = text[start : start + span]
+    raw = text[start : start + _EXCERPT_CHARS]
     return re.sub(r"\s+", " ", raw).strip()
 
 

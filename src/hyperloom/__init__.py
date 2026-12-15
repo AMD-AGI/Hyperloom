@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Hyperloom — the single ``hyperloom.*`` namespace for the whole distribution."""
+"""Hyperloom: the session that optimizes LLM inference on AMD GPUs, one of the packages the distribution ships."""
 
 from __future__ import annotations
 

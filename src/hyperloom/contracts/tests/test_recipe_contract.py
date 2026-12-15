@@ -368,7 +368,6 @@ def test_diff_names_config_conflicts_moved_refs_and_patch_sets() -> None:
     assert [(change.component, change.before, change.after) for change in changes.refs] == [
         ("vllm", VLLM_AT, VLLM_NEXT)
     ]
-    assert changes.shared_patches == {MOE_PATCH.sha256}
     assert changes.patches_only_in_second == {ATTN_PATCH.sha256}
     assert not changes.base_image_changed
 

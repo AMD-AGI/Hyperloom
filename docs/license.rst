@@ -27,7 +27,8 @@ SOFTWARE.
 Third-party tools and agents
 ============================
 
-Hyperloom uses the Claude Code, Codex, DeepSeek Harness, and Cursor agents.
-These tools are governed by their own separate license terms and are not
+Hyperloom launches the Claude Code and Codex agents and the DeepSeek Harness,
+and you may drive Hyperloom from another agent tool, such as Cursor. These
+tools are governed by their own separate license terms and are not
 covered by the MIT license above. Users are responsible for reviewing and
 complying with the individual licenses for each of those tools.

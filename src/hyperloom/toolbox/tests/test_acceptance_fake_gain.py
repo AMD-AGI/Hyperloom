@@ -14,12 +14,15 @@ from hyperloom.launch.frozen_base import ServerBase
 from hyperloom.rounds.spec_decode_golden import GoldenLookup
 from inference_suite import SourceGolden
 from inference_suite.contracts.base_launch import GoldenCurve
-from hyperloom.contracts.toolbox import REJECTION_CODES, RequestRejected, WorkloadKind
+from hyperloom.contracts.toolbox import RejectionCode, RequestRejected, WorkloadKind
 from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, build, req
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.fake_gain import FAKE_GAINS, FakeGain
 from hyperloom.measure.tests.hosted_fixtures import make_rig
 from hyperloom.toolbox.tests.test_hosted_executor_cacheless import SGLANG_OFF, _run
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 COPY_CODE = "speculative_context_copy_on_synthetic"
 NGRAM = '--speculative-config \'{"method": "ngram", "num_speculative_tokens": 4}\''
@@ -235,7 +238,7 @@ def test_the_catalog_has_the_known_rows_with_a_known_enforcement_point() -> None
 
 def test_an_acceptance_row_code_is_a_rejection_code_and_an_executor_row_code_is_not() -> None:
     for row in FAKE_GAINS:
-        assert (row.refusal_code in REJECTION_CODES) is (row.where == "acceptance"), row.name
+        assert (row.refusal_code in _CODES) is (row.where == "acceptance"), row.name
 
 
 def _row(name: str) -> FakeGain:

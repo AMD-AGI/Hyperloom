@@ -8,7 +8,8 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
-from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStatus, BranchStop, StopCause
+from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStatus, BranchStop
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind, RosterCaps
 
 

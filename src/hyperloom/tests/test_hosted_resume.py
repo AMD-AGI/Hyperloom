@@ -34,7 +34,7 @@ from hyperloom.common.isolation.agent_isolation import AccountIsolation
 from hyperloom.common.env_safety import RunAs
 from hyperloom.scheduling import hosted_run
 from hyperloom.session import specialist_reach
-from hyperloom.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS, FinalWork
+from hyperloom.scheduling.budget import CLOSE_GRACE_CAP_SECONDS, FinalWork
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.settings import RunSettings
 from hyperloom.session.specialist_reach import ProbeResult
@@ -132,7 +132,7 @@ def test_a_restart_resumes_the_session_with_explore_capped_by_the_grant_the_firs
     assert cli.main(["hosted", "run"]) == 0
 
     [cap] = EXPLORE_CAPS
-    stop = created + GRANT["max_runtime_sec"] - MB_CLOSE_GRACE_CAP_SECONDS
+    stop = created + GRANT["max_runtime_sec"] - CLOSE_GRACE_CAP_SECONDS
     assert cap is not None
     work = FinalWork(6000.0, 4500.0, 1500.0, 1)
     assert cap(work) == pytest.approx(

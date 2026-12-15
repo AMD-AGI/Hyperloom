@@ -25,14 +25,9 @@ from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
 def _clean_framework_env(monkeypatch):
     """Reset every env var the helpers read."""
     for key in (
-        "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS",
-        "INFERENCE_OPTIMIZER_SGLANG_SERVER_ARGS",
-        "INFERENCE_OPTIMIZER_VLLM_ARG_UTILS",
-        "INFERENCE_OPTIMIZER_ATOM_ARG_UTILS",
+        "HYPERLOOM_FRAMEWORK_SOURCE_ROOTS",
         "VIRTUAL_ENV",
         "VLLM_VENV_ROOT",
-        "HYPERLOOM_RESOLVED_FRAMEWORK",
-        "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON",
         "FLYDSL_ROOT",
         "FLYDSL_EXTRA_SOURCE_DIRS",
     ):
@@ -109,7 +104,7 @@ class TestResolveKernelSearchRoots:
         second.mkdir()
         monkeypatch.setattr(fp, "_discover_installed_framework_roots", lambda: ())
         monkeypatch.setenv(
-            "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS",
+            "HYPERLOOM_FRAMEWORK_SOURCE_ROOTS",
             f"{first}:{second}",
         )
         roots = fp.resolve_kernel_search_roots()
@@ -119,7 +114,7 @@ class TestResolveKernelSearchRoots:
     def test_drops_a_non_absolute_discovery_env_root(self, monkeypatch):
         """A relative root cannot name a tree, so it never becomes one."""
         monkeypatch.setattr(fp, "_discover_installed_framework_roots", lambda: ())
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS", "relative/path")
+        monkeypatch.setenv("HYPERLOOM_FRAMEWORK_SOURCE_ROOTS", "relative/path")
         assert not any("relative/path" in root for root in fp.resolve_kernel_search_roots())
 
     def test_includes_explicit_framework_checkout(self, monkeypatch, tmp_path):
@@ -239,26 +234,6 @@ class TestProbeFrameworkSourceRootsForEnv:
         result = fp.probe_framework_source_roots_for_env()
         for name in ("vllm", "sglang", "aiter", "aiter_meta"):
             assert f"{name}/" in result
-
-    def test_the_isolated_vllm_venv_preflight_resolved_is_discovered_first(self, tmp_path, monkeypatch):
-        # Isolated vLLM: main VIRTUAL_ENV has no vllm; preflight resolved the
-        # isolated venv holding vllm + split AITER, which must be discovered.
-        main_venv = tmp_path / "opt-venv"
-        (main_venv / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
-        iso_venv = tmp_path / "vllm-venv"
-        iso_site = iso_venv / "lib" / "python3.12" / "site-packages"
-        for name in ("vllm", "aiter", "aiter_meta"):
-            (iso_site / name).mkdir(parents=True)
-        monkeypatch.setattr(fp, "_find_spec_origin", lambda name: None)
-        monkeypatch.setattr(fp, "_glob_install_package_roots", lambda: ())
-        monkeypatch.setenv("VIRTUAL_ENV", str(main_venv))
-        monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", "vllm")
-        monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", str(iso_venv / "bin" / "python"))
-        result = fp._discover_installed_framework_roots()
-        assert result[0].startswith(str(iso_site))
-        assert any(r.endswith("/vllm/") for r in result)
-        assert any(r.endswith("/aiter/") for r in result)
-        assert any(r.endswith("/aiter_meta/") for r in result)
 
     def test_dedupes_origins_against_defaults(self, tmp_path, monkeypatch):
         shared = tmp_path / "shared"

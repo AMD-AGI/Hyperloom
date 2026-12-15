@@ -31,11 +31,6 @@ class DocumentError(ValueError):
     """A document breaks its contract; the message names the offending path."""
 
 
-def canonical_json(document: Any) -> str:
-    """The one JSON spelling every hash is computed over: sorted keys, no whitespace, no NaN, UTF-8 text kept."""
-    return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-
-
 def parse_json_object(raw: bytes, *, what: str) -> dict[str, Any]:
     """Parse ``raw`` as one JSON object, refusing duplicate keys and NaN/Infinity, a number too large to be finite (such
     as ``1e999``), an integer longer than Python converts, nesting deeper than the parser's stack and a string with a

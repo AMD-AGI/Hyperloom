@@ -36,7 +36,7 @@ from hyperloom.blackboard.rsi.lessons import (
     lesson_id_for,
     revision_id_for,
 )
-from hyperloom.blackboard.rsi.session import FAILED, NO_PROFILE, WRITTEN, CloseStep
+from hyperloom.blackboard.rsi.knowledge_close import FAILED, NO_PROFILE, WRITTEN, CloseStep
 from hyperloom.blackboard.rsi.similarity import TaskConditions, task_conditions
 from hyperloom.blackboard.tests.factories import START, profile
 

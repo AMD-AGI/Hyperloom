@@ -15,7 +15,6 @@ import pytest
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
-    ComponentLayout,
     EnvironmentCompiler,
     LocalBlobStore,
     PatchApplyError,
@@ -23,6 +22,7 @@ from hyperloom.measure.compile import (
     locate_installed_package,
     locate_source,
 )
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.tests._recipes import IMAGE, git_patch, put_patch, recipe_with, write_tree
 from hyperloom.measure.tests._user_trees import CUSTOM, operator_checkout, snapshot
 from hyperloom.measure.user_tree import USER_TREE_ENV, UserTree
@@ -57,7 +57,7 @@ def test_a_checkout_layout_is_found_at_the_framework_checkout(checkout):
 
 
 def test_a_package_layout_is_found_where_the_image_installs_it(checkout):
-    layout = ComponentLayout("pytest", "pytest")
+    layout = ComponentLayoutSpec.single("pytest", "pytest")
 
     assert locate_source(layout) == locate_installed_package(layout)
 

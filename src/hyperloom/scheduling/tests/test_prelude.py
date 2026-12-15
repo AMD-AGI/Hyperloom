@@ -15,15 +15,16 @@ from typing import Any
 
 import pytest
 
+from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
-from hyperloom.roofline.roofline_ceiling import DecodeShape, compute_roofline_breakdown
+from hyperloom.roofline.roofline_ceiling import DecodeShape, decode_ceiling_tok_per_sec
 from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.launch.tests._frozen_base import freeze_base, session_base
 from hyperloom.measure.declared_hardware import DeclaredHardware
-from hyperloom.tests.session_fixtures import MI355X_CARD, publish_card
+from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD, publish_card
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.blackboard.interfaces import NotRecorded
 from hyperloom.contracts.blackboard.records import ToolResultPointer
@@ -64,7 +65,8 @@ from hyperloom.scheduling.prelude import (
     WarmStartSource,
     roofline_ceiling,
 )
-from hyperloom.session.prelude_reader import MB_FRAMEWORK_REPO_ENV, MB_FRAMEWORK_VERSION_ENV
+from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom.session.prelude_reader import FRAMEWORK_VERSION_ENV
 from hyperloom.session.processes import ProcessRegistry
 from hyperloom.session.requests import SessionTests, integration_test_request
 from hyperloom.session.settings import InferenceXShape, RosterCaps, Workload
@@ -80,7 +82,6 @@ from hyperloom.scheduling.tests.peer_fakes import (
 )
 from hyperloom.tests.fakes import quick_polls  # noqa: F401
 from hyperloom.toolbox.tests.fake_model import Fate, FakeToolboxConfig
-from hyperloom.toolbox.analysis import CODE_TOOL_UNAVAILABLE
 from hyperloom.toolbox.attempts import TestJob
 from hyperloom.toolbox.tools.base import JobStatus
 
@@ -106,7 +107,7 @@ def framework(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The framework checkout the scheduler runs on, which the session roots on."""
 
     checkout = framework_checkout(tmp_path)
-    monkeypatch.setenv(MB_FRAMEWORK_REPO_ENV, str(checkout))
+    monkeypatch.setenv(GENERIC_FRAMEWORK_ROOT_ENV, str(checkout))
     return checkout
 
 
@@ -438,9 +439,9 @@ def _main_flow_ceiling(workload: Workload) -> float:
 
     assert workload.inferencex is not None
     shape = DecodeShape(isl=workload.inferencex.isl, osl=workload.inferencex.osl, concurrency=workload.conc)
-    return compute_roofline_breakdown(
+    return decode_ceiling_tok_per_sec(
         workload.model, card=MI355X_CARD, precision=workload.precision, tp=workload.tp, shape=shape
-    ).peak_tok_per_sec
+    )
 
 
 async def test_the_session_profile_bounds_output_throughput_by_the_main_flows_decode_ceiling(
@@ -460,6 +461,19 @@ async def test_the_session_profile_bounds_output_throughput_by_the_main_flows_de
 
 def test_a_session_that_published_no_card_has_no_ceiling(tmp_path: Path) -> None:
     assert roofline_ceiling(replace(WORKLOAD, model=str(model_checkout(tmp_path)))) == {}
+
+
+def test_an_fp4_checkpoint_on_a_card_without_an_fp4_peak_is_bounded_by_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_card(monkeypatch, MI325X_CARD)
+    model = model_checkout(tmp_path)
+    config = json.loads((model / "config.json").read_text())
+    (model / "config.json").write_text(json.dumps({**config, "quantization_config": {"quant_method": "mxfp4"}}))
+
+    ceiling = roofline_ceiling(replace(WORKLOAD, model=str(model), precision="fp4", gpu_type="mi300x"))
+
+    assert ceiling.get(GRADED_OUTPUT, 0.0) > 0
 
 
 async def test_an_agentx_session_profile_names_its_objective_and_has_no_roofline_ceiling(tmp_path: Path) -> None:
@@ -525,7 +539,9 @@ async def test_the_session_profile_records_the_partition_mode_the_workload_decla
 async def test_a_prelude_whose_backend_cannot_analyse_the_root_profile_records_it_and_goes_on(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     peers = _peers(layout)
-    peers.toolbox.analysis_refusal = RequestRejected("no trace digest on this backend", CODE_TOOL_UNAVAILABLE)
+    peers.toolbox.analysis_refusal = RequestRejected(
+        "no trace digest on this backend", RejectionCode.TOOL_UNAVAILABLE_ON_BACKEND
+    )
 
     result = await _run(_prelude(layout, peers))
 
@@ -533,7 +549,10 @@ async def test_a_prelude_whose_backend_cannot_analyse_the_root_profile_records_i
     assert await _blackboard(layout).op_shares(result.root_commit) is None
     assert result.root_profile_job == ""
     [unavailable] = [entry for entry in _logged(layout) if entry["kind"] == "profile"]
-    assert (unavailable["reason"], unavailable["detail"]["code"]) == (PROFILE_UNAVAILABLE, CODE_TOOL_UNAVAILABLE)
+    assert (unavailable["reason"], unavailable["detail"]["code"]) == (
+        PROFILE_UNAVAILABLE,
+        RejectionCode.TOOL_UNAVAILABLE_ON_BACKEND,
+    )
 
 
 async def test_the_recipe_kb_champions_for_the_profile_become_warm_start_leads_prepared_for_replay(
@@ -977,7 +996,7 @@ def _root_tests_held_until(monkeypatch: pytest.MonkeyPatch, peers: PreludePeers,
 async def test_the_champion_is_replayed_beside_the_root_tests_on_the_profile_and_judged_once_the_baseline_anchored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv(MB_FRAMEWORK_VERSION_ENV, "0.5.2")
+    monkeypatch.setenv(FRAMEWORK_VERSION_ENV, "0.5.2")
     layout, peers, events, prelude = _replaying(tmp_path)
     _root_tests_held_until(monkeypatch, peers, lambda: bool(_by_purpose(peers.toolbox, Purpose.INTEGRATION)))
 

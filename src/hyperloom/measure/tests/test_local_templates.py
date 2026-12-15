@@ -51,7 +51,7 @@ def _expanded(command: tuple[str, ...], root: str) -> str:
 
 
 def test_the_command_runs_the_runner_in_the_sandbox_directories() -> None:
-    command = local_runner_command("/opt/py", spec_wait_sec=30)
+    command = local_runner_command("/opt/py")
     printed = _expanded(command, "/sb/1")
     assert printed.split() == [
         "/opt/py",
@@ -65,7 +65,7 @@ def test_the_command_runs_the_runner_in_the_sandbox_directories() -> None:
         "--scratch",
         "/sb/1/work/scratch",
         "--spec-wait-sec",
-        "30",
+        "600",
     ]
 
 
@@ -84,11 +84,6 @@ def test_the_template_is_a_sealed_signing_measurement_template() -> None:
     assert (template.role, template.sealed, template.signing, template.gpus) == ("measurement", True, True, 2)
     assert template.envs == {"A": "b"}
     assert template.command == local_runner_command()
-
-
-def test_a_non_positive_wait_is_refused() -> None:
-    with pytest.raises(ValueError, match="spec_wait_sec"):
-        local_runner_command(spec_wait_sec=0)
 
 
 IMAGE = {
@@ -135,7 +130,7 @@ def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_an
         "AWS_ACCESS_KEY_ID": "a",
         "GITHUB_TOKEN": "g",
         "GH_TOKEN": "g",
-        "INFERENCE_OPTIMIZER_EXTRA_ENV": "HF_TOKEN=t",
+        "HYPERLOOM_EXTRA_ENV": "HF_TOKEN=t",
         "SGLANG_API_KEY": "k",
         "HIP_ACCESS_TOKEN": "t",
         "TRITON_PASSWORD": "p",
@@ -183,12 +178,6 @@ def test_the_multi_branch_process_imports_nothing_that_rewrites_its_launch_envir
     assert done.stdout.split()[-1] == "False"
 
 
-def test_explicit_envs_replace_the_image_variables(monkeypatch) -> None:
-    monkeypatch.setenv("SGLANG_USE_AITER", "1")
-    assert local_runner_template(envs={"A": "b"}).envs == {"A": "b"}
-    assert local_runner_template(envs={}).envs == {}
-
-
 def test_the_host_hugging_face_settings_that_are_set_are_taken() -> None:
     environ = {
         "HF_HOME": "/data/hf",
@@ -208,7 +197,7 @@ def test_a_runner_whose_host_holds_hf_home_read_only_prepares_datasets_where_the
     monkeypatch.setenv("HF_HOME", "/shared/hf_cache")
     monkeypatch.setenv("HF_DATASETS_CACHE", "/scratch/hf_datasets")
 
-    envs = local_runner_template().envs
+    envs = host_hf_env()
 
     assert (envs["HF_HOME"], envs["HF_DATASETS_CACHE"]) == ("/shared/hf_cache", "/scratch/hf_datasets")
 
@@ -225,14 +214,6 @@ def test_without_hf_home_the_host_default_location_is_named(tmp_path) -> None:
     assert host_hf_env({"HOME": str(tmp_path / "nohf")}) == {}, "no cache on the host: nothing to find"
 
 
-def test_a_template_without_envs_carries_the_host_hugging_face_settings(monkeypatch) -> None:
-    monkeypatch.setenv("HF_HOME", "/data/hf")
-    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-    template = local_runner_template()
-    assert template.envs["HF_HOME"] == "/data/hf"
-    assert template.envs["HF_HUB_OFFLINE"] == "1"
-
-
 def test_the_prefetch_switch_set_on_the_host_reaches_a_local_runner(monkeypatch) -> None:
     assert host_prefetch_env({WEIGHT_PREFETCH_ENV: "1"}) == {WEIGHT_PREFETCH_ENV: "1"}
     assert host_prefetch_env({WEIGHT_PREFETCH_ENV: "0"}) == {WEIGHT_PREFETCH_ENV: "0"}
@@ -240,6 +221,6 @@ def test_the_prefetch_switch_set_on_the_host_reaches_a_local_runner(monkeypatch)
     assert host_prefetch_env({}) == {}, "unset on the host: unset in the sandbox, so off"
 
     monkeypatch.setenv(WEIGHT_PREFETCH_ENV, "1")
-    assert local_runner_template().envs[WEIGHT_PREFETCH_ENV] == "1"
+    assert host_prefetch_env()[WEIGHT_PREFETCH_ENV] == "1"
     monkeypatch.delenv(WEIGHT_PREFETCH_ENV)
-    assert WEIGHT_PREFETCH_ENV not in local_runner_template().envs
+    assert WEIGHT_PREFETCH_ENV not in host_prefetch_env()

@@ -27,7 +27,7 @@ class TestTheCancelChannel:
         """A blanket cancel arriving second must not overwrite the specific cause."""
         scope = CancelScope()
         scope.cancel(reason="session_time_exhausted")
-        scope.cancel(reason="dispatcher_pump_exit")
+        scope.cancel(reason="session_stopped")
         assert scope.cancelled
         assert scope.reason == "session_time_exhausted"
 

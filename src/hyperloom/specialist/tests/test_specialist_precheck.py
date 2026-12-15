@@ -7,13 +7,14 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.common.outside_facts.component_layout import META_BASE, LayoutSection
-from hyperloom.measure.compile import ComponentLayout, PackageBase
+from hyperloom.measure.compile import PackageBase
+from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.specialist.precheck import CheckFailed, check_change
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.worktree import SourceBase
 
 # A package below its upstream root, as sglang's python/sglang is.
-LAYOUTS = {"demo": ComponentLayout("demo_pkg", "src/demo_pkg")}
+LAYOUTS = {"demo": ComponentLayoutSpec.single("demo_pkg", "src/demo_pkg")}
 
 
 @pytest.fixture
@@ -102,7 +103,7 @@ def test_a_patched_aiter_imports_its_csrc_from_the_image(tmp_path, monkeypatch, 
     meta = root if install == "develop" else root / "aiter_meta"
     (meta / "csrc").mkdir(parents=True)
     (meta / "csrc" / "pa.py").write_bytes(b"KERNEL = 'pa'\n")
-    layouts = {"aiter": ComponentLayout("aiter", "aiter")}
+    layouts = {"aiter": ComponentLayoutSpec.single("aiter", "aiter")}
     installed = PackageBase("aiter", package, None, None)
     monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
     monkeypatch.setattr(worktree_module, "COMPONENT_LAYOUTS", layouts)
@@ -133,7 +134,7 @@ def test_a_change_to_the_source_beside_the_package_does_not_stop_the_check(tmp_p
     version = f"1.0.dev1+g{_git(checkout, 'rev-parse', '--short=9', 'HEAD')}"
     installed = PackageBase("demo_pkg", package, "demo-pkg", version)
     sections = (LayoutSection("src/demo_pkg"), LayoutSection("src/csrc", META_BASE, "csrc"))
-    layouts = {"demo": ComponentLayout("demo_pkg", "src/demo_pkg", sections)}
+    layouts = {"demo": ComponentLayoutSpec("demo_pkg", sections)}
     monkeypatch.setattr(worktree_module, "locate_source", lambda _layout: installed)
     monkeypatch.setattr(worktree_module, "COMPONENT_LAYOUTS", layouts)
     base = SourceBase(tmp_path / "source")

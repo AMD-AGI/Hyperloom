@@ -45,7 +45,6 @@ from hyperloom.enablement.deliverable import RUNTIME, InstallRequest
 log = logging.getLogger(__name__)
 
 _EDITABLE_REF = "editable_ref"
-_STEP_TIMEOUT_SEC = 1800
 
 
 class InstallRefused(ValueError):
@@ -211,15 +210,10 @@ class Installer:
         return Installed(tried, changed)
 
     def _adapter(self) -> BaseAdapter:
-        def run(argv: list[str], env: dict[str, str], cwd: str | None) -> subprocess.CompletedProcess:
-            return self.run(
-                argv, env=env, cwd=cwd, capture_output=True, text=True, timeout=_STEP_TIMEOUT_SEC, check=False
-            )
-
-        return get_adapter(self.framework, run=run)
+        return get_adapter(self.framework, run=self.run)
 
     def _distributions(self) -> dict[str, str]:
-        closure, _assertions = probe_environment_closure(self.python, env=dict(os.environ))
+        closure = probe_environment_closure(self.python, env=dict(os.environ))
         return dict(closure.get("distributions") or {})
 
     def _runtime(self, request: InstallRequest, directory: Path) -> Tried:

@@ -44,7 +44,7 @@ from hyperloom.scheduling.hosted_peers import (
     runner_cache_pin,
     runner_source,
 )
-from hyperloom.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS
+from hyperloom.scheduling.budget import CLOSE_GRACE_CAP_SECONDS
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.peers import PeersUnavailable
 from hyperloom.session.settings import InferenceXShape, Workload
@@ -341,7 +341,7 @@ def test_the_toolbox_is_told_when_the_grant_needs_its_tests_ended(
 
     inputs = PinnedToolboxInputs(granted, tmp_path / "runner-cache")(layout, 2)
 
-    assert inputs.tests_end_by == host.run_created_at.timestamp() + 7200 - MB_CLOSE_GRACE_CAP_SECONDS
+    assert inputs.tests_end_by == host.run_created_at.timestamp() + 7200 - CLOSE_GRACE_CAP_SECONDS
     assert PinnedToolboxInputs(host, tmp_path / "runner-cache")(layout, 2).tests_end_by is None, "no grant runtime"
 
 

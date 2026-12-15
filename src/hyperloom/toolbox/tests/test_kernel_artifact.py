@@ -30,7 +30,7 @@ from hyperloom.measure.points import AcceptedMeasurement, default_canonical
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.tunableop_table import NODE_CARDS, TUNABLEOP_ENV, TUNABLEOP_TABLE, tunableop_reads
 from hyperloom.rounds.workload.workload_envs import default_baseline_config
-from hyperloom.contracts.toolbox import REJECTION_CODES, RequestRejected
+from hyperloom.contracts.toolbox import RejectionCode, RequestRejected
 from hyperloom.toolbox import kernel_artifacts, mcp_tools
 from hyperloom.toolbox.kernel_artifacts import mint_kernel_artifact
 from hyperloom.toolbox.planner import HostedPlanner
@@ -134,12 +134,6 @@ async def run_with(stack: Stack, specialist: Specialist, artifact: dict[str, Any
     assert result.validity is Validity.SUCCEEDED, result.failure_reason
     held = json.loads((stack.root / "session" / result.output_dir / "attached_env.json").read_text())
     return dict(held[ENV])
-
-
-def test_the_refusals_of_the_tool_are_in_the_closed_vocabulary() -> None:
-    codes = {kernel_artifacts.CODE_INVALID, kernel_artifacts.CODE_VARIABLE_TAKEN, kernel_artifacts.CODE_TARGET_REQUIRED}
-    assert codes <= set(REJECTION_CODES)
-    assert kernel_artifacts.CODE_TARGET_REQUIRED == "target_required"
 
 
 def test_the_target_is_optional_in_the_tool_s_schema_and_the_description_says_when_it_is_not() -> None:
@@ -330,7 +324,7 @@ def test_a_table_over_the_cap_is_refused(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(RequestRejected, match="the cap is 8") as refused:
         mint_kernel_artifact(KernelKind.GEMM, TARGET, ENV, TABLE.encode())
 
-    assert refused.value.code == kernel_artifacts.CODE_INVALID
+    assert refused.value.code == RejectionCode.KERNEL_ARTIFACT_INVALID
 
 
 async def test_a_rows_only_table_is_read_by_the_test_behind_the_default_table_of_its_variable(stack: Stack) -> None:
@@ -383,4 +377,4 @@ def test_rows_that_are_not_text_are_refused() -> None:
     with pytest.raises(RequestRejected, match="not a CSV") as refused:
         mint_kernel_artifact(KernelKind.GEMM, TARGET, ENV, b"M,N,K\n\xff\xfe", rows_only=True)
 
-    assert refused.value.code == kernel_artifacts.CODE_INVALID
+    assert refused.value.code == RejectionCode.KERNEL_ARTIFACT_INVALID

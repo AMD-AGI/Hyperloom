@@ -20,10 +20,13 @@ from hyperloom.contracts.recipe import (
     Recipe,
     RecipeDelta,
 )
-from hyperloom.contracts.toolbox import REJECTION_CODES, RequestRejected, WorkloadKind
+from hyperloom.contracts.toolbox import RejectionCode, RequestRejected, WorkloadKind
 from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom.toolbox.quality_reference import QualityReferenceMissing
 from hyperloom.toolbox.tests.helpers import BAD_DELTA, IMAGE, OTHER_IMAGE, FakePlanner, FakeRepo, build, req
+
+#: Every code a refusal may carry.
+_CODES = {code.value for code in RejectionCode}
 
 
 async def _rejected(rig, request, code: str) -> None:
@@ -301,7 +304,7 @@ async def test_an_explore_whose_candidate_equals_its_parent_is_refused_naming_th
     rig = build(tmp_path, repo=_parent_with_settings())
     with pytest.raises(RequestRejected) as refused:
         await rig.toolbox.submit_test(req(change=RESTATED))
-    assert refused.value.code == "no_effective_change" and "no_effective_change" in REJECTION_CODES
+    assert refused.value.code == "no_effective_change" and "no_effective_change" in _CODES
     for setting in ("--max-num-seqs 256", "SGLANG_FUSE=1", PATCH.path):
         assert setting in refused.value.reason
     await _rejected(rig, req(change=RESTATED), "no_effective_change")
@@ -392,7 +395,7 @@ async def test_a_scriptable_test_before_its_quality_reference_is_refused_naming_
     monkeypatch.setattr(rig.planner, "plan", plan)
 
     await _rejected(rig, req(), "quality_reference_missing")
-    assert "quality_reference_missing" in REJECTION_CODES
+    assert "quality_reference_missing" in _CODES
 
 
 async def test_an_xdit_candidate_on_more_ranks_than_its_cards_is_refused_before_a_card_is_taken(
@@ -405,4 +408,4 @@ async def test_an_xdit_candidate_on_more_ranks_than_its_cards_is_refused_before_
     monkeypatch.setattr(rig.planner, "plan", lambda request, parent: SimpleNamespace(points=(point,)))
 
     await _rejected(rig, req(), "ranks_not_cards")
-    assert "ranks_not_cards" in REJECTION_CODES
+    assert "ranks_not_cards" in _CODES

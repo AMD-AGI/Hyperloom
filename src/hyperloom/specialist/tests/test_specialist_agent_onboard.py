@@ -18,7 +18,7 @@ from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG
 from hyperloom.specialist.backends.claude import ALLOWED_TOOLS, TOOLS
 from hyperloom.specialist.backends.codex import MODULE as CODEX_CLI
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
-from hyperloom.specialist.backends.dsh import PACKAGES as APP_PACKAGES
+from hyperloom.specialist.backends.base import PACKAGES as APP_PACKAGES
 
 MODEL = "claude-sonnet-5-5"
 SUB_MODEL = "claude-haiku-5-5"

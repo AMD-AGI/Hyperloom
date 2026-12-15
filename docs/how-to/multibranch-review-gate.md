@@ -1,17 +1,17 @@
 ---
 myst:
     html_meta:
-        "description": "Review the agent map before a multi-branch session opens its agent branches: when MB waits, what it shows, the clock, what you may edit, how to approve or reject, and how to skip the review for unattended runs."
-        "keywords": "Hyperloom, multi-branch, MB, review gate, agent map, dossier, approve, reject, no-review-gate"
+        "description": "Review the agent map before a Hyperloom session opens its agent branches: when the session waits, what it shows, the clock, what you may edit, how to approve or reject, and how to skip the review for unattended runs."
+        "keywords": "Hyperloom, session, review gate, agent map, dossier, approve, reject, no-review-gate"
 ---
 # Reviewing the Hyperloom agent map before branches open
 
-A multi-branch session (MB) with component agents makes a map of directions before their branches open: the dossier
+A session with component agents makes a map of directions before their branches open: the dossier
 pass's map, a map generated from the root's profile, or one you gave with `--agent-directions`. A component agent is
-an `--autonomous-agent` whose checkout an installed adapter recognises. With the review on, the default, MB then
+an `--autonomous-agent` whose checkout an installed adapter recognises. With the review on, the default, the session then
 waits until a person approves or rejects that map and its dossier, holding no GPU lease for it.
 
-## When MB waits
+## When the session waits
 
 - **Where:** after the map step, before it splits the map among the component agents and before any of their branches opens.
 - **Which sessions:** any with component agents. That includes a session with one, which then takes the reviewed
@@ -27,7 +27,7 @@ waits until a person approves or rejects that map and its dossier, holding no GP
 
 ## What you see
 
-MB writes two files under the session directory and records the decision `review requested`:
+The session writes two files under its directory and records the decision `review requested`:
 
 - **`MB-review/REVIEW.md`:** the map file and its directions (id, status, title), the dossier directory and its parts,
   and the commands to decide. A review in EXPLORE adds the clock (below).
@@ -36,25 +36,23 @@ MB writes two files under the session directory and records the decision `review
 
 ## What you may edit
 
-Edit the map file and the dossier where `REVIEW.md` names them. On approval MB reads both again from disk, splits the
+Edit the map file and the dossier where `REVIEW.md` names them. On approval the session reads both again from disk, splits the
 map as edited and copies the dossier as edited into each share branch's checkout.
 
 ## Approve or reject
 
 ```bash
-hyperloom review --session <MB session dir> show
-hyperloom review --session <MB session dir> approve --note "why"
-hyperloom review --session <MB session dir> reject --note "why"
+hyperloom review --session <session dir> show
+hyperloom review --session <session dir> approve --note "why"
+hyperloom review --session <session dir> reject --note "why"
 ```
-
-`hyperloom review` is `hyperloom-multibranch review`; either name works where it is installed.
 
 - **`--by NAME`** records who decided (the login name by default).
 - **Exit codes:** 0 when done; 2 when there is no review, or it is already decided.
 - **Where to run it:** anywhere that sees the session directory, the same way the session was started: in a
   `pip install --target` workspace, `PYTHONPATH=<workspace> python3 -m hyperloom review ...`, as for `run`. The
   command only reads and writes `review.json`, so
-  a login node on the same shared storage will do. Without MB's virtualenv there, its module needs only the standard
+  a login node on the same shared storage will do. Without the session's virtualenv there, its module needs only the standard
   library:
 
   ```bash
@@ -64,9 +62,9 @@ hyperloom review --session <MB session dir> reject --note "why"
   sys.exit(review.main(p.parse_args(["review", *sys.argv[1:]])))' approve --session <dir> --note "why"
   ```
 
-- **After an approval:** MB records `review approved`, with how long it waited, and opens the branches: in EXPLORE,
+- **After an approval:** the session records `review approved`, with how long it waited, and opens the branches: in EXPLORE,
   one share branch per component agent, if there is still time for them (below).
-- **After a rejection:** in EXPLORE, MB records `review rejected`, opens no share branch, and the session goes on.
+- **After a rejection:** in EXPLORE, the session records `review rejected`, opens no share branch, and the session goes on.
   Before EXPLORE (a map you gave), it ends the session with stop reason `review_rejected` (exit 0), opening no branch.
 
 ## The clock
@@ -77,21 +75,21 @@ hyperloom review --session <MB session dir> reject --note "why"
   - **On the page:** `REVIEW.md` says when it was asked, by when to decide for the shares to open, and when EXPLORE
     ends; `review.json` keeps `open_by_iso` and `explore_end_iso`.
   - **Time left:** `review show` says how many minutes are left, or that the time has passed.
-  - **Too late:** MB checks before the review and after it. Below that floor it opens no share and records a `SHARE`
+  - **Too late:** the session checks before the review and after it. Below that floor it opens no share and records a `SHARE`
     decision, `agent map: too little time left for the shares`, with the minutes a share would have had.
     `--agent-share-minutes 0` opens them whatever the time.
-- **A review before EXPLORE** (a map you gave) does not count against `--max-hours`. MB moves the session's deadline,
+- **A review before EXPLORE** (a map you gave) does not count against `--max-hours`. The session moves its deadline,
   and EXPLORE's end, by the time it paused.
 - **Either way,** a batch job's own time limit still runs: approve promptly, or skip the review.
 
 ## Skipping the pause
 
-For an unattended run, pass `hyperloom-multibranch run --no-review-gate`. MB records `review skipped
+For an unattended run, pass `hyperloom run --no-review-gate`. The session records `review skipped
 (--no-review-gate)`, and each component agent it starts is told not to wait either.
 
 ## What a component agent is told
 
-A component agent may have a review gate of its own. Under MB the host owns the review, and MB tells the agent's
+A component agent may have a review gate of its own. Under a Hyperloom session the host owns the review, and the session tells the agent's
 adapter which case holds, for the agent's config:
 
 - **The review on:** the host reviews, so the agent's own gate has nothing to wait for. The dossier pass is told the

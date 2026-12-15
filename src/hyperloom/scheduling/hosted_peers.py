@@ -46,7 +46,7 @@ from hyperloom_common.gpu_card import GpuCard, cards_of, one_kind
 from hyperloom_common.git_safety import git_argv, git_env
 from hyperloom.hosted.host_info import HostInfo, Var
 from hyperloom.repo.isolated_git import INIT
-from hyperloom.scheduling.hosted_run import HostedRefused, grant_tests_end_by, toolbox_grant
+from hyperloom.scheduling.hosted_run import grant_tests_end_by
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.local_peers import attempt_timeout_sec, load_peers, measurement_host, peers_on
 from hyperloom.session.peers import MeasuredSetup, PeerFactory, PeersUnavailable
@@ -231,8 +231,8 @@ def hosted_toolbox_inputs(host: HostInfo, layout: SessionLayout, tp: int) -> Hos
     if missing:
         raise ToolboxInputsError("hosted toolbox needs " + ", ".join(missing))
     try:
-        grant = toolbox_grant(host.grant_limits)
-    except HostedRefused as exc:  # met mid-run, not at the start: the run fails rather than being refused
+        grant = host.sandbox_grant()
+    except ValueError as exc:  # met mid-run, not at the start: the run fails rather than being refused
         raise ToolboxInputsError(str(exc)) from None
     assert host.e2b_api_url and host.e2b_sandbox_url and host.sandbox_keys.measurement and host.source_sha
     dev_key = host.sandbox_keys.dev

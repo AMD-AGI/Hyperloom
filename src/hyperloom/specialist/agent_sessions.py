@@ -26,13 +26,12 @@ import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.rounds.suite.rounds import staged_tool_cache
-from hyperloom.agent_runtime.launch_env import worktree_git_dirs
-from hyperloom.sandbox import Sandbox, SandboxGone
+from hyperloom.specialist.launch.launch_env import worktree_git_dirs
+from hyperloom.sandbox.socket import Sandbox, SandboxGone
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge
@@ -41,6 +40,7 @@ from hyperloom.specialist.agent_onboarding import AgentSandbox, OnboardingSetup
 from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.specialist.agent_sandbox import (
+    HOME_DIR,
     FrameworkProtection,
     LocalAgentSandbox,
     SandboxIsolation,
@@ -59,11 +59,11 @@ from hyperloom.specialist.dossier_pass import (
     DossierStart,
     run_dossier_pass,
 )
+from hyperloom.specialist.backends.claude import CONFIG_ENV, STATE_DIRNAME
 from hyperloom.specialist.gate_client import GateClient
 from hyperloom.specialist.map_session import MapCalls, MapSession
 from hyperloom.specialist.model_sessions import ModelSessions, branch_place
 from hyperloom.specialist.remote_sandbox import (
-    HOME_DIR,
     RemoteAgentSandbox,
     claude_config_dir,
     forwarded_env,
@@ -75,9 +75,6 @@ from hyperloom.toolbox.hosted_leases import HostedBranchLease
 if TYPE_CHECKING:
     from hyperloom.toolbox.toolbox import RealToolbox
 
-#: Where a Claude CLI keeps its state, transcripts included, unless the environment names another directory.
-CLAUDE_CONFIG_ENV = "CLAUDE_CONFIG_DIR"
-DEFAULT_CLAUDE_CONFIG = ".claude"
 #: Ports a branch's agent may give its servers, from its spec's ``port`` on.
 PORTS_PER_AGENT = 10
 #: Where, in a branch's agent directory, the gate's client writes the results of the agent's measurements.
@@ -100,7 +97,7 @@ class AgentSandboxes(Protocol):
 class LocalAgentSandboxes:
     """Sandboxes on this host, every process joining ``processes``. Where bubblewrap can sandbox an agent here (asked
     once, at the first sandbox, of ``choose``), each runs in one with the lease's root, the branch's agent directory,
-    its worktree and that worktree's repository (:func:`~hyperloom.agent_runtime.launch_env.worktree_git_dirs`,
+    its worktree and that worktree's repository (:func:`~hyperloom.specialist.launch.launch_env.worktree_git_dirs`,
     where the agent commits) writable, the staged tools its gate client runs read-only, and a home of its own in the
     branch's directory, where its Claude CLI keeps its transcripts, the same place a hosted sandbox's are. Else each
     runs as before, with the image's installed frameworks protected (``frameworks``, default
@@ -155,7 +152,7 @@ class LocalAgentSandboxes:
         isolation = self.isolation if made is None else made.isolation
         if isinstance(isolation, BwrapIsolation):
             return claude_config_dir(place.workspace / SANDBOX_DIR)
-        return Path(os.environ.get(CLAUDE_CONFIG_ENV) or Path.home() / DEFAULT_CLAUDE_CONFIG)
+        return Path(os.environ.get(CONFIG_ENV) or Path.home() / STATE_DIRNAME)
 
 
 @dataclass
@@ -167,7 +164,7 @@ class RemoteAgentSandboxes:
     _handles: dict[str, Sandbox] = field(default_factory=dict, init=False)
 
     def sandbox(self, branch: str, place: BranchPlace, source: Path, lease: BranchLease) -> AgentSandbox:
-        """Raises :class:`~hyperloom.sandbox.SandboxGone` when no sandbox of ``lease`` is known."""
+        """Raises :class:`~hyperloom.sandbox.socket.SandboxGone` when no sandbox of ``lease`` is known."""
 
         if isinstance(lease, HostedBranchLease):
             self._handles[lease.lease_id] = lease.sandbox
@@ -297,8 +294,7 @@ class AgentSessions:
         """The sandbox of a lease for ``holder`` in ``place``, the framework's source in its worktree imported first."""
 
         sandboxes = self._agent_sandboxes(holder)
-        layout = COMPONENT_LAYOUTS[self.spec.framework]
-        source = place.worktree.path / PurePosixPath(layout.upstream_prefix).parent
+        source = place.worktree.source_dir(self.spec.framework)
 
         def sandbox(lease: BranchLease) -> AgentSandbox:
             return sandboxes.sandbox(holder, place, source, lease)

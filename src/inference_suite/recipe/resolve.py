@@ -25,7 +25,6 @@ from typing import TypeVar
 
 from hyperloom_common.contract_fields import ContractFields
 from hyperloom_common.credential_names import CREDENTIAL_PLACE, is_declared_credential
-from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import (
     SPECULATIVE_CONFIG_FLAG,
     SPECULATIVE_CONFIG_KEY_PREFIX,
@@ -52,7 +51,7 @@ from inference_suite.contracts.base_launch import (
     Workload,
     frozen_env,
 )
-from inference_suite.frameworks import HRX_GPU_SCHEME_MASK_ENVS, Cookbook, framework_facts, framework_named
+from inference_suite.frameworks import DEVICE_MASK_ENVS, Cookbook, framework_facts, framework_named
 from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, GOLDEN_OWNED_SPEC_CONFIG_KEYS, is_golden_owned_flag
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL
 from inference_suite.recipe.atom_catalog import atom_catalog_launches
@@ -77,8 +76,6 @@ from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot, vllm_recipe
 _FIELDS = ContractFields(RecipeSourceError)
 _T = TypeVar("_T")
 
-#: The GPU masks and HRX card assignments the runner sets for each server it starts; a source's own are stripped.
-_RUNNER_OWNED_ENV = frozenset({*GPU_MASK_ENV_NAMES, "HAL_AMD_GPU_ASSIGNMENT", *HRX_GPU_SCHEME_MASK_ENVS})
 _NO_KV_OFFLOADING = "none"
 
 
@@ -313,16 +310,16 @@ def _runner_owned(framework: str) -> RunnerOwned:
     named = framework_named(framework)
     return RunnerOwned(
         args=tuple(f"--{name}" for name in sorted(() if named is None else runner_owned(named))),
-        env=tuple(sorted(_RUNNER_OWNED_ENV)),
+        env=tuple(sorted(DEVICE_MASK_ENVS)),
     )
 
 
 def _runner_env(env: Mapping[str, str]) -> tuple[str, ...]:
-    return tuple(sorted(name for name in env if name in _RUNNER_OWNED_ENV))
+    return tuple(sorted(name for name in env if name in DEVICE_MASK_ENVS))
 
 
 def _without_runner_env(env: Mapping[str, str]) -> dict[str, str]:
-    return {name: value for name, value in env.items() if name not in _RUNNER_OWNED_ENV}
+    return {name: value for name, value in env.items() if name not in DEVICE_MASK_ENVS}
 
 
 def _operator_env(env: Mapping[str, str]) -> dict[str, EnvValue]:

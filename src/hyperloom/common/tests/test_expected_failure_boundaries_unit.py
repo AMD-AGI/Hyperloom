@@ -46,12 +46,6 @@ def break_import(monkeypatch):
     return _break
 
 
-@pytest.fixture(autouse=True)
-def _clean_env(monkeypatch):
-    for name in ("HYPERLOOM_RESOLVED_FRAMEWORK", "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON"):
-        monkeypatch.delenv(name, raising=False)
-
-
 _IMPORT_SITES = {
     "framework_version": ("vllm", lambda: detect_framework_version("vllm")),
 }

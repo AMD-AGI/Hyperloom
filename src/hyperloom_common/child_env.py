@@ -38,7 +38,7 @@ BLOCKED_CHILD_ENV_NAMES: frozenset[str] = frozenset(
 
 #: The operator's ``--extra-env`` pins as the one blob a session hands its children: it repeats every pin's value,
 #: credentials included.
-OPERATOR_EXTRA_ENV_VAR = "INFERENCE_OPTIMIZER_EXTRA_ENV"
+OPERATOR_EXTRA_ENV_VAR = "HYPERLOOM_EXTRA_ENV"
 
 
 def _is_withheld(name: str) -> bool:

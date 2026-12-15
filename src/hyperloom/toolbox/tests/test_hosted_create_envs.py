@@ -28,7 +28,7 @@ from hyperloom.sandbox.tests.test_sandbox_e2b import (
     _Service,
     service,  # noqa: F401 (the canned control plane the creates go to)
 )
-from hyperloom.toolbox.hosted_toolbox import SOURCE_SHA_ENV
+from hyperloom.hosted.host_info import Var
 from hyperloom.toolbox.tests.test_hosted_toolbox import _MANIFEST, _SOURCE_SHA, _toolbox
 
 _QUOTA_FULL = (429, {"code": 429, "message": "grant_quota_exceeded: 4 of 4 running"})
@@ -62,6 +62,6 @@ def test_every_create_of_a_runner_sandbox_carries_the_source_and_the_manifest_pi
     creates = service.calls("POST", "/v2/sandboxes")
     keys = [call.body["metadata"][IDEMPOTENCY_KEY] for call in creates]
     assert keys == ["run-1:req-1:1", "run-1:req-1:1", "run-1:req-1:2", "run-1:req-1:2:r1", "run-1:req-1:2:r1"]
-    pinned = {SOURCE_SHA_ENV: _SOURCE_SHA, MANIFEST_PIN_ENV: _MANIFEST}
-    assert SOURCE_SHA_ENV == "HYPERLOOM_SOURCE_SHA", "the name the runner's start step reads"
+    pinned = {Var.SOURCE_SHA: _SOURCE_SHA, MANIFEST_PIN_ENV: _MANIFEST}
+    assert Var.SOURCE_SHA == "HYPERLOOM_SOURCE_SHA", "the name the runner's start step reads"
     assert [call.body["envVars"] for call in creates] == [pinned] * len(creates)

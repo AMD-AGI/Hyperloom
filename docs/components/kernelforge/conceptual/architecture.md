@@ -41,6 +41,7 @@ the kernel the loop is editing.
 
 | KernelBackend | Backend expertise |
 |:-------|:------------------|
+| `assembly` | Compiler-emitted AMDGPU assembly captured from a FlyDSL, Triton, Gluon or HIP build and edited at the instruction level |
 | `ck` | Composable Kernel C++ templates: tile shapes, pipelines, instance factories |
 | `flydsl` | MLIR-based DSL for matrix-fused multiply-accumulate (MFMA)-heavy compute: layouts, warp shapes |
 | `triton` | Triton JIT kernels: block sizes, warps, stages, autotuning |

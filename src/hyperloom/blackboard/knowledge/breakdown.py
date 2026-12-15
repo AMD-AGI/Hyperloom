@@ -63,13 +63,11 @@ from hyperloom.common.benchmark_config import is_agentx_mode
 from hyperloom.contracts.measurement import BuildPayment, SandboxFacts
 from hyperloom.recipe_kb.models import RemoteWriteResult
 from hyperloom.launch.frozen_base import base_launch_metadata
-from hyperloom.agent_runtime.resources import (
+from hyperloom.measure.pins import IMAGE_REF_VAR
+from hyperloom.contracts.blackboard.records import (
     CONTAINER_RECORD_KIND,
     RESOURCES_RELATIVE_PATH,
     SPECIALIST_RECORD_KIND,
-)
-from hyperloom.measure.pins import IMAGE_REF_VAR
-from hyperloom.contracts.blackboard.records import (
     BlackboardSnapshot,
     SessionProfile,
     TestRecord,
@@ -375,7 +373,7 @@ class CloseOutcome:
 
     ``final`` is the commit final selection chose; ``selection`` is how the scheduler chose it, such as its candidates
     and their measurements, as JSON-ready data. ``knowledge`` is what CLOSE's knowledge steps did, as the
-    ``rsi.session`` close reports them (``KnowledgeClose.steps()``), and ``merges`` how the session's merges went,
+    ``rsi.knowledge_close`` close reports them (``KnowledgeClose.steps()``), and ``merges`` how the session's merges went,
     as the integrator counts them, JSON-ready; ``close`` has each only when given. ``metric`` is the session's: given
     it, ``close`` holds the stranded leads' spans on it (:func:`stranded_spans`). ``ending`` is how the session ended,
     which the breakdown's ``outcome`` is written from only when given, and ``benchmark_mode`` the mode the session's

@@ -55,8 +55,8 @@ subtrees:
           entries:
           - file: components/kernelforge/reference/experience-store.md
             title: Experience store
-          - file: components/kernelforge/reference/deployment-modes.md
-            title: Deployment modes
+          - file: components/kernelforge/reference/campaign-state.md
+            title: Campaign state
           - file: components/kernelforge/reference/measured-results.md
             title: Measured results
           - file: components/kernelforge/reference/api-reference.rst
@@ -73,7 +73,7 @@ subtrees:
   - file: how-to/quantization-quark.md
     title: Quantize a model with AMD Quark before a session
   - file: how-to/hosted-multibranch-new-cluster.md
-    title: Run hosted multi-branch on a new cluster
+    title: Run a hosted session on a new cluster
   - file: how-to/multibranch-review-gate.md
     title: Review the agent map before the agent branches open
   - file: how-to/framework-from-checkout.md
@@ -98,13 +98,11 @@ subtrees:
       - file: reference/environment-variables/env-vars-experience-kb.md
         title: Experience KB
       - file: reference/environment-variables/env-vars-rsi-archive.md
-        title: Multi-branch RSI archive
+        title: RSI archive
       - file: reference/environment-variables/env-vars-prompt-cache-ttl.md
-        title: Multi-branch prompt-cache TTL
+        title: Prompt-cache TTL
       - file: reference/environment-variables/env-vars-kernel-backend.md
         title: Kernel optimization
-      - file: reference/environment-variables/env-vars-fusion-lane.md
-        title: Fusion lane
       - file: reference/environment-variables/env-vars-compute-partitioning.md
         title: Compute partitioning
       - file: reference/environment-variables/env-vars-quantization.md
@@ -120,7 +118,7 @@ subtrees:
       - file: reference/environment-variables/env-vars-framework-discovery.md
         title: Framework / source-tree discovery
       - file: reference/environment-variables/env-vars-targeted-builds.md
-        title: Targeted builds (Rung 5)
+        title: Native and targeted builds
       - file: reference/environment-variables/env-vars-security.md
         title: Security compatibility switches
       - file: reference/environment-variables/env-vars-knowledge-base.md
@@ -155,6 +153,8 @@ subtrees:
     title: Knowledge base integration
   - file: reference/experience-kb.md
     title: Experience KB service
+  - file: reference/experience-kb-publication.md
+    title: Experience publication
   - file: reference/experience-kb-collect.md
     title: Experience collection
   - file: reference/experience-kb-schema.md

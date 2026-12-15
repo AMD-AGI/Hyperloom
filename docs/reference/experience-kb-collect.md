@@ -11,9 +11,10 @@ myst:
 **mapping**: a YAML file that says which parts of the document are units, how
 each unit's fields map onto an Experience declaration, and which units are not
 fit to publish. The producer keeps one call site; changing the log shape or the
-declaration means editing the mapping, not the producer. A multi-branch
-session publishes its Experiences itself, through its own
-`multibranch-notebook-v1` mapping.
+declaration means editing the mapping, not the producer. A session publishes
+its Experiences itself at CLOSE, through its own mappings
+(`multibranch-notebook-v1` and `multibranch-recipe-v1` for its tests,
+`multibranch-learning-v1` for its learnings).
 
 ```python
 from hyperloom_kb.collect import collect
@@ -50,50 +51,52 @@ skip:                                # document-level: every unit is skipped wit
     when: {eq: [$doc.metadata.mode, agentx]}
 
 units:                               # nested iteration; each step binds one name
-  - {each: $doc.timeline, as: event, where: {eq: [$event.type, framework_agent]}}
-  - {each: $event.ext.attempts, as: attempt}
-unit_id: $attempt.attempt_id         # names the unit in the report
+  - {each: $doc.sweeps, as: sweep, where: {eq: [$sweep.kind, server_config]}}
+  - {each: $sweep.trials, as: trial}
+unit_id: $trial.trial_id             # names the unit in the report
 
 lookup:                              # first matching item, or null
-  proposal:
-    from: $event.ext.proposals
+  config:
+    from: $doc.configs
     as: candidate
-    where: {eq: [$candidate.proposal_id, $attempt.proposal_ref]}
+    where: {eq: [$candidate.config_id, $trial.config_ref]}
 
 let:                                 # named values, evaluated in order
-  decision: {map: $attempt.outcome, table: {KEEP: keep, REVERT: revert}}
+  decision: {map: $trial.verdict, table: {better: keep, worse: revert}}
 
 require:                             # a failing check skips the unit with its reason
-  - reason: attempt has no supported terminal outcome
+  - reason: trial has no supported verdict
     check: {present: $decision}
+  - reason: trial names no known config
+    check: {present: $config}
 
 experience:
-  run_id: $doc.metadata.session.session_id
-  seq: {hash48: [$event.id, $attempt.attempt_id]}
-  created_at: $event.start_time       # optional; defaults to completed_at
-  completed_at: $attempt.ts
+  run_id: $doc.metadata.run_id
+  seq: {hash48: [$sweep.id, $trial.trial_id]}
+  created_at: $sweep.start_time       # optional; defaults to completed_at
+  completed_at: $trial.ts
   objective: e2e_throughput@v1
   identity: {compact: {object: {model: $doc.metadata.model, gpu: $doc.metadata.gpu}}}   # one expression
-  provenance: {source_ref: "log:{$attempt.attempt_id}", extra: {object: {}}}           # optional
+  provenance: {source_ref: "log:{$trial.trial_id}", extra: {object: {}}}               # optional
   rendered_refs: []                                          # optional: [{id, purpose}]
-  notes: {object: {interconnect: $attempt.link_report}}      # optional; a note without text is left out
+  notes: {object: {interconnect: $trial.link_report}}        # optional; a note without text is left out
   baseline:                                                  # each category: one expression per declared field
-    baseline_fingerprint: {sha256: $attempt.baseline}
-    value: $attempt.before
+    baseline_fingerprint: {sha256: $trial.baseline}
+    value: $trial.before
   rationale:
-    preconditions: ["baseline={$attempt.before}"]
-    reasoning: $attempt.reasoning
+    preconditions: ["baseline={$trial.before}"]
+    reasoning: $config.reasoning
   change:
     change_family: config_variant
-    change_fingerprint: {sha256: $attempt.delta}
-    summary: $attempt.name
-    content: {canonical_json: $attempt.delta}
+    change_fingerprint: {sha256: $config.delta}
+    summary: $config.name
+    content: {canonical_json: $config.delta}
   outcome:
     decision: $decision
-    value: $attempt.after
-  raw_logs: $attempt.log_files            # optional list of file paths; a directory is not a file
+    value: $trial.after
+  raw_logs: $trial.log_files              # optional list of file paths; a directory is not a file
   reflection:
-    text: "Recorded outcome: {$attempt.after}"
+    text: "Recorded outcome: {$trial.after}"
 ```
 
 `identity` is one expression that evaluates to the whole identity map, since an

@@ -13,7 +13,9 @@ first, then the newer. A lesson's family is that of the direction it names, else
 revised or retired is no longer shown; the learning that did it is, among this session's. Each lesson shows its id,
 which a learning of this session may revise or retire it by, the conditions it differs in, whether a test measured it
 and how often sessions bore it out. The learnings tool and a brief fill the slots left with the Experience KB's past
-learnings (:class:`~hyperloom.blackboard.knowledge.learning_recall.LearningRecall`), which name no family.
+learnings (:func:`~hyperloom.blackboard.knowledge.learning_recall.read_past_learnings`), which name no family; each
+query is read once a session, since a read plans with an LLM. Given a ``RetrievalLog``, each retrieval is one line of
+it.
 A granted claim, the learnings tool and a brief list :data:`~hyperloom.blackboard.learning_search.NOTES` of
 them; a menu line of a brief, its family's best note (:meth:`LessonRecall.family_note`). The pool is read once, when
 first asked.
@@ -27,18 +29,21 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import threading
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from hyperloom.contracts.blackboard.records import LearningRecord, BlackboardSnapshot, is_lesson_id
 from hyperloom.blackboard.families import Family, note_family
 from hyperloom.blackboard.knowledge.learning_recall import (
-    LearningRecall,
+    CACHE_SIZE,
     Notes,
     PastLearning,
     PastLearnings,
+    read_past_learnings,
 )
-from hyperloom.blackboard.knowledge.recall import ExperienceReader
+from hyperloom.blackboard.knowledge.recall import ExperienceReader, IdentityIndex
 from hyperloom.blackboard.learning_search import (
     NOTES,
     SAME_FAMILY,
@@ -46,6 +51,7 @@ from hyperloom.blackboard.learning_search import (
     Retrieval,
     RetrievalLog,
     RetrievalSource,
+    SessionLearnings,
     kinship,
     note_lines,
     note_score,
@@ -159,14 +165,23 @@ def _within(found: Notes, room: int) -> Notes:
     )
 
 
-class LessonRecall(LearningRecall):
-    """One session's retrieval over its learnings and the lesson pool ``pool``, shared by every branch's tools and
-    briefs; ``reader`` and ``log`` as for :class:`LearningRecall`."""
+class LessonRecall(SessionLearnings):
+    """One session's retrieval over its learnings, the lesson pool ``pool`` and the Experience KB, shared by every
+    branch's tools and briefs.
+
+    ``reader`` reads the learning schema of the Experience KB, ``None`` without one, and the conditions the read
+    summaries leave out are looked up on its service. ``log`` keeps what each retrieval showed, this session's and past
+    sessions' learnings on one line.
+    """
 
     def __init__(
         self, reader: ExperienceReader | None = None, *, pool: LessonPool | None = None, log: RetrievalLog | None = None
     ) -> None:
-        super().__init__(reader, log=log)
+        super().__init__(log)
+        self._reader = reader
+        self._identities = IdentityIndex.of(reader)
+        self._read: OrderedDict[tuple[str, int], PastLearnings] = OrderedDict()
+        self._lock = threading.Lock()
         self._pool = pool
         self._loaded: _Loaded | None = None
         self._shown: dict[str, set[str]] = {}
@@ -189,6 +204,25 @@ class LessonRecall(LearningRecall):
         """The pool's digest as this recall read it, the one read a session works on; empty without a pool."""
 
         return self._load().revision
+
+    def past_for(self, snapshot: BlackboardSnapshot, query: str, *, limit: int) -> PastLearnings | None:
+        """Past sessions' learnings in the Experience KB for ``query`` as the session of ``snapshot`` reads them;
+        ``None`` before its profile, or without a knowledge base to read."""
+
+        if snapshot.profile is None or self._reader is None:
+            return None
+        key = (" ".join(sorted(words(query))), limit)
+        with self._lock:
+            if key in self._read:
+                self._read.move_to_end(key)
+                return self._read[key]
+        found = read_past_learnings(self._reader, snapshot.profile, query, limit=limit, identities=self._identities)
+        if found.available:
+            with self._lock:
+                self._read[key] = found
+                while len(self._read) > CACHE_SIZE:
+                    self._read.popitem(last=False)
+        return found
 
     def knows(self, lesson_id: str) -> bool:
         """Whether ``lesson_id`` names a live lesson of the pool."""
@@ -255,10 +289,18 @@ class LessonRecall(LearningRecall):
         here: Sequence[LearningRecord],
         past: PastLearnings | None,
     ) -> None:
-        """Log one retrieval, as :class:`LearningRecall` does, and keep the lessons it showed the branch's launch: a
-        brief starts the launch afresh."""
+        """Log one retrieval, this session's learnings ``here`` and the past ones ``past`` showed, and keep the lessons
+        it showed the branch's launch: a brief starts the launch afresh."""
 
-        super().record(snapshot, retrieval, here, past)
+        found = past.items if past is not None else ()
+        if self.log is not None:
+            self.log.record(
+                snapshot,
+                retrieval,
+                here,
+                past=[item.experience_id for item in found],
+                past_status=past.status if past is not None else "",
+            )
         shown = {
             item.experience_id for item in (past.items if past is not None else ()) if is_lesson_id(item.experience_id)
         }

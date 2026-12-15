@@ -8,11 +8,11 @@ import tarfile
 
 import pytest
 
+from hyperloom.contracts.measurement import REPRO_CASE_SCRIPT
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.measure.attachments import place_attachments
 from hyperloom.measure.spec import Attachment
 from hyperloom.rulegate.fix_case import (
-    CASE_SCRIPT,
     FIX_CASE_ID,
     CaseError,
     FixCase,
@@ -46,8 +46,8 @@ def test_the_script_is_an_executable_at_the_top_owned_by_no_one():
     with tarfile.open(fileobj=io.BytesIO(pack_case(SCRIPT, DIAGNOSIS))) as archive:
         members = {member.name: member for member in archive.getmembers()}
 
-    assert set(members) == {CASE_SCRIPT, "DIAGNOSIS.md"}
-    script = members[CASE_SCRIPT]
+    assert set(members) == {REPRO_CASE_SCRIPT, "DIAGNOSIS.md"}
+    script = members[REPRO_CASE_SCRIPT]
     assert (script.mode, script.mtime, script.uid, script.gid, script.uname) == (0o755, 0, 0, 0, "")
 
 
@@ -61,7 +61,7 @@ def _place(attach_dir) -> dict:
 def test_the_toolbox_unpacks_the_case_with_its_script_where_the_runner_looks(tmp_path):
     placed = _place(tmp_path)
 
-    assert (placed[FIX_CASE_ID] / CASE_SCRIPT).read_text(encoding="utf-8") == SCRIPT
+    assert (placed[FIX_CASE_ID] / REPRO_CASE_SCRIPT).read_text(encoding="utf-8") == SCRIPT
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the repro runner limits resources the POSIX way")
@@ -70,8 +70,7 @@ def test_the_runner_finds_the_case_script(tmp_path):
 
     _place(tmp_path)
 
-    assert repro.CASE_SCRIPT == CASE_SCRIPT
-    assert repro.find_case(tmp_path, [FIX_CASE_ID, OTHER.id]) == tmp_path / FIX_CASE_ID / CASE_SCRIPT
+    assert repro.find_case(tmp_path, [FIX_CASE_ID, OTHER.id]) == tmp_path / FIX_CASE_ID / REPRO_CASE_SCRIPT
 
 
 @pytest.mark.parametrize(("script", "diagnosis"), [(" \n", DIAGNOSIS), (SCRIPT, "")])
@@ -87,7 +86,7 @@ def test_bytes_that_are_no_case_are_refused():
 
     with pytest.raises(CaseError, match="not a tar"):
         read_case(b"plain text")
-    with pytest.raises(CaseError, match=CASE_SCRIPT):
+    with pytest.raises(CaseError, match=REPRO_CASE_SCRIPT):
         read_case(buffer.getvalue())
 
 

@@ -150,7 +150,7 @@ def test_the_target_names_every_platform_tag_the_runners_glibc_accepts() -> None
 
 
 #: A Python whose pins differ: ``bin_pkg`` 2.0 has a wheel for it alone, 1.0 (the shared lock's) has none.
-_OWN_LOCK = "requirements/runner-cp314.lock"
+_OWN_LOCK = "src/inference_suite/runner-cp314.lock"
 
 
 def _commit_with_a_lock_for_cp314(rig: Rig, root: Path) -> tuple[Commit, Path, dict[str, str]]:
@@ -240,7 +240,7 @@ def test_an_entry_for_another_python_is_not_reused_for_this_one(rig: Rig, tmp_pa
 
 
 def test_the_lock_of_a_python_is_its_own_when_the_tree_has_one(tmp_path: Path) -> None:
-    (tmp_path / "requirements").mkdir()
+    (tmp_path / _OWN_LOCK).parent.mkdir(parents=True)
     (tmp_path / _OWN_LOCK).write_text("")
 
     assert lock_file(tmp_path, "3.14") == _OWN_LOCK

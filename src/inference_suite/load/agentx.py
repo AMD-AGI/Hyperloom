@@ -43,11 +43,11 @@ from inference_suite.contracts.config import AGENTX_FAST_MODE_ENV, AgentxWorkloa
 from inference_suite.contracts.launch import ClientInvocation
 from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import AGENTX_CONTEXT_OVERFLOW, AgentxResult, FailedStep, ReportError
-from inference_suite.load import exit_stop, inherited_env, read_result, server_tp
+from inference_suite.load import exit_stop, read_result, server_tp
 from inference_suite.load.fixed import OutputActivity
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.process import Spawned, spawn
-from inference_suite.runtime.server import Server, server_url
+from inference_suite.runtime.server import Server, inherited_env, server_url
 from inference_suite.runtime.watch import POLL_SEC, RoundGate, Stop, wait_child
 from inference_suite.staging import AGENTX_AGGREGATOR_MODULE, AGENTX_CLI_MODULE, AGENTX_PYTHON
 from inference_suite.telemetry.kv_poll import json_number, read_aiperf_phases

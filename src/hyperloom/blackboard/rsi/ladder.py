@@ -40,7 +40,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import math
-import re
 import statistics
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -49,7 +48,7 @@ from pathlib import Path
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom_common.kb_store import MODEL_LABEL as MODEL
 from hyperloom.contracts.blackboard.vocab import LineageKind
-from hyperloom.blackboard.rsi.archive import SearchTree, written_by
+from hyperloom.blackboard.rsi.archive import SearchTree, session_record_path, written_by
 from hyperloom.blackboard.rsi.history import first_commit_minutes, judged_tests, stall_odds
 from hyperloom.blackboard.rsi.lessons import publish_record, published_records
 from hyperloom.blackboard.rsi.playbook import (
@@ -388,8 +387,7 @@ def session_measures(tree: SearchTree, audit: StopAudit) -> dict[str, float]:
 
 
 def _keep(folder: Path, session_id: str, fmt: str, record: object) -> bool:
-    path = folder / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', session_id)}.json"
-    return publish_record(path, fmt, record)
+    return publish_record(session_record_path(folder, session_id), fmt, record)
 
 
 def record_trial(pool: PlaybookPool, trial: Trial) -> bool:

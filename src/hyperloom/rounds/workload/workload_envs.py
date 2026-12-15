@@ -40,7 +40,7 @@ from hyperloom.common.outside_facts import (
     ENV_OSL,
     ENV_TP,
 )
-from hyperloom.common.agentx_workload import is_agentx_client_key, is_agentx_client_script
+from hyperloom.rounds.agentx_workload import is_agentx_client_key, is_agentx_client_script
 from hyperloom_common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
@@ -85,7 +85,7 @@ from ..serving.server_argv import (
     seal_server_argv,
     server_trusts_remote_code,
 )
-from ..profile_setup import _profiler_bound_holds, _profiler_flag_value, apply_atom_profile
+from ..profile_setup import SGLANG_GRAPH_PROFILE_FLAG, _profiler_bound_holds, _profiler_flag_value, apply_atom_profile
 from ..profile_setup import fit_capture_to_speculative
 from .agentx_switch import agentx_env_for_conc, apply_agentx_switch
 from .framework_runtime import (
@@ -104,19 +104,13 @@ log = logging.getLogger(__name__)
 
 _XDIT_EXTRA_ARGS_ENV = framework_registry.extra_args_env("xdit")
 
-# SGLang graph-capture profiling flag shipped by the profile YAML, and the
-# eager flag that makes it a no-op. Literals rather than an import from
-# ``baseline``: that module imports this one, so the dependency only goes one
-# way.
-_SGLANG_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
-
 
 def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
     """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when the disable flags leave no graph
     capture to profile."""
     if not sglang_graph_disabled(tokens):
         return tokens
-    return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
+    return [token for token in tokens if token != SGLANG_GRAPH_PROFILE_FLAG]
 
 
 # The scriptable quality gate's reference artifact: the baseline writes it via
@@ -500,7 +494,7 @@ def _merge_caller_overrides(
     #     config.json instead cover 0.4% of what the runtime actually asks for;
     #   * apply verification counts hits to decide whether a tuned artifact was
     #     ever read. Without hit lines, "0 hits" and "hit logging was off" are
-    #     indistinguishable, and treating the latter as the former would REVERT
+    #     indistinguishable, and treating the latter as the former would refuse
     #     every arm.
     # A scan of 60 production server logs found the flag set in none of them, so
     # this is not a hypothetical gap. setdefault keeps an operator override.
@@ -529,7 +523,7 @@ def _settle_merged_server_args(bench: dict[str, Any], framework_env: str) -> Non
             envs[framework_env] = " ".join(_kept)
             log.info(
                 "Dropping %s: the cuda graph is disabled, so there is no graph capture to profile.",
-                _SGLANG_PROFILE_CUDA_GRAPH_FLAG,
+                SGLANG_GRAPH_PROFILE_FLAG,
             )
 
 
@@ -542,7 +536,7 @@ def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, op
     # own artifact — so the default filename is a convention, not a contract.
     # When the operator configures nothing, derive a stable reference path
     # under ``session_dir()`` (pinned via
-    # ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR``) so baseline + variants
+    # ``$HYPERLOOM_CURRENT_SESSION_DIR``) so baseline + variants
     # resolve the same file.
     if not window.serves_requests:
         _qref = options.quality_ref or os.environ.get(QUALITY_REF_ENV, "").strip()
@@ -737,7 +731,7 @@ def _restate_profile_capture(
     if window.vllm_profiler_flags and framework_env == "EXTRA_VLLM_ARGS":
         # The profile path's iteration bounds have to be the LAST word on this env,
         # because three separate steps above can drop them: a candidate carrying
-        # ``args_mode="replace"`` (which writeback sets as soon as a KEEP needs
+        # ``args_mode="replace"`` (which writeback sets as soon as a candidate needs
         # ``remove_args``) overwrites the whole flag string, ``extra_envs`` can
         # override it outright, and ``remove_args`` itself strips flags by name.
         # vLLM reads a missing ``max_iterations`` as "profile until stop_profile",
@@ -845,7 +839,7 @@ class MaterializeOptions:
     """Per-run choices for a materialized config beyond its launch layer and target.
 
     ``shape`` is the shape the point runs at. ``server_base`` is the frozen base a launch is seeded with; ``None``
-    reads the current session's, and a renderer outside a session (the multibranch toolbox) names its own, since the
+    reads the current session's, and a renderer outside a session (the toolbox) names its own, since the
     session directory is then the workspace root and its base another run's: its point runs on that base, on its
     TP's cards. ``quality_ref`` is the image a scriptable point's quality gate compares with, or writes when it
     establishes it; ``None`` reads it from the process environment, else derives it below the current session's
@@ -896,7 +890,7 @@ def materialize_benchmark_config(
             for key, value in _operator_extra_env().items()
             if key not in {"MODEL_PATH", "FRAMEWORK", "PRECISION", "TP", "EP", "CONC"}
             and key not in unset_envs
-            and not key.startswith(("HYPERLOOM_", "INFERENCE_OPTIMIZER_"))
+            and not key.startswith("HYPERLOOM_")
         },
         allow_predicate=is_allowed_variant_env_key,
     )

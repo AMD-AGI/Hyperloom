@@ -362,10 +362,10 @@ def test_a_stored_blob_is_never_replaced_and_publishing_a_list_again_is_a_succes
     before = _blob_of(store, MODULE).stat()
     staged, again = _stage(tmp_path / "second", {"module_a.so": MODULE})
 
-    published = store.publish(staged, again.sha256())
+    store.publish(staged, again.sha256())
 
     after = _blob_of(store, MODULE).stat()
-    assert published.existed and published.new_blobs == 0 and again.sha256() == snapshot.sha256()
+    assert again.sha256() == snapshot.sha256()
     assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
 
 
@@ -374,10 +374,10 @@ def test_a_sound_stored_blob_is_never_rewritten_even_when_a_contributor_stages_i
     before = _blob_of(store, MODULE).stat()
     staged, snapshot = _stage(tmp_path / "second", {"module_a.so": MODULE}, parent="d" * 64)
 
-    published = store.publish(staged, snapshot.sha256())
+    store.publish(staged, snapshot.sha256())
 
     after = _blob_of(store, MODULE).stat()
-    assert published.new_blobs == 0 and (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
+    assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
 
 
 def test_a_damaged_stored_blob_is_repaired_by_the_verified_bytes_of_the_same_name_and_only_by_them(
@@ -398,9 +398,9 @@ def test_a_damaged_stored_blob_is_repaired_by_the_verified_bytes_of_the_same_nam
     assert store.fetch(AITER_JIT, KEY, tmp_path / "private").snapshot is None
 
     honest, snapshot = _stage(tmp_path / "honest", {"module_a.so": MODULE}, parent="d" * 64)
-    published = store.publish(honest, snapshot.sha256())
+    store.publish(honest, snapshot.sha256())
 
-    assert published.new_blobs == 1 and blob.read_bytes() == MODULE
+    assert blob.read_bytes() == MODULE
     assert store.fetch(AITER_JIT, KEY, tmp_path / "private2").snapshot is not None
 
 
@@ -425,9 +425,9 @@ def test_a_generation_that_extends_another_needs_only_the_files_the_store_does_n
     )
     (staged / "blobs" / hashlib.sha256(MODULE).hexdigest()).unlink()  # the seed's file is not staged again
 
-    published = store.publish(staged, extended.sha256())
+    store.publish(staged, extended.sha256())
 
-    assert (published.new_blobs, published.new_bytes, published.existed) == (1, 3, False)
+    assert _blob_of(store, b"two").read_bytes() == b"two"
     assert store.fetch(AITER_JIT, KEY, tmp_path / "private").snapshot == extended
 
 

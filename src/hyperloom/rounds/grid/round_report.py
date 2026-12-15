@@ -8,6 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from inference_suite.contracts.layout import SERVER_LOG
+
 from ..round_folder import RoundFolder
 from ..benchmark_result import extract_benchmark_measurement
 from .grid_base import WARMUP_ROUND_DIR
@@ -37,7 +39,7 @@ def measurement_server_log_path(
     owning_slot = slot or server_log.parent
     direct = _existing_log_path(server_log)
     if not direct and workspace is not None:
-        direct = _existing_log_path(workspace / "server.log")
+        direct = _existing_log_path(workspace / SERVER_LOG)
     if direct:
         return direct
     warmup_dir = owning_slot / WARMUP_ROUND_DIR

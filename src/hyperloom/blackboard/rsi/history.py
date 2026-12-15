@@ -365,7 +365,23 @@ def _lines(odds: StallOdds) -> list[str]:
     return lines
 
 
+def judge_history(snapshot: BlackboardSnapshot, history: Sequence[SearchTree], metric: str) -> str:
+    """The stall odds the stop rule rests on, for the judge this round, in at most :data:`MAX_CHARS`: from the archived
+    sessions and this one's own branches so far; empty before the session has a profile and a baseline, and without
+    archived sessions, so a session that reads no archive is judged as one without the RSI.
+
+    Pass the scoring's own history, so the archive is read once a session. The odds count judged tests, not shares of
+    the budget.
+    """
+
+    if not history:
+        return ""
+    odds = session_stall_odds(snapshot, history, metric)
+    return odds.render(MAX_CHARS) if odds is not None else ""
+
+
 __all__ = [
+    "judge_history",
     "DEFAULT_STALL_TESTS",
     "HORIZON_TESTS",
     "MAX_CHARS",

@@ -41,13 +41,12 @@ from hyperloom.common.outside_facts import (
     AIPERF_PHASE_KEY,
     AIPERF_PROFILING_PHASE,
 )
-from hyperloom.contracts.measurement import RequestClasses
+from hyperloom.contracts.measurement import RequestClasses, RoundPhase
 from hyperloom.measure.socket import RoundOutcome
 from inference_suite import ERROR_OSL_METRIC
 
 __all__ = ["export_files", "read_request_classes", "read_round_classes"]
 
-_MEASURE = "measure"
 _EXPORT_PATTERNS = (f"{AIPERF_EXPORT_DIR}/{AIPERF_EXPORT_FILE}", f"*/{AIPERF_EXPORT_DIR}/{AIPERF_EXPORT_FILE}")
 #: A request's line is a few kilobytes; a line past this is not one, and is never read whole.
 _MAX_LINE_BYTES = 1 << 20
@@ -230,5 +229,5 @@ def read_round_classes(
             concurrencies[item.point] if item.point < len(concurrencies) else None,
         )
         for item in rounds
-        if item.phase == _MEASURE
+        if item.phase == RoundPhase.MEASURE
     )

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hyperloom_common import proctree
-from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
+from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
 from hyperloom.sandbox.launcher import runs_launcher
 
 __all__ = [

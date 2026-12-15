@@ -55,32 +55,16 @@ breakdown is written, so `MB-report.json` stays authoritative for how CLOSE
 ended.
 
 The concurrency sweep that runs after CLOSE adds its report as the top-level
-`conc_sweep_summary`: the `MB-reports/conc_sweep_summary.json` it writes,
-verbatim, rewritten after every test. A breakdown of a session that ran no
-sweep has no such key. The copy is best effort: a breakdown the sweep cannot
-read or replace keeps its earlier content, and the report stays in
+`conc_sweep_summary`: the `MB-reports/conc_sweep_summary.json` it writes
+(schema `2.1`), verbatim, rewritten after every test. A breakdown of a session
+that ran no sweep has no such key. The copy is best effort: a breakdown the
+sweep cannot read or replace keeps its earlier content, and the report stays in
 `MB-reports/`. Because the sweep runs after CLOSE, the breakdown CLOSE writes
-never carries it, and a consumer that read the breakdown at CLOSE has to read it
-again for the sweep.
-
-The section is the schema `2.1` report: the `baseline` and `optimized` arms
-with their points, `comparison` and `summary`, beside `concs`,
-`concs_source`, `estimated_sec`, `elapsed_sec`, `cancel_reason` and a `status` of `in_progress`, `succeeded`, `partial`,
-`failed`, `skipped` or `cancelled`. A sweep whose FINAL chose no commit beside
-the root that gained sweeps the root alone: `status` is judged on the baseline points, the
-`optimized` arm is `{"commit": null, "points": [], "skip_reason":
-"no_optimization"}`, `comparison` is empty and the `summary` pairs are 0. The
-whole sweep reports `skipped` only with one of these `skip_reason`s:
-`no_optimization` (the session closed with no FINAL), `no_source_launches` (an
-InferenceX base frozen before it recorded a launch per concurrency) and
-`no_sweep_points` (any other base, swept without `--conc-sweep-concs`). A frozen
-base that cannot be read writes no summary: the sweep ends with a usage error.
-
-Each arm holds the `commit` it measured and points that name the test they came
-from in `request_id`: an AgentX arm runs one test per point, an InferenceX arm
-one test over all its points, which then share one `request_id`. A later
-CLOSE (a resume, a `final-only`) rebuilds the breakdown without the section;
-the sweep that runs after that CLOSE writes it again.
+never carries it: a consumer that read the breakdown at CLOSE reads it again
+for the sweep, and a later CLOSE (a resume, a `final-only`) rebuilds the
+breakdown without the section until the sweep after it writes it again. The
+report's arms, statuses and skip reasons are under
+[Concurrency sweep after CLOSE](../how-to/run-multibranch.md#concurrency-sweep-after-close).
 
 ---
 

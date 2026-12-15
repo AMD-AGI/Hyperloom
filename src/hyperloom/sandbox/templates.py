@@ -10,19 +10,18 @@ from dataclasses import dataclass, field
 from typing import get_args
 
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
-from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
-from hyperloom.sandbox.socket import Role
+from hyperloom.sandbox.socket import NODE_NAME_ENV, SANDBOX_ROOT_ENV, SANDBOX_TAG_ENV, SIGNING_KEY_FILE_ENV, Role
 
 __all__ = ["RESERVED_ENV_NAMES", "LocalTemplate"]
 
 #: Environment names only the platform sets; a caller that passes one is refused.
 RESERVED_ENV_NAMES = frozenset(
     {
-        "NODE_NAME",
+        NODE_NAME_ENV,
         SANDBOX_TAG_ENV,
         ROCR_VISIBLE_DEVICES_ENV,
-        "HYPERLOOM_SIGNING_KEY_FILE",
-        "HYPERLOOM_SANDBOX_ROOT",
+        SIGNING_KEY_FILE_ENV,
+        SANDBOX_ROOT_ENV,
     }
 )
 

@@ -38,7 +38,10 @@ from hyperloom.contracts.blackboard.records import (
 )
 from hyperloom.contracts.blackboard.vocab import ClaimStatus
 from hyperloom.blackboard.families import direction_names_op, family_of, op_family
-from hyperloom.blackboard.rsi.menu import profiled_commit, record_family
+from hyperloom.blackboard.families import record_family
+from hyperloom.blackboard.rsi.archive import SearchTree
+from hyperloom.blackboard.rsi.history import session_stall_odds
+from hyperloom.blackboard.rsi.menu import profiled_commit
 from hyperloom.blackboard.rsi.playbook import CRASHED_OUT_FACTOR, H0, Playbook
 
 #: How many ops the open areas list at most.
@@ -196,7 +199,7 @@ def _working(snapshot: BlackboardSnapshot) -> dict[str, set[str]]:
             working.setdefault(family_of(intent.target, intent.mechanism, intent.layer).target, set()).add(claim.holder)
     latest = {}
     for record in sorted(snapshot.records, key=lambda item: item.requested_at):
-        if record.request.branch in running and (family := record_family(snapshot, record)) is not None:
+        if record.request.branch in running and (family := record_family(record, snapshot.intents)) is not None:
             latest[record.request.branch] = family.target
     for branch, target in latest.items():
         working.setdefault(target, set()).add(branch)
@@ -339,4 +342,32 @@ def open_areas(
     return OpenAreas(profiled, open_ops, covered, spent, left, needed, head, unanalysed)
 
 
-__all__ = ["OPEN_OPS", "FocusHistory", "OpenAreas", "OpenOp", "StoppedOnFocus", "open_areas", "stopped_on_focus"]
+def judge_open_areas(
+    snapshot: BlackboardSnapshot,
+    history: Sequence[SearchTree],
+    metric: str,
+    *,
+    seconds_left: float,
+    playbook: Playbook = H0,
+) -> OpenAreas:
+    """Where a new branch could open this round, for the judge of a session that plays ``playbook``
+    (:mod:`rsi.open_areas`), and whether one should open at all in the ``seconds_left`` of EXPLORE: the time a new
+    branch takes to its first commit is the playbook's ``last_open_minutes``, else the median the stall odds of the
+    archived ``history`` read, and unknown without either. Pass the scoring's own history, as to
+    :func:`judge_history`."""
+
+    odds = session_stall_odds(snapshot, history, metric) if history else None
+    first_commit = odds.first_commit_minutes if odds is not None else None
+    return open_areas(snapshot, seconds_left=seconds_left, first_commit_minutes=first_commit, playbook=playbook)
+
+
+__all__ = [
+    "FocusHistory",
+    "OPEN_OPS",
+    "OpenAreas",
+    "OpenOp",
+    "StoppedOnFocus",
+    "judge_open_areas",
+    "open_areas",
+    "stopped_on_focus",
+]

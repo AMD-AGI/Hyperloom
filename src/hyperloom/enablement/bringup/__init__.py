@@ -6,7 +6,7 @@ mandate, setup-command rules and handed-over launch of its repair."""
 
 from __future__ import annotations
 
-from hyperloom.enablement.bringup.env_preflight import EnvVerdict, check_environment
+from hyperloom.enablement.bringup.env_preflight import missing_checkpoint
 from hyperloom.enablement.bringup.ladder import observation_summary
 from hyperloom.enablement.bringup.log_reader import DEGRADED_UNREADABLE
 from hyperloom.enablement.bringup.observe import observe_bringup, round_advanced
@@ -15,8 +15,7 @@ from hyperloom.enablement.bringup.trees import resolve_trees, write_trees
 
 __all__ = [
     "DEGRADED_UNREADABLE",
-    "EnvVerdict",
-    "check_environment",
+    "missing_checkpoint",
     "observation_summary",
     "observe_bringup",
     "resolve_trees",

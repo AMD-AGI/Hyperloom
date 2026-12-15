@@ -20,7 +20,6 @@ from hyperloom_common.gpu_telemetry import (
     RecorderSources,
     RecorderTiming,
     TokenCounts,
-    gpu_monitor,
     publish_power,
 )
 from hyperloom_common.power_sources import FAST_COLUMNS, SysfsNode
@@ -375,16 +374,14 @@ def test_close_is_idempotent_and_an_unknown_phase_is_ignored(tmp_path):
     assert after.marks == []
 
 
-def test_the_gpu_monitor_blocks_are_the_energy_cards_over_the_measured_phase(tmp_path):
+def test_the_monitor_stats_are_the_card_over_the_measured_phase(tmp_path):
     recorder = _recorder(tmp_path)
     _round(recorder)
-    blocks = gpu_monitor(recorder.close())
-    assert [block.gpu for block in blocks] == [0, 1, 2, 3]
-    assert blocks[2].power_watts.avg == 255.0 and blocks[2].vram_pct.max == pytest.approx(90.55, abs=0.01)
-    assert set(blocks[0].as_dict()) == {
-        "gpu", "sample_count", "power_watts", "temperature_c", "gpu_clock_mhz", "mem_clock_mhz", "gpu_util_pct",
-        "vram_pct",
-    }  # fmt: skip
+    recording = recorder.close()
+    assert recording.energy_scope() == (0, 1, 2, 3)
+    stats = recording.monitor_stats(2)
+    assert stats["power_watts"].avg == 255.0 and stats["vram_pct"].max == pytest.approx(90.55, abs=0.01)
+    assert all(value is not None for value in stats.values()), stats
 
 
 def test_publish_logs_a_power_throttled_card(tmp_path, caplog):

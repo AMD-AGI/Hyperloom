@@ -51,6 +51,15 @@ def _iter_json_objects(text: str) -> Iterator[dict[str, Any]]:
             yield data
 
 
+def canonical_json(value: Any) -> str:
+    """The one canonical JSON text of ``value``: sorted keys, no whitespace, raw non-ASCII, NaN/Infinity refused.
+
+    Digests and content ids are taken over these bytes, so the encoding never changes. Raises ``TypeError`` for a
+    value JSON cannot hold and ``ValueError`` for a non-finite float.
+    """
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
 def _not_object(path: Path, data: Any) -> ValueError:
     return ValueError(f"expected a JSON object at {path}, got {type(data).__name__}")
 
@@ -146,6 +155,7 @@ def extract_last_json_with_key(text: str, required_key: str) -> dict[str, Any] |
 
 
 __all__ = [
+    "canonical_json",
     "extract_last_json_with_key",
     "read_json",
     "read_json_strict",

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from hyperloom_common.secret_values import redact_secret_values
+from hyperloom_common.secret_values import is_secret_value
 
 __all__ = [
     "CONTROL_PLANE_CREDENTIAL_ENV_NAMES",
@@ -142,5 +142,6 @@ def is_credential_flag(flag: str) -> bool:
 
 def is_declared_credential(name: str, value: str) -> bool:
     """Whether a ``NAME=VALUE`` a session declares (a launch source, a recipe, an operator pin) is a credential: a name
-    of :data:`KNOWN_CREDENTIAL_ENV_NAMES`, or a value that is recognisably a secret. No other name is guessed at."""
-    return name in KNOWN_CREDENTIAL_ENV_NAMES or redact_secret_values(value) != value
+    of :data:`KNOWN_CREDENTIAL_ENV_NAMES`, or a value :func:`~hyperloom_common.secret_values.is_secret_value` recognises.
+    No other name is guessed at."""
+    return name in KNOWN_CREDENTIAL_ENV_NAMES or is_secret_value(value)

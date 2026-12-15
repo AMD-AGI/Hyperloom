@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MIT
 """Reject commands in agent-facing docs that name a module, subcommand or script that does not exist.
 
-SKILL.md files and agent action docs under ``src/hyperloom/**/actions/`` are read by LLM agents, which
-run the commands in them verbatim. A renamed module there fails only at runtime, inside an agent turn.
+SKILL.md files are read by LLM agents, which run the commands in them verbatim. A renamed module there fails
+only at runtime, inside an agent turn.
 Every ``<python> -m <module>`` must be a hyperloom/kernelforge/hyperloom_kb module in the source tree
 with a ``__main__`` entry (``hyperloom`` itself with a known command) or an allowed external/framework module
 prefix, and every ``src/<package>/...py`` script path must exist. General ``docs/`` pages and ``*.sh`` comments are out

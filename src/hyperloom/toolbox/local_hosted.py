@@ -38,7 +38,6 @@ import asyncio
 import contextlib
 import logging
 import os
-import pwd
 import sys
 import tempfile
 import time
@@ -47,13 +46,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
-from hyperloom.agents.framework.sources.github import token_configured
+from hyperloom.toolbox.tools.github_search import token_configured
 from hyperloom.common import hf_cache
 from hyperloom_common.fs_utils import VENV_MARKER, lies_within, local_path, path_aliases
-from hyperloom.common.isolation.confinement import credential_paths
+from hyperloom.common.isolation.confinement import credential_paths, passwd_home
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, rule_pack_identity
-from hyperloom.measure.archive import ResultArchive
+from hyperloom.measure.archive import DirResultArchive
 from hyperloom.measure.hosted import FILES_ROOT, HostedConfig, HostedMeasurementBackend
 from hyperloom.measure.hosted_log import STATE_FINISHED
 from hyperloom.measure.hosted_spec import SpecContext
@@ -73,7 +72,7 @@ from hyperloom.measure.local_templates import (
     launch_env,
     local_runner_template,
 )
-from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
+from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.rule_pack_stage import rule_pack_envs
@@ -406,7 +405,7 @@ class LocalOptions:
 
     policy: QueuePolicy | None = None
     runner_envs: Mapping[str, str] | None = None
-    archive: ResultArchive | None = None
+    archive: DirResultArchive | None = None
     python: str = sys.executable
     timeout_sec: int = DEFAULT_TEST_TIMEOUT_SEC
     boot_budget_sec: int | None = None
@@ -425,13 +424,13 @@ class LocalOptions:
     operator_checkout: str | None = None
 
 
-def card_guard_of(options: LocalOptions, environ: Mapping[str, str] | None = None) -> CardGuard:
+def card_guard_of(options: LocalOptions) -> CardGuard:
     """The guard ``options`` (or ``HYPERLOOM_CARD_GUARD``) names; enforcing when neither does.
 
     Raises:
         ValueError: When the environment names something that is not a guard.
     """
-    return options.card_guard or card_guard(os.environ if environ is None else environ)
+    return options.card_guard or card_guard(os.environ)
 
 
 def jit_store_root(options: LocalOptions, environ: Mapping[str, str] | None = None) -> Path:
@@ -494,13 +493,6 @@ class OperatorReadRefused(ValueError):
     builds' dependency directory) lies where its bind would show credentials."""
 
 
-def _passwd_home() -> Path | None:
-    try:
-        return Path(pwd.getpwuid(os.geteuid()).pw_dir)
-    except KeyError:
-        return None
-
-
 @dataclass(frozen=True)
 class _LinkRule:
     """Where a model entry's link may lead (all paths resolved): never to or below one of the credential
@@ -555,7 +547,7 @@ def _link_rule(model_dir: Path | None, hub: Path | None, envs: Mapping[str, str]
     place the masks read it from, and its passwd entry) and of the runner (``envs``), every credential location of
     either (:func:`~hyperloom.common.isolation.confinement.credential_paths` with nothing allowed names each, whole), and the
     model's directory and the hub cache ``hub``, which the plan reads whole."""
-    homes = (os.environ.get("HOME"), envs.get("HOME"), _passwd_home())
+    homes = (os.environ.get("HOME"), envs.get("HOME"), passwd_home())
     return _LinkRule(
         homes=tuple(dict.fromkeys(_real(home) for home in homes if home and os.path.isabs(home))),
         locations=credential_paths(envs),

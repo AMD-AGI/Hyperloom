@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Single-shot, tool-free Claude completions through the Claude Agent SDK."""
+"""Single-shot, tool-free Claude completions: through the Claude Agent SDK, or the Messages API when a key allows."""
 
 from __future__ import annotations
 
@@ -12,11 +12,22 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
-from .llm_config import AnthropicMessageResult, claude_sdk_env_options
+from .llm_config import (
+    ANTHROPIC_CREDENTIAL_ENV_ORDER,
+    ANTHROPIC_TRANSPORT_SDK,
+    AnthropicMessageResult,
+    LLMConfigError,
+    aanthropic_messages,
+    anthropic_transport,
+    claude_sdk_env_options,
+    get_async_anthropic_client,
+)
 
 __all__ = [
     "DISALLOWED_TOOLS",
+    "AnthropicCompletionRequest",
     "ClaudeOneShotClient",
+    "aanthropic_completion",
     "message_text",
 ]
 
@@ -52,6 +63,8 @@ OUTPUT_TOKEN_CAP_ENV = "CLAUDE_CODE_MAX_OUTPUT_TOKENS"
 log = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT_SEC = 60.0
+
+_NO_CREDENTIAL = f"no Anthropic credential configured: set one of {' / '.join(ANTHROPIC_CREDENTIAL_ENV_ORDER)}"
 
 
 def _load_sdk() -> Any:
@@ -186,4 +199,64 @@ class ClaudeOneShotClient:
         return await asyncio.wait_for(
             _drive(sdk, _prompt_from_messages(messages), options),
             timeout=max(0.1, float(self.timeout_s)),
+        )
+
+
+@dataclass(frozen=True)
+class AnthropicCompletionRequest:
+    """One single-shot Anthropic completion: the Messages body and the time budget it may take.
+
+    ``timeout_s`` bounds the whole call on both transports. ``timeout`` is the HTTP client's (``timeout_s`` when unset):
+    it bounds connecting and each wait for the next event of the streamed reply, not the reply as a whole.
+    """
+
+    model: str
+    messages: Sequence[Mapping[str, object]]
+    max_tokens: int
+    system: str | None = None
+    timeout: object | None = None
+    timeout_s: float | None = None
+
+    def http_params(self) -> dict[str, object]:
+        """Assemble the Messages request body, omitting an absent system prompt."""
+        params: dict[str, object] = {
+            "model": self.model,
+            "messages": list(self.messages),
+            "max_tokens": int(self.max_tokens),
+        }
+        if self.system:
+            params["system"] = self.system
+        return params
+
+
+async def aanthropic_completion(
+    *,
+    request: AnthropicCompletionRequest,
+    env: Mapping[str, str] | None = None,
+    component: str = "",
+    operation: str = "",
+) -> AnthropicMessageResult:
+    """Issue one single-shot Anthropic completion over whichever transport works."""
+    transport = anthropic_transport(env)
+    if transport == ANTHROPIC_TRANSPORT_SDK:
+        timeout = _DEFAULT_TIMEOUT_SEC if request.timeout_s is None else float(request.timeout_s)
+        client = ClaudeOneShotClient(timeout_s=timeout, env=env, component=component, operation=operation)
+        return await client.amessages(
+            model=request.model,
+            messages=request.messages,
+            system=request.system,
+            max_tokens=request.max_tokens,
+        )
+    if not transport:
+        raise LLMConfigError(_NO_CREDENTIAL)
+    http_client = get_async_anthropic_client(
+        env=dict(env) if env is not None else None, timeout=request.timeout or request.timeout_s
+    )
+    async with http_client:  # type: ignore[attr-defined]
+        return await aanthropic_messages(
+            http_client,
+            component=component,
+            operation=operation,
+            timeout_s=request.timeout_s,
+            **request.http_params(),
         )
