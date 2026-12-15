@@ -120,9 +120,6 @@ TOOLBOX_WRITER = "toolbox"
 GATE_WRITER = "rule-gate"
 BRIEFS_READER = "briefs"
 CANONICAL_DIR = "canonical"
-#: The file :func:`hyperloom.measure.points.default_canonical` renders the canonical configuration to, in the
-#: directory it is given; that module exports no name for it.
-RENDERED_CANONICAL = "canonical.yaml"
 POINTS_DIR = "points"
 #: The AgentX benchmark of an AgentX session, under ``MB-toolbox``.
 BENCHMARK_FILE = "benchmark.yaml"
@@ -472,6 +469,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
 
     from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
     from hyperloom.toolbox.mcp_tools import McpSpecialistTokens, SpecialistToolOptions
+    from hyperloom.measure.points import CANONICAL_FILE
     from hyperloom.specialist.blocked import BlockedCandidates, register_blocked_tools
     from hyperloom.specialist.tools import register_worktree_tools
 
@@ -501,7 +499,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     announce_launch_isolation(isolation)
     leases = _lend_dev_sandboxes(mcp, setup, toolbox, runtime_blackboard, sandboxes)
     tokens = McpSpecialistTokens(mcp)
-    rendered = layout.toolbox / CANONICAL_DIR / RENDERED_CANONICAL
+    rendered = layout.toolbox / CANONICAL_DIR / CANONICAL_FILE
     wiring = SessionWiring(
         setup, repo, tokens, runtime_blackboard, briefs, toolbox, leases, rendered, native, sandboxes.agents, canonical
     )
