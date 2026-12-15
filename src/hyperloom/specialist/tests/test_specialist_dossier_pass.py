@@ -269,7 +269,8 @@ async def test_a_pass_that_set_its_map_and_ended_or_was_stopped_before_starting_
     outcome, toolbox, checkout, _ = await _pass(tmp_path, do, seconds=0.6)
 
     waiting = checkout / DOSSIER_PASS.session_dir / SET_MAP
-    assert (outcome.map, outcome.reason) == (waiting, MAPPED)
+    how = "was stopped at its deadline" if do == "set-hang" else "ended"
+    assert (outcome.map, outcome.reason) == (waiting, f"{MAPPED}: the map it set had not started when it {how}")
     assert [entry["id"] for entry in json.loads(waiting.read_text())["directions"]] == ["m-attn"]
     assert outcome.dossier is not None and toolbox.released == ["L1"]
 

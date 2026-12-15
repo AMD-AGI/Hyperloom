@@ -88,7 +88,8 @@ class DossierStart:
 @dataclass(frozen=True)
 class DossierOutcome:
     """How the pass ended: ``map``, the directions it set, and ``dossier``, the dossier it wrote, each ``None`` without;
-    ``reason``, :data:`~hyperloom.specialist.component_agent.MAPPED` when it set its map, else why not."""
+    ``reason``, :data:`~hyperloom.specialist.component_agent.MAPPED` when it set its map, followed by how the pass ended
+    when its map had not started by then, else why it set none."""
 
     map: Path | None
     dossier: Path | None
@@ -197,8 +198,9 @@ async def _ended(ready: ReadyAgent, start: DossierStart, setup: DossierSetup) ->
         return DossierOutcome(session / agent.map_file, dossier, MAPPED)
     waiting = agent.set_map(session) if agent.set_map is not None and process.returncode in (None, 0) else None
     if waiting is not None:
-        log.info("the dossier pass of %s ended before the map it set had started: its map is %s", setup.holder, waiting)
-        return DossierOutcome(waiting, dossier, MAPPED)
+        how = "was stopped at its deadline" if process.returncode is None else "ended"
+        log.info("the dossier pass of %s %s before the map it set had started: it is %s", setup.holder, how, waiting)
+        return DossierOutcome(waiting, dossier, f"{MAPPED}: the map it set had not started when it {how}")
     if process.returncode is None:
         return DossierOutcome(None, dossier, "it set no map by its deadline and was stopped")
     if process.returncode == EXIT_REFUSED:

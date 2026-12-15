@@ -102,7 +102,7 @@ from hyperloom.specialist.component_agent import (
 )
 from hyperloom.specialist.worktree import SKIPPED
 from hyperloom_common.git_safety import git_argv, git_env
-from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
+from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs, write_shared_text
 from inference_suite.argv import remove_server_args, tokenize_server_args_preserving_json
 from inference_suite.contracts import RunStatus
 from inference_suite.contracts.layout import REPORT_FILE
@@ -1078,7 +1078,7 @@ def set_map(session: Path) -> Path | None:
     if not isinstance(directions, list) or not directions:
         return None
     written = session / SET_MAP_FILE
-    written.write_text(json.dumps({"directions": directions}, indent=1) + "\n", encoding=ENCODING)
+    write_shared_text(written, json.dumps({"directions": directions}, indent=1) + "\n")
     return written
 
 
