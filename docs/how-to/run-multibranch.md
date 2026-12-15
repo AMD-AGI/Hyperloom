@@ -824,7 +824,7 @@ the summary's `optimized` arm reads `{"commit": null, "points": [], "skip_reason
 empty `comparison`. A session that closed with no FINAL (no baseline) is not swept (`skipped`, `no_optimization`).
 The points are `--conc-sweep-concs C1,C2,...` when given (hosted: `multibranch.conc_sweep_concs`), else every
 concurrency the InferenceX recipe of the frozen base publishes for the workload, with `--conc` among them; a
-`--reference-script` base needs them given. Each point is seeded with the recipe's own launch at its concurrency
+`--reference-script` base needs them given, and without them the sweep is `skipped` (`no_sweep_points`). Each point is seeded with the recipe's own launch at its concurrency
 (the nearest higher one the recipe publishes, else its highest), under what the commit changes of the session's
 launch, its request cap
 included even below its concurrency, as InferenceX measures it. The tests run a concurrency's baseline and commit point together (where both arms run), `--conc-sweep-parallel N` of them at
@@ -835,18 +835,22 @@ timeout scales with them. The tests are session measurements of the commits as t
 The sweep logs its estimated length (each point priced as the session's longest root test) and, hosted, how long it
 has: a point that would end past the grant's tests' end is not started and reads `skipped_budget`. It writes
 `MB-reports/conc_sweep_summary.json`, `conc_sweep_raw.csv` and `conc_sweep_curve.png`, the summary after every test,
-with `status` `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a stop signal; the measured points stay;
-a root-only sweep is judged on its baseline points), and
+with `status` `in_progress` until the sweep ends, then `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a
+stop signal; the measured points stay; a root-only sweep is judged on its baseline points), and
 carries the summary each time as `conc_sweep_summary` in `MB-reports/session_breakdown.json`; its header adds the image the tests ran (`run_image`) beside the base's. The header also names the framework,
 precision, GPU type and count, TP and EP, the recipe the base came from, where the points' launches come from
 (`point_launches`: `source` or `session`), and the host and process writing it with `updated_at`, so a summary still
-`in_progress` whose process is gone reads as cut short. A base frozen before it recorded its per-concurrency
+`in_progress` whose process is gone reads as cut short. The summary is the schema `2.1` report: the `baseline` and
+`optimized` arms, `comparison` and `summary` (the pairs of points both arms measured), `concs`, `concs_source`,
+`estimated_sec`, `elapsed_sec` and `cancel_reason`. Each arm holds the `commit` it measured and points that name the
+test they came from in `request_id`: an AgentX arm runs one test per point, an InferenceX arm one test over all its
+points, which then share one `request_id`. A base frozen before it recorded its per-concurrency
 launches (`point.source_launches` in `base_launch.json`) is skipped (`no_source_launches`) until they are backfilled:
 rerun `python -m inference_suite resolve` with
 the base's own `query`, `--inferencex-commit <source.commit>` and its cards as `--gpus`, check the new file's `digest`
 is the base's, and copy its `point.source_concs` and `point.source_launches` into the base. A base so backfilled is
-read only by a Hyperloom that knows those fields. A
-later run measures only the points not yet measured (a summary an earlier schema wrote is set aside as
+read only by a Hyperloom that knows those fields. A frozen base that cannot be read writes no summary: the sweep
+ends with a usage error. A later run measures only the points not yet measured (a summary an earlier schema wrote is set aside as
 `conc_sweep_summary.<version>.json` and its points measured again), and a hosted restart of a session that closed
 before its sweep finished sweeps it again before it writes `exit.json`. The latency columns follow InferenceX's own
 reports: for an AgentX workload its client computes `itl` and `tpot` from the same per-request inter-token latency
