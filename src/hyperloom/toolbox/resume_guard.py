@@ -98,7 +98,7 @@ class MeasuredOn:
         if path.exists():
             return False
         text = json.dumps(self.environment().to_document(), indent=2, sort_keys=True) + "\n"
-        return publish_shared_bytes(path, text.encode("utf-8"), mode=SHARED_FILE_MODE, make_parents=True)
+        return publish_shared_bytes(path, text.encode("utf-8"), mode=SHARED_FILE_MODE)
 
 
 def check_hosted_baseline_reusable(toolbox_dir: Path, cards: int) -> None:
