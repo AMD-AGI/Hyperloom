@@ -10,10 +10,34 @@ from enum import Enum
 #: The branch the integrator owns; every other branch is a specialist's.
 INTEGRATION_BRANCH = "integration"
 _NOT_STACKABLE = "not_stackable"
-#: The cause a ``STOP`` lineage event names for a branch whose specialist gave up.
-GAVE_UP_CAUSE = "gave_up"
-#: What that stop says of a specialist that gave up because its process kept crashing, before the count of crashes.
+#: What the stop of a branch whose specialist gave up (:attr:`StopCause.GAVE_UP`) says of a specialist that gave up because its process kept crashing, before the count of crashes.
 GAVE_UP_AFTER_CRASHES = "its specialist gave up after"
+
+
+class StopCause(str, Enum):
+    """Why a branch stopped: the judge stopped it, the session ended, its specialist did not start or gave up, or it
+    was a repair branch that used up its time."""
+
+    JUDGE = "judge"
+    SESSION_END = "session_end"
+    START_FAILED = "start_failed"
+    GAVE_UP = "gave_up"
+    REPAIR_TIME_LIMIT = "repair_time_limit"
+
+    @property
+    def lets_tests_finish(self) -> bool:
+        """Whether the branch's queued and running tests run to their end after the stop: every stop but the
+        session's end, which withdraws them so that none competes with FINAL's measurements."""
+
+        return self is not StopCause.SESSION_END
+
+
+def split_stop_reason(stop_reason: str) -> tuple[str, str]:
+    """A branch's stop reason as the scheduler writes it, ``<cause>: <reason>`` (the cause a :class:`StopCause`),
+    split into its cause and its reason; one without a cause is an empty cause and the whole text."""
+
+    cause, said, reason = stop_reason.partition(":")
+    return (cause.strip(), reason.strip()) if said else ("", stop_reason)
 
 
 class Role(str, Enum):
@@ -238,7 +262,8 @@ __all__ = [
     "COMMITTING",
     "FAILED_MERGES",
     "GAVE_UP_AFTER_CRASHES",
-    "GAVE_UP_CAUSE",
+    "StopCause",
+    "split_stop_reason",
     "INTEGRATION_BRANCH",
     "INTEGRATION_CONCLUSIONS",
     "LINEAGE_STARTS",

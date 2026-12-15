@@ -76,7 +76,8 @@ from hyperloom.scheduling.judge_prompt import (
 )
 from hyperloom.scheduling.forks import PendingBranch
 from hyperloom.contracts.llm import CompletionFailed, CompletionReply
-from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, StopCause
+from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind, InferenceXShape, RosterCaps, Workload
 from hyperloom.scheduling.similarity import SimilarBranch
 from hyperloom.scheduling.widening import WideningSignals

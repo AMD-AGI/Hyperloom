@@ -39,7 +39,8 @@ from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.explore import gave_up_reason
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.session.processes import ProcessRegistry
-from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster, RosterFull, StopCause
+from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster, RosterFull
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import RosterCaps
 from hyperloom.scheduling.stops import (
     STOP_OVERRAN,

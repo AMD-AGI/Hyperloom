@@ -27,7 +27,8 @@ from hyperloom.scheduling.branches import BranchControl
 from hyperloom.scheduling.context import SchedulerContext
 from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.session.processes import ProcessRecord
-from hyperloom.scheduling.roster import BranchStop, StopCause
+from hyperloom.scheduling.roster import BranchStop
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind
 from hyperloom.scheduling.settle import failure_text, settled
 

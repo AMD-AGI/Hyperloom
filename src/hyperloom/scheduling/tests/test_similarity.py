@@ -14,7 +14,8 @@ from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BranchNode, CommitNode, LineageView
 from hyperloom.contracts.blackboard.vocab import CommitOrigin, LineageKind
 from hyperloom.session.clock import Clock
-from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster, StopCause
+from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import RosterCaps
 from hyperloom.scheduling.similarity import (
     MB_SIMILARITY_THRESHOLD,

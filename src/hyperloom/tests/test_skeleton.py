@@ -159,7 +159,8 @@ from hyperloom.session.peers import Peers, PeerSetup
 from hyperloom.scheduling.prelude import roofline_ceiling
 from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
 from hyperloom.scheduling.policy import SCHEDULING_POLICY, policy_version
-from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, StopCause, final_quota
+from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, final_quota
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.reference import ReferenceSource
 from hyperloom.session.settings import InferenceXShape, RosterCaps, RunSettings, Workload
 from hyperloom.scheduling.stops import (

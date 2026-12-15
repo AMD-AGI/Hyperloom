@@ -97,7 +97,8 @@ from hyperloom.scheduling.judge import (
     session_grace,
 )
 from hyperloom.session.manifest import read_manifest
-from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, StopCause, specialist_open
+from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, specialist_open
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind, Workload
 from hyperloom.scheduling.settle import failure_text, settled
 from hyperloom.scheduling.similarity import BranchSimilarity
