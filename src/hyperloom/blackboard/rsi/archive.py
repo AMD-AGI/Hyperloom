@@ -66,7 +66,8 @@ AS_OF_ENV = "HYPERLOOM_RSI_AS_OF"
 #: trees, lessons, menus or playbooks, while CLOSE still writes the session's own outcomes into it.
 WRITE_ONLY_ENV = "HYPERLOOM_RSI_WRITE_ONLY"
 SINGLE_HOST = "local"
-_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}")
+#: A session id that may name its own file in an archive folder as it is.
+SESSION_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}")
 _MECHANISMS = frozenset(item.value for item in Mechanism)
 
 
@@ -474,6 +475,13 @@ class TreeConflict(FileExistsError):
     """The archive already holds another tree under the session's id."""
 
 
+def session_record_path(folder: Path, session_id: str) -> Path:
+    """The file in ``folder`` of the one record ``session_id`` keeps there, its id with every run of other characters
+    than letters, digits, ``.``, ``_`` and ``-`` made one ``-``."""
+
+    return folder / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', session_id)}.json"
+
+
 def written_by(as_of: float | None, written_at: float | None) -> bool:
     """Whether a record written at ``written_at`` is read by an archive read as of ``as_of``: always without
     ``as_of``, or for a record that has no time."""
@@ -542,7 +550,7 @@ class TreeArchive:
         The start time does not tell two trees apart: a tree archived before it was kept is the same session's tree.
         """
 
-        if not _FILE_NAME.fullmatch(tree.session_id):
+        if not SESSION_FILE.fullmatch(tree.session_id):
             raise ValueError(f"session id {tree.session_id!r} cannot name an archived tree")
         path = self.root / f"{tree.session_id}.json"
         if publish_once(path, encode_json(tree_document(tree)), group_read=True):
@@ -638,6 +646,8 @@ def archive_session(
 
 
 __all__ = [
+    "SESSION_FILE",
+    "session_record_path",
     "ARCHIVED",
     "AS_OF_ENV",
     "NO_ARCHIVE",

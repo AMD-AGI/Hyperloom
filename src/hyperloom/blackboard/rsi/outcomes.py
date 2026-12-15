@@ -22,7 +22,6 @@ Each session's outcomes are kept beside the archive (:class:`OutcomePool`), so t
 from __future__ import annotations
 
 import dataclasses
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,7 +31,7 @@ from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.blackboard.families import Family
-from hyperloom.blackboard.rsi.archive import SearchTree, TreeArchive
+from hyperloom.blackboard.rsi.archive import SearchTree, TreeArchive, session_record_path
 from hyperloom.blackboard.rsi.family_stats import FamilyStat, family_stats
 from hyperloom.blackboard.rsi.lessons import publish_record, published_records
 from hyperloom.blackboard.rsi.menu import LoggedMenu, explored, in_control, record_family
@@ -234,8 +233,7 @@ class OutcomePool:
     def record(self, outcomes: SpecialistOutcomes) -> bool:
         """Keep ``outcomes``, once a session; ``False`` when they were kept already."""
 
-        path = self.root / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', outcomes.session_id)}.json"
-        return publish_record(path, OUTCOMES_FORMAT, outcomes)
+        return publish_record(session_record_path(self.root, outcomes.session_id), OUTCOMES_FORMAT, outcomes)
 
     def sessions(self) -> tuple[SpecialistOutcomes, ...]:
         return tuple(published_records(self.root, SpecialistOutcomes, OUTCOMES_FORMAT, "outcome"))

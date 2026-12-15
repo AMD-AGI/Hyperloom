@@ -49,7 +49,7 @@ from hyperloom.blackboard.learning_search import words
 from hyperloom_common.shared_storage import ownership
 from hyperloom.blackboard.local.files import encode_json, publish_once
 from hyperloom.blackboard.local.blackboard import LEARNING_MAX_CHARS, LEARNING_MIN_CHARS
-from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, LOCAL_ARCHIVE_DIR, TreeArchive, written_by
+from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, LOCAL_ARCHIVE_DIR, SESSION_FILE, TreeArchive, written_by
 from hyperloom.blackboard.rsi.similarity import TaskConditions
 
 log = logging.getLogger(__name__)
@@ -64,7 +64,6 @@ REVISION_ID = re.compile(r"rev-[0-9a-f]{16}")
 CONTRADICTING_SESSIONS = 2
 _REVISIONS, _RETIRED, _PURGED, _STANDINGS = "revisions", "retired", "purged", "standings"
 _JSON, _SUFFIX, _ENCODING, _FORMAT, _RECORD = "*.json", ".json", "utf-8", "format", "record"
-_SESSION_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}")
 #: The command line's argument naming the lesson a command acts on.
 _LESSON_ARGUMENT = "lesson"
 #: What the warning for a record of the pool that cannot be read calls it.
@@ -204,15 +203,23 @@ class Lesson:
     retired: LessonRetirement | None = None
 
 
+def read_record(path: Path, kind: type[Kept], name: str) -> Kept:
+    """The ``kind`` record of format ``name`` that :func:`publish_record` published at ``path``; raises ``OSError`` or
+    ``ValueError`` (``AttributeError``, ``KeyError``, ``TypeError`` for a malformed record) when it cannot be read as
+    one."""
+
+    document = json.loads(path.read_text(encoding=_ENCODING))
+    if document.get(_FORMAT) != name:
+        raise ValueError(f"unsupported format {document.get(_FORMAT)!r}")
+    return decode(kind, document.get(_RECORD))
+
+
 def _document(path: Path, kind: type[Kept], name: str, what: str) -> Kept | None:
     """The ``kind`` record ``path`` holds; ``None``, with a warning naming it a ``what`` record, when it cannot be
     read as one."""
 
     try:
-        document = json.loads(path.read_text(encoding=_ENCODING))
-        if document.get(_FORMAT) != name:
-            raise ValueError(f"unsupported format {document.get(_FORMAT)!r}")
-        return decode(kind, document.get(_RECORD))
+        return read_record(path, kind, name)
     except OSError as exc:
         log.warning("skipping unreadable %s record %s%s: %s", what, path, ownership(path), exc.strerror or exc)
         return None
@@ -357,7 +364,7 @@ class LessonPool:
     def record_standings(self, standings: SessionStandings) -> bool:
         """``standings``, written once a session; ``False`` when that session's are there already."""
 
-        if not _SESSION_FILE.fullmatch(standings.session_id):
+        if not SESSION_FILE.fullmatch(standings.session_id):
             raise ValueError(f"session id {standings.session_id!r} cannot name a standings file")
         path = self.root / _STANDINGS / f"{standings.session_id}{_SUFFIX}"
         return publish_record(path, STANDINGS_FORMAT, standings)
@@ -602,6 +609,7 @@ __all__ = [
     "main",
     "normal_content",
     "publish_record",
+    "read_record",
     "published_records",
     "retirement_proposals",
     "revision_id_for",

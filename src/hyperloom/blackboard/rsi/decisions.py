@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -22,7 +21,7 @@ from hyperloom_common.jsonio import read_jsonl
 from hyperloom_common.shared_storage import ownership
 from hyperloom.recipe_kb.sanitize import sanitize_shared_knowledge
 from hyperloom.blackboard.local.files import encode_json, publish_once
-from hyperloom.blackboard.rsi.archive import TreeArchive
+from hyperloom.blackboard.rsi.archive import TreeArchive, session_record_path
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +33,7 @@ _CALLS = "calls"
 
 
 def _path(archive: TreeArchive, session_id: str) -> Path:
-    return archive.base / _DECISIONS / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', session_id)}.json"
+    return session_record_path(archive.base / _DECISIONS, session_id)
 
 
 def archive_decisions(transcript: Path, archive: TreeArchive, session_id: str) -> int | None:
