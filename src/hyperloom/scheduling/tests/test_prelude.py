@@ -18,7 +18,7 @@ import pytest
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
-from hyperloom.roofline.roofline_ceiling import DecodeShape, compute_roofline_breakdown
+from hyperloom.roofline.roofline_ceiling import DecodeShape, decode_ceiling_tok_per_sec
 from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.launch.tests._frozen_base import freeze_base, session_base
@@ -438,9 +438,9 @@ def _main_flow_ceiling(workload: Workload) -> float:
 
     assert workload.inferencex is not None
     shape = DecodeShape(isl=workload.inferencex.isl, osl=workload.inferencex.osl, concurrency=workload.conc)
-    return compute_roofline_breakdown(
+    return decode_ceiling_tok_per_sec(
         workload.model, card=MI355X_CARD, precision=workload.precision, tp=workload.tp, shape=shape
-    ).peak_tok_per_sec
+    )
 
 
 async def test_the_session_profile_bounds_output_throughput_by_the_main_flows_decode_ceiling(

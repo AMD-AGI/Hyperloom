@@ -77,7 +77,7 @@ def test_fused_moe_bytes_defaults_activations_to_the_weight_width():
     assert rc._fused_moe_bytes(shape, weight_bpe=1.0) == rc._fused_moe_bytes(shape, weight_bpe=1.0, act_bpe=1.0)
 
 
-# ---- compute_roofline_from_perfmodel ----
+# ---- perfmodel_decode_tok_per_sec ----
 
 
 def _dense_meta(**over) -> rmm.ModelMeta:
@@ -101,74 +101,47 @@ def _dense_meta(**over) -> rmm.ModelMeta:
 def _perfmodel(meta=None, **over):
     kw = dict(card=MI325X_CARD, num_gpus=1, precision_tag="bf16", concurrency=8, isl=128, osl=64)
     kw.update(over)
-    return rc.compute_roofline_from_perfmodel(
+    return rc.perfmodel_decode_tok_per_sec(
         meta=meta or _dense_meta(),
         target=rc.ComputeTarget(card=kw["card"], num_gpus=kw["num_gpus"], precision_tag=kw["precision_tag"]),
         shape=rc.DecodeShape(isl=kw["isl"], osl=kw["osl"], concurrency=kw["concurrency"]),
     )
 
 
-def test_perfmodel_breaks_a_dense_forward_into_its_operators():
-    out = _perfmodel()
-    assert out is not None
-    names = [op.name for op in out.ops]
-    assert names == ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj", "lm_head", "sdpa"]
-    assert out.bound_kind in {"compute", "memory"}
-    assert out.decode_tok_per_s > 0
-    assert out.prefill_tok_per_s > 0
+def test_perfmodel_answers_for_a_dense_model():
+    assert _perfmodel() > 0
 
 
-def test_perfmodel_op_shares_are_normalised_over_the_forward():
-    out = _perfmodel()
-    assert sum(op.pct_time for op in out.ops) == pytest.approx(1.0)
-    assert all(op.time_s > 0 and op.flops > 0 and op.bytes_moved > 0 for op in out.ops)
-    assert all(op.ai == pytest.approx(op.flops / op.bytes_moved) for op in out.ops)
-
-
-def test_perfmodel_decode_sits_between_its_own_memory_and_compute_ceilings():
-    """The roofline takes the slower side, so its rate is the lower of the two."""
-    out = _perfmodel()
-    assert out.decode_tok_per_s == pytest.approx(min(out.decode_mem_tok_per_s, out.decode_cmp_tok_per_s))
-    slower = "memory" if out.decode_mem_tok_per_s <= out.decode_cmp_tok_per_s else "compute"
-    assert out.bound_kind == slower
-
-
-def test_perfmodel_reads_the_card_bandwidth_and_vendor_peak():
-    out = _perfmodel(card=MI355X_CARD)
-
-    assert out is not None
-    assert out.hbm_bw_gbps == pytest.approx(8000.0)
-    assert out.peak_tflops == pytest.approx(2516.6)
+def test_a_card_with_more_bandwidth_and_compute_raises_the_ceiling():
+    assert _perfmodel(card=MI355X_CARD) > _perfmodel(card=MI325X_CARD)
 
 
 def test_perfmodel_routes_a_moe_model_through_the_fused_expert_op():
-    """A MoE model replaces the three dense FFN GEMMs with one fused op."""
-    out = _perfmodel(_dense_meta(num_experts=8, experts_per_tok=2, moe_intermediate_size=256))
-    names = [op.name for op in out.ops]
-    assert "moe_fused" in names
-    assert not {"gate_proj", "up_proj", "down_proj"} & set(names)
+    """A MoE model replaces the three dense FFN GEMMs with one fused op over the experts its tokens activate."""
+
+    def moe(**over):
+        return _perfmodel(_dense_meta(**{"num_experts": 8, "experts_per_tok": 2, "moe_intermediate_size": 256, **over}))
+
+    assert moe(intermediate_size=4096) == moe()
+    assert moe(experts_per_tok=1) > moe()
 
 
 def test_perfmodel_scales_the_hardware_by_the_gpu_count():
-    one, four = _perfmodel(num_gpus=1), _perfmodel(num_gpus=4)
-    assert four.hbm_bw_gbps == one.hbm_bw_gbps * 4
-    assert four.peak_tflops == one.peak_tflops * 4
-    assert four.decode_tok_per_s > one.decode_tok_per_s
+    assert _perfmodel(num_gpus=4) > _perfmodel(num_gpus=1)
 
 
 def test_perfmodel_declines_what_it_cannot_model():
-    assert _perfmodel(_dense_meta(hidden_size=0)) is None
-    assert _perfmodel(_dense_meta(num_attention_heads=0)) is None
-    assert _perfmodel(_dense_meta(num_layers=0)) is None
+    assert _perfmodel(_dense_meta(hidden_size=0)) == 0.0
+    assert _perfmodel(_dense_meta(num_attention_heads=0)) == 0.0
+    assert _perfmodel(_dense_meta(num_layers=0)) == 0.0
     # No card, a card that reports no bandwidth, and a precision the card has no peak at.
-    assert _perfmodel(card=None) is None
-    assert _perfmodel(card=dataclasses.replace(MI325X_CARD, memory_bandwidth_gbps=None)) is None
-    assert _perfmodel(precision_tag="int3") is None
+    assert _perfmodel(card=None) == 0.0
+    assert _perfmodel(card=dataclasses.replace(MI325X_CARD, memory_bandwidth_gbps=None)) == 0.0
+    assert _perfmodel(precision_tag="int3") == 0.0
 
 
 def test_perfmodel_drops_the_lm_head_when_the_vocab_is_unknown():
-    out = _perfmodel(_dense_meta(vocab_size=0))
-    assert "lm_head" not in [op.name for op in out.ops]
+    assert _perfmodel(_dense_meta(vocab_size=0)) > _perfmodel()
 
 
 # ---- load_model_meta ----
@@ -400,7 +373,7 @@ def test_moe_decomposition_sizes_latent_experts_at_their_own_width():
 def test_perfmodel_sizes_the_moe_op_at_the_latent_expert_width(tmp_path):
     """A narrower expert width must shrink the MoE op, not just the guard math."""
 
-    def _breakdown(moe_hidden):
+    def _ceiling(moe_hidden):
         meta = rmm.ModelMeta(
             weight_bytes=1_000_000,
             num_layers=4,
@@ -416,16 +389,15 @@ def test_perfmodel_sizes_the_moe_op_at_the_latent_expert_width(tmp_path):
             vocab_size=32000,
             num_attention_heads=8,
         )
-        b = rc.compute_roofline_from_perfmodel(
+        return rc.perfmodel_decode_tok_per_sec(
             meta=meta,
             target=rc.ComputeTarget(card=MI355X_CARD, num_gpus=1, precision_tag="mxfp4"),
             shape=rc.DecodeShape(isl=1024, osl=128, concurrency=8),
         )
-        return next(o for o in b.ops if o.name == "moe_fused")
 
-    assert _breakdown(2048).bytes_moved < _breakdown(0).bytes_moved
+    assert _ceiling(2048) > _ceiling(0)
     # 0 means "unset", which must behave exactly like the residual width.
-    assert _breakdown(0).bytes_moved == _breakdown(4096).bytes_moved
+    assert _ceiling(0) == _ceiling(4096)
 
 
 def test_load_model_meta_keeps_a_quark_moe_checkpoint_decomposed(tmp_path):
@@ -453,30 +425,6 @@ def test_load_model_meta_keeps_a_quark_moe_checkpoint_decomposed(tmp_path):
         0,
         0,
     )
-
-
-def test_perfmodel_attributes_the_moe_ffn_for_a_quark_checkpoint(tmp_path):
-    """The MoE op must appear, and dominate: it is most of the weight IO."""
-    cfg = {
-        **_DENSE_CFG,
-        "num_experts": 512,
-        "num_experts_per_tok": 10,
-        "moe_intermediate_size": 2048,
-        "quantization_config": _QUARK_MXFP4_QUANT_CFG,
-    }
-    expert_elems = 4 * 512 * 3 * 512 * 2048
-    meta = rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=int(expert_elems * 0.5 * 1.15)))
-    breakdown = rc.compute_roofline_from_perfmodel(
-        meta=meta,
-        target=rc.ComputeTarget(card=MI355X_CARD, num_gpus=8, precision_tag="mxfp4"),
-        shape=rc.DecodeShape(isl=8192, osl=1024, concurrency=64),
-    )
-
-    ops = {o.name: o.pct_time for o in breakdown.ops}
-    assert "moe_fused" in ops
-    assert ops["moe_fused"] == max(ops.values())
-    # Dense gate/up/down must not double-count the FFN alongside the MoE op.
-    assert not {"gate_proj", "up_proj", "down_proj"} & set(ops)
 
 
 def test_moe_decomposition_degrades_when_the_experts_exceed_the_checkpoint():
@@ -548,12 +496,10 @@ def _load_small_moe_meta(tmp_path: Path, **over) -> rmm.ModelMeta:
 def test_a_uniform_moe_rescale_reaches_the_perfmodel(tmp_path):
     meta = _load_small_moe_meta(tmp_path)
     applied = rc.apply_runtime_dtype(meta, 1.0)
-    breakdown = _perfmodel(applied, concurrency=1, precision_tag="fp8")
-    ops = {op.name: op for op in breakdown.ops}
 
-    # Two layers, one routed expert: fp8 weight reads plus bf16 activation IO.
-    assert ops["moe_fused"].bytes_moved == 2 * (3 * 16 * 8 + 2 * 16 * 2)
-    assert ops["q_proj"].bytes_moved == 2 * (16 * 16 + 2 * 16 * 2)
+    assert _perfmodel(applied, concurrency=1, precision_tag="fp8") > _perfmodel(
+        meta, concurrency=1, precision_tag="fp8"
+    )
     assert (meta.expert_weight_dtype_bytes, applied.expert_weight_dtype_bytes) == (2.0, 1.0)
     assert meta.expert_weight_bytes == 6144
     assert applied.weight_dtype_bytes == 1.0
@@ -577,11 +523,6 @@ def test_a_general_rescale_preserves_experts_stored_elsewhere(tmp_path, weight_b
     assert applied.expert_weight_bytes == meta.expert_weight_bytes
     assert applied.weight_dtype_bytes == weight_bpe
     assert rc.apply_runtime_dtype(applied, weight_bpe) == applied
-    before = next(op for op in _perfmodel(meta, concurrency=1).ops if op.name == "moe_fused")
-    after = next(op for op in _perfmodel(applied, concurrency=1).ops if op.name == "moe_fused")
-    # Expert weights stay at fp4 either way; only the activation width follows the rescale.
-    assert before.bytes_moved == 2 * (3 * 16 * 8 * 0.5 + 2 * 16 * 2)
-    assert after.bytes_moved == 2 * (3 * 16 * 8 * 0.5 + 2 * 16 * act_bpe)
 
 
 @pytest.mark.parametrize(("weight_bpe", "expected_bytes"), [(1.0, (8192, 5888, 3072)), (4.0, (32768, 23552, 12288))])
@@ -592,8 +533,7 @@ def test_declaring_the_experts_at_the_general_precision_is_not_a_second_precisio
     applied = [rc.apply_runtime_dtype(meta, weight_bpe) for meta in (inherited, declared)]
     sizes = [(m.weight_bytes, m.active_weight_bytes, m.expert_weight_bytes) for m in applied]
     assert sizes[0] == sizes[1] == expected_bytes
-    moved = [next(op for op in _perfmodel(m, concurrency=1).ops if op.name == "moe_fused").bytes_moved for m in applied]
-    assert moved[0] == moved[1]
+    assert _perfmodel(applied[0], concurrency=1) == _perfmodel(applied[1], concurrency=1)
 
 
 def test_serving_a_checkpoint_at_its_own_dtype_preserves_its_moe_metadata(tmp_path):
@@ -649,14 +589,13 @@ def _shape() -> rc.DecodeShape:
     return rc.DecodeShape(isl=128, osl=64, concurrency=8)
 
 
-def test_the_breakdown_reports_the_decode_ceiling(tmp_path):
+def test_the_decode_ceiling_is_the_perfmodels(tmp_path):
     model = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=8 * 1024**2)
-    bd = rc.compute_roofline_breakdown(str(model), card=MI325X_CARD, precision="", tp=1, shape=_shape())
+    ceiling = rc.decode_ceiling_tok_per_sec(str(model), card=MI325X_CARD, precision="", tp=1, shape=_shape())
 
-    assert bd.peak_tok_per_sec > 0
-    assert bd.bound_kind in {"compute", "memory"}
-    # The roofline takes the slower side, so the peak is the lower projection.
-    assert bd.peak_tok_per_sec == pytest.approx(min(bd.mem_tok_per_sec, bd.cmp_tok_per_sec))
+    target = rc.ComputeTarget(card=MI325X_CARD, num_gpus=1, precision_tag="bf16")
+    assert ceiling > 0
+    assert ceiling == rc.perfmodel_decode_tok_per_sec(meta=rmm.load_model_meta(model), target=target, shape=_shape())
 
 
 @pytest.mark.parametrize("card", [None, dataclasses.replace(MI325X_CARD, memory_bandwidth_gbps=None)])
@@ -664,36 +603,33 @@ def test_a_card_that_reports_no_bandwidth_has_no_ceiling(tmp_path, card):
     """The compute side alone would pass a memory-bound run off as compute-bound."""
     model = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=8 * 1024**2)
 
-    assert rc.compute_roofline_breakdown(str(model), card=card, precision="", tp=1, shape=_shape()) == (
-        rc._EMPTY_BREAKDOWN
-    )
+    assert rc.decode_ceiling_tok_per_sec(str(model), card=card, precision="", tp=1, shape=_shape()) == 0.0
 
 
-def test_the_breakdown_is_empty_when_the_model_is_unreadable(tmp_path):
-    breakdown = rc.compute_roofline_breakdown(
+def test_there_is_no_ceiling_when_the_model_is_unreadable(tmp_path):
+    ceiling = rc.decode_ceiling_tok_per_sec(
         str(tmp_path / "absent"), card=MI325X_CARD, precision="", tp=1, shape=_shape()
     )
 
-    assert breakdown == rc._EMPTY_BREAKDOWN
+    assert ceiling == 0.0
 
 
-def test_select_peak_and_bound_takes_the_lower_side():
-    assert rc.select_peak_and_bound(100.0, 250.0) == (100.0, "memory")
-    assert rc.select_peak_and_bound(400.0, 250.0) == (250.0, "compute")
+def test_the_legacy_ceiling_takes_the_lower_side():
+    assert rc._lower_known(100.0, 250.0) == 100.0
+    assert rc._lower_known(400.0, 250.0) == 250.0
 
 
 @pytest.mark.parametrize("mem, cmp", [(0.0, 250.0), (100.0, 0.0), (0.0, 0.0)])
-def test_select_peak_and_bound_ignores_a_projection_it_could_not_compute(mem, cmp):
+def test_the_legacy_ceiling_ignores_a_projection_it_could_not_compute(mem, cmp):
     """A zero is 'unknown', not 'infinitely slow'; it must not win the min."""
-    peak, _kind = rc.select_peak_and_bound(mem, cmp)
-    assert peak == max(mem, cmp)
+    assert rc._lower_known(mem, cmp) == max(mem, cmp)
 
 
 def test_compute_peak_is_the_card_vendor_peak():
     target = rc.ComputeTarget(card=MI325X_CARD, num_gpus=1, precision_tag="bf16")
 
-    assert rc._compute_peak(target) == (1307.4, "vendor")
-    assert rc._compute_peak(dataclasses.replace(target, card=None)) == (0.0, "unknown")
+    assert rc._compute_peak(target) == 1307.4
+    assert rc._compute_peak(dataclasses.replace(target, card=None)) == 0.0
 
 
 @pytest.mark.parametrize(
@@ -711,7 +647,7 @@ def test_compute_peak_is_the_card_vendor_peak():
 )
 def test_each_spelling_of_a_precision_reads_the_peak_at_that_precision(tag, precision):
     target = rc.ComputeTarget(card=MI355X_CARD, num_gpus=1, precision_tag=tag)
-    assert rc._compute_peak(target)[0] == MI355X_CARD.peak_tflops(precision)
+    assert rc._compute_peak(target) == MI355X_CARD.peak_tflops(precision)
 
 
 def test_compute_compute_bound_ceiling_fallback_and_degrade_to_zero():
