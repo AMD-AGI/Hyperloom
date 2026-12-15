@@ -6,13 +6,13 @@ myst:
 ---
 # Run a session with an engine branch
 
-A Hyperloom session can give a branch to the engine: [Arbor](https://github.com/AMD-AGI/Arbor), an optimizer with
+A Hyperloom session can give a branch to the engine: [Arbor](https://arxiv.org/abs/2606.12563), an optimizer with
 a loop of its own. The session stays in charge of the machine and of every number it reports; the engine works
 inside the cards and the time the session gives it, and hands each change it keeps to the session, which measures
 it again before it counts.
 
 ```bash
-git submodule update --init arbor        # once, in a clone of Hyperloom: the engine's checkout
+export HYPERLOOM_ENGINE_ROOT=/path/to/a/checkout/of/the/engine
 hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6 \
   --autonomous-agent engine
@@ -23,10 +23,11 @@ see [Run a Hyperloom session](run-multibranch.md).
 
 ## Asking for the engine
 
-- **The word `engine`** after `--autonomous-agent` asks for the engine this tree holds. It is found at the path
-  `HYPERLOOM_ENGINE_ROOT` names, else in the folder `arbor/` at the root of a clone of Hyperloom, where it is a git
-  submodule. An installed wheel carries none: set the variable to a checkout of the engine. A session asked for the
-  engine where none is found is refused as a usage error, before anything runs, and the message says both ways.
+- **The word `engine`** after `--autonomous-agent` asks for the engine. Hyperloom's tree carries none, and neither
+  does an installed wheel: the engine is a checkout of its own, found at the path `HYPERLOOM_ENGINE_ROOT` names,
+  else in the folder `arbor/` at the root of a clone of Hyperloom when you put a checkout there (git ignores that
+  folder). A session asked for the engine where none is found is refused as a usage error, before anything runs,
+  and the message says both ways.
 - **The session keeps the word,** not the path it stood for, so a session can be carried on from another checkout
   of the same commit.
 - **A path or a git URL** of an engine checkout works too, as for any `--autonomous-agent`; `URL@ref` names a ref.
@@ -35,6 +36,13 @@ see [Run a Hyperloom session](run-multibranch.md).
   settings, with no model in between. A setting that changes what the engine runs, which the checkout lacks, refuses
   the branch's start and names the release that has it; an input the engine can run without is left out, with a
   note in the branch's log.
+- **Which engine:** one that serves the host contract 2.31 or later, which is the contract the adapter speaks;
+  `hyperloom engine interface --json` prints the contract a checkout serves, under `interface`. An engine that
+  serves an older one warns at its start and is not refused for that; a setting it lacks that changes what it runs
+  still refuses the branch's start, as above.
+- **For a developer of Hyperloom:** the adapter's tests run against a stand-in for the engine. Those that also
+  hold it to a real engine run where a checkout is found (the variable, or the folder `arbor/`), and are skipped
+  otherwise.
 
 ## What the session does, and what the engine does
 

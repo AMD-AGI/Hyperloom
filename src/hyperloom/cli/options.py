@@ -546,7 +546,7 @@ def _add_agent_options(run: argparse.ArgumentParser) -> None:
         metavar="SOURCE",
         help=(
             "A third-party agent to run end to end on one branch, a git URL (URL@ref for a ref) or a local path;"
-            f" or the word `{ENGINE_WORD}`, for the engine this tree holds (a folder of that name is ./{ENGINE_WORD});"
+            f" or the word `{ENGINE_WORD}`, for the engine's checkout (a folder of that name is ./{ENGINE_WORD});"
             " repeatable, each opens one branch where EXPLORE starts, within --max-branches."
         ),
     )

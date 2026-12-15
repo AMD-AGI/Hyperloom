@@ -3,8 +3,9 @@
 
 """Where the engine is: the checkout ``hyperloom engine`` runs and an engine branch of a session is started from.
 
-The engine is a directory that holds the package ``arbor``. It is the one ``$HYPERLOOM_ENGINE_ROOT`` names, else the
-submodule at the root of a clone of Hyperloom. An installed wheel carries none.
+The engine is a directory that holds the package ``arbor``. It is the one ``$HYPERLOOM_ENGINE_ROOT`` names, else a
+checkout of the engine in the folder ``arbor`` at the root of a clone of Hyperloom. The tree carries no engine, and
+neither does an installed wheel.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 ENV_ENGINE_ROOT = "HYPERLOOM_ENGINE_ROOT"
-#: The submodule's folder at the root of a clone.
+#: The folder at the root of a clone where a checkout of the engine is looked for.
 ENGINE_DIR = "arbor"
 #: The engine's package, in its checkout.
 ENGINE_PACKAGE = "arbor"
@@ -28,7 +29,7 @@ class EngineNotFound(Exception):
 
 def engine_root(environ: Mapping[str, str] | None = None) -> Path:
     """The engine's checkout; raises :class:`EngineNotFound` when ``$HYPERLOOM_ENGINE_ROOT`` names none, or, with the
-    variable unset, when this tree is no clone with its submodule checked out."""
+    variable unset, when this tree is no clone with a checkout of the engine in its folder ``arbor``."""
     environ = os.environ if environ is None else environ
     given = environ.get(ENV_ENGINE_ROOT, "").strip()
     if given:
@@ -40,8 +41,8 @@ def engine_root(environ: Mapping[str, str] | None = None) -> Path:
     if is_engine(in_clone):
         return in_clone
     raise EngineNotFound(
-        f"the engine is not found: set ${ENV_ENGINE_ROOT} to its checkout, "
-        f"or in a clone of Hyperloom run `git submodule update --init {ENGINE_DIR}`"
+        f"the engine is not found: set ${ENV_ENGINE_ROOT} to a checkout of the engine, "
+        f"or put a checkout in the folder {ENGINE_DIR}/ at the root of a clone of Hyperloom"
     )
 
 

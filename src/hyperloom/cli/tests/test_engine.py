@@ -15,6 +15,7 @@ import pytest
 from hyperloom.cli import engine
 from hyperloom.cli import main as cli
 from hyperloom.common import engine_location
+from hyperloom.specialist.arbor_adapter import CONTRACT_KEYS
 
 ECHO = """
 import json, os, sys
@@ -93,10 +94,11 @@ def test_with_no_engine_help_still_exits_0_and_a_command_is_refused_with_where_o
     assert out.out == "" and out.err.startswith("hyperloom engine: ") and "is not the engine's checkout" in out.err
 
 
-def test_without_the_variable_the_engine_is_the_clone_s_submodule(
+def test_without_the_variable_the_engine_is_a_checkout_at_the_clone_s_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A clone holds the engine at its root, beside ``src``; an installed package has no such folder beside it."""
+    """A checkout of the engine is looked for in ``arbor`` at a clone's root, beside ``src``; a clone carries none
+    of its own, and an installed package has no such folder beside it."""
     monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
     clone = tmp_path / "clone"
     module = clone / "src" / "hyperloom" / "common" / "engine_location.py"
@@ -104,9 +106,16 @@ def test_without_the_variable_the_engine_is_the_clone_s_submodule(
     module.write_text("", encoding="utf-8")
     monkeypatch.setattr(engine_location, "__file__", str(module))
 
-    with pytest.raises(engine_location.EngineNotFound, match="git submodule update --init arbor"):
+    with pytest.raises(engine_location.EngineNotFound, match="put a checkout in the folder arbor/"):
         engine_location.engine_root()
 
     (clone / "arbor" / "arbor").mkdir(parents=True)
     (clone / "arbor" / "arbor" / "__main__.py").write_text("", encoding="utf-8")
     assert engine_location.engine_root() == clone / "arbor"
+
+
+def test_the_engine_s_page_names_the_contract_the_adapter_speaks() -> None:
+    """The tree carries no engine and pins none, so the page says which engine it works with by the host contract
+    the adapter speaks: the page and the adapter must name the same one."""
+    page = Path(__file__).resolve().parents[4] / "docs" / "how-to" / "engine-branch.md"
+    assert f"host contract {CONTRACT_KEYS['interface']} or later" in page.read_text(encoding="utf-8")

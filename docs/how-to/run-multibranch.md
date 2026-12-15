@@ -62,9 +62,9 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   Hyperloom command (an enablement, a quantization, a session, a sweep), in their order, keeps a record of how
   each ended, and carries the flow on when it is started again; see
   [Run several Hyperloom commands as one flow](run-a-flow-of-commands.md).
-- **A branch for the engine:** `--autonomous-agent engine` gives a branch to the engine this tree holds, an
-  optimizer with a loop of its own, and `hyperloom engine ARGS...` runs one of the engine's own commands; see
-  [Run a session with an engine branch](engine-branch.md).
+- **A branch for the engine:** `--autonomous-agent engine` gives a branch to the engine, an optimizer with a loop
+  of its own, which is a checkout of its own, and `hyperloom engine ARGS...` runs one of the engine's commands;
+  see [Run a session with an engine branch](engine-branch.md).
 
 ## Environment
 
@@ -382,7 +382,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `--conc-sweep-parallel N` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)).
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.
 - **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a git URL, a local path, or the word `engine` for
-  the engine this tree holds; a URL carrying credentials is refused),
+  the engine's checkout; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
   `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`, `--max-rounds N`; for GEAK see
   [GEAK on an autonomous branch](#geak-on-an-autonomous-branch).

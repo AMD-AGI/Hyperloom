@@ -520,7 +520,7 @@ exclude_dirs = [
     ".venv",
     "src/kernelforge/examples",
     "src/kernelforge/knowledge/local_wiki/resources",
-    # The engine's submodule, when it is checked out: its own repository lints it.
+    # The engine's folder, when a checkout is there: its own repository lints it.
     "arbor",
 ]
 
@@ -536,7 +536,7 @@ extend-exclude = [
     "build",
     ".venv",
     "InferenceX",
-    # The engine's submodule, when it is checked out: its own repository lints it.
+    # The engine's folder, when a checkout is there: its own repository lints it.
     "arbor",
     # Local-wiki resources and example drivers are not source whose style this
     # repository owns.

@@ -25,11 +25,12 @@ it.
 - **A session can give a branch to the engine.** **Breaking** only where an adapter package for the engine is
   installed beside Hyperloom: uninstall it (see [Upgrade](reference/upgrade.md)).
   `hyperloom run --autonomous-agent engine` opens a branch that the
-  engine ([Arbor](https://github.com/AMD-AGI/Arbor), an optimizer with a loop of its own) runs inside the cards and
+  engine ([Arbor](https://arxiv.org/abs/2606.12563), an optimizer with a loop of its own) runs inside the cards and
   the time the session gives it; every change it keeps is measured again by the session before it counts, committed
-  on the branch and merged into the integration branch as a specialist's is. The word `engine` asks for the engine
-  this tree holds: the checkout `HYPERLOOM_ENGINE_ROOT` names, else the submodule `arbor/` of a clone; an installed
-  wheel carries none, and a session asked for the engine where none is found is refused as a usage error. Hyperloom
+  on the branch and merged into the integration branch as a specialist's is. The word `engine` asks for the
+  engine's checkout: the one `HYPERLOOM_ENGINE_ROOT` names, else a checkout put in the folder `arbor/` at the root
+  of a clone. Hyperloom's tree and its wheel carry no engine, and a session asked for the engine where none is
+  found is refused as a usage error. Hyperloom
   now declares the engine's adapter itself (entry-point group `hyperloom_multibranch.component_agents`): before, no
   adapter was shipped, and an engine's checkout given as `--autonomous-agent PATH` was onboarded by a model, as any
   agent with no adapter is. The

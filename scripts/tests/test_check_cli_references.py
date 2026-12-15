@@ -73,8 +73,8 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
 
 
 def test_the_engine_s_own_skills_are_not_read(root: Path) -> None:
-    """The engine is a submodule at ``arbor/`` with skills of its own, whose commands are the engine's: checked out,
-    they would each be reported as no module of this tree; on a runner that does not fetch it the folder is empty."""
+    """A checkout of the engine may lie at ``arbor/``, with skills of its own, whose commands are the engine's: they
+    would each be reported as no module of this tree. The tree carries no engine, so on a runner there is none."""
     theirs = "python3 -m arbor status --session s\n"
     (root / "arbor" / "skills" / "one").mkdir(parents=True)
     (root / "arbor" / "skills" / "one" / "SKILL.md").write_text(theirs, encoding="utf-8")
