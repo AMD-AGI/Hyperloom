@@ -188,43 +188,6 @@ def test_view_accepts_scope_dimensions_echoed_as_strings() -> None:
     )
 
 
-def test_write_boundary_sanitizes_directly_constructed_bundle(tmp_path: Path) -> None:
-    store = FakeStore()
-    bundle = KnowledgeBundle(
-        {
-            "optimized_throughput": 130.0,
-            "value": {
-                "config": {
-                    "extra_server_args": "--page-size 32 --api-key secret",
-                    "extra_envs": {
-                        "VLLM_ROCM_USE_AITER": "1",
-                        "OPENAI_API_KEY": "secret",
-                    },
-                    "workspace": "/workspace/private/session",
-                }
-            },
-        }
-    )
-
-    result = RemoteRecipeClient(store).write_if_better(
-        "inference:m:h:f:mt:a:v:p",
-        "session-1",
-        bundle,
-        KBSelectionProfile(
-            scope=SCOPE, primary_metric="optimized_throughput", primary_value=130.0, objective_schema="", metrics={}
-        ),
-        files_dir=tmp_path,
-    )
-
-    assert result.status == "written"
-    assert store.published_knowledge is not None
-    published_config = store.published_knowledge["value"]["config"]
-    assert published_config == {
-        "extra_server_args": "--page-size 32",
-        "extra_envs": {"VLLM_ROCM_USE_AITER": "1"},
-    }
-
-
 def test_empty_replay_material_skips_even_when_throughput_beats_champion(
     tmp_path: Path,
 ) -> None:

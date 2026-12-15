@@ -477,6 +477,17 @@ def test_a_recipe_other_than_the_one_the_blackboard_recorded_is_not_written(
     assert written.status == "written"
 
 
+def test_the_published_server_args_carry_no_credential(
+    snapshot: BlackboardSnapshot, final: FinalRecipe
+) -> None:
+    store = FakeRecipeStore(champion=_champion(1000.0))
+    launch = LaunchConfig(server_args="--max-num-seqs 256 --api-key secret")
+    keyed = dataclasses.replace(final, recipe=dataclasses.replace(final.recipe, launch=launch))
+
+    assert publish_final_recipe(RemoteRecipeClient(store), snapshot, keyed).status == "written"
+    assert store.knowledge["value"]["config"]["extra_server_args"] == "--max-num-seqs 256"
+
+
 def test_a_recipe_that_leaves_part_of_the_measured_environment_out_is_not_written(
     snapshot: BlackboardSnapshot, final: FinalRecipe
 ) -> None:
