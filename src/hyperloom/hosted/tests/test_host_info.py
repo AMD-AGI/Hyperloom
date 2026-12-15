@@ -334,9 +334,9 @@ def test_a_grant_that_states_some_of_its_totals_is_refused_naming_the_others(env
     [
         ("not json", "is not valid JSON"),
         ("[1, 2]", "must be a JSON object"),
-        (json.dumps({**_GRANT, "max_gpus": -1}), "max_gpus must be a number >= 0"),
-        (json.dumps({**_GRANT, "gpu_hours": "12"}), "gpu_hours must be a number >= 0"),
-        (json.dumps({**_GRANT, "max_sandboxes": True}), "max_sandboxes must be a number >= 0"),
+        (json.dumps({**_GRANT, "max_gpus": -1}), "max_gpus must be a number >= 1"),
+        (json.dumps({**_GRANT, "gpu_hours": "12"}), "gpu_hours must be a number > 0"),
+        (json.dumps({**_GRANT, "max_sandboxes": True}), "max_sandboxes must be a number >= 1"),
         (json.dumps({**_GRANT, "max_runtime_sec": 1.5}), "max_runtime_sec must be a whole number"),
         (json.dumps({**_GRANT, "max_gpus": 0}), "a grant has at least one sandbox, one GPU"),
     ],

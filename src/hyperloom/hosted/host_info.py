@@ -372,7 +372,7 @@ _GRANT_TOTALS = (*_GRANT_COUNTS, "gpu_hours")
 
 def _grant_total(value: object, name: str, *, whole: bool) -> int | float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0 or value == float("inf"):
-        raise ValueError(f"{name} must be a number >= 0")
+        raise ValueError(f"{name} must be a number {'>= 1' if whole else '> 0'}")
     if whole and value != int(value):
         raise ValueError(f"{name} must be a whole number")
     return int(value) if whole else float(value)
