@@ -149,12 +149,8 @@ only in the interpreter it runs under, in `site-packages` or as an editable
 tree inside the image roots, so a vLLM in the isolated framework venv is not
 found and the session is refused at its start.
 
-```{note}
-The wheel also installs a `hyperloom-multibranch` console script. It is the
-same session command as `hyperloom run` (and `final-only`, `review`,
-`enablement` and `conc-sweep`), except that its `run` defaults to 4 branches
-where `hyperloom run` defaults to 1.
-```
+The wheel also installs `hyperloom-multibranch`; see
+[Starting a session with `hyperloom run`](../how-to/run-multibranch.md#starting-a-session-with-hyperloom-run).
 
 The installer never installs ROCm itself; the host or image provides the runtime
 and a ROCm-built torch. Two framework-install details are worth knowing:
