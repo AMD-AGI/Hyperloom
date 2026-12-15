@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom_common.llm import llm_config
+from hyperloom_common.llm import claude_oneshot, llm_config
 from hyperloom_common.llm.llm_config import (
     ANTHROPIC_CREDENTIAL_ENV_ORDER,
     DEFAULT_ANTHROPIC_BASE_URL,
@@ -754,15 +754,15 @@ def _record_anthropic_client_timeouts(monkeypatch: pytest.MonkeyPatch) -> list[o
 
         return build
 
-    monkeypatch.setattr(llm_config, "get_async_anthropic_client", builder(_FakeAsyncClosingTransport))
+    monkeypatch.setattr(claude_oneshot, "get_async_anthropic_client", builder(_FakeAsyncClosingTransport))
     return seen
 
 
 @pytest.mark.asyncio
 async def test_an_async_one_shot_http_completion_waits_the_callers_timeout_s(monkeypatch):
     seen = _record_anthropic_client_timeouts(monkeypatch)
-    await llm_config.aanthropic_completion(
-        request=llm_config.AnthropicCompletionRequest(model="m", messages=[], max_tokens=16, timeout_s=60.0),
+    await claude_oneshot.aanthropic_completion(
+        request=claude_oneshot.AnthropicCompletionRequest(model="m", messages=[], max_tokens=16, timeout_s=60.0),
         env={_ANTHROPIC_KEY: "k"},
     )
     assert seen == [60.0]
@@ -772,8 +772,8 @@ async def test_an_async_one_shot_http_completion_waits_the_callers_timeout_s(mon
 async def test_an_explicit_http_timeout_outranks_timeout_s(monkeypatch):
     seen = _record_anthropic_client_timeouts(monkeypatch)
     sentinel = object()
-    await llm_config.aanthropic_completion(
-        request=llm_config.AnthropicCompletionRequest(
+    await claude_oneshot.aanthropic_completion(
+        request=claude_oneshot.AnthropicCompletionRequest(
             model="m", messages=[], max_tokens=16, timeout=sentinel, timeout_s=60.0
         ),
         env={_ANTHROPIC_KEY: "k"},
@@ -1075,9 +1075,7 @@ class _FakeOneShotClient:
 
 @pytest.fixture
 def fake_one_shot(monkeypatch: pytest.MonkeyPatch) -> type[_FakeOneShotClient]:
-    """Replace the Claude CLI client where ``_one_shot_client`` imports it."""
-    from hyperloom_common.llm import claude_oneshot
-
+    """Replace the Claude CLI client ``aanthropic_completion`` builds."""
     _FakeOneShotClient.instances = []
     monkeypatch.setattr(claude_oneshot, "ClaudeOneShotClient", _FakeOneShotClient)
     return _FakeOneShotClient
@@ -1103,10 +1101,10 @@ def test_anthropic_transport_follows_the_credential_that_can_authenticate(env, e
 @pytest.mark.asyncio
 async def test_aanthropic_completion_posts_to_the_messages_api_when_a_key_is_configured(monkeypatch):
     client = _ClosingAsyncAnthropicTransport(_FakeAnthropicResponse(body=_MESSAGE_BODY))
-    monkeypatch.setattr(llm_config, "get_async_anthropic_client", lambda **_kw: client)
+    monkeypatch.setattr(claude_oneshot, "get_async_anthropic_client", lambda **_kw: client)
 
-    result = await llm_config.aanthropic_completion(
-        request=llm_config.AnthropicCompletionRequest(
+    result = await claude_oneshot.aanthropic_completion(
+        request=claude_oneshot.AnthropicCompletionRequest(
             model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=64, system="sys"
         ),
         env={_ANTHROPIC_KEY: "sk-ant-key"},
@@ -1127,10 +1125,10 @@ async def test_aanthropic_completion_posts_to_the_messages_api_when_a_key_is_con
 @pytest.mark.asyncio
 async def test_aanthropic_completion_omits_an_absent_system_prompt(monkeypatch):
     client = _ClosingAsyncAnthropicTransport(_FakeAnthropicResponse(body=_MESSAGE_BODY))
-    monkeypatch.setattr(llm_config, "get_async_anthropic_client", lambda **_kw: client)
+    monkeypatch.setattr(claude_oneshot, "get_async_anthropic_client", lambda **_kw: client)
 
-    await llm_config.aanthropic_completion(
-        request=llm_config.AnthropicCompletionRequest(
+    await claude_oneshot.aanthropic_completion(
+        request=claude_oneshot.AnthropicCompletionRequest(
             model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
         ),
         env={_ANTHROPIC_KEY: "sk-ant-key"},
@@ -1144,10 +1142,10 @@ async def test_aanthropic_completion_drives_the_claude_cli_for_a_subscription_to
     def _refuse(**_kw: Any) -> Any:
         raise AssertionError("a subscription token must not reach the Messages API")
 
-    monkeypatch.setattr(llm_config, "get_async_anthropic_client", _refuse)
+    monkeypatch.setattr(claude_oneshot, "get_async_anthropic_client", _refuse)
 
-    result = await llm_config.aanthropic_completion(
-        request=llm_config.AnthropicCompletionRequest(
+    result = await claude_oneshot.aanthropic_completion(
+        request=claude_oneshot.AnthropicCompletionRequest(
             model="claude-opus-5",
             messages=[{"role": "user", "content": "hi"}],
             max_tokens=64,
@@ -1174,8 +1172,8 @@ async def test_aanthropic_completion_hands_the_cli_the_caller_env(fake_one_shot)
     """The CLI resolves its own credential from the environment it is given, so an explicit mapping must reach it instead of being dropped for the ambient one — otherwise a caller that resolved credentials from provider-specific variables silently authenticates as something else."""
     caller_env = {_OAUTH_ENV: _OAUTH_VALUE, "ANTHROPIC_BASE_URL": "https://gw.example"}
 
-    await llm_config.aanthropic_completion(
-        request=llm_config.AnthropicCompletionRequest(
+    await claude_oneshot.aanthropic_completion(
+        request=claude_oneshot.AnthropicCompletionRequest(
             model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
         ),
         env=caller_env,
@@ -1186,8 +1184,8 @@ async def test_aanthropic_completion_hands_the_cli_the_caller_env(fake_one_shot)
 
 @pytest.mark.asyncio
 async def test_aanthropic_completion_keeps_the_cli_default_budget_when_unset(fake_one_shot):
-    await llm_config.aanthropic_completion(
-        request=llm_config.AnthropicCompletionRequest(
+    await claude_oneshot.aanthropic_completion(
+        request=claude_oneshot.AnthropicCompletionRequest(
             model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
         ),
         env={_OAUTH_ENV: _OAUTH_VALUE},
@@ -1198,8 +1196,8 @@ async def test_aanthropic_completion_keeps_the_cli_default_budget_when_unset(fak
 @pytest.mark.asyncio
 async def test_aanthropic_completion_raises_naming_every_credential_form_when_none_is_configured():
     with pytest.raises(LLMConfigError) as excinfo:
-        await llm_config.aanthropic_completion(
-            request=llm_config.AnthropicCompletionRequest(
+        await claude_oneshot.aanthropic_completion(
+            request=claude_oneshot.AnthropicCompletionRequest(
                 model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
             ),
             env={},
@@ -1215,8 +1213,8 @@ async def test_aanthropic_completion_reads_the_ambient_environment_by_default(mo
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(_OAUTH_ENV, _OAUTH_VALUE)
 
-    result = await llm_config.aanthropic_completion(
-        request=llm_config.AnthropicCompletionRequest(
+    result = await claude_oneshot.aanthropic_completion(
+        request=claude_oneshot.AnthropicCompletionRequest(
             model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
         )
     )

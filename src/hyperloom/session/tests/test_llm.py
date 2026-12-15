@@ -18,10 +18,10 @@ import openai
 import pytest
 from claude_agent_sdk import ClaudeSDKError
 
+from hyperloom_common.llm.claude_oneshot import AnthropicCompletionRequest
 from hyperloom_common.llm.llm_config import (
     DEFAULT_CODEX_MODEL,
     DEFAULT_DEEPSEEK_HARNESS_MODEL,
-    AnthropicCompletionRequest,
     AnthropicMessageResult,
     ChatCompletionResult,
 )

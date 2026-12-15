@@ -15,9 +15,8 @@ import asyncio
 import logging
 from collections.abc import Mapping
 
+from hyperloom_common.llm.claude_oneshot import AnthropicCompletionRequest, aanthropic_completion
 from hyperloom_common.llm.llm_config import (
-    AnthropicCompletionRequest,
-    aanthropic_completion,
     achat_completion,
     apply_reasoning_effort,
     build_http_timeout,

@@ -368,7 +368,6 @@ ignore_imports =
     hyperloom.**.tests.** -> **
     hyperloom.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom_common.llm.llm_config -> hyperloom_common.llm.claude_oneshot
     kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate
