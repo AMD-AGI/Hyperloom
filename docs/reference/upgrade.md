@@ -406,7 +406,7 @@ launched with an operator-supplied MCP configuration. An AgentX session is start
 Out-of-tree Python that imports one of these fails with `ImportError` or
 `ModuleNotFoundError`; none has a replacement: `validate_agentx_benchmark` from
 `hyperloom.launch.agentx_benchmark`, the module
-`hyperloom.agent_runtime.mcp_config` (`write_specialist_mcp_config`), and
+`hyperloom.orchestrator.specialists.mcp_config` (`write_specialist_mcp_config`), and
 `pr_monitor_mcp_url` from `hyperloom_common.pr_monitor_urls`.
 
 ### Required: the install scripts moved to `hyperloom/host_setup/assets/`
@@ -519,11 +519,15 @@ Out-of-tree Python that imports one fails with `ImportError`, and one that
 passes or reads a removed parameter or attribute fails with `TypeError` or
 `AttributeError`.
 
-- `hyperloom.agent_runtime`: `dsh_launch`'s one-shot headless launch
+- The agent launch modules of `hyperloom.orchestrator.specialists` (now
+  under `hyperloom.specialist.launch` and `hyperloom.specialist.backends`; see
+  [the agent runtime](#recommended-the-agent-runtime-is-hyperloomspecialistlaunch-and-hyperloomspecialistbackends)):
+  `dsh_launch`'s one-shot headless launch
   (`DshLaunchRequest`, `DshLaunch`, `build_dsh_launch`,
   `resolve_dsh_executable`, `prepare_home`, `remove_dsh_profiles`) and
   `agent_cli_config.codex_provider_resolver_overlay`; a specialist's `DSH_HOME`
-  is written by `prepare_session_home`. `launch_env.SpecialistLaunch`,
+  is written by `hyperloom.specialist.backends.dsh.prepare_session_home`.
+  `launch_env.SpecialistLaunch`,
   `compose_launch_env`, `apply_gpu_env`, `STRAGGLER_SWEEP_BOUND_SEC`,
   `PreparedLaunch.sweep_marked` (`reap_marked` remains), `codex_sandbox_off`,
   `without_codex_sandbox` and `CODEX_SANDBOX_OFF`. `CODEX_BYPASS_FLAG` is in
@@ -534,8 +538,9 @@ passes or reads a removed parameter or attribute fails with `TypeError` or
 - `hyperloom.enablement.bringup`: the module `argv_refusal`, `recorded_verdict`,
   `verdict_of`, `round_outcome_unchanged`, `session_root`,
   `load_boot_observation`, `LoadedObservation` and `DEGRADED_NO_PATH`; read a
-  written observation with `hyperloom.common.bringup.BootObservation.from_dict`.
-  `ENV_FAULT` is imported from `hyperloom.common.bringup`, and
+  written observation with
+  `hyperloom.enablement.bringup.boot_observation.BootObservation.from_dict`.
+  `ENV_FAULT` is imported from `hyperloom.enablement.bringup.boot_observation`, and
   `DEGRADED_UNREADABLE` is in `bringup.log_reader` (still in the package).
 - `hyperloom.contracts.measurement` no longer re-exports the
   `hyperloom.contracts.long_context` names; `contracts.toolbox.SCOPE_HOST` is
@@ -562,7 +567,9 @@ passes or reads a removed parameter or attribute fails with `TypeError` or
   and `infer_model_class`; `hyperloom.recipe_kb.identity.resolve_kb_topology`
   and `recipe_kb.client.deactivate_destination`.
 - `hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown_from_state` is
-  `compute_roofline_breakdown(model_path, *, card, precision, tp, shape)`, and
+  gone: the ceiling is `decode_ceiling_tok_per_sec(model_path, *, card,
+  precision, tp, shape)`, which returns the decode tokens per second (see
+  [the common and roofline names](#required-hyperloomcommon-enablement-and-roofline-names-moved-or-removed)), and
   the baseline-config and server-args readers (`resolve_runtime_workload`,
   `read_baseline_server_args`, `RuntimeWorkload`, `RuntimeDtype`,
   `resolve_runtime_dtype`), the diffusion ceiling
@@ -600,8 +607,9 @@ from the module that defines it.
 - `agentx_enabled`, `prompt_dataset`, `request_lengths_from_data`,
   `is_agentx_mode` and `DATASET_PATH_ENV` are in
   `hyperloom.common.benchmark_config`, not `common.perf_metric`.
-- Also no longer passed on: `agent_runtime.agent_runner`'s
-  `agent_backend` names (`McpEndpoint`, `AgentLaunchSpec`, ...);
+- Also no longer passed on: `hyperloom.specialist.launch.agent_runner`'s
+  backend names (`McpEndpoint`, `AgentLaunchSpec`, ...;
+  `hyperloom.specialist.backends.base`);
   `common.env_safety.redact_secret_values`
   (`hyperloom_common.secret_values`); `measure.compile.EnvEntry`/`EnvRoot`
   (`measure.jit.native.needs`); `measure.runner.cache_build`'s
@@ -932,10 +940,14 @@ fails with `ImportError` or `ModuleNotFoundError`.
 - `INFERENCE_SUITE_CLIENT_ROOT` is no longer read. A harness outside Hyperloom
   that ran the load client as a file runs
   `python -m infx.bench_serving.benchmark_serving` from the staged root.
-- A partial `HYPERLOOM_GRANT_LIMITS` met mid-run, on a resume or a restart leg
-  whose grant changed, writes `HYPERLOOM_GRANT_LIMITS states no X; a hosted
-  session needs all or none` as the `error` of `exit.json`; the return code
-  and the document are unchanged.
+- A `HYPERLOOM_GRANT_LIMITS` of `max_runtime_sec` alone met mid-run by a
+  session measured in the grant's sandboxes, on a resume or a restart leg
+  whose grant changed, writes `HYPERLOOM_GRANT_LIMITS states only
+  max_runtime_sec; a session that runs a sandbox needs all of max_sandboxes,
+  max_gpus, max_runtime_sec, gpu_hours` as the `error` of `exit.json`; the
+  return code and the document are unchanged. Any other partial grant stops
+  the run at start-up (see
+  [`HYPERLOOM_GRANT_LIMITS`](#required-hyperloom_grant_limits-states-all-four-totals-or-max_runtime_sec-alone)).
 
 | Old | New |
 |---|---|
@@ -951,7 +963,7 @@ fails with `ImportError` or `ModuleNotFoundError`.
 | `hyperloom.scheduling.budget.MB_SECONDS_PER_HOUR`, `hyperloom.contracts.blackboard.records.SECONDS_PER_HOUR` | `hyperloom_common.timeutil.SECONDS_PER_HOUR` |
 | `hyperloom.hosted.toolbox_inputs.ToolboxInputsError` | `hyperloom.scheduling.hosted_peers.ToolboxInputsError` |
 | `hyperloom.hosted.toolbox_inputs.hosted_toolbox_inputs(host, session_dir=, tp=)`, which returned a dict | `hyperloom.scheduling.hosted_peers.hosted_toolbox_inputs(host, layout, tp)`, which returns `HostedToolboxInputs` |
-| `hyperloom.hosted.toolbox_inputs.grant_limits_totals` | removed; use `hyperloom.scheduling.hosted_run.toolbox_grant` |
+| `hyperloom.hosted.toolbox_inputs.grant_limits_totals` | removed; use `hyperloom.hosted.host_info.HostInfo.sandbox_grant()` |
 | `hyperloom.scheduling.hosted_run.EXIT_FILE` | `hyperloom.hosted.entry.EXIT_FILE` |
 
 ### Required: `hyperloom conc-sweep` sweeps a multi-branch session
@@ -1304,13 +1316,10 @@ access to the cache, or leave the variable unset.
 `.model_catalog` are now `hyperloom.common.preflight.preflight_env`,
 `.credentials` and `.model_catalog`, so `hyperloom-multibranch` runs the same
 checks without importing the optimize entry point. The old paths fail with
-`ImportError`. The functions and constants another module used lost their
-leading underscore: `load_dotenv_fallback`, `load_kernel_agent_env_fallback`,
-`derive_runtime_paths`, `apply_gateway_model_defaults`, `provider_only_mode`,
-`restore_provider_only_mode`, `PROVIDER_FALLBACK_KEYS`,
-`ANTHROPIC_FALLBACK_KEYS`, `validate_credentials`, `resolve_llm_endpoints` and
-`resolve_models_for_run`. What `hyperloom optimize` prints and its exit codes
-are unchanged.
+`ImportError`. `preflight_env.provider_only_mode` and
+`credentials.resolve_llm_endpoints` are public; load the operator's `.env` and
+kernel-agent env file with `preflight_env.load_operator_env_files()`. What
+`hyperloom optimize` prints and its exit codes are unchanged.
 
 ### Required: the session's base launch moved to `hyperloom.launch`, and its digest to `base_launch.digest`
 
@@ -1674,7 +1683,7 @@ variable, artifact, persisted key or log message changes.
   | 1.2.0 module under `hyperloom.orchestrator.actions` | Now under `hyperloom.rounds` |
   |---|---|
   | `cancel_channel` | `hyperloom.common.deadline` |
-  | `stop_attribution` | same name |
+  | `stop_attribution` | `round_stops` |
   | `executors.agentx_point`, `executors.benchmark_config`, `executors.benchmark_result` | same names |
   | `executors._accuracy_gate`, `_aiter_jit`, `_aiter_serving_once`, `_benchmark_interpreter`, `_failed_step`, `_git`, `_profile_setup`, `_round_folder`, `_spec_decode_context_copy`, `_spec_decode_pin`, `_subprocess_kill` | same names without the underscore |
   | `executors._gpu_metrics`, `_gpu_pin`, `_gpu_power` | `gpu.gpu_metrics`, `gpu.gpu_pin`, `gpu.gpu_power` |
@@ -1725,17 +1734,21 @@ To run `hyperloom optimize` on a point of your own, pass its YAML with
 `--benchmark-config`, and remove `assets/configs/` from the asset root. The
 variable still selects the agent prompts and the host probe.
 
-### Recommended: the agent runtime is `hyperloom.agent_runtime`
+### Recommended: the agent runtime is `hyperloom.specialist.launch` and `hyperloom.specialist.backends`
 
 The modules that start an agent CLI in its isolation, watch it and reap it
-moved from `hyperloom.orchestrator.specialists` to `hyperloom.agent_runtime`.
-The prompt text both specialist prompt builders share (the native discovery
-section and the shell-kill rule) moved to `hyperloom.specialist_prompts`.
-No flag, environment variable, artifact, persisted key, exit code or log
-message changes.
+moved from `hyperloom.orchestrator.specialists` to `hyperloom.specialist.launch`,
+and each agent backend's launch code (Claude, Codex, the DeepSeek Harness)
+moved to its own module under `hyperloom.specialist.backends`. The prompt text
+both specialist prompt builders share (the native discovery section and the
+shell-kill rule) moved to `hyperloom.specialist`. No flag, environment
+variable, artifact, persisted key, exit code or log message changes:
+`agent_runtime.json`, `agents/resources.jsonl` and its record kinds, and the
+`# >>> hyperloom agent_runner mcp` markers in a task's Codex `config.toml`
+keep their names.
 
 * A log line of one of these modules names the logger
-  `hyperloom.agent_runtime.<module>` instead of
+  `hyperloom.specialist.launch.<module>` instead of
   `hyperloom.orchestrator.specialists.<module>`: change a log filter that
   matches the old names.
 * Out-of-tree Python that imports one of these modules fails with
@@ -1743,19 +1756,24 @@ message changes.
 
   | 1.2.1 module | Now |
   |---|---|
-  | `hyperloom.orchestrator.specialists.agent_backend`, `agent_cli_config`, `agent_runner`, `dsh_launch`, `launch_env`, `model_dirs`, `reap_watch`, `resources`, `sandbox_network` | the same names under `hyperloom.agent_runtime` |
-  | `hyperloom.orchestrator.specialists.mcp_config` | removed: `write_specialist_mcp_config` has no replacement; `SPECIALIST_MCP_CONFIG_FILENAME` is in `hyperloom.agent_runtime.launch_env` |
-  | `hyperloom.orchestrator.prompts.native_discovery` | `hyperloom.specialist_prompts.native_discovery` |
-  | `BASH_KILL_SAFETY_PREAMBLE` in `hyperloom.orchestrator.prompts.specialist_prompt_builder` | `hyperloom.specialist_prompts.prompt_rules` |
-  | `ReapKillUnconfirmed` in `hyperloom.orchestrator.specialists.subprocess_`, `ExecutionCleanupUnconfirmed` in `hyperloom.orchestrator.loop.sub_agent_runner`, `UNBOUNDED_REAP_CAP_SEC` in `hyperloom.orchestrator.specialists.subprocess_types` | `hyperloom.agent_runtime.reap` |
-  | `RESOURCES_RELATIVE_PATH`, `SPECIALIST_RECORD_KIND`, `CONTAINER_RECORD_KIND` in `hyperloom.inference_optimizer.session.session_paths` | `hyperloom.agent_runtime.resources` |
+  | `hyperloom.orchestrator.specialists.agent_runner`, `launch_env`, `model_dirs`, `reap_watch`, `resources`, `sandbox_network` | the same names under `hyperloom.specialist.launch` |
+  | `AgentLaunchSpec`, `McpEndpoint`, `AgentConfigError` and `ISOLATED` in `hyperloom.orchestrator.specialists.agent_runner` | `hyperloom.specialist.backends.base`, with `AgentBackend`, `Wiring`, `Beat`, `HeartbeatSink` and `MCP_CONFIG_FLAG` |
+  | `hyperloom.orchestrator.specialists.agent_cli_config` | `hyperloom.specialist.backends.cli_config` (`SpecialistAgentUnavailableError`, `build_specialist_env`, `McpServer`, `load_mcp_servers`); `codex_mcp_config` and `write_private_codex_config` are in `hyperloom.specialist.backends.codex` |
+  | `hyperloom.orchestrator.specialists.dsh_launch` | `hyperloom.specialist.backends.dsh` |
+  | `claude_login_isolation`, `bedrock_files`, `CLAUDE_LOGIN_UNCONFINED`, `CLAUDE_LOGIN_REFUSAL` and `BEDROCK_FILE_VARIABLES` in `launch_env` | `hyperloom.specialist.backends.claude` |
+  | `CODEX_BYPASS_FLAG` in `launch_env` | `hyperloom.specialist.backends.codex` |
+  | `hyperloom.orchestrator.specialists.mcp_config` | removed: `write_specialist_mcp_config` has no replacement; `SPECIALIST_MCP_CONFIG_FILENAME` is in `hyperloom.specialist.launch.launch_env` |
+  | `hyperloom.orchestrator.prompts.native_discovery` | `hyperloom.specialist.native_discovery` |
+  | `BASH_KILL_SAFETY_PREAMBLE` in `hyperloom.orchestrator.prompts.specialist_prompt_builder` | `hyperloom.specialist.prompt_rules` |
+  | `ReapKillUnconfirmed` in `hyperloom.orchestrator.specialists.subprocess_`, `ExecutionCleanupUnconfirmed` in `hyperloom.orchestrator.loop.sub_agent_runner`, `UNBOUNDED_REAP_CAP_SEC` in `hyperloom.orchestrator.specialists.subprocess_types` | `hyperloom.specialist.launch.reap` |
+  | `RESOURCES_RELATIVE_PATH`, `SPECIALIST_RECORD_KIND`, `CONTAINER_RECORD_KIND` in `hyperloom.inference_optimizer.session.session_paths` | `hyperloom.contracts.blackboard.records` |
   | `session_reads` in `hyperloom.orchestrator.specialists.model_dirs` | None: removed |
 
 * The names other packages used lost their leading underscore:
   `build_specialist_env` (no longer re-exported by `agent_runner`),
   `codex_mcp_config`, `write_private_codex_config` and
   `launch_env.point_into_sandbox`. The reap loop and the tree kill are
-  `hyperloom.agent_runtime.reap.reap` and `kill_tree_of`, with the poll
+  `hyperloom.specialist.launch.reap.reap` and `kill_tree_of`, with the poll
   interval and quiet window in a `ReapPolicy`.
 
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
@@ -1803,7 +1821,7 @@ These names are removed:
 | `LongContextResult.server`, and `server` in a test's `long_context/outputs.json` | None: the only check that still runs, the InferenceX one, always asks the test's held server. A file an earlier build wrote with `server` is refused. |
 | `hyperloom.contracts.long_context.LONG_CONTEXT_HELD`, `LONG_CONTEXT_REAL_ACCEPTANCE`, `LONG_CONTEXT_SERVERS` | None. |
 | `hyperloom.measure.long_context.rounds.CheckServer`, and `run_long_context(..., server=CheckServer(served_context, kind))` | `run_long_context(..., served_context=...)`, the context the point's launch serves (`None` when it states none). |
-| InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
+| InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | None: a config has no golden use (see [the golden use](#required-an-inference-suite-config-or-launch-names-no-golden-use)). To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
 | `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
 
 ### Required: LLM configuration: retired inputs, and each provider side reads only its own variables
@@ -2382,7 +2400,7 @@ as before, one with only one set is still refused, and a hosted session
   no longer read `KB_STORE_*`: only one of them set no longer refuses a sweep.
 - Nothing in the directory expires: remove an identity's directory to retire
   its records. See
-  [Run multi-branch sessions](../how-to/run-multibranch.md#local-recipe-kb).
+  [Integrate the Recipe KB](integrate-kb.md#local-recipe-kb).
 - `hyperloom_multibranch.blackboard.knowledge.warm_start` no longer exports
   `IDENTITY_LABELS`, `MODEL_LABEL`, `MODEL_TYPE_LABEL`,
   `FRAMEWORK_VERSION_LABEL` and `labels_of`; import them from

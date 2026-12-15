@@ -51,11 +51,12 @@ it.
 
 - **Python names nothing in Hyperloom called are removed.** No command, flag, setting or session file changes;
   out-of-tree Python that imports one of them fails. Among them: the one-shot `dsh` headless launch of
-  `hyperloom.agent_runtime.dsh_launch`, the codex argv rewrite of `launch_env` (`CODEX_BYPASS_FLAG` is in
+  `dsh_launch` (now `hyperloom.specialist.backends.dsh`), the codex argv rewrite of `launch_env` (`CODEX_BYPASS_FLAG` is in
   `hyperloom.specialist.backends.codex`; the one-time `codex runs with its own sandbox off` log line is gone), the
   bring-up observation read-back, the framework source-tree resolvers and display accessors, `sandbox.OutputSinks`, and
   the roofline's baseline-config, server-args and diffusion code
-  (`compute_roofline_breakdown_from_state` is `compute_roofline_breakdown` with explicit arguments). See
+  (`compute_roofline_breakdown_from_state` is gone; the ceiling is `decode_ceiling_tok_per_sec` with explicit
+  arguments). See
   [Upgrade](reference/upgrade.md#required-python-names-nothing-in-hyperloom-called-are-removed).
 
 - **Each Python name is imported from the module that defines it.** No command, flag, setting or session file
@@ -787,7 +788,7 @@ it.
   the check as not held instead of booting a check server. A long-context
   result and `outputs.json` no longer carry `server` (an older `outputs.json`
   that carries it is refused), `run_long_context` takes
-  `served_context` in place of a `CheckServer`, InferenceSuite drops the golden use
+  `served_context` in place of a `CheckServer`, InferenceSuite has no golden use
   `real_acceptance` (`inference_suite.golden.real_acceptance` stays), and
   `HYPERLOOM_RUN_PHASE=check_server` no longer boots anything of its own. The
   InferenceX long-context check is unchanged. See
