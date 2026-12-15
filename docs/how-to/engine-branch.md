@@ -85,6 +85,22 @@ closed, with that branch's dossier, and no map is made or reviewed again. An eng
 was given gets no new branch. The engine's own session is not taken up: it is a new branch and a new engine. The
 other cases are under [Resuming a stopped session](run-multibranch.md#resuming-a-stopped-session).
 
+**In a session run in legs, give every leg time for the engine.** The engine starts an iteration only when its
+estimate of it ends before the time the session gave it, and before it has measured one that estimate is an hour.
+The time the session gives it is the leg's end less the session's own start, less the import of a last keep. So
+give a leg at least the time of one iteration of the engine, which is `--agent-share-minutes` (63 by default: the
+engine's hour and its margin), plus the session's baseline and three tests of the workload: about 100 minutes on a
+workload whose test takes nine. The hour is asked once for each kind of iteration: an engine that makes its own
+map is asked it for the map's turn and again for the first iteration that works the map, whatever the map's turn
+took, so a leg that should see the map's work begin needs the map's time on top. An engine given a plan is asked
+once. In a leg too short for it the engine's branch is not opened, and a mapping branch is not either. The session
+says why, in its log and as a decision (`too little time left for a component agent's branch`, with the minutes
+the agent would have had, the floor and the option's name); the slots go to the session's other branches, and the
+next leg asks again. The floor is `--agent-share-minutes` before the agent's cutoff, with three minutes counted
+for the engine's start; with the option at 0 nothing is held. A leg taken up on another node measures the baseline
+again, out of the same time. It holds for every leg: an engine that goes on in a new leg is a new engine, and
+starts its count again.
+
 A map you already have is given with `--agent-directions` (and its dossier with `--agent-dossier`); a session that
 should stop once the map is made, for a review offline, takes `--stop-after-map`. All of these are described under
 [Options of `run`](run-multibranch.md#options-of-run).

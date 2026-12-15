@@ -1043,6 +1043,10 @@ esac
   75 as well, and the resume after it is refused, exit 2: `recorded no baseline to resume from; start a new
   session`, or, when the leg was over before PRELUDE had committed the root, `committed no root, so FINAL has nothing
   to validate`.
+- **With an engine branch, every leg must be long enough for the engine's first iteration:** at least
+  `--agent-share-minutes` plus the session's baseline and three tests of the workload, or the engine's branch is not
+  opened in that leg, and the session says why; see
+  [Run a session with an engine branch](engine-branch.md#the-steps-of-such-a-session).
 - **`final-only` on a handed-over session** runs FINAL and CLOSE as on any session stopped before FINAL, and so ends
   it. The report keeps `stop_reason` `leg_time_exhausted`. When FINAL chose a commit the exit code is 1 and
   `outcome.status` is `failed`, as for a session a signal stopped and a `final-only` finished: it did not run its
