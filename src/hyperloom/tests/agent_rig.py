@@ -616,6 +616,8 @@ MAP = {
 PLAN_FILE = f"{MB_DIR}/plan.json"
 #: The file a run of the stand-in leaves in its session when it has closed every direction it was given.
 DONE_FILE = "plan-closed.json"
+#: The file a run of the stand-in keeps a map it set and has not started in, in its session.
+SET_MAP = "map-set.json"
 #: Where the stand-in ships dossiers of its own, and the one of them a pass never wrote.
 DOSSIER_DIR, SHIPPED = "docs/dossier", "shipped"
 
@@ -721,6 +723,13 @@ def _pass_dossier(checkout: Path, session: Path) -> Path | None:
     return None
 
 
+def _set_map(session: Path) -> Path | None:
+    """The map a run of the stand-in set and did not start (:data:`SET_MAP`), ``None`` without one."""
+
+    waiting = session / SET_MAP
+    return waiting if waiting.is_file() else None
+
+
 def stand_in_agent(install: tuple[str, ...] = ()) -> ComponentAgent:
     """The adapter of the stand-in agent, whose checkout holds :data:`CHECKOUT_FILES`; it installs with ``install``."""
 
@@ -738,6 +747,7 @@ def stand_in_agent(install: tuple[str, ...] = ()) -> ComponentAgent:
         dossier_notes=lambda checkout, dossier: (),
         plan_file=PLAN_FILE,
         done_file=DONE_FILE,
+        set_map=_set_map,
     )
 
 

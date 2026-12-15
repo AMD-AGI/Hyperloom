@@ -345,7 +345,12 @@ class ComponentAgent:
     leg left can tell a run that was given its directions from one that mapped them for itself; ``""`` for an agent
     that keeps none. ``done_file`` is the file a run leaves in its session when it has closed every direction it was
     given, the agent's own word for it; ``""`` for an agent that leaves none. An exit reason does not say as much: a
-    run that is stopped ends for the same reason as one that is done."""
+    run that is stopped ends for the same reason as one that is done.
+
+    ``set_map`` gives the map a run's session holds set and not yet started, as a file ``split_directions`` takes, and
+    ``None`` when it holds none. An agent whose map becomes its map file's only at a later step of its run says so
+    here: a pass that ended before that step has made its map all the same. An agent that says nothing has a map
+    only when its pass's exit says so (:func:`mapped`)."""
 
     name: str
     recognises: Callable[[Path], bool]
@@ -361,6 +366,7 @@ class ComponentAgent:
     lends_by_digest: bool = False
     plan_file: str = ""
     done_file: str = ""
+    set_map: Callable[[Path], Path | None] | None = None
 
 
 @functools.cache

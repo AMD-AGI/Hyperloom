@@ -243,6 +243,8 @@ INSTALL = (
 )
 #: The file of a dossier pass's map, in its session.
 MAP_FILE = "directions.json"
+#: Where a map Arbor set and did not start is written as a map of its own, beside :data:`MAP_FILE` (:func:`set_map`).
+SET_MAP_FILE = "directions.set.json"
 #: Where Arbor's dossier skill writes a dossier in its checkout and looks one up: a directory per dossier, with its
 #: index. Arbor ships dossiers of its own there, which git tracks.
 DOSSIER_DIR = "docs/dossier"
@@ -1034,6 +1036,27 @@ def _plan_refusals(plan: object) -> list[str]:
     return []
 
 
+def set_map(session: Path) -> Path | None:
+    """The map a run in ``session`` set and did not start, written beside its map file as a map of its own that
+    :func:`split_directions` takes; ``None`` when the session holds none.
+
+    Arbor keeps a map its agent has written apart from the active one (``pending`` in its map file) until its next
+    iteration starts it, and a dossier pass exits ``mapped`` only then. A pass whose time ends between the two, or
+    that waits there for a profile, has written its map whole all the same: its directions are these."""
+
+    try:
+        document = json.loads((session / MAP_FILE).read_text(encoding=ENCODING))
+    except (OSError, ValueError):
+        return None
+    waiting = document.get("pending") if isinstance(document, dict) else None
+    directions = waiting.get("directions") if isinstance(waiting, dict) else None
+    if not isinstance(directions, list) or not directions:
+        return None
+    written = session / SET_MAP_FILE
+    written.write_text(json.dumps({"directions": directions}, indent=1) + "\n", encoding=ENCODING)
+    return written
+
+
 async def split_directions(checkout: Path, map_file: Path, shares: int, out: Path) -> tuple[Path, ...]:
     """Split the open directions of ``map_file`` into ``shares`` disjoint plans in ``out``, with Arbor's own command
     line in ``checkout``; the plan files, in order, each a ``component.plan``. Raise :class:`SplitFailed` with what
@@ -1092,6 +1115,7 @@ ADAPTER = ComponentAgent(
     lends_by_digest=True,
     plan_file=PLAN_FILE,
     done_file=DONE_FILE,
+    set_map=set_map,
 )
 
 
@@ -1123,6 +1147,7 @@ __all__ = [
     "SECRET_ENV_MODULE",
     "SESSION_DOSSIER_DIRS",
     "SETTINGS_ENV",
+    "SET_MAP_FILE",
     "SITE_ENV",
     "SITE_SINCE",
     "TPOT_P50",
@@ -1141,6 +1166,7 @@ __all__ = [
     "pass_dossier",
     "refusals",
     "server_flags",
+    "set_map",
     "split_directions",
     "validator_script",
 ]

@@ -45,12 +45,14 @@ from hyperloom.specialist.arbor_adapter import (
     ARBOR_PYTHON,
     DOSSIER_DIR,
     INSTALL,
+    MAP_FILE,
     MARKERS,
     OBJECTIVE_KEY,
     OBJECTIVE_MODULE,
     PLAN_FILE,
     SECRET_ENV_MODULE,
     SESSION_DOSSIER_DIRS,
+    SET_MAP_FILE,
     TPOT_P50,
     arbor_config,
     arbor_manifest,
@@ -63,6 +65,7 @@ from hyperloom.specialist.arbor_adapter import (
     link_built,
     pass_dossier,
     refusals,
+    set_map,
     split_directions,
 )
 from hyperloom.specialist.component_agent import (
@@ -1370,6 +1373,47 @@ async def test_a_map_is_split_by_a_real_arbor_into_shares_each_a_plan_it_accepts
     assert set().union(*dealt) == {"m-attn", "m-moe", "m-allreduce"} and not dealt[0] & dealt[1]
     with pytest.raises(SplitFailed, match="exited 1"):
         await split_directions(checkout, map_file, 4, tmp_path / "four")
+
+
+def test_a_map_arbor_set_and_did_not_start_is_written_beside_its_map_file_as_a_map_of_its_own(tmp_path: Path) -> None:
+    session = tmp_path / "session"
+    session.mkdir()
+    assert set_map(session) is None, "no map file"
+
+    started = {"directions": MAP["directions"], "pending": None}
+    (session / MAP_FILE).write_text(json.dumps(started))
+    assert set_map(session) is None, "the map has started: the map file is the map"
+
+    (session / MAP_FILE).write_text(json.dumps({"directions": [], "pending": {"directions": [], "iteration": 1}}))
+    assert set_map(session) is None, "a set map of no direction is no map"
+
+    waiting = {"directions": MAP["directions"], "source": "agent", "iteration": 1, "from": "bootstrap"}
+    (session / MAP_FILE).write_text(json.dumps({"directions": [], "phase": "bootstrap", "pending": waiting}))
+    written = set_map(session)
+
+    assert written == session / SET_MAP_FILE
+    assert json.loads(written.read_text()) == {"directions": MAP["directions"]}
+    assert ADAPTER.set_map is set_map
+
+
+async def test_a_map_arbor_set_and_did_not_start_is_split_by_a_real_arbor_as_the_started_one_would_be(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = real_engine()
+    monkeypatch.setenv(NO_BYTECODE_ENV, "1")
+    session = tmp_path / "pass"
+    session.mkdir()
+    waiting = {"directions": MAP["directions"], "source": "agent", "iteration": 1, "from": "bootstrap"}
+    (session / MAP_FILE).write_text(json.dumps({"directions": [], "phase": "bootstrap", "pending": waiting}))
+    with pytest.raises(SplitFailed, match="exited 1"):
+        await split_directions(checkout, session / MAP_FILE, 2, tmp_path / "none")  # its map file alone holds no map
+
+    written = set_map(session)
+    assert written is not None
+    shares = await split_directions(checkout, written, 2, tmp_path / "shares")
+
+    dealt = [{entry["id"] for entry in json.loads(share.read_text())["directions"]} for share in shares]
+    assert set().union(*dealt) == {"m-attn", "m-moe", "m-allreduce"} and not dealt[0] & dealt[1]
 
 
 async def test_a_real_arbor_generates_from_the_root_s_profile_a_map_it_splits(
