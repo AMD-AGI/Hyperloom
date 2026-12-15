@@ -56,9 +56,9 @@ see [Run a Hyperloom session](run-multibranch.md).
 1. **PRELUDE** commits the root, measures the baseline and profiles it, as in any session.
 2. **A mapping branch** opens as EXPLORE starts, when the session has two or more engine branches, or one with the
    review on. The engine runs a dossier pass there (`--agent-dossier-minutes`, 90 by default, out of EXPLORE's
-   time): it studies the workload and writes a map of directions. A pass that wrote its map and ran out of time
-   before the engine's next step still gives its map, and each share finds the pass's dossier where its engine
-   looks for it. A single engine branch with the review off opens at once: the engine writes its own dossier and
+   time): it studies the workload and writes a map of directions. A pass that wrote its map and ended, or was
+   stopped at its deadline, before the engine's next step still gives its map, and the session's record says so;
+   each share finds the pass's dossier where its engine looks for it. A single engine branch with the review off opens at once: the engine writes its own dossier and
    map first, then works its directions. With a map of yours (`--agent-directions`) no mapping branch runs: every
    engine branch opens on its share of that map, and the review, when on, is of that map.
 3. **A person reviews the map,** unless `--no-review-gate`; only the mapping branch waits. See
@@ -70,7 +70,10 @@ see [Run a Hyperloom session](run-multibranch.md).
    a keep; what it reverts never does. The session measures each keep itself, a test and then a confirm test with
    accuracy, commits a keep that passes on the branch, and merges it into the integration branch from tests of the
    merged head, as it does a specialist's. A keep that changes the server's prefix cache switch is refused by the
-   session, and the engine's agent is told so.
+   session, and the engine's agent is told so. The engine is told beforehand the form of a server argument a launch
+   can carry: a flag is `-` or `--`, a letter or a digit, then letters, digits, `_`, `.` and `-`, and any other
+   character belongs in the flag's value. A keep without that form is refused before it is measured, and the engine
+   is not told of that refusal.
 6. **The branch ends** when the engine ends by itself, with exit code 0, once no further iteration of its own fits
    before the time the session gave it. That time is EXPLORE's end less what the import of a last keep needs, so
    the engine can end well before EXPLORE does; the session waits for its last keep to settle. The branch's slot is

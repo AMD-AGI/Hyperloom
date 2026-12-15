@@ -229,6 +229,7 @@ is JSONL-on-disk + (optional) downstream collectors.
 |--------------------------------|----------------------------------------------------------------------------------|-----------------|
 | Scheduler log                  | `$SESSION_DIR/MB-logs/MB-scheduler.log`                                          | text            |
 | Scheduling decisions           | `$SESSION_DIR/MB-scheduling/MB-decisions.jsonl`                                  | JSONL, append   |
+| Sign of life                   | `$SESSION_DIR/MB-scheduling/MB-alive`, the driver's clock, written each minute while the session is driven | one line, rewritten |
 | Judge calls                    | `$SESSION_DIR/MB-scheduling/MB-judge.jsonl`                                      | JSONL, append   |
 | Phases (the session as a flow) | `$SESSION_DIR/MB-flow/`, read with `hyperloom workflow status --planner hyperloom.scheduling.session_flow "$SESSION_DIR/MB-flow/flow.json"` (`--json` for the state) | JSON, per phase |
 | Merge attempts                 | `$SESSION_DIR/MB-integration/MB-merges.jsonl`                                    | JSONL, append   |
