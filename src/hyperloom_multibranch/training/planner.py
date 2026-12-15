@@ -46,6 +46,7 @@ RESERVED_ENVS = frozenset(
         "HL_SCALE_ARGS",
         "HL_TARGET_NODES",
         "HL_TARGET_ARGS",
+        "HL_TARGET_STAGE_RANKS",
         "HL_CACHE_ROOT",
         "HL_LOCAL_TREE",
         "HL_STALL_SECONDS",

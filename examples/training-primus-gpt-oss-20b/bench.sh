@@ -48,6 +48,8 @@
 #                   e.g. a proxy's --num_layers 12 --global_batch_size 128 (proxy.py)
 #   HL_TARGET_NODES, HL_TARGET_ARGS  the memory mode's target: its nodes, and the overrides that make the recipe its
 #                   layout (e.g. --global_batch_size 1024)
+#   HL_TARGET_STAGE_RANKS  a pipelined target's first rank of each stage (comma-separated): its projection is the
+#                   fullest stage's
 #   HL_BUILD_DIR    where a changed Primus-Turbo csrc is built (default /tmp: writable in every container)
 #   HL_LOCAL_TREE   a node-local directory the checkout is copied to before the run (default /tmp when the checkout is
 #                   on a network file system, which many ranks read slowly at once)
@@ -225,14 +227,18 @@ if [ "$MODE" = kernel_check ]; then
   exec python3 "$HERE/parse_log.py" junit "$OUT/junit.xml" --out "$OUT/result.json"
 fi
 # Primus's projections run in one process, as rank 0 of the layout NNODES names: they simulate the other ranks.
+# With STAGE_RANKS (comma-separated), the memory projection is the fullest of those ranks' pipeline stages
+# (memory_stages.py).
 project() {  # kind nodes log args...: kind memory or performance
   local kind=$1 nodes=$2 log=$3; shift 3
+  local main=(primus/cli/main.py)
+  if [ -n "${STAGE_RANKS:-}" ]; then main=("$HERE/memory_stages.py" "$STAGE_RANKS"); fi
   # Installed beside the image's packages, not into them: a container's root may be read-only.
   PYTHONPATH=/tmp/hl-pylib python3 -c 'import origami' 2>/dev/null \
     || pip install -q --no-deps --target /tmp/hl-pylib "${HL_ROOT:?}"/wheels/origami-*/*.whl > /dev/null
   PYTHONPATH=$PWD:$PWD/third_party/Megatron-LM:/tmp/hl-pylib RANK=0 LOCAL_RANK=0 WORLD_SIZE=1 GPUS_PER_NODE=8 NNODES=$nodes \
     MASTER_ADDR=127.0.0.1 MASTER_PORT=$((29500 + RANDOM % 1000)) \
-    python3 primus/cli/main.py projection "$kind" --config "$CONFIG" "$@" > "$log" 2>&1
+    python3 "${main[@]}" projection "$kind" --config "$CONFIG" "$@" > "$log" 2>&1
 }
 if [ "$MODE" = projection ]; then
   while IFS='|' read -r name nodes overrides; do
@@ -251,7 +257,8 @@ if [ "$MODE" = memory ]; then
   words scale "${HL_SCALE_ARGS:-}"
   words target "${HL_TARGET_ARGS:-}"
   project memory "${NNODES:-1}" "$OUT/memory-run.log" --memory-mode simulate "${scale[@]}" "$@"
-  project memory "${HL_TARGET_NODES:?the memory mode projects to HL_TARGET_NODES}" "$OUT/memory-target.log" \
+  STAGE_RANKS=${HL_TARGET_STAGE_RANKS:-} \
+    project memory "${HL_TARGET_NODES:?the memory mode projects to HL_TARGET_NODES}" "$OUT/memory-target.log" \
     --memory-mode simulate "${target[@]}" "$@"
   grep -q "Projected Total Memory" "$OUT/memory-run.log" && grep -q "Projected Total Memory" "$OUT/memory-target.log" \
     || { tail -20 "$OUT/memory-run.log" "$OUT/memory-target.log" >&2; exit 1; }

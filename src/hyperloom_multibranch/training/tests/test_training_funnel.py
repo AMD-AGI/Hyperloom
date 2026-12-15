@@ -222,6 +222,8 @@ def test_a_chosen_layout_is_the_target_every_tier_runs_and_its_search_proxy_hold
         main([*_argv(tmp_path / "funnel", tmp_path / "state", "--search-layouts"), "--checkout", str(checkout)])
     envs = dict(env.split("=", 1) for env in seen["options"].env)
     assert envs["HL_TARGET_ARGS"] == layout_args(chosen)
+    # The memory gate projects the fullest of its two stages, each by its first rank.
+    assert envs["HL_TARGET_STAGE_RANKS"] == "0,32"
     # Two stages of 32 micro-batches a rank: one node runs one stage's layers at 32 micro-batches a rank.
     assert envs["HL_SCALE_ARGS"] == _scale(1, 12, 256)
     proxy = json.loads((tmp_path / "funnel" / "proxy.json").read_text())

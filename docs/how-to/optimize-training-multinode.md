@@ -101,6 +101,10 @@ plus the amount by which the candidate's measured peak on the proxy exceeds the 
 target_peak_gb = simulated(target) + measured(proxy) - simulated(proxy)
 ```
 
+Primus projects one rank, the first pipeline stage's. For a pipelined target the funnel also gives the first rank of
+each stage (`HL_TARGET_STAGE_RANKS`), and `simulated(target)` is the fullest stage's (`memory_stages.py`): Inkling
+Large's 16-stage target projects 113 GB on its first stage and 312 GB on its last.
+
 `target_peak_gb` is in every throughput result. A candidate is refused as `out_of_memory_at_target` (blamed on the
 change) when its estimate exceeds both the target's memory and the root's own estimate. A change may use memory the
 target has, and may not make a target that is already short of memory shorter.

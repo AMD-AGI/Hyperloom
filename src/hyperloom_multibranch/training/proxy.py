@@ -113,6 +113,11 @@ class Layout:
         return self.gpus // (self.tp * self.pp * self.cp)
 
     @property
+    def stage_ranks(self) -> tuple[int, ...]:
+        """The first rank of each pipeline stage: Megatron's rank order puts the pipeline outermost."""
+        return tuple(stage * (self.gpus // self.pp) for stage in range(self.pp))
+
+    @property
     def microbatches(self) -> int:
         """The micro-batches each data-parallel rank runs per step."""
         return self.global_batch // (self.micro_batch * self.dp)

@@ -233,6 +233,8 @@ def _t1_command(options: argparse.Namespace, session: Path, proxy: Proxy, target
         f"HL_TARGET_NODES={target.nodes}",
         f"HL_TARGET_ARGS={layout_args(target)}",
     ]
+    if target.pp > 1:
+        envs.append(f"HL_TARGET_STAGE_RANKS={','.join(map(str, target.stage_ranks))}")
     command = [
         sys.executable,
         "-m",
@@ -355,7 +357,7 @@ class _Windows:
 
 
 #: What only the search's runs are given: its scale and its memory gate's target.
-_SEARCH_ONLY_ENVS = ("HL_SCALE_ARGS", "HL_TARGET_NODES", "HL_TARGET_ARGS")
+_SEARCH_ONLY_ENVS = ("HL_SCALE_ARGS", "HL_TARGET_NODES", "HL_TARGET_ARGS", "HL_TARGET_STAGE_RANKS")
 
 
 def _calibrate(windows: _Windows, record: dict[str, Any], predicted: float | None, path: Path, recipe: str) -> None:
