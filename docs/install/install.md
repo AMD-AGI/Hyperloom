@@ -195,9 +195,11 @@ Requirements:
   image, not the host.
 
 In this scenario, `/hyperloom-setup` writes `.env` only and does *not* start a
-container. The selected demo skill owns the container lifecycle.
+container. The `hyperloom-run` skill's § Docker container starts and owns the
+container, and `hyperloom-setup` § Step 4 `docker` gives the setup command to
+run inside it.
 
-The demo skill runs the setup backend inside the container, so Phase 3 applies
+The setup backend runs inside the container, so Phase 3 applies
 the ROCm profiler hotfix there too, but only for SGLang images: vLLM ROCm images
 ship their own profiler workaround. Setup reads the run mode from `.env`, so keep
 `HYPERLOOM_RUN_MODE=docker` for container runs even though the backend itself
