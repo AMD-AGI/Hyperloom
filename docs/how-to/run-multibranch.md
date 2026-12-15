@@ -916,7 +916,8 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   `HYPERLOOM_RUNNER_CACHE` names, else `runner-cache` in the leg's own `USER_DATA_PATH`.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
-  already chose in FINAL, failed in PRELUDE or recorded no baseline, was
+  already chose in FINAL (unless its concurrency sweep is still to run, which a resume then runs alone; see
+  [A session across several legs](#a-session-across-several-legs)), failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
   `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
@@ -977,6 +978,16 @@ esac
   `outcome.status` `handed_over` in `MB-reports/session_breakdown.json`. The session has not ended: a report and no
   process no longer mean an ended session when the reason is `leg_time_exhausted`. No concurrency sweep follows a
   hand-over; the sweep runs after the leg that ends the session.
+- **The sweep goes on across legs too.** In a session that is to be swept, the concurrency sweep is the last block
+  of the session's flow, after `final`. In a leg that is told its time it starts no point that would end later
+  than one CLOSE grace before that time. With points left for want of time the command exits 75: the session has
+  ended, with its report and status as FINAL left them, and its sweep has not. The next leg is the same
+  `hyperloom run --resume DIR`: over a session whose phases are over and whose sweep is left it is admitted though
+  FINAL chose, runs the sweep alone, which carries on from its own report, and exits 0 once no point is left for
+  want of time, 75 when points are left again. A sweep a stop signal cut is left too, and the command then exits
+  with the session's own code, not 75. `--extend-hours` on a session whose sweep is left goes on with the session
+  instead, when FINAL chose nothing (a session that chose is refused, as before): the sweep that round left is
+  not run, and the round it then runs ends with a sweep of its own. `hyperloom conc-sweep DIR` works as before.
 - **A review in a leg:** a leg does not wait for a person. A session that reaches the review of its agent map
   before EXPLORE (a map given with `--agent-directions`, the review on) in a leg that is told its time writes
   `MB-review/REVIEW.md` and a pending `MB-review/review.json` and hands itself over at once: `stop_reason`
@@ -994,8 +1005,10 @@ esac
   deadline moves by the time the session was down, as at any resume, so the wait between two legs is not spent:
   `--extend-hours` is allowed and is only for giving the session more time than `--max-hours` gave it. A session has
   as many legs as its time takes.
-- **Exit 75 means the next leg and nothing else.** A leg that failed, or whose stop left a process or a test
-  behind, exits 1: stop the chain.
+- **Exit 75 means the next leg and nothing else:** submit the next job, with the same command for every later
+  job, until the command exits with another code (with the reason `review_awaited`, get the decision first). That
+  holds for a chain to the end of its sweep. A leg that
+  failed, or whose stop left a process or a test behind, exits 1: stop the chain.
 - **The first leg must be long enough for PRELUDE.** A leg whose time is over before the baseline is recorded exits
   75 as well, and the resume after it is refused, exit 2: `recorded no baseline to resume from; start a new
   session`, or, when the leg was over before PRELUDE had committed the root, `committed no root, so FINAL has nothing
@@ -1101,7 +1114,7 @@ two.
 | 1 | The session failed or was stopped, or the environment kept it from starting |
 | 2 | A usage error |
 | 3 | Another process holds the session |
-| 75 | The session handed itself over when its leg's time was used up, and has not ended; the next leg resumes it (see [A session across several legs](#a-session-across-several-legs)) |
+| 75 | The leg's time was used up, or the leg reached a review, before the work was over: the session handed itself over and has not ended, or it has ended and its concurrency sweep has points left. The next leg carries it on with `hyperloom run --resume` (see [A session across several legs](#a-session-across-several-legs)) |
 
 Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
 the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a

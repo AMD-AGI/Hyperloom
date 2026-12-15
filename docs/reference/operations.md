@@ -199,7 +199,7 @@ Launchers can rely on these outputs of `hyperloom run`, `hyperloom run --resume`
 | 1 | The session failed or was stopped, or the environment kept it from starting |
 | 2 | A usage error |
 | 3 | Another process holds the session: a lock file `MB-final-only.lock`, or a process the session recorded that still runs |
-| 75 | The session handed itself over when its leg's time (`HYPERLOOM_LEG_UNTIL`) was used up; it has not ended, and `hyperloom run --resume` carries it on |
+| 75 | The leg's time (`HYPERLOOM_LEG_UNTIL`) was used up, or the leg reached a review, before the work was over: the session handed itself over and has not ended, or it has ended and its concurrency sweep has points left. `hyperloom run --resume` in the next job carries it on |
 
 ### Launch line
 
@@ -267,7 +267,8 @@ ingest it whole on session end.
 
 There is no automatic supervision or resume. Inspect the failure before
 relaunching. A resume is refused (exit 2, nothing changed) when the session
-already chose in FINAL, failed in PRELUDE or was written by another release;
+already chose in FINAL (unless its concurrency sweep is still to run), failed in
+PRELUDE or was written by another release;
 the refusals and what a resume continues are under
 [Resuming a stopped session](../how-to/run-multibranch.md#resuming-a-stopped-session).
 A session whose `MB-reports/MB-report.json` exists has closed: nothing is left

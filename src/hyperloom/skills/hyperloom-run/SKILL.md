@@ -441,8 +441,10 @@ behind (`stop.clean`), or a `mapped` or `review_rejected` session stopped cleanl
 failed, was stopped, or the environment kept it from starting; 2 a usage error, or a
 resume or `final-only` the session refuses, except for an image that differs from the
 one its root was committed on, which exits 1; 3 another process holds the session; 75
-the session handed itself over when its leg's time was used up, and has not ended
-(only in a leg told its time, see [A session across several legs](#a-session-across-several-legs)).
+the leg's time was used up, or the leg reached a review, before the work was over: the
+session handed itself over and has not ended, or it has ended and its concurrency
+sweep has points left (only in a leg told its time, see
+[A session across several legs](#a-session-across-several-legs)).
 
 ```bash
 RUN_ENV="${RUN_ENV:-${USER_DATA_PATH:?USER_DATA_PATH missing}/run-launches/run_env_${CLAW_SESSION_ID:-$(hostname)}.sh}"
@@ -565,8 +567,13 @@ hand-off time behaves as the sections above say.
   cut is merged by the next leg. Give `--apply-gpu-power-settings` again when the session ran with it. In a chain
   the user asked for, the next leg's resume needs no further question.
 - **What the exit code tells the chain:** 75 run the next leg; 0 the session ended in
-  this leg; anything else stop the chain and read the report. A leg that failed, or
-  whose stop left something behind, exits 1 and never 75.
+  this leg, its sweep included; anything else stop the chain and read the report. A leg
+  that failed, or whose stop left something behind, exits 1 and never 75.
+- **The sweep goes on across legs too:** in a leg told its time the concurrency sweep
+  starts no point that would end too late. With points left the command exits 75 though
+  the session has ended: the report shows the commit FINAL chose, and it is a result to
+  report, with the sweep still owed. The next leg is the same resume, which is then
+  admitted though FINAL chose, runs the sweep alone and exits 0 once no point is left.
 - **One 75 waits for a person:** with `stop_reason` `review_awaited` the session handed
   over because a leg does not wait at the review of an agent map (a map given with
   `--agent-directions`, the review on). The chain starts no next leg while
