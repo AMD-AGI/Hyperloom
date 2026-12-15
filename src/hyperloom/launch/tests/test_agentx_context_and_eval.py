@@ -8,6 +8,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+import yaml
+
 from hyperloom.launch.server_args import (
     WorkloadTokenWindow,
     inject_sglang_context_length,
@@ -29,6 +32,28 @@ def _model_dir(tmp_path: Path, max_pos: int | None = _NATIVE) -> str:
 def _clear(monkeypatch):
     monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
     monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+
+
+@pytest.fixture
+def native_benchmark(tmp_path):
+    """A canonical AgentX point; individual tests choose whether to activate it."""
+    path = tmp_path / "agentx.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "benchmark": {
+                    "framework": "sglang",
+                    "model": "Qwen/Qwen3-0.6B",
+                    "precision": "bf16",
+                    "runner_type": "mi355x",
+                    "docker_image": "example/sglang:pinned",
+                    "agentx": {"enabled": True, "mode": "canonical"},
+                    "envs": {"TP": "1", "EP_SIZE": "1", "CONC": "8"},
+                }
+            }
+        )
+    )
+    return path
 
 
 # --- MAX_MODEL_LEN resolution -------------------------------------------------
