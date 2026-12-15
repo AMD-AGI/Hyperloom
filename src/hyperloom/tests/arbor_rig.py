@@ -81,10 +81,9 @@ def real_engine() -> Path:
     it holds of the adapter alone has run by then."""
 
     try:
-        root = engine_root()
+        return engine_root()
     except EngineNotFound as error:
-        pytest.skip(str(error))
-    return root
+        raise pytest.skip.Exception(str(error)) from error
 
 
 def engine_python(script: str, *argv: str, given: object = None) -> str:
