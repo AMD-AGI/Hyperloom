@@ -48,6 +48,7 @@ def _answer(**kw) -> dict:
         "cards": {"holders": []},
         "settings": {"problems": []},
         "reads": {},
+        "runs": {},
         "unset": [],
         "clock": [time.time(), time.time()],
     }
@@ -61,6 +62,7 @@ def _problems(request: NodeRequest, answer: dict) -> list[str]:
 def test_a_request_crosses_to_the_node_as_json_with_what_the_session_declares(tmp_path):
     declared = DeclaredHardware(DeclaredPowerSettings(power_cap_w=600.0, perf_level="auto"), "SPX", True)
     asked = {"reads": (("the model", "/models/m"),), "credentials": ("HF_TOKEN",)}
+    asked["runs"] = (("the session's python3", "/venv/bin/python3"),)
     request = _request(tmp_path, declared=declared, **asked)
 
     assert NodeRequest.from_json(request.to_json()) == request
@@ -163,6 +165,7 @@ def test_the_facts_are_read_of_this_machine_for_the_cards_and_the_directory_aske
         "cards": {"holders": []},
         "settings": {"problems": []},
         "reads": {},
+        "runs": {},
         "unset": [],
         "clock": read["clock"],
     }
@@ -337,4 +340,29 @@ def test_an_answer_that_lacks_what_a_branch_needs_keeps_the_problems_it_does_nam
     assert found == [
         f"its image is {OTHER}, the session's {DIGEST}",
         "its answer does not say what a branch reads and holds there: KeyError('unset')",
+    ]
+
+
+def test_a_program_a_branch_s_commands_run_is_asked_for_where_this_machine_finds_it(tmp_path, monkeypatch):
+    """A command on a node is given this machine's PATH: a node that has the session's interpreter elsewhere would
+    run the image's, whose packages the session's account cannot write."""
+    python, plain, absent = tmp_path / "python3", tmp_path / "claude", tmp_path / "bin" / "codex"
+    python.write_text("#!/bin/sh\n")
+    python.chmod(0o755)
+    plain.write_text("#!/bin/sh\n")
+    plain.chmod(0o644)
+    _readers(monkeypatch)
+    runs = (("the session's python3", str(python)), ("the agent's CLI", str(plain)), ("another CLI", str(absent)))
+    request = _request(tmp_path, runs=runs)
+
+    read = facts(request)
+
+    assert read["runs"] == {
+        str(python): "",
+        str(plain): "cannot be run by this account there",
+        str(absent): "is not there",
+    }
+    assert needs(request, {**read, "clock": [1000.0, 1001.0]}, 1000.0, 1002.0) == [
+        f"the agent's CLI, {plain}, cannot be run by this account there: a branch's commands run it by this machine's PATH",
+        f"another CLI, {absent}, is not there: a branch's commands run it by this machine's PATH",
     ]

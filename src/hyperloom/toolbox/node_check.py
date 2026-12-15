@@ -22,6 +22,10 @@ answer to the session's own:
 - those cards read as the session declares its own (:func:`~hyperloom.measure.runner.hardware.check_settings`);
 - it can read what a branch reads outside that directory as the session reads it at home, such as the model and the
   staged tools the bench's client runs from (:attr:`NodeRequest.reads`);
+- it has the programs a branch's commands run by name where this machine finds them, such as the session's
+  ``python3`` and the agent's CLI (:attr:`NodeRequest.runs`): a command there is given this machine's ``PATH``, so
+  an interpreter that is elsewhere on the node would be the image's, whose packages the session's account cannot
+  write;
 - its own environment holds the credentials a branch's commands are given by name, whose values never cross to a node
   (:func:`~hyperloom.sandbox.launch_line.held_on_node`): whoever started the node's container gave them there;
 - its clock is within :data:`CLOCK_BOUND_SEC` of this machine's, and the time the question took: an agent's
@@ -81,7 +85,8 @@ class NodeRequest:
     """What a node is asked to show: ``node`` is the name it was given under, ``cards`` the cards it was given with,
     ``framework`` the session's, ``directory`` the session's directory, ``probe`` a file below it the session wrote
     for this check, and ``declared`` the hardware settings the session declares. ``reads`` are the paths outside that
-    directory a branch reads on the node as the session reads them at home, each after what it is, and
+    directory a branch reads on the node as the session reads them at home, each after what it is, ``runs`` the
+    programs a branch's commands run by name, at the paths this machine finds them, each after what it is, and
     ``credentials`` the names of the credentials a branch's commands are given by name; a name, never a value."""
 
     node: str
@@ -92,6 +97,7 @@ class NodeRequest:
     declared: DeclaredHardware = DeclaredHardware()
     reads: tuple[tuple[str, str], ...] = ()
     credentials: tuple[str, ...] = ()
+    runs: tuple[tuple[str, str], ...] = ()
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True)
@@ -102,7 +108,8 @@ class NodeRequest:
         declared = document.pop("declared")
         hardware = DeclaredHardware(**{**declared, "power": DeclaredPowerSettings(**declared["power"])})
         reads = tuple((what, path) for what, path in document.get("reads", ()))
-        told = {"cards": tuple(document["cards"]), "declared": hardware, "reads": reads}
+        runs = tuple((what, path) for what, path in document.get("runs", ()))
+        told = {"cards": tuple(document["cards"]), "declared": hardware, "reads": reads, "runs": runs}
         return cls(**{**document, **told, "credentials": tuple(document.get("credentials", ()))})
 
 
@@ -120,6 +127,7 @@ def facts(request: NodeRequest) -> dict[str, Any]:
         "cards": _holders(request.cards),
         "settings": _settings(request),
         "reads": {path: _unread(Path(path)) for _, path in request.reads},
+        "runs": {path: _unrun(Path(path)) for _, path in request.runs},
         "unset": [name for name in request.credentials if not os.environ.get(name)],
         "clock": [began, time.time()],
     }
@@ -132,6 +140,14 @@ def _unread(path: Path) -> str:
         return "is not there"
     wanted = os.R_OK | os.X_OK if path.is_dir() else os.R_OK
     return "" if os.access(path, wanted) else "cannot be read by this account there"
+
+
+def _unrun(path: Path) -> str:
+    """Why this account cannot run the program at ``path`` here; empty when it can."""
+
+    if not path.is_file():
+        return "is not there"
+    return "" if os.access(path, os.X_OK) else "cannot be run by this account there"
 
 
 def _image(framework: str) -> dict[str, str]:
@@ -230,8 +246,9 @@ def _directory_problems(request: NodeRequest, answer: Mapping[str, Any], probe: 
 
 
 def needs(request: NodeRequest, answer: Mapping[str, Any], asked: float, answered: float) -> list[str]:
-    """Where ``answer``, a node's :func:`facts`, lacks what a branch reads, holds and counts time by there: a path of
-    the request's ``reads``, a credential of its ``credentials``, and a clock within :data:`CLOCK_BOUND_SEC` of this
+    """Where ``answer``, a node's :func:`facts`, lacks what a branch reads, runs, holds and counts time by there: a
+    path of the request's ``reads``, a program of its ``runs``, a credential of its ``credentials``, and a clock
+    within :data:`CLOCK_BOUND_SEC` of this
     machine's, which read ``asked`` before the node was asked and ``answered`` once it had; the node stamps its
     clock as it starts to read and once it has read. Empty when it lacks none."""
 
@@ -240,6 +257,10 @@ def needs(request: NodeRequest, answer: Mapping[str, Any], asked: float, answere
         why = answer["reads"].get(path, "was not looked for there")
         if why:
             found.append(f"{what}, {path}, {why}: a branch reads it as the session does at home")
+    for what, path in request.runs:
+        why = answer["runs"].get(path, "was not looked for there")
+        if why:
+            found.append(f"{what}, {path}, {why}: a branch's commands run it by this machine's PATH")
     found.extend(
         f"its environment does not hold {name}: a credential is never sent to a node, so whoever starts the node's"
         " container gives it"
