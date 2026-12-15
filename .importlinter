@@ -328,8 +328,6 @@ allow_indirect_imports = True
 ignore_imports =
     hyperloom.**.tests.** -> **
     hyperloom.tests.** -> **
-    # The AgentX checkpoint reads aiperf's per-request export with the parser the suite's timeline owns.
-    hyperloom.rounds.workload.agentx_checkpoint -> inference_suite.telemetry.agentx_timeline
 unmatched_ignore_imports_alerting = none
 
 

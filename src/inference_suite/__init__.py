@@ -38,6 +38,8 @@ A caller measuring a server outside a round as a fixed round does builds each pa
 :func:`fixed_client_env`, the discarded :func:`warmup_pass` before the measured one, and reads a figure of the measured
 pass's saved result under :func:`result_key`. :func:`read_prompts` is the prompts
 a fixed round's dataset client sends from a ``DATASET_PATH`` file, read as that client reads them.
+:func:`find_profile_export` finds an AgentX round's per-request aiperf export, which :func:`parse_profile_export` reads
+as one :class:`RequestRecord` per request.
 
 A host reads what a native server takes from the program itself: :func:`native_help` is the ``--help`` of the one a
 launch environment resolves, :func:`native_executable` the file that runs, and :func:`help_options` that text as one
@@ -86,6 +88,7 @@ from inference_suite.run import RoundResult, run_round
 from inference_suite.runtime.process import PidfileError
 from inference_suite.runtime.server import stop
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT
+from inference_suite.telemetry.agentx_timeline import RequestRecord, find_profile_export, parse_profile_export
 from inference_suite.contracts.normalised import NormalisedManifest
 from inference_suite.staging import (
     CLIENT_FILE,
@@ -120,6 +123,7 @@ __all__ = [
     "Miss",
     "NormalisedManifest",
     "PidfileError",
+    "RequestRecord",
     "RoundResult",
     "RunDirError",
     "SGLANG_PROFILER_DIR_ENV",
@@ -135,12 +139,14 @@ __all__ = [
     "fixed_client_env",
     "fetch_response",
     "fetch_sources",
+    "find_profile_export",
     "help_options",
     "inferencex_root",
     "manifest_sha256",
     "native_executable",
     "native_help",
     "normalised_manifest",
+    "parse_profile_export",
     "parse_inferencex_commit",
     "parse_user_file",
     "read_prompts",
