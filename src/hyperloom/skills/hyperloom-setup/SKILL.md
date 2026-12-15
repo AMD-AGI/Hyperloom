@@ -88,7 +88,7 @@ value.
       endpoint (`api.openai.com`, an AMD Primus-Safe gateway, or a self-hosted
       proxy). Claude-side features are disabled.
    3. `Both` — each side with its own base URL and key. When both are
-      configured, orchestration runs on Claude; the OpenAI side serves the
+      configured, the session's agents run on Claude; the OpenAI side serves the
       OpenAI-protocol features (Codex agents).
 
    A side is configured by its own base URL and its own key; never write one
