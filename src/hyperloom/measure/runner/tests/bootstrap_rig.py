@@ -6,8 +6,8 @@
 The framework image's ``python3`` is a venv (``/opt/venv``) that holds the stack (torch, sglang, aiter). The rig's
 base is such a venv, with a module only the base has (``base_only_pkg``), a package the lock also pins and the base
 already has (``already_pkg``), and an older ``lock_pkg`` that the lock replaces. The source is a Hyperloom checkout in
-miniature, a git repository whose ``runner`` records what it can import and whose ``requirements/runner.lock`` pins
-wheels of a local wheelhouse; the runner cache is what :mod:`hyperloom.measure.runner.cache_build` makes of it, the
+miniature, a git repository whose ``runner`` records what it can import and whose ``src/inference_suite/runner.lock``
+pins wheels of a local wheelhouse; the runner cache is what :mod:`hyperloom.measure.runner.cache_build` makes of it, the
 way a host does. Nothing is fetched from an index, and the script's environment points every network setting at a
 listener that must never be reached (:class:`Tripwire`).
 """
@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom.measure.runner.cache_build import BuildOptions, WheelSource, ensure_runner_cache
-from hyperloom.measure.runner.cache_layout import CACHE_ENV
+from hyperloom.measure.runner.cache_layout import CACHE_ENV, LOCK_FILE
 
 __all__ = [
     "PROBE_FILE",
@@ -145,7 +145,7 @@ class Rig:
         root: The directory that holds everything.
         base_python: The base interpreter, a venv with ``base_only_pkg``, ``already_pkg`` and an old ``lock_pkg``.
         base_site: Its site-packages directory.
-        repo: A git repository with the miniature checkout, whose ``requirements/runner.lock`` pins ``lock_pkg``,
+        repo: A git repository with the miniature checkout, whose ``src/inference_suite/runner.lock`` pins ``lock_pkg``,
             ``already_pkg`` and ``sdist_pkg``.
         wheelhouse: The directory the builder takes the wheels from; the script never sees it.
         cache: The runner cache built from ``repo`` and the commit it was built for.
@@ -446,8 +446,7 @@ def make_rig(root: Path) -> Rig:
     suite.mkdir()
     (suite / "__init__.py").write_text("")
     (suite / "__main__.py").write_text(_SUITE_MAIN)
-    (repo / "requirements").mkdir()
-    (repo / "requirements" / "runner.lock").write_text(
+    (repo / LOCK_FILE).write_text(
         lock_text(
             lock_pkg=("1.0", lock_sha),
             already_pkg=("1.0", already_sha),

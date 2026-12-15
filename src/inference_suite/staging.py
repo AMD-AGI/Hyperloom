@@ -122,8 +122,8 @@ INFERENCEX_REQUIRED = (
 PUBLISHING_PREFIX = ".staging-"
 
 #: Where this package ships the sealed runner's locks, which pin the lm-eval a round's eval runs and that release's
-#: dependency tree, with hashes. Each is a copy of the ``requirements/`` lock of its name, held equal by a test: a
-#: link would break the runner's unpack of the source, which refuses one that points outside it.
+#: dependency tree, with hashes. The sealed runner installs from the same files
+#: (:data:`hyperloom.measure.runner.cache_layout.LOCK_FILE`).
 _LOCK_DIR = Path(__file__).resolve().parent
 _RUNNER_LOCK = "runner.lock"
 _VERSION_LOCK = "runner-cp{digits}.lock"

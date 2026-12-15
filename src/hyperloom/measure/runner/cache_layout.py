@@ -41,8 +41,8 @@ read. An entry without a manifest is an unfinished build, and nothing uses it. `
 
 One lock per Python. A pin has wheels for the Python versions its release supports, so no one set of pins installs on
 every interpreter a framework image ships (``numpy==2.2.6`` has no CPython 3.14 wheel, and the release that has one has
-none for 3.10). A Python version with a lock of its own has it as ``requirements/runner-cpXY.lock`` (``cp314`` for 3.14);
-every other version uses ``requirements/runner.lock``. The entry's lock is the one of the Python its manifest's
+none for 3.10). A Python version with a lock of its own has it as ``src/inference_suite/runner-cpXY.lock`` (``cp314``
+for 3.14); every other version uses ``src/inference_suite/runner.lock``. The entry's lock is the one of the Python its manifest's
 ``target`` names, read from the entry's own source (the builder's ``source/``, the sandbox's checked copy of
 ``source.tar``), which the manifest pins, so the builder and the sandbox always pick the same file. The sandbox also
 refuses an entry whose wheels are for another Python than its own interpreter.
@@ -124,8 +124,8 @@ WHEELS_DIR = "wheels"
 #: The source distributions of the wheels the builder built, below an entry; only the builder reads them.
 SDISTS_DIR = "sdists"
 #: The lock of every Python version that has none of its own (see :func:`lock_file`).
-LOCK_FILE = "requirements/runner.lock"
-_VERSION_LOCK = "requirements/runner-cp{digits}.lock"
+LOCK_FILE = "src/inference_suite/runner.lock"
+_VERSION_LOCK = "src/inference_suite/runner-cp{digits}.lock"
 _SCHEMA = 1
 _UTF8 = "utf-8"
 _SHOWN = 5
@@ -235,7 +235,7 @@ def _copy_hashed(path: Path, sink: BinaryIO) -> FileDigest:
 
 def lock_file(source: Path, python_version: str | None) -> str:
     """The lock, as a path in the source tree ``source``, whose pins are the wheels of Python ``python_version``
-    (``"3.14"``, as a wheel target records it): ``requirements/runner-cpXY.lock`` when the tree has one for that
+    (``"3.14"``, as a wheel target records it): ``src/inference_suite/runner-cpXY.lock`` when the tree has one for that
     version, :data:`LOCK_FILE` otherwise and when no version is named."""
     digits = (python_version or "").replace(".", "")
     own = _VERSION_LOCK.format(digits=digits)
