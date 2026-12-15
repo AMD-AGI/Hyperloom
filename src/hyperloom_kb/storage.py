@@ -13,10 +13,9 @@ from enum import Enum
 from pathlib import Path
 
 from hyperloom_common.jsonio import canonical_json
-from hyperloom_kb.schema import Experience, ExperienceStatus
+from hyperloom_kb.schema import Experience, ExperienceStatus, is_schema_ref
 
 _EXPERIENCE_ID_RE = re.compile(r"^exp-[0-9a-f]{32}$")
-_SCHEMA_REF_RE = re.compile(r"^schema:sha256:([0-9a-f]{64})$")
 
 
 class StorageContractError(RuntimeError):
@@ -67,13 +66,9 @@ def _experience_id(value: str) -> str:
     return value
 
 
-def _schema_digest(schema_ref: str) -> str:
-    if not isinstance(schema_ref, str):
+def _schema_ref(schema_ref: str) -> None:
+    if not is_schema_ref(schema_ref):
         raise StorageContractError("schema_ref is invalid")
-    match = _SCHEMA_REF_RE.fullmatch(schema_ref)
-    if match is None:
-        raise StorageContractError("schema_ref is invalid")
-    return match.group(1)
 
 
 def _stored(experience: Experience) -> StoredExperience:
@@ -110,7 +105,7 @@ class InMemoryExperienceStore:
             return self._records.get(experience_id)
 
     def list_experiences(self, schema_ref: str) -> tuple[StoredExperience, ...]:
-        _schema_digest(schema_ref)
+        _schema_ref(schema_ref)
         with self._lock:
             return tuple(
                 self._records[experience_id]

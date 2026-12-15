@@ -36,6 +36,7 @@ from hyperloom_kb.schema import (
     JsonScalar,
     JsonValue,
     RenderedRef,
+    is_schema_ref,
 )
 
 MAX_QUERY_SIGNALS = 8
@@ -112,7 +113,6 @@ The object satisfies this JSON Schema:
 PLANNER_PROMPT_HASH = hashlib.sha256(PLANNER_SYSTEM_PROMPT.encode()).hexdigest()
 # A planner call measured 4-6 s; a gateway slower than this fails the read rather than stalling the decision it feeds.
 DEFAULT_PLANNER_TIMEOUT_SECONDS = 20.0
-_SCHEMA_REF_PREFIX = "schema:sha256:"
 
 
 class KnowledgeReadError(RuntimeError):
@@ -270,10 +270,9 @@ def _json_object(value: Any, name: str) -> dict[str, JsonValue]:
 
 
 def _schema_ref(value: Any) -> str:
-    text = _required_text(value, "schema_ref")
-    if not text.startswith(_SCHEMA_REF_PREFIX) or len(text) != len(_SCHEMA_REF_PREFIX) + 64:
+    if not is_schema_ref(value):
         raise QueryPlanValidationError("schema_ref is invalid")
-    return text
+    return value
 
 
 @dataclass(frozen=True)

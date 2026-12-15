@@ -19,6 +19,7 @@ from hyperloom_kb.schema import (
     FieldRole,
     JsonScalar,
     JsonValue,
+    is_schema_ref,
 )
 from hyperloom_kb.storage import StoredExperience
 
@@ -54,7 +55,7 @@ class QueryViewRef:
     view_id: str
 
     def __post_init__(self) -> None:
-        if not self.schema_ref.startswith("schema:sha256:"):
+        if not is_schema_ref(self.schema_ref):
             raise QueryViewError("QueryViewRef schema_ref is invalid")
         if self.local_page_sequence < 0:
             raise QueryViewError("local_page_sequence must be non-negative")

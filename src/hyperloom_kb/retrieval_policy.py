@@ -28,13 +28,13 @@ from hyperloom_kb.schema import (
     FileRef,
     JsonValue,
     default_search_weight,
+    is_schema_ref,
 )
 from hyperloom_kb.storage import InMemoryExperienceStore
 
 RETRIEVAL_POLICY_VERSION = 1
 LEXICAL_FUZZY_PROVIDER_REF = "hyperloom-kb.lexical-fuzzy@v3"
 _POLICY_ID_PREFIX = "retrieval-config:sha256:"
-_SCHEMA_REF_PREFIX = "schema:sha256:"
 _RANKING_POLICIES = frozenset(
     {
         "capability-priority@v1",
@@ -67,10 +67,9 @@ def _required_text(value: Any, name: str) -> str:
 
 
 def _schema_ref(value: Any) -> str:
-    text = _required_text(value, "schema_ref")
-    if not text.startswith(_SCHEMA_REF_PREFIX) or len(text) != len(_SCHEMA_REF_PREFIX) + 64:
+    if not is_schema_ref(value):
         raise RetrievalPolicyError("schema_ref is invalid")
-    return text
+    return value
 
 
 @dataclass(frozen=True)

@@ -130,9 +130,14 @@ def _require_name(value: Any, name: str) -> str:
     return text
 
 
+def is_schema_ref(value: object) -> bool:
+    """Whether ``value`` is a schema ref, ``schema:sha256:`` and the 64 lowercase hex of its declaration's digest."""
+    return isinstance(value, str) and _SCHEMA_REF_RE.fullmatch(value) is not None
+
+
 def _require_schema_ref(value: Any, name: str = "schema_ref") -> str:
     schema_ref = _require_string(value, name)
-    if not _SCHEMA_REF_RE.fullmatch(schema_ref):
+    if not is_schema_ref(schema_ref):
         raise SchemaValidationError(f"{name} must be schema:sha256:<64 lowercase hex>")
     return schema_ref
 
@@ -1017,4 +1022,5 @@ __all__ = [
     "UnsupportedSchemaVersion",
     "default_search_weight",
     "derive_schema_ref",
+    "is_schema_ref",
 ]
