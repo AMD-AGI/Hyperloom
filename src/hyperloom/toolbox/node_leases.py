@@ -27,7 +27,7 @@ from typing import Any
 
 from hyperloom.common.path_segment import fs_safe_id
 from hyperloom.contracts.blackboard.records import LeaseStart
-from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, RequestRejected
+from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, RejectionCode, RequestRejected
 from hyperloom.sandbox.launch_line import TEMPLATE
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.toolbox.lease_ledger import LeaseLedger
@@ -102,16 +102,18 @@ class NodeLeases:
         """
 
         if node == HOME:
-            raise RequestRejected("the home node's cards are leased from the toolbox's own pool", "invalid_request")
+            raise RequestRejected(
+                "the home node's cards are leased from the toolbox's own pool", RejectionCode.INVALID_REQUEST
+            )
         with self._guard:
             if self._closed:
                 raise SandboxUnavailable("the toolbox is closing")
             if any(lease.branch_id == holder for lease in self._granted.values()):
-                raise RequestRejected(f"{holder!r} already holds a lease", "lease_exists")
+                raise RequestRejected(f"{holder!r} already holds a lease", RejectionCode.LEASE_EXISTS)
             try:
                 gpu_ids = self._account.take(node, cards)
             except (ValueError, NodeLeftOut) as error:
-                raise RequestRejected(str(error), "invalid_request") from None
+                raise RequestRejected(str(error), RejectionCode.INVALID_REQUEST) from None
             lease_id = f"lease-{uuid.uuid4().hex[:12]}"
             directory = self._area / fs_safe_id(holder) / lease_id
             lease = NodeBranchLease(

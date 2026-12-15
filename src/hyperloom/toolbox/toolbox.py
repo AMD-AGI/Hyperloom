@@ -392,7 +392,7 @@ class RealToolbox:
         """
 
         if node:
-            raise RequestRejected(f"this toolbox has no cards on {node} to lease", "invalid_request")
+            raise RequestRejected(f"this toolbox has no cards on {node} to lease", RejectionCode.INVALID_REQUEST)
         return await self.lease_branch_sandbox(branch_id, cards, charge=charge, lifetime_sec=lifetime_sec)
 
     async def release_branch_sandbox(self, lease_id: str) -> None:
