@@ -118,15 +118,11 @@ def local_runner_template(
     *,
     gpus: int = 1,
     python: str = sys.executable,
-    envs: Mapping[str, str] | None = None,
+    envs: Mapping[str, str],
     spec_wait_sec: int = _DEFAULT_SPEC_WAIT_SEC,
 ) -> LocalTemplate:
-    """A sealed, signing ``measurement`` template for ``gpus`` cards whose startup command is the runner.
-
-    ``envs`` are the template's fixed variables; when omitted they are the environment this process was launched with
-    (:func:`launch_env`), its Hugging Face settings (:func:`host_hf_env`) and its checkpoint prefetch switch
-    (:func:`host_prefetch_env`), the local stand-in for what a hosted Pod and template set.
-    """
+    """A sealed, signing ``measurement`` template for ``gpus`` cards whose startup command is the runner, with the fixed
+    variables ``envs``."""
     return LocalTemplate(
         name,
         "measurement",
@@ -134,5 +130,5 @@ def local_runner_template(
         gpus=gpus,
         sealed=True,
         signing=True,
-        envs={**launch_env(), **host_hf_env(), **host_prefetch_env()} if envs is None else dict(envs),
+        envs=dict(envs),
     )
