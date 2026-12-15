@@ -236,7 +236,7 @@ def _chat_reply(text: str, finish_reason: str) -> bytes:
 
 
 def _gateway(monkeypatch: pytest.MonkeyPatch, reply: bytes, status: int = 200) -> list[httpx.Request]:
-    """Answers both protocols' clients with ``reply`` through the main flow's own client construction."""
+    """Answers both protocols' clients with ``reply`` through Hyperloom's own client construction."""
 
     seen: list[httpx.Request] = []
 

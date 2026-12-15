@@ -137,7 +137,7 @@ _TRUNCATED = {PLANNER_ANTHROPIC: "max_tokens", PLANNER_OPENAI: "length"}
 
 @dataclass(frozen=True)
 class PlannerGatewayConfig:
-    """The gateway reads are planned through, resolved as the main flow's clients resolve theirs
+    """The gateway reads are planned through, resolved as Hyperloom's own LLM clients resolve theirs
     (:mod:`hyperloom_common.llm.llm_config`): the Anthropic side when it has a key, else the OpenAI side.
 
     ``base_url`` is empty on the OpenAI side when the SDK's default serves.
@@ -185,7 +185,7 @@ class PlannerGatewayConfig:
 
 
 class GatewayPlannerBackend:
-    """Plans through the main flow's gateway clients, with their headers, connect retries and usage ledger, in the
+    """Plans through Hyperloom's own gateway clients, with their headers, connect retries and usage ledger, in the
     environment ``config`` was resolved from."""
 
     def __init__(self, config: PlannerGatewayConfig) -> None:
