@@ -111,30 +111,50 @@ def _imported_from(work: Path) -> list[str]:
     return next((work / "scratch" / "hl-venv").rglob("hyperloom-runner.pth")).read_text().splitlines()
 
 
-def test_a_commit_that_keeps_its_packages_below_hyperloom_is_run_from_each_of_their_directories(
-    rig: Rig, tmp_path: Path
+@pytest.mark.parametrize(
+    "places",
+    [
+        {"hyperloom": "hyperloom/program", "inference_suite": "hyperloom/tools"},
+        # Between the two layouts, as a first move leaves a tree: one other package below hyperloom, the rest in src.
+        {"hyperloom": "src", "hyperloom_kb": "hyperloom/libs", "inference_suite": "src"},
+        # And with the suite, whose directory holds the lock, below hyperloom while the runner's package is in src.
+        {"hyperloom": "src", "inference_suite": "hyperloom/tools"},
+    ],
+    ids=["every-package", "one-other-package", "the-suite-alone"],
+)
+def test_a_commit_that_keeps_packages_below_hyperloom_is_run_from_each_of_their_directories(
+    rig: Rig, tmp_path: Path, places: dict[str, str]
 ) -> None:
-    def move_the_packages(repo: Path) -> None:
+    def lay_the_packages(repo: Path) -> None:
         (repo / "hyperloom").mkdir()
         (repo / "hyperloom" / "README.md").write_text("what is where\n")
-        for package, directory in (("hyperloom", "scheduler"), ("inference_suite", "tools")):
-            (repo / "hyperloom" / directory).mkdir()
-            (repo / "src" / package).rename(repo / "hyperloom" / directory / package)
-        (repo / "src").rmdir()
+        for package, directory in places.items():
+            if directory == "src":
+                continue
+            (repo / directory).mkdir(parents=True)
+            if (repo / "src" / package).is_dir():
+                (repo / "src" / package).rename(repo / directory / package)
+            else:
+                (repo / directory / package).mkdir()
+                (repo / directory / package / "__init__.py").write_text("")
+        if not any((repo / "src").iterdir()):
+            (repo / "src").rmdir()
 
     (tmp_path / "variant").mkdir()
     # The builder finds the lock in the suite's directory, wherever the commit keeps the suite.
-    cache = commit_variant(rig, tmp_path / "variant", move_the_packages)
+    cache = commit_variant(rig, tmp_path / "variant", lay_the_packages)
 
     done = _run(rig, tmp_path, cache=cache)
 
     assert done.returncode == 0, done.stderr
     source = tmp_path / "scratch" / LOCAL_SOURCE_DIR
     probe = read_probe(tmp_path / "out")
-    assert probe["runner_file"] == str(source / "hyperloom/scheduler" / _RUNNER_MAIN.removeprefix("src/"))
+    assert probe["runner_file"] == str(source / places["hyperloom"] / _RUNNER_MAIN.removeprefix("src/"))
     assert probe["revision"] == cache.sha
-    # Each directory the source keeps a package in, in the packages' order, ahead of the base's.
-    assert _imported_from(tmp_path)[:2] == [str(source / "hyperloom/scheduler"), str(source / "hyperloom/tools")]
+    # Each directory the source keeps a package in, once, in the packages' order, ahead of the base's.
+    kept = [places[name] for name in ("hyperloom", "hyperloom_kb", "inference_suite") if name in places]
+    expected = [str(source / directory) for directory in dict.fromkeys(kept)]
+    assert _imported_from(tmp_path)[: len(expected)] == expected
     assert probe["lock_origin"] == "lock" and probe["sdist_origin"] == "sdist"
 
 
