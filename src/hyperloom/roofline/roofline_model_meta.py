@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""HF checkpoint metadata (dtype, MoE and attention shape) read for the roofline ceiling."""
+"""HF checkpoint metadata (weight bytes, dtype, MoE and KV shape) read for the roofline ceiling."""
 
 from __future__ import annotations
 
@@ -115,10 +115,16 @@ def _resolve_quant_config_weight_bytes(quant_cfg: Any) -> float:
     return _bits_to_bytes(quant_cfg.get("bits") or quant_cfg.get("w_bit"))
 
 
+def active_bytes(non_expert_bytes: int, expert_bytes: int, num_experts: int, experts_per_tok: int) -> int:
+    """Weight bytes one token reads: every non-expert weight plus its share of the routed experts."""
+    return non_expert_bytes + (int(expert_bytes * experts_per_tok / num_experts) if num_experts else 0)
+
+
 @dataclass(frozen=True)
 class ModelMeta:
     """HF subset needed for the decode roofline ceiling."""
 
+    weight_bytes: int
     num_layers: int
     num_kv_heads: int
     head_dim: int
@@ -126,9 +132,11 @@ class ModelMeta:
     # Bytes per element of the routed-expert (FFN) weights: the checkpoint's precision, or the runtime one once
     # apply_runtime_dtype has carried experts that share the general precision along with it.
     expert_weight_dtype_bytes: float
+    active_weight_bytes: int = 0
     # MoE expert decomposition (0 for dense).
     num_experts: int = 0
     experts_per_tok: int = 0
+    expert_weight_bytes: int = 0
     # Extra HF config fields for per-op PerfModel breakdown (0 = unavailable).
     hidden_size: int = 0
     intermediate_size: int = 0
@@ -208,23 +216,21 @@ def _compute_expert_decomposition(
     *,
     weight_bytes: int,
     expert_bpe: float,
-) -> tuple[int, int]:
-    """``(num_experts, experts_per_tok)`` of a MoE checkpoint whose routed experts fit in its ``weight_bytes``;
-    ``(0, 0)`` (dense) otherwise. Reads the expert counts through :func:`routed_experts` and
-    :func:`experts_per_token`, and the latent-MoE expert width in :func:`_derive_moe_hidden_size`."""
+) -> tuple[int, int, int, int]:
+    """MoE decomposition for the batch-aware roofline; returns ``(active_weight_bytes, total_expert_bytes, num_experts, experts_per_tok)``. Safe-degrades to ``(weight_bytes, 0, 0, 0)``. Reads the expert counts through :func:`routed_experts` and :func:`experts_per_token`, and the latent-MoE expert width in :func:`_derive_moe_hidden_size`."""
     num_experts = routed_experts(cfg)
     experts_per_tok = experts_per_token(cfg)
     if num_experts <= 0 or experts_per_tok <= 0:
-        return 0, 0
+        return int(weight_bytes), 0, 0, 0
     hidden_size = _derive_moe_hidden_size(cfg)
     num_layers = first_config_int(cfg, "num_hidden_layers")
     moe_inter = first_config_int(cfg, "moe_intermediate_size", "intermediate_size")
     if hidden_size <= 0 or num_layers <= 0 or moe_inter <= 0 or expert_bpe <= 0:
-        return 0, 0
+        return int(weight_bytes), 0, 0, 0
     # Only the MoE layers hold expert weights.
     moe_layers, _dense_ffn_layers = _derive_moe_layer_counts(cfg, num_layers, num_experts)
     if moe_layers <= 0:
-        return 0, 0
+        return int(weight_bytes), 0, 0, 0
     expert_bytes_per_layer = num_experts * 3 * hidden_size * moe_inter * expert_bpe
     total_expert_bytes = int(moe_layers * expert_bytes_per_layer)
     if total_expert_bytes <= 0 or total_expert_bytes >= int(weight_bytes):
@@ -239,8 +245,13 @@ def _compute_expert_decomposition(
             moe_inter,
             expert_bpe,
         )
-        return 0, 0
-    return num_experts, experts_per_tok
+        return int(weight_bytes), 0, 0, 0
+    return (
+        active_bytes(int(weight_bytes) - total_expert_bytes, total_expert_bytes, num_experts, experts_per_tok),
+        total_expert_bytes,
+        num_experts,
+        experts_per_tok,
+    )
 
 
 def load_model_meta(
@@ -248,8 +259,7 @@ def load_model_meta(
     *,
     precision_hint: str = "",
 ) -> ModelMeta | None:
-    """Read the dtype and shape of a local HF model dir (``None`` when its config or weights are unreadable).
-    Weight-dtype priority: quantization_config.quant_method > torch_dtype > dtype > precision_hint."""
+    """Read ``weight_bytes`` + KV-cache shape from a local HF model dir (``None`` when unreadable). Weight-dtype priority: quantization_config.quant_method > torch_dtype > dtype > precision_hint."""
     if not model_path:
         return None
     p = Path(model_path).expanduser()
@@ -265,7 +275,8 @@ def load_model_meta(
         return None
     # Multimodal wrappers (e.g. Kimi-K2 kimi_k25) nest the real decoder shape / MoE config under
     # text_config/llm_config/language_config; flatten it (nested wins) so num_experts / hidden_size /
-    # moe_intermediate_size / kv-heads reach the ceiling readers instead of degrading to a dense roofline.
+    # moe_intermediate_size / kv-heads reach the ceiling readers instead of degrading to a dense full-weight roofline
+    # (num_experts=0 -> active_weight_bytes = full weight_bytes; PerfModel falls back to the legacy top-down formula).
     cfg = merge_config_scopes(data)
     weight_bytes = _read_total_size(p)
     if not weight_bytes:
@@ -285,7 +296,7 @@ def load_model_meta(
     # Routed experts may be stored at a distinct precision (DeepSeek-V4 ``expert_dtype: fp4`` under fp8 attention).
     expert_dtype_raw = str(cfg.get("expert_dtype") or "").strip()
     expert_dtype_bytes = resolve_dtype_bytes(expert_dtype_raw) if expert_dtype_raw else dtype_bytes
-    num_experts, experts_per_tok = _compute_expert_decomposition(
+    active_weight_bytes, total_expert_bytes, num_experts, experts_per_tok = _compute_expert_decomposition(
         cfg,
         weight_bytes=weight_bytes,
         expert_bpe=expert_dtype_bytes,
@@ -297,13 +308,16 @@ def load_model_meta(
     if num_experts > 0 and moe_intermediate_size <= 0:
         moe_intermediate_size = intermediate_size
     return ModelMeta(
+        weight_bytes=weight_bytes,
         num_layers=num_layers,
         num_kv_heads=kv_heads(cfg),
         head_dim=head_dim(cfg),
         weight_dtype_bytes=dtype_bytes,
         expert_weight_dtype_bytes=expert_dtype_bytes,
+        active_weight_bytes=active_weight_bytes,
         num_experts=num_experts,
         experts_per_tok=experts_per_tok,
+        expert_weight_bytes=total_expert_bytes,
         hidden_size=first_config_int(cfg, "hidden_size"),
         intermediate_size=intermediate_size,
         moe_intermediate_size=moe_intermediate_size,

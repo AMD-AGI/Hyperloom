@@ -66,10 +66,8 @@ it.
   the Orchestration agent; and a rule pack naming the kind `arg_value` or `kernel_table` is refused as an unknown
   kind. See [Upgrade](reference/upgrade.md#recommended-session-files-and-messages-that-changed).
 
-- **The session profile reads more model configs and drops the legacy roofline ceiling.** The model summary reads
-  experts per token from `num_experts_per_token` (Kimi-K3), `top_k_experts` (Gemma-4) and `moe_topk` as well as
-  `num_experts_per_tok`. `roofline_ceiling` is empty when the card has no vendor compute peak at the checkpoint's
-  precision or the config lacks the attention sizes; the top-down decode ceiling that answered then is gone. See
+- **The session profile reads more model configs.** The model summary reads experts per token from
+  `num_experts_per_token` (Kimi-K3), `top_k_experts` (Gemma-4) and `moe_topk` as well as `num_experts_per_tok`. See
   [Upgrade](reference/upgrade.md#recommended-session-files-and-messages-that-changed).
 
 - **An enablement's SGLang wheel build may take 90 minutes.** Provisioning runs its ROCm probes with a 30-second

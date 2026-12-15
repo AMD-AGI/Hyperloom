@@ -24,7 +24,7 @@ from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, Recip
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.launch.tests._frozen_base import freeze_base, session_base
 from hyperloom.measure.declared_hardware import DeclaredHardware
-from hyperloom.tests.session_fixtures import MI355X_CARD, publish_card
+from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD, publish_card
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.blackboard.interfaces import NotRecorded
 from hyperloom.contracts.blackboard.records import ToolResultPointer
@@ -461,6 +461,19 @@ async def test_the_session_profile_bounds_output_throughput_by_the_main_flows_de
 
 def test_a_session_that_published_no_card_has_no_ceiling(tmp_path: Path) -> None:
     assert roofline_ceiling(replace(WORKLOAD, model=str(model_checkout(tmp_path)))) == {}
+
+
+def test_an_fp4_checkpoint_on_a_card_without_an_fp4_peak_is_bounded_by_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_card(monkeypatch, MI325X_CARD)
+    model = model_checkout(tmp_path)
+    config = json.loads((model / "config.json").read_text())
+    (model / "config.json").write_text(json.dumps({**config, "quantization_config": {"quant_method": "mxfp4"}}))
+
+    ceiling = roofline_ceiling(replace(WORKLOAD, model=str(model), precision="fp4", gpu_type="mi300x"))
+
+    assert ceiling.get(GRADED_OUTPUT, 0.0) > 0
 
 
 async def test_an_agentx_session_profile_names_its_objective_and_has_no_roofline_ceiling(tmp_path: Path) -> None:

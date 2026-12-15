@@ -79,6 +79,7 @@ class TestTheLayerSplit:
 def _flash_meta(**over) -> rmm.ModelMeta:
     """GLM-5.3-Flash's real decoder shape."""
     base = dict(
+        weight_bytes=64 * 1024**3,
         num_layers=45,
         num_kv_heads=8,
         head_dim=128,
@@ -133,6 +134,7 @@ class TestThePerfModelUsesTheSplit:
 
     def test_a_dense_model_is_unaffected(self):
         dense = rmm.ModelMeta(
+            weight_bytes=16 * 1024**3,
             num_layers=32,
             num_kv_heads=8,
             head_dim=128,
@@ -184,8 +186,7 @@ class TestLoadModelMetaFillsTheSplit:
         assert meta is not None
         assert (meta.moe_layers, meta.dense_ffn_layers) == (42, 3)
 
-    def test_only_the_moe_layers_hold_expert_weights(self, tmp_path):
-        """Experts sized over all 45 layers would overshoot this checkpoint; over the 42 MoE layers they fit."""
+    def test_expert_bytes_are_charged_to_moe_layers_only(self, tmp_path):
         cfg = {
             "num_hidden_layers": 45,
             "n_routed_experts": 288,
@@ -199,12 +200,14 @@ class TestLoadModelMetaFillsTheSplit:
             "vocab_size": 154880,
             "torch_dtype": "bfloat16",
         }
-        total = 44 * 288 * 3 * 4096 * 2048 * 2
+        total = 700 * 1024**3
         no_prefix = rmm.load_model_meta(_write_config(tmp_path / "a", cfg, total))
         prefix = rmm.load_model_meta(_write_config(tmp_path / "b", {**cfg, "first_k_dense_replace": 3}, total))
 
         assert no_prefix is not None and prefix is not None
-        assert (no_prefix.num_experts, prefix.num_experts) == (0, 288)
+        assert prefix.expert_weight_bytes == pytest.approx(no_prefix.expert_weight_bytes * 42 / 45, rel=1e-6)
+        # Per-token active bytes go *up*, and that is the point.
+        assert prefix.active_weight_bytes > no_prefix.active_weight_bytes
 
     def test_a_dense_checkpoint_reports_every_layer_as_dense_ffn(self, tmp_path):
         root = _write_config(

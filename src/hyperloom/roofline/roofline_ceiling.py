@@ -9,7 +9,7 @@ import dataclasses as _dc
 from dataclasses import dataclass
 
 from hyperloom_common.gpu_card import GpuCard
-from hyperloom.roofline.roofline_model_meta import ModelMeta, load_model_meta
+from hyperloom.roofline.roofline_model_meta import ModelMeta, active_bytes, load_model_meta
 
 
 #: The other tags each precision is spelled as.
@@ -44,17 +44,23 @@ def _compute_tag_for_bytes(weight_bytes: float) -> str:
 
 
 def apply_runtime_dtype(meta: ModelMeta, weight_dtype_bytes: float) -> ModelMeta:
-    """Serve the weights at ``weight_dtype_bytes`` per element; experts stored at a precision of their own keep it."""
+    """Rescale the weights to ``weight_dtype_bytes`` per element; experts stored at a precision of their own keep it."""
     cfg_b = float(meta.weight_dtype_bytes or 0.0)
     rt_b = float(weight_dtype_bytes or 0.0)
-    if cfg_b <= 0 or rt_b <= 0:
+    if cfg_b <= 0 or rt_b <= 0 or abs(cfg_b - rt_b) < 1e-9:
         return _dc.replace(meta, weight_dtype_bytes=rt_b or cfg_b)
+    scale = rt_b / cfg_b
     # The override names one precision, so it reaches only the weights stored at the one it replaces.
     experts_follow = meta.expert_weight_dtype_bytes == cfg_b
+    non_expert_bytes = int((meta.weight_bytes - meta.expert_weight_bytes) * scale)
+    expert_bytes = int(meta.expert_weight_bytes * scale) if experts_follow else meta.expert_weight_bytes
     return _dc.replace(
         meta,
         weight_dtype_bytes=rt_b,
         expert_weight_dtype_bytes=rt_b if experts_follow else meta.expert_weight_dtype_bytes,
+        weight_bytes=non_expert_bytes + expert_bytes,
+        active_weight_bytes=active_bytes(non_expert_bytes, expert_bytes, meta.num_experts, meta.experts_per_tok),
+        expert_weight_bytes=expert_bytes,
     )
 
 
@@ -69,6 +75,17 @@ def _bandwidth_bytes_per_sec(card: GpuCard | None, num_gpus: int) -> float:
     """The memory bandwidth of ``num_gpus`` of ``card``; ``0.0`` when unknown."""
     per_gpu = card.memory_bandwidth_gbps if card is not None else None
     return (per_gpu or 0.0) * 1e9 * max(num_gpus, 1)
+
+
+def compute_kv_bytes_per_token(
+    *,
+    num_layers: int,
+    num_kv_heads: int,
+    head_dim: int,
+    kv_dtype_bytes: float,
+) -> int:
+    """KV cache footprint per generated token, summed over all layers (the ``2`` covers K + V)."""
+    return int(2 * num_layers * num_kv_heads * head_dim * kv_dtype_bytes)
 
 
 @dataclass(frozen=True)
@@ -89,6 +106,64 @@ class ComputeTarget:
     precision_tag: str
 
 
+def compute_theoretical_peak_output_tok_per_sec(
+    meta: ModelMeta, shape: DecodeShape, *, card: GpuCard | None, num_gpus: int, kv_dtype_bytes: float
+) -> float:
+    """Decode-only memory-bound ceiling for ``output_throughput`` (returns 0.0, never raises, without a card bandwidth / on a degenerate divisor). ``meta.active_weight_bytes`` shrinks per-token IO for MoE."""
+    bw_total_bytes_per_sec = _bandwidth_bytes_per_sec(card, num_gpus)
+    if bw_total_bytes_per_sec <= 0:
+        return 0.0
+    batch = max(shape.concurrency, 1)
+    kv_bytes = compute_kv_bytes_per_token(
+        num_layers=meta.num_layers,
+        num_kv_heads=meta.num_kv_heads,
+        head_dim=meta.head_dim,
+        kv_dtype_bytes=kv_dtype_bytes,
+    )
+    # Average KV-cache length during decode (isl + half of osl).
+    kv_seq_len = max(int(shape.isl) + int(shape.osl) // 2, 1)
+    # Per-decode-step weight IO; MoE uses the coupon activated-expert fraction ``1-(1-k/n)^B``; dense reads full
+    # ``weight_bytes`` each step.
+    weight_bytes, active_weight_bytes = meta.weight_bytes, meta.active_weight_bytes
+    num_experts, experts_per_tok, expert_weight_bytes = meta.num_experts, meta.experts_per_tok, meta.expert_weight_bytes
+    if num_experts > 0 and experts_per_tok > 0 and expert_weight_bytes > 0:
+        non_expert_bytes = max(int(weight_bytes) - int(expert_weight_bytes), 0)
+        activated_fraction = 1.0 - (1.0 - experts_per_tok / num_experts) ** batch
+        effective_weight = non_expert_bytes + activated_fraction * int(expert_weight_bytes)
+    else:
+        effective_weight = float(
+            int(active_weight_bytes) if active_weight_bytes and active_weight_bytes > 0 else int(weight_bytes)
+        )
+    bytes_per_token_total = effective_weight / batch + kv_bytes * kv_seq_len
+    if bytes_per_token_total <= 0:
+        return 0.0
+    return bw_total_bytes_per_sec / bytes_per_token_total
+
+
+def compute_compute_bound_ceiling_tok_per_sec(
+    target: ComputeTarget, *, active_weight_bytes: int, weight_bytes: int, weight_dtype_bytes: float
+) -> float:
+    """Decode-only compute-bound ceiling for ``output_throughput``."""
+    peak_tflops = _compute_peak(target)
+    if peak_tflops <= 0 or weight_dtype_bytes <= 0:
+        return 0.0
+    # B=1 per-token figure; fall back to dense weight_bytes when active is missing.
+    active_b1 = int(active_weight_bytes) if active_weight_bytes and active_weight_bytes > 0 else int(weight_bytes)
+    if active_b1 <= 0:
+        return 0.0
+    peak_flops_total = peak_tflops * 1e12 * max(target.num_gpus, 1)
+    flops_per_token = 2.0 * active_b1 / float(weight_dtype_bytes)
+    if flops_per_token <= 0:
+        return 0.0
+    return peak_flops_total / flops_per_token
+
+
+def _lower_known(t_mem: float, t_cmp: float) -> float:
+    """The lower of the memory- and compute-bound projections; one that could not be computed (0) never wins."""
+    known = [side for side in (t_mem, t_cmp) if side > 0]
+    return min(known) if known else 0.0
+
+
 def _activation_kv_dtype_bytes(meta: ModelMeta) -> float:
     """Return the per-element byte size for activation/KV tensors."""
     return max(float(meta.weight_dtype_bytes or 2.0), 2.0)
@@ -98,14 +173,31 @@ def decode_ceiling_tok_per_sec(
     model_path: str, *, card: GpuCard | None, precision: str, tp: int, shape: DecodeShape
 ) -> float:
     """The decode output-throughput ceiling of the model at ``model_path`` served on ``tp`` of ``card`` at ``shape``;
-    ``0.0`` without a readable checkpoint or what :func:`perfmodel_decode_tok_per_sec` needs."""
+    ``0.0`` without the card's memory bandwidth or a readable checkpoint."""
+    # Without the memory side, the compute side alone would pass a memory-bound run off as compute-bound.
+    if card is None or not card.memory_bandwidth_gbps:
+        return 0.0
     meta = load_model_meta(model_path, precision_hint=precision)
     if meta is None:
         return 0.0
     weight_bytes = _served_weight_bytes(meta)
     meta = apply_runtime_dtype(meta, weight_bytes)
     target = ComputeTarget(card=card, num_gpus=tp, precision_tag=_compute_tag_for_bytes(weight_bytes))
-    return perfmodel_decode_tok_per_sec(meta=meta, target=target, shape=shape)
+    mem = compute_theoretical_peak_output_tok_per_sec(
+        meta,
+        shape,
+        card=target.card,
+        num_gpus=target.num_gpus,
+        kv_dtype_bytes=_activation_kv_dtype_bytes(meta),
+    )
+    cmp = compute_compute_bound_ceiling_tok_per_sec(
+        target,
+        active_weight_bytes=meta.active_weight_bytes,
+        weight_bytes=meta.weight_bytes,
+        weight_dtype_bytes=meta.weight_dtype_bytes,
+    )
+    # Prefer the bottom-up PerfModel peak; legacy is the fallback.
+    return perfmodel_decode_tok_per_sec(meta=meta, target=target, shape=shape) or _lower_known(mem, cmp)
 
 
 # PerfModel per-op (bottom-up) roofline breakdown.

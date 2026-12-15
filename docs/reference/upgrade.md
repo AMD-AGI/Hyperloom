@@ -750,10 +750,7 @@ A filter, dashboard or test that matched one of these needs the new form:
   `install.sh`'s bubblewrap warnings no longer name the Orchestration agent.
 - The session profile's model summary reads experts per token from
   `num_experts_per_token`, `top_k_experts` and `moe_topk` as well as
-  `num_experts_per_tok`, so a Kimi-K3 or Gemma-4 config shows it. Its
-  `roofline_ceiling` is empty when the card has no vendor compute peak at the
-  checkpoint's precision or the config lacks the attention sizes: the
-  top-down decode ceiling that answered then is gone.
+  `num_experts_per_tok`, so a Kimi-K3 or Gemma-4 config shows it.
 - A rule pack that names the kind `arg_value` or `kernel_table` is refused as
   an unknown kind (`not one of [...]`) instead of as a reserved one.
 - `hyperloom enablement`'s provisioning runs its ROCm probes with a 30-second
@@ -845,8 +842,8 @@ old path fails with `ImportError` or `ModuleNotFoundError`:
 | `hyperloom.common.preflight.preflight_env.{PROVIDER_FALLBACK_KEYS, ANTHROPIC_FALLBACK_KEYS, apply_gateway_model_defaults, restore_provider_only_mode}` | private; call `load_operator_env_files()`. `load_dotenv()` and `load_kernel_agent_env_if_written()` return `None` instead of a `{status, skip_reason, detail}` dict |
 | `hyperloom.enablement.bringup.EnvVerdict`, `check_environment`; `env_preflight.OK`, `FAULT`, `CHECKPOINT_UNRESOLVED` | `hyperloom.enablement.bringup.env_preflight.missing_checkpoint(model)`, which returns `""` when the checkpoint resolves |
 | `hyperloom.common.url_userinfo.strip_url_userinfo`, `hyperloom.enablement.bringup.credentials.url_userinfo` | `hyperloom.common.url_userinfo.split_url_userinfo(url)`, which returns `SplitUrl(userinfo, url)` |
-| `hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown_from_state`, `RooflineBreakdown`, `PerfModelBreakdown`, `OpBreakdown`, `compute_roofline_from_perfmodel`, `select_peak_and_bound`, `compute_theoretical_peak_output_tok_per_sec`, `compute_compute_bound_ceiling_tok_per_sec`, `compute_kv_bytes_per_token` | `decode_ceiling_tok_per_sec(model_path, *, card, precision, tp, shape)`, which returns a float; `perfmodel_decode_tok_per_sec` returns the PerfModel float |
-| `hyperloom.roofline.roofline_model_meta.config_int`, `HIDDEN_SIZE_KEY`, `NUM_HIDDEN_LAYERS_KEY`, `active_bytes`; `ModelMeta.weight_bytes`, `.active_weight_bytes`, `.expert_weight_bytes` | removed; read the config through `hyperloom.model_facts.model_config_utils.first_config_int`, `routed_experts`, `experts_per_token`, `kv_heads` and `head_dim` |
+| `hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown_from_state`, `RooflineBreakdown`, `PerfModelBreakdown`, `OpBreakdown`, `compute_roofline_from_perfmodel`, `select_peak_and_bound` | `decode_ceiling_tok_per_sec(model_path, *, card, precision, tp, shape)`, which returns a float; `perfmodel_decode_tok_per_sec` returns the PerfModel float |
+| `hyperloom.roofline.roofline_model_meta.config_int`, `HIDDEN_SIZE_KEY`, `NUM_HIDDEN_LAYERS_KEY` | removed; read the config through `hyperloom.model_facts.model_config_utils.first_config_int`, `routed_experts`, `experts_per_token`, `kv_heads` and `head_dim` |
 | `hyperloom.common.outside_facts.HIP_GRAPH_PACKET_CAPTURE_ENV`, `HIP_GRAPH_PACKET_CAPTURE_NODE_BY_NODE`, `TORCH_SYMBOLIZE_MODE_ENV`, `TORCH_SYMBOLIZE_BY_LOADER` | removed; read `default_pack().env_default("hip_graph_packet_capture")` or `("torch_symbolize_mode")` |
 | `rule_pack.Kind.ARG_VALUE`, `Kind.KERNEL_TABLE` | removed |
 | `hyperloom.common.token_usage.TOKEN_KEYS` | removed |
