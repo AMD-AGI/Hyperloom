@@ -9,6 +9,7 @@ pending again and the command exits 75, and the session's next run goes on with 
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from dataclasses import replace
 from functools import partial
@@ -22,7 +23,15 @@ from hyperloom.cli import session as cli
 from hyperloom.scheduling import final, session_flow
 from hyperloom.scheduling.budget import LEG_UNTIL_ENV, SessionBudget, leg_work_end
 from hyperloom.scheduling.phases import NOT_SWEPT
-from hyperloom.scheduling.resumption import PersistedRun, ResumeDeadline, only_sweep_left, resumable_run, sweep_left
+from hyperloom.scheduling.resumption import (
+    SWEEP_ALONE,
+    PersistedRun,
+    ResumeDeadline,
+    only_sweep_left,
+    resumable_run,
+    resume_deadline,
+    sweep_left,
+)
 from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStopReason
 from hyperloom.session.layout import SessionLayout
 from hyperloom.tests.test_session_as_a_flow import FailingRegressionSet, _flow, _taken_up
@@ -36,6 +45,8 @@ SWEPT = replace(SETTINGS, conc_sweep=True)
 CONCS = (16, 64, 128)
 LEG_END = START + 5000.0
 PARTIAL, SUCCEEDED, CANCELLED = "partial", "succeeded", "cancelled"
+#: The logger of the module that admits a resume.
+RESUMPTION_LOG = "hyperloom.scheduling.resumption"
 
 
 def _report(status: str, left: int) -> dict[str, Any]:
@@ -140,7 +151,7 @@ async def test_a_session_with_no_sweep_s_block_is_swept_as_before_with_no_record
 
 
 async def test_run_resume_admits_a_closed_session_whose_sweep_is_left_and_one_given_more_time_goes_on(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     stage = await _closed(tmp_path)
     root = stage.layout.root
@@ -153,6 +164,12 @@ async def test_run_resume_admits_a_closed_session_whose_sweep_is_left_and_one_gi
         SWEPT,
         SessionStopReason.TIME_EXHAUSTED,
     )
+    # Its deadline has passed, and that is no warning: the log says what the run does.
+    with caplog.at_level(logging.INFO, logger=RESUMPTION_LOG):
+        until = await asyncio.to_thread(resume_deadline, stage.layout, stage.time.now() + 3600.0)
+    said = [record for record in caplog.records if record.name == RESUMPTION_LOG]
+    assert not until.extended_seconds and [SWEEP_ALONE in record.getMessage() for record in said] == [True]
+    assert not [record for record in said if record.levelno >= logging.WARNING]
     with pytest.raises(ValueError, match="already chose"):
         await asyncio.to_thread(resumable_run, root, 1.0)  # FINAL chose: more time has nothing to go on with
 

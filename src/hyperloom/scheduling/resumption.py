@@ -47,6 +47,8 @@ logger = logging.getLogger(__name__)
 
 #: The writer name a resume check reads a session's blackboard as; it writes nothing.
 RESUME_READER = "resume-check"
+#: What the log says of a resume over a session that has ended and has only its conc sweep left.
+SWEEP_ALONE = "this run goes on with the sweep alone"
 
 
 @dataclass(frozen=True)
@@ -246,9 +248,14 @@ def resume_deadline(layout: SessionLayout, now: float, extend_hours: float | Non
     """The deadline ``run --resume`` resumes the session in ``layout`` up to at ``now``: the one its manifest holds,
     moved by the time the session was down and by ``extend_hours``, its ``--extend-hours``. Logs it with the time it
     leaves, and a warning when that leaves EXPLORE none. GPU hours are not given back: the session reads what it
-    spent from its blackboard."""
+    spent from its blackboard. A session that has ended and has only its conc sweep left (:func:`only_sweep_left`),
+    resumed with no more time asked for, has no deadline to move: the log says that the run goes on with the sweep
+    alone, and the deadline is the session's own."""
 
     manifest = read_manifest(layout.manifest)
+    if extend_hours is None and only_sweep_left(layout):
+        logger.info("the session in %s has ended, and its conc sweep is still to run: %s", layout.root, SWEEP_ALONE)
+        return ResumeDeadline(manifest.deadline)
     downtime = downtime_until(layout.decisions, now)
     extended = (extend_hours or 0.0) * SECONDS_PER_HOUR
     until = manifest.deadline + downtime + extended
@@ -288,6 +295,7 @@ def _hours(seconds: float) -> str:
 
 __all__ = [
     "RESUME_READER",
+    "SWEEP_ALONE",
     "PersistedRun",
     "ResumeDeadline",
     "ResumeRefused",
