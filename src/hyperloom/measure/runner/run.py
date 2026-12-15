@@ -307,7 +307,7 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
         raise RunnerFailure(RUNNER_START_FAILED, str(exc)) from exc
     try:
         placed = place_attachments(spec.attachments, ctx.work / "attach", ctx.read_blob)
-        python = server_python(yaml.safe_load(spec.config[0].yaml) or {}, default="python3")
+        python = server_python(yaml.safe_load(spec.config[0].yaml) or {})
         inherited = inherited_environment(ctx.environ, spec.process_env, spec.unset_envs)
         farm_dir = ctx.work / "farm"
         farm = build_farm(

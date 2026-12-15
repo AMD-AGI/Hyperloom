@@ -95,7 +95,7 @@ _FIND_SPEC = (
     "print('\\n'.join(spec.submodule_search_locations or []) if spec else '')\n"
 )
 _PROBE_TIMEOUT_SEC = 120
-_AGENTX_DEFAULT_PYTHON = "python3"
+_DEFAULT_PYTHON = "python3"
 _UTF8 = "utf-8"
 _CONFIGS_DIR = "configs"
 _DELETE = "delete"
@@ -638,14 +638,10 @@ def named_python(config: Mapping[str, Any]) -> str:
     return str(named or (point.agentx_launch.executable if point.agentx else ""))
 
 
-def server_python(config: Mapping[str, Any], *, default: str) -> str:
-    """The interpreter the server of ``config`` runs with: the one it names, else its launcher's default.
-
-    An AgentX server starts with ``python3`` unless the launch names an executable; any other server uses
-    ``default``.
-    """
-    agentx = BenchmarkPoint.from_document(config).agentx
-    return named_python(config) or (_AGENTX_DEFAULT_PYTHON if agentx else default)
+def server_python(config: Mapping[str, Any]) -> str:
+    """The interpreter the server of ``config`` runs with: the one it names, else ``python3``, which every launcher
+    starts a server with."""
+    return named_python(config) or _DEFAULT_PYTHON
 
 
 def load_point(config_path: Path) -> dict[str, Any]:

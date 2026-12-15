@@ -68,7 +68,7 @@ def own_aiter_jit(
     if any((server.get(variable) or "").strip() for server in servers):
         return {}
     try:
-        image = locate_package(AITER_PACKAGE, server_python(configs[0], default="python3"), directory.parent)
+        image = locate_package(AITER_PACKAGE, server_python(configs[0]), directory.parent)
     except FarmError:
         return {}
     if farm is not None and AITER_PACKAGE in farm.packages:

@@ -179,7 +179,7 @@ def build_session(
     environment = {**inherited, **sheet}
     servers = (environment, *({**inherited, **_sheet_environment(spec, load_point(path))} for path in points[1:]))
     machine = Machine(spec.image.digest, arch, spec.hardware.gpu_type, None)
-    python = server_python(config, default="python3")
+    python = server_python(config)
     inputs = _Inputs(spec, machine, environment, sheet, farm, python, around, servers, _module_build(spec, around))
     plans, disabled = _plans(inputs)
     if needs_jit_dir:

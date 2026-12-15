@@ -96,7 +96,7 @@ def _stale_modules(
     farm's, when it rebuilds aiter); none when the image has no aiter or its module config cannot be read."""
     servers = server_environments(call, configs, environ)
     try:
-        image = locate_package(AITER_PACKAGE, server_python(configs[0], default="python3"), Path(call.cwd))
+        image = locate_package(AITER_PACKAGE, server_python(configs[0]), Path(call.cwd))
     except FarmError:
         return frozenset()
     package = farm.site / AITER_PACKAGE if farm is not None and AITER_PACKAGE in farm.packages else image
