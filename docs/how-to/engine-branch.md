@@ -58,8 +58,10 @@ see [Run a Hyperloom session](run-multibranch.md).
    review on. The engine runs a dossier pass there (`--agent-dossier-minutes`, 90 by default, out of EXPLORE's
    time): it studies the workload and writes a map of directions. A pass that wrote its map and ended, or was
    stopped at its deadline, before the engine's next step still gives its map, and the session's record says so;
-   each share finds the pass's dossier where its engine looks for it. A single engine branch with the review off opens at once: the engine writes its own dossier and
-   map first, then works its directions. With a map of yours (`--agent-directions`) no mapping branch runs: every
+   each share finds the pass's dossier where its engine looks for it, and the engine's agent is told where the
+   dossier the session carried into its checkout is, and to read it before its first change. A single engine
+   branch with the review off opens at once: the engine writes its own dossier and map first, then works its
+   directions. With a map of yours (`--agent-directions`) no mapping branch runs: every
    engine branch opens on its share of that map, and the review, when on, is of that map.
 3. **A person reviews the map,** unless `--no-review-gate`; only the mapping branch waits. See
    [Review the agent map](multibranch-review-gate.md).
