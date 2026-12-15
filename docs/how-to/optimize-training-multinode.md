@@ -221,7 +221,11 @@ ordinary job, treat a layout chosen from proxies as unverified until a short tri
 ## Limits
 
 - **No checkpoint start or convergence continuation yet.** Throughput runs use forced load balancing. Loss checks
-  use 10 iterations of real data from a random initialization.
+  use 10 iterations of real data from a random initialization. `--convergence-iters` trains the root and the kept
+  tree that long on real data, `--convergence-repeats` times each, at the target (`--convergence-at target`) or on
+  the search proxy's one node (`--convergence-at search`): the same kernels and numerics on every layer, which is what
+  a kernel change can break, at a fraction of the GPU-hours. At Inkling Large's 16 nodes, 500 iterations of two trees
+  twice each would hold 128 GPUs for about 27 hours.
 - **A hang is diagnosed, not bisected.** A hung run's stacks are kept, but `tools/preflight_bisect` is not wired in
   to find the node behind it.
 - **Pipeline-parallel targets** get a 1-node search proxy of one stage's layers. Their bubble is measured only in the

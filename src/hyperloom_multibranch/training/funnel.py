@@ -476,23 +476,23 @@ def _convergence_of(record: dict[str, Any] | None) -> dict[str, Any] | None:
 def _convergence_window(
     options: argparse.Namespace,
     windows: _Windows,
-    target: Layout,
-    measured: dict[str, Any],
+    layout: Layout,
+    tokens_per_gpu: float,
     arms: tuple[Arm, Arm],
 ) -> dict[str, Any] | str:
-    """The root and the kept tree trained ``--convergence-iters`` iterations each on real data, at the target's full
-    scale on its nodes, the run lengths reckoned from the root's speed the window measured."""
+    """The root and the kept tree trained ``--convergence-iters`` iterations each on real data in ``layout`` (the
+    target's, or the search proxy's: ``--convergence-at``), the run lengths reckoned from the root's
+    ``tokens_per_gpu`` there."""
 
-    readings = [value for value in measured["readings"]["root"] if value is not None]
-    tokens = target.global_batch * int(dict(env.split("=", 1) for env in options.env).get("PRIMUS_SEQ_LENGTH", 4096))
-    step = tokens / (statistics.fmean(readings) * target.gpus)
+    tokens = layout.global_batch * int(dict(env.split("=", 1) for env in options.env).get("PRIMUS_SEQ_LENGTH", 4096))
+    step = tokens / (tokens_per_gpu * layout.gpus)
     run_seconds = CONVERGENCE_STARTUP_SECONDS + options.convergence_iters * step * CONVERGENCE_LOSS_FACTOR
     hours = WINDOW_OVERHEAD_HOURS + options.convergence_repeats * len(arms) * run_seconds / 3600
     plan = WindowPlan(
-        "convergence", target.nodes, options.cluster, arms, options.account, max(1.0, math.ceil(1.5 * hours)),
+        "convergence", layout.nodes, options.cluster, arms, options.account, max(1.0, math.ceil(1.5 * hours)),
         repeats=options.convergence_repeats, loss_check=False,
     )  # fmt: skip
-    config = windows.scaled(layout_args(target))
+    config = windows.scaled(layout_args(layout))
     config = dataclasses.replace(
         config, timeouts=dataclasses.replace(config.timeouts, loss_sec=int(TARGET_RUN_TIMEOUT * run_seconds))
     )
@@ -676,13 +676,16 @@ def _confirmed_tiers(
         _keep(report, records, "sweep", booked)
         report["host_settings"] = variant or None
     if options.convergence_iters:
-        kept = Arm("kept", t1 / "workspace", _with_variant(layout_args(target), variant))
-        _keep(
-            report,
-            records,
-            "convergence",
-            _convergence_window(options, windows, target, records["t2"], (root_arm, kept)),
-        )
+        if options.convergence_at == "search":
+            layout, tokens_per_gpu = search, root["mean"]
+        else:
+            layout, tokens_per_gpu = (
+                target,
+                statistics.fmean(v for v in records["t2"]["readings"]["root"] if v is not None),
+            )
+        kept = Arm("kept", t1 / "workspace", _with_variant(layout_args(layout), variant))
+        booked = _convergence_window(options, windows, layout, tokens_per_gpu, (root_arm, kept))
+        _keep(report, records, "convergence", booked)
     if options.t3_cluster:
         kept = Arm("kept", t1 / "workspace", _with_variant(layout_args(target), variant))
         _keep(report, records, "t3", _target_window(options, windows, target, root, search, (root_arm, kept)))
@@ -918,6 +921,13 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=0,
         help="train the root and the kept tree this many iterations each on real data at the target, after its "
         "window confirmed the tree (0: no convergence run)",
+    )
+    parser.add_argument(
+        "--convergence-at",
+        choices=("target", "search"),
+        default="target",
+        help="where the convergence runs train: the target's nodes and depth, or the search proxy's one node (the same "
+        "kernels and numerics on every layer, at a fraction of the GPU-hours)",
     )
     parser.add_argument(
         "--convergence-repeats",

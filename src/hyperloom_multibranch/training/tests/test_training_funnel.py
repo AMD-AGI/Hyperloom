@@ -33,7 +33,7 @@ def _scale(nodes: int, layers: int, batch: int) -> str:
 
 #: A canary that passed: the funnel's tests start past it.
 PASSED_CANARY = {"ok": True, "problems": [], "warnings": []}
-ROOT = {"bar_pct": 1.0, "perf_seconds": 300.0, "loss_seconds": 200.0, "target_peak_gb": 273.5}
+ROOT = {"bar_pct": 1.0, "mean": 4000.0, "perf_seconds": 300.0, "loss_seconds": 200.0, "target_peak_gb": 273.5}
 
 
 def _final(gain=13.7, passed=True):
@@ -281,6 +281,17 @@ def test_a_confirmed_tree_trains_beside_the_root_at_the_target_and_converges_wit
     assert [len(runs) for runs in report["convergence"]["tail_loss"].values()] == [2, 2]
     launchers = [path.read_text() for path in (cluster["kept"] / ".hyperloom-launch").glob("*loss*.sh")]
     assert any("export HL_ITERS=500" in text for text in launchers)
+
+
+def test_a_confirmed_tree_can_converge_beside_the_root_on_the_search_proxy_s_one_node(cluster, tmp_path):
+    session = tmp_path / "funnel"
+    _searched(cluster, session)
+    extra = ("--convergence-iters", "500", "--convergence-at", "search", "--budget-gpu-hours", "10000")
+    assert main(_argv(session, tmp_path / "state", *extra)) == 0
+    report = json.loads((session / "funnel.json").read_text())
+    assert report["convergence"]["status"] == "measured" and report["convergence"]["nodes"] == 1
+    launchers = [path.read_text() for path in (cluster["kept"] / ".hyperloom-launch").glob("*loss*.sh")]
+    assert any(f"export HL_SCALE_ARGS='{_scale(1, 12, 128)}'" in text for text in launchers)
 
 
 def test_a_window_its_preflight_refused_is_booked_again_without_the_failing_node(cluster, tmp_path, monkeypatch):
