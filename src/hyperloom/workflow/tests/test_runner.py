@@ -523,16 +523,16 @@ def test_a_planner_is_named_and_checked(tmp_path, monkeypatch):
     monkeypatch.setenv(planner.ENV, STANDIN)
     module = planner.load(None)
     assert all(callable(getattr(module, name)) for name in planner.REQUIRED)
-    assert (
-        planner.constant(module, "ENDED") == "ended" and planner.constant(module, "UNTIL")[0] == "all_beaten_or_on_par"
-    )
+    assert planner.constant(module, "ENDED") == "ended" and planner.constant(module, "UNTIL")[0] == "all_booked"
 
 
 def test_a_spec_without_blocks_is_refused(tmp_path):
     spec = _spec(tmp_path, WORK)
     bare = types.ModuleType("bare")
     bare.load_spec = lambda path: {"name": "no blocks"}
-    with pytest.raises(SystemExit, match="needs a spec whose planner gives it blocks"):
+    with pytest.raises(
+        SystemExit, match="needs a spec whose planner gives it a workdir, and blocks or steps of its own"
+    ):
         steps.load(spec, bare)
 
 
@@ -575,15 +575,16 @@ def test_a_closing_job_whose_node_left_the_spec_fails_without_a_launch(tmp_path)
     assert started == [] and not _claims(tmp_path)
 
 
-def test_the_driver_s_lock_is_beside_the_planner_s_state_file_when_it_has_one(tmp_path, capsys):
-    spec = _spec(tmp_path, WORK, state="run.json")
+def test_the_driver_s_lock_is_in_the_run_s_workdir_and_a_second_driver_is_refused_while_it_is_held(tmp_path, capsys):
+    spec = _spec(tmp_path, WORK)
     flow = _flow(spec)
-    assert steps.lock_file(flow) == tmp_path / "run.json.lock"
-    with open(tmp_path / "run.json.lock", "a") as held:
+    assert steps.lock_file(flow) == tmp_path / "runs" / "driver.lock"
+    steps.lock_file(flow).parent.mkdir(parents=True, exist_ok=True)
+    with open(steps.lock_file(flow), "a") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         assert _run(spec) == driver.EXIT_HELD
     assert "another driver holds" in capsys.readouterr().err
-    assert _run(spec) == 0 and not (tmp_path / "runs" / "driver.lock").exists()
+    assert _run(spec) == 0
 
 
 def test_a_run_of_the_fixed_steps_is_not_carried_on_by_a_spec_with_blocks_nor_the_other_way(tmp_path, capsys):

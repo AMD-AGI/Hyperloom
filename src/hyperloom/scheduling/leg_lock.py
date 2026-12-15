@@ -7,7 +7,7 @@ A run over a session's directory holds the session's lock file while it works, s
 directory is refused. The lock is a file made exclusively, with the pid of the run that holds it. It is not a lock
 the kernel keeps: a session's directory is on shared storage, and two legs of a session run on two nodes. So a leg
 that was killed leaves its lock behind, and nothing on another node can tell whether the pid it names still runs.
-Such a lock refused the next leg for good, until a person deleted it.
+Without a name, such a lock would refuse every later leg until a person deleted it.
 
 A leg therefore has a name (:data:`LEG_ENV`), which what starts the legs chooses (a scheduler's job id, for one), and
 writes it into the lock it holds. The next leg is told the name of the leg before it (:data:`LEG_BEFORE_ENV`):

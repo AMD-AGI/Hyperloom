@@ -23,8 +23,6 @@ def load_spec(path) -> dict:
     path = Path(path)
     spec = json.loads(path.read_text(encoding="utf-8"))
     spec["_workdir"] = str((path.parent / spec.get("workdir", "runs")).resolve())
-    if "state" in spec:  # a planner that keeps a state file of its own names it
-        spec["_state"] = str(path.parent / spec["state"])
     if "flow" not in spec:  # no blocks of its own: the fixed steps, ``steps`` and ``plan``
         return spec
     rnd, flow = 1, []
@@ -136,9 +134,8 @@ def book(spec: dict, state: dict, job: dict, got: dict) -> None:
         return
     if job["kind"] == "prepare":
         state["candidate"] = got.get("tree")
-    elif "value" in got or "total" in got:  # a fake job's value, or a reading's first number
-        value = got["value"] if "value" in got else got["total"]
-        state["readings"].append({"job": job["id"], "point": job["point"], "value": value})
+    elif "value" in got:  # what a fake job of these tests leaves
+        state["readings"].append({"job": job["id"], "point": job["point"], "value": got["value"]})
 
 
 def accept_merge(spec: dict, state: dict, k: int) -> str:
@@ -168,8 +165,8 @@ def status(spec: dict, state: dict) -> dict:
     lists = [b.get("points", []) for b in spec["_flow"]] if "_flow" in spec else list(spec["fixed"].values())
     points = sorted({p for one in lists for p in one})
     done = {r["point"] for r in state["readings"] if r["value"] >= spec.get("target", 2.0)}
-    return {"of": len(points), "beaten_or_on_par": len(done & set(points)), "points": points}
+    return {"of": len(points), "booked": len(done & set(points)), "points": points}
 
 
 def render(st: dict, title: str = "") -> str:
-    return f"{title}: {st['beaten_or_on_par']}/{st['of']} points done"
+    return f"{title}: {st['booked']}/{st['of']} points done"

@@ -92,7 +92,8 @@ class NoNode(RuntimeError):
 LAUNCH_GRACE_S = 120.0
 #: How often a launch line that finds its job by id (``reattach: true``) is run again for one job.
 MAX_REATTACH = 5
-#: The bound of a job whose kind the planner gives none for, in hours.
+#: The bound of a job whose kind the planner gives none for, in hours: above a scheduler's usual limit of a day,
+#: so that a job which fills such a limit is ended by it, and not by this bound.
 DEFAULT_JOB_HOURS = 26.0
 #: Seconds between two looks at a running job, for a driver that is told none.
 POLL_S = 30.0
@@ -206,7 +207,9 @@ def flow_of(module: ModuleType, spec: dict, path="the spec") -> Flow:
     it (the planner's ``check_steps``)."""
     fixed_steps = callable(getattr(module, "steps", None)) and callable(getattr(module, "plan", None))
     if "_workdir" not in spec or ("_flow" not in spec and not fixed_steps):
-        raise SystemExit(f"{path}: the runner needs a spec whose planner gives it blocks and a workdir (a `flow:`)")
+        raise SystemExit(
+            f"{path}: the runner needs a spec whose planner gives it a workdir, and blocks or steps of its own"
+        )
     flow = Flow(planner=module, spec=spec)
     if flow.fixed and callable(getattr(module, "check_steps", None)) and state_before(flow, 0).is_file():
         k, state = latest_state(flow)
@@ -289,11 +292,8 @@ def done_file(flow: Flow, jid: str) -> Path:
 
 
 def lock_file(flow: Flow) -> Path:
-    """The lock the one driver of a run holds. A planner that keeps a state file of its own names it in the spec
-    (``_state``): the lock is beside that file, so a driver of the planner's own and one of these never run the
-    same state together. Else it is in the workdir."""
-    state = flow.spec.get("_state")
-    return Path(f"{state}.lock") if state else flow.workdir / "driver.lock"
+    """The lock the one driver of a run holds, in the run's workdir."""
+    return flow.workdir / "driver.lock"
 
 
 def gate_file(flow: Flow, rnd: int) -> Path:
@@ -301,7 +301,7 @@ def gate_file(flow: Flow, rnd: int) -> Path:
 
 
 def block_of(jid: str) -> int:
-    return int(jid.split("-")[0][1:])  # "s2-sweep-004-c8" -> 2: a job's id starts with its block's number
+    return int(jid.split("-")[0][1:])  # "s2-explore" -> 2: a job's id starts with its block's number
 
 
 def gate_round(flow: Flow, k: int):
@@ -366,7 +366,7 @@ def alive(rec: dict, handle=None) -> bool:
 
 
 def stop(flow: Flow, job: dict, rec: dict, handle=None) -> dict:
-    """Stop a job past its bound, with SIGTERM only: a server that is killed can leave its cards unusable, so a job
+    """Stop a job past its bound, with SIGTERM only: a job that is killed cannot give back what it holds, so a job
     is never sent SIGKILL. The signal goes to the job's process group, or to its handle's ``terminate`` for
     another kind of launch; never to a launch line that has already exited, whose process group id may be
     another's by then. A job an earlier driver started is signalled only while its process is still its launch
@@ -683,7 +683,7 @@ def gate(flow: Flow, rnd: int, out) -> int:
         return 0
     st = flow.planner.status(flow.spec, read(state_before(flow, first_block(flow, rnd))))
     msg = (
-        f"Round {rnd} waits for a go-ahead. {st['beaten_or_on_par']}/{st['of']} beaten or on par so far.\n"
+        f"Round {rnd} waits for a go-ahead. {st['booked']}/{st['of']} booked so far.\n"
         f"To go on: write {go} (who, and a word why), then run the flow again.\n"
     )
     waiting.parent.mkdir(parents=True, exist_ok=True)
@@ -1013,9 +1013,9 @@ def book(flow: Flow, k: int, out) -> int:
         p.write_lists(spec, state)
         p.notes(spec, state, k, why, b["id"])
     st = p.status(spec, state)
-    state["log"].append(f"{now()} {b['id']} done: {st['beaten_or_on_par']}/{st['of']} beaten or on par")
+    state["log"].append(f"{now()} {b['id']} done: {st['booked']}/{st['of']} booked")
     until = flow.constant("UNTIL")
-    if (flow.fixed or spec.get("until", until[0]) == until[0]) and st["beaten_or_on_par"] == st["of"]:
+    if (flow.fixed or spec.get("until", until[0]) == until[0]) and st["booked"] == st["of"]:
         state["ended_early"] = b["id"]
     state["step"] = k + 1
     write(out, state)

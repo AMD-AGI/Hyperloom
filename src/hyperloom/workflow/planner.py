@@ -11,13 +11,13 @@ whole run is.
 A planner is a module with the functions in ``REQUIRED``. Each takes the spec, and most take the state too, as
 plain dictionaries the planner itself defines. The runner reads these keys of them, and no others:
 
-- **of the spec:** ``_workdir``, ``_flow`` (each block's ``id``, ``block``, ``round``), ``_state`` (the planner's own
-  state file, when it keeps one), ``nodes``, ``launch``, ``launch_by_node``, ``measure.job_hours``, ``until``,
-  ``name``; and the runner's own three, ``go_ahead``, ``reattach`` and ``handover``;
+- **of the spec:** ``_workdir``, ``_flow`` (each block's ``id``, ``block``, ``round``), ``nodes``, ``launch``,
+  ``launch_by_node``, ``measure.job_hours``, ``until``, ``name``; and the runner's own three, ``go_ahead``,
+  ``reattach`` and ``handover``;
 - **of a job:** ``id`` (it starts with ``s<block number>-``), ``kind``, ``node``, ``of`` (the job it closes),
   ``after: prepare``, ``point`` and ``recipe`` (two jobs with the same pair are repeats of one another);
 - **of the state:** ``step``, ``log``, ``jobs``, ``candidate``, ``ended_early``;
-- **of a status:** ``beaten_or_on_par``, ``of``.
+- **of a status:** ``booked`` and ``of``: how much of the run is done, of how much, as the planner counts it.
 
 A planner is named by a module name (``package.module``, importable from ``sys.path``) or by the path of a
 ``.py`` file. The name comes from the command line, else from ``HYPERLOOM_WORKFLOW_PLANNER``.
@@ -68,7 +68,7 @@ DEFAULTS = {
     "ENDED": "ended",  # when it ended well
     "FAILED": "failed",  # and when it did not
     "JOB_HOURS": {},  # the bound of each kind of job, in hours
-    "UNTIL": ("all_beaten_or_on_par", "none"),  # when a run ends early; the first is the default
+    "UNTIL": ("all_booked", "none"),  # when a run ends early; the first is the default
 }
 
 

@@ -250,7 +250,7 @@ def status(spec: dict, state: dict) -> dict:
     ended = next((name for name in last if _ends(phases.get(name))), None)
     return {
         "of": 1,
-        "beaten_or_on_par": 0,
+        "booked": 0,
         "phases": {block["id"]: phases.get(block["id"]) for block in blocks},
         "ending": None if ended is None else {"phase": ended, **phases[ended]},
     }

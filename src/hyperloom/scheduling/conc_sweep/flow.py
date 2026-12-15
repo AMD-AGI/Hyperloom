@@ -175,11 +175,11 @@ def status(spec: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     """How far the run is: how many of its tests are booked, and how each ended."""
     booked = state.get("tests") or {}
     names = [test["name"] for block in spec["_flow"] for test in block["tests"]]
-    return {"of": len(names), "beaten_or_on_par": len(booked), "tests": {name: booked.get(name) for name in names}}
+    return {"of": len(names), "booked": len(booked), "tests": {name: booked.get(name) for name in names}}
 
 
 def render(st: dict[str, Any], title: str = "") -> str:
-    lines = [f"{title}: {st['beaten_or_on_par']} of {st['of']} tests booked".lstrip(": ")]
+    lines = [f"{title}: {st['booked']} of {st['of']} tests booked".lstrip(": ")]
     for name, how in st["tests"].items():
         if how is None:
             said = "not ended"

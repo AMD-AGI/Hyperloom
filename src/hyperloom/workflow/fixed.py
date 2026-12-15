@@ -216,7 +216,7 @@ def status(spec: dict, state: dict) -> dict:
     booked = state.get("steps") or {}
     return {
         "of": len(spec["_flow"]),
-        "beaten_or_on_par": len(booked),
+        "booked": len(booked),
         "steps": {block["id"]: booked.get(block["id"]) for block in spec["_flow"]},
     }
 
@@ -230,7 +230,7 @@ def code_of(spec: dict, state: dict) -> int:
 
 
 def render(st: dict, title: str = "") -> str:
-    lines = [f"{title}: {st['beaten_or_on_par']} of {st['of']} steps booked".lstrip(": ")]
+    lines = [f"{title}: {st['booked']} of {st['of']} steps booked".lstrip(": ")]
     for name, how in st["steps"].items():
         said = (
             "not run yet" if how is None else f"exit {how['rc']}" + (f", {how['status']}" if how.get("status") else "")
