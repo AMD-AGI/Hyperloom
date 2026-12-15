@@ -158,7 +158,7 @@ from hyperloom.scheduling.session_types import (
 from hyperloom.contracts.llm import CompletionFailed, CompletionReply
 from hyperloom.session.peers import Peers, PeerSetup
 from hyperloom.scheduling.prelude import roofline_ceiling
-from hyperloom.session.prelude_reader import MB_FRAMEWORK_REPO_ENV
+from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
 from hyperloom.scheduling.policy import SCHEDULING_POLICY, policy_version
 from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, StopCause, final_quota
 from hyperloom.session.reference import ReferenceSource
@@ -346,7 +346,7 @@ def framework(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The framework checkout the scheduler runs on, which a session roots on."""
 
     checkout = framework_checkout(tmp_path)
-    monkeypatch.setenv(MB_FRAMEWORK_REPO_ENV, str(checkout))
+    monkeypatch.setenv(GENERIC_FRAMEWORK_ROOT_ENV, str(checkout))
     return checkout
 
 
@@ -1071,7 +1071,7 @@ async def test_a_run_given_the_inferencex_checkout_briefs_its_launches_for_the_s
     briefed = {}
     for name, references in (("given", (given,)), ("without", ())):
         (tmp_path / name).mkdir()
-        monkeypatch.setenv(MB_FRAMEWORK_REPO_ENV, str(framework_checkout(tmp_path / name)))
+        monkeypatch.setenv(GENERIC_FRAMEWORK_ROOT_ENV, str(framework_checkout(tmp_path / name)))
         stage = _stage(tmp_path / name)
         stage.settings = replace(stage.settings, references=references)
         await stage.run()
@@ -2330,7 +2330,7 @@ def _killed_in_prelude(workspace: Path) -> dict[str, object]:
     on, and the time it died at and the root test it left as its last line. Run it in a process of its own."""
 
     framework = framework_checkout(workspace)
-    os.environ[MB_FRAMEWORK_REPO_ENV] = str(framework)
+    os.environ[GENERIC_FRAMEWORK_ROOT_ENV] = str(framework)
     stage = _stage(workspace)
     stage.toolbox_type = KilledInPreludeToolbox
     print(json.dumps({"root": str(stage.layout.root), "framework": str(framework)}), flush=True)
@@ -2360,7 +2360,7 @@ async def test_a_finish_over_a_session_killed_before_its_baseline_ends_with_no_c
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     left = await asyncio.to_thread(_in_a_process, f"_killed_in_prelude(Path({str(tmp_path / 'workspace')!r}))")
-    monkeypatch.setenv(MB_FRAMEWORK_REPO_ENV, str(left["framework"]))
+    monkeypatch.setenv(GENERIC_FRAMEWORK_ROOT_ENV, str(left["framework"]))
     root = Path(str(left["root"]))
     layout = SessionLayout(root)
     assert not layout.report.exists(), "the process died before CLOSE"
@@ -2394,7 +2394,7 @@ def _leave_before_final(workspace: Path) -> dict[str, object]:
     the time it ended at and the framework checkout it rooted on. Another account runs it through :func:`_as_account`."""
 
     framework = framework_checkout(workspace)
-    os.environ[MB_FRAMEWORK_REPO_ENV] = str(framework)
+    os.environ[GENERIC_FRAMEWORK_ROOT_ENV] = str(framework)
     judge.SETTLED_TESTS = 0
     stage = _stage(workspace)
     stage.scripts = SCRIPTS
@@ -2407,7 +2407,7 @@ def _finish_as_final_only(left: Mapping[str, object]) -> dict[str, object]:
     """FINAL and CLOSE over the session :func:`_leave_before_final` ``left``, read back as ``final-only`` reads it, as
     the account this process is: how it ended and the commit it chose."""
 
-    os.environ[MB_FRAMEWORK_REPO_ENV] = str(left["framework"])
+    os.environ[GENERIC_FRAMEWORK_ROOT_ENV] = str(left["framework"])
     judge.SETTLED_TESTS = 0
     persisted = persisted_run(Path(str(left["root"])))
     time = VirtualClock(float(str(left["now"])))

@@ -10,7 +10,11 @@ import os
 from typing import Any
 
 from hyperloom_common.env import env_bool
-from hyperloom.frameworks.framework_paths import framework_root_env_names, operator_benchmark_script
+from hyperloom.frameworks.framework_paths import (
+    GENERIC_FRAMEWORK_ROOT_ENV,
+    framework_root_env_names,
+    operator_benchmark_script,
+)
 
 log = logging.getLogger(__name__)
 
@@ -117,7 +121,7 @@ def _resolve_framework_repo_path(
 
 
 #: Source-root envs Hyperloom writes into a vLLM launch; vLLM reports them as unknown.
-VLLM_SOURCE_ROOT_ENVS: tuple[str, ...] = ("FRAMEWORK_REPO_PATH", "VLLM_REPO_PATH", "VLLM_DIR")
+VLLM_SOURCE_ROOT_ENVS: tuple[str, ...] = (GENERIC_FRAMEWORK_ROOT_ENV, "VLLM_REPO_PATH", "VLLM_DIR")
 
 
 def _vllm_image_source(bench: dict[str, Any], envs: dict[str, Any]) -> str:
@@ -198,5 +202,5 @@ def apply_scriptable_runtime_defaults(
     # later. Config envs are
     # applied on top of that inherited environment, so this is what actually
     # reaches the script.
-    envs["FRAMEWORK_REPO_PATH"] = repo_path
+    envs[GENERIC_FRAMEWORK_ROOT_ENV] = repo_path
     _publish_scriptable_repo_root("custom", repo_path)

@@ -64,7 +64,8 @@ from hyperloom.scheduling.prelude import (
     WarmStartSource,
     roofline_ceiling,
 )
-from hyperloom.session.prelude_reader import MB_FRAMEWORK_REPO_ENV, MB_FRAMEWORK_VERSION_ENV
+from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom.session.prelude_reader import MB_FRAMEWORK_VERSION_ENV
 from hyperloom.session.processes import ProcessRegistry
 from hyperloom.session.requests import SessionTests, integration_test_request
 from hyperloom.session.settings import InferenceXShape, RosterCaps, Workload
@@ -106,7 +107,7 @@ def framework(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The framework checkout the scheduler runs on, which the session roots on."""
 
     checkout = framework_checkout(tmp_path)
-    monkeypatch.setenv(MB_FRAMEWORK_REPO_ENV, str(checkout))
+    monkeypatch.setenv(GENERIC_FRAMEWORK_ROOT_ENV, str(checkout))
     return checkout
 
 
