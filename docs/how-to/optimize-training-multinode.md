@@ -85,7 +85,8 @@ or the depth drops the recipe's explicit pipeline layout.
 | Hidden, FFN and expert sizes, heads, sequence length, micro-batch, precision; TP, EP and CP when their groups fit in a node; the micro-batches each rank runs per step | The data-parallel width (and so the global batch); the depth, to the layers that fit |
 
 A shallower proxy cuts the model's MoE pattern to its last layers (a model's dense layers come first, so the proxy
-runs the layers of the fullest stages), and runs an even split of its layers. `--proxy-microbatches` runs the search
+runs the layers of the fullest stages), its first layer given over to one of each kind the cut would leave out (a
+proxy's loss and gradient checks cover only the layers it runs), and runs an even split of its layers. `--proxy-microbatches` runs the search
 proxy at fewer micro-batches per rank than the target: the same work per micro-batch in a shorter step, so each search
 run costs less, while the optimizer step and the gradient sync weigh more in it.
 

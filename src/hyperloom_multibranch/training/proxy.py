@@ -61,9 +61,11 @@ def pipeline_stages(pipeline_layout: str) -> tuple[int, int]:
 
 
 def moe_layers(pattern: str, num_layers: int) -> str:
-    """A model's per-layer MoE pattern (``"([0]*2+[1]*64)"``: 0 dense, 1 MoE) cut to its last ``num_layers`` layers,
-    in the same form: a model's dense layers come first, so a shallower proxy keeps the layers of its fullest
-    stages."""
+    """A model's per-layer MoE pattern (``"([0]*2+[1]*64)"``: 0 dense, 1 MoE) cut to ``num_layers`` layers, in the
+    same form: its last layers (a model's dense layers come first, so a shallower proxy keeps the layers of its fullest
+    stages), the first of them given over to one layer of each kind the cut would leave out. A proxy's loss and
+    gradient checks cover only the layers it runs: Inkling Large's 6-layer proxy of its last layers ran no dense
+    layer, and a change to the dense layers' gradients went unseen until 16 nodes."""
 
     terms = [_PATTERN.fullmatch(term) for term in pattern.replace(" ", "").strip("()").split("+")]
     if not all(terms):
@@ -71,8 +73,13 @@ def moe_layers(pattern: str, num_layers: int) -> str:
     kinds = [term[1] for term in terms if term for _ in range(int(term[2] or 1))]
     if num_layers > len(kinds):
         raise ValueError(f"{num_layers} layers from a pattern of {len(kinds)}")
+    cut = kinds[len(kinds) - num_layers :]
+    missing = [kind for kind in dict.fromkeys(kinds) if kind not in cut]
+    if len(missing) >= num_layers:
+        raise ValueError(f"{num_layers} layers cannot hold one of each of the pattern's kinds")
+    cut = [*missing, *cut[len(missing) :]]
     runs: list[list] = []
-    for kind in kinds[len(kinds) - num_layers :]:
+    for kind in cut:
         if runs and runs[-1][0] == kind:
             runs[-1][1] += 1
         else:

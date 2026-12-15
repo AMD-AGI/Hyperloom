@@ -87,15 +87,20 @@ def test_a_stage_proxy_of_the_target_runs_its_fullest_stage_s_moe_layers_on_one_
     proxy = build_proxy(target, 1, num_layers=6, microbatches=16)
     assert (proxy.proxy.pp, proxy.proxy.dp, proxy.proxy.global_batch, proxy.proxy.pipeline_layout) == (1, 8, 128, "")
     args = layout_args(proxy.proxy)
-    assert "--pipeline_model_parallel_layout None" in args and "--moe_layer_freq ([1]*6)" in args
+    assert "--pipeline_model_parallel_layout None" in args and "--moe_layer_freq ([0]*1+[1]*5)" in args
     said = " ".join(proxy.deviations)
     assert "16 of the target's 128 micro-batches per rank" in said and "not the target's pipeline layout" in said
 
 
-def test_a_moe_pattern_cut_to_a_shallower_depth_keeps_its_last_layers():
+def test_a_moe_pattern_cut_to_a_shallower_depth_keeps_its_last_layers_and_one_of_each_kind():
     assert moe_layers("([0]*2+[1]*64)", 66) == "([0]*2+[1]*64)"
     assert moe_layers("([0]*2+[1]*64)", 65) == "([0]*1+[1]*64)"
+    # The last 6 layers are all MoE: the first of them is given to a dense layer, so the proxy runs both kinds.
+    assert moe_layers("([0]*2+[1]*64)", 6) == "([0]*1+[1]*5)"
+    assert moe_layers("([1]*48)", 6) == "([1]*6)"
     assert moe_layers("([0]+[1]*3)", 4) == "([0]*1+[1]*3)"
+    with pytest.raises(ValueError, match="cannot hold one of each"):
+        moe_layers("([0]*2+[1]*64)", 1)
     with pytest.raises(ValueError, match="7 layers from a pattern of 4"):
         moe_layers("([0]+[1]*3)", 7)
     with pytest.raises(ValueError, match="not a per-layer MoE pattern"):
