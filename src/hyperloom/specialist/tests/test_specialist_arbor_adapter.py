@@ -36,7 +36,7 @@ from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom.session import base as session_base
 from hyperloom.session.base import freeze_session_base, served_launch
 from hyperloom.session.settings import Workload
-from hyperloom.specialist import arbor_adapter
+from hyperloom.specialist import arbor_adapter, arbor_dossier
 from hyperloom.specialist.agent_manifest import REFUSED_FILE, AgentManifest
 from hyperloom.specialist.agent_onboarding import PROFILE_FILE, make_ready, root_profile
 from hyperloom.specialist.agent_spec import AgentSpec
@@ -1486,7 +1486,7 @@ def test_a_workspace_its_agent_made_a_partial_clone_fetches_nothing_as_its_root_
 
     assert arbor_adapter._has_commit(workspace, spec.root)
     assert not arbor_adapter._has_commit(workspace, missing)
-    assert arbor_adapter._shipped(workspace) == frozenset()
+    assert arbor_dossier.shipped(workspace) == frozenset()
 
     assert not ran.exists(), ran.read_text()
     subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{missing}^{{commit}}"], cwd=workspace, check=False)

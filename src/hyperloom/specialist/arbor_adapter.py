@@ -55,7 +55,7 @@ import shlex
 import subprocess
 from collections.abc import Mapping
 from fnmatch import fnmatch
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -83,9 +83,21 @@ from hyperloom.measure.compile import (
     locate_installed_package,
 )
 from hyperloom.measure.surface import POINT_ENV_KEYS, REQUEST_ENV_KEYS, SURFACE_ENV_KEYS
-from hyperloom.repo.isolated_git import blank_driver_programs, trusting
 from hyperloom.specialist.agent_manifest import AgentManifest
 from hyperloom.specialist.agent_spec import AgentSpec
+from hyperloom.specialist.arbor_dossier import (
+    DOSSIER_DIR,
+    DOSSIER_INDEX,
+    MAP_FILE,
+    SESSION_DOSSIER_DIRS,
+    SET_MAP_FILE,
+    carry_dossier,
+    directory_name,
+    dossier_notes,
+    pass_dossier,
+    pinned_git,
+    set_map,
+)
 from hyperloom.specialist.component_agent import (
     MB_DIR,
     REVIEW_HOST,
@@ -101,8 +113,7 @@ from hyperloom.specialist.component_agent import (
     shell_line,
 )
 from hyperloom.specialist.worktree import SKIPPED
-from hyperloom_common.git_safety import git_argv, git_env
-from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs, write_shared_text
+from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
 from inference_suite.argv import remove_server_args, tokenize_server_args_preserving_json
 from inference_suite.contracts import RunStatus
 from inference_suite.contracts.layout import REPORT_FILE
@@ -241,19 +252,6 @@ INSTALL = (
     f" || {PYTHON} -m pip install --quiet claude-agent-sdk",
     f"{ARBOR_PYTHON} -c 'import arbor, yaml, claude_agent_sdk' || {{ {ARBOR_PYTHON} -c '{_SITE_UNREAD}'; exit 1; }}",
 )
-#: The file of a dossier pass's map, in its session.
-MAP_FILE = "directions.json"
-#: Where a map Arbor set and did not start is written as a map of its own, beside :data:`MAP_FILE` (:func:`set_map`).
-SET_MAP_FILE = "directions.set.json"
-#: What Arbor turns into one ``-`` when it makes a directory name of a campaign's identity (its ``chapters.slug``).
-_NOT_NAMED = re.compile(r"[^a-z0-9.]+")
-#: Where Arbor's dossier skill writes a dossier in its checkout and looks one up: a directory per dossier, with its
-#: index. Arbor ships dossiers of its own there, which git tracks.
-DOSSIER_DIR = "docs/dossier"
-DOSSIER_INDEX = "README.md"
-#: Where its agent writes a dossier when it works from its session: under :data:`DOSSIER_DIR` there, or under this.
-#: Which of the two is the agent's own choice, so a dossier is looked for in both.
-SESSION_DOSSIER_DIRS = (DOSSIER_DIR, "dossier")
 #: The keys of Arbor's component block; another is refused.
 BLOCK_KEYS = (
     "host",
@@ -323,8 +321,6 @@ _SHA = re.compile(r"[0-9a-fA-F]{7,40}")
 _OPERATORS = frozenset("();<>|&")
 #: The lines of a command's output a failure keeps, its end.
 _TAIL_LINES = 20
-#: How long a git command in an agent's checkout or workspace may take: it reads the index or one object.
-_GIT_TIMEOUT_S = 60.0
 #: The built files of an installed package, its compiled extensions among them: the source base's (:data:`SKIPPED`)
 #: but its bytecode, which Python writes again.
 BUILT = tuple(pattern for pattern in SKIPPED if pattern.startswith("*.") and pattern not in ("*.pyc", "*.pyo"))
@@ -497,94 +493,9 @@ def identity(spec: AgentSpec) -> str:
 
 def dossier_name(spec: AgentSpec) -> str:
     """The directory under :data:`DOSSIER_DIR` Arbor gives the dossier of ``spec``'s campaign: its identity as Arbor
-    makes a directory name of it (lower case, each run of characters other than letters, digits and the dot as one
-    ``-``, none at either end). Arbor looks for a run's dossier there alone, and tells its agent whether one is."""
+    makes a directory name of it (:func:`~hyperloom.specialist.arbor_dossier.directory_name`)."""
 
-    return _NOT_NAMED.sub("-", identity(spec).lower()).strip("-.") or "campaign"
-
-
-def carry_dossier(checkout: Path, dossier: Path, name: str = "") -> None:
-    """Copy ``dossier``, the one the session's dossier pass wrote, into ``checkout``'s :data:`DOSSIER_DIR` as
-    ``name``, the directory Arbor looks the branch's dossier up in (:func:`dossier_name`), or under its own name
-    without one: a branch run on a share of the pass's map has no bootstrap round to write its own. The agent that
-    wrote it named its directory as it chose, and under that name Arbor tells the branch's agent no dossier is there
-    yet. One already there stays."""
-
-    target = checkout / DOSSIER_DIR / (name or dossier.name)
-    if not dossier.is_dir() or target.exists():
-        return
-    for directory, _subdirectories, files in os.walk(dossier, followlinks=True):
-        made = target / Path(directory).relative_to(dossier)
-        make_shared_dirs(made)
-        for name in files:
-            copy_shared_file(Path(directory) / name, made / name)
-
-
-def dossier_notes(checkout: Path, dossier: str | None) -> tuple[str, ...]:
-    """A note for the branch when ``dossier``, the session's dossier pass's, is named but neither there nor already in
-    ``checkout``, as a copy an earlier start carried: :func:`carry_dossier` copies nothing then, and the branch runs
-    on its share with no dossier."""
-
-    if not dossier or Path(dossier).is_dir() or _written(checkout / DOSSIER_DIR, _shipped(checkout)):
-        return ()
-    return (f"the dossier pass's dossier {dossier} is not there: started without a dossier",)
-
-
-def pass_dossier(checkout: Path, session: Path) -> Path | None:
-    """The dossier a run in ``checkout`` wrote, a dossier pass's or a branch's: the newest directory with an index
-    under :data:`DOSSIER_DIR` of the checkout, where git does not track it (the ones it tracks are Arbor's own), or
-    in the run's ``session``, where its agent writes it when it works from there (:data:`SESSION_DOSSIER_DIRS`);
-    ``None`` when it wrote none."""
-
-    written = _written(checkout / DOSSIER_DIR, _shipped(checkout))
-    for directory in SESSION_DOSSIER_DIRS:
-        written.extend(_written(session / directory, frozenset()))
-    return max(written, key=lambda path: (path / DOSSIER_INDEX).stat().st_mtime, default=None)
-
-
-def _shipped(checkout: Path) -> frozenset[str]:
-    """The dossiers ``checkout`` ships, the ones git tracks under :data:`DOSSIER_DIR`, read with no program the
-    checkout's config names run (:func:`_pinned_git`): Arbor writes it."""
-
-    try:
-        listed = _pinned_git(checkout, "ls-files", "--", DOSSIER_DIR)
-    except (OSError, subprocess.SubprocessError):
-        return frozenset()
-    depth = len(PurePosixPath(DOSSIER_DIR).parts)
-    tracked = (PurePosixPath(line).parts for line in listed.stdout.splitlines())
-    return frozenset(parts[depth] for parts in tracked if len(parts) > depth)
-
-
-def _pinned_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """``git <args>`` in the repository at ``cwd``, an agent's checkout or workspace, which the agent writes: used
-    whoever owns it, with no program its config names run, its driver programs among them, no transport and no object
-    fetched behind the command (:mod:`~hyperloom.repo.isolated_git`).
-
-    Raises:
-        OSError: The config could not be read to blank its driver programs (nothing was run).
-        subprocess.SubprocessError: As ``subprocess.run``.
-    """
-
-    env = git_env()
-    trusted = trusting(cwd)
-    blanked = blank_driver_programs(cwd, env, *trusted)
-    return subprocess.run(
-        git_argv(*trusted, *blanked, *args),
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=_GIT_TIMEOUT_S,
-        check=False,
-    )
-
-
-def _written(root: Path, shipped: frozenset[str]) -> list[Path]:
-    """The directories of ``root`` with a dossier index, but for the ``shipped`` ones."""
-
-    if not root.is_dir():
-        return []
-    return [path for path in root.iterdir() if path.name not in shipped and (path / DOSSIER_INDEX).is_file()]
+    return directory_name(identity(spec))
 
 
 def validator_script(pack: Path, key: str, default: str) -> str:
@@ -1034,10 +945,10 @@ def _root_refusals(root: object, workspace: Path) -> list[str]:
 
 def _has_commit(workspace: Path, sha: str) -> bool:
     """Whether ``sha`` is a commit of the workspace, the agent's to write, asked with no program its config names
-    run (:func:`_pinned_git`)."""
+    run (:func:`~hyperloom.specialist.arbor_dossier.pinned_git`)."""
 
     try:
-        found = _pinned_git(workspace, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
+        found = pinned_git(workspace, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
     except (OSError, subprocess.SubprocessError):
         return False
     return found.returncode == 0 and bool(found.stdout.strip())
@@ -1059,27 +970,6 @@ def _plan_refusals(plan: object) -> list[str]:
     if not isinstance(directions, list) or not directions:
         return [f"component.plan {plan} holds no directions"]
     return []
-
-
-def set_map(session: Path) -> Path | None:
-    """The map a run in ``session`` set and did not start, written beside its map file as a map of its own that
-    :func:`split_directions` takes; ``None`` when the session holds none.
-
-    Arbor keeps a map its agent has written apart from the active one (``pending`` in its map file) until its next
-    iteration starts it, and a dossier pass exits ``mapped`` only then. A pass whose time ends between the two, or
-    that waits there for a profile, has written its map whole all the same: its directions are these."""
-
-    try:
-        document = json.loads((session / MAP_FILE).read_text(encoding=ENCODING))
-    except (OSError, ValueError):
-        return None
-    waiting = document.get("pending") if isinstance(document, dict) else None
-    directions = waiting.get("directions") if isinstance(waiting, dict) else None
-    if not isinstance(directions, list) or not directions:
-        return None
-    written = session / SET_MAP_FILE
-    write_shared_text(written, json.dumps({"directions": directions}, indent=1) + "\n")
-    return written
 
 
 async def split_directions(checkout: Path, map_file: Path, shares: int, out: Path) -> tuple[Path, ...]:
