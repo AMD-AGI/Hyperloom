@@ -184,8 +184,9 @@ A session has no kernel phase. A kernel-level change is a specialist's, made on
 its branch as a source patch or as a `knob_tune` sweep of a compile-time kernel
 parameter, and measured end to end like any other change. GEMM row tuning is
 removed. KernelForge (`forge-fuse`, `forge-loop`) is offered to the specialists
-only when `--dev-leases N` lends them dev sandboxes to run it in. GEAK is removed
-(see [Required: GEAK is removed](#required-geak-is-removed)).
+only when `--dev-leases N` lends them dev sandboxes to run it in. GEAK is no
+longer a kernel backend (see
+[Required: GEAK is no longer installed or a kernel backend](#required-geak-is-no-longer-installed-or-a-kernel-backend)).
 
 #### Session files and exit codes
 
@@ -723,19 +724,25 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   that answers `open: 0` leaves it empty, where before the scheduler also
   refilled it while a built-in direction had not been held.
 
-### Required: GEAK is removed
+### Required: GEAK is no longer installed or a kernel backend
 
-GEAK is no longer installed or run, and nothing selects a kernel backend:
-KernelForge is the only one.
+Hyperloom no longer installs GEAK, and nothing selects a kernel backend:
+KernelForge is the only one. GEAK runs only as a third-party agent, on a
+branch `--autonomous-agent` opens with a GEAK checkout, which the session
+launches and reads through GEAK's `interface/run_e2e.py` (see
+[GEAK on an autonomous branch](../how-to/run-multibranch.md#geak-on-an-autonomous-branch)).
 
 - `install.sh` no longer clones or pip-installs GEAK, fetches Node for it, or
   writes `GEAK_*` into the kernel-agent env file or `.env`. Drop `GEAK_REPO`,
-  `GEAK_REF`, `GEAK_ROOT`, `GEAK_E2E_RUNNER`, `GEAK_CLAUDE_MODEL`,
-  `GEAK_CLAUDE_BIN`, `GEAK_NODE_BIN`, `GEAK_CODEX_BIN`, `GEAK_AGENT_BACKEND`,
+  `GEAK_REF`, `GEAK_ROOT`, `GEAK_E2E_RUNNER`, `GEAK_CLAUDE_BIN`,
+  `GEAK_NODE_BIN`, `GEAK_CODEX_BIN`, `GEAK_AGENT_BACKEND`,
   `GEAK_AGENT_PROFILE`, `GEAK_AGENT_AUTO`, `GEAK_BASE_URL` and `GEAK_API_KEY`
-  from `.env` and your shell: nothing reads them, a `.env` no longer lends a
-  `GEAK_*` name, and `GEAK_API_KEY` is no longer treated as a retired
-  credential. A `GEAK@<sha>` or `InferenceX@<sha>` checkout an earlier
+  from `.env` and your shell: nothing reads them, and `GEAK_API_KEY` is no
+  longer treated as a retired credential. `GEAK_CLAUDE_MODEL` is the one
+  `GEAK_*` name still read, and the only one a `.env` lends: it names the
+  Claude model GEAK's own runs use on an autonomous branch, preflight sets it
+  from the Claude model in effect where it is unset, and the installer no
+  longer writes it. A `GEAK@<sha>` or `InferenceX@<sha>` checkout an earlier
   install left under `HYPERLOOM_CACHE_DIR` is no longer pruned; delete it by
   hand.
 - `HYPERLOOM_CLAUDE_CLI_PATH` is not read: drop it.
@@ -746,17 +753,10 @@ KernelForge is the only one.
   old scope (a local champion file such as
   `champions/conc=64,isl=1024,kernel_optimizer=forge,osl=1024,tp=8.json`) are
   not read; a new session files its records under the new scope.
-- `--autonomous-agent` with a GEAK checkout onboards it as any other source:
-  the onboarding model reads the checkout and writes its manifest, and
-  Hyperloom no longer sets GEAK's handoff, launch, budget or result reading. A
-  manifest's `config_source` no longer takes `where` or `unparsed`.
-- `--reference geak=DIR` is plain reference material, given with no
-  description of what it holds.
 - A rendered MLPerf point no longer carries `--served-model-name kimi-k3` in
   its server arguments, which only GEAK's handoff launched from; the round
   still serves the name `MLPERF_AGENTIC_MODEL` gives.
-- **Removed modules.** `hyperloom.common.agent_cli` and
-  `hyperloom_multibranch.specialist.geak_interface` are removed, and with them
+- **Removed modules.** `hyperloom.common.agent_cli` is removed, and with it
   these names: `KernelOptimizer` in `hyperloom_multibranch.scheduling.settings`;
   `forge_explicitly_enabled` in `hyperloom_common.env`; `is_rocr_level` in
   `hyperloom_common.visible_devices`; `resolve_e2e_runner` in
@@ -1660,7 +1660,7 @@ a blank number means the default. Check the launchers and environment files that
 * A confined or remote multi-branch sandbox gets the specialist's names: now also the AWS credentials and profile,
   `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every
   provider and gateway credential from it; a confined one still gets `HF_TOKEN` from its lease, as a measured child
-  does. A specialist also gets `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
+  does. A specialist also gets `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
 * A hosted runner no longer passes `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`, `ROLE_RANK`, `SLURM_*`,
   `OMPI_*`, `PMIX_*`, `PMI_*` or `TORCHELASTIC_*` to its benchmark children; a confined sandbox drops the scheduler
   prefixes too.

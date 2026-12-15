@@ -6,9 +6,10 @@
 A compile runs code the candidate controls (its sources, and the build's own scripts over them), so it must not share a
 process, a user or a network with the build service, which signs what the store holds. :class:`IsolatedBuilds` lays the
 tree in this process (nothing of the candidate runs then), hands it to a child process (:mod:`.child`) that runs under
-:class:`Isolation`, with none of this process's variables but ``PATH`` and the library search path ``LD_LIBRARY_PATH``
-(:data:`~hyperloom.measure.runner.native.recipes.CHILD_PASSED_ENV_NAMES`, whose absolute directories bubblewrap binds
-read-only), and reads back only what the child staged: its record, as untrusted data, and its output files, which the
+:class:`Isolation`, with none of this process's variables but ``PATH``, the library search path ``LD_LIBRARY_PATH``
+(whose absolute directories bubblewrap binds read-only) and the ROCm root variables ``ROCM_HOME``, ``CUDA_HOME``,
+``ROCM_PATH`` and ``HIP_PATH`` (:data:`~hyperloom.measure.runner.native.recipes.CHILD_PASSED_ENV_NAMES`; they are read,
+not bound, and resolve under the image's system roots), and reads back only what the child staged: its record, as untrusted data, and its output files, which the
 store copies by hash. The service then signs (:func:`~hyperloom.measure.
 runner.native.service.ensure_build`).
 
@@ -474,11 +475,14 @@ def _give(work: Path, uid: int) -> None:
 
 def _child_environment(work: Path) -> dict[str, str]:
     """The child's whole environment: ``PATH``, a home and temporary directory in ``work``, and this process's
-    :data:`~hyperloom.measure.runner.native.recipes.CHILD_PASSED_ENV_NAMES` where they are set; no other variable of this process (none of its credentials,
-    proxies, key paths or preloads).
+    :data:`~hyperloom.measure.runner.native.recipes.CHILD_PASSED_ENV_NAMES` where they are set (``LD_LIBRARY_PATH``
+    and the ROCm root variables); no other variable of this process (none of its credentials, proxies, key paths or
+    preloads).
 
     The image's torch may load a library only that search path names (a ROCm SDK's ``libamd_smi.so`` beside the
-    image's packages): without it the child's preflight cannot import torch, nor can the compile."""
+    image's packages): without it the child's preflight cannot import torch, nor can the compile. The ROCm root
+    variables are read, not bound: they name the toolchain of an image that installs ROCm as Python packages (no
+    ``/opt/rocm``), which resolves under the image's system roots the sandbox already binds."""
     return {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": str(work),

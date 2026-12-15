@@ -46,18 +46,21 @@ from hyperloom.measure.tests._recipes import COMMIT, IMAGE, git_patch, put_patch
 from hyperloom.contracts.toolbox import RequestRejected, WorkloadKind
 from hyperloom.toolbox import native_builds as native_builds_module
 from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup
-from hyperloom.toolbox.build_preflight import PreflightSite
+from hyperloom.toolbox.build_preflight import ImageUpstream, PreflightSite
 from hyperloom.toolbox.native_builds import (
     BUILD_GFX_ENV,
     BUILD_IMAGE_ROOT_ENV,
     BUILD_SIGNING_KEY_ENV,
     BUILD_SOURCES_ENV,
+    HIPBLASLT_KERNELS_ENV,
+    ROCBLAS_KERNELS_ENV,
     compiled_needs,
     native_builds,
 )
 from hyperloom.toolbox.pending_builds import BuildEnd, BuildHooks, PendingBuilds
 from hyperloom.toolbox.planner import HostedPlanner
 from hyperloom.toolbox.store_builds import StoreBuildDriver
+from hyperloom_common.rocm import ROCM_ROOT_VARIABLES
 from hyperloom.toolbox.tests import native_support as fake
 from hyperloom.toolbox.tests import vllm_support as vllm
 from hyperloom.toolbox.tests.helpers import FakeRepo, build, req
@@ -150,6 +153,13 @@ OTHER_IMAGE = "sha256:" + "d" * 64
 BASELINE = TestRequest(
     kind=TestKind.TEST, purpose=Purpose.BASELINE, branch_id="b1", parent_commit="c0", delta=RecipeDelta()
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_host_rocm_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake builds run without the host's ROCm root, which the build child is passed where it is set."""
+    for name in ROCM_ROOT_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
@@ -556,6 +566,28 @@ def test_a_configured_store_checks_the_host_with_what_it_was_given_and_refuses_w
     monkeypatch.setattr(native_builds_module, "build_preflight", not_ready)
     with pytest.raises(BuildStoreConfigError, match="setpriv is not on PATH"):
         native_builds(environ, LocalBlobStore(tmp_path / "blobs"), IMAGE)
+
+
+@pytest.mark.parametrize("rocm_packages", [True, False])
+def test_a_llamacpp_session_tells_the_runners_the_images_blas_kernels_where_its_rocm_is_python_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rocm_packages: bool
+) -> None:
+    environ = _configured(tmp_path, HYPERLOOM_BUILD_GFX="gfx1201")
+    libraries = tmp_path / "image" / "_rocm_sdk_libraries" / "lib"
+    kernels = {
+        ROCBLAS_KERNELS_ENV: str(libraries / "rocblas" / "library"),
+        HIPBLASLT_KERNELS_ENV: str(libraries / "hipblaslt" / "library" / "gfx1201"),
+    }
+    if rocm_packages:
+        for directory in kernels.values():
+            Path(directory).mkdir(parents=True)
+    monkeypatch.setattr(native_builds_module, "build_preflight", lambda site: [ImageUpstream("llamacpp", COMMIT, None)])
+
+    native = native_builds(environ, LocalBlobStore(tmp_path / "blobs"), IMAGE)
+
+    assert native is not None
+    told = {name: native.runner_envs[name] for name in kernels if name in native.runner_envs}
+    assert told == (kernels if rocm_packages else {})
 
 
 @pytest.mark.parametrize(
