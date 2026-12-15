@@ -171,6 +171,19 @@ if [ -n "$CACHE_ROOT" ]; then
   echo "export TRITON_CACHE_DIR=$CACHES/triton TORCHINDUCTOR_CACHE_DIR=$CACHES/inductor" >> "$OVERLAY/turbo.env"
 fi
 
+# FlyDSL's node-local caches start from what earlier runs of any node kept in $CACHES/flydsl, and give it what this
+# run built when it ends (saved below): Inkling's stage proxy took 106 s to its first step with Turbo's FlyDSL GEMMs on
+# a node that had not built them, 22 s on one that had. Each file is written beside its place and renamed into it, so
+# no reader sees a part of one and no lock is taken on the shared file system.
+keep_new() {
+  [ -d "$1" ] || return 0
+  (cd "$1" && find . -type f ! -name '*.lock' -print0) | while IFS= read -r -d '' file; do
+    [ -e "$2/$file" ] && continue
+    mkdir -p "$2/$(dirname "$file")" && cp "$1/$file" "$2/$file.$$" && mv "$2/$file.$$" "$2/$file"
+  done
+}
+if [ -n "${CACHES:-}" ]; then keep_new "$CACHES/flydsl" /tmp/hl-flydsl; fi
+
 # aiter (its Python, and the C++ and CK sources it compiles its kernels from at run time): the installed package,
 # unless the checkout's third_party/aiter differs from it; then a copy with the checkout's files laid over it, beside
 # primus_turbo in the overlay, whose kernels aiter compiles into $HL_ROOT/aiter-builds/<content> once for every
@@ -368,6 +381,7 @@ while [ -n "$STALL" ] && kill -0 "$RUN" 2>/dev/null; do
   fi
 done
 wait "$RUN" || { TRAINED=$?; echo "primus-cli exit $TRAINED" >&2; }
+if [ -n "${CACHES:-}" ]; then keep_new /tmp/hl-flydsl "$CACHES/flydsl" || true; fi
 if [ -f "$OUT/stalled" ]; then exit 124; fi
 # A multi-node run (NNODES, NODE_RANK) logs its iterations on the last rank, on the last node: the other nodes report
 # only whether their part of the training ended well.
