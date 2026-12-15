@@ -15,15 +15,19 @@ sets nothing.
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 from hyperloom_common.io import WriteOptions, atomic_write_bytes
-from hyperloom.common.outside_facts.rule_pack import DEFAULT_PACK_PATH, PACK_ENV, RulePackError, default_pack
+from hyperloom.common.outside_facts.rule_pack import (
+    DEFAULT_PACK_PATH,
+    PACK_ENV,
+    RulePackError,
+    default_pack,
+    pack_digest,
+)
 
 __all__ = ["rule_pack_envs"]
 
-_DIGEST_PREFIX = "sha256:"
 _SUFFIX = ".yaml"
 
 
@@ -43,13 +47,13 @@ def rule_pack_envs(directory: Path) -> dict[str, str]:
         raw = pack.path.read_bytes()
     except OSError as exc:
         raise RulePackError(f"rule pack {pack.path}: cannot be read to stage it for the sandboxes: {exc}") from exc
-    digest = _DIGEST_PREFIX + hashlib.sha256(raw).hexdigest()
+    digest = pack_digest(raw)
     if digest != pack.digest:
         raise RulePackError(
             f"rule pack {pack.path}: changed since this process read it ({pack.digest}, now {digest}); "
             "restart the session so that its sandboxes and its manifest read the same pack"
         )
-    staged = Path(directory) / (digest.removeprefix(_DIGEST_PREFIX) + _SUFFIX)
+    staged = Path(directory) / (digest.partition(":")[2] + _SUFFIX)
     if not staged.is_file() or staged.read_bytes() != raw:
         atomic_write_bytes(staged, raw, options=WriteOptions(make_parents=True))
     return {PACK_ENV: str(staged.resolve())}

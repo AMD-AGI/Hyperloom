@@ -44,6 +44,7 @@ __all__ = [
     "RulePackIdentity",
     "default_pack",
     "load_pack",
+    "pack_digest",
     "rule_pack_identity",
 ]
 
@@ -317,7 +318,12 @@ def load_pack(path: Path) -> RulePack:
         entries[_text(f"rule pack {path}", "an entry id", entry_id)] = _parse_entry(
             f"rule pack {path}: entry {entry_id!r}", raw_entry
         )
-    return RulePack(path, version, "sha256:" + hashlib.sha256(raw).hexdigest(), entries)
+    return RulePack(path, version, pack_digest(raw), entries)
+
+
+def pack_digest(raw: bytes) -> str:
+    """The digest a pack whose file holds ``raw`` is recorded under: ``sha256:<hex>``."""
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
 @functools.cache
