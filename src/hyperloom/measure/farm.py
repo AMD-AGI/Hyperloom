@@ -659,9 +659,6 @@ def launch_environment(config: dict[str, Any]) -> dict[str, Any]:
     bench = config.setdefault("benchmark", {})
     if not is_agentx(bench):
         return bench.setdefault("envs", {})
-    if not isinstance(bench["agentx"], dict):
-        # ``agentx: true`` or an enabling word carries no launch to write into; the mapping it becomes stays enabled.
-        bench["agentx"] = {"enabled": True}
     return bench["agentx"].setdefault("launch_overrides", {}).setdefault("env", {})
 
 

@@ -218,13 +218,10 @@ def configured_benchmark(env: Mapping[str, str] | None = None) -> dict[str, Any]
 
 
 def is_agentx(benchmark: Mapping[str, Any]) -> bool:
-    """Whether a ``benchmark`` block turns AgentX on: ``agentx`` is true, an enabling word, or a mapping not disabled."""
+    """Whether a ``benchmark`` block turns AgentX on: its ``agentx`` mapping, as the session writes it, is not
+    disabled."""
     value = benchmark.get(_AGENTX)
-    if isinstance(value, dict):
-        value = value.get("enabled", True)
-    if isinstance(value, str):
-        return value.strip().lower() in {"true", "enabled", "enable", "yes", "1"}
-    return value is True
+    return isinstance(value, Mapping) and value.get("enabled", True) is True
 
 
 def agentx_enabled(env: Mapping[str, str] | None = None) -> bool:

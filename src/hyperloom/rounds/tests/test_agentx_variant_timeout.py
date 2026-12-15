@@ -94,7 +94,7 @@ def test_a_canonical_cap_grows_with_the_concurrency_it_measures():
 
 def test_a_yaml_bound_agentx_run_without_the_env_is_granted_the_agentx_cap(tmp_path):
     config = tmp_path / "benchmark.yaml"
-    config.write_text(yaml.safe_dump({"benchmark": {"agentx": True}}), encoding="utf-8")
+    config.write_text(yaml.safe_dump({"benchmark": {"agentx": {"enabled": True}}}), encoding="utf-8")
     env = {"HYPERLOOM_BENCHMARK_CONFIG": str(config), "CONC": "20"}
     assert resolve_benchmark_timeouts(env)[1] == resolve_benchmark_timeouts(_canonical_env(CONC="20"))[1] > 7800.0
 

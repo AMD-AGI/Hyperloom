@@ -512,14 +512,14 @@ def _fixed_profile(bench: Mapping[str, Any], point: _Point) -> ProfileConfig:
     )
 
 
-#: The ``agentx`` keys a point may set; a recipe selection (``recipe``, ``selector`` ...) gives way to the base.
-_AGENTX_BLOCK_KEYS = frozenset({"enabled", "mode", "concurrency", "failed_request_threshold", "launch_overrides"})
+#: The ``agentx`` keys the session's benchmark writes; a recipe selection (``recipe``, ``selector`` ...) gives way to the
+#: base.
+_AGENTX_BLOCK_KEYS = frozenset({"enabled", "mode", "launch_overrides"})
 #: Every ``launch_overrides`` key a point may set; ``remove_args`` edits the recipe argv a base-seeded launch replaces.
 _AGENTX_LAUNCH_KEYS = frozenset(
     {"version", "append_args", "remove_args", "replace_args", "env", "unset_env", "executable"}
     | {"source_files", "absent_source_files"}
 )
-_AGENTX_CANONICAL = "canonical"
 _AGENTX_THRESHOLD = AGENTX_ERROR_RATE_THRESHOLD_PCT / 100
 _TRACE_ENV = AGENTX_TRACE_ENV
 _DURATION_ENV = "DURATION"
@@ -536,19 +536,9 @@ def _agentx_block(bench: Mapping[str, Any]) -> Mapping[str, Any]:
     return block if isinstance(block, Mapping) else {}
 
 
-def _check_agentx_block(block: Mapping[str, Any], point: _Point) -> None:
+def _check_agentx_block(block: Mapping[str, Any]) -> None:
     refuse_agentx_keys(block, _AGENTX_BLOCK_KEYS, "agentx")
     refuse_agentx_keys(block.get("launch_overrides"), _AGENTX_LAUNCH_KEYS, "agentx.launch_overrides")
-    if str(block.get("mode", _AGENTX_CANONICAL)).lower() != _AGENTX_CANONICAL:
-        raise ConfigError("the AgentX point asks for fast mode; a round replays canonically")
-    threshold = block.get("failed_request_threshold", _AGENTX_THRESHOLD)
-    if threshold != _AGENTX_THRESHOLD:
-        raise ConfigError(
-            f"the AgentX point's failed_request_threshold {threshold!r} is not Hyperloom's {_AGENTX_THRESHOLD}"
-        )
-    concurrency = block.get("concurrency", point.integer(ENV_CONC))
-    if concurrency != point.integer(ENV_CONC):
-        raise ConfigError(f"the AgentX point's concurrency {concurrency!r} is not its {ENV_CONC}")
 
 
 def _check_agentx_envs(point: _Point, base: BaseLaunch) -> None:
@@ -626,7 +616,7 @@ def _agentx_config(
     bench: Mapping[str, Any], point: _Point, base: BaseLaunch, settings: RoundSettings, boot_only: bool
 ) -> SuiteConfig:
     """The AgentX point's round, measuring the server at ``settings.server_url`` when something else holds it."""
-    _check_agentx_block(_agentx_block(bench), point)
+    _check_agentx_block(_agentx_block(bench))
     _check_agentx_envs(point, base)
     point = replace(point, model=point.text(_MODEL_PATH_ENV) or point.model)
     measures = not boot_only

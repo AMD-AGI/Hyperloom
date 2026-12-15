@@ -112,7 +112,7 @@ def _with_watchdog(config: dict[str, Any], seconds: int) -> bool:
     bench = config["benchmark"]
     if point.agentx:
         agentx = bench["agentx"]
-        raised = _raised_argv(list(point.agentx_launch.append_args), seconds) if isinstance(agentx, dict) else None
+        raised = _raised_argv(list(point.agentx_launch.append_args), seconds)
         if raised is None:
             return False
         agentx["launch_overrides"] = {**(agentx.get("launch_overrides") or {}), "append_args": raised}

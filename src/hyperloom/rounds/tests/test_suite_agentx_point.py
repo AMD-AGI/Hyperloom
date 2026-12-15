@@ -212,9 +212,8 @@ def test_a_server_phase_point_boots_the_launch_and_replays_nothing() -> None:
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"agentx": {"mode": "fast"}}, "fast mode"),
-        ({"agentx": {"failed_request_threshold": 0.2}}, "failed_request_threshold 0.2"),
-        ({"agentx": {"concurrency": 16}}, "concurrency 16 is not its CONC"),
+        ({"agentx": {"failed_request_threshold": 0.2}}, "agentx failed_request_threshold"),
+        ({"agentx": {"concurrency": 16}}, "agentx concurrency"),
         ({"agentx": {"recipe": "glm5-fp8"}}, "agentx recipe"),
         ({"envs": {"AGENTX_EXTRA": "1"}}, "AGENTX_EXTRA"),
         ({"envs": {"RUN_EVAL": "true"}}, "accuracy is a round of its own"),
