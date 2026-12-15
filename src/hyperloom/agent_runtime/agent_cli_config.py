@@ -29,6 +29,7 @@ from hyperloom.common.env_safety import (
     valid_env_key,
 )
 from hyperloom_common.child_env import BLOCKED_CHILD_ENV_NAMES
+from hyperloom_common.llm.codex_provider import PRIVATE_HEADER_ENV_PREFIX, toml_string
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 
@@ -63,7 +64,6 @@ _MCP_STDIO = "stdio"
 _CODEX_MCP_SERVER_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 _ENV_REFERENCE_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _CODEX_MCP_ENV_PREFIX = "HYPERLOOM_CODEX_MCP_ENV_"
-_CODEX_PROVIDER_ENV_PREFIX = "HYPERLOOM_CODEX_HTTP_HEADER_"
 _CODEX_MCP_RESERVED_ENV_NAMES: frozenset[str] = frozenset(
     {
         *AGENT_CLI_ENV_NAMES,
@@ -198,11 +198,6 @@ def load_mcp_servers(config_path: str | None) -> list[McpServer]:
     return loaded
 
 
-def _toml_string(value: str) -> str:
-    """Encode a string for the JSON-compatible subset of TOML."""
-    return json.dumps(str(value), ensure_ascii=False)
-
-
 def _resolve_env_references(value: str, *, source: Mapping[str, str], context: str) -> str:
     """Expand ``${NAME}`` references without reading them into generated config."""
 
@@ -245,7 +240,7 @@ def _codex_stdio_env_value(
     if (
         key in _CODEX_MCP_RESERVED_ENV_NAMES
         or key in protected_env_names
-        or key.startswith((_CODEX_PROVIDER_ENV_PREFIX, _CODEX_MCP_ENV_PREFIX))
+        or key.startswith((PRIVATE_HEADER_ENV_PREFIX, _CODEX_MCP_ENV_PREFIX))
     ):
         raise SpecialistAgentUnavailableError(
             f"Codex MCP server {name!r} env key {key!r} is reserved for specialist control or provider configuration"
@@ -312,7 +307,7 @@ def _codex_http_server_lines(
 ) -> tuple[list[str], int]:
     """Render one HTTP MCP server body, moving its header values into ``env_additions``; return the next index."""
     name = server.name
-    lines = [f"url = {_toml_string(server.url)}"]
+    lines = [f"url = {toml_string(server.url)}"]
     header_rows: list[tuple[str, str]] = []
     for header, raw_value in server.headers:
         value = _resolve_env_references(
@@ -331,7 +326,7 @@ def _codex_http_server_lines(
         header_rows.append((header, env_name))
     if header_rows:
         lines.extend(["", f"[mcp_servers.{name}.env_http_headers]"])
-        lines.extend(f"{_toml_string(header)} = {_toml_string(env_name)}" for header, env_name in header_rows)
+        lines.extend(f"{toml_string(header)} = {toml_string(env_name)}" for header, env_name in header_rows)
     return lines, header_index
 
 
@@ -358,7 +353,7 @@ def _codex_stdio_server_lines(
         if existing_value is None:
             env_additions[key] = resolved_value
         env_names.append(key)
-    lines = [f"command = {_toml_string(server.command)}"]
+    lines = [f"command = {toml_string(server.command)}"]
     lines.append(f"args = {json.dumps(list(server.args), ensure_ascii=False)}")
     if env_names:
         lines.append(f"env_vars = {json.dumps(env_names)}")
@@ -384,7 +379,7 @@ def write_private_codex_config(
     if developer_instructions:
         lines.extend(
             [
-                f"developer_instructions = {_toml_string(developer_instructions)}",
+                f"developer_instructions = {toml_string(developer_instructions)}",
                 "",
             ]
         )
