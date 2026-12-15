@@ -43,7 +43,6 @@ TRACE_TOOL = "trace"
 #: The workload the request carries: the request key and the benchmark environment variable of the profile test's own
 #: point it is read from (``toolbox/analysis.py``).
 WORKLOAD_HINTS = (("split_conc", ENV_CONC), ("split_isl", ENV_ISL), ("split_osl", ENV_OSL))
-_CAPTURE_KEYS = ("capture_folder", "graph_capture_path")
 #: How far above the trace input its ``profile`` directory may be (a trace file sits a level or two below it).
 _PROFILE_DEPTH = 3
 _ENCODING = "utf-8"
@@ -120,8 +119,7 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
     started = time.monotonic()
     trace_input = Path(str(payload["trace_input"])).expanduser().resolve()
     hints, workload = _workload(payload)
-    capture = next((Path(text).expanduser().resolve() for key in _CAPTURE_KEYS if (text := _text(payload, key))), None)
-    digest = analyse(trace_input, workload=workload, card=session_card(), capture=capture)
+    digest = analyse(trace_input, workload=workload, card=session_card())
     out_dir = session_dir / "trace"
     files = write_digest(digest, out_dir)
     return {
