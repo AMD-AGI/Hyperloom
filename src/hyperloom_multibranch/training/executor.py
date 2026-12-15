@@ -241,7 +241,29 @@ def result_of(outcome: RunOutcome, mode: str) -> Mapping[str, Any]:
         if kind is None or kind.failure is FailureClass.CANDIDATE:
             raise RunFailed(Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{TRAINING_FAILED}: {mode} run: {line}")
         raise RunFailed(Validity.MEASUREMENT_FAILED, kind.failure, f"{kind.reason}: {mode} run: {line}")
+    stages = stage_reserved_gb(outcome.node_dirs)
+    if stages:
+        peak = max(result.get("peak_mem_gb") or 0.0, *stages.values())
+        result = {**result, "stage_reserved_gb": stages, "peak_mem_gb": round(peak, 2)}
     return result
+
+
+#: Megatron's memory report, which the first rank of every pipeline stage but the last prints after its first
+#: iterations.
+_STAGE_MEMORY = re.compile(r"\[Rank (\d+)\] \(after \d+ iterations\) memory \(MB\).*max reserved: ([\d.]+)")
+
+
+def stage_reserved_gb(dirs: Sequence[Path]) -> dict[str, float]:
+    """The most memory each reporting rank's allocator reserved, by rank, from every node's log: a multi-node run's
+    result is its last node's, whose peak is the last stage's alone, and a pipeline's fullest stage is seldom the
+    last (Inkling Large's recipe at 16 nodes: 249 GB on stage 14, 237 on stage 15)."""
+
+    peaks: dict[str, float] = {}
+    logs = [directory / "train.log" for directory in dirs if (directory / "train.log").is_file()]
+    for found in (_STAGE_MEMORY.search(line) for log in logs for line in log.read_text(errors="replace").splitlines()):
+        if found:
+            peaks[found[1]] = max(peaks.get(found[1], 0.0), round(float(found[2]) / 1024, 2))
+    return dict(sorted(peaks.items(), key=lambda item: int(item[0])))
 
 
 def measure_round(result: Mapping[str, Any]) -> RoundValue:

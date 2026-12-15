@@ -217,3 +217,15 @@ def test_a_failed_run_s_reason_is_the_first_exception_raised_not_the_wrappers_th
     assert classify([tmp_path]) == (None, "AssertionError: assert self.lr_warmup_steps < self.lr_decay_steps")
     (tmp_path / "train.log").write_text("Traceback (most recent call last):\nValueError: bad layout\n")
     assert classify([tmp_path]) == (None, "ValueError: bad layout")
+
+
+def test_a_multi_node_run_s_peak_is_its_fullest_stage_s_from_every_node_s_log(tmp_path):
+    from hyperloom_multibranch.training.executor import stage_reserved_gb
+
+    line = "[Rank {rank}] (after {it} iterations) memory (MB) | allocated: 1.0 | max allocated: 2.0 | reserved: 3.0 | max reserved: {mb}"
+    for node, rank, peaks in ((0, 0, (100000, 141196)), (14, 112, (225998, 249386))):
+        (tmp_path / str(node)).mkdir()
+        (tmp_path / str(node) / "train.log").write_text(
+            "\n".join(line.format(rank=rank, it=it, mb=mb) for it, mb in enumerate(peaks, 1)) + "\n"
+        )
+    assert stage_reserved_gb([tmp_path / "14", tmp_path / "0"]) == {"0": 137.89, "112": 243.54}
