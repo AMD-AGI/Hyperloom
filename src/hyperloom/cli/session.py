@@ -210,6 +210,7 @@ from hyperloom.scheduling.hosted_run import (
     GrantDeadline,
     GrantEnd,
     HostedExit,
+    arm_grant_stop,
     campaign_spec,
     close_then_start,
     grant_deadline,
@@ -227,7 +228,6 @@ from hyperloom.scheduling.hosted_run import (
     run_argv,
     share_with_the_group,
     started_session,
-    stop_before_grant_ends,
     sweep_stop_reason,
     swept_session,
     take_over_earlier_session,
@@ -704,7 +704,9 @@ def _stop_before_grant_ends(host: HostInfo) -> None:
     """Arm this process's stop one CLOSE grace before ``host``'s grant ends (at once if passed; never untimed). What is
     left of the grant is read now, as the timer starts, not when the start was prepared: that took time of its own."""
 
-    stop_before_grant_ends(grant_deadline(host, datetime.now(timezone.utc)))
+    stop_after_sec = grant_deadline(host, datetime.now(timezone.utc)).stop_after_sec
+    if stop_after_sec is not None:
+        arm_grant_stop(max(0.0, stop_after_sec))
 
 
 def _hosted_settings(host: HostInfo, spec: CampaignSpec, session_hours: Callable[[float], float]) -> RunSettings:

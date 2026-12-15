@@ -619,13 +619,6 @@ def arm_grant_stop(seconds: float) -> threading.Timer:
     return timer
 
 
-def stop_before_grant_ends(deadline: GrantDeadline) -> None:
-    """Arm this process's stop one CLOSE grace before ``deadline``'s grant ends (at once if passed; never untimed)."""
-
-    if deadline.stop_after_sec is not None:
-        arm_grant_stop(max(0.0, deadline.stop_after_sec))
-
-
 @dataclass(frozen=True)
 class HostedExit:
     """How the run ended for good: its return code, and the stop reason its session reported or why it was refused."""
@@ -970,7 +963,6 @@ __all__ = [
     "run_argv",
     "share_with_the_group",
     "started_session",
-    "stop_before_grant_ends",
     "sweep_stop_reason",
     "swept_session",
     "take_over_earlier_session",

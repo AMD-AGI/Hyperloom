@@ -3481,7 +3481,7 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     for name in ("HYPERLOOM_MCP_PORT", "HYPERLOOM_MCP_TOKEN", "HYPERLOOM_EVENTS_DIR"):
         monkeypatch.delenv(name, raising=False)
     given.started(seconds_ago=600)
-    monkeypatch.setattr(hosted_run_module, "arm_grant_stop", given.stops.append)
+    monkeypatch.setattr(cli, "arm_grant_stop", given.stops.append)
     return given
 
 
@@ -4772,7 +4772,7 @@ def handed(agent_binaries: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         return 0
 
     monkeypatch.setattr(cli, "run_session", run_session)
-    monkeypatch.setattr(hosted_run_module, "arm_grant_stop", started.stops.append)
+    monkeypatch.setattr(cli, "arm_grant_stop", started.stops.append)
     monkeypatch.setattr(local_peers, "machine_cards", _no_local_cards)
     return started
 
