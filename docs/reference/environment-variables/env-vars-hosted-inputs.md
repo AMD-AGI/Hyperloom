@@ -11,11 +11,11 @@ it checks them once at start-up and names every missing or malformed variable in
 values), so a bad input stops the run before it starts. Which variables are required depends on what the run hosts; the run, state
 and input variables are always required except for a session started by hand on a grant handed to it
 (`hyperloom run --measurement hosted`), which needs the sandbox URLs and templates, `HYPERLOOM_SANDBOX_KEY_MEASUREMENT`,
-`HYPERLOOM_GRANT_LIMITS` (all four totals: a session refuses a grant that states only some of them),
+`HYPERLOOM_GRANT_LIMITS` (all four totals),
 `HYPERLOOM_RUN_CREATED_AT` and the source pair. A variable that is set is checked even when it is not
 required. A `hosted run` whose spec says `placement.measurement: local` measures on the app container's own cards:
-it needs no sandbox variable, key or source pair, and `HYPERLOOM_GRANT_LIMITS` is optional (its `max_runtime_sec`, when given,
-bounds the session together with the spec's `budget.max_hours`; see
+it needs no sandbox variable, key or source pair, and `HYPERLOOM_GRANT_LIMITS` is optional and may state `max_runtime_sec`
+alone (which bounds the session together with the spec's `budget.max_hours`; see
 [Run a hosted session on a new cluster](../../how-to/hosted-multibranch-new-cluster.md)).
 
 | Variable | Required | Description |
@@ -28,7 +28,7 @@ bounds the session together with the spec's `budget.max_hours`; see
 | `E2B_API_URL`<br>`E2B_SANDBOX_URL` | When a sandbox is hosted | Control-plane and data-plane `http(s)` URLs of the sandbox service, without credentials, query or fragment. |
 | `HYPERLOOM_SANDBOX_KEY_MEASUREMENT`<br>`HYPERLOOM_SANDBOX_KEY_DEV` | Per hosted role | The sandbox API key of each role. Credentials. |
 | `HYPERLOOM_SANDBOX_METADATA` | No | JSON object of string keys to string values, added as it is to the metadata of every sandbox create of the run, test (`measurement`) and `dev` sandboxes alike, next to the keys Hyperloom writes; for example `{"agent-sandbox.io/workspace": "my-gpu-workspace"}`. Hyperloom does not read the keys: what they do is the sandbox service's to decide. At most 16 entries, keys of 1 to 256 characters without whitespace or control characters, values of 1 to 1024 characters without control characters, 4096 bytes in all, no key twice (Hyperloom's own limits). A key Hyperloom writes or relies on cannot be supplied: `agent-sandbox.io/idempotency-key`, `pending-timeout`, `priority`, `avoid-nodes` and `async`, the platform-written `agent-sandbox.io/` keys (`node-name`, `signing-public-key`, `same-node`, `preferred-node`, `nodes`, `owner-user-id`, `cluster-kind`, `ssh-key-sealed`) and any key starting with `hyperloom.`. A malformed value or such a key stops the run at start-up, naming the variable and the key, never a value. Not a credential. Blank is unset; removed from the environment once read. |
-| `HYPERLOOM_GRANT_LIMITS` | No | JSON object of the totals the host granted the run: `max_sandboxes`, `max_gpus`, `max_runtime_sec` (whole numbers) and `gpu_hours` (a number), each at least 0 and each optional; other keys are ignored. A session needs all four totals or none, and one that lends dev sandboxes or runs autonomous agents needs them. Removed from the environment once read. |
+| `HYPERLOOM_GRANT_LIMITS` | No | JSON object of the totals the host granted the run: `max_sandboxes`, `max_gpus`, `max_runtime_sec` (whole numbers, each at least 1) and `gpu_hours` (a number above 0); other keys are ignored. It states all four totals or `max_runtime_sec` alone; any other set, or a total below those bounds, stops the run at start-up. A session measured in the grant's sandboxes refuses a grant of `max_runtime_sec` alone, and one of those that lends dev sandboxes or runs autonomous agents needs a grant. Removed from the environment once read. |
 | `HYPERLOOM_SOURCE_REPO`<br>`HYPERLOOM_SOURCE_SHA` | When the run starts measurement sandboxes (the application bootstrap always needs them) | The repository (`OWNER/NAME` or a git URL, no whitespace) and the full lowercase 40-hex commit id of the version the run executes; the sandbox runners fetch the same version. Checked when set; removed from the environment once read (the bootstrap script has already used them). |
 | `NODE_NAME`<br>`CLAW_SESSION_ID` | No | Physical node name and session id. The host-input reader leaves them in the environment for the code that reads them. |
 

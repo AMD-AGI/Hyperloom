@@ -259,7 +259,7 @@ script that cannot serve as the base ends the run the same way, naming why.
 Only a session that lends dev sandboxes (`multibranch.dev_leases`, `--dev-leases`) or runs autonomous agents
 (`multibranch.autonomous_agents`, `--autonomous-agent`) uses the `dev` template; a session with neither reads no `dev`
 template and starts whether or not the host gives it a `dev` key. A session that lends needs the grant's `dev` key
-(`HYPERLOOM_SANDBOX_KEY_DEV`), its limits (`HYPERLOOM_GRANT_LIMITS`), a `dev` template of the session's TP in
+(`HYPERLOOM_SANDBOX_KEY_DEV`), its limits (`HYPERLOOM_GRANT_LIMITS`, all four totals), a `dev` template of the session's TP in
 `HYPERLOOM_SANDBOX_TEMPLATES`, and a grant that fits one dev sandbox beside one test (`max_gpus` at least twice the TP,
 `max_sandboxes` at least 2); without any of them the run ends before it starts (exit code 2), naming what is missing,
 instead of being restarted. The session runs only processes in a `dev` sandbox: their
@@ -284,8 +284,8 @@ run in the app container, so the run needs no measurement or `dev` template, no 
   `HYPERLOOM_ACTIVE_IMAGE_DIGEST` name the image the app container runs, and the spec's `framework.image` must name it by
   that digest (`<repository>@sha256:<digest>`); any other image is refused (exit code 2), and missing pins end the run
   (exit code 1).
-- `HYPERLOOM_GRANT_LIMITS` is optional. Without it the spec's `budget.max_hours` bounds the session; with a
-  `max_runtime_sec`, the earlier of the two does. Its other totals are not read.
+- `HYPERLOOM_GRANT_LIMITS` is optional and may state `max_runtime_sec` alone. Without it the spec's `budget.max_hours`
+  bounds the session; with it, the earlier of that and its `max_runtime_sec` does. Its other totals are not read.
 - `HYPERLOOM_RUNNER_CACHE` is still required: the session stages its prompt sets and the inference_suite staging
   every test runs there.
 - `HYPERLOOM_JIT_STORE` is used as `hyperloom run` uses it: the tests in this container read the store,
