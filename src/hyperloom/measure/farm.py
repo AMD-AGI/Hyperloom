@@ -617,17 +617,13 @@ def prepend_base_bins(environ: MutableMapping[str, str]) -> None:
         _prepend_path(environ, bins, {})
 
 
-def _server_envs(point: BenchmarkPoint) -> Mapping[str, Any]:
-    return point.agentx_launch.env if point.agentx else point.envs
-
-
 def server_environment(config: Mapping[str, Any]) -> Mapping[str, Any]:
     """The variables the framework server of ``config`` is launched with, read-only (:func:`launch_environment` writes).
 
     An AgentX server is launched from ``agentx.launch_overrides.env``, never from ``benchmark.envs``;
     any other server gets ``benchmark.envs``.
     """
-    return _server_envs(BenchmarkPoint.from_document(config))
+    return BenchmarkPoint.from_document(config).server_envs
 
 
 def named_python(config: Mapping[str, Any]) -> str:
@@ -636,7 +632,7 @@ def named_python(config: Mapping[str, Any]) -> str:
     An AgentX server's interpreter can also be the ``executable`` its launch already carries.
     """
     point = BenchmarkPoint.from_document(config)
-    named = _server_envs(point).get("HYPERLOOM_FRAMEWORK_PYTHON")
+    named = point.server_envs.get("HYPERLOOM_FRAMEWORK_PYTHON")
     return str(named or (point.agentx_launch.executable if point.agentx else ""))
 
 

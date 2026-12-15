@@ -266,9 +266,9 @@ def launch_carriers(config: Mapping[str, Any]) -> tuple[Mapping[str, Any], str |
 
     point = BenchmarkPoint.from_document(config)
     if point.agentx:
-        return point.agentx_launch.env, " ".join(point.agentx_launch.append_args)
+        return point.server_envs, " ".join(point.agentx_launch.append_args)
     spec = framework_registry.FRAMEWORKS.get(point.framework.lower())
-    return point.envs, None if spec is None else str(point.envs.get(spec.extra_args_env, ""))
+    return point.server_envs, None if spec is None else str(point.server_envs.get(spec.extra_args_env, ""))
 
 
 #: The engine seed a measured launch runs with when neither the recipe nor the base launch names one. Unpinned, the engine

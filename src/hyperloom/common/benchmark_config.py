@@ -74,6 +74,11 @@ class BenchmarkPoint:
     server_ready_timeout_s: float | None
     rocprofv3_profiler: bool = False
 
+    @property
+    def server_envs(self) -> Mapping[str, Any]:
+        """The variables the server is launched with: an AgentX server's launch overrides, any other's ``envs``."""
+        return self.agentx_launch.env if self.agentx else self.envs
+
     @classmethod
     def from_document(cls, document: object, *, source: str = "the point") -> BenchmarkPoint:
         """Read the ``benchmark`` block of a loaded point YAML; ``source`` names it in a :class:`BenchmarkPointError`."""
