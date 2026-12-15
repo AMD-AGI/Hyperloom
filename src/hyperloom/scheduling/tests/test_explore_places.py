@@ -16,10 +16,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.contracts.lifecycle import SpecialistStatus
 from hyperloom.scheduling.explore import Explorer
 from hyperloom.scheduling.placement import HOME
-from hyperloom.scheduling.roster import BranchStatus, BranchStop, StopCause
+from hyperloom.scheduling.roster import BranchStatus, BranchStop
 from hyperloom.scheduling.tests.peer_fakes import GivenPlaces
 from hyperloom.scheduling.tests.test_branches import AGENT, NODE_B, NOW, OPEN_BY, Bench, _runs_started
 from hyperloom.session.tests.test_other_nodes import _places

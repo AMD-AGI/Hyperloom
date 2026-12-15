@@ -15,12 +15,13 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
+from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.contracts.fork import ShareRequest
 from hyperloom.scheduling.branches import BatchStart
 from hyperloom.scheduling.explore import Explorer, ExploreWindow
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.map_rounds import ROUND_OPENED, ROUND_TOO_LATE, MapRounds
-from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster, RoundSlots, StopCause
+from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster, RoundSlots
 from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.scheduling.tests.loop_doubles import HEAD, doubled_loop
 from hyperloom.scheduling.tests.test_branches import (
