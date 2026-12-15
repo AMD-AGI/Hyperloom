@@ -37,7 +37,10 @@ sets the device mask; a mask the caller passes is dropped.
 
 A node's container is the other kind of remote sandbox (:attr:`RemoteAgentSandbox.node_cards`): it shows every card of
 its node and may hold several branches, so a branch's commands are pinned to the cards the branch was given there
-(:func:`~hyperloom_common.visible_devices.pin_cards`), and each sandbox has a temporary directory of its own.
+(:func:`~hyperloom_common.visible_devices.pin_cards`), and each sandbox has a temporary directory of its own. Its home
+and its cache directory are in that one, on the node's own disk, and not below the root: only its logs, its
+scripts, its pid and exit files and the agent CLI's directory are in the session directory
+(:attr:`RemoteAgentSandbox.home`).
 """
 
 from __future__ import annotations
@@ -84,6 +87,8 @@ NODE_KILL_SECONDS = 12.0
 SANDBOX_TMP = "/tmp/hl"
 BIN_DIR, LOG_DIR, RUN_DIR, CACHE_DIR = "bin", "logs", "run", "cache"
 LAUNCHER, PROCS = "hl-launch.sh", "hl-procs.sh"
+#: Where, below its own directory, the agent CLI keeps a file for each of its running processes.
+CLI_PROCESS_DIR = "sessions"
 #: The scripts' mode: run by the sandbox's account, rewritten by none (a new leg's account replaces them by rename).
 _SCRIPT_MODE = 0o755
 #: How long a start waits, in tenths of a second, for the launcher to write its pid.
@@ -101,7 +106,7 @@ export PATH="${{HL_PATH_PREFIX:+$HL_PATH_PREFIX:}}$PATH"
 export PYTHONPATH="$HL_PYTHONPATH${{PYTHONPATH:+:$PYTHONPATH}}"
 root=$HL_ROOT
 unset HL_COMMAND HL_PATH_PREFIX HL_PYTHONPATH HL_ROOT HL_UMASK
-mkdir -p "$TMPDIR"
+mkdir -p "$TMPDIR" "$HOME" "$XDG_CACHE_HOME"
 if cd "$cwd" 2>>"$log"; then
   env "{MARKER}=$root" "{PROCESS_MARKER}=$root/$n" setsid bash -c "$command" >>"$log" 2>&1 </dev/null &
   child=$!
@@ -162,6 +167,24 @@ def _forwarded(name: str, secrets: bool) -> bool:
 def claude_config_dir(root: Path) -> Path:
     """Where the Claude CLI of the sandbox at ``root`` keeps its state and transcripts."""
     return root / HOME_DIR / STATE_DIRNAME
+
+
+def forget_cli_processes(config: Path) -> None:
+    """Remove what the agent CLI keeps of its own processes below its directory ``config``
+    (:data:`CLI_PROCESS_DIR`): a file for each process, a key of the process among them. They mean nothing once the
+    process has ended, and ``config`` is in the session directory, which is archived and may be served. Only for a
+    sandbox whose processes are known to have ended. The transcripts beside them are not touched: a link in the
+    directory's place is left alone, as is a directory in it, and a file that cannot be removed is left and logged."""
+
+    directory = config / CLI_PROCESS_DIR
+    if directory.is_symlink() or not directory.is_dir():
+        return
+    for entry in list(directory.iterdir()):
+        try:
+            if entry.is_symlink() or entry.is_file():
+                entry.unlink()
+        except OSError:
+            logger.warning("%s could not be removed", entry, exc_info=True)
 
 
 @dataclass
@@ -271,9 +294,24 @@ class RemoteAgentSandbox:
 
     @property
     def cache_root(self) -> Path:
-        """Where the sandbox's JIT and kernel caches go: below :attr:`root`, the only disk the remote sandbox and this
-        host share."""
-        return self.root / "cache"
+        """Where the sandbox's JIT and kernel caches go: below :attr:`root`, the only disk a platform's sandbox and
+        this host share; in a node's container on the node's own disk, below :attr:`tmp`, as :attr:`home` is."""
+        return self._own / CACHE_DIR
+
+    @property
+    def home(self) -> Path:
+        """The home of the sandbox's commands: below :attr:`root` in a platform's sandbox. In a node's container it
+        is on the node's own disk, below :attr:`tmp`: what a command keeps under its home and its cache directory
+        (AITER's builds, FlyDSL's and Triton's kernels, a compiled model) is thousands of files and no part of a
+        session's record, so neither is in the session directory, which is archived and may be served. They go with
+        the container, and with the temporary directory when a command empties it, so a later leg in another
+        container compiles again. The agent CLI's own directory stays below :attr:`root`
+        (:func:`claude_config_dir`), where this host reads its transcripts."""
+        return self._own / HOME_DIR
+
+    @property
+    def _own(self) -> Path:
+        return Path(self.tmp) if self.node_cards else self.root
 
     @property
     def tmp(self) -> str:
@@ -286,7 +324,9 @@ class RemoteAgentSandbox:
     def __post_init__(self) -> None:
         if self.node_cards and len(self.node_cards) != self.cards:
             raise ValueError(f"a sandbox of {self.cards} cards was given the cards {self.node_cards} of its node")
-        for name in (BIN_DIR, LOG_DIR, RUN_DIR, HOME_DIR, CACHE_DIR):
+        # A node's container makes its home and its cache directory itself, on its own disk (the launcher).
+        shared = (BIN_DIR, LOG_DIR, RUN_DIR) if self.node_cards else (BIN_DIR, LOG_DIR, RUN_DIR, HOME_DIR, CACHE_DIR)
+        for name in shared:
             make_shared_dirs(self.root / name)
         make_shared_dirs(claude_config_dir(self.root))
         start = max((int(log.name.split("-", 1)[0]) for log in (self.root / LOG_DIR).glob("*-*.log")), default=0)
@@ -301,12 +341,11 @@ class RemoteAgentSandbox:
         the same paths, so a program a command names there, ``python3`` among them, is the one a command here
         finds, before any of the same name on the container's own ``PATH``."""
 
-        home = self.root / HOME_DIR
         merged = {
             **self.forwarded,
-            "HOME": str(home),
+            "HOME": str(self.home),
             CONFIG_ENV: str(claude_config_dir(self.root)),
-            "XDG_CACHE_HOME": str(self.root / CACHE_DIR),
+            "XDG_CACHE_HOME": str(self.cache_root),
             "TMPDIR": self.tmp,
             # On the sandbox's own disk, not :attr:`cache_root`: the shared storage refuses the directory renames a
             # framework's JIT cache makes (SGLang's, :mod:`hyperloom.frameworks.traits.sglang`).
@@ -400,7 +439,8 @@ class RemoteAgentSandbox:
 
     async def stop(self) -> None:
         """Kill every process of the sandbox; one that ended has none left. A node's container ends nothing by itself,
-        so there the kill is confirmed (:func:`end_marked`).
+        so there the kill is confirmed (:func:`end_marked`), and what the agent CLI kept of its processes is then
+        removed from the session directory.
 
         Raises:
             NodeUnreached: In a node's container, when what the sandbox ran is not known to have ended.
@@ -451,7 +491,8 @@ async def end_marked(sandbox: Sandbox, root: Path, *, grace: float = GRACE_SECON
     """End every process in ``sandbox``, a node's container, that carries the mark of the sandbox rooted at ``root``,
     and return once none is left: SIGTERM, SIGKILL after ``grace``, then the marks are listed again. A call that does
     not reach the node, or leaves something alive, is made again, :data:`NODE_KILL_TRIES` in all. Safe to call again,
-    and for a root no sandbox was ever started in, which has nothing to end.
+    and for a root no sandbox was ever started in, which has nothing to end. Once nothing is left, what the agent CLI
+    kept of its processes below ``root`` is removed (:func:`forget_cli_processes`); never before.
 
     Raises:
         NodeUnreached: When no call confirmed that nothing carries the mark any more.
@@ -472,6 +513,7 @@ async def end_marked(sandbox: Sandbox, root: Path, *, grace: float = GRACE_SECON
             continue
         left = done.stdout.split()
         if done.exit_code == 0 and not left:
+            await asyncio.to_thread(forget_cli_processes, claude_config_dir(root))
             return
         why = f"processes {' '.join(left)} still carry its mark" if left else f"its kill exited {done.exit_code}"
     raise NodeUnreached(f"what ran in {root} is not known to have ended on {sandbox.sandbox_id}: {why}")
@@ -529,6 +571,7 @@ def _added_path(path: str) -> list[str]:
 
 
 __all__ = [
+    "CLI_PROCESS_DIR",
     "LOST",
     "PROCESS_MARKER",
     "RemoteAgentSandbox",
@@ -536,5 +579,6 @@ __all__ = [
     "claude_config_dir",
     "end_marked",
     "end_under",
+    "forget_cli_processes",
     "forwarded_env",
 ]

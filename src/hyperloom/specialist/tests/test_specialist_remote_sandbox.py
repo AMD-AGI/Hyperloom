@@ -5,6 +5,7 @@
 
 import asyncio
 import os
+import shutil
 import signal
 import stat
 import time
@@ -19,6 +20,7 @@ from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.specialist.agent_sandbox import TIMED_OUT
 from hyperloom.specialist.agent_watch import MARKER, marked_pids
 from hyperloom.specialist.remote_sandbox import (
+    CLI_PROCESS_DIR,
     LOST,
     PROCESS_MARKER,
     SANDBOX_TMP,
@@ -26,6 +28,7 @@ from hyperloom.specialist.remote_sandbox import (
     claude_config_dir,
     end_marked,
     end_under,
+    forget_cli_processes,
     forwarded_env,
 )
 from hyperloom.tests.subprocess_sandbox import SubprocessSandbox
@@ -154,6 +157,89 @@ def test_two_branches_in_one_nodes_container_have_a_temporary_directory_each(tmp
     assert one.tmp != other.tmp and one.tmp.startswith(f"{SANDBOX_TMP}-")
     assert one.env({})["TMPDIR"] == one.tmp and one.env({})[SGLANG_JIT_CACHE_ENV] == f"{one.tmp}/sglang-jit"
     assert _remote(tmp_path).tmp == SANDBOX_TMP
+
+
+async def test_a_branch_in_a_nodes_container_keeps_its_home_and_its_caches_on_the_nodes_own_disk(tmp_path):
+    """What a command keeps under its home and its cache directory is no part of a session's record, and thousands of
+    files: in a node's container neither is below the root, which is in the session directory. The agent CLI's
+    directory is, as this host reads its transcripts there."""
+    remote = RemoteAgentSandbox(
+        SubprocessSandbox(),
+        tmp_path / "sandbox",
+        (),
+        cards=1,
+        node_cards=(3,),
+        grace_seconds=1.0,
+        poll_seconds=0.05,
+        probe_seconds=0.0,
+    )
+    own = Path(remote.tmp)
+    kept = 'touch "$HOME/built" "$XDG_CACHE_HOME/compiled" "$CLAUDE_CONFIG_DIR/said" && env | sort'
+
+    try:
+        done = await remote.run(kept, tmp_path, {}, timeout=10)
+        made = sorted(entry.name for entry in own.iterdir())
+        held = (own / "home" / "built").is_file() and (own / "cache" / "compiled").is_file()
+    finally:
+        shutil.rmtree(own, ignore_errors=True)
+
+    lines = done.output.splitlines()
+    assert done.returncode == 0 and held and made == ["cache", "home"]
+    assert f"HOME={own / 'home'}" in lines and f"XDG_CACHE_HOME={own / 'cache'}" in lines
+    assert f"CLAUDE_CONFIG_DIR={claude_config_dir(remote.root)}" in lines
+    assert sorted(entry.name for entry in remote.root.iterdir()) == ["bin", "home", "logs", "run"]
+    assert [entry.name for entry in (remote.root / "home").iterdir()] == [".claude"]
+    assert (remote.home, remote.cache_root) == (own / "home", own / "cache")
+    platform = _remote(tmp_path / "platform")
+    assert (platform.home, platform.cache_root) == (platform.root / "home", platform.root / "cache")
+
+
+async def test_a_stopped_branch_in_a_nodes_container_leaves_no_file_of_the_agent_clis_processes(tmp_path):
+    """The agent CLI keeps a file for each of its processes below its directory, a key of the process among them, and
+    that directory is in the session directory. They are removed once the sandbox's processes are known to have
+    ended, not before; the transcripts beside them stay."""
+    remote = RemoteAgentSandbox(
+        SubprocessSandbox(),
+        tmp_path / "sandbox",
+        (),
+        cards=1,
+        node_cards=(3,),
+        grace_seconds=1.0,
+        poll_seconds=0.05,
+        probe_seconds=0.0,
+    )
+    config = claude_config_dir(remote.root)
+    kept = (
+        'mkdir -p "$CLAUDE_CONFIG_DIR/sessions" "$CLAUDE_CONFIG_DIR/projects/work" && '
+        'touch "$CLAUDE_CONFIG_DIR/sessions/7.ab.key" "$CLAUDE_CONFIG_DIR/sessions/7.json" '
+        '"$CLAUDE_CONFIG_DIR/projects/work/said.jsonl"'
+    )
+
+    try:
+        made = await remote.run(kept, tmp_path, {}, timeout=10)
+        running = await remote.start("sleep 300", tmp_path, {})
+        while_it_runs = sorted(entry.name for entry in (config / CLI_PROCESS_DIR).iterdir())
+        await remote.stop()
+        await _ended(running)
+    finally:
+        shutil.rmtree(remote.tmp, ignore_errors=True)
+
+    assert made.returncode == 0 and while_it_runs == ["7.ab.key", "7.json"]
+    assert list((config / CLI_PROCESS_DIR).iterdir()) == []
+    assert (config / "projects" / "work" / "said.jsonl").is_file()
+
+
+def test_a_link_in_the_place_of_the_agent_clis_process_directory_is_left_alone(tmp_path):
+    """An agent that put a link to its transcripts there loses none of them."""
+    config = tmp_path / ".claude"
+    (config / "projects").mkdir(parents=True)
+    (config / "projects" / "said.jsonl").touch()
+    (config / CLI_PROCESS_DIR).symlink_to(config / "projects")
+
+    forget_cli_processes(config)
+    forget_cli_processes(tmp_path / "no-such-directory")
+
+    assert (config / "projects" / "said.jsonl").is_file()
 
 
 def test_a_nodes_cards_that_are_not_as_many_as_the_sandboxs_are_refused(tmp_path):
