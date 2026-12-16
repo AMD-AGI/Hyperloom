@@ -16,7 +16,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 # Intentionally empty: the bare wheel carries no third-party runtime deps, so a
 # ``pip install --target`` workspace stays clean. Runtime deps come from the
-# ``llm`` and ``forge`` extras, installed by the packaged install.sh.
+# ``llm`` and ``runtime`` extras, installed by the packaged install.sh.
 dependencies = []
 
 [project.urls]
@@ -43,6 +43,12 @@ llm = [
 # only by naming it, so a deployment that does not is not made to carry it.
 deepseek = [
     "deepseek-harness-sdk>=0.2.2rc2",
+]
+# What the program itself imports. It is an extra and not a base dependency for the reason the base list is empty:
+# the wheel is installed into the workspace with ``pip install --target``, and the packaged install.sh installs the
+# extras into the environment.
+runtime = [
+    "PyYAML>=6.0",
 ]
 # Built-in kernel-opt agent (``kernelforge``). ``torch`` is deliberately absent:
 # the ROCm build is supplied by the container image and a bare specifier would
@@ -110,7 +116,7 @@ runner = [
     "tenacity",
 ]
 test = [
-    "hyperloom-inference_optimizer[llm,forge]",
+    "hyperloom-inference_optimizer[llm,forge,runtime]",
     "hyperloom-inference_optimizer[hosted]",
     "hyperloom-inference_optimizer[ci]",
     "pytest>=8.0",

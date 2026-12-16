@@ -4,7 +4,7 @@
 """The packaged install of a hosted run installs the ``hosted`` extra, named by the installed wheel's own metadata.
 
 A hosted image installs the wheel with ``--no-deps`` and runs the packaged install.sh, whose packaged branch installs
-only ``[llm,forge]``. ``ensure_hosted_extra`` adds the ``hosted`` extra's requirements, read off the installed
+only ``[llm,runtime]``. ``ensure_hosted_extra`` adds the ``hosted`` extra's requirements, read off the installed
 distribution's Requires-Dist so ``pyproject.toml`` stays their one source.
 
 The functions run as install.sh defines them, extracted from the real file. The interpreter is the real one started
@@ -198,12 +198,3 @@ def test_a_failed_pip_stops_the_install_by_name(tmp_path: Path) -> None:
 def test_the_step_runs_after_the_packaged_runtime_install() -> None:
     calls = re.findall(r"^(ensure_\w+)$", INSTALL_SH.read_text(encoding="utf-8"), re.M)
     assert calls[calls.index("ensure_inference_optimizer") + 1] == "ensure_hosted_extra", calls
-
-
-def test_the_forge_profiling_fallback_reads_its_extra_through_the_same_helper(tmp_path: Path) -> None:
-    rc, out, _ = _run(tmp_path, call="_installed_extra_requirements forge-profiling")
-    assert rc == 0 and END in out, out
-    declared = tomllib.loads((SOURCE_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    expected = {Requirement(spec).name for spec in declared["project"]["optional-dependencies"]["forge-profiling"]}
-    printed = {Requirement(line).name for line in out.splitlines() if line and not line.startswith(END)}
-    assert printed == expected

@@ -754,22 +754,20 @@ PY
     if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
       # The bare wheel ships with empty base deps, so the runtime set is
       # installed here: `llm` (the agents' LLM backends; openai-codex is the agent
-      # runtime an OpenAI-only deployment needs to run at all) and `forge` (the
-      # built-in kernel-opt agent, which ships in this wheel and used to be
-      # installed separately from a KernelForge checkout, and which pulls
-      # `llm` itself). PyYAML rides in on `forge`.
+      # runtime an OpenAI-only deployment needs to run at all) and `runtime` (what
+      # the program itself imports: PyYAML).
       #
       # Named by EXTRA, not by a hand-copied pin list. The list this replaces
       # restated seven specifiers from pyproject.toml with no sync mechanism:
       # raising a lower bound there left the packaged install path silently
-      # holding the old one. pip resolves `[llm,forge]` against the already
+      # holding the old one. pip resolves `[llm,runtime]` against the already
       # installed distribution -- verified to need no index for the top-level
       # package -- so this is a metadata read, not a reinstall.
       # REPO_ROOT is the `pip install --target` dir, which is not on the default
       # sys.path; without it pip misses the wheel and resolves it off the index.
       env PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
         "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" \
-        "hyperloom-inference_optimizer[llm,forge]"
+        "hyperloom-inference_optimizer[llm,runtime]"
     fi
     if "$PYTHON" -c "import claude_agent_sdk" >/dev/null 2>&1; then
       log "claude_agent_sdk OK"
@@ -777,7 +775,6 @@ PY
       warn "claude_agent_sdk not importable after runtime dep install (sessions will fail)"
       [ "$CHECK_ONLY" -eq 1 ] || die "claude_agent_sdk missing"
     fi
-    _check_kernelforge_ready
     return 0
   fi
   log "ensuring inference_optimizer package + claude_agent_sdk extras"
@@ -803,31 +800,6 @@ PY
   else
     warn "claude_agent_sdk not importable after install (sessions will fail)"
     [ "$CHECK_ONLY" -eq 1 ] || die "claude_agent_sdk missing"
-  fi
-  _check_kernelforge_ready
-}
-
-# Readiness probe for the built-in kernel-opt agent. It replaces the step that
-# pip-installed forge as a separate distribution from a KernelForge checkout
-# found via an env pointer: there is no checkout and no separate distribution
-# any more, so there is nothing to install -- only something to verify. The
-# three imports are the ones whose absence used to be found late:
-#   kernelforge.cli      forge-loop's entry point (the 2026-07-28 ModuleNotFoundError)
-#   kernelforge.workflows.forge_fusion   forge-fuse, which imports fine only if the tree is complete
-#   openai_codex         the agent runtime for an OpenAI-only deployment; without
-#                        it the provider fallback silently becomes a claude run
-#                        that dies at its first turn on "Not logged in"
-_check_kernelforge_ready() {
-  if "$PYTHON" -c "import kernelforge.cli, kernelforge.workflows.forge_fusion" >/dev/null 2>&1; then
-    log "kernelforge (built-in kernel-opt agent) OK"
-  else
-    warn "kernelforge not importable after install; forge kernel attempts will fail"
-    [ "$CHECK_ONLY" -eq 1 ] || die "kernelforge missing"
-  fi
-  if "$PYTHON" -c "import openai_codex" >/dev/null 2>&1; then
-    log "openai_codex OK"
-  else
-    warn "openai_codex not importable; an OpenAI-only deployment cannot construct the forge codex provider"
   fi
 }
 
@@ -879,7 +851,7 @@ PY
 
 # --- 1a. the `hosted` extra, on a hosted run of a packaged install ---
 # A hosted image installs the wheel with --no-deps and then runs this script, and
-# the packaged branch above installs only [llm,forge]: without this step a hosted
+# the packaged branch above installs only [llm,runtime]: without this step a hosted
 # run lacks what the `hosted` extra declares (the sandbox SDK among it). The
 # trigger is HYPERLOOM_STATE_DIR, which the hosted entry
 # requires on every run and nothing else sets. A source checkout already has the
@@ -911,426 +883,7 @@ ensure_hosted_extra() {
     || die "hosted extra: pip install failed; hosted measurement cannot sign, create sandboxes or archive results"
 }
 
-# --- 1b. forge GEMM tuning (`kernelforge gemm-tune`) ---
-# Nothing to install: the tuner is a subpackage of the kernelforge that ships in
-# this distribution, so `pip install -e "${REPO_ROOT}[test]"` above already put
-# it in place. It stays as a probe, because a partial install shows up here
-# rather than in the middle of a tuning run.
-ensure_forge_gemm_tune() {
-  # Ask whether the subcommand is REGISTERED, not merely whether the module
-  # imports. Tuning runs as `python -m kernelforge.cli gemm-tune run`, and a
-  # tree whose module imports fine while the command never registered passes an
-  # import probe and then dies mid-run on "No such command 'gemm-tune'".
-  # Registration happens at import, so main.commands is populated by then.
-  local probe='
-import sys
-import kernelforge.workflows.gemm_tune.pipeline  # noqa: F401
-from kernelforge.cli import main
-sys.exit(0 if "gemm-tune" in getattr(main, "commands", {}) else 1)
-'
-  if "$PYTHON" -c "$probe" >/dev/null 2>&1; then
-    log "kernelforge gemm-tune OK (subcommand registered)"
-  else
-    # die, not warn. When the tuner was a separate distribution resolved from a
-    # checkout, a miss meant "that optional side-install did not happen" and
-    # degrading was right. It now ships in the same wheel as everything else
-    # this script just verified, so a miss means that wheel is incomplete --
-    # the one condition an install script exists to refuse.
-    die "kernelforge gemm-tune is not runnable, but it ships in this wheel; the install is incomplete"
-  fi
-}
-
-# --- 1c. rocprof-compute (rocprofiler-compute) for the forge profiling stage ---
-# forge-loop's profiling stage prefers rocprof-compute (roofline / speed-of-light)
-# and only falls back to the thin rocprofv3 "PMC" path when the tool is absent.
-# KernelForge's resolve_rocpc() looks for the tool at
-# `<ROCM_PATH>/libexec/rocprofiler-compute/rocprof_compute_base.py`; the stock
-# vllm/sglang ROCm serving images ship rocprofv3 but NOT rocprofiler-compute, so
-# every forge run silently degrades to PMC (no roofline -> optimization-potential
-# is always estimable=NO). Two pieces are needed: the profiler's Python deps
-# (the `forge-profiling` extra, Step 0) and the system tool itself, which pip
-# cannot provide — it comes from the ROCm apt package (Step 1).
-#
-# This step is FAIL-SOFT by design: forge still works on the PMC path, so a
-# missing/failed rocprof-compute must NOT abort the install. Every branch logs
-# (with the concrete "profiling will degrade to PMC" consequence) so the
-# post-mortem observability question — "why did this run profile on PMC?" — is
-# answerable from the install log alone.
-# rocprof-compute's CSV converter (utils/utils.py, v3->v2) assumes pandas'
-# legacy 'object' string dtype. pandas>=3.0 defaults future.infer_string=True,
-# so the rocprofv3 counter CSV's Agent_Id ("Agent 9") is read as the new
-# StringDtype; the converter's `dtype == "object"` guard then skips its int
-# coercion and the subsequent Agent_Id<->Node_Id merge dies ("merge on str and
-# int64"). Every counter file is dropped -> rocprof-compute reports "No
-# profiling data found" -> forge silently degrades to the PMC path (no roofline;
-# optimization-potential estimable=NO). Nothing else in the stack needs
-# pandas>=3 (verified: no installed dist requires it), so <3 is conflict-free.
-#
-# rocprof-compute runs under the interpreter KernelForge's resolve_rocpc() picks:
-# it probes sys.executable, then /usr/bin/python3, then `python3` on PATH, and
-# uses the FIRST that can run `rocprof-compute --help`. We mirror that probe and
-# pin pandas in exactly THAT interpreter (not blindly $PYTHON), so the pin cannot
-# be a silent no-op and the log names the env that will actually run the tool.
-#
-# Two known, accepted deltas vs. resolve_rocpc() (neither is a correctness bug —
-# both fall back safely and only affect which interpreter gets pinned):
-#   * First candidate: we probe $PYTHON where resolve_rocpc probes the RUNTIME
-#     sys.executable. $PYTHON is install-time sys.executable and is the SAME
-#     interpreter forge runs under, so they agree.
-#     If a deployment splits install-time and runtime Python, the pin may land on
-#     a non-preferred interpreter — the fallback + warn below make that visible.
-#   * `--help` passing proves rocprof-compute's deps import, NOT that its CSV
-#     conversion works on this pandas; the pandas<3 pin (below) is what closes
-#     that gap. A deeper check (pandas major inside the probe) would belong in
-#     KernelForge's resolve_rocpc(), not here.
-#
-# Fail-soft: a pin failure must NOT abort the install — forge still runs on PMC.
-
-# Echo rocprof-compute's libexec dir, or non-zero if the tool is not installed.
-# Two layouts exist: the classic ROCm tree under $ROCM_PATH, and TheRock's pip
-# ROCm, which ships the profiler as its own `_rocm_profiler` wheel while
-# $ROCM_PATH points at the separate `_rocm_sdk_devel` package.
-_rocpc_libexec_dir() {
-  local root dir
-  for root in "${ROCM_PATH:-}" /opt/rocm; do
-    [ -n "$root" ] || continue
-    dir="${root%/}/libexec/rocprofiler-compute"
-    if [ -f "${dir}/rocprof_compute_base.py" ]; then
-      printf '%s\n' "$dir"
-      return 0
-    fi
-  done
-  dir="$("$PYTHON" - <<'PY' 2>/dev/null
-import importlib.util, os
-try:
-    spec = importlib.util.find_spec("_rocm_profiler")
-except Exception:
-    spec = None
-for root in list(getattr(spec, "submodule_search_locations", None) or []):
-    path = os.path.join(root, "libexec", "rocprofiler-compute")
-    if os.path.isfile(os.path.join(path, "rocprof_compute_base.py")):
-        print(path)
-        break
-PY
-  )" || dir=""
-  [ -n "$dir" ] || return 1
-  printf '%s\n' "$dir"
-}
-
-# Echo the installed `rocm` distribution version, or non-zero when ROCm is not
-# pip-packaged. Non-empty means TheRock's wheels, where the profiler is itself a
-# wheel and apt carries no such package at all, so apt can only ever fail there.
-_rocm_wheel_version() {
-  "$PYTHON" - <<'PY' 2>/dev/null
-import importlib.metadata
-print(importlib.metadata.version("rocm"))
-PY
-}
-
-# Echo the ROCm tree carrying rocprofiler-sdk, or non-zero when there is none.
-# Pip-packaged ROCm splits this across wheels and $ROCM_PATH does not always
-# point at the one that has it.
-_rocm_sdk_runtime_root() {
-  local root
-  root="$("$PYTHON" - <<'PY' 2>/dev/null
-import importlib.util, os
-for pkg in ("_rocm_sdk_devel", "_rocm_sdk_core"):
-    try:
-        spec = importlib.util.find_spec(pkg)
-    except Exception:
-        continue
-    for root in list(getattr(spec, "submodule_search_locations", None) or []):
-        if os.path.isdir(os.path.join(root, "lib", "rocprofiler-sdk")):
-            print(root)
-            raise SystemExit(0)
-PY
-  )" || root=""
-  [ -n "$root" ] || return 1
-  printf '%s\n' "$root"
-}
-
-# rocprofiler-sdk dlopens aqlprofile by its unversioned soname, which the
-# rocm-sdk-core wheel omits while shipping the versioned file. Without the link
-# the sdk aborts on SIGABRT mid-profile and hangs instead of reporting. Images
-# that do ship the soname are left alone.
-_ensure_aqlprofile_soname() {
-  local root lib
-  root="$(_rocm_sdk_runtime_root)" || return 0
-  lib="${root%/}/lib"
-  [ -e "${lib}/libhsa-amd-aqlprofile64.so" ] && return 0
-  [ -f "${lib}/libhsa-amd-aqlprofile64.so.1" ] || return 0
-  if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
-    log "would link libhsa-amd-aqlprofile64.so -> libhsa-amd-aqlprofile64.so.1 in ${lib}"
-    return 0
-  fi
-  if ln -s libhsa-amd-aqlprofile64.so.1 "${lib}/libhsa-amd-aqlprofile64.so" 2>/dev/null; then
-    log "rocprof-compute: linked the missing libhsa-amd-aqlprofile64.so soname in ${lib}"
-  else
-    warn "rocprof-compute: could not link libhsa-amd-aqlprofile64.so in ${lib}; profiling will abort in rocprofiler-sdk"
-  fi
-}
-
-# Home of the private venv analyze mode runs in. rocpc_profile.py derives the
-# same path, so the two sides need no handshake.
-_rocpc_venv_dir() {
-  printf '%s\n' "${ROCPC_VENV:-/opt/rocprof-compute-venv}"
-}
-
-# rocprof-compute's analyze mode refuses to run unless the exact pins in its own
-# requirements.txt are installed. Meeting them in the serving image would pull
-# numpy and pandas out from under torch, so they get a venv of their own. The
-# tool's file is the only source of truth: a copy kept here goes stale the next
-# ROCm release, which is how analyze broke in the first place.
-# Fail-soft: without the venv, analyze degrades, profiling still collects.
-_ensure_rocpc_analyze_venv() {
-  local libexec="$1" reqs venv venv_py
-  reqs="${libexec}/requirements.txt"
-  if [ ! -f "$reqs" ]; then
-    log "rocprof-compute: no ${reqs}; analyze needs no private venv here"
-    return 0
-  fi
-  venv="$(_rocpc_venv_dir)"
-  venv_py="${venv}/bin/python"
-  if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
-    log "would provision the rocprof-compute analyze venv at ${venv} from ${reqs}"
-    return 0
-  fi
-  if [ -x "$venv_py" ]; then
-    log "rocprof-compute: analyze venv already present at ${venv}"
-    return 0
-  fi
-  if ! "$PYTHON" -m venv "$venv" >/dev/null 2>&1; then
-    warn "rocprof-compute: could not create the analyze venv at ${venv}; analyze will degrade to the PMC path (profiling still collects counters)"
-    return 0
-  fi
-  if ! "$venv_py" -m pip install --quiet "${PIP_EXTRA[@]}" -r "$reqs"; then
-    warn "rocprof-compute: analyze venv deps from ${reqs} failed to install; analyze will degrade to the PMC path (profiling still collects counters)"
-    return 0
-  fi
-  log "rocprof-compute: analyze venv ready at ${venv}"
-}
-
-# Echo the interpreter resolve_rocpc() will run rocprof-compute under: the first
-# of $PYTHON (install-time sys.executable), /usr/bin/python3, PATH python3 that
-# can run `<libexec>/rocprof-compute --help`. Non-zero + no output if none do.
-_rocpc_effective_python() {
-  local libexec="$1" py seen=" "
-  for py in "$PYTHON" /usr/bin/python3 "$(command -v python3 2>/dev/null || true)"; do
-    [ -n "$py" ] || continue
-    case "$seen" in *" $py "*) continue ;; esac
-    seen="${seen}${py} "
-    if "$py" "${libexec}/rocprof-compute" --help >/dev/null 2>&1; then
-      printf '%s\n' "$py"
-      return 0
-    fi
-  done
-  return 1
-}
-
-# Print pandas version under $1 and exit: 0 => <3 (ok); 1 => >=3; 3 => absent.
-# Decided in Python (robust vs. bash numeric parsing under set -euo pipefail).
-_pandas_major_ge3() {
-  "$1" - <<'PY'
-import sys
-try:
-    import pandas
-except Exception:
-    sys.exit(3)
-print(pandas.__version__)
-sys.exit(1 if int(pandas.__version__.split(".")[0]) >= 3 else 0)
-PY
-}
-
-_ensure_pandas_lt3_for_rocpc() {
-  local py="${1:-$PYTHON}" ver rc why
-  if ver="$(_pandas_major_ge3 "$py")"; then rc=0; else rc=$?; fi
-
-  if [ "$rc" -eq 0 ]; then
-    log "rocprof-compute: pandas ${ver} is <3 under ${py} (compatible with rocprof-compute's CSV converter); no pin needed"
-    return 0
-  fi
-
-  # rc==1 (pandas>=3) OR rc==3 (pandas absent): pin pandas<3 in the interpreter
-  # that runs rocprof-compute. This runs LAST in install.sh (after every
-  # pip-installing step), so no later step can re-pull pandas>=3, and the re-check
-  # below is the final, truthful state.
-  if [ "$rc" -eq 3 ]; then
-    why="pandas not yet installed"
-  else
-    why="pandas ${ver} (>=3) breaks rocprof-compute's CSV converter (Agent_Id StringDtype)"
-  fi
-
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    warn "rocprof-compute: ${why} (interpreter ${py}); check-only — would pin 'pandas>=2.2.3,<3'. Until fixed, forge profiling degrades to the PMC path."
-    return 0
-  fi
-  if [ "$DRY_RUN" -eq 1 ]; then
-    log "would run: ${py} -m pip install 'pandas>=2.2.3,<3'  (${why})"
-    return 0
-  fi
-
-  log "rocprof-compute: ${why}; installing 'pandas>=2.2.3,<3' into ${py}"
-  "$py" -m pip install --quiet "${PIP_EXTRA[@]}" 'pandas>=2.2.3,<3' \
-    || warn "rocprof-compute: 'pip install pandas>=2.2.3,<3' failed under ${py}; forge profiling will stay on the PMC path. Check pip/network."
-
-  # Re-check the SAME interpreter, at the END of install.sh, so the logged
-  # outcome reflects what forge will actually import at runtime.
-  if ver="$(_pandas_major_ge3 "$py")"; then rc=0; else rc=$?; fi
-  if [ "$rc" -eq 0 ]; then
-    log "rocprof-compute: pandas ${ver} in ${py}; forge profiling can use rocprof-compute (roofline)"
-  else
-    warn "rocprof-compute: pandas still incompatible in ${py} (version='${ver}', rc=${rc}); forge profiling will degrade to the PMC path."
-  fi
-  return 0
-}
-
-ensure_rocprof_compute() {
-  # Unconditional: rocprof-compute (~11 MB) + pandas<3 are only useful for
-  # forge but harmless otherwise (pandas<3 is conflict-free).
-  #
-  # This used to be gated on the presence of a KernelForge checkout. Vendoring
-  # forge in removed the checkout, which would have turned the gate into a
-  # permanent skip: roofline profiling silently uninstalled on every pod.
-  log "rocprof-compute: ensuring roofline profiling deps"
-
-  local rocm_root libexec rocm_ver
-  rocm_root="${ROCM_PATH:-/opt/rocm}"
-  libexec="$(_rocpc_libexec_dir)" || libexec=""
-
-  # --- Step 0: the profiler's Python dependencies ---
-  # The tool is a Python program: without dash/kaleido/matplotlib/plotille/tqdm
-  # and friends it does not run at all. These live in the `forge-profiling`
-  # extra. The comment above used to claim the KernelForge root install pulled
-  # them in as base deps; it did not — they were in KernelForge's own
-  # `profiling` extra, which that install never requested, so this has been
-  # missing on every pod. Fail-soft like the rest of this function.
-  # `-e`, matching the `pip install -e "${REPO_ROOT}[test]"` further up. pip
-  # compares the editable marker in direct_url.json, so a non-editable install
-  # of the same local path is a *mismatch* and pip reinstalls: the editable
-  # install is replaced by a copy, source edits stop taking effect, and every
-  # setup pays a full wheel build of a tree that vendoring doubled in size.
-  # Asking for the same shape leaves the install in place and resolves only
-  # the extra.
-  #
-  # Installed by default, with an opt-out rather than an opt-in: an opt-in
-  # reproduces the bug this block exists to fix -- profiling silently degrading
-  # to the PMC path on every pod that did not know to ask. `SKIP_FORGE_PROFILING=1`
-  # is for environments that cannot afford ~20 extra wheels (kaleido and
-  # astunparse are exact pins carried over from rocprofiler-compute's own
-  # requirements.txt), or that already have them.
-  if [ "${SKIP_FORGE_PROFILING:-0}" = "1" ]; then
-    log "rocprof-compute: SKIP_FORGE_PROFILING=1 — skipping the forge-profiling extra; profiling degrades to the PMC path"
-  elif [ "$CHECK_ONLY" -eq 1 ]; then
-    warn "rocprof-compute: check-only — would install -e '${REPO_ROOT}[forge-profiling]'"
-  elif [ "$DRY_RUN" -eq 1 ]; then
-    log "would run: ${PYTHON} -m pip install -e '${REPO_ROOT}[forge-profiling]'"
-  elif [ -n "${REPO_ROOT:-}" ] && [ -f "${REPO_ROOT%/}/pyproject.toml" ]; then
-    "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[forge-profiling]" \
-      || warn "rocprof-compute: installing the forge-profiling extra failed; profiling will degrade to the PMC path. Check pip/network."
-    # pip installs the editable distribution again for the extra; the path file is written for that install too.
-    write_checkout_path_file || warn "rocprof-compute: could not put the checkout's package folders on Python's path"
-  else
-    # No source tree to extend, so name the extra's requirements rather than
-    # the distribution: `pip install hyperloom-inference_optimizer[...]` would
-    # resolve the *distribution* against an index and could overwrite the
-    # installation now running with a published build of a different version.
-    # Reading Requires-Dist off the installed metadata asks for exactly the
-    # profiling dependencies and can touch nothing else.
-    local reqs
-    reqs="$(_installed_extra_requirements forge-profiling 2>/dev/null)" || reqs=""
-    if [ -n "$reqs" ]; then
-      # shellcheck disable=SC2086 -- one requirement per line, split intended
-      "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" $reqs \
-        || warn "rocprof-compute: installing the forge-profiling extra failed; profiling will degrade to the PMC path. Check pip/network."
-    else
-      warn "rocprof-compute: could not read the forge-profiling requirements from installed metadata; profiling will degrade to the PMC path"
-    fi
-  fi
-
-  # --- Step 1: ensure the rocprof-compute tool exists ---
-  # Idempotent: skip the install when the tool is already present in either layout.
-  if [ -n "$libexec" ]; then
-    log "rocprof-compute already present at ${libexec}"
-  elif [ "$CHECK_ONLY" -eq 1 ]; then
-    warn "rocprof-compute not found under ${rocm_root} or the _rocm_profiler wheel (check-only; would install rocprofiler-compute). Forge profiling would degrade to the PMC path."
-  elif [ "$DRY_RUN" -eq 1 ]; then
-    if rocm_ver="$(_rocm_wheel_version)" && [ -n "$rocm_ver" ]; then
-      log "would run: ${PYTHON} -m pip install --extra-index-url https://stable.repo.amd.com/rocm/whl-next 'rocm-profiler==${rocm_ver}'"
-    else
-      log "would run: apt-get install -y --no-install-recommends rocprofiler-compute"
-    fi
-  elif rocm_ver="$(_rocm_wheel_version)" && [ -n "$rocm_ver" ]; then
-    # Wheel-ROCm stack. Pin the profiler to the SDK version already installed:
-    # asking for the `rocm` metapackage instead lets pip re-resolve the whole
-    # SDK and, on the py3.12 images, silently reinstall rocm-sdk-core at an
-    # older version than the one torch is built against. --extra-index-url,
-    # never --index-url: that would replace the image's own configuration,
-    # which on some images is the only route to this package.
-    log "installing rocprofiler-compute (forge profiling backend) via pip: rocm-profiler==${rocm_ver}"
-    "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" \
-      --extra-index-url https://stable.repo.amd.com/rocm/whl-next "rocm-profiler==${rocm_ver}" \
-      || warn "rocprof-compute: pip install 'rocm-profiler==${rocm_ver}' failed; forge profiling will degrade to the PMC path. Check pip/network access to the ROCm index."
-    libexec="$(_rocpc_libexec_dir)" || libexec=""
-    if [ -n "$libexec" ]; then
-      log "rocprof-compute installed OK: ${libexec} present"
-    else
-      warn "rocprof-compute: pip install produced no ${rocm_root} or _rocm_profiler layout; forge profiling will degrade to the PMC path (no roofline; optimization-potential estimable=NO)."
-    fi
-  elif ! command -v apt-get >/dev/null 2>&1; then
-    # No apt (RHEL/Alpine/etc.): cannot install the system package here.
-    warn "rocprof-compute: apt-get unavailable; cannot install rocprofiler-compute. Forge profiling will degrade to the PMC path (no roofline; optimization-potential estimable=NO). Bake rocprofiler-compute into the image to enable roofline profiling."
-  else
-    log "installing rocprofiler-compute (forge profiling backend) via apt into ${rocm_root}"
-    # Fail-soft throughout: never let apt failures (locked dpkg, offline mirror,
-    # missing package) abort the install. Capture output to a log so a failure is
-    # diagnosable (do not swallow apt errors). Try once, refresh index, retry.
-    local apt_log="${TMPDIR:-/tmp}/rocpc_apt_$$.log"
-    export DEBIAN_FRONTEND=noninteractive
-    if ! apt-get install -y --no-install-recommends rocprofiler-compute >"$apt_log" 2>&1; then
-      apt-get update -qq >>"$apt_log" 2>&1 || true
-      apt-get install -y --no-install-recommends rocprofiler-compute >>"$apt_log" 2>&1 || true
-    fi
-    # Verify against the SAME path KernelForge's resolve_rocpc() checks.
-    libexec="$(_rocpc_libexec_dir)" || libexec=""
-    if [ -n "$libexec" ]; then
-      log "rocprof-compute installed OK: ${libexec} present"
-    else
-      warn "rocprof-compute install did not produce a rocprofiler-compute layout under ${rocm_root}; forge profiling will degrade to the PMC path (no roofline; optimization-potential estimable=NO). apt output tail (check ROCm repo access / package name for this ROCm version):"
-      # Guard BOTH the missing-file case and pipefail: if the redirect above never
-      # created $apt_log (e.g. an unwritable TMPDIR), a bare `tail | while` exits
-      # non-zero and set -euo pipefail would abort install.sh — the very
-      # fail-soft invariant this diagnostic exists to serve. Only tail when the
-      # file exists, and swallow any residual pipe failure.
-      if [ -f "$apt_log" ]; then
-        tail -n 6 "$apt_log" 2>/dev/null | while IFS= read -r _ln; do warn "  apt| ${_ln}"; done || true
-      fi
-    fi
-    rm -f "$apt_log" 2>/dev/null || true
-  fi
-
-  # --- Step 2: pin pandas<3 for rocprof-compute's CSV converter ---
-  # Pin in the interpreter resolve_rocpc() will actually run the tool under (probe
-  # mirrors KernelForge). Runs when the tool is present; in check/dry-run we
-  # surface the plan against $PYTHON even before the tool exists.
-  if [ -n "$libexec" ]; then
-    _ensure_aqlprofile_soname
-    _ensure_rocpc_analyze_venv "$libexec"
-    local rocpc_py
-    if rocpc_py="$(_rocpc_effective_python "$libexec")"; then
-      [ "$rocpc_py" = "$PYTHON" ] \
-        || log "rocprof-compute: resolve_rocpc will run under ${rocpc_py} (not \$PYTHON=${PYTHON}); pinning pandas there"
-    else
-      rocpc_py="$PYTHON"
-      warn "rocprof-compute: could not confirm which interpreter runs 'rocprof-compute --help'; pinning pandas in \$PYTHON=${PYTHON} (best effort — verify forge's runtime interpreter has pandas<3)"
-    fi
-    _ensure_pandas_lt3_for_rocpc "$rocpc_py"
-  elif [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
-    _ensure_pandas_lt3_for_rocpc "$PYTHON"
-  fi
-  return 0
-}
-
-# --- 1d. bubblewrap for Codex's workspace-write sandbox ---
+# --- 1b. bubblewrap for Codex's workspace-write sandbox ---
 # Codex specialists refuse to run without a working bwrap and never fall
 # back to bypass; the stock vllm/sglang ROCm images ship none. Fail-soft: Claude
 # and bypass deployments do not need it, and preflight gates the Codex case.
@@ -1589,7 +1142,6 @@ ensure_agent_tools() {
 
 ensure_inference_optimizer
 ensure_hosted_extra
-ensure_forge_gemm_tune
 # Hold the install lock for the whole mirror-mutating region (the
 # InferenceSuite staging fetch).
 acquire_install_lock
@@ -1600,11 +1152,6 @@ activate_vllm_image_source
 ensure_agent_tools
 persist_vllm_image_source_env
 ensure_bubblewrap
-# rocprof-compute + pandas<3 pin runs LAST — strictly AFTER every pip-installing
-# step (nothing below installs packages). This makes
-# the pandas<3 pin the final word (no later `pip install` can re-pull pandas>=3)
-# and its own re-check the truthful end state, not a premature false-positive.
-ensure_rocprof_compute
 
 # Runtime caches a framework checkout writes into itself without ignoring them.
 IMAGE_BASELINE_RUNTIME_CACHES=("aiter/jit/flydsl_cache/")
