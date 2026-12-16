@@ -2787,7 +2787,7 @@ unknown keys must accept both.
 * **It enters at FINAL alone** when the session's EXPLORE had ended and its FINAL was cut. Before, it ran EXPLORE
   again first, and ended at once with no FINAL when the deadline had passed; `final-only` was the way to finish
   such a session, and still works.
-* **It is admitted over a session that chose in FINAL when its concurrency sweep is still to run,** and runs the
+* **It is admitted over a session that closed after FINAL chose, when its concurrency sweep is still to run,** and runs the
   sweep alone. Before, it was refused with exit 2 ("already chose in FINAL"), which a session that chose and whose
   sweep is over still gets.
 * **It does not ask again for a review that was decided,** while the map and the dossier are unchanged. A launcher

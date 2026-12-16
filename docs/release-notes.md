@@ -110,8 +110,8 @@ it.
 
 - **The concurrency sweep is the last block of a session's flow and goes on across legs.** In a leg that is told
   its time the sweep starts no point that would end later than one CLOSE grace before that time, and with points
-  left the command exits 75 though the session has ended and chosen. `hyperloom run --resume` over a session whose
-  phases are over and whose sweep is left is then admitted, though FINAL chose, and runs the sweep alone: before,
+  left the command exits 75 though the session has ended and chosen. `hyperloom run --resume` over a session that
+  closed after FINAL and whose sweep is left is then admitted, though FINAL chose, and runs the sweep alone: before,
   it was refused (exit 2), and in a chain of jobs the scheduler's wall cut the sweep and nothing ran the rest. A
   sweep's report marks each point left for want of time, the session's flow record says how many, and a point's
   row names the node its test ran on. `--extend-hours` over a
