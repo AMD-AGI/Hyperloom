@@ -42,6 +42,33 @@ def _import_roots_on_child_pythonpath() -> None:
         os.environ["PYTHONPATH"] = os.pathsep.join([*missing, *parts])
 
 
+#: The name pytest itself keeps in the environment for the running test.
+_PYTEST_OWN = frozenset({"PYTEST_CURRENT_TEST"})
+
+
+@pytest.fixture(autouse=True)
+def _process_environment_ends_with_the_test():
+    """Put the process environment back after every test: what a test changes there ends with the test.
+
+    The code under test writes ``os.environ`` itself (where a cache is, the names a driver is given, a directory
+    first on the import path), which ``monkeypatch`` does not undo, and a test that runs later in the same worker
+    would inherit it. A name the test added is removed; a name it removed or changed gets its value back.
+
+    The fixtures below that set a name through ``monkeypatch`` ask for this one first. So this one is set up before
+    ``monkeypatch`` and puts back after it: what it saved holds no value ``monkeypatch`` set, also for a test that
+    calls ``monkeypatch.undo()`` itself.
+    """
+    before = dict(os.environ)
+    try:
+        yield
+    finally:
+        for name in set(os.environ) - set(before) - _PYTEST_OWN:
+            del os.environ[name]
+        for name, value in before.items():
+            if name not in _PYTEST_OWN and os.environ.get(name) != value:
+                os.environ[name] = value
+
+
 #: Repository root, or ``None`` under a wheel install. Tests that genuinely need
 #: repository metadata must skip when this is ``None`` rather than guess a depth.
 REPO_ROOT = checkout_of(PACKAGE_ROOT)
@@ -81,7 +108,7 @@ def _refuse(target: object, how: str) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_writes_under_site_packages(monkeypatch):
+def _no_writes_under_site_packages(_process_environment_ends_with_the_test, monkeypatch):
     """Fail any test that writes, creates or deletes inside the package."""
     real_open = builtins.open
     real_os_open = os.open
@@ -140,7 +167,7 @@ def _state_root_base(tmp_path_factory) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def _isolated_state_root(request, _state_root_base, monkeypatch):
+def _isolated_state_root(_process_environment_ends_with_the_test, request, _state_root_base, monkeypatch):
     """Point the writable-state root at a per-test temporary directory."""
     if os.environ.get("KERNELFORGE_PROJECT_ROOT", "").strip():
         return
