@@ -114,7 +114,7 @@ Open this folder in Cursor as the workspace:
 
 Paste this into Cursor Chat and fill in your workload:
 
-Use the hyperloom-run skill (@hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
+Use the hyperloom-run skill (source checkout: @hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
