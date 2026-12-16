@@ -54,6 +54,9 @@ def _process_environment_ends_with_the_test():
     first on the import path), which ``monkeypatch`` does not undo, and a test that runs later in the same worker
     would inherit it. A name the test added is removed; a name it removed or changed gets its value back.
 
+    A name the code under test sets once for the life of the process, such as the campaign owner's tag, is removed
+    like any other; a test that needs it in a child's environment sets it again inside the test.
+
     The fixtures below that set a name through ``monkeypatch`` ask for this one first. So this one is set up before
     ``monkeypatch`` and puts back after it: what it saved holds no value ``monkeypatch`` set, also for a test that
     calls ``monkeypatch.undo()`` itself.
