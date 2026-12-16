@@ -18,6 +18,7 @@ import pytest
 from hyperloom.scheduling import session_flow
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
+from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.scheduling.budget import SessionBudget
 from hyperloom.scheduling.decisions import DecisionKind
@@ -34,7 +35,9 @@ from hyperloom.tests.test_skeleton import (
     START,
     Stage,
     _decisions,
+    _merge_confirm_at_the_soft_stop,
     _recovery,
+    _regression_set_taking,
     _resumed,
     _slow_final,
     _stage,
@@ -135,6 +138,27 @@ async def test_a_leg_whose_time_is_over_in_final_cuts_final_and_the_next_leg_ent
     assert finished.stop_reason is SessionStopReason.TIME_EXHAUSTED and finished.exit_code == 0
     assert finished.final is not None and finished.final.chosen is not None
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, FINAL, CLOSE], "no EXPLORE again"
+
+
+async def test_a_leg_whose_explore_ended_of_itself_waits_for_no_merge_past_the_hand_off_and_closes_inside_the_leg(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    # The judge stops the session while a merge's confirm runs. The confirm ends in its time, and the round's
+    # regression set then never does: with no leg, EXPLORE waits for that round up to the session's own deadline.
+    _merge_confirm_at_the_soft_stop(stage, ONE_TEST_SECONDS / 2)
+    _regression_set_taking(stage, asyncio.Event().wait)
+    hand_off = BUDGET.deadline - ONE_TEST_SECONDS / 2
+
+    _, outcome = await _leg(stage, hand_off)
+
+    stopped = [row for row in _decisions(stage) if row["kind"] == "judge"][-1]
+    assert float(str(stopped["at"])) + ONE_TEST_SECONDS < hand_off - GRACE, (
+        "the confirm had its time before the hand-off"
+    )
+    assert _handed_over(outcome) and outcome.final is None
+    assert stage.time.now() <= hand_off, "the session closed inside its leg, not at its own deadline"
+    assert await stage.repo.head(INTEGRATION_BRANCH) == await stage.root(), "the merge still being checked is given up"
 
 
 async def test_a_final_that_cannot_end_a_step_inside_its_leg_does_not_start_it_and_the_next_leg_carries_final_on(
