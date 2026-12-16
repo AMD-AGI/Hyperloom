@@ -186,7 +186,7 @@ existing ATOM environment after entry.
 set -e
 _atom_container_env=()
 for _atom_name in HYPERLOOM_RUN_MODE USER_DATA_PATH MODEL_PATH CLAW_SESSION_ID \
-  FORGE_AGENT_BACKEND FORGE_AGENT_CLI CLAUDE_MODEL CODEX_MODEL \
+  CLAUDE_MODEL CODEX_MODEL \
   ANTHROPIC_API_KEY ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY OPENAI_BASE_URL; do
   if printenv "$_atom_name" > /dev/null; then
     _atom_container_env+=(--env "$_atom_name")

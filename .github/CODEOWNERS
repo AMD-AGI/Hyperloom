@@ -39,8 +39,5 @@
 # InferenceSuite
 /hyperloom/workload/agentx/inference_suite/                     @AMD-AGI/SaFE
 
-# KERNEL opt (the kernel_optimization.py CLI wrapper was retired)
-/src/kernelforge/cli/                                           @AMD-AGI/SaFE
-
 # GEAK interface
 /hyperloom/program/hyperloom/specialist/geak_interface.py       @yueliu14 @chao-xu-spec @AMD-AGI/SaFE

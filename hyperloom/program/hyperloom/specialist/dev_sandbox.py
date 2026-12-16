@@ -9,7 +9,7 @@ of 0, the default, lends none. A lease asking for more cards than can be lent no
 :attr:`DevLimits.partial_cards`. A short lease lasts at most :attr:`DevLimits.max_s`, and the runtime takes it back, never
 the model: when it expires, when the branch made no call for :attr:`DevLimits.idle_s` with nothing left running (or for
 :attr:`DevLimits.idle_running_s` with something), and once tests have queued for :attr:`DevLimits.queued_s`. A long lease,
-for a tool that runs for hours (Forge), lasts at most :attr:`DevLimits.long_max_s` and is taken back only when it
+for a tool that runs for hours, lasts at most :attr:`DevLimits.long_max_s` and is taken back only when it
 expires, or when nothing it started runs and it sat idle. A branch
 whose lease ended leases again only after :attr:`DevLimits.cooldown_s`. A branch refused for capacity (every lease lent
 out, or no card free) joins a line and is told its place; a lease given back is held for the first in line for
@@ -119,7 +119,7 @@ class DevLimits:
     #: The most cards a lease asking for more than are free is given instead of a refusal.
     partial_cards: int = 4
     max_s: float = 1800.0
-    #: A long lease, for work that runs for hours (a Forge fusion or rewrite): taken back only when it expires, or once
+    #: A long lease, for work that runs for hours: taken back only when it expires, or once
     #: nothing it started runs and it sat idle.
     long_max_s: float = 6 * 3600.0
     #: How often a held lease's Forge spend is charged, so the session's dollar cap sees it during a long lease.
@@ -829,7 +829,7 @@ def _lease_tool(leases: DevLeases) -> _DevTool:
     return _DevTool(
         "dev_sandbox_lease",
         "Lease cards of your own for a while, to check a change runs and time a kernel before a full test, or, as a "
-        "long lease, to run a tool for hours (a Forge fusion or rewrite); refused while tests wait for cards. Its "
+        "long lease, to run a tool for hours; refused while tests wait for cards. Its "
         "results never enter the gate. Asking for more cards than are free gives you those that are, up to "
         f"{leases.limits.partial_cards}: cards in the answer is how many you got. A sandbox may take minutes to "
         "start: while this answers starting, call it again. Refused because all are lent out, you are put in line and "

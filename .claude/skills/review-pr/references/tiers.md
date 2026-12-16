@@ -13,7 +13,6 @@ a failure surfaces, not by file size or churn.
 | 2 | `rounds/grid/grid_runner.py`, `grid/capability_probe.py`, `grid/round_report.py`, `grid/variant_rows.py` | Shared by explore and sweep |
 | 2 | `hyperloom_common/llm/llm_config.py`, `common/perf_metric.py` | Gateway env resolution and client construction for every role; `graded_axes_of` is what the gain math and the session breakdown grade against |
 | 2 | `hyperloom/frameworks/framework_paths.py` | Three non-interchangeable resolvers. Patches land in the wrong tree, or the session optimizes a tree it is not measuring |
-| 2 | `kernelforge/cli/`, `kernelforge/config/` | Dispatched as `python -m kernelforge.cli` — a subprocess contract |
 | 3 | everything else | one round helper, one agent tool, one KB view |
 
 ## Tiering a file not in the table
@@ -41,7 +40,7 @@ Q3 — Is it a contract with more than one owner: a schema written to disk
      and read by a different module (session_breakdown.json, the session
      manifest), a constant set duplicated across a layer boundary, or a
      subprocess command line one package builds and another parses
-     (python -m kernelforge.cli, install.sh)?
+     (install.sh)?
      → YES → Tier 2 (both sides must move in the same PR; a one-sided
         change type-checks and imports fine)
 
@@ -75,5 +74,5 @@ whose glob matches it (`*` crosses `/`); a path no row matches is `medium`.
 | medium | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/contributing/*` | the authoring contract agents load |
 | medium | `docs/reference/*` | the flag, variable and artifact references operators and agents look up while running a session |
 | medium | `.env.template`, `examples/skills/*`, `examples/*/SKILL.md` | copied to `.env` at install; agent skills amd/skills federates or the wheel installs (`pyproject.toml`) |
-| medium | `src/*`, `hyperloom/*` | runtime code, and the prompts and skills agents load at runtime |
+| medium | `hyperloom/*` | runtime code, and the prompts and skills agents load at runtime |
 | low | `docs/*`, `examples/*`, `*.md`, `LICENSE*`, `LICENSES/*`, `REUSE.toml`, `.gitignore`, `.editorconfig` | prose and metadata nothing executes |

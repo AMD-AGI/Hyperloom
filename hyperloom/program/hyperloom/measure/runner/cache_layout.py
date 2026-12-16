@@ -141,7 +141,7 @@ _VERSION_LOCK = "runner-cp{digits}.lock"
 #: The app's packages, and where a source tree keeps a package: in :data:`PACKAGES_DIR`, or one or two directories
 #: below :data:`FRAME_DIR`. The rule of ``hyperloom_common.checkout``, which this file cannot import: it is run alone.
 #: The start-up script follows the same rule for the source it unpacked, and takes the three from here.
-PACKAGES = ("hyperloom", "hyperloom_common", "hyperloom_kb", "inference_suite", "kernelforge")
+PACKAGES = ("hyperloom", "hyperloom_common", "hyperloom_kb", "inference_suite")
 PACKAGES_DIR = "src"
 FRAME_DIR = "hyperloom"
 _SUITE = "inference_suite"

@@ -423,7 +423,7 @@ configure it. To run on it:
 3. Set `HYPERLOOM_AGENT_BACKEND=deepseek`, and `DSH_MODEL` to the model
    id the gateway serves.
 
-The backend then runs a session's specialists and its judge, Forge and
+The backend then runs a session's specialists and its judge, and
 quantization; see [Run a Hyperloom session](../how-to/run-multibranch.md).
 See [environment variables](../reference/environment-variables.md) for
 `HYPERLOOM_AGENT_BACKEND`, `DSH_MODEL` and `HYPERLOOM_DSH_MAX_TOKENS`.

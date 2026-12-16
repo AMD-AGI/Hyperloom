@@ -19,7 +19,6 @@ decides what lands, and an LLM judge decides which branches to grow or stop.
 |---|---|
 | Session phases, branches, specialists, judge and rule gate | [`docs/conceptual/optimization-loop.md`](docs/conceptual/optimization-loop.md) |
 | Profiling → trace digest → kernel value chain | [`docs/reference/kernel-execution-path.md`](docs/reference/kernel-execution-path.md) |
-| Components (KernelForge) | [`docs/components/`](docs/components/) |
 | Benchmark rounds: base launch resolution, server lifecycle, run directory, `report.json` | [`docs/reference/inference-suite.md`](docs/reference/inference-suite.md) |
 | Agent instructions: launching and watching a session | [`hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md`](hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md) |
 | Workflow & PR process | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
@@ -29,10 +28,10 @@ decides what lands, and an LLM judge decides which branches to grow or stop.
 | Before building an optimization: whether it already exists in an open or merged upstream PR, and in your tree | [`.claude/skills/check-prior-art/`](.claude/skills/check-prior-art/) |
 | Before taking up an upstream PR: whether an AMD deployment runs the code it changes, whether your tree has it, and what to do with it | [`.claude/skills/analyze-upstream-pr/`](.claude/skills/analyze-upstream-pr/) |
 
-Ships four packages: `hyperloom/program/hyperloom/` (the session), `src/kernelforge/` (the Forge
-kernel backend), `hyperloom/workload/agentx/inference_suite/` (the benchmark rounds a session measures) and
+Ships three packages: `hyperloom/program/hyperloom/` (the session),
+`hyperloom/workload/agentx/inference_suite/` (the benchmark rounds a session measures) and
 `hyperloom/libs/hyperloom_kb/` (the Experience KB service and its `hyperloom-kb*` commands), over the
-`hyperloom/libs/hyperloom_common/` library they build on. All five are exercised in CI.
+`hyperloom/libs/hyperloom_common/` library they build on. All four are exercised in CI.
 
 ## Common commands
 
@@ -170,9 +169,9 @@ authority on where that boundary lives.
 - **Code shape.** A module is used through the names its owner exports; outside its owning
   package, an `_`-name or an `_internal` package is not an interface. A business-agnostic
   helper that more than one module needs names no business concept and lives in `hyperloom_common`
-  when both shipped packages need it, in `hyperloom.common` when only `hyperloom` does;
-  `hyperloom_common` imports nothing else from the project, so a helper reaching into `hyperloom` or
-  `kernelforge` is not one. Ask the owner of a state rather than navigating its collaborators, and keep
+  when more than one shipped package needs it, in `hyperloom.common` when only `hyperloom` does;
+  `hyperloom_common` imports nothing else from the project, so a helper reaching into `hyperloom`
+  is not one. Ask the owner of a state rather than navigating its collaborators, and keep
   logic beside the state it reads. A per-framework, per-backend or per-arch fact is a
   field on the owner's spec, not a branch at each consumer; a closed vocabulary is one
   Enum or registry entry, converted where the value enters. A signature states the real

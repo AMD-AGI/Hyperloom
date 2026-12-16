@@ -256,8 +256,8 @@ It reads:
   than that of the kernel its search started from. It is the same statistic,
   and it is not a measurement role;
 - `rationale.reasoning` from the whole lesson KernelForge writes for the
-  iteration, `lessons/iter_NNN.md` (see the
-  [autonomous loop](../components/kernelforge/how-to/autonomous-loop.md)). That file is the
+  iteration, `lessons/iter_NNN.md`.
+  That file is the
   only reasoning record. It holds what the round's sessions recorded,
   including `HELD-FIXED`, `NEGATIVES`, and `DISPROOF`; a round of several
   lanes has each session's record under its own heading, every lane and then

@@ -309,10 +309,9 @@ def agent_backend_rank(*, credentialed: bool, sdk_installed: bool) -> tuple[int,
     """Sort key for one agent backend candidate: credential first, then SDK.
 
     The one ordering the whole repository shares, read by
-    :func:`preferred_agent_backend` and by
-    :func:`kernelforge.agent_backends.registry.select_default_agent_provider`.
+    :func:`preferred_agent_backend`.
     Lower sorts first and candidates that tie keep the order they were offered
-    in, which is what puts Claude ahead of Codex on both sides.
+    in, which is what puts Claude ahead of Codex.
 
     Credentials lead because ranking on the installed SDK alone is what let an
     OpenAI-only box resolve to Claude whenever both extras happened to be

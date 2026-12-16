@@ -525,17 +525,7 @@ _DEV_SANDBOX = (
     "cards, numbered from 0 (never set HIP_VISIBLE_DEVICES, ROCR_VISIBLE_DEVICES or CUDA_VISIBLE_DEVICES), listen "
     "only on the ports the lease names, and write under the lease's root, never in your worktree. Release it with "
     "dev_sandbox_release as soon as you are done: the runtime takes it back when it expires, sits idle or tests "
-    "queue for cards. When a lease is refused, submit the full test instead of waiting.\n\n"
-    "Forge, a kernel optimizer you may call on a hot kernel, runs for hours: lease it with term=long (up to 6 h, kept "
-    "while its process runs). forge-fuse finds a fusion in the code by itself, or around a kernel you name, from a "
-    "decode trace without CUDA graphs; forge-fuse checks its fusion by serving the model at the session's TP: lease "
-    "it that many cards. forge-loop rewrites one kernel you name (to FlyDSL, to assembly, or HIP to HIP, "
-    "with --kernel-backend) and forge-rewrite-by-flydsl ports one to FlyDSL. Run them as `python -m kernelforge.cli "
-    "<command>` (--help lists the options) with dev_sandbox_start, on a copy of your worktree under the lease's root "
-    "(git worktree add there; Forge commits and switches branches in its workspace, so never point it at your own "
-    "worktree), with a deadline before the lease ends. While it runs, go on with other work. When it ends, apply its "
-    "patch to your worktree (git apply), add the environment flag that enables the result to your test's envs, and "
-    "submit_test: Forge's own timings never enter the gate. Run it again on top of a result to go further."
+    "queue for cards. When a lease is refused, submit the full test instead of waiting."
 )
 
 
@@ -810,7 +800,7 @@ Launch configuration only. This session was started with --no-source-changes: th
 patch and no kernel file can follow, so it may hold nothing but server arguments and environment variables. This \
 overrides everything above, and every direction, brief and runtime message, that tells you to change code:
 - The toolbox refuses, as {RejectionCode.LAUNCH_CONFIG_ONLY}, every test whose recipe holds a patch or a kernel artifact, \
-whoever submits it. A patch, a fused or rewritten kernel, a tuned table, a port of a PR and a Forge run can never \
+whoever submits it. A patch, a fused or rewritten kernel, a tuned table and a port of a PR can never \
 land here: spend nothing of your branch on one. start_analysis offers no knob_tune in this session.
 - Claim config intents only, and submit deltas that change only config.
 - Your direction and the brief's focus still say where the time goes: answer them with settings. Read the code on \

@@ -729,8 +729,6 @@ def test_the_role_prompt_teaches_the_dev_sandbox_when_the_session_has_one():
     assert "You have no GPU of your own" not in role
     for said in ("dev_sandbox_lease", "never enter the gate", "dev_sandbox_release", "HIP_VISIBLE_DEVICES"):
         assert said in role
-    for said in ("term=long", "forge-fuse", "forge-loop", "git worktree add", "git apply"):
-        assert said in role, "a session with dev sandboxes teaches Forge on a long lease"
 
 
 # -- the real sandbox against a real worktree ---------------------------------------------------------------------

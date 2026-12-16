@@ -783,8 +783,8 @@ install_aiter_ref_with_constraints() {
   check_torch_triton_alignment "$py" || return 1
 }
 
-# Both engines need AITER: SGLang routes GEMM through it, and kernelforge's
-# fusion validation runs vLLM with VLLM_ROCM_USE_AITER=1.
+# Both engines need AITER: SGLang routes GEMM through it, and vLLM's aiter
+# kernels are turned on here (VLLM_ROCM_USE_AITER=1).
 ensure_aiter_for_python() {
   local py="$1" aiter_root="$2"
   if "$py" -c "import aiter" >/dev/null 2>&1; then

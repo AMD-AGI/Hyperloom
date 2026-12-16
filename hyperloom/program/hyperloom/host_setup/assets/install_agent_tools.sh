@@ -377,7 +377,7 @@ write_env_file() {
 }
 
 # The claude CLI on PATH is the single copy every consumer runs: specialists
-# resolve it through PATH, and Forge resolves PATH before its fallback locations.
+# resolve it through PATH.
 # Claude Code's native installer places the CLI in ~/.local/bin, so that
 # directory goes first on PATH: a pinned install wins over an image's claude,
 # and an existing copy there is reused rather than downloaded again.
@@ -391,7 +391,7 @@ ensure_claude_cli() {
     _claude_path_dir="${_claude_bin_dir}"
   fi
   if [ "$CHECK_ONLY" -eq 1 ]; then
-    command -v claude >/dev/null 2>&1 || warn "claude CLI not on PATH; specialists and Forge cannot run it"
+    command -v claude >/dev/null 2>&1 || warn "claude CLI not on PATH; specialists cannot run it"
     return 0
   fi
   if [ "$DRY_RUN" -eq 1 ]; then

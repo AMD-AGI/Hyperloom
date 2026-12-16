@@ -125,7 +125,6 @@ the knowledge base are described further in
 | Platform | Instinct MI300X, MI325X, MI355X validated; Radeon AI PRO R9700, Radeon AI PRO R9600D, Radeon PRO W7900 and Radeon PRO W7900D with the frameworks the [compatibility matrix](docs/compatibility.rst) lists for each; any other AMD GPU `amd-smi` describes runs untested |
 | Framework | SGLang, vLLM, xDiT |
 | Kernel language | HIP, Triton, FlyDSL |
-| Kernel backends | KernelForge (in dev sandboxes, `--dev-leases`) |
 | LLM backend | Claude, Codex, DeepSeek Harness (opt-in) |
 
 ## Get started
@@ -148,7 +147,6 @@ hyperloom run --model /path/to/model
 | ROCm Docs | [Hyperloom](https://rocm.docs.amd.com/projects/hyperloom/en/latest/index.html) |
 | Authentication and credentials | [Authentication & credentials](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/authentication.md) |
 | Environment variables | [Environment variables](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/environment-variables.md) |
-| Components | [Components](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/components/index.md) |
 | Compatibility | [Compatibility matrix](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/compatibility.rst) |
 | Troubleshooting | [Troubleshooting](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/troubleshooting.md) |
 | Operations | [Operations & self-hosting](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/operations.md) |
@@ -215,11 +213,6 @@ that Hyperloom invokes are governed by their own separate license terms
 and are NOT covered by the MIT license above — see the "Third-party
 tools and agents" section in [`THIRD_PARTY.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/THIRD_PARTY.md). You are responsible
 for reviewing and complying with each tool's individual license.
-
-A few files distributed *inside* Hyperloom are also third-party — reference
-kernels and a Triton oracle carried in forge's knowledge base and examples.
-They keep their own licences; [`THIRD_PARTY.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/THIRD_PARTY.md) lists them and
-`REUSE.toml` carries the machine-readable form.
 
 For security-relevant issues, see [`SECURITY.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/SECURITY.md). For
 contribution conventions, see [`CONTRIBUTING.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/CONTRIBUTING.md).

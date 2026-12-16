@@ -5,7 +5,7 @@
 
 Import/help/ROCm and invalid-pin failures are exercised by test_setup_selected_python
 and test_preflight_serving_framework; missing runtime and in-process precedence by
-test_preflight_auth_override; offline Forge executable failures by kernelforge/tests/agent_backends/test_claude_cli_resolve.py.
+test_preflight_auth_override.
 """
 
 from __future__ import annotations

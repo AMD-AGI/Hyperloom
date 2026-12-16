@@ -22,6 +22,20 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **This release does not carry KernelForge.** **Breaking** for a script that runs it or an install line that
+  names its extras (see [Upgrade](reference/upgrade.md)). The package `kernelforge`, its command and
+  subcommands (`forge-loop`, `forge-fuse`, `gemm-tune` and the others), its pages and its examples are not in the
+  tree or the wheel, and the extras `forge` and `forge-profiling` are not offered. A session runs as before; the
+  instructions of a session with dev sandboxes no longer offer Forge. `install.sh` sets up nothing for it: it
+  makes no check that `kernelforge` imports or that `gemm-tune` is registered, installs no `rocprof-compute`,
+  none of its Python requirements and no analysis venv, holds no `pandas` version, does not read
+  `SKIP_FORGE_PROFILING`, and no longer warns when `openai_codex` does not import. PyYAML, which an installed
+  copy had through `forge`, is the extra `runtime`, and `install.sh` asks for `[llm,runtime]`. The probe the
+  contributor skills run to ask whether an upstream pull request is in a tree is `python scripts/pr_inclusion.py`.
+  Other entries of this release speak of KernelForge's own commands, files and variables (`kernelforge ...`,
+  `forge-loop`, `forge-fuse`, `gemm-tune`, `FORGE_*`, `KERNELFORGE_*`): they describe changes made before it left
+  the tree, and apply to nothing in this release.
+
 - **A session can give a branch to the engine.** **Breaking** only where an adapter package for the engine is
   installed beside Hyperloom: uninstall it (see [Upgrade](reference/upgrade.md)).
   `hyperloom run --autonomous-agent engine` opens a branch that the
@@ -264,9 +278,9 @@ it.
   [Upgrade](reference/upgrade.md#required-session-scheduling-toolbox-sandbox-and-blackboard-names-moved-or-removed).
 
 - **Docs: pages moved, and the reference matches the code.** `experience-kb-framework.md` is
-  `reference/experience-kb-publication.md`, the Local Recipe KB section is in `reference/integrate-kb.md`, the
-  KernelForge long-horizon state page is `components/kernelforge/reference/campaign-state.md`, and the KernelForge
-  deployment-modes and fusion-lane variable pages are removed. The environment-variable reference no longer lists
+  `reference/experience-kb-publication.md`, the Local Recipe KB section is in `reference/integrate-kb.md`, and the
+  KernelForge long-horizon state, deployment-modes and fusion-lane variable pages are removed. The
+  environment-variable reference no longer lists
   variables nothing reads, and the demo skills leave the Docker container steps to `hyperloom-run` and
   `hyperloom-setup`. See [Upgrade](reference/upgrade.md#optional-documentation-pages-that-moved).
 
@@ -567,8 +581,8 @@ it.
   values: `HYPERLOOM_SKIP_FRAMEWORK_CHECK=0` no longer skips the check; blank turns off `FORGE_FUSION_SERVING_CHECK`
   and `MULTI_NODE_RESTART_RESUME_RUNNING`; `HYPERLOOM_QUANT_STRICT_VALIDATION=off` is off;
   any on word (not only `1`) turns on the switches that took only `1`. Malformed workload, topology, Forge budget,
-  multi-node profile and KB planner numbers, and an unknown `HYPERLOOM_AGENTIC_BACKEND` or
-  `KNOWLEDGE_STORE_MODE`, are refused instead of defaulted; `GEAK_FLUSH_GRACE_S=0` means no grace (not 180 s).
+  multi-node profile and KB planner numbers, and an unknown `HYPERLOOM_AGENTIC_BACKEND`, are refused instead of
+  defaulted (`KNOWLEDGE_STORE_MODE` is not read); `GEAK_FLUSH_GRACE_S=0` means no grace (not 180 s).
   `VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=1200.0` no longer crashes AgentX profile setup. The upgrade guide lists every
   variable: see [Upgrade](reference/upgrade.md).
 - **One rule decides which variables are credentials, and children inherit none but `HF_TOKEN`.** **Breaking:** records
@@ -607,12 +621,6 @@ it.
   (`VLLM_VENV_ROOT` is not read for either). Forge and the targeted vLLM build take the ROCm root as native recipes do:
   first non-blank of `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH`, `HIP_PATH`, else `/opt/rocm`. `AITER_ROOT_DIR` keeps
   aiter's meaning (its build root) in the Forge GEMM tuner. See [Upgrade](reference/upgrade.md).
-- **`kernelforge forge-loop --bench-repeat` times the rounds it records.** **Breaking:** above 1, a measurement whose
-  driver does not print `bench_repeat: <n>` is refused (`REPEAT NOT CONFIRMED`); before, such a driver timed one round
-  and the record said `<n>`. The reference driver template and `dist_harness.py` now run the rounds and print the line,
-  as the aiter all-reduce and assembly examples do; the other packaged examples need `--bench-repeat 1`, as does a
-  driver prepared earlier unless it is given `--repeat`. A bench now gets 300 s per round instead of 300 s for all of
-  them. See [Upgrade](reference/upgrade.md).
 - **Multi-node readiness, logs and traces have fixed places.** The twelve `HYPERLOOM_MN_*` readiness settings are not
   read (`HYPERLOOM_MN_HEALTH_WAIT_S` still sets the overall wait); a profile round's torch traces go to
   `<workspace>/profile-traces/` (`HYPERLOOM_MN_PROFILE_TRACE_DIR` is not read, and a standalone `restart-server` gives
@@ -635,9 +643,10 @@ it.
   `hyperloom-kb-serve --seed-jsonl` fail with `unrecognized arguments`. Each run does what it did without the option,
   except that a `forge-rewrite-by-flydsl` OPTIMIZE campaign's supervisor now follows the active Agent profile instead
   of being pinned to Codex. See [Upgrade](reference/upgrade.md).
-- **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
-  (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
-  same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
+- **One knowledge-store configuration.** `hyperloom.orchestrator.knowledge.config` is gone, and so is the
+  `KnowledgeConfig` that replaced it, which was KernelForge's. A session's Recipe KB is the KB Store's when
+  `KB_STORE_URL` and `KB_STORE_TOKEN` are both set, one alone being refused; `KNOWLEDGE_STORE_MODE` is not read. See
+  [Upgrade](reference/upgrade.md).
 - **An idle 16 GB card is no longer reported busy.** `hyperloom check`, the
   runner's hardware check and the GEAK hand-off now count a card busy when the
   kernel lists a process with more than 1 GiB resident on it
@@ -1197,11 +1206,11 @@ it.
   `v0.5.23-rocm10-*-20261111` to `v1.0.0-rocm10-*-20261206`, and replace
   `--enable-dp-attention` in the SGLang server args you pass with
   `--attn-dp-size <n>`, a command-line flag from SGLang 0.5.22.
-- **The `ast`, `claude` and `runtime` extras are removed.** Nothing imported `libcst`,
+- **The `ast` and `claude` extras are removed, and `runtime` is PyYAML alone.** Nothing imported `libcst`,
   `patch-ng` or the `claude` extra's `claude-agent-sdk` (`[llm]` carries it);
-  `[forge]` stops installing `anthropic` and `[test]` stops installing
-  `libcst`, `patch-ng`, `respx` and `requests`, which nothing imports either.
-  `[runtime]` is removed too: install `[llm,forge]`, as `install.sh` does.
+  `[test]` stops installing `libcst`, `patch-ng`, `respx` and `requests`,
+  which nothing imports either. `[runtime]` no longer installs the LLM
+  backends: install `[llm,runtime]`, as `install.sh` does.
   See [Upgrade](reference/upgrade.md).
 - **The quick-start image build context is removed.** `assets/quick-start/`
   (`Dockerfile`, `setup_env.sh`, `check_env.sh`) never shipped in the wheel and

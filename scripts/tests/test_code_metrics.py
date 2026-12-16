@@ -229,8 +229,10 @@ def test_loosening_the_config_relative_to_base_fails(repo: Repo) -> None:
     text = pyproject.read_text(encoding="utf-8")
     text = text.replace("cyclomatic-complexity = 20\n", "cyclomatic-complexity = 25\n")
     metrics_start = text.index("[tool.hyperloom.code_metrics]")
-    exclude_start = text.index("exclude = [\n", metrics_start) + len("exclude = [\n")
-    text = text[:exclude_start] + '    "src/hyperloom/agents",\n' + text[exclude_start:]
+    # The gate's own list, whether it is written on one line (an empty list is) or over several.
+    exclude_start = text.index("exclude = [", metrics_start) + len("exclude = [")
+    assert "\n[" not in text[metrics_start:exclude_start], "the gate's section has no exclude list of its own"
+    text = text[:exclude_start] + '"src/hyperloom/agents", ' + text[exclude_start:]
     pyproject.write_text(text, encoding="utf-8")
     code, report = repo.gate("--base-ref", base)
     assert code == 1

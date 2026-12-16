@@ -5,7 +5,7 @@
 
 SKILL.md files are read by LLM agents, which run the commands in them verbatim. A renamed module there fails
 only at runtime, inside an agent turn.
-Every ``<python> -m <module>`` must be a hyperloom/kernelforge/hyperloom_kb module in the source tree
+Every ``<python> -m <module>`` must be a hyperloom/hyperloom_kb module in the source tree
 with a ``__main__`` entry (``hyperloom`` itself with a known command) or an allowed external/framework module
 prefix, and every script a page names by its path in the tree (``<a folder of packages>/<package>/...py``) must
 exist. General ``docs/`` pages and ``*.sh`` comments are out of scope; see ``docs/reference/upgrade.md`` for
@@ -54,14 +54,14 @@ from hyperloom.cli import main as hyperloom_cli  # noqa: E402
 _DOC_GLOBS = ("**/SKILL.md",)
 # ``-m`` after an interpreter token (python3, /venv/bin/python, "$PYTHON", ${PYTHON}); ``git commit -m`` is not.
 _MODULE_RE = re.compile(r"(?:python[\d.]*|PYTHON\w*\}?)\"?\s+-m\s+([\w.]+)(?:\s+([a-z][\w-]*))?")
-_SCRIPT_PACKAGES = r"(?:hyperloom|kernelforge)/[\w/.-]+\.py"
+_SCRIPT_PACKAGES = r"hyperloom/[\w/.-]+\.py"
 #: The folder a page named a script in before the packages had folders of their own; a path there is still read.
 _OLD_PLACE = "src"
 _MAIN_GUARD_RE = re.compile(r"^if __name__ == ['\"]__main__['\"]:", re.MULTILINE)
 _EXTERNAL_MODULES = frozenset({"pip"})
 # Framework entrypoints installed outside the Hyperloom tree (e.g. ATOM in setup).
 _EXTERNAL_MODULE_PREFIXES = ("atom.entrypoints.",)
-_RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "kernelforge", "hyperloom_kb"})
+_RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "hyperloom_kb"})
 # ``arbor`` is where a checkout of the engine may lie, with skills of its own: its commands are not this tree's.
 _SKIPPED_TOP_DIRS = frozenset({".git", ".venv", "arbor", "build", "node_modules"})
 
@@ -93,7 +93,7 @@ def _external_module_ok(module: str) -> bool:
 
 def _check_module(root: Path, module: str, command: str | None) -> str | None:
     if module.split(".")[0] not in _RUNNABLE_TOP_LEVEL:
-        return None if _external_module_ok(module) else f"module {module} is not a hyperloom/kernelforge module"
+        return None if _external_module_ok(module) else f"module {module} is not a hyperloom module"
     if module != "hyperloom":
         return None if _module_runnable(root, module) else f"module {module} is not runnable with -m"
     if command is None or command in hyperloom_cli.COMMANDS:

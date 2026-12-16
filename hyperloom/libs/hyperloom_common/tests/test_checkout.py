@@ -27,23 +27,21 @@ except ModuleNotFoundError:  # pragma: no cover
 
 #: Every package in ``src``.
 IN_SRC = dict.fromkeys(PACKAGES, "src")
-#: Every package in a folder below ``hyperloom``, three of them in the same one.
+#: Every package in a folder below ``hyperloom``, two of them in the same one.
 IN_FRAME = {
     "hyperloom": "hyperloom/program",
     "hyperloom_common": "hyperloom/libs",
     "hyperloom_kb": "hyperloom/libs",
     "inference_suite": "hyperloom/tools",
-    "kernelforge": "hyperloom/libs",
 }
 #: Some packages in ``src`` and the others below ``hyperloom``.
 IN_BOTH = {**IN_FRAME, "hyperloom": "src"}
 #: One package two folders below ``hyperloom``, the others one folder below it or in ``src``.
 IN_DEEPER = {
     "hyperloom": "hyperloom/program",
-    "hyperloom_common": "hyperloom/libs",
+    "hyperloom_common": "src",
     "hyperloom_kb": "hyperloom/libs",
     "inference_suite": "hyperloom/workload/agentx",
-    "kernelforge": "src",
 }
 LAYOUTS = pytest.mark.parametrize(
     "places", [IN_SRC, IN_FRAME, IN_BOTH, IN_DEEPER], ids=["src", "frame", "both", "deeper"]
@@ -79,7 +77,7 @@ def test_a_checkout_names_each_folder_of_packages_once_in_the_order_of_the_packa
     frame = tree / "hyperloom"
 
     assert package_roots(tree) == (frame / "program", frame / "libs", frame / "tools")
-    assert package_dir(tree, "kernelforge") == frame / "libs" / "kernelforge"
+    assert package_dir(tree, "hyperloom_kb") == frame / "libs" / "hyperloom_kb"
 
 
 def test_a_checkout_between_the_two_layouts_names_both_kinds_of_folder(tmp_path: Path) -> None:
@@ -99,7 +97,7 @@ def test_the_folder_named_like_a_package_at_the_root_is_not_the_package(tmp_path
 def test_a_package_the_checkout_does_not_hold_has_no_folder(tmp_path: Path) -> None:
     tree = _checkout(tmp_path / "tree", {"hyperloom": "src", "hyperloom_common": "hyperloom/libs"})
 
-    assert package_dir(tree, "kernelforge") is None
+    assert package_dir(tree, "inference_suite") is None
     assert package_roots(tree) == (tree / "src", tree / "hyperloom" / "libs")
 
 
@@ -108,7 +106,7 @@ def test_a_package_two_folders_below_hyperloom_is_found_after_the_nearer_places(
     frame = tree / "hyperloom"
 
     assert package_dir(tree, "inference_suite") == frame / "workload" / "agentx" / "inference_suite"
-    assert package_roots(tree) == (frame / "program", frame / "libs", frame / "workload" / "agentx", tree / "src")
+    assert package_roots(tree) == (frame / "program", tree / "src", frame / "libs", frame / "workload" / "agentx")
     # A package of that name one folder below hyperloom is the nearer one, and one in src nearer still.
     _packages(tree, {"inference_suite": "hyperloom/tools"})
     assert package_dir(tree, "inference_suite") == frame / "tools" / "inference_suite"

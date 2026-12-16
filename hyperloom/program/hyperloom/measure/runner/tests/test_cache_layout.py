@@ -88,16 +88,14 @@ _IN_FRAME = {
     "hyperloom_common": "hyperloom/libs",
     "hyperloom_kb": "hyperloom/libs",
     "inference_suite": "hyperloom/tools",
-    "kernelforge": "hyperloom/libs",
 }
 _IN_BOTH = {**_IN_FRAME, "hyperloom": "src"}
 #: And with the suite two directories below ``hyperloom``, the others one below it or in ``src``.
 _IN_DEEPER = {
     "hyperloom": "hyperloom/program",
-    "hyperloom_common": "hyperloom/libs",
+    "hyperloom_common": "src",
     "hyperloom_kb": "hyperloom/libs",
     "inference_suite": "hyperloom/workload/agentx",
-    "kernelforge": "src",
 }
 _SOURCES = pytest.mark.parametrize(
     "places", [_IN_SRC, _IN_FRAME, _IN_BOTH, _IN_DEEPER], ids=["src", "frame", "both", "deeper"]

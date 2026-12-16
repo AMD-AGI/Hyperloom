@@ -63,7 +63,7 @@ def test_each_path_takes_the_risk_tiers_md_gives_it(
         "examples/hyperloom-qwen3-8b-3h/SKILL.md": "medium",
         "docs/conceptual/optimization-loop.md": "low",
         "README.md": "low",
-        "src/kernelforge/cli/tests/test_parse.py": "low",
+        "hyperloom/program/hyperloom/cli/tests/test_main.py": "low",
     }
 
     printed = _printed(risk, capsys, _files(tmp_path, *expected))

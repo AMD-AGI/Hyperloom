@@ -3,9 +3,9 @@
 
 """Where a checkout of the repository holds this app's packages, and where a process imports them from.
 
-The app is five import packages (:data:`PACKAGES`). A checkout holds each in a folder of packages: ``src``, or a
+The app is four import packages (:data:`PACKAGES`). A checkout holds each in a folder of packages: ``src``, or a
 folder one or two levels below ``hyperloom`` at the checkout's root (``hyperloom/<folder>/<package>``,
-``hyperloom/<folder>/<folder>/<package>``). An installed copy holds the five side by side in one folder, and so
+``hyperloom/<folder>/<folder>/<package>``). An installed copy holds the four side by side in one folder, and so
 does a checkout that keeps them all in ``src``.
 
 Code that starts a process which must import the app from the tree this process runs gives it
@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 #: The packages the app is made of, each by the name it is imported under.
-PACKAGES = ("hyperloom", "hyperloom_common", "hyperloom_kb", "inference_suite", "kernelforge")
+PACKAGES = ("hyperloom", "hyperloom_common", "hyperloom_kb", "inference_suite")
 #: The file a checkout has at its root.
 ROOT_FILE = "pyproject.toml"
 _SOURCE = "src"

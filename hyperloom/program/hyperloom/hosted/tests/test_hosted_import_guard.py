@@ -13,7 +13,7 @@ from hyperloom_common.checkout import import_roots
 #: The folders the packages are imported from: one, or several where a checkout keeps the packages apart.
 _ROOTS = import_roots(Path(__file__).resolve().parents[2])
 #: The packages the scan must reach, named here and not taken from the code that finds their folders.
-_PACKAGES = ("hyperloom", "hyperloom_common", "hyperloom_kb", "inference_suite", "kernelforge")
+_PACKAGES = ("hyperloom", "hyperloom_common", "hyperloom_kb", "inference_suite")
 
 # Hosted implementations, and the session packages that own their use: nothing else may reach them.
 _HOSTED = (

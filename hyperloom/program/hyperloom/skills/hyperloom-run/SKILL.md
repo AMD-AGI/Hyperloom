@@ -282,7 +282,7 @@ or `FRAMEWORK`.
 | A result of launch configuration only | `--no-source-changes` | Only when the user asks for a result that holds nothing but server arguments and environment variables: "no patches", or one that goes where no patch and no kernel file can follow. Every test whose recipe holds a patch or a kernel artifact is refused. Not taken with `--autonomous-agent`, `--dev-leases` or `--workload scriptable`. |
 | A direction for the work | `--specialist-prompt` | Write the user's text verbatim to a file and pass its path; repeatable, one branch each, so give `--max-branches` at least as many. |
 | Concurrency sweep | `--no-enable-conc-sweep`, `--conc-sweep-concs` | The sweep after CLOSE is on by default. Its points default to the concurrencies of the InferenceX recipe; a `--reference-script` base has none, so without `--conc-sweep-concs` that sweep is skipped. |
-| Kernel work in a dev sandbox | `--dev-leases` | Cards lent to the specialists at once for kernel work (KernelForge among their tools); taken from the cards tests run on. Default 0. |
+| Kernel work in a dev sandbox | `--dev-leases` | Cards lent to the specialists at once for kernel work; taken from the cards tests run on. Default 0. |
 
 There is no flag for these, so do not invent one:
 

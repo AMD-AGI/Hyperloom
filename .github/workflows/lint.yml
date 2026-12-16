@@ -55,8 +55,7 @@ jobs:
         # Pinned exactly, not a floating range. Both `check` and `format --check`
         # below are hard gates, and ruff changes rule behaviour and formatting
         # between minor releases -- with a range, a ruff release reds main with
-        # no code change. Absorbed from KernelForge's pre-merge.yml, which pinned
-        # this for the same reason.
+        # no code change.
         #
         # The version is the one the tree was last formatted with; bumping it
         # means running `ruff format .` in the same commit.
@@ -92,10 +91,9 @@ jobs:
           python-version: "3.11"
 
       - name: Install import-linter
-        # Pinned exactly for the same reason as ruff above: the acyclic
-        # contract's baseline is the set of cycle breakers this version
-        # nominates, and a release that changes the nomination would red main
-        # with no code change. Bump it together with a re-check of
+        # Pinned exactly for the same reason as ruff above: a release that
+        # changes what a contract reports would red main with no code
+        # change. Bump it together with a re-check of
         # ``.importlinter``. The project itself is not installed: the import
         # graph is built statically from the folders of packages.
         run: |
@@ -114,10 +112,6 @@ jobs:
     runs-on: ubuntu-latest
     # Seconds long, and it catches the failure mode ruff cannot: ruff parses
     # with its own frontend, so a construct CPython rejects can lint clean.
-    # The vendored `kernelforge` tree arrived via a bulk rename, which is
-    # exactly how syntax casualties get introduced. Ported from KernelForge's
-    # pre-merge.yml, which compiled the two source packages it had back then;
-    # those are one package now, so this compiles it plus hyperloom itself.
     steps:
       - uses: actions/checkout@v7
 
@@ -126,7 +120,7 @@ jobs:
           python-version: "3.11"
 
       - name: Byte-compile package sources
-        run: python -m compileall -q hyperloom/libs/hyperloom_common src/kernelforge hyperloom/program/hyperloom hyperloom/workload/agentx/inference_suite
+        run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/workload/agentx/inference_suite
 
   bandit:
     name: bandit (medium+, production code)
@@ -157,18 +151,11 @@ jobs:
           # scripts/ -- and the step stays advisory (continue-on-error), so it
           # reports rather than gates.
           #
-          # src/kernelforge is scanned for the same reason as scripts/: it shells
-          # out to rocprofv3, ninja and git and launches agent CLIs. It reports
-          # ~27 medium-or-higher findings today, all pre-existing in the vendored
-          # tree and untriaged; the step is advisory, so they are visible without
-          # blocking. Triaging them is tracked separately.
-          #
           # -c pyproject.toml is required, not cosmetic: [tool.bandit]
-          # exclude_dirs (which keeps the shipped sample kernels under
-          # kernelforge/data out of the scan) is inert unless the config is
-          # passed. B101 in the same table is already below --severity-level
-          # medium, so the config changes nothing for the existing scan.
-          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom src/kernelforge hyperloom/workload/agentx/inference_suite scripts \
+          # exclude_dirs is inert unless the config is passed. B101 in the
+          # same table is already below --severity-level medium, so the
+          # config changes nothing for the existing scan.
+          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/workload/agentx/inference_suite scripts \
             -x "*/tests/*" -q --severity-level medium
 
       - name: Advisory notice when Bandit failed
@@ -197,15 +184,6 @@ jobs:
       - name: Pylint (errors only)
         continue-on-error: true
         run: |
-          # src/kernelforge is deliberately NOT in this list, and the omission
-          # is measured rather than inherited: adding it yields ~58 findings,
-          # essentially all E1120 no-value-for-parameter on click-decorated
-          # commands, whose parameters are injected by the decorators pylint
-          # does not follow. Two findings land in non-click production code and
-          # both are the known __dataclass_fields__ false positive. At that
-          # signal-to-noise ratio the errors-only job stops being readable for
-          # the packages it does cover. Bandit above *does* scan kernelforge --
-          # a security scanner has different economics than a type checker.
           pylint --errors-only \
             hyperloom.rounds \
             hyperloom.build_runtime \

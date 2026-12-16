@@ -32,8 +32,6 @@ Security = "https://github.com/AMD-AGI/Hyperloom/security/policy"
 # bare LLM API calls, so an OpenAI-only deployment needs it to run at all.
 llm = [
     "claude-agent-sdk>=0.2.110",
-    # The command guard of a Forge Codex session rests on a hook that refuses the call when the hook itself fails
-    # (``onFailure = "block"``). 0.173 is the oldest release that was seen to do so.
     "openai-codex>=0.173",
     "openai>=1.50",
     "httpx>=0.27",
@@ -49,47 +47,6 @@ deepseek = [
 # extras into the environment.
 runtime = [
     "PyYAML>=6.0",
-]
-# Built-in kernel-opt agent (``kernelforge``). ``torch`` is deliberately absent:
-# the ROCm build is supplied by the container image and a bare specifier would
-# resolve to the CUDA wheel from PyPI.
-#
-# ``llm`` is a hard requirement, not a convenience: forge's agent backends
-# lazy-import ``claude_agent_sdk`` and ``openai_codex`` at the first agent turn,
-# so a ``[forge]``-only install imports cleanly and then fails minutes into a
-# campaign.
-forge = [
-    "click>=8.0",
-    "PyYAML>=6.0",
-    # The answer shapes agent sessions are held to are pydantic v2 models.
-    "pydantic>=2.0",
-    "hyperloom-inference_optimizer[llm]",
-]
-# ROCm Compute Profiler (rocprof-compute) Python requirements. Nothing in this
-# repository imports them: they satisfy the profiler, whose binary is supplied
-# by the ROCm image or system package. Without this extra, kernelforge
-# profiling degrades to the lightweight PMC path.
-forge-profiling = [
-    # Exact pins required by ROCm 7.2.x rocprofiler-compute.
-    "astunparse==1.6.2",
-    "kaleido==0.2.1",
-    "colorlover",
-    "dash-bootstrap-components",
-    "dash-svg",
-    "dash>=3.0.0",
-    "matplotlib",
-    "numpy>=1.17.5",
-    "plotext",
-    "plotille",
-    "plotly",
-    "pymongo",
-    "setuptools",
-    "sqlalchemy>=2.0.42",
-    "tabulate",
-    "textual",
-    "textual-plotext",
-    "textual-fspicker>=0.4.3",
-    "tqdm",
 ]
 # Hosted measurement: Ed25519 signing (``cryptography``, imported on first use by ``hyperloom.measure.signing``) and the
 # E2B sandbox SDK, imported only by ``hyperloom.sandbox.e2b``. ``e2b`` 2.53 is the first SDK whose ``connect`` sends the
@@ -116,7 +73,7 @@ runner = [
     "tenacity",
 ]
 test = [
-    "hyperloom-inference_optimizer[llm,forge,runtime]",
+    "hyperloom-inference_optimizer[llm,runtime]",
     "hyperloom-inference_optimizer[hosted]",
     "hyperloom-inference_optimizer[ci]",
     "pytest>=8.0",
@@ -155,9 +112,6 @@ dev = [
 
 [project.scripts]
 hyperloom = "hyperloom.cli.main:main"
-# Built-in kernel-opt agent. Multi-branch specialists run
-# ``python -m kernelforge.cli`` directly; this is for interactive use.
-kernelforge = "kernelforge.cli:main"
 hyperloom-kb = "hyperloom_kb.cli:main"
 hyperloom-kb-serve = "hyperloom_kb.http_service:main"
 hyperloom-kb-collect = "hyperloom_kb.collect.cli:main"
@@ -173,8 +127,7 @@ arbor = "hyperloom.specialist.arbor_adapter:ADAPTER"
 # build_py sweep every file living under a package directory -- including
 # subdirectories that are NOT packages. ``packages.find.exclude`` keeps
 # ``*.tests`` out of the *package* list, but the sweep then re-added the very
-# same files as package *data*: the wheel shipped 627 test entries before forge
-# was vendored and 833 after (all under ``kernelforge/tests/``).
+# same files as package *data*: the wheel shipped several hundred test entries.
 # ``scripts/check_wheel_contents.py`` has
 # been reporting this; it is the ``packaging.yml`` wheel-contents job.
 #
@@ -203,13 +156,6 @@ exclude = [
     "*.testing.*",
     "testing",
     "testing.*",
-    # KernelForge's examples and local-wiki resources contain .py reference
-    # files. Keep those resource trees out of implicit namespace discovery;
-    # they ship only through the package-data declarations below.
-    "kernelforge.examples",
-    "kernelforge.examples.*",
-    "kernelforge.knowledge.local_wiki.resources",
-    "kernelforge.knowledge.local_wiki.resources.*",
 ]
 
 [tool.setuptools.data-files]
@@ -264,18 +210,6 @@ hyperloom = [
     "SKILL.md",
     "README.md",
 ]
-# KernelForge's read-only resources live with their owning features and are
-# resolved through ``kernelforge.config.resources.resource_path``. The globs are
-# deliberately type-agnostic because the trees hold several asset types.
-kernelforge = [
-    "examples/**/*",
-]
-"kernelforge.knowledge.local_wiki" = [
-    "resources/**/*",
-]
-"kernelforge.roofline_ceiling" = [
-    "resources/**/*",
-]
 hyperloom_kb = [
     "py.typed",
     "declarations/*.yaml",
@@ -323,7 +257,6 @@ relative_files = true
 source = [
     "hyperloom/libs/hyperloom_common",
     "hyperloom/program/hyperloom",
-    "src/kernelforge",
     "hyperloom/libs/hyperloom_kb",
     "hyperloom/workload/agentx/inference_suite",
 ]
@@ -331,6 +264,7 @@ source = [
 # live-serving plumbing that is covered end-to-end rather than by unit tests.
 omit = [
     "*/tests/*",
+    "*/test_*.py",
     "*/__init__.py",
     "*/__main__.py",
     # Operator scripts that ship outside the package. They exist to run on
@@ -346,59 +280,6 @@ omit = [
     "hyperloom/workload/agentx/inference_suite/eval/model.py",
     # Operator CLIs, not library code.
     "hyperloom/program/hyperloom/host_setup/check.py",
-    # --- kernelforge (ported verbatim from KernelForge's own omit list) ---
-    "*/test_*.py",
-    # Shipped sample drivers, reference kernels, and local-wiki assets.
-    "src/kernelforge/examples/*",
-    "src/kernelforge/knowledge/local_wiki/resources/*",
-    # CLI entry points (argument plumbing; exercised via the CLIs themselves).
-    "src/kernelforge/cli/*",
-    # The gemm-tune and forge-fuse pipelines and the stages they drive: agent sessions,
-    # tuner subprocesses and serving runs end to end.
-    "src/kernelforge/workflows/gemm_tune/pipeline.py",
-    "src/kernelforge/workflows/forge_fusion/pipeline.py",
-    "src/kernelforge/workflows/forge_fusion/agent_selection.py",
-    "src/kernelforge/workflows/forge_fusion/compile_pass_claim.py",
-    "src/kernelforge/workflows/forge_fusion/harness_authoring.py",
-    "src/kernelforge/workflows/forge_fusion/serving_gate.py",
-    "src/kernelforge/workflows/forge_fusion/source_snapshot.py",
-    # GPU toolchain + profilers: shell out to rocprofv3 / rocprof-compute /
-    # ninja / the build system and require real hardware.
-    "src/kernelforge/evaluation/benchmark/runner.py",
-    "src/kernelforge/evaluation/profiling/registers.py",
-    "src/kernelforge/workflows/forge_loop/iteration/runner.py",
-    # ... and the per-job modules it was split into, which answer to the same hardware.
-    "src/kernelforge/workflows/forge_loop/iteration/attempt_verdict.py",
-    "src/kernelforge/workflows/forge_loop/iteration/best_publication.py",
-    "src/kernelforge/workflows/forge_loop/iteration/campaign_report.py",
-    "src/kernelforge/workflows/forge_loop/iteration/campaign_runtime.py",
-    "src/kernelforge/workflows/forge_loop/iteration/case_coverage.py",
-    "src/kernelforge/workflows/forge_loop/iteration/ceiling_runtime.py",
-    "src/kernelforge/workflows/forge_loop/iteration/iteration_phases.py",
-    "src/kernelforge/workflows/forge_loop/iteration/iteration_types.py",
-    "src/kernelforge/workflows/forge_loop/iteration/keep_checkpoint.py",
-    "src/kernelforge/workflows/forge_loop/iteration/lane_runtime.py",
-    "src/kernelforge/workflows/forge_loop/iteration/locked_run.py",
-    "src/kernelforge/workflows/forge_loop/iteration/outcome_runtime.py",
-    "src/kernelforge/workflows/forge_loop/iteration/resume_recovery.py",
-    "src/kernelforge/workflows/forge_loop/iteration/round_admission.py",
-    "src/kernelforge/workflows/forge_loop/iteration/scoring_runtime.py",
-    "src/kernelforge/workflows/forge_loop/iteration/supervisor_review.py",
-    "src/kernelforge/workflows/forge_loop/iteration/workspace_git.py",
-    # Claude Agent SDK transport (spawns the agent CLI, network).
-    "src/kernelforge/workflows/forge_loop/roles/agent.py",
-    # Filesystem index walker over the curated knowledge tree.
-    "src/kernelforge/knowledge/local_wiki/index.py",
-    # gemm-tune hardware tuners (drive vendor GEMM libraries on-device).
-    "src/kernelforge/workflows/gemm_tune/tuners/sglang_dense_bf16.py",
-    "src/kernelforge/workflows/gemm_tune/tuners/vllm_moe_triton.py",
-    "src/kernelforge/workflows/gemm_tune/tuners/fmoe_ck.py",
-    "src/kernelforge/workflows/gemm_tune/tuners/a4w4_blockscale.py",
-    "src/kernelforge/workflows/gemm_tune/tuners/a8w8.py",
-    "src/kernelforge/workflows/gemm_tune/tuners/a8w8_blockscale.py",
-    "src/kernelforge/workflows/gemm_tune/tuners/a8w8_bpreshuffle.py",
-    "src/kernelforge/workflows/gemm_tune/tuners/vllm_dense_tunableop.py",
-    "src/kernelforge/workflows/gemm_tune/tuners/_aiter_dense_common.py",
 ]
 
 [tool.coverage.report]
@@ -443,11 +324,7 @@ total_shards = 6
 # Files under a ``tests/`` directory are exempt from every dimension but
 # duplication, as in the style guide's "Size and complexity".
 roots = ["src", "hyperloom", "scripts"]
-# Same shipped-example trees as ``[tool.ruff] extend-exclude``.
-exclude = [
-    "src/kernelforge/examples",
-    "src/kernelforge/knowledge/local_wiki/resources",
-]
+exclude = []
 # SonarSource CPD defaults: a clone is at least 100 tokens and 10 lines (jscpd).
 duplication-min-tokens = 100
 duplication-min-lines = 10
@@ -516,15 +393,11 @@ jscpd = "5.4.1"
 # nearly all hits are test assertions and runtime invariants.
 [tool.bandit]
 skips = ["B101"]
-# Shipped knowledge-base sample kernels and reference drivers are third-party
-# illustrative code, not Hyperloom's own.
 exclude_dirs = [
     "*/tests/*",
     "*/test/*",
     "build",
     ".venv",
-    "src/kernelforge/examples",
-    "src/kernelforge/knowledge/local_wiki/resources",
 ]
 
 # Pylint: minimal defaults for local runs; CI passes ``--errors-only``.
@@ -541,10 +414,6 @@ extend-exclude = [
     "InferenceX",
     # The engine's folder, when a checkout is there: its own repository lints it.
     "arbor",
-    # Local-wiki resources and example drivers are not source whose style this
-    # repository owns.
-    "src/kernelforge/examples",
-    "src/kernelforge/knowledge/local_wiki/resources",
 ]
 
 [tool.ruff.lint]
@@ -584,7 +453,7 @@ ignorelist = ["aiter"]
 # C901 (mccabe) stays off: the style guide's complexity trigger (10) and the
 # code-metrics gate's ceiling (20) are counted with radon, which also counts every
 # and / or, ternary, comprehension and assert. Measure on demand:
-#   radon cc -s -n C hyperloom/program/hyperloom src/kernelforge
+#   radon cc -s -n C hyperloom/program/hyperloom
 
 [tool.ruff.lint.per-file-ignores]
 # Tests re-import inside function bodies (E402), redefine fixtures (F811), and
@@ -592,22 +461,11 @@ ignorelist = ["aiter"]
 # ``dict(key=...)`` (C408), and fakes mirror the keyword names of the APIs they
 # stand in for, builtins included (A002, A006).
 "**/tests/**/*.py" = ["F811", "E402", "F841", "C408", "A002", "A006"]
-# The import sits under the comment block explaining why the attribute name is
-# shared with kernelforge.agent_backends rather than redeclared here.
-"src/kernelforge/workflows/forge_fusion/llm_failure.py" = ["E402"]
 # Sphinx reads the module-level name ``copyright``.
 "docs/conf.py" = ["A001"]
-# Keyword names that mirror a stdlib signature callers already use:
-# ``subprocess.run(input=...)`` and ``BaseHTTPRequestHandler.log_message(format, ...)``.
-# Renaming them would break keyword callers / the override.
-"src/kernelforge/utils/git.py" = ["A002"]
+# A keyword name that mirrors a stdlib signature the override must keep:
+# ``BaseHTTPRequestHandler.log_message(format, ...)``.
 "hyperloom/libs/hyperloom_kb/http_service.py" = ["A002"]
-# Naive local-time timestamps are part of these files' on-disk / directory-name
-# formats (persisted ``isoformat()`` strings, log-clock parsing); making them
-# timezone-aware would change what existing readers parse and compare.
-"src/kernelforge/workflows/forge_loop/campaign/experiment.py" = ["DTZ005"]
-"src/kernelforge/workflows/forge_loop/campaign/schema.py" = ["DTZ005"]
-"src/kernelforge/agent_backends/usage_ledger.py" = ["DTZ005"]
 # These call the root logger directly; a root-level call configures logging on
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.

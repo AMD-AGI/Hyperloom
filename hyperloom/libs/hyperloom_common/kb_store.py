@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Blocking client for the KB Store service, shared by Hyperloom and KernelForge.
+"""Blocking client for the KB Store service.
 
 Only small JSON control messages go to the service; artifact bytes travel straight to and
 from the object store over presigned URLs. Every method raises :class:`KBStoreError` on

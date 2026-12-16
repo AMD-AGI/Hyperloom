@@ -8,7 +8,7 @@ myst:
 # Hyperloom experience KB service
 
 The Experience KB stores immutable Experiences (a session's tests and its
-specialists' learnings, and Forge runs) and serves them back to later
+specialists' learnings) and serves them back to later
 decisions. It ships inside Hyperloom as
 the `hyperloom_kb` package.
 
