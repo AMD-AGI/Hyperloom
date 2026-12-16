@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from hyperloom.inspector.redact import MASK, is_secret_key, redact, redact_text
+from hyperloom.inspector.redact import MASK, is_secret_key, redact, redact_lines, redact_text
 from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET
 
 
@@ -19,6 +19,61 @@ def test_secret_keys(key):
 @pytest.mark.parametrize("key", ["input_tokens", "output_tokens", "max_tokens", "tokenizer", "keyword", "path"])
 def test_counters_and_plain_keys_stay_visible(key):
     assert not is_secret_key(key)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "peerToken",
+        "accessToken",
+        "refreshToken",
+        "authToken",
+        "sessionToken",
+        "clientSecret",
+        "dbPassword",
+        "secretKey",
+        "privateKey",
+        "accessKey",
+        "private_key",
+        "ssh-private-key",
+        "oauth2Token",
+    ],
+)
+def test_a_camel_case_key_and_a_key_that_names_a_key_are_secret(key):
+    assert is_secret_key(key)
+    assert redact({key: FAKE_SECRET, "nested": [{key: {"value": FAKE_SECRET}}]}) == {key: MASK, "nested": [{key: MASK}]}
+
+
+@pytest.mark.parametrize("key", ["apiKey", "ApiKey", "Token", "peer_token", "HF_TOKEN", "x-api-key", "customHeaders"])
+def test_a_key_that_was_secret_before_camel_case_counted_still_is(key):
+    assert is_secret_key(key)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "maxTokens",
+        "inputTokens",
+        "tokenLimit",
+        "token_count",
+        "stop_token_ids",
+        "cache_key",
+        "publicKey",
+        "key",
+        "monkey",
+        "TOKENS",
+    ],
+)
+def test_a_camel_case_counter_and_a_key_that_is_no_secret_s_stay_visible(key):
+    assert not is_secret_key(key)
+    assert redact({key: "512"}) == {key: "512"}
+
+
+def test_a_camel_case_secret_is_masked_in_a_json_line_of_a_log_and_in_text_that_is_not_parsed():
+    line = f'{{"event": "start", "peerToken": "{FAKE_SECRET}", "maxTokens": 512}}\n'
+    assert redact_lines(line) == f'{{"event": "start", "peerToken": "{MASK}", "maxTokens": 512}}\n'
+    torn = redact_text(f'{{"privateKey": "{FAKE_SECRET}", "maxTokens": "512", "x": ')
+    assert FAKE_SECRET not in torn and '"maxTokens": "512"' in torn
 
 
 @pytest.mark.parametrize(
