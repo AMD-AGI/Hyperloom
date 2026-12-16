@@ -48,9 +48,11 @@ from hyperloom.specialist.runtime import SessionStart
 from hyperloom.contracts.blackboard.records import WarmReplay
 from hyperloom.blackboard.knowledge.warm_start import PATCH_REFERENCE, ReplayReference
 from hyperloom.blackboard.rsi.briefing import ON_HEAD
+from hyperloom.blackboard.patch_settings import PatchSetting, scan_patch
 from hyperloom.blackboard.tools import (
     CODE_TITLE,
     FOCUS_LINE,
+    PATCH_SETTINGS_TITLE,
     SETTINGS_TITLE,
     UNFINISHED_TITLE,
     render_replay,
@@ -127,6 +129,19 @@ def test_the_role_reads_the_briefs_two_direction_lists_before_claiming_and_choos
 
     assert f'When the brief lists "{settings}" or "{code}", read them before you claim' in prompt
     assert "A brief without those lists: choose as you would without them." in prompt
+
+
+def test_the_role_reads_a_tuning_value_from_the_environment_as_the_brief_finds_it_and_keeps_a_fact_constant():
+    prompt = " ".join(role_prompt(WORKLOAD).split())
+    read = prompt.split("the value you picked, as ", 1)[1].split(" reads one", 1)[0]
+    patch = f"--- a/pkg/kernel.py\n+++ b/pkg/kernel.py\n@@ -1,0 +1,1 @@\n+    chunk = int({read})\n"
+
+    assert "When your change picks a tuning value (a threshold, a chunk size, a cap on a batch), read it from" in prompt
+    assert scan_patch(patch).added == (PatchSetting("NAME", "64"),)
+    assert "A fact of the hardware or the format stays a constant." in prompt
+    assert f'When the brief lists "{PATCH_SETTINGS_TITLE.split(" (")[0]}", each line is a tuning value' in prompt
+    assert "the nearest value on each side of it is a config candidate" in prompt
+    assert "A default of 0 or 1 may be a switch, whose one candidate is its other state." in prompt
 
 
 def test_the_role_names_the_config_delta_keys_that_recipe_delta_reads():

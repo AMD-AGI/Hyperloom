@@ -852,7 +852,8 @@ class StartupBrief:
     of the menu's control. ``focus_history`` are the stopped branches opened on the same focus op, newest first.
     ``agent_map`` is what the branch is shown of the agent map, in the map's order: the directions that name its focus
     op, those a running agent branch holds, each with its holder in ``map_holders``, and those the map set aside; none
-    in a session without a map.
+    in a session without a map. ``patch_settings`` are the tuning values the start commit's patches read from the
+    environment, a line each.
     """
 
     start_commit: str
@@ -867,6 +868,7 @@ class StartupBrief:
     focus_history: tuple[FocusBranch, ...] = ()
     agent_map: tuple[MapDirection, ...] = ()
     map_holders: Mapping[str, str] = field(default_factory=dict)
+    patch_settings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
