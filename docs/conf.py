@@ -6,7 +6,7 @@
 import os
 import sys
 
-# -- Path setup -------------------------------------------------------------- Add repo root and ``src`` for autodoc.
+# -- Path setup -------------------------------------------------------------- Add repo root and package folders for autodoc.
 _repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 for _path in (
     _repo_root,

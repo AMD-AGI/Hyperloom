@@ -59,7 +59,7 @@ With the agent still opened in the same workspace, run:
 ```
 
 This command runs the setup skill installed from
-[`src/hyperloom/skills/hyperloom-setup/SKILL.md`](../../src/hyperloom/skills/hyperloom-setup/SKILL.md).
+[`hyperloom/program/hyperloom/skills/hyperloom-setup/SKILL.md`](../../hyperloom/program/hyperloom/skills/hyperloom-setup/SKILL.md).
 
 The setup skill is interactive. It creates or updates `.env` in the current
 workspace, records the selected run scenario, and stops before launching an
@@ -440,7 +440,7 @@ With that in place, open the repository root in the agent and paste a launch
 prompt, filling in your workload and configuration:
 
 ```text
-Use the hyperloom-run skill (@src/hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
+Use the hyperloom-run skill (@hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
@@ -497,5 +497,5 @@ the Claude CLI.
 
 Then run all Hyperloom commands inside that container with
 `docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" ...`,
-using `PYTHONPATH="$REPO_ROOT/src:$REPO_ROOT/hyperloom/libs:$REPO_ROOT/hyperloom/workload/agentx"` so the source checkout is importable. Use the
+using `PYTHONPATH="$REPO_ROOT/hyperloom/program:$REPO_ROOT/src:$REPO_ROOT/hyperloom/libs:$REPO_ROOT/hyperloom/workload/agentx"` so the source checkout is importable. Use the
 same launch prompt as bare metal above.

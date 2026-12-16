@@ -533,7 +533,7 @@ def load_kernel_agent_env_if_written() -> None:
         raise PreflightRefused(
             f"Preflight: ERROR — {env_path} sets no supported kernel-agent "
             f"variables. The env file is malformed or stale. Re-run "
-            f"src/hyperloom/host_setup/assets/install.sh to regenerate it."
+            f"hyperloom/program/hyperloom/host_setup/assets/install.sh to regenerate it."
         )
     loaded = len(_load_missing_env_vars(file_vars))
     print(f"Preflight: loaded {loaded} kernel-agent var(s) from {env_path} (env wins)")

@@ -97,7 +97,7 @@ jobs:
         # nominates, and a release that changes the nomination would red main
         # with no code change. Bump it together with a re-check of
         # ``.importlinter``. The project itself is not installed: the import
-        # graph is built statically from ``src/``.
+        # graph is built statically from the folders of packages.
         run: |
           pip install --upgrade pip
           pip install "import-linter==2.15"

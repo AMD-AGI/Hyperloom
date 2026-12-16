@@ -70,7 +70,7 @@ hyperloom review --session <session dir> reject --note "why"
   library:
 
   ```bash
-  PYTHONPATH=<hyperloom checkout>/src:<hyperloom checkout>/hyperloom/libs:<hyperloom checkout>/hyperloom/workload/agentx python3 -c 'import argparse, sys
+  PYTHONPATH=<hyperloom checkout>/hyperloom/program:<hyperloom checkout>/src:<hyperloom checkout>/hyperloom/libs:<hyperloom checkout>/hyperloom/workload/agentx python3 -c 'import argparse, sys
   from hyperloom.scheduling import review
   p = argparse.ArgumentParser(); review.add_parser(p.add_subparsers(dest="command"))
   sys.exit(review.main(p.parse_args(["review", *sys.argv[1:]])))' approve --session <dir> --note "why"

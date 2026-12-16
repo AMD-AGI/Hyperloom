@@ -290,8 +290,8 @@ inference_suite = [
 ]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-# One recursive glob covers every per-package tests/ dir under src/ --
-# hyperloom and kernelforge alike.
+# Two recursive globs cover every package's tests/ directory, under src/ and under hyperloom/ --
+# every package alike.
 # ``scripts/tests`` is listed separately because the operator scripts sit
 # outside the package on purpose -- they have to run on hosts with no Hyperloom
 # install -- so the glob above cannot reach them, and without this line their
@@ -432,7 +432,7 @@ total_shards = 6
 # branch: a raised limit, a new ``exclude`` entry, a dropped root, a raised
 # duplication, dead-code or warning parameter.
 [tool.hyperloom.code_metrics]
-# Production Python: all of ``src`` (so a new package is in scope by default) and
+# Production Python: all of ``src`` and ``hyperloom`` (so a new package is in scope by default) and
 # ``scripts``. Plain repository paths only; pathspec magic and globs are refused.
 # Files under a ``tests/`` directory are exempt from every dimension but
 # duplication, as in the style guide's "Size and complexity".

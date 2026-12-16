@@ -30,7 +30,7 @@ below are explicit.
 
 ```{note}
 Shell paths on this page follow the recommended `pip install --target .` layout.
-In a source checkout, replace the `hyperloom/` prefix with `src/hyperloom/`.
+In a source checkout, replace the `hyperloom/` prefix with `hyperloom/program/hyperloom/`.
 The command blocks assume `REPO_ROOT` points at that workspace. No installer
 exports it for you, so run `export REPO_ROOT="$(pwd -P)"` from the workspace
 first — it does not survive a new shell.
@@ -398,7 +398,7 @@ longer written by `hyperloom setup` or read: delete the line from `.env`. A
 prompt or launcher that names the old file, or `@${HYPERLOOM_SKILL_PATH}`, loads
 the `hyperloom-run` skill by name instead. A wheel install puts it in
 `.agents/skills/`, `.claude/skills/` and `.cursor/skills/`; a source checkout
-loads `@src/hyperloom/skills/hyperloom-run/SKILL.md`. The demo skill
+loads `@hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md`. The demo skill
 `hyperloom-qwen3-14b-fp8-12h-forge` is removed; `hyperloom-qwen3-8b-3h`,
 `hyperloom-qwen3-14b-fp8-12h` and `hyperloom-custom-advanced` launch
 `hyperloom run` through `hyperloom-run`.
@@ -443,7 +443,8 @@ Out-of-tree Python that imports one of these fails with `ImportError` or
 the `hyperloom.inference_optimizer` package. The two commands, their options,
 output and exit codes are unchanged. A script, image or document that names an
 install script by path has to name the new one, in a wheel install and in a
-source checkout (`src/` in front) alike:
+source checkout alike (there `src/` was in front of the old path, and
+`hyperloom/program/` is in front of the new one):
 
 | Before | Now |
 |---|---|
@@ -457,6 +458,27 @@ source checkout (`src/` in front) alike:
 The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. The modules behind the two commands are `hyperloom.host_setup.setup`
 and `hyperloom.host_setup.check`.
+
+### Required: in a source checkout the `hyperloom` package is in `hyperloom/program/`
+
+Only a source checkout is concerned: a wheel install keeps every path it had.
+The package's folder moved from `src/hyperloom/` to
+`hyperloom/program/hyperloom/` with every file below it. Its import name is
+still `hyperloom`, and the commands, their options, output and exit codes are
+unchanged. A script, image, prompt or document that names a file of the package
+by its path in a checkout has to name the new one:
+
+| Before | Now |
+|---|---|
+| `src/hyperloom/host_setup/assets/install.sh`, and the scripts beside it | `hyperloom/program/hyperloom/host_setup/assets/install.sh` |
+| `@src/hyperloom/skills/hyperloom-run/SKILL.md` | `@hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md` |
+| any other `src/hyperloom/...` | `hyperloom/program/hyperloom/...` |
+
+The old paths are gone, not forwarded: `bash` reports `No such file or
+directory`. Install the checkout again after updating it (`pip install -e .`, or
+the installer): an editable install made from the earlier tree does not find the
+package. A checkout that is used without an install names the new folder on its
+import path: `PYTHONPATH=hyperloom/program:src:hyperloom/libs:hyperloom/workload/agentx`.
 
 ### Required: the multi-branch modules moved into `hyperloom`
 

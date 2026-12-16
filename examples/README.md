@@ -58,7 +58,7 @@ With the agent still opened in the same workspace, run:
 ```
 
 This command runs the setup skill installed from
-[`src/hyperloom/skills/hyperloom-setup/SKILL.md`](../src/hyperloom/skills/hyperloom-setup/SKILL.md).
+[`hyperloom/program/hyperloom/skills/hyperloom-setup/SKILL.md`](../hyperloom/program/hyperloom/skills/hyperloom-setup/SKILL.md).
 
 The setup skill is interactive. It creates or updates `.env` in the current
 workspace, records the selected run scenario, and stops before launching an
@@ -173,7 +173,7 @@ run:
   `hyperloom run` flags.
 
 Every demo starts a one-branch `hyperloom run` session and loads the
-[`hyperloom-run`](../src/hyperloom/skills/hyperloom-run/SKILL.md) skill for the
+[`hyperloom-run`](../hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md) skill for the
 checks before the launch, the launch itself, watching the session and the report.
 The preset demos reuse the values already in `.env`, so nothing is re-entered.
 The custom advanced run also reuses setup values, then asks for the workload
@@ -209,7 +209,7 @@ Demo optimizations are long-running background jobs. Before the launch the agent
 shows a plan -- the resolved model path, run mode, the flags it passes and
 `USER_DATA_PATH` -- and waits for your go-ahead. What it reports after the launch, on
 each status check and when the session ends is what the
-[`hyperloom-run`](../src/hyperloom/skills/hyperloom-run/SKILL.md) skill's *Report*
+[`hyperloom-run`](../hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md) skill's *Report*
 section lists. Secrets such as API keys, tokens, and custom headers are never
 printed.
 

@@ -9,7 +9,7 @@ command the local sandbox starts too (:mod:`hyperloom.measure.local_templates`),
 runner. The steps, each of which ends the script with ``runner_start_failed`` when it fails:
 
 1. The cache. A measurement sandbox has no network: there is no git, no package index and no pip configuration in
-   play. The commit's source and every wheel ``src/inference_suite/runner.lock`` pins are in the runner cache, a
+   play. The commit's source and every wheel the suite's ``runner.lock`` pins are in the runner cache, a
    directory on shared storage that the template mounts (``HYPERLOOM_RUNNER_CACHE``, ``/runner-cache`` when unset; layout and builder
    in :mod:`hyperloom.measure.runner.cache_layout` and :mod:`hyperloom.measure.runner.cache_build`).
    ``HYPERLOOM_SOURCE_SHA`` (a full commit hash) names the entry. The script checks it with the sandbox's own

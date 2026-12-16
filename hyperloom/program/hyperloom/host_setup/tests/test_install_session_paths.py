@@ -522,8 +522,8 @@ def _documented_lines() -> list[tuple[str, str]]:
 
 
 def _link_assets(checkout: Path, assets: Path = ASSETS) -> None:
-    """Put ``assets`` where the documented lines look from the checkout: the src layout, and the docs' older one."""
-    for package in (checkout / "src" / "hyperloom", checkout / "hyperloom"):
+    """Put ``assets`` where the documented lines look from the checkout: its own layout, and the docs' older one."""
+    for package in (checkout / "hyperloom" / "program" / "hyperloom", checkout / "hyperloom"):
         (package / "host_setup").mkdir(parents=True)
         (package / "host_setup" / "assets").symlink_to(assets)
 

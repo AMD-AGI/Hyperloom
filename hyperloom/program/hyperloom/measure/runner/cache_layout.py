@@ -41,8 +41,8 @@ read. An entry without a manifest is an unfinished build, and nothing uses it. `
 
 One lock per Python. A pin has wheels for the Python versions its release supports, so no one set of pins installs on
 every interpreter a framework image ships (``numpy==2.2.6`` has no CPython 3.14 wheel, and the release that has one has
-none for 3.10). A Python version with a lock of its own has it as ``src/inference_suite/runner-cpXY.lock`` (``cp314``
-for 3.14); every other version uses ``src/inference_suite/runner.lock``. The entry's lock is the one of the Python its manifest's
+none for 3.10). A Python version with a lock of its own has it as ``runner-cpXY.lock`` in the suite's directory (``cp314``
+for 3.14); every other version uses ``runner.lock`` there. The entry's lock is the one of the Python its manifest's
 ``target`` names, read from the entry's own source (the builder's ``source/``, the sandbox's checked copy of
 ``source.tar``), which the manifest pins, so the builder and the sandbox always pick the same file. The sandbox also
 refuses an entry whose wheels are for another Python than its own interpreter.

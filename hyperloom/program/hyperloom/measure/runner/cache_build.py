@@ -106,7 +106,7 @@ After the entry, the command publishes the commit's inference_suite staging into
 key>/`` (:mod:`hyperloom.measure.runner.suite_publish`); a sandbox runs that staging offline and never builds one.
 
 The pins come from the lock of the target's Python (:func:`~hyperloom.measure.runner.cache_layout.lock_file`):
-``src/inference_suite/runner-cp314.lock`` for CPython 3.14, ``src/inference_suite/runner.lock`` for a version without
+``runner-cp314.lock`` in the suite's directory for CPython 3.14, ``runner.lock`` there for a version without
 a lock of its own or when no ``--wheel-target`` is given. A build for a Python that has its own lock must therefore name it (the ``cpXY``
 of ``--wheel-target``).
 """
