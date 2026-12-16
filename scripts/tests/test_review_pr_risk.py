@@ -57,7 +57,7 @@ def test_each_path_takes_the_risk_tiers_md_gives_it(
         "docs/compatibility.rst": "high",
         "hyperloom/program/hyperloom/rounds/grid/grid_runner.py": "medium",
         "hyperloom/program/hyperloom/rounds/suite/config.py": "medium",
-        "hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md": "medium",
+        "hyperloom/skills/hyperloom-run/SKILL.md": "medium",
         "docs/reference/operations.md": "medium",
         "scripts/code_metrics_baseline.txt": "medium",
         "examples/hyperloom-qwen3-8b-3h/SKILL.md": "medium",

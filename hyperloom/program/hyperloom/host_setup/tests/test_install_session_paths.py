@@ -503,12 +503,13 @@ _DOCUMENTED_IN = frozenset(
 
 
 def _documented_lines() -> list[tuple[str, str]]:
-    """Every line the docs and the shipped assets give for loading the file, as (file, the line a shell runs).
+    """Every line the docs, the skills and the shipped assets give for loading the file, as (file, the line a shell runs).
 
     Scanned rather than listed, so a line documented later is held to the same tests; a diff's leading ``+`` is dropped.
     """
     found: list[tuple[str, str]] = []
-    candidates = {*(_REPO / "docs").rglob("*"), *package_dir(_REPO, "hyperloom").rglob("*"), *_REPO.glob("*")}
+    scanned = (_REPO / "docs", package_dir(_REPO, "hyperloom"), _REPO / "hyperloom" / "skills")
+    candidates = {*(path for folder in scanned for path in folder.rglob("*")), *_REPO.glob("*")}
     for path in sorted(candidates):
         where = path.relative_to(_REPO)
         if path.suffix not in _DOC_SUFFIXES or path == RUNTIME_ENV_SH or "tests" in where.parts or not path.is_file():

@@ -22,10 +22,9 @@ from pathlib import Path
 import pytest
 
 from hyperloom.cli.options import build_parser
-from hyperloom_common.checkout import package_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SKILL = package_dir(REPO_ROOT, "hyperloom") / "skills" / "hyperloom-run" / "SKILL.md"
+SKILL = REPO_ROOT / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"
 DEMOS = ("hyperloom-qwen3-8b-3h", "hyperloom-qwen3-14b-fp8-12h", "hyperloom-custom-advanced")
 #: The multi-branch commands the skill runs: ``hyperloom run``, ``final-only`` and ``review`` hand over to the first three.
 COMMANDS = ("run", "final-only", "review", "conc-sweep")
