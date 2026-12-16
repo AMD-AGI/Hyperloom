@@ -147,6 +147,11 @@ async def test_a_started_service_is_no_process_the_session_stop_would_kill(
 ) -> None:
     monkeypatch.setattr(experience_kb, "ENSURE_COMMAND", _SPAWNS_A_SERVICE)
     _kb_env(monkeypatch, LOOPBACK)
+    # A session's process is no child subreaper when it starts the service, so the service leaves its tree. A test
+    # that ran earlier in this process may have left it one, for the process's life, and the service would then be
+    # adopted and counted below. Leaving an adopting block clears the flag.
+    with adopting_orphans():
+        pass
     with caplog.at_level(logging.INFO, logger=LOGGER):
         start_experience_kb()
     match = re.search(r"service pid (\d+)", caplog.text)
