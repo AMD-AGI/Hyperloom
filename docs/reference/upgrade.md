@@ -316,13 +316,6 @@ modules fails with `ModuleNotFoundError`.
   Coordinator's agents ran, is removed; a multi-branch specialist sweeps a
   compile-time kernel knob through the `knob_tune` analysis tool.
 
-* `hyperloom-kb-collect --mapping hyperloom-sbd-v6` exits 2 with
-  `hyperloom-kb-collect: cannot read collection mapping hyperloom-sbd-v6: ...`:
-  the mapping read an optimize session's `session_breakdown.json` and is no
-  longer shipped. A multi-branch session publishes its Experiences itself,
-  through a mapping that fingerprints a config change exactly as
-  `hyperloom-sbd-v6` did, so a change an optimize session already measured
-  lands in the same Repeat Group.
 * `workload_signature` moved from
   `hyperloom.inference_optimizer.breakdown.session_facts` to
   `hyperloom_multibranch.blackboard.knowledge.breakdown`.
@@ -538,7 +531,7 @@ specialist children of a session a previous release started, whose command lines
 | `python -m hyperloom_multibranch.toolbox.build_setup` | `python -m hyperloom.toolbox.build_setup` |
 | `python -I -m hyperloom_common.bwrap probe` | `python -I -m hyperloom.common.isolation.bwrap probe` |
 | `hyperloom_multibranch.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` | `hyperloom.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` |
-| `hyperloom_multibranch.scheduling.settings`, `.reference`, `.layout`, `.clock`, `.manifest`, `.processes`, `.launch_isolation`, `.specialist_reach`, `.peers`, `.local_peers`, `.llm`, `.experience_kb`, `.prelude_reader`, `.requests` | `hyperloom.session.settings` and the same module names under `hyperloom.session` |
+| `hyperloom_multibranch.scheduling.settings`, `.reference`, `.layout`, `.clock`, `.manifest`, `.processes`, `.launch_isolation`, `.specialist_reach`, `.peers`, `.local_peers`, `.llm`, `.prelude_reader`, `.requests` | `hyperloom.session.settings` and the same module names under `hyperloom.session` |
 | `hyperloom_multibranch.scheduling.session_base`, `.session_image`, `.session_environment` | `hyperloom.session.base`, `.image`, `.environment` |
 | `hyperloom.launch.session_base` | `hyperloom.launch.frozen_base`: it owns the frozen `base_launch.json`, and `hyperloom.session.base` freezes it |
 | `hyperloom_multibranch.scheduling.roster.RosterCaps`, `.BranchKind` | `hyperloom.session.settings.RosterCaps`, `.BranchKind` |
@@ -667,12 +660,6 @@ from the module that defines it.
   `hyperloom.contracts.measurement`, `.intent`, `.judgement` and `.branch_log`.
   `hyperloom.contracts.build` is deleted: `CodeVersion` and `code_version` are
   in `hyperloom.session.manifest`.
-- `hyperloom_kb` keeps at the top level only `PACKAGED_DECLARATION`,
-  `load_declaration`, `LocalService`, `LocalServiceError`,
-  `ensure_local_service`, `ReadStatus`, `NoOpExperienceKB`, `RemoteClient`,
-  `RemoteClientError`, `RemoteConfig`, `RemoteExperienceKB`,
-  `RemoteReadResult` and `is_loopback`; every other name is imported from its
-  submodule (`hyperloom_kb.schema`, `.storage`, `.retrieval`, `.remote`, ...).
 - `hyperloom.toolbox.tools` exports nothing: import from `tools.base`,
   `tools.trace`, `tools.knob_tune` and `tools.upstream_pr`.
 - `agentx_enabled`, `prompt_dataset`, `request_lengths_from_data`,
@@ -819,12 +806,6 @@ flag is matched: the value after `--secret-key`, `--ssl-key` or
 `--license-key` is written as given. An already-masked `sk-...` value after a
 matched flag shows as `[REDACTED]`.
 
-Experience KB collection screens with the same rule table. It refuses nothing
-it accepted before, and no longer refuses a credential flag or a signature with
-no value (`--api-key=`, `--api-key` at a line end or before another flag,
-`?sig=`), a special-token flag's value (`--eos-token </s>`) or an empty
-`*_CUSTOM_HEADERS=""`.
-
 The credential refusal at start-up is unchanged: an `--extra-env` pin, a base
 launch's env and arguments and a launch file's exports are refused on the rules
 they were refused on before, so an env value holding a token id
@@ -841,30 +822,6 @@ not a credential's (`--token-map=x y`).
 - Attribution inherited from `*_CUSTOM_HEADERS` is parsed as the LLM clients
   parse those headers: a JSON list is not a header map, a JSON key with an empty
   name is skipped, and a line without a colon logs a warning.
-
-### Required: the Experience KB SDK publishes a complete Experience in one call
-
-The staged write of `hyperloom_kb` (`begin`, `decide`, `complete`, then
-`publish()`) is replaced by one call that takes a complete Experience and the
-local file of each `FileRef` it names. Out-of-tree Python that used a removed
-name fails with `ImportError` or `AttributeError`:
-
-| Old | New |
-|---|---|
-| `RemoteExperienceKB(...).begin(ExperienceStart(...))`, then `decide`, `complete` and `publish()` | build the complete `Experience` (with `FileRef`s, for example `hyperloom_kb.files.file_ref(path)`) and call `RemoteExperienceKB.publish(experience, {sha256: path})` |
-| `RemoteExperienceSession`, `SessionValue`, `hyperloom_kb.runtime.NoOpExperienceSession`, `NoOpExperienceKB.begin` | removed; `NoOpExperienceKB.publish` answers status `disabled` |
-| `RemoteExperienceKB.from_env(declaration, env)` | `RemoteExperienceKB(RemoteClient(RemoteConfig.from_env(env)), declaration)` or `hyperloom_kb.runtime.experience_kb_from_env` |
-| `RemoteExperienceKB.degraded`, `.reason`; `NoOpExperienceKB.degraded` | removed |
-| `CollectionTarget` | `enabled`, `schema_ref` and `publish(experience, files)` |
-| `KnowledgeReadService(..., trace_sink=...)`, `knowledge_read.ReadTrace` | `ReadResult.groups` |
-| `LocalRetrievalService.query(...)`, `.result(...)`, `retrieval.RetrievalResult` | `LocalRetrievalService.exact(...)`; the others are removed |
-| `storage.ExperienceStore`, `query_view.QueryViewStore` | `InMemoryExperienceStore`, `InMemoryQueryViewStore` |
-| `QueryView.to_dict`/`from_dict`, `QueryViewRef.to_dict`/`from_dict`, `RepeatGroup.from_dict`, `RepeatAnnotations.from_dict`, `RetrievalConfiguration.to_dict`/`from_dict` | removed |
-
-`QueryViewRef`, the read planner's `ReadRequest` and `QueryPlan`, and
-`RetrievalConfiguration` refuse a schema ref that is not `schema:sha256:`
-followed by 64 lowercase hex digits; `hyperloom_kb.schema.is_schema_ref` is the
-rule. A ref from `derive_schema_ref` passes.
 
 ### Required: `hyperloom_common` names moved or removed
 
@@ -1000,7 +957,6 @@ Update a bookmark or a link to one of these pages:
 
 | Old | New |
 |---|---|
-| `docs/experience-kb-framework.md` | [Experience publication](experience-kb-publication.md) |
 | "Local Recipe KB" in `how-to/run-multibranch.md` | [Integrate Recipe knowledge base](integrate-kb.md#local-recipe-kb) |
 | `components/kernelforge/forge_long_horizon_state.md` | removed: KernelForge's pages are not in this release |
 | `components/kernelforge/reference/deployment-modes.md` | removed: it described an in-session mode that does not exist |
@@ -1331,8 +1287,7 @@ Every `hyperloom-multibranch` command but `hosted run` and `review` now takes
 what its shell leaves unset from the checkout's `.env` and from the
 kernel-agent env file `install.sh` wrote, when there is one, as `hyperloom
 optimize` does; the shell still wins. A variable that was only in `.env` now
-takes effect: `HYPERLOOM_KB_URL` and `HYPERLOOM_KB_TOKEN` there start the
-Experience KB, `KB_STORE_URL` and `KB_STORE_TOKEN` the Recipe KB; a
+takes effect: `KB_STORE_URL` and `KB_STORE_TOKEN` there start the Recipe KB; a
 `HYPERLOOM_AGENTX` there must agree with `--workload` and a
 `HYPERLOOM_BENCHMARK_CONFIG` there is refused, as either is from the shell. Drop the `load_dotenv_no_clobber` step from launch scripts, or
 keep it: it changes nothing.
@@ -1447,19 +1402,7 @@ was not refused before, now is, before any point is measured:
 
 Sweep such a session under the release that wrote it.
 
-### Required: the Recipe KB client and the workspace's Experience KB service moved out of the optimizer
-
-The workspace's Experience KB service is now run as
-`python -m hyperloom.experience_kb_service`; `python -m
-hyperloom.inference_optimizer.experience_kb_service` fails with `No module named
-hyperloom.inference_optimizer.experience_kb_service`. Its subcommands
-(`init-env`, `ensure`, `health`, `label`, `labels`, `restore`, `exclude`,
-`export`, ...), their flags and their output are unchanged, and `label` and
-`labels` still default to the `inference-recipe-v1` schema, now read from the
-packaged declaration instead of by loading the `hyperloom-sbd-v6` mapping. The setup skill
-generates the new command; replace the old module path in any script or `.env`
-tooling of your own. `mapping_schema_ref` is now `declaration_schema_ref`, and
-`MAPPING` is removed.
+### Required: the Recipe KB client moved out of the optimizer
 
 The Recipe KB client is now the `hyperloom.recipe_kb` package:
 `hyperloom.orchestrator.knowledge.remote_recipe.client`, `.models` and
@@ -1475,9 +1418,8 @@ The Recipe KB client is now the `hyperloom.recipe_kb` package:
 written to and read from the KB Store is unchanged. Their log records now come
 from the `hyperloom.recipe_kb.client` and `hyperloom.recipe_kb.identity`
 loggers instead of `hyperloom.orchestrator.knowledge.remote_recipe.client` and
-`hyperloom.inference_optimizer.recipe_snapshot_constants`, and the service's
-from `hyperloom.experience_kb_service`: update a logging filter that names the
-old ones.
+`hyperloom.inference_optimizer.recipe_snapshot_constants`: update a logging
+filter that names the old ones.
 
 ### Required: the trace analysis package is `hyperloom.trace_analysis`
 
@@ -1909,7 +1851,7 @@ These names are removed:
 
 `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`, `DEEPSEEK_MODEL`, `HYPERLOOM_LLM_MODE` and `CLAUDE_CODE_USE_VERTEX` are no
 longer read: a setup configured only through them has no LLM credential and preflight stops. The OpenAI side (Codex in
-Hyperloom and Forge, one-shot OpenAI calls, the KB planner, the DeepSeek Harness) no longer borrows the Anthropic key,
+Hyperloom and Forge, one-shot OpenAI calls, the DeepSeek Harness) no longer borrows the Anthropic key,
 a `/Unified/v1` URL derived from `ANTHROPIC_BASE_URL` or `ANTHROPIC_CUSTOM_HEADERS`, and a Forge relay profile uses only
 its own provider's line.
 
@@ -1972,7 +1914,8 @@ a blank number means the default. Check the launchers and environment files that
 * `KNOWLEDGE_STORE_MODE`: not read, so no value of it is refused. A session's Recipe KB is the KB Store's when
   `KB_STORE_URL` and `KB_STORE_TOKEN` are both set (one alone is refused). A blank `KNOWLEDGE_LOCAL_ROOT=` means
   unset.
-* `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` (`nan` and `inf` refused too) and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`.
+* `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`: not read, so no value of them is
+  refused.
 * `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC`, `FORGE_FUSION_MAX_TURNS`,
   `FORGE_PREPARE_{MAX_ATTEMPTS,MAX_WALL,ATTEMPT_CAP,MIN_RETRY}` and
   `FORGE_PREFLIGHT_{CORRECTNESS_TIMEOUT,BENCH_TIMEOUT,GRAPH_TIMEOUT,DIAG_CHARS}` (read when the Forge module loads, so
@@ -2002,7 +1945,7 @@ a blank number means the default. Check the launchers and environment files that
   `<workspace>/knowledge` and Forge's state `<workspace>/kernelforge`, not `~/.cache/hyperloom/...`: move the old
   directories there, or set `KNOWLEDGE_LOCAL_ROOT` / `KERNELFORGE_PROJECT_ROOT` to them. A blank `USER_DATA_PATH` counts
   as unset everywhere.
-* An absolute `XDG_CACHE_HOME` replaces `~/.cache` for the KB and Forge state defaults, the KB spool, the DeepSeek and
+* An absolute `XDG_CACHE_HOME` replaces `~/.cache` for the KB and Forge state defaults, the DeepSeek and
   Codex homes and the GEMM script-probe cache.
 * Reverting a kernel patch also clears the directories `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` name, and the
   Triton and Inductor caches under an absolute `XDG_CACHE_HOME`: point them at caches only Hyperloom uses.
@@ -2122,22 +2065,6 @@ and `vram_total` (`mem_info_vram_total`). Copy it from the shipped
 `reason` and `examples`. A pack that lacks it fails every import of
 `hyperloom.common.outside_facts` with `RulePackError`.
 
-### Required: the global Experience KB is removed
-
-Each workspace keeps only its local Experience KB. Drop `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN` and
-`HYPERLOOM_KB_DATABASE_URL` (the service is SQLite only; the `kb-service` extra that installed `psycopg` is gone).
-
-* `experience_kb_service push`/`pull` and `hyperloom-kb push`/`pull`/`rebind` exit 2 (`invalid choice`); the service
-  answers 404 to `POST /v1/push`, `/v1/pull`, `/v1/rebind` and `GET /v1/files/{sha256}`.
-* Export pages drop `after_id`, `next_cursor_id` and `state`; log lines drop `client_kb_id` and `client_name`;
-  `hyperloom_kb_sync_batches_total` is gone.
-* The first start migrates the database to version 2, dropping the push/pull tables and `writes` and keeping every
-  Experience, label and exclusion; Experiences pulled earlier now show in `list` and `export`. An earlier release
-  refuses the migrated database (`newer than this code's 1`).
-* `include` of an Experience a restore already let back answers `not_excluded` and adds no history entry.
-* `kernelforge export-runs` no longer writes the empty `raw-logs-not-collected.log` or a top-level `raw_logs`, and the
-  `kernelforge-v1` mapping links no raw log. Re-collecting a KernelForge Experience collected under 1.2.1 (which holds
-  that empty log) conflicts with HTTP 409 and leaves the stored one as it is.
 ### Required: a local sandbox's account options are removed
 
 A local sandbox's processes always run as the provider's own account: nothing
@@ -2192,8 +2119,6 @@ These options are rejected, the `kernelforge` ones with `No such option` and the
   tuner subprocesses on whatever the process could see; the mask confines them as well.
 * `hyperloom quantize --model-id`: drop it. The session runs on the Claude Agent SDK's default model, as it did
   without the option; a Python caller still names one with `QuantSkillRunOptions(model=...)`.
-* `hyperloom-kb-serve --seed-jsonl`: drop it, and write Experiences to the running service, for example with
-  `hyperloom-kb-collect`. The service imports nothing before it starts serving.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
@@ -2656,20 +2581,13 @@ the mode the cards are in (hosted: `multibranch.compute_partition_mode`):
   `amd-smi` cannot report are not refused.
 * With it, the session reads and writes the Recipe KB under the GPU type with
   the mode (`mi355x_cpx`), so recipes an earlier session on the same cards
-  filed under the bare GPU type are no longer among its warm-start leads, and
-  its Experiences and learnings carry `compute_partition_mode` and
-  `partitions`.
+  filed under the bare GPU type are no longer among its warm-start leads.
 
 `hyperloom enablement` measures through the same runners: on partitioned cards
 its tests fail with the same `preflight_mismatch` until it is given
 `--compute-partition-mode`, which it takes as `run` does.
 
-Sessions on whole cards need no option. For them one thing changes in what
-they recall from the Experience KB: an Experience or a learning recorded on
-partitioned cards is marked `compute_partition_mode differ`, the Experience as
-a lead to re-verify, where both read as recorded under the session's
-conditions before. Whole cards are one mode, whether a record names SPX or no
-mode.
+Sessions on whole cards need no option, and nothing changes for them.
 
 ### Required: a multi-branch test on part of a node with Node Power Management enabled needs `--allow-shared-npm-node`
 
@@ -2805,6 +2723,42 @@ against. Both are null unless the session's baseline was measured more than once
 `vs its record %` (`reproduction_pct`) is read against `carried`, and a cold start more than 5 % below it does
 not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
 unknown keys must accept both.
+
+### Required: the Experience KB is removed
+
+A session reads and writes no Experience KB, and the workspace's service and its commands are gone. Other entries
+of this section speak of the Experience KB's own commands, files and variables (`hyperloom-kb ...`,
+`hyperloom_kb`, `HYPERLOOM_KB_*`). They describe changes made before it left the tree, and apply to nothing in
+this release.
+
+A workspace that had the Experience KB on no longer has:
+
+* **In a specialist's brief:** the tests of other sessions (the `prior` leads, and the lessons marked `prior` and
+  `to re-verify`) and past sessions' learnings read from the Experience KB. The learnings tool lists none of those
+  either.
+* **At CLOSE:** the publication of the session's tests and learnings.
+* **The service and its commands:** the workspace's own service, which `hyperloom-setup` deployed and a session
+  started; the commands `hyperloom-kb`, `hyperloom-kb-serve` and `hyperloom-kb-collect`;
+  `python -m hyperloom.experience_kb_service`; and the `hyperloom-kb` skill. A script that calls one of them fails
+  (`command not found`, `No module named`), and Python that imports `hyperloom_kb` fails with `ImportError`.
+
+It keeps the RSI archive, the lesson pool with the session's own learnings, which the briefs and the learnings
+tool read as before, and the Recipe KB: PRELUDE's warm start and CLOSE's write-back.
+
+A reader of CLOSE's report meets no new name or value. The steps `experiences`, `learnings` and
+`multibranch_experiences` are still named, under `close.knowledge` in `MB-reports/session_breakdown.json` and
+`exports.knowledge` in `MB-reports/MB-report.json`, and in `MB-reports/MB-report.md`. Each says `disabled` with the
+reason `no_experience_kb_configured`, as it did in a session with no Experience KB, and `skipped` where it did
+before.
+
+`HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` and `HYPERLOOM_KB_HOME` are no longer read. A session that finds
+`HYPERLOOM_KB_URL` set logs one WARNING, `HYPERLOOM_KB_URL is set and is no longer read`, and runs. Remove the
+three lines from `.env` and from launchers, and with them `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN`
+and `HYPERLOOM_KB_DATABASE_URL`, which 1.2.1 read and nothing reads now, and `LOCAL_KB_PLANNER_MODEL`,
+`LOCAL_KB_PLANNER_TIMEOUT_SECONDS` and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`, which only the Experience KB read.
+The data home a workspace stored
+(`$HYPERLOOM_KB_HOME`, or `experience-kb` under `USER_DATA_PATH`) is not read again. No option of a command
+changes.
 
 ### Recommended: `run --resume` goes on from where the session stood
 

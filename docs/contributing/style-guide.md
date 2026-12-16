@@ -202,7 +202,7 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 
 | Contract | Rule |
 |----------|------|
-| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `hosted` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb`, `experience_kb_service` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
+| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `hosted` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
 | `common-is-leaf` | `hyperloom_common` imports nothing else from the project |
 | `hl-common-is-leaf` | `hyperloom.common` imports nothing from the project but `hyperloom_common` |
 | `is-only-common` | `inference_suite` imports nothing from the project but `hyperloom_common` |

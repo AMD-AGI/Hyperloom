@@ -44,16 +44,15 @@ LEGS = {
 # backend in .env; a resumed turn fed a demo prompt writes a multi-branch session
 # (an MB-report.json ending for STUB_STOP_REASON) and the launch-info.json naming it;
 # the knobs in session() shape that report. STUB_SETUP=never keeps setup from
-# completing, and a completed setup writes the Experience KB token into .env as
-# /hyperloom-setup does. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
+# completing, and a completed setup writes the subscription token into .env as
+# the installers do. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
 # writes, later and with a future mtime, another run's session under the same root.
-# Every turn appends its background-task switch, CLAW_SESSION_ID and Experience KB
-# home to turns.log.
+# Every turn appends its background-task switch and CLAW_SESSION_ID to turns.log.
 STUB_CLAUDE = r"""#!/usr/bin/env bash
 # run-leg.sh probes --version before it enters the workspace, so that call must not write .env into the caller's cwd.
 [ "${1:-}" = --version ] && { echo "stub-claude 0.0.0"; exit 0; }
 prompt="$(cat)"
-echo "bg_disabled=${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset} claw=${CLAW_SESSION_ID:-unset} kb=${HYPERLOOM_KB_HOME:-unset}" >> turns.log
+echo "bg_disabled=${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset} claw=${CLAW_SESSION_ID:-unset}" >> turns.log
 echo "${HYPERLOOM_CODE_REVISION:-unset}" >> revisions.log
 echo "$(command -v python3)" >> pythons.log
 backend="$(sed -n 's/^FRAMEWORK=//p' .env)"
@@ -86,7 +85,6 @@ case "$(printf '%s\n' "$prompt" | head -n1)" in
     echo "launched; session at $d" ;;
   *)
     [ "${STUB_SETUP:-}" = never ] && { echo "still installing"; exit 0; }
-    printf 'HYPERLOOM_KB_URL=http://127.0.0.1:1\nHYPERLOOM_KB_TOKEN=stub-kb-token\n' >> .env
     echo "CLAUDE_CODE_OAUTH_TOKEN=stub-oauth-token" >> .env
     if [ -n "${STUB_VENV:-}" ]; then
       mkdir -p "$STUB_VENV/bin"; printf '#!/bin/sh\n' > "$STUB_VENV/bin/python3"; chmod +x "$STUB_VENV/bin/python3"
@@ -196,8 +194,6 @@ def test_a_completed_session_passes_and_the_key_does_not_outlive_the_leg(leg_env
     assert f"USER_DATA_PATH={leg_env['USER_DATA_PATH']}" in lines
     for text in (dotenv.read_text(encoding="utf-8"), result.stdout, result.stderr):
         assert FAKE_KEY not in text
-    assert "HYPERLOOM_KB_URL=http://127.0.0.1:1" in lines
-    assert "stub-kb-token" not in dotenv.read_text(encoding="utf-8")
     assert "stub-oauth-token" not in dotenv.read_text(encoding="utf-8")
 
 
@@ -293,28 +289,11 @@ def test_every_claude_turn_runs_without_background_tasks(leg_env: dict[str, str]
     env = {**leg_env, "CLAW_SESSION_ID": "claw-own", "STUB_SETUP": "never", "LEG_SETUP_MAX_TURNS": "2"}
     _run(["docker-vllm-12h"], env)
     turns = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-12h/turns.log").read_text(encoding="utf-8")
-    assert [line.split(" kb=")[0] for line in turns.splitlines()] == ["bg_disabled=1 claw=claw-own"] * 2
+    assert turns.splitlines() == ["bg_disabled=1 claw=claw-own"] * 2
     result = _run(["docker-vllm-12h"], {**leg_env, "CI_VERSION": "attempt-2", "CLAW_SESSION_ID": "claw-own"})
     assert result.returncode == 0, result.stdout + result.stderr
     turns = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-2/docker-vllm-12h/turns.log").read_text(encoding="utf-8")
-    assert [line.split(" kb=")[0] for line in turns.splitlines()] == ["bg_disabled=1 claw=claw-own"] * 2
-
-
-def test_legs_sharing_a_session_root_keep_separate_experience_kb_homes(leg_env: dict[str, str]) -> None:
-    # One Experience KB home serves one service: a second leg on the same root must
-    # not be pointed at the first leg's home.
-    homes = []
-    for leg in ("docker-vllm-12h", "baremetal-sglang-12h"):
-        result = _run([leg], {**leg_env, "CLAW_SESSION_ID": f"claw-{leg}"})
-        assert result.returncode == 0, result.stdout + result.stderr
-        workspace = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1" / leg
-        home = f"{workspace}/experience-kb"
-        assert f"HYPERLOOM_KB_HOME={home}" in (workspace / ".env").read_text(encoding="utf-8").splitlines()
-        assert {
-            line.split(" kb=")[1] for line in (workspace / "turns.log").read_text(encoding="utf-8").splitlines()
-        } == {home}
-        homes.append(home)
-    assert len(set(homes)) == 2
+    assert turns.splitlines() == ["bg_disabled=1 claw=claw-own"] * 2
 
 
 @pytest.mark.parametrize(

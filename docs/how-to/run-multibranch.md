@@ -109,7 +109,6 @@ the variables in the shell there.
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in, which every test runs. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the command fails, naming `python -m inference_suite stage --tool-cache <dir>`. |
 | `KB_STORE_URL`, `KB_STORE_TOKEN` | no | The Recipe KB PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to: both set, the KB Store's; neither set, the local Recipe KB under `KNOWLEDGE_LOCAL_ROOT`, or none with `--measurement hosted` or `hosted run`. Only one set is refused. See [Integrate Recipe knowledge base in Hyperloom](../reference/integrate-kb.md). |
 | `KNOWLEDGE_LOCAL_ROOT` | no | The local knowledge root ([knowledge base variables](../reference/environment-variables/env-vars-knowledge-base.md)), whose `multibranch` sub-directory holds the local Recipe KB (see [Local Recipe KB](../reference/integrate-kb.md#local-recipe-kb)). The command makes that directory when it is missing and fails naming the variable when it cannot be made or written. |
-| `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` | no | The Experience KB: the workspace's loopback service, whose URL and token `hyperloom-setup` writes into the workspace `.env`, where the session reads them. Set: the briefs and the learnings tool recall past sessions' tests and learnings from it, and CLOSE writes this session's there; what the service does not take waits in the spool beside its data. A loopback service that is not serving is started before the session and left serving after it; one serving with other settings is not restarted. A service that cannot start, or a URL without its token, logs a warning and the session runs without it. Unset: no Experience KB. |
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
 
@@ -641,10 +640,7 @@ A level, a state or a mode is taken in any case. A value the table does not allo
   declared cannot be read, the test runs and its result says so among its warnings, so a machine without `amd-smi`
   runs a session that declares nothing as before.
 - **What the results are filed under:** with DPX, QPX or CPX declared, the session reads and writes the Recipe KB
-  under the GPU type with the mode (`mi355x_cpx`), and its Experiences and learnings
-  carry `compute_partition_mode` and `partitions`. What a session recalls from the Experience KB that was recorded
-  on cards in another mode is marked `compute_partition_mode differ`: such an Experience is a lead to re-verify,
-  never a prior, and such a learning was not learnt under the session's conditions. Whole cards are one mode,
+  under the GPU type with the mode (`mi355x_cpx`). Whole cards are one mode,
   whether a record names SPX or no mode at all. With SPX or no mode declared, everything is filed as before.
 
 ### Letting the command set the cards
@@ -799,7 +795,7 @@ server arguments and environment variables: one that fits where no patch and no 
   playbook trial, lesson, judge decision or playbook proposal, each step reported `skipped` with the reason
   `started_with_no_source_changes`. The archive's readers pool sessions by workload kind, and such a session's gains,
   stalls and stops are those of settings alone, so sessions that keep source changes would read it as a peer and a
-  playbook on trial would be scored on it. The Experience KB and the Recipe KB are written as for any session.
+  playbook on trial would be scored on it. The Recipe KB is written as for any session.
 - **Not covered:** the file rule asks about this session's directory alone. A setting that names a file anywhere
   else passes as launch configuration: the image's own files are such, and so is a file a specialist wrote elsewhere
   that a test can read (on a host that cannot confine its specialists or its tests, or in a store its tests share),

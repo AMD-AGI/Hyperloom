@@ -35,6 +35,24 @@ it.
   Other entries of this release speak of KernelForge's own commands, files and variables (`kernelforge ...`,
   `forge-loop`, `forge-fuse`, `gemm-tune`, `FORGE_*`, `KERNELFORGE_*`): they describe changes made before it left
   the tree, and apply to nothing in this release.
+- **The Experience KB is removed.** **Breaking** for a workspace that had one on, and for a script that calls its
+  commands. A session reads and writes no Experience KB: a specialist's brief no longer lists other sessions' tests
+  (the `prior` leads, and the lessons marked `prior` and `to re-verify`) or past sessions' learnings read from it,
+  the learnings tool lists none of those, and CLOSE publishes no tests or learnings. The workspace's service, the
+  commands `hyperloom-kb`, `hyperloom-kb-serve` and `hyperloom-kb-collect`,
+  `python -m hyperloom.experience_kb_service`, the `hyperloom-kb` skill and the Python package `hyperloom_kb` are
+  gone, and `hyperloom-setup` deploys no service. A session keeps the RSI archive, the lesson pool with its own
+  learnings, and the Recipe KB (PRELUDE's warm start and CLOSE's write-back). CLOSE's report still names the steps
+  `experiences`, `learnings` and `multibranch_experiences`: each says `disabled` with the reason
+  `no_experience_kb_configured`, as it did in a session with no Experience KB, and `skipped` where it did before,
+  so a reader of the report meets no new name or value. `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` and
+  `HYPERLOOM_KB_HOME` are no longer read; a session that finds `HYPERLOOM_KB_URL` set logs one WARNING and runs,
+  and the lines can be removed from `.env`, with `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN`,
+  `HYPERLOOM_KB_DATABASE_URL` and the three `LOCAL_KB_PLANNER_*`, which nothing reads either. A workspace's stored
+  data home is not read again. Other entries of this release speak of the Experience KB's own commands, files and
+  variables (`hyperloom-kb ...`, `hyperloom_kb`, `HYPERLOOM_KB_*`): they describe changes made before it left the
+  tree, and apply to nothing in this release. See
+  [Upgrade](reference/upgrade.md#required-the-experience-kb-is-removed).
 
 - **A session can give a branch to the engine.** **Breaking** only where an adapter package for the engine is
   installed beside Hyperloom: uninstall it (see [Upgrade](reference/upgrade.md)).
@@ -235,7 +253,6 @@ it.
   presigned-URL signatures, `ocp-apim-subscription-key=` and `x-authorization=` assignments and the value, on the
   same line and not itself a flag, of a flag whose name ends in `api-key`, `token`, `secret`, `password` or
   `credential`, except `--eos/bos/pad/unk-token`; `--secret-key`, `--ssl-key` and `--license-key` are not masked.
-  Experience KB collection screens with the same rules and no longer refuses an empty value (`--api-key=`, `?sig=`).
   The credential refusal at start-up (`--extra-env`, a launch's env and exports) is unchanged. See
   [Upgrade](reference/upgrade.md#recommended-credential-redaction-masks-more).
 
@@ -248,13 +265,6 @@ it.
 - **`HYPERLOOM_RESOLVED_FRAMEWORK` and `HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON` are no longer read.** Framework, aiter
   and torch versions and source roots come from the session's own interpreter, `$VIRTUAL_ENV` and the install-parent
   globs. See [Upgrade](reference/upgrade.md#recommended-drop-variables-hyperloom-no-longer-reads).
-
-- **The Experience KB SDK publishes a complete Experience in one call.** **Breaking** for Python that uses
-  `hyperloom_kb`: the staged write (`RemoteExperienceKB.begin`, `ExperienceStart`, `RemoteExperienceSession`,
-  `NoOpExperienceSession`) is replaced by `RemoteExperienceKB.publish(experience, files)`; `RemoteExperienceKB.from_env`,
-  the read trace sink, `RetrievalResult`, the `ExperienceStore` and `QueryViewStore` protocols and the test-only
-  `to_dict`/`from_dict` methods are removed, and a malformed schema ref is refused. See
-  [Upgrade](reference/upgrade.md#required-the-experience-kb-sdk-publishes-a-complete-experience-in-one-call).
 
 - **The agent runtime is part of `hyperloom.specialist`.** **Breaking** for out-of-tree Python:
   `hyperloom.agent_runtime` is gone; its launch modules are `hyperloom.specialist.launch` and each backend's launch
@@ -277,10 +287,9 @@ it.
   [Upgrade](reference/upgrade.md#required-inference_suite-measure-and-round-names-moved-or-removed) and
   [Upgrade](reference/upgrade.md#required-session-scheduling-toolbox-sandbox-and-blackboard-names-moved-or-removed).
 
-- **Docs: pages moved, and the reference matches the code.** `experience-kb-framework.md` is
-  `reference/experience-kb-publication.md`, the Local Recipe KB section is in `reference/integrate-kb.md`, and the
-  KernelForge long-horizon state, deployment-modes and fusion-lane variable pages are removed. The
-  environment-variable reference no longer lists
+- **Docs: pages moved, and the reference matches the code.** The Local Recipe KB section is in
+  `reference/integrate-kb.md`, and the KernelForge long-horizon state, deployment-modes and fusion-lane variable
+  pages are removed. The environment-variable reference no longer lists
   variables nothing reads, and the demo skills leave the Docker container steps to `hyperloom-run` and
   `hyperloom-setup`. See [Upgrade](reference/upgrade.md#optional-documentation-pages-that-moved).
 
@@ -322,8 +331,8 @@ it.
   [Upgrade](reference/upgrade.md#required-python-names-nothing-in-hyperloom-called-are-removed).
 
 - **Each Python name is imported from the module that defines it.** No command, flag, setting or session file
-  changes. `hyperloom.contracts.blackboard.peers` and `hyperloom.contracts.build` are deleted, `hyperloom_kb` keeps
-  thirteen names at its top level, `hyperloom.toolbox.tools` exports nothing, and the AgentX workload readers are in
+  changes. `hyperloom.contracts.blackboard.peers` and `hyperloom.contracts.build` are deleted,
+  `hyperloom.toolbox.tools` exports nothing, and the AgentX workload readers are in
   `hyperloom.common.benchmark_config`; out-of-tree Python that imported a name through a module that only passed it on
   fails. See [Upgrade](reference/upgrade.md#required-each-python-name-is-imported-from-the-module-that-defines-it).
 
@@ -421,21 +430,14 @@ it.
   `node_power_limit_w` and `allow_shared_npm_node`. A sheet that declares
   nothing is byte for byte what it was, so spec fingerprints and JIT cache
   keys do not change.
-  Three things change for a session that declares nothing. Cards divided
+  Two things change for a session that declares nothing. Cards divided
   into compute partitions (DPX, QPX, CPX) are refused until
   `--compute-partition-mode` declares their mode, where before the session
   ran and filed its results as a whole card's. On a node with Node Power
   Management enabled, a test that holds only some of the node's cards is
-  refused until `--allow-shared-npm-node` is given, where before it ran. And
-  what a session on whole cards recalls from the Experience KB that was
-  recorded on partitioned cards is marked `compute_partition_mode differ`,
-  an Experience as a lead to re-verify, where before it read as recorded
-  under the session's conditions. With DPX, QPX or CPX declared, the session
-  reads and writes the Recipe KB under the GPU type with the mode
-  (`mi355x_cpx`, as `hyperloom optimize` does), its Experiences and learnings
-  carry `compute_partition_mode` and `partitions`, and what it recalls from
-  whole cards, or from another mode, is marked the same way; whole cards are
-  one mode whether a record names SPX or none. See
+  refused until `--allow-shared-npm-node` is given, where before it ran. With
+  DPX, QPX or CPX declared, the session reads and writes the Recipe KB under
+  the GPU type with the mode (`mi355x_cpx`, as `hyperloom optimize` does). See
   [Running a multi-branch session](how-to/run-multibranch.md#declared-gpu-settings)
   and [Upgrade](reference/upgrade.md).
 - **A multi-branch breakdown says how the session ended, in the
@@ -521,12 +523,6 @@ it.
   time that leaves, with a WARNING when that leaves EXPLORE no time. See
   [Resuming a stopped session](how-to/run-multibranch.md#resuming-a-stopped-session).
 
-- **The global Experience KB is removed; each workspace keeps its local one.** **Breaking:** none was deployed.
-  `HYPERLOOM_GLOBAL_KB_URL` / `_TOKEN` are not read; `experience_kb_service push`/`pull` and `hyperloom-kb`
-  `push`/`pull`/`rebind`, with their service routes, export and log fields, are gone. The service is SQLite only
-  (`HYPERLOOM_KB_DATABASE_URL` and the `kb-service` extra are removed) and moves its database to version 2 on first
-  start, keeping Experiences, labels and exclusions. `kernelforge export-runs` stops writing the empty raw log. See
-  [Upgrade](reference/upgrade.md).
 - **A run's state and caches stay where the environment says.** **Breaking:** without `USER_DATA_PATH`, `hyperloom
   optimize` exports the workspace it chose, so the local KB and Forge state no longer land in pod-local
   `~/.cache/hyperloom` and vanish with the pod; a blank `USER_DATA_PATH` counts as unset; an absolute `XDG_CACHE_HOME`
@@ -564,7 +560,7 @@ it.
   `HYPERLOOM_LLM_MODE` and `CLAUDE_CODE_USE_VERTEX` are not read: configure DeepSeek with `ANTHROPIC_*` / `OPENAI_*`
   (the DeepSeek Harness child interface and Bedrock are unchanged; `install_baremetal.sh` always infers
   Anthropic-only), and a Vertex-only host no longer picks Claude for every specialist to fail. The OpenAI side (Codex
-  in Hyperloom and Forge, one-shot calls, the KB planner, the DeepSeek Harness) no longer falls back to the Anthropic
+  in Hyperloom and Forge, one-shot calls, the DeepSeek Harness) no longer falls back to the Anthropic
   key, a derived `/Unified/v1` URL or `ANTHROPIC_CUSTOM_HEADERS`, nor does a Forge relay profile borrow the other line:
   set `OPENAI_*`, including `OPENAI_CUSTOM_HEADERS`. Forge Codex passes gateway headers by variable name. See
   [Upgrade](reference/upgrade.md).
@@ -580,13 +576,13 @@ it.
   (`AITER_LOG_TUNED_CONFIG` and `SGLANG_USE_AITER` read it as off). Changed for valid
   values: `HYPERLOOM_SKIP_FRAMEWORK_CHECK=0` no longer skips the check; blank turns off `FORGE_FUSION_SERVING_CHECK`
   and `MULTI_NODE_RESTART_RESUME_RUNNING`; `HYPERLOOM_QUANT_STRICT_VALIDATION=off` is off;
-  any on word (not only `1`) turns on the switches that took only `1`. Malformed workload, topology, Forge budget,
-  multi-node profile and KB planner numbers, and an unknown `HYPERLOOM_AGENTIC_BACKEND`, are refused instead of
-  defaulted (`KNOWLEDGE_STORE_MODE` is not read); `GEAK_FLUSH_GRACE_S=0` means no grace (not 180 s).
+  any on word (not only `1`) turns on the switches that took only `1`. Malformed workload, topology, Forge budget
+  and multi-node profile numbers, and an unknown `HYPERLOOM_AGENTIC_BACKEND`, are refused instead of defaulted
+  (`KNOWLEDGE_STORE_MODE` and `LOCAL_KB_PLANNER_*` are not read); `GEAK_FLUSH_GRACE_S=0` means no grace (not 180 s).
   `VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=1200.0` no longer crashes AgentX profile setup. The upgrade guide lists every
   variable: see [Upgrade](reference/upgrade.md).
 - **One rule decides which variables are credentials, and children inherit none but `HF_TOKEN`.** **Breaking:** records
-  (Langfuse snapshot, transcripts, launch records, published recipes, KB collection) and sandboxed children agree:
+  (Langfuse snapshot, transcripts, launch records, published recipes) and sandboxed children agree:
   token-count knobs (`VLLM_MAX_NUM_BATCHED_TOKENS`, `*_PER_TOKEN`) pass and stay readable; `*_PRIVATE_KEY`, `*PASSWD`,
   `*AUTH*`, `*HEADERS`, `*_KEY` and `HYPERLOOM_SANDBOX_KEY_*` are withheld and masked. A round's server and client,
   hosted local runners, multi-branch lease commands, `knob_tune`, prewarm builds and an enablement's KEEP probe get no
@@ -639,8 +635,7 @@ it.
   `--agent-reasoning-effort`; `kernelforge forge-fuse --decode-steps`;
   `kernelforge forge-rewrite-by-flydsl --supervisor-backend`; `kernelforge roofline-ceiling --agent-sandbox-mode`;
   and `kernelforge gemm-tune run --kb-current-lib` and `--gpu-ids` (set `HIP_VISIBLE_DEVICES` instead).
-  `hyperloom quantize --model-id` and
-  `hyperloom-kb-serve --seed-jsonl` fail with `unrecognized arguments`. Each run does what it did without the option,
+  `hyperloom quantize --model-id` fails with `unrecognized arguments`. Each run does what it did without the option,
   except that a `forge-rewrite-by-flydsl` OPTIMIZE campaign's supervisor now follows the active Agent profile instead
   of being pinned to Codex. See [Upgrade](reference/upgrade.md).
 - **One knowledge-store configuration.** `hyperloom.orchestrator.knowledge.config` is gone, and so is the
