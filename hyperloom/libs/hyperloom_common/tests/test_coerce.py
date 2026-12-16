@@ -81,6 +81,11 @@ class TestToInt:
     def test_real_float_truncates(self):
         assert to_int(2.9) == 2
 
+    @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf], ids=["nan", "inf", "minus_inf"])
+    def test_a_float_that_is_not_finite_gives_the_default(self, value):
+        assert to_int(value) is None
+        assert to_int(value, default=0) == 0
+
     def test_custom_default(self):
         assert to_int("nope", default=0) == 0
 
