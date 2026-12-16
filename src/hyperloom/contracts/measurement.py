@@ -517,8 +517,9 @@ class LossCurve:
     """The per-iteration loss of a training test's loss-parity run: ``iterations`` in order, the language-model loss and
     the gradient norm each logged, ``None`` where it logged none or a non-finite one, and how many iterations the run
     counted as skipped or NaN. ``gradients`` is the run's gradient fingerprint: the norm of iteration 1's reduced
-    gradient of each parameter group (a key such as ``L12/mlp.experts.linear_fc1.weight``), sorted by key. A curve
-    compared against the baseline's is judged by the training rule (:mod:`hyperloom_multibranch.rulegate.training`)."""
+    gradient of each parameter group (a key such as ``L12/mlp.experts.linear_fc1.weight``), sorted by key;
+    ``scalar_groups`` are its keys whose group is a single element, sorted. A curve compared against the baseline's is
+    judged by the training rule (:mod:`hyperloom_multibranch.rulegate.training`)."""
 
     iterations: tuple[int, ...]
     loss: tuple[float | None, ...]
@@ -526,6 +527,7 @@ class LossCurve:
     skipped_iterations: int = 0
     nan_iterations: int = 0
     gradients: tuple[tuple[str, float], ...] = ()
+    scalar_groups: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.iterations, tuple):
@@ -549,6 +551,10 @@ class LossCurve:
         keys = [key for key, _ in self.gradients]
         if keys != sorted(set(keys)):
             raise MeasurementError("loss curve gradients must be sorted by key, each key once")
+        if not isinstance(self.scalar_groups, tuple) or list(self.scalar_groups) != sorted(set(self.scalar_groups)):
+            raise MeasurementError(f"loss curve scalar groups must be a sorted tuple, got {self.scalar_groups!r}")
+        if not set(self.scalar_groups) <= set(keys):
+            raise MeasurementError("loss curve scalar groups must be keys of its gradients")
 
     def to_document(self) -> dict[str, object]:
         document: dict[str, object] = {
@@ -560,6 +566,8 @@ class LossCurve:
         }
         if self.gradients:
             document["gradients"] = dict(self.gradients)
+        if self.scalar_groups:
+            document["scalar_groups"] = list(self.scalar_groups)
         return document
 
     @classmethod
@@ -572,6 +580,7 @@ class LossCurve:
             skipped_iterations=f.get("skipped_iterations", 0),
             nan_iterations=f.get("nan_iterations", 0),
             gradients=tuple(sorted(_mapping(f.get("gradients", {}), "loss curve gradients").items())),
+            scalar_groups=tuple(sorted(_items(f.get("scalar_groups", ()), "loss curve scalar groups"))),
         )
 
 

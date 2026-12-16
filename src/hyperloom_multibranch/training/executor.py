@@ -303,6 +303,7 @@ def loss_curve(result: Mapping[str, Any]) -> LossCurve:
             skipped_iterations=int(result.get("skipped_total", 0)),
             nan_iterations=int(result.get("nan_total", 0)),
             gradients=tuple(sorted((str(key), float(norm)) for key, norm in gradients.items())),
+            scalar_groups=tuple(sorted(str(key) for key in result.get("grad_scalars") or ())),
         )
     except (MeasurementError, TypeError, ValueError) as error:
         raise RunFailed(

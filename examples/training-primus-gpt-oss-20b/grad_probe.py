@@ -12,7 +12,8 @@ gathers. Each parameter's squared norm is summed into a key that does not depend
 - tensor-parallel shards and the experts of every expert-parallel rank sum into their key, and a data-parallel replica
   counts once.
 
-The last rank writes ``{key: norm}`` to ``$HL_GRAD_NORMS``: it runs on the last node, the one ``bench.sh`` reads a
+The last rank writes ``{key: norm}`` to ``$HL_GRAD_NORMS``, and the keys whose group is a single element (a scale such
+as Inkling's ``mlp.global_scale``) to ``scalars.json`` beside it: it runs on the last node, the one ``bench.sh`` reads a
 multi-node run's result on. A model whose gradients are not in Megatron DDP buckets fails the
 run, rather than leave the loss check without its fingerprint.
 """
@@ -59,8 +60,9 @@ def keys_of(chunk) -> dict:
     return keys
 
 
-def squared_norms(chunk) -> dict[str, float]:
-    """This rank's share of each key's squared gradient norm, from the chunk's reduced gradient buckets."""
+def squared_norms(chunk) -> tuple[dict[str, float], dict[str, int]]:
+    """This rank's share of each key's squared gradient norm and of its elements, from the chunk's reduced gradient
+    buckets."""
     import torch
     import torch.distributed as dist
     from megatron.core.distributed.param_and_grad_buffer import shard_buffer
@@ -70,6 +72,7 @@ def squared_norms(chunk) -> dict[str, float]:
         raise RuntimeError(f"gradient probe: {type(chunk).__name__} keeps no Megatron DDP gradient buckets")
     keys = keys_of(chunk)
     sums: dict[str, float] = {}
+    elements: dict[str, int] = {}
     for group in groups:
         sharded = group.ddp_config.use_distributed_optimizer
         comm = group.intra_distributed_optimizer_instance_group if sharded else group.data_parallel_group
@@ -86,7 +89,8 @@ def squared_norms(chunk) -> dict[str, float]:
                 value = float(grads[start:end].float().pow(2).sum())
                 key = keys[param]
                 sums[key] = sums.get(key, 0.0) + value
-    return sums
+                elements[key] = elements.get(key, 0) + end - start
+    return sums, elements
 
 
 def write_norms(model, path: Path) -> None:
@@ -94,9 +98,12 @@ def write_norms(model, path: Path) -> None:
     import torch.distributed as dist
 
     sums: dict[str, float] = {}
+    elements: dict[str, int] = {}
     for chunk in model:
-        for key, value in squared_norms(chunk).items():
+        chunk_sums, chunk_elements = squared_norms(chunk)
+        for key, value in chunk_sums.items():
             sums[key] = sums.get(key, 0.0) + value
+            elements[key] = elements.get(key, 0) + chunk_elements[key]
     names = [sorted(sums)]
     if dist.is_initialized():
         gathered = [None] * dist.get_world_size()
@@ -104,10 +111,14 @@ def write_norms(model, path: Path) -> None:
         names = gathered
     keys = sorted({key for ranked in names for key in ranked})
     total = torch.tensor([sums.get(key, 0.0) for key in keys], dtype=torch.float64, device="cuda")
+    counts = torch.tensor([elements.get(key, 0) for key in keys], dtype=torch.int64, device="cuda")
     if dist.is_initialized():
         dist.all_reduce(total)
+        dist.all_reduce(counts)
     if not dist.is_initialized() or dist.get_rank() == dist.get_world_size() - 1:
         path.write_text(json.dumps({key: math.sqrt(value) for key, value in zip(keys, total.tolist())}, indent=1))
+        scalars = [key for key, count in zip(keys, counts.tolist()) if count == 1]
+        (path.parent / "scalars.json").write_text(json.dumps(scalars))
 
 
 def probe(module, path: Path) -> None:

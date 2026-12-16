@@ -126,10 +126,23 @@ def loss_matches(baseline: Mapping[int, float], spread: Mapping[int, float], cur
 
 def gradients_match(baseline: Mapping[str, float], curve: LossCurve) -> bool:
     """Whether ``curve``'s gradient fingerprint is the ``baseline``'s: the same parameter groups, each norm within
-    :data:`GRAD_REL_TOL` of the baseline's, the experts' routers left out."""
+    :data:`GRAD_REL_TOL` of the baseline's, the experts' routers and the single-element groups left out.
 
-    gradients = {_expert_neutral(key): norm for key, norm in dict(curve.gradients).items() if not _ROUTER.search(key)}
-    expected = {_expert_neutral(key): norm for key, norm in baseline.items() if not _ROUTER.search(key)}
+    A single-element group's gradient (a scale on a layer's output) sums the products of every token and channel, which
+    nearly cancel, and every layer above it moves it: on Inkling Large, the dense layers' ``mlp.global_scale`` stayed
+    within 0.4% of an fp32-activation reference on the root, while Primus-Turbo's FP8 grouped GEMM alone moved it 10%
+    over 4 MoE layers and a set of such changes by 0.43 to 2.8 times at 66, the loss within its runs' spread and 500
+    iterations converging with the root's. A defect that breaks a gradient moves the weight matrices beside it too."""
+
+    left_out = set(curve.scalar_groups)
+    gradients = {
+        _expert_neutral(key): norm
+        for key, norm in dict(curve.gradients).items()
+        if not _ROUTER.search(key) and key not in left_out
+    }
+    expected = {
+        _expert_neutral(key): norm for key, norm in baseline.items() if not _ROUTER.search(key) and key not in left_out
+    }
     if not expected or gradients.keys() != expected.keys():
         return False
     return all(abs(gradients[key] - norm) <= GRAD_REL_TOL * abs(norm) for key, norm in expected.items())

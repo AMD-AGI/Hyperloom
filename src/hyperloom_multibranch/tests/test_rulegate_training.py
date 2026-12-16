@@ -10,6 +10,7 @@ from hyperloom.contracts.measurement import (
     FailureClass,
     KernelCheck,
     LossCurve,
+    MeasurementError,
     Purpose,
     RoundValue,
     TestKind,
@@ -446,3 +447,26 @@ def test_the_training_rule_judges_on_its_baseline_and_asks_its_retest_for_the_lo
     assert asyncio.run(rule.accuracy_passes(confirmed))
     assert not asyncio.run(rule.accuracy_passes(explore))
     assert not rule.confirms_ahead and rule.accuracy_round and not rule.runs_consistency_checks
+
+
+def test_the_single_element_groups_a_run_names_are_left_out_of_the_fingerprint():
+    # Inkling Large's dense layer scale, its gradient a near-cancelling sum over every token: 0.43 times the root's at
+    # 16 nodes under FP8 grouped GEMM rounding, the loss within its runs' spread.
+    scale = "L1/mlp.global_scale"
+    baseline = {**GRADIENTS, scale: 1.476e-04}
+    shifted = {**GRADIENTS, scale: 6.113e-05}
+    pairs = tuple(sorted(shifted.items()))
+    named = LossCurve(ITERATIONS, RUN_A, tuple(3.0 for _ in RUN_A), gradients=pairs, scalar_groups=(scale,))
+    assert gradients_match(baseline, named)
+    assert not gradients_match(baseline, _curve(gradients=shifted))
+    broken = LossCurve(
+        ITERATIONS,
+        RUN_A,
+        tuple(3.0 for _ in RUN_A),
+        gradients=tuple(sorted({**_scaled(0.0), scale: 1.476e-04}.items())),
+        scalar_groups=(scale,),
+    )
+    assert not gradients_match(baseline, broken)
+    assert LossCurve.from_document(named.to_document()) == named
+    with pytest.raises(MeasurementError, match="scalar groups must be keys"):
+        LossCurve(ITERATIONS, RUN_A, tuple(3.0 for _ in RUN_A), gradients=pairs, scalar_groups=("L9/x",))

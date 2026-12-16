@@ -185,6 +185,9 @@ def main() -> int:
         if args.grad_norms is not None:
             if args.grad_norms.is_file():
                 result["grad_norms"] = json.loads(args.grad_norms.read_text())
+                scalars = args.grad_norms.parent / "scalars.json"
+                if scalars.is_file():
+                    result["grad_scalars"] = json.loads(scalars.read_text())
             else:
                 result["completed"] = False
                 print(f"no gradient norms at {args.grad_norms}: the gradient probe did not run", file=sys.stderr)

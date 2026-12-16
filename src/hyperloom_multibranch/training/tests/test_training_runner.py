@@ -229,3 +229,15 @@ def test_a_multi_node_run_s_peak_is_its_fullest_stage_s_from_every_node_s_log(tm
             "\n".join(line.format(rank=rank, it=it, mb=mb) for it, mb in enumerate(peaks, 1)) + "\n"
         )
     assert stage_reserved_gb([tmp_path / "14", tmp_path / "0"]) == {"0": 137.89, "112": 243.54}
+
+
+def test_a_loss_run_s_curve_names_the_single_element_groups_its_probe_found():
+    from hyperloom_multibranch.training.executor import loss_curve
+
+    result = {
+        "per_iter": {"iteration": [1, 2], "loss": [12.2, 12.1], "grad_norm": [0.05, 0.05]},
+        "grad_norms": {"L1/mlp.global_scale": 1.5e-4, "L1/mlp.linear_fc1.weight": 0.025},
+        "grad_scalars": ["L1/mlp.global_scale"],
+    }
+    assert loss_curve(result).scalar_groups == ("L1/mlp.global_scale",)
+    assert loss_curve({**result, "grad_scalars": None}).scalar_groups == ()
