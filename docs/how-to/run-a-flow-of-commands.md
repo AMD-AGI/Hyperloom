@@ -211,6 +211,13 @@ every step's record:
 - **A step that ended is not run again.**
 - **A step that was running is looked at,** not started a second time: a step is launched once, whatever happened
   to the `run` that launched it. A step whose launch was lost is booked failed.
+- **A step that died with the machine is still taken as running:** it left no `rc`, and nothing tells the next
+  `run` that it is gone. That `run` waits for it until the step's bound (`measure.job_hours`, 26 hours for a kind
+  not named, counted from the step's launch) and then books it with 124.
+- **To carry on sooner, write the step's `rc` yourself,** once its processes are gone:
+  `echo 75 > <workdir>/run/s<n>-<id>/rc`. `run` then takes the step as one that handed itself over: it ends with
+  75, and `hyperloom workflow run FLOW` once more launches the step again; a session step goes on with the session
+  it began. Any other number books the step as ended with that exit code.
 - **A session step launched again continues its session** (`hyperloom run --resume`) and starts no second one.
 - **A step that hands itself over ends the run:** when a step's command ends with 75, `run` ends there with 75 and
   runs no step after it. The flow has not ended: `hyperloom workflow run FLOW` again, in the next job, launches

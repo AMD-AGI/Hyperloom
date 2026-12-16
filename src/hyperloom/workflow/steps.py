@@ -31,8 +31,11 @@ The job itself runs in a session of its own (``spawn``), so it outlives a killed
 
 **The spec's key ``reattach`` is the runner's own** (a planner does not read it). With ``reattach: true`` the
 spec's launch line finds its job by the job's id, so running it again starts nothing new (a queue's client, for
-example). Then a launch process that died without an ``rc`` is run again, by the driver or by one started later,
-a few times at most. Without the key such a job is booked failed.
+example). Then a launch line that ends with an error before its job left an ``rc`` is run again by the driver
+that started it, on the same node and as the same launch, ``MAX_REATTACH`` times at most. Without the key such a
+job is pending again and is launched anew, ``LAUNCH_TRIES`` times at most (:func:`launch_failed`). A driver
+started later runs no launch line again, with the key or without: it looks for the job's ``rc`` until the job's
+bound, so a job that died with its launch line is booked only then, unless a person writes its ``rc``.
 
 **A job may hand itself over.** Where a node is held for a few hours only, a long job ends its part at the hand-off
 time and leaves ``rc`` 75 (``HANDED_OVER``): it has not ended, and its command run again carries it on. The runner
