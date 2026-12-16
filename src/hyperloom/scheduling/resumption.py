@@ -40,7 +40,7 @@ from hyperloom.session.layout import SessionLayout
 from hyperloom.session.manifest import SessionManifest, code_version, read_manifest
 from hyperloom.scheduling.prelude import baseline_decision
 from hyperloom.session.settings import RunSettings
-from hyperloom.scheduling.stops import SessionStopReason
+from hyperloom.scheduling.stops import HANDED_OVER_REASONS, SessionStopReason
 from hyperloom.toolbox.resume_guard import BaselineNotReusable, MeasuredOn, check_local_baseline
 
 logger = logging.getLogger(__name__)
@@ -140,10 +140,12 @@ class ResumeRefused(ValueError):
     """Why a session that ended before FINAL cannot be resumed; it can still be finished."""
 
 
-def require_resumable(persisted: PersistedRun) -> None:
+def require_resumable(persisted: PersistedRun, *, explores: bool = True) -> None:
     """Raise ResumeRefused when a resume has nothing to continue ``persisted`` from: PRELUDE recorded no baseline or
     not the decision that names it, the session was to stop once its map was made, or it already spent the GPU hours
-    EXPLORE has under ``--max-gpu-hours``, which would send the resume straight to FINAL. Blocks."""
+    EXPLORE has under ``--max-gpu-hours``, which would send the resume straight to FINAL. The last is asked only of
+    a resume that is held to having an EXPLORE to run (``explores``); ``run --resume`` is not, over a session it
+    takes up as it stands (:func:`needs_no_explore_hours`). Blocks."""
 
     root = persisted.layout.root
     if baseline_decision(read_jsonl(persisted.layout.decisions)) is None:
@@ -151,7 +153,7 @@ def require_resumable(persisted: PersistedRun) -> None:
     if persisted.settings.stop_after_map:
         raise ResumeRefused(f"the session in {root} was to stop once its map was made, so it has no EXPLORE to resume")
     explore_gpu = explore_gpu_seconds(persisted.settings.max_gpu_hours)
-    if explore_gpu != math.inf:
+    if explores and explore_gpu != math.inf:
         reader = LocalBlackboard(persisted.layout.blackboard, Writer(Role.OBSERVER, RESUME_READER))
         spent = spent_gpu_seconds(asyncio.run(reader.progress()))
         if spent >= explore_gpu:
@@ -159,6 +161,27 @@ def require_resumable(persisted: PersistedRun) -> None:
                 f"the session in {root} spent {spent / SECONDS_PER_HOUR:.2f} GPU hours, all EXPLORE has under --max-gpu-hours"
                 f" {persisted.settings.max_gpu_hours:g}, so it has no EXPLORE to resume"
             )
+
+
+def needs_no_explore_hours(persisted: PersistedRun) -> bool:
+    """Whether ``run --resume`` takes ``persisted`` up whatever is left of the GPU hours EXPLORE has under
+    ``--max-gpu-hours``. Two sessions are such:
+
+    - one a leg handed over (:data:`~hyperloom.scheduling.stops.HANDED_OVER_REASONS`). It has not ended, and its
+      exit code told what runs the legs to resume it: the next leg takes it up as it stands. An EXPLORE with no
+      hours left ends at its first look for them, and FINAL runs;
+    - one whose flow stands at FINAL with its EXPLORE over, however it was cut there. Its resume enters at FINAL
+      alone and runs no EXPLORE.
+
+    Reads only. Blocks."""
+
+    if persisted.ended in HANDED_OVER_REASONS:
+        return True
+    spec = persisted.layout.flow / session_flow.SPEC_FILE
+    if not spec.is_file():
+        return False
+    standing = session_flow.standing(session_flow.open_flow(persisted.layout.flow))
+    return standing.next == session_flow.FINAL and standing.explored is not None
 
 
 def only_sweep_left(layout: SessionLayout) -> bool:
@@ -189,13 +212,14 @@ def resumable_run(root: Path, extend_hours: float | None = None) -> PersistedRun
     which a resume on this machine does not lease again: a hosted restart resumes it instead, or when
     ``extend_hours`` is given to a session ``--max-hours 0`` set no time limit. A session whose phases are over and
     whose conc sweep is still to run is admitted as it is, with no more time asked for (:func:`sweep_left`): the
-    resume runs the sweep alone. Writes nothing."""
+    resume runs the sweep alone. The GPU hours EXPLORE has do not refuse a session a leg handed over, nor one that
+    is taken up at FINAL alone (:func:`needs_no_explore_hours`). Writes nothing."""
 
     swept = None if extend_hours is not None else sweep_left(root)
     if swept is not None:
         return swept
     persisted = persisted_run(root)
-    require_resumable(persisted)
+    require_resumable(persisted, explores=not needs_no_explore_hours(persisted))
     if extend_hours is not None and not persisted.settings.max_hours:
         raise ResumeRefused(
             f"the session in {root} has no time limit (--max-hours 0), so --extend-hours has nothing to extend"
@@ -323,6 +347,7 @@ __all__ = [
     "final_baseline_is_here",
     "held_lock",
     "manifest_of_run",
+    "needs_no_explore_hours",
     "only_sweep_left",
     "persisted_run",
     "recorded_baseline",

@@ -932,7 +932,10 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   stays what the session was started with: the frontier policy and the budget the RSI archive records still follow
   it, and the time the session has is `deadline` less `started_at`. GPU hours and LLM dollars are not given back: the
   session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
-  `--max-gpu-hours` nor `--max-llm-usd`.
+  `--max-gpu-hours` nor `--max-llm-usd`. A session that ended with the GPU hours EXPLORE has all spent is refused
+  a resume that would explore again (exit 2, naming the hours): finish it with `final-only`. It is not refused
+  where the resume runs no EXPLORE, FINAL alone over a session whose EXPLORE had ended, nor where a leg handed the
+  session over (see [A session across several legs](#a-session-across-several-legs)).
 - **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
   new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
@@ -1069,7 +1072,9 @@ esac
   validation on from the steps that ended, on the same node; on another node the tests are run again. The
   deadline moves by the time the session was down, as at any resume, so the wait between two legs is not spent:
   `--extend-hours` is allowed and is only for giving the session more time than `--max-hours` gave it. A session has
-  as many legs as its time takes.
+  as many legs as its time takes. The GPU hours EXPLORE has under `--max-gpu-hours` keep no leg from taking the
+  session up: where they are spent, FINAL alone needs none, and an EXPLORE that goes on ends for them at its first
+  look and FINAL runs.
 - **Exit 75 means the next leg and nothing else:** submit the next job, with the same command for every later
   job, until the command exits with another code (with the reason `review_awaited`, get the decision first). That
   holds for a chain to the end of its sweep. A leg that
