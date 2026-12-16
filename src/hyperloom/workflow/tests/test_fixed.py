@@ -294,14 +294,6 @@ def test_where_a_hand_over_ends_the_run_a_step_hands_itself_over_as_often_as_the
     assert _booked(spec)["h"]["rc"] == 0 and _calls(tmp_path) == ["s0-h"] * (more + 1) + ["s1-b"]
 
 
-def test_inline_runs_each_step_in_the_caller_s_own_process(tmp_path):
-    spec = _spec(tmp_path, [_say("a", code=5), {**_say("b"), "needs": "a"}, _say("c")])
-    assert _run(spec, spawn_fn=fixed.inline) == 0
-    ran_by = [line.split()[1] for line in (tmp_path / "calls.log").read_text().splitlines()]
-    assert ran_by == [str(os.getpid())] * 2 and _calls(tmp_path) == ["s0-a", "s2-c"]
-    assert [_booked(spec)[name]["rc"] for name in "abc"] == [5, 5, 0]
-
-
 def test_a_step_whose_job_does_not_load_ends_with_2_and_says_which(tmp_path, capsys):
     config = tmp_path / "config.json"
     config.write_text("{}")

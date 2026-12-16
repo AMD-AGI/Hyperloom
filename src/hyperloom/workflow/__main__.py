@@ -1,16 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Run a workflow, look at it, or give a round its go-ahead.
+"""Run a workflow, or look at it.
 
     python -m hyperloom.workflow run    <spec> [--planner P] [--poll SECONDS]     drive it; start it again to resume
     python -m hyperloom.workflow status <spec> [--planner P] [--json]             how far it is, and what runs now
-    python -m hyperloom.workflow go     <spec> <round> <who and why...>           a round's go-ahead
 
 ``run`` exits 0 when the workflow is done, and then prints where it stands; 2 when a started block was changed,
-3 when it waits for a go-ahead, 4 when another driver holds the workdir and 6 when no node is left for the jobs
-that wait. The planner is a module name or the path of a ``.py`` file; without ``--planner`` it is what
-``HYPERLOOM_WORKFLOW_PLANNER`` names.
+4 when another driver holds the workdir and 6 when no node is left for the jobs that wait. The planner is a module
+name; without ``--planner`` it is what ``HYPERLOOM_WORKFLOW_PLANNER`` names.
 """
 
 from __future__ import annotations
@@ -30,13 +28,6 @@ def _run(flow: steps.Flow, a: argparse.Namespace) -> int:
     return code
 
 
-def _go(flow: steps.Flow, a: argparse.Namespace) -> int:
-    go = flow.workdir / "go" / f"round{a.round}"
-    steps.write_text(go, f"{steps.now()} {' '.join(a.words)}\n")
-    print(f"round {a.round}: go-ahead written ({go})")
-    return 0
-
-
 #: The commands: the arguments of each after the spec, and how it is run from them.
 _COMMANDS = {
     "run": (
@@ -44,10 +35,6 @@ _COMMANDS = {
         _run,
     ),
     "status": ([("--json", {"action": "store_true"})], lambda flow, a: steps.status(flow, a.json)),
-    "go": (
-        [("round", {"type": int}), ("words", {"nargs": "+", "help": "who gives the go-ahead, and a word why"})],
-        _go,
-    ),
 }
 
 
@@ -57,7 +44,7 @@ def main(argv=None) -> int:
     for name, (arguments, _) in _COMMANDS.items():
         p = sub.add_parser(name)
         p.add_argument("spec")
-        p.add_argument("--planner", default=None, help=f"a module name or a .py path; else ${planner.ENV}")
+        p.add_argument("--planner", default=None, help=f"a module name; else ${planner.ENV}")
         for argument, how in arguments:
             p.add_argument(argument, **how)
     a = ap.parse_args(argv)

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """``hyperloom workflow`` (``hyperloom/workflow/command.py``): a flow of fixed steps run from one command, whose
-exit code is the flow's own; the planner a user need not name; and the runner's own ``status`` and ``go``.
+exit code is the flow's own; the planner a user need not name; and the runner's own ``status``.
 
 The steps' job is a toy (``toy_job.py``), so these tests hold the command alone; the jobs that are Hyperloom
 commands have their own (``test_kinds.py``).
@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.workflow import command, fixed, kinds, steps
+from hyperloom.workflow.tests.inline import inline
 
 JOB = "hyperloom.workflow.tests.toy_job"
 POLL = ["--poll", "0.02"]
@@ -88,7 +89,7 @@ def test_a_flow_that_says_again_has_a_step_that_hands_itself_over_launched_again
     assert _calls(tmp_path) == ["s0-long", "s0-long", "s0-long", "s1-c"]
 
 
-def test_status_and_go_are_the_runner_s_own_with_the_planner_of_fixed_steps(tmp_path, capsys):
+def test_status_is_the_runner_s_own_with_the_planner_of_fixed_steps(tmp_path, capsys):
     flow = _flow(tmp_path, [_say("a")])
     assert command.main(["status", flow]) == 0
     assert "a: not run yet" in capsys.readouterr().out
@@ -96,8 +97,6 @@ def test_status_and_go_are_the_runner_s_own_with_the_planner_of_fixed_steps(tmp_
     capsys.readouterr()
     assert command.main(["status", flow, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["state"]["steps"]["a"]["rc"] == 0
-    assert command.main(["go", flow, "1", "someone", "for", "a", "reason"]) == 0
-    assert (tmp_path / "run" / "go" / "round1").read_text().endswith("someone for a reason\n")
 
 
 def test_a_flow_that_names_no_job_runs_the_jobs_that_are_hyperloom_commands(tmp_path, monkeypatch):
@@ -116,7 +115,7 @@ def test_a_flow_that_names_no_job_runs_the_jobs_that_are_hyperloom_commands(tmp_
     path.write_text(json.dumps(spec), encoding="utf-8")
     flow = command._planned(command.argparse.Namespace(flow=str(path), planner=None))
     assert flow.planner is fixed and flow.spec["job"] == kinds.__name__
-    assert command.driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
+    assert command.driver.run(flow, 0.02, spawn_fn=inline) == 0
     assert ran == ["ran"]
 
 
@@ -144,11 +143,6 @@ PLANNER = "some.planner"
         (["status", "FLOW", "--planner", PLANNER], ["status", "FLOW", "--planner", PLANNER]),
         (["status", "--planner", PLANNER, "FLOW", "--json"], ["status", "FLOW", "--json", "--planner", PLANNER]),
         (["status", "FLOW", "--json", f"--planner={PLANNER}"], ["status", "FLOW", "--json", "--planner", PLANNER]),
-        (
-            ["go", "FLOW", "2", "who", "why", "--planner", PLANNER],
-            ["go", "FLOW", "2", "who", "why", "--planner", PLANNER],
-        ),
-        (["go", "--planner", PLANNER, "FLOW", "2", "who"], ["go", "FLOW", "2", "who", "--planner", PLANNER]),
     ],
 )
 def test_the_planner_is_taken_wherever_it_stands_and_reaches_the_runner_once(monkeypatch, words, passed):

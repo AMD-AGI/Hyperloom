@@ -22,6 +22,7 @@ from hyperloom.launch.frozen_base import BASE_LAUNCH_FILE
 from hyperloom.scheduling.conc_sweep import report as sweep_report
 from hyperloom.session import layout
 from hyperloom.workflow import driver, fixed, kinds, steps
+from hyperloom.workflow.tests.inline import inline
 
 
 def _result(out: Path) -> dict:
@@ -270,7 +271,7 @@ def test_a_flow_of_fixed_steps_runs_both_jobs_and_keeps_what_the_next_step_reads
     )
     monkeypatch.setattr(kinds, "run_command", commands)
     flow = _flow(tmp_path, link)
-    assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
+    assert driver.run(flow, 0.02, spawn_fn=inline) == 0
     booked = steps.latest_state(flow)[1]["steps"]
     assert commands.ran == ["enablement", "quantize"]
     assert booked["repair"]["rc"] == 0 and booked["repair"]["status"] == kinds.ENABLED
@@ -284,7 +285,7 @@ def test_in_a_flow_a_step_that_needs_a_failed_enablement_never_runs_its_command(
     commands = _Commands(enablement=_Enablement(verdict, 1), quantize=_Quantize("success", 0, model=_model(tmp_path)))
     monkeypatch.setattr(kinds, "run_command", commands)
     flow = _flow(tmp_path, tmp_path / "model")
-    assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
+    assert driver.run(flow, 0.02, spawn_fn=inline) == 0
     booked = steps.latest_state(flow)[1]["steps"]
     assert commands.ran == ["enablement"]
     assert booked["repair"]["rc"] == 1 and booked["quantize"]["rc"] == 1
@@ -424,7 +425,7 @@ def test_in_a_flow_a_sweep_reads_the_session_of_the_step_it_needs(tmp_path, monk
     commands = _Commands(**{"run": _Session(tmp_path, 0), "conc-sweep": _Recorded(0)})
     monkeypatch.setattr(kinds, "run_command", commands)
     flow = _session_flow(tmp_path)
-    assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
+    assert driver.run(flow, 0.02, spawn_fn=inline) == 0
     booked = steps.latest_state(flow)[1]["steps"]
     assert commands.ran == ["run", "conc-sweep"]
     assert booked["session"]["rc"] == 0 and booked["sweep"]["rc"] == 0 and booked["sweep"]["status"] == "swept"
@@ -435,7 +436,7 @@ def test_in_a_flow_a_session_that_failed_is_not_swept(tmp_path, monkeypatch):
     commands = _Commands(**{"run": _Session(tmp_path, 1), "conc-sweep": _Recorded(0)})
     monkeypatch.setattr(kinds, "run_command", commands)
     flow = _session_flow(tmp_path)
-    assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
+    assert driver.run(flow, 0.02, spawn_fn=inline) == 0
     booked = steps.latest_state(flow)[1]["steps"]
     assert commands.ran == ["run"] and booked["session"]["rc"] == 1 and booked["sweep"]["rc"] == 1
 
@@ -454,8 +455,8 @@ def test_in_a_flow_a_session_that_handed_itself_over_is_carried_on_and_then_swep
     monkeypatch.setattr(kinds, "run_command", commands)
     flow = _session_flow(tmp_path)
     # A run ends where the session hands itself over, with 75, and the step that needs it has not run.
-    assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == steps.HANDED_OVER and commands.ran == ["run"]
-    assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
+    assert driver.run(flow, 0.02, spawn_fn=inline) == steps.HANDED_OVER and commands.ran == ["run"]
+    assert driver.run(flow, 0.02, spawn_fn=inline) == 0
     # The next run launched the step a second time, and that launch carried the same session on: no second one.
     assert commands.ran == ["run", "run", "conc-sweep"]
     first, again = (line[line.index("run") :] for line in session.argv)

@@ -3,10 +3,9 @@
 
 """A job on a fake node, for the runner's tests: a local process that the spec's launch line starts.
 
-It records every launch, says when a node got two jobs at once, sleeps, and leaves ``result.json`` in its folder:
-a value for a ``work`` or a ``close`` job, a tree for a ``prepare``. ``--fail`` names the points whose job fails,
-``--no-tree`` makes a prepare leave no tree, and ``--hand-over N`` makes a job end with 75 its first N runs, as
-one that hands itself over at its hand-off time.
+It records every launch, says when a node got two jobs at once, sleeps, and leaves ``result.json`` in its folder,
+with a value. ``--fail`` names the points whose job fails, and ``--hand-over N`` makes a job end with 75 its first
+N runs, as one that hands itself over at its hand-off time.
 """
 
 from __future__ import annotations
@@ -22,14 +21,13 @@ from pathlib import Path
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--kind", required=True, choices=("work", "close", "prepare"))
+    ap.add_argument("--kind", required=True, choices=("work",))
     ap.add_argument("--out", required=True)
     ap.add_argument("--point", default="")
     ap.add_argument("--shared", required=True, help="where the launches and the busy nodes are recorded")
     ap.add_argument("--sleep", type=float, default=0.0)
     ap.add_argument("--value", type=float, default=1.0)
     ap.add_argument("--fail", nargs="*", default=[])
-    ap.add_argument("--no-tree", action="store_true")
     ap.add_argument("--ignore-term", action="store_true", help="a job that does not end on SIGTERM")
     ap.add_argument("--hand-over", type=int, default=0, help="how many runs of this job end with 75 first")
     a = ap.parse_args()
@@ -61,12 +59,9 @@ def main() -> int:
         runs.write_text(str(ran + 1))
         if ran < a.hand_over:  # its part of the work is done, and the job is not: its next run carries it on
             return 75
-        if a.kind != "prepare" and a.point in a.fail:
+        if a.point in a.fail:
             return 1
-        if a.kind == "prepare":
-            result = {} if a.no_tree else {"tree": "merged"}
-        else:
-            result = {"value": a.value, "kind": a.kind, "saw_note": (out / "note.json").is_file()}
+        result = {"value": a.value, "kind": a.kind, "saw_note": (out / "note.json").is_file()}
         (out / "result.json.tmp").write_text(json.dumps(result))
         os.replace(out / "result.json.tmp", out / "result.json")
     finally:

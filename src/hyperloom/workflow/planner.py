@@ -11,25 +11,21 @@ whole run is.
 A planner is a module with the functions in ``REQUIRED``. Each takes the spec, and most take the state too, as
 plain dictionaries the planner itself defines. The runner reads these keys of them, and no others:
 
-- **of the spec:** ``_workdir``, ``_flow`` (each block's ``id``, ``block``, ``round``), ``nodes``, ``launch``,
-  ``launch_by_node``, ``measure.job_hours``, ``until``, ``name``; and the runner's own three, ``go_ahead``,
-  ``reattach`` and ``handover``;
-- **of a job:** ``id`` (it starts with ``s<block number>-``), ``kind``, ``node``, ``of`` (the job it closes),
-  ``after: prepare``, ``point`` and ``recipe`` (two jobs with the same pair are repeats of one another);
-- **of the state:** ``step``, ``log``, ``jobs``, ``candidate``, ``ended_early``;
+- **of the spec:** ``_workdir``, ``_flow`` (each block's ``id`` and ``block``), ``nodes``, ``launch``,
+  ``launch_by_node``, ``measure.job_hours``, ``until``, ``name``; and the runner's own two, ``reattach`` and
+  ``handover``;
+- **of a job:** ``id`` (it starts with ``s<block number>-``) and ``kind``;
+- **of the state:** ``step``, ``log``, ``jobs``, ``ended_early``;
 - **of a status:** ``booked`` and ``of``: how much of the run is done, of how much, as the planner counts it.
 
-A planner is named by a module name (``package.module``, importable from ``sys.path``) or by the path of a
-``.py`` file. The name comes from the command line, else from ``HYPERLOOM_WORKFLOW_PLANNER``.
+A planner is named by a module name (``package.module``, importable from ``sys.path``). The name comes from the
+command line, else from ``HYPERLOOM_WORKFLOW_PLANNER``.
 """
 
 from __future__ import annotations
 
 import importlib
-import importlib.util
 import os
-import sys
-from pathlib import Path
 from types import ModuleType
 
 ENV = "HYPERLOOM_WORKFLOW_PLANNER"
@@ -49,23 +45,13 @@ REQUIRED = (
     "learn",  # book: what the block taught
     "write_lists",  # book: what was learned, as files
     "notes",  # book: what the next jobs are told
-    "status",  # gate, book, status: how far the run is
+    "status",  # book, status: how far the run is
     "render",  # status: the same, as text
-)
-
-#: What a planner may have beside them: a fixed list of steps, for a spec that names no blocks of its own.
-OPTIONAL = (
-    "steps",  # the names of the fixed steps; the last one is the end, and no step
-    "plan",  # plan: the jobs of a fixed step, as plan_block gives a block's
-    "check_steps",  # a run that began under one list of steps goes on under it
-    "ROUND",  # the round of each fixed step, by its name
 )
 
 #: The names a planner may give, and what the runner takes when it gives none.
 DEFAULTS = {
-    "PENDING": "pending",  # a job's state before it is started
-    "RUNNING": "running",  # while it runs
-    "ENDED": "ended",  # when it ended well
+    "ENDED": "ended",  # a job's state when it ended well
     "FAILED": "failed",  # and when it did not
     "JOB_HOURS": {},  # the bound of each kind of job, in hours
     "UNTIL": ("all_booked", "none"),  # when a run ends early; the first is the default
@@ -77,31 +63,17 @@ class NoPlanner(SystemExit):
 
 
 def load(name: str | None = None) -> ModuleType:
-    """The planner ``name`` says, checked: a module name or a ``.py`` path; without one, what the environment names."""
+    """The planner ``name`` says, checked: a module name; without one, what the environment names."""
     name = name or os.environ.get(ENV)
     if not name:
-        raise NoPlanner(f"no planner: name one with --planner, or in {ENV} (a module name, or the path of a .py file)")
+        raise NoPlanner(f"no planner: name one with --planner, or in {ENV} (a module name)")
     try:
-        module = _from_file(Path(name)) if name.endswith(".py") else importlib.import_module(name)
-    except (ImportError, OSError) as exc:
+        module = importlib.import_module(name)
+    except (ImportError, TypeError, ValueError) as exc:  # no such module, or a name that is no module's
         raise NoPlanner(f"the planner {name} does not load: {exc}") from exc
     missing = [x for x in REQUIRED if not callable(getattr(module, x, None))]
     if missing:
         raise NoPlanner(f"{name} is no planner: it has no {', '.join(missing)} (hyperloom/workflow/planner.py)")
-    return module
-
-
-def _from_file(path: Path) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(f"hyperloom_workflow_planner_{path.stem}", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"{path} is no Python module")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    try:
-        spec.loader.exec_module(module)
-    except BaseException:
-        sys.modules.pop(spec.name, None)
-        raise
     return module
 
 
@@ -110,4 +82,4 @@ def constant(module: ModuleType, name: str):
     return getattr(module, name, DEFAULTS[name])
 
 
-__all__ = ["DEFAULTS", "ENV", "OPTIONAL", "REQUIRED", "NoPlanner", "constant", "load"]
+__all__ = ["DEFAULTS", "ENV", "REQUIRED", "NoPlanner", "constant", "load"]

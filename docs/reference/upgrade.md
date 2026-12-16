@@ -2830,7 +2830,7 @@ A session that uses none of these runs as before. Two of them every session now 
 `MB-toolbox/baseline-environment.json` and the key `node` in `MB-report.json`.
 
 * **Commands:** `hyperloom engine ARGS...` (one of the engine's own commands) and
-  `hyperloom workflow run|status|go FLOW` (several Hyperloom commands as one flow).
+  `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
 * **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (the engine's checkout), `HYPERLOOM_NODES` (a file of a leg's other
   nodes), `HYPERLOOM_LEG_UNTIL`, `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`.
