@@ -95,9 +95,17 @@ from pathlib import Path
 from typing import Any, NamedTuple, Sequence
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_SRC = _REPO_ROOT / "src"
-if str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
+# The folders this checkout keeps its packages in: ``src``, and the folders one and two levels below ``hyperloom``
+# that hold a package and are none themselves. Said here because nothing of the app can be imported before it.
+_PACKAGE_FOLDERS = {
+    marker.parents[1]
+    for place in ("src/*", "hyperloom/*/*", "hyperloom/*/*/*")
+    for marker in _REPO_ROOT.glob(f"{place}/__init__.py")
+    if not (marker.parents[1] / "__init__.py").is_file()
+}
+for _folder in sorted(_PACKAGE_FOLDERS, reverse=True):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
 
 import yaml  # noqa: E402
 
