@@ -13,6 +13,8 @@ import json
 import logging
 import os
 import signal
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -20,21 +22,33 @@ import pytest
 
 from hyperloom.blackboard.knowledge.recipe_writeback import GAIN_METRIC, KB_METRIC
 from hyperloom.blackboard.rsi.archive import tree_from_snapshot
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role
-from hyperloom.contracts.measurement import Purpose
+from hyperloom.contracts.measurement import Purpose, TestResult
+from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.recipe_kb.models import RemoteWriteResult
-from hyperloom.rulegate.inferencex import BASELINE_TESTS
+from hyperloom.rulegate import rules as rulegate_rules
+from hyperloom.rulegate.inferencex import BASELINE_TESTS, GAIN_BELOW_THRESHOLD
 from hyperloom.scheduling import resumption
+from hyperloom.scheduling.final import BELOW_REPRODUCTION_TOLERANCE, CandidateCheck
 from hyperloom.scheduling.node_baseline import BASELINE_MEASURED_AGAIN
 from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
 from hyperloom.scheduling.roster import final_quota
 from hyperloom.scheduling.stops import SessionStopReason
-from hyperloom.scheduling.tests.peer_fakes import BASE_IMAGE_DIGEST, Curves, LeasingToolbox, OneChampionKB
+from hyperloom.scheduling.tests.peer_fakes import (
+    BASE_IMAGE_DIGEST,
+    MAIN_POINT,
+    Curves,
+    LeasingToolbox,
+    OneChampionKB,
+)
 from hyperloom.session.manifest import read_manifest
+from hyperloom.session.settings import RunSettings
 from hyperloom.tests.test_skeleton import (  # noqa: F401
+    AGENTX,
     CONC,
     CURVES,
     EXPLORED,
@@ -52,6 +66,7 @@ from hyperloom.tests.test_skeleton import (  # noqa: F401
     no_knowledge_targets,
 )
 from hyperloom.toolbox.resume_guard import BASELINE_ENVIRONMENT_FILE, MeasuredOn
+from hyperloom.toolbox.tests.fake_model import DEFAULT_BASELINE, TPOT_P50
 
 #: The node the session's first leg ran on, and another of the same kind.
 FIRST, OTHER = "node-a", "node-b"
@@ -67,6 +82,8 @@ MERGED: frozenset[str] = frozenset({"c1"})
 ROOT_VALUE = CURVES[frozenset()][CONC]
 #: What the merged head reads on :data:`FIRST` by the time the session is finished there: under its root.
 HEAD_AT_THE_END = 990.0
+#: The recipe of the head of the branch that did not merge, which FINAL validates as the best single branch.
+BRANCH_HEAD: frozenset[str] = frozenset({"c2"})
 
 
 @pytest.fixture(autouse=True)
@@ -79,8 +96,9 @@ def _this_image(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _on(node: str, *, refusing: bool = False, cards: int = CARDS) -> type[LeasingToolbox]:
     """The stage's toolbox on ``node``, whose pool holds ``cards``: it knows where its tests run, as the toolbox of a
-    session on this machine's cards does, so its first baseline test records it. ``refusing`` refuses every baseline
-    test."""
+    session on this machine's cards does, so its first baseline test records it, and every result names ``node``, as
+    that toolbox's do: the fake names the nodes of a fleet, which no test of such a session runs on. ``refusing``
+    refuses every baseline test."""
 
     class OnNode(LeasingToolbox):
         def __init__(self, *args: Any, log: Path, **kwargs: Any) -> None:
@@ -88,6 +106,14 @@ def _on(node: str, *, refusing: bool = False, cards: int = CARDS) -> type[Leasin
             self.measured_on = MeasuredOn(log.parent, node, BASE_IMAGE_DIGEST, cards)
             if refusing:
                 self.reject_if(lambda test: RequestRejected(REFUSAL) if test.purpose is Purpose.BASELINE else None)
+            measure = self.executor.run
+
+            async def run(job: Any) -> Any:
+                result = await measure(job)
+                named = None if result.sandbox is None else replace(result.sandbox, node_name=node)
+                return replace(result, sandbox=named)
+
+            self.executor.run = run  # type: ignore[method-assign]
 
     return OnNode
 
@@ -411,3 +437,139 @@ async def test_a_final_only_on_another_count_of_cards_is_not_refused_and_reads_t
     [said] = [record.getMessage() for record in caplog.records if record.name == resumption.__name__]
     assert said.startswith("FINAL reads its candidates against the baseline as the session recorded it: ")
     assert str(CARDS) in said and str(CARDS // 2) in said
+
+
+async def _final_on_the_other_node(
+    tmp_path: Path,
+    reads: Curves,
+    settings: RunSettings = SETTINGS,
+    *,
+    scripts: Mapping[str, Sequence[RecipeDelta]] = SCRIPTS,
+    measured: Curves = CURVES,
+) -> tuple[Stage, SessionStopReason, str, str]:
+    """A session of ``settings`` stopped in FINAL on :data:`FIRST`, and the stage of its resume on :data:`OTHER`,
+    where every test reads ``reads``: that stage, how the first leg ended, the merged head and the head of ``b02``.
+    By default the first leg merged ``c1`` and committed ``c2`` on ``b02``, which did not merge; ``scripts`` and
+    ``measured`` are what its specialists do and what its own tests read."""
+
+    stage = _stage(tmp_path)
+    stage.settings, stage.scripts, stage.measured = settings, scripts, measured
+    stage.toolbox_type = _cut_in_final_on(stage, FIRST)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    resumed.toolbox_type, resumed.measured, resumed.explored = _on(OTHER), reads, reads
+    return resumed, persisted.ended, await stage.repo.head(INTEGRATION_BRANCH), await stage.repo.head("b02")
+
+
+def _checks(outcome: Any, head: str, branch_head: str) -> tuple[CandidateCheck, CandidateCheck]:
+    """FINAL's checks of the merged head and of the branch's head, recorded on the node each names."""
+
+    by_commit = {check.candidate.commit: check for check in outcome.final.checks}
+    return by_commit[head], by_commit[branch_head]
+
+
+async def test_a_merged_head_measured_again_under_its_record_is_not_reproduced_and_nothing_is_published(
+    tmp_path: Path,
+) -> None:
+    """One machine whose node name changed between two legs. The first merged ``c2`` at 1060, 6.0 % over its root at
+    1000. The second measures the root again at 1000 and the head at 980, which is what its new tests are judged
+    against. FINAL holds the head to its record as that is worth here, 1060: its cold start at 980 is 7.5 % below
+    and does not reproduce it. FINAL chooses nothing and the Recipe KB is handed nothing, as when the name had not
+    changed."""
+
+    merges = {**CURVES, BRANCH_HEAD: {**CURVES[BRANCH_HEAD], MAIN_POINT: 1060.0}}
+    reads = {**CURVES, BRANCH_HEAD: {**CURVES[BRANCH_HEAD], MAIN_POINT: 980.0}}
+    scripts = {"b02": SCRIPTS["b02"]}
+    resumed, ended, head, _c2 = await _final_on_the_other_node(tmp_path, reads, scripts=scripts, measured=merges)
+    resumed.recipe_kb = taking = TakingKB()
+
+    outcome = await resumed.resume(ended)
+
+    assert outcome.final is not None and outcome.final.chosen is None and outcome.exit_code == 1
+    [merged] = outcome.final.checks
+    measured_again = merged.candidate
+    assert (measured_again.commit, measured_again.node) == (head, OTHER)
+    assert (measured_again.recorded_value, measured_again.carried) == (980.0, 1060.0)
+    assert merged.gain_pct == pytest.approx(-2.0) and merged.reproduction_pct == pytest.approx((980 / 1060 - 1) * 100)
+    assert not merged.reproduced and merged.refused_by == (BELOW_REPRODUCTION_TOLERANCE,) and merged.waived == ()
+    assert taking.written == []
+
+
+async def test_a_branch_head_recorded_on_another_node_that_reads_under_this_node_s_root_is_not_reproduced(
+    tmp_path: Path,
+) -> None:
+    """``c2`` was recorded at 1060 on the first node. Resumed under another node name, the root reads 1000 again and
+    ``c2`` cold-starts at 980: 2.0 % under the root this leg measured, and 7.5 % below what its record is worth
+    here. It is not reproduced. The rule's bar, which compares the cold start with the other node's value, is not
+    what refuses it. The merged head is reproduced and chosen."""
+
+    reads = {**CURVES, BRANCH_HEAD: {**CURVES[BRANCH_HEAD], MAIN_POINT: 980.0}}
+    resumed, ended, head, c2 = await _final_on_the_other_node(tmp_path, reads)
+
+    outcome = await resumed.resume(ended)
+
+    assert (outcome.error, outcome.exit_code) == ("", 0)
+    merged, branch = _checks(outcome, head, c2)
+    assert (merged.candidate.node, branch.candidate.node) == (OTHER, FIRST)
+    assert branch.gain_pct == pytest.approx(-2.0) and not branch.reproduced
+    assert branch.refused_by == (BELOW_REPRODUCTION_TOLERANCE,) and branch.waived == (GAIN_BELOW_THRESHOLD,)
+    assert merged.reproduced and merged.waived == () and outcome.final.chosen.commit == head
+
+
+async def test_a_branch_head_recorded_on_another_node_that_holds_its_gain_on_this_one_is_reproduced_and_chosen(
+    tmp_path: Path,
+) -> None:
+    """On a node that reads 0.9x the root reads 900 and ``c2``, recorded at 1060 over 1000 on the first node, is
+    worth 954. It cold-starts at 954: 10 % below the value as it was recorded, and what the record is worth here.
+    It is reproduced, and FINAL chooses it over the merged head at 936."""
+
+    slower = _reading(CURVES, SLOWER)
+    reads = {**slower, BRANCH_HEAD: {**slower[BRANCH_HEAD], MAIN_POINT: 954.0}}
+    resumed, ended, head, c2 = await _final_on_the_other_node(tmp_path, reads)
+
+    outcome = await resumed.resume(ended)
+
+    assert (outcome.error, outcome.exit_code) == ("", 0)
+    merged, branch = _checks(outcome, head, c2)
+    assert (branch.candidate.node, branch.candidate.carried) == (FIRST, pytest.approx(954.0))
+    assert branch.reproduction_pct == pytest.approx(0.0) and branch.gain_pct == pytest.approx(6.0)
+    assert branch.reproduced and branch.refused_by == () and branch.waived == (GAIN_BELOW_THRESHOLD,)
+    assert merged.reproduced and merged.curve[CONC] == pytest.approx(936.0)
+    assert outcome.final.chosen.commit == c2
+
+
+async def test_an_agentx_branch_head_recorded_on_another_node_is_held_to_the_decode_speed_of_this_node_s_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``c2`` was recorded on the first node. Resumed under another node name, its cold start reads a P50
+    interactivity over the merged head's and a decode speed 6.0 % under the root this leg measured. That floor reads
+    this node's root and nothing of the other node's record, so it holds: the head is refused by it, and FINAL
+    chooses the merged head."""
+
+    reads = {**CURVES, BRANCH_HEAD: {**CURVES[BRANCH_HEAD], MAIN_POINT: 1060.0}}
+    resumed, ended, head, c2 = await _final_on_the_other_node(tmp_path, reads, replace(SETTINGS, workload=AGENTX))
+    read = rulegate_rules.agentx_reading
+
+    def with_a_slow_decode(result: TestResult, graded: str) -> dict[str, float]:
+        """The rule's reading of a result; of FINAL's cold start of ``c2``, with a TPOT whose decode speed is 6.0 %
+        under the root's, which the fake toolbox, moving every axis together, cannot measure."""
+
+        request = resumed.toolbox.requests[result.request_id]
+        if request.purpose is Purpose.FINAL and request.parent_commit == c2:
+            slow = DEFAULT_BASELINE[TPOT_P50] / 0.94
+            rounds = tuple(replace(row, metrics={**row.metrics, TPOT_P50: slow}) for row in result.rounds)
+            result = replace(result, rounds=rounds)
+        return read(result, graded)
+
+    monkeypatch.setattr(rulegate_rules, "agentx_reading", with_a_slow_decode)
+
+    outcome = await resumed.resume(ended)
+
+    assert (outcome.error, outcome.exit_code) == ("", 0)
+    merged, branch = _checks(outcome, head, c2)
+    assert (merged.candidate.node, branch.candidate.node) == (OTHER, FIRST)
+    assert branch.curve[CONC] > merged.curve[CONC], "by its interactivity alone it would be chosen"
+    assert not branch.reproduced and branch.refused_by == (DECODE_SPEED_BELOW_ROOT,)
+    assert DECODE_SPEED_BELOW_ROOT not in branch.waived
+    assert merged.reproduced and outcome.final.chosen.commit == head

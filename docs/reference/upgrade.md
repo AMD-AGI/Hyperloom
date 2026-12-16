@@ -2769,11 +2769,16 @@ package has nothing to do.
 ### Required: a reader of the report's FINAL table reads the renamed column
 
 In `MB-reports/MB-report.md`, the column `waived for the root` of FINAL's table is
-`waived (the root, or a record of another node)`: FINAL holds neither the root nor a candidate whose value was
-recorded on another node to the speed refusals. A tool that finds the column by its heading must look for the new
-one. `MB-report.json` keeps its keys and gains one, in every session whose FINAL runs: each FINAL candidate
-(`final.chosen` and `final.checks[].candidate`) has `node`, the node its value was recorded on, null unless the
-session's baseline was measured on more than one node. A reader that refuses unknown keys must accept it.
+`waived (the root, or a record of another node)`: FINAL holds the root to none of the speed refusals, and a
+candidate whose value was recorded on another node to none of those that compare its cold start with that value.
+A tool that finds the column by its heading must look for the new one. `MB-report.json` keeps its keys and gains
+two, in every session whose FINAL runs: each FINAL candidate (`final.chosen` and `final.checks[].candidate`) has
+`node`, the node its value was recorded on, and `carried`, what its record is worth on the node FINAL ran on: the
+value the judgement that made the commit recorded, times that node's baseline over the baseline the value was read
+against. Both are null unless the session's baseline was measured more than once. In such a session the column
+`vs its record %` (`reproduction_pct`) is read against `carried`, and a cold start more than 5 % below it does
+not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
+unknown keys must accept both.
 
 ### Recommended: `run --resume` goes on from where the session stood
 
@@ -2835,7 +2840,8 @@ A session that uses none of these runs as before. Two of them every session now 
   refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **In reports:** a sweep's report marks each point left for want of time, and the session's flow record says how
-  many; a point's row names the node its test ran on; and each FINAL candidate in `MB-report.json` has `node`.
+  many; a point's row names the node its test ran on; and each FINAL candidate in `MB-report.json` has `node`
+  and `carried`.
 
 ## Upgrading from 1.2.0
 

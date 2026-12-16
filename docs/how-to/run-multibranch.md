@@ -731,8 +731,8 @@ times.
 - **Merges and FINAL:** a merge test that breaks the budget keeps its commit off the integration branch, a
   foundation fix included, and a retraction that breaks it does not land. A FINAL reproduction that breaks it does
   not count as reproduced, the root's included: only the refusals that say a commit is not faster are waived, for the
-  root and for a candidate whose record was measured on another node than FINAL's, which is reproduced there and
-  not held to that record.
+  root, and for a candidate whose value was recorded on another node than FINAL's those of them that compare its
+  cold start with that value.
 - **The baseline:** PRELUDE holds the root to the budget first. Every root test the baseline is read from must
   report its power and keep the budget, one the bar leaves out as far off the others included; otherwise the session
   ends in PRELUDE (`stop_reason` `prelude_baseline_failed`, exit 1), since every candidate is compared with a root

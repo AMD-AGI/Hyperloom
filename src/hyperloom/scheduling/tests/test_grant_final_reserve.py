@@ -220,6 +220,9 @@ class _Gate:
     async def speed_gates(self) -> frozenset[str]:
         return frozenset()
 
+    async def root_gates(self) -> frozenset[str]:
+        return frozenset()
+
 
 @dataclass
 class _Regression(FakeRegressionCheck):

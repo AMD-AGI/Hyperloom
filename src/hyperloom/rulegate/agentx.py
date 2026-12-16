@@ -54,6 +54,8 @@ SPEED_GATES = frozenset(
         DECODE_SPEED_BELOW_ROOT,
     }
 )
+#: Those of them that read a candidate against the root's baseline, and nothing of its parent's record.
+ROOT_GATES = frozenset({DECODE_SPEED_BELOW_ROOT})
 #: Every axis any objective's bar or guards read is among them, so a judgement records what its session is graded on.
 #: The checkpoint median is read by no bar or guard: a committed candidate records it as the reference its children's
 #: AgentX checkpoint compares against. The TPOT the decode speed is derived from is recorded beside it, so a record
@@ -235,6 +237,7 @@ def confirm(
 __all__ = [
     "Against",
     "CHECKPOINT_TRAILED",
+    "ROOT_GATES",
     "SPEED_GATES",
     "compare",
     "confirm",

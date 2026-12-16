@@ -28,6 +28,7 @@ from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.rulegate.inferencex import BASELINE_TESTS
 from hyperloom.scheduling.decisions import DecisionKind, DecisionLog
+from hyperloom.scheduling.final_nodes import session_anchor
 from hyperloom.scheduling.node_baseline import BASELINE_MEASURED_AGAIN, NodeBaseline, NodeBaselineFailed
 from hyperloom.scheduling.tests.peer_fakes import BASELINE_VALUE, RecordingToolbox, session_gate
 from hyperloom.scheduling.tests.test_integrator import (
@@ -158,6 +159,22 @@ async def test_the_snapshot_reads_each_value_against_the_baseline_of_the_node_it
     assert (snapshot.baseline_of(head, moved_at), snapshot.baseline_of(bench.root, moved_at)) == (first, first)
     at_one_time = tuple(replace(record, requested_at=0.0) for record in snapshot.records)
     assert replace(snapshot, records=at_one_time).baseline_of(c2) == here, "where the tests do not tell: the latest"
+
+
+async def test_final_s_anchor_carries_each_head_s_record_to_the_node_the_session_moved_to(tmp_path: Path) -> None:
+    """The head's record, 1030 over the first node's 1000, is worth 927 where the root reads 900: the value the
+    judgement that made it recorded, carried by the two baselines, whatever the measure made again there recorded.
+    The root, the reference, has none; nor has ``c2``, whose judgement on this bench recorded no value."""
+
+    bench, head, c2 = await _moved_after_a_merge(tmp_path)
+    observer = bench.handle(Role.OBSERVER)
+    made = (await observer.snapshot()).value_of(head)[GRADED_OUTPUT]
+    await _node_baseline(bench).measure(bench.root)
+
+    anchor = await session_anchor(observer, await observer.progress(), GRADED_OUTPUT)
+
+    assert made == pytest.approx(C1) and anchor.carried[head] == pytest.approx(made * NODE)
+    assert bench.root not in anchor.carried and c2 not in anchor.carried
 
 
 async def test_a_session_that_merged_nothing_measures_its_root_alone(tmp_path: Path) -> None:

@@ -16,12 +16,17 @@ operating point that decides ranks the candidates, gives each its gain over the 
 reason states.
 The session's root, the integration head of a session that merged nothing, is the reference every recorded value was
 measured against, so a cold start of it is not held to the tolerance or the rule's speed gates: one that measures
-slower than its baseline is noise in the reference, not a defect of the commit. A candidate whose value was recorded
-on another node than FINAL runs on is not held to them either: its cold start here says how the commit runs on this
-node, not whether it reproduces the other node's record. Every other refusal still holds either back, as dropped or
-failed requests do. Every check records its reproduction's gain over the root's PRELUDE baseline, what that
-reproduction measured against the commit's record, what refused it and, for a reproduction that was not held to
-them, the speed refusals it was not held to; a FINAL that chooses nothing names each candidate's reason. FINAL waits
+slower than its baseline is noise in the reference, not a defect of the commit. In a session that measured its
+baseline again on another node, a candidate is held to its record carried to the node FINAL runs on: the value the
+judgement that made the commit recorded, times this node's baseline over the baseline that value was read against,
+within the same tolerance. That holds a head recorded on another node, and the integration head a leg measured
+again on its node, to what the commit gained where it was judged. A candidate whose value was recorded on another
+node is not held to the rule's speed gates that compare its cold start with that value: they would compare two
+nodes. The rule's gates against the root's baseline are this node's, and hold it. Every other refusal still holds
+each back, as dropped or failed requests do. Every check records its reproduction's gain over the root's PRELUDE
+baseline, what that reproduction measured against the commit's record as it is carried here, what refused it and,
+for a reproduction that was not held to them, the speed refusals it was not held to; a FINAL that chooses nothing
+names each candidate's reason. FINAL waits
 for every validation test it started, past its reserve and the session's deadline if need be.
 A candidate whose sweep points fall more than :data:`SWEEP_DEGRADATION_PCT` below the other candidate's at the same
 conc is passed over while the other one does not degrade in turn. A sweep that fails does not void the candidate: it
@@ -156,7 +161,10 @@ def sweep_curve(result: TestResult, metric: str) -> dict[int, float]:
 class FinalCandidate:
     """A commit FINAL validates; ``recorded_value`` is its recorded value of the primary metric, if it has one,
     ``root`` says it is the session's root, and ``node`` names the node that value was measured on, in a session
-    that ran on more than one (:mod:`~hyperloom.scheduling.final_nodes`)."""
+    that ran on more than one (:mod:`~hyperloom.scheduling.final_nodes`). ``carried`` is what its record is worth
+    on the node FINAL runs on, which its cold start is held to there
+    (:attr:`~hyperloom.scheduling.final_nodes.Anchor.carried`); ``None`` in a session of one baseline, where that
+    is ``recorded_value`` itself."""
 
     label: str
     branch: str
@@ -164,6 +172,7 @@ class FinalCandidate:
     recorded_value: float | None
     root: bool = False
     node: str | None = None
+    carried: float | None = None
 
 
 @dataclass(frozen=True)
@@ -202,7 +211,8 @@ async def choose_candidates(
     """The head of ``integration`` and the specialist head with the highest recorded ``metric`` over every branch the
     blackboard knows, against the session's baseline, ``anchor``'s; its root commit is the integration head still
     when nothing merged. Heads recorded on more than one node are ranked by what each gained over the baseline of
-    its own node (:meth:`~hyperloom.scheduling.final_nodes.Anchor.gain`).
+    its own node (:meth:`~hyperloom.scheduling.final_nodes.Anchor.gain`), and each candidate carries what its record
+    is worth against that baseline (:attr:`~hyperloom.scheduling.final_nodes.Anchor.carried`).
 
     A branch with no commit offers no single-branch candidate, and neither does one whose head carries the recipe the
     integration head already carries: a merge writes the branch's work as a new commit, so the two differ by commit
@@ -212,10 +222,15 @@ async def choose_candidates(
 
     head, root = integration.head_commit, anchor.baseline.root_commit
     offered = [_branch_candidate(row, head, metric) for row in progress]
-    named = [replace(row, node=anchor.nodes.get(row.commit)) for row in offered if row is not None]
+    named = [
+        replace(row, node=anchor.nodes.get(row.commit), carried=anchor.carried.get(row.commit))
+        for row in offered
+        if row is not None
+    ]
     ranked = sorted(named, key=lambda candidate: -anchor.gain(candidate.commit, candidate.recorded_value, metric))
     value = integration.head_value.get(metric)
-    candidate = FinalCandidate(INTEGRATION_LABEL, INTEGRATION_BRANCH, head, value, head == root, anchor.nodes.get(head))
+    node, carried = anchor.nodes.get(head), anchor.carried.get(head)
+    candidate = FinalCandidate(INTEGRATION_LABEL, INTEGRATION_BRANCH, head, value, head == root, node, carried)
     best = await _best_of_its_own(ranked, head, repo)
     return FinalCandidates(candidate, best, anchor.baseline.values[metric], session_state(progress))
 
@@ -256,9 +271,10 @@ class CandidateCheck:
     says what the choice's reason should carry about a sweep that failed, which leaves the candidate compared at the
     primary conc alone.
     ``gain_pct`` is its reproduction's gain over the root's PRELUDE baseline and ``reproduction_pct`` how far that
-    reproduction measured from the commit's record, each ``None`` when none was judged; ``refused_by`` is what kept the
-    reproduction from holding, and ``waived`` the speed refusals it was not held to: the root's reproduction, and
-    that of a candidate whose record is another node's.
+    reproduction measured from the commit's record as it is carried to FINAL's node, each ``None`` when none was
+    judged; ``refused_by`` is what kept the reproduction from holding, and ``waived`` the speed refusals it was not
+    held to: every one for the root's reproduction, and for a candidate whose value was recorded on another node
+    those that compare its cold start with that value.
     ``cache_states_differ`` is its reproduction judgement's (:attr:`~..contracts.judgement.Judgement.cache_states_differ`).
     """
 
@@ -395,11 +411,12 @@ def pick_final(checks: tuple[CandidateCheck, ...], metric: str, conc: int) -> Fi
 @dataclass(frozen=True)
 class _Reproduction:
     """A cold start of a candidate: ``reproduced`` when it measures within :data:`REPRODUCTION_TOLERANCE_PCT` of the
-    commit's own recorded value and nothing but the missing gain refused it (not dropped requests, a broken guard, a
-    pair that did not measure the same work), and ``accuracy_passed`` when it clears the accuracy gate. The root's
-    reproduction, and that of a candidate whose record is another node's, is not held to the tolerance or the rule's
-    speed gates; ``waived`` names those that refused it.
-    ``refused_by`` is what kept it from holding and ``reproduction_pct`` how far it measured from the record.
+    commit's own record, carried to the node FINAL runs on, and nothing but the missing gain refused it (not dropped
+    requests, a broken guard, a pair that did not measure the same work), and ``accuracy_passed`` when it clears the
+    accuracy gate. The root's reproduction is not held to the tolerance or the rule's speed gates, and that of a
+    candidate whose value was recorded on another node is not held to the speed gates that read that value;
+    ``waived`` names those that refused it.
+    ``refused_by`` is what kept it from holding and ``reproduction_pct`` how far it measured from the carried record.
 
     ``value`` is what it measured of the primary metric at the operating point that decides, which the candidate is
     ranked on. ``cache_states_differ`` is the judgement's flag, kept for the candidate's check.
@@ -548,11 +565,12 @@ class FinalSelector:
     ) -> T | None:
         """What ``step`` of ``candidate`` leaves: what it left in the validation this FINAL carries on, else what
         ``run`` gives, kept for the FINAL that carries on this one; ``None`` for a step that is not started because
-        it would end past ``window``. A reproduction is held to the candidate's recorded value, so one judged
-        against a value measured again since is run again."""
+        it would end past ``window``. A reproduction is held to the candidate's record as it is carried to this
+        node, so one judged before the record or the baseline it is carried by was measured again is run again."""
 
         records = self._records
-        held_to = candidate.recorded_value if step is _REPRODUCTION else None
+        record = candidate.recorded_value if candidate.carried is None else candidate.carried
+        held_to = record if step is _REPRODUCTION else None
         if records is not None:
             kept = await asyncio.to_thread(records.read, step, candidate.commit, held_to)
             if kept is not None:
@@ -590,13 +608,12 @@ class FinalSelector:
 
     async def _reproduction(self, candidate: FinalCandidate) -> _Reproduction:
         request = integration_test_request(TestKind.TEST, Purpose.FINAL, candidate.commit)
-        unheld = candidate.root or self._recorded_elsewhere(candidate)
-        return await self._tests.judged(request, partial(self._judge_reproduction, unheld))
+        elsewhere = not candidate.root and self._recorded_elsewhere(candidate)
+        return await self._tests.judged(request, partial(self._judge_reproduction, candidate, elsewhere))
 
     def _recorded_elsewhere(self, candidate: FinalCandidate) -> bool:
         """Whether ``candidate``'s recorded value was measured on another node than this FINAL runs on, where both
-        are known: its cold start here says how the commit runs on this node, not whether it reproduces a record of
-        the other one."""
+        are known: the rule then compares its cold start here with a value of the other node."""
 
         here = None if self._records is None else self._records.node
         return here is not None and candidate.node is not None and candidate.node != here
@@ -613,25 +630,41 @@ class FinalSelector:
         node = None if measured_on is None or layout.runner_source.exists() else measured_on.node
         return cls(checks, settings.workload, settings.caps.max_parallel_tests, FinalRecords(layout.final, node))
 
-    async def _judge_reproduction(self, unheld: bool, request_id: str) -> _Reproduction:
-        """Judge a candidate's cold start against its commit's record. ``unheld`` is the root, the reference every
-        value was measured against, and a commit whose record is another node's: neither is held to the tolerance
-        or to the rule's speed gates, and each is still held to every other refusal."""
+    async def _judge_reproduction(self, candidate: FinalCandidate, elsewhere: bool, request_id: str) -> _Reproduction:
+        """Judge ``candidate``'s cold start.
+
+        It is held to its record as that is carried to this node (:attr:`FinalCandidate.carried`): a cold start more
+        than the tolerance below it does not reproduce the commit. In a session of one baseline, and where nothing
+        tells which baseline a record was read against, that is the recorded value itself. And it is held to every
+        refusal of the rule's judgement but the missing gain.
+
+        The root is the reference every value was measured against: it is not held to the tolerance or to the
+        rule's speed gates, and is still held to every other refusal.
+
+        A candidate whose value was recorded ``elsewhere``, on another node than this one, is not held to the
+        speed gates that compare its cold start with that value: they compare two nodes. The rule's gates against
+        the root's baseline (:meth:`~hyperloom.contracts.gate.SessionGate.root_gates`) read this node alone, and
+        hold it as they hold any candidate."""
 
         judgement = await self._gate.compare(request_id)
         accuracy = await self._gate.accuracy_passes(request_id)
-        below = judgement.gain_pct < -REPRODUCTION_TOLERANCE_PCT
-        tolerance = (BELOW_REPRODUCTION_TOLERANCE,) if below else ()
+        value = judgement.recorded_value[self._metric]
+        carried = candidate.carried
+        against = judgement.gain_pct if carried is None else (value / carried - 1.0) * 100.0
+        tolerance = (BELOW_REPRODUCTION_TOLERANCE,) if against < -REPRODUCTION_TOLERANCE_PCT else ()
         defects = defects_beyond_gain(judgement)
         refused_by: tuple[str, ...] = (*tolerance, *defects)
         waived: tuple[str, ...] = ()
-        if unheld:
+        if candidate.root:
             speed = await self._gate.speed_gates()
             waived = (*tolerance, *(reason for reason in judgement.refused_by if reason in speed))
             refused_by = tuple(reason for reason in defects if reason not in speed)
-        value = judgement.recorded_value[self._metric]
+        elif elsewhere:
+            unheld = await self._gate.speed_gates() - await self._gate.root_gates()
+            waived = tuple(reason for reason in judgement.refused_by if reason in unheld)
+            refused_by = (*tolerance, *(reason for reason in defects if reason not in unheld))
         differ = judgement.cache_states_differ
-        return _Reproduction(not refused_by, accuracy, value, judgement.gain_pct, refused_by, waived, differ)
+        return _Reproduction(not refused_by, accuracy, value, against, refused_by, waived, differ)
 
 
 BASELINE, OPTIMIZED = "baseline", "optimized"
