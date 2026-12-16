@@ -528,9 +528,12 @@ def test_the_sweep_runs_as_many_tests_at_once_as_asked_within_the_tests_allowed_
     assert [(r.parent_commit, r.concurrency) for r in tests.requests][:2] == [("root", (16,)), ("c0ffee", (16,))]
 
 
-def test_a_test_that_fails_in_the_sweep_itself_leaves_its_points_unmeasured_and_the_rest_run(
+def test_a_test_that_fails_in_the_sweep_itself_leaves_its_points_as_failed_with_the_error_and_the_rest_run(
     tmp_path: Path, inferencex_base: None, caplog: pytest.LogCaptureFixture
 ):
+    """The failed point has a row, so it is not one left for want of time, which a run that follows would go on
+    with: the test ended."""
+
     class Broken(_Tests):
         async def result(self, request: Any) -> TestResult:
             if request.parent_commit == "root" and tuple(request.concurrency) == (4,):
@@ -539,9 +542,32 @@ def test_a_test_that_fails_in_the_sweep_itself_leaves_its_points_unmeasured_and_
 
     payload = asyncio.run(_sweep(_layout(tmp_path), _settings(AGENTX, sweep_parallel=1), Broken()).run(_never()))
 
-    measured = {arm: [point["conc"] for point in payload[arm]["points"]] for arm in (final.BASELINE, final.OPTIMIZED)}
-    assert measured == {"baseline": [16, 32], "optimized": [4, 16, 32]} and payload["status"] != "succeeded"
+    rows = {(arm, row["conc"]): row for arm in (final.BASELINE, final.OPTIMIZED) for row in payload[arm]["points"]}
+    assert sorted(rows) == [(arm, conc) for arm in ("baseline", "optimized") for conc in (4, 16, 32)]
+    failed = {key: row["error"] for key, row in rows.items() if row["status"] != "succeeded"}
+    assert failed == {("baseline", 4): "LookupError: no such sandbox"} and payload["status"] != "succeeded"
+    assert final.points_left_for_time(payload) == 0
     assert "the test baseline-c4 failed in the sweep itself" in caplog.text
+
+
+def test_a_test_the_report_cannot_be_written_for_is_logged_by_its_name_and_the_rest_run(
+    tmp_path: Path, inferencex_base: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    write, writes = final.write_report, []
+
+    def unwritable_once(payload: dict[str, Any], reports: Path) -> None:
+        writes.append(payload)
+        if len(writes) == 1:
+            raise OSError("no space left on device")
+        write(payload, reports)
+
+    monkeypatch.setattr(final, "write_report", unwritable_once)
+    tests = _Tests()
+
+    payload = asyncio.run(_sweep(_layout(tmp_path), _settings(AGENTX, sweep_parallel=1), tests).run(_never()))
+
+    assert len(tests.requests) == 6 and payload["status"] == "succeeded"
+    assert "the test baseline-c16 could not be run or recorded" in caplog.text
 
 
 def test_a_point_that_would_end_past_the_deadline_is_skipped_and_not_started(

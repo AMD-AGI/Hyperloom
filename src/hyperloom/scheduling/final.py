@@ -768,7 +768,8 @@ def points_left_for_time(report: Mapping[str, Any]) -> int:
     """How many points of a sweep's ``report`` ended without a test of theirs having ended: those not started because
     they would have ended past the sweep's deadline (:data:`SKIPPED_BUDGET`), and those whose test was taken back
     before it ended, which leave no row. A later run with more time measures them. A point that was measured and
-    failed, or whose test the toolbox refused, is none of them: its test ended, and the report says how.
+    failed, or whose test the toolbox refused or failed in the sweep itself, is none of them: its test ended, and the
+    report says how.
 
     It tells two sweeps apart that both end ``partial``: one that ran out of time, which a run that follows can go
     on with, and one that is as done as it gets. A sweep that measured nothing (``skipped``) has none."""
@@ -854,6 +855,15 @@ def points_of(arm: str, concs: Sequence[int], result: TestResult) -> list[dict[s
         row = {"arm": arm, "conc": conc, "status": status, "request_id": result.request_id, "error": error}
         rows.append({**row, "node": node, **metrics})
     return rows
+
+
+def _failed_points(arm: str, concs: Sequence[int], error: str) -> list[dict[str, Any]]:
+    """One report row per concurrency of a test that ended without a result: failed, with ``error``."""
+    return [{"arm": arm, "conc": conc, "status": "failed", "error": error} for conc in concs]
+
+
+def _test_name(arm: str, concs: Sequence[int]) -> str:
+    return f"{arm}-c{'-'.join(map(str, concs))}"
 
 
 def kept_arms(points: Mapping[str, Mapping[str, Any]], arms: int, here: str) -> set[str]:
@@ -968,8 +978,8 @@ class ConcSweep:
         return [(arm, commit, (conc,)) for conc in order for arm, commit in arms if conc in self.pending(arm)]
 
     async def _run_tests(self, tests: Sequence[tuple[str, str, tuple[int, ...]]]) -> None:
-        """Run ``tests`` in their order, ``parallel`` at a time. A test that fails in the sweep itself is logged by
-        its name and leaves its points unmeasured, for a later run to measure; the others run."""
+        """Run ``tests`` in their order, ``parallel`` at a time. A test that could not be run or recorded, as when
+        the report cannot be written, is logged by its name; the others run."""
         slots = asyncio.Semaphore(max(1, self.parallel))
 
         async def one(arm: str, commit: str, concs: tuple[int, ...]) -> None:
@@ -977,14 +987,16 @@ class ConcSweep:
                 try:
                     await self._test(arm, commit, concs)
                 except Exception:
-                    name = f"{arm}-c{'-'.join(map(str, concs))}"
-                    logger.exception("conc_sweep: the test %s failed in the sweep itself", name)
+                    logger.exception("conc_sweep: the test %s could not be run or recorded", _test_name(arm, concs))
 
         await asyncio.gather(*(one(*test) for test in tests))
 
     async def _test(self, arm: str, commit: str, concs: tuple[int, ...]) -> bool:
         """Measure ``arm`` at ``concs`` and record each point; ``False`` when a stop of the sweep cut the test, or
-        came before it started, so that it measured nothing and is still to run."""
+        came before it started, so that it measured nothing and is still to run.
+
+        A test that fails in the sweep itself ended: each point it had asked for is recorded as failed, with the
+        error, as the points of a refused request are. A point it had left for want of time stays as that."""
         if self.cancel_reason:
             return False
         concs = tuple(ladder(concs, self.workload.conc))
@@ -997,13 +1009,15 @@ class ConcSweep:
             return True
         request = integration_test_request(TestKind.SWEEP, Purpose.HEALTH, commit, concurrency=concs)
         try:
-            result = await self.tests.result(request)
+            rows = points_of(arm, concs, await self.tests.result(request))
         except TestWithdrawn:
             return not self.cancel_reason  # withdrawn by something else than this sweep's stop: it ended, unmeasured
         except RequestRejected as exc:
-            self._record([{"arm": arm, "conc": conc, "status": "failed", "error": str(exc)} for conc in concs])
-            return True
-        self._record(points_of(arm, concs, result))
+            rows = _failed_points(arm, concs, str(exc))
+        except Exception as exc:
+            logger.exception("conc_sweep: the test %s failed in the sweep itself", _test_name(arm, concs))
+            rows = _failed_points(arm, concs, f"{type(exc).__name__}: {exc}")
+        self._record(rows)
         return True
 
     def _points_that_fit(self, wanted: int) -> int:
