@@ -2,7 +2,8 @@
 
 This directory is the new shape of the repository's code. **It is filling:** each folder below has a page that
 says what belongs in it, and the code moves here one package at a time. The shared helpers are here, in
-`libs/`, the bench is here, in `workload/agentx/`, and the program is here, in `program/`.
+`libs/`, the bench is here, in `workload/agentx/`, the program is here, in `program/`, and Hyperloom's own
+skills are here, in `skills/`.
 
 ## The map
 
@@ -15,7 +16,7 @@ The repository's top level is `docs/`, `examples/`, `scripts/` and this director
 | [`workload/`](workload/README.md) | What a session measures on: the bench, the contracts a launch and a result are written in, and the recipes | here |
 | [`tools/`](tools/README.md) | What a session and an engine look with: a tracer | not in this tree |
 | [`libs/`](libs/README.md) | What the others build on, and that depends on none of them: the shared helpers | here |
-| [`skills/`](skills/README.md) | What tells an agent how to use the rest | `hyperloom/program/hyperloom/skills` |
+| [`skills/`](skills/README.md) | What tells an agent how to use the rest | here: Hyperloom's own two; the engine's are not in this tree |
 
 ## What does not change
 
