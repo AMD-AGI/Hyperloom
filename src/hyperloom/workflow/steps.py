@@ -5,25 +5,27 @@
 
 A workflow is a list of blocks. A block's jobs are known only when the block before it has been booked, so a block
 is three steps: plan its jobs from the state before it, run each job, book what the jobs left into the state after
-it. Each step is one call here, and reads and writes files only:
+it. Each step is a call here, and reads and writes files only:
 
     init    a new run's state                                 -> <workdir>/state0.json
     gate    a person's go-ahead before a round                -> <workdir>/gates/round<r>.passed   (exit 3: waiting)
     plan    the jobs of a block, from the state before it     -> <workdir>/blocks/<k>/plan.json
-    job     start one job on a node, wait for its end         -> <workdir>/done/<job id>.json
+    a job   started on a node, looked at until its end        -> <workdir>/done/<job id>.json
     book    the block's results into the state after it       -> <workdir>/blocks/<k>/state_after.json
     status  how far the run is, and what runs now
+
+A job is three calls, which the driver makes between its passes over a block: ``launch`` starts it, ``look`` says
+whether it has ended, and ``finish`` writes down how.
 
 Every decision about the work is a call into the workflow's planner (``planner.py``).
 
 **A job is launched at most once, whatever the driver does.** A driver may run a step again when it did not see it
-end (it was killed, or its host went down), and may remove that step's output first. So the records that decide
-are files no driver owns:
+end (it was killed, or its host went down). So the records that decide are files no driver owns:
 
 - ``blocks/<k>/plan.pinned.json``: a block's plan, written once. A second ``plan`` gives the same jobs, and refuses
   a block the spec changed since (exit 2).
-- ``<job folder>/started.json``: written before the launch, under a lock. A second ``job`` for the same job
-  launches nothing: it waits for the same ``rc`` file.
+- ``<job folder>/started.json``: written before the launch, under a lock. A driver that finds it launches
+  nothing: it looks for the same ``rc`` file.
 - ``nodes/<node>.claim``: which job holds a node, until that job's ``rc`` is there. It outlives the driver.
 
 The job itself runs in a session of its own (``spawn``), so it outlives a killed driver too.
@@ -34,8 +36,8 @@ The job itself runs in a session of its own (``spawn``), so it outlives a killed
   which file to write; started again with the file there, it goes on, and the state's log keeps what the file
   said.
 - ``reattach: true``: the spec's launch line finds its job by the job's id, so running it again starts nothing new
-  (a queue's client, for example). Then a launch process that died without an ``rc`` is run again, by this step or
-  by a driver started later, a few times at most. Without the key such a job is booked failed.
+  (a queue's client, for example). Then a launch process that died without an ``rc`` is run again, by the driver
+  or by one started later, a few times at most. Without the key such a job is booked failed.
 
 **A job may hand itself over.** Where a node is held for a few hours only, a long job ends its part at the hand-off
 time and leaves ``rc`` 75 (``HANDED_OVER``): it has not ended, and its command run again carries it on. The runner
@@ -47,7 +49,6 @@ the flow: the limit is not for such a flow (:func:`most_handovers`).
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import fcntl
 import json
@@ -84,11 +85,6 @@ MAX_HANDOVERS = 16
 #: The ``rc`` a job is booked with once it handed itself over more often than that: it failed. A code of its own,
 #: so that ``HANDED_OVER`` means one thing wherever it is read: not ended, and to be carried on.
 HANDED_OVER_TOO_OFTEN = 76
-
-
-class NoNode(RuntimeError):
-    """Every node is out (``LAUNCH_TRIES`` launches in a row failed on it), and jobs wait for one."""
-
 
 #: A launch record without a pid and without a log this long after it was written: the launch itself was lost
 #: (the step died between the record and the launch). The job is booked failed (rc 125), not waited for.
@@ -280,22 +276,6 @@ def locked(path: Path):
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def settle(flow: Flow, out: Path) -> None:
-    """Do not end a step before the clock has passed the time of every file a later step can take as input. A
-    driver that compares file times (Snakemake) stamps a step's output with the time it is when the step ends, and
-    ends the run when that is older than an input. A clock that steps back does that to a quick step. The wait is
-    the step back, ten seconds at most."""
-    w, out, newest = flow.workdir, out.resolve(), 0.0
-    for pattern in ("state0.json", "blocks/*/plan.json", "blocks/*/state_after.json", "gates/*", "done/*.json"):
-        for p in w.glob(pattern):
-            with contextlib.suppress(OSError):
-                if p.resolve() != out:
-                    newest = max(newest, p.stat().st_mtime)
-    until = time.time() + 10.0
-    while time.time() <= newest + 0.05 and time.time() < until:
-        time.sleep(0.05)
-
-
 def state_before(flow: Flow, k: int) -> Path:
     return flow.workdir / ("state0.json" if k == 0 else f"blocks/{k - 1}/state_after.json")
 
@@ -339,16 +319,6 @@ def gate_round(flow: Flow, k: int):
 
 def first_block(flow: Flow, rnd: int) -> int:
     return next(k for k in range(len(flow.blocks)) if gate_round(flow, k) == rnd)
-
-
-def after(plan_path, jid: str) -> list[str]:
-    """The jobs of the block that ``jid`` starts after: the jobs that wait for a ``prepare`` after it, and a job
-    that closes another (``of``) after that one."""
-    jobs = read(plan_path)["jobs"]
-    job = next(j for j in jobs if j["id"] == jid)
-    if job.get("of"):
-        return [job["of"]]
-    return [j["id"] for j in jobs if j["kind"] == PREPARE] if job.get("after") == PREPARE else []
 
 
 # ------------------------------------------------------------------------------------------------- starting a job
@@ -589,27 +559,17 @@ def repin(flow: Flow, k: int) -> None:
     write(f, again)
 
 
-def claim(flow: Flow, job: dict, poll: float, plan: dict) -> str:
-    """A free node for the job (its own when the plan or the job it closes fixed one), held by a file until the
-    job has ended. A claim names its job by the job's folder.
-
-    A node is free again when its job's step has finished, not when the job's ``rc`` is there: the step that
-    finds the ``rc`` books the job and then gives the node on, to the job that closes it (``chain``) or back to the
-    pool. A claim whose job is booked (its ``done`` file is there) is taken over: its step died before the
-    release."""
-    while True:
-        node = try_claim(flow, job, plan)
-        if node is not None:
-            return node
-        if len(out_nodes(flow)) == len(flow.spec["nodes"]):
-            raise NoNode(f"no node is left for {job['id']}: {LAUNCH_TRIES} launches in a row failed on each")
-        time.sleep(poll)
-
-
 def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
-    """One try of ``claim``: the node the job holds or could take now, else ``None``. A node that is out is not
-    taken. Nor is one where this job's launch failed, while another node that could run it has not failed it:
-    the job waits for that one."""
+    """A free node for the job (its own when the plan or the job it closes fixed one), held by a file until the
+    job has ended: the node the job holds or could take now, else ``None``. A claim names its job by the job's
+    folder.
+
+    A node is not free again when its job's ``rc`` is there: it is free when the job has been finished
+    (``finish``), which gives the node on, to the job that closes it (``chain``) or back to the pool, and books the
+    job. A claim whose job is booked (its ``done`` file is there) is taken over.
+
+    A node that is out is not taken. Nor is one where this job's launch failed, while another node that could run
+    it has not failed it: the job waits for that one."""
     spec = flow.spec
     pool, me = nodes_dir(flow), str(flow.planner.job_dir(spec, job))
     want = [job["node"]] if job.get("node") else list(spec["nodes"])
@@ -974,54 +934,6 @@ def finish(flow: Flow, block: Block, job: dict, ended: Ended, spawn_fn=None):
     return chained
 
 
-def job(flow: Flow, jid: str, out, poll: float = POLL_S, spawn_fn=None) -> int:
-    """One job, from its start to its end, in one call: for a driver that runs a step a job (Snakemake). The
-    built-in driver starts and looks at every job of a block itself (``driver.py``)."""
-    spec, p = flow.spec, flow.planner
-    k = block_of(jid)
-    repin(flow, k)
-    if done_file(flow, jid).is_file() and Path(out).resolve() == done_file(flow, jid).resolve():
-        return 0  # a job that closes another, whose node cannot be used any more: booked failed without a launch
-    doc = plan_of(flow, k)
-    job = dict(next(j for j in doc["jobs"] if j["id"] == jid))
-    jdir = p.job_dir(spec, job)
-    make_dirs(jdir)
-    state = read(state_before(flow, k))
-    cannot = ready(flow, doc, job, state)
-    if cannot is not None:
-        write(out, cannot)
-        return 0
-    started = jdir / STARTED
-    while True:
-        handle = None
-        with locked(jdir / "start.lock"):
-            if not started.is_file():
-                try:
-                    node = claim(flow, job, poll, doc)
-                except NoNode as exc:
-                    print(exc, file=sys.stderr)
-                    return EXIT_NO_NODE
-                job["ran_on"] = node
-                rec, handle = launch(flow, job, state, spawn_fn)
-            elif spec.get("reattach") and not (jdir / "rc").is_file():
-                # The launch's own process is gone and left no rc (the host of an earlier driver went down with
-                # it): the launch line is run again, and finds its job.
-                rec = read(started)
-                if not ("pid" in rec and ours(rec["pid"], jdir)):
-                    handle = (spawn_fn or spawn)(spec, rec["node"], rec["command"])
-                    write(started, {**rec, "pid": handle.pid, "reattached": int(rec.get("reattached", 0)) + 1})
-        rec = read(started)
-        while True:
-            got, rec, handle = look(flow, job, rec, handle, spawn_fn)
-            if got is not None:
-                break
-            time.sleep(poll)
-        if got is not AGAIN:
-            break
-    finish(flow, Block(doc, state), job, Ended(rec, got), spawn_fn)
-    return 0
-
-
 def book(flow: Flow, k: int, out) -> int:
     spec, p = flow.spec, flow.planner
     b = flow.blocks[k]
@@ -1139,44 +1051,3 @@ def status(flow: Flow, as_json: bool = False) -> int:
     if (w / WAITING).is_file():
         print("\n" + (w / WAITING).read_text(encoding=UTF8).strip())
     return 0
-
-
-_OUT = ("--out", {"required": True})
-_BLOCK = ("--block", {"type": int, "required": True})
-#: The command's steps: the options of each, and how it is run from them. A step with ``--out`` leaves that file.
-_STEPS = {
-    "init": ([_OUT], lambda flow, a: init(flow, a.out)),
-    "gate": ([_OUT, ("--round", {"type": int, "required": True})], lambda flow, a: gate(flow, a.round, a.out)),
-    "plan": ([_OUT, _BLOCK], lambda flow, a: plan(flow, a.block, a.out)),
-    "job": (
-        [_OUT, ("--id", {"required": True}), ("--poll", {"type": float, "default": POLL_S})],
-        lambda flow, a: job(flow, a.id, a.out, a.poll),
-    ),
-    "book": ([_OUT, _BLOCK], lambda flow, a: book(flow, a.block, a.out)),
-    "status": ([("--json", {"action": "store_true"})], lambda flow, a: status(flow, a.json)),
-    "workdir": ([], lambda flow, a: print(flow.workdir) or 0),
-    "lock": ([], lambda flow, a: print(lock_file(flow)) or 0),
-    # a driver that runs a step a job says so when it starts
-    "resumed": ([], lambda flow, a: resumed(flow, latest_state(flow)[0]) or 0),
-}
-
-
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--spec", required=True)
-    ap.add_argument("--planner", default=None, help=f"a module name or a .py path; else ${planners.ENV}")
-    sub = ap.add_subparsers(dest="step", required=True)
-    for name, (options, _) in _STEPS.items():
-        p = sub.add_parser(name)
-        for flag, how in options:
-            p.add_argument(flag, **how)
-    a = ap.parse_args(argv)
-    flow = load(a.spec, a.planner)
-    rc = _STEPS[a.step][1](flow, a)
-    if rc == 0 and getattr(a, "out", None) and Path(a.out).is_file():
-        settle(flow, Path(a.out))
-    return rc
-
-
-if __name__ == "__main__":
-    sys.exit(main())

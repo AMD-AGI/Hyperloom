@@ -248,8 +248,6 @@ hyperloom = [
     "rounds/configs/*.yaml",
     # The reference rule pack a session reads when HYPERLOOM_RULE_PACK names no other; importing outside_facts fails without it.
     "common/outside_facts/packs/*.yaml",
-    # The Snakemake rules that drive a workflow's steps: a second driver for the files of hyperloom.workflow's own.
-    "workflow/snakemake/*",
 ]
 # Release-contract shell installers.
 "hyperloom.host_setup" = [

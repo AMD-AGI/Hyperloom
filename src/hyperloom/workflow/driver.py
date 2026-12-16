@@ -12,9 +12,6 @@ job holds. Between two passes it sleeps. So one process watches every job, howev
 caller that has an event loop: between two passes it awaits, and the loop's other tasks run. A caller whose jobs
 are its own coroutines makes the passes itself and awaits its jobs between them (``awaited.py``).
 
-The Snakemake rules in ``snakemake/`` are a second driver for the same steps and the same files, so a run started
-by one can be carried on by the other.
-
 A driver can be killed at any time. The jobs it started go on, and a driver started again finds every record:
 a booked block is not run again, a planned block keeps its plan, and a started job is looked at, not launched.
 The one exception is a job that ran in the killed driver's own process (``awaited.py``): it was cut with the
@@ -68,7 +65,8 @@ def changed(flow: Flow) -> str | None:
 
 
 def waits_for(doc: dict, job: dict) -> list[str]:
-    """The jobs of its block that a job starts after (``steps.after``, from the plan itself)."""
+    """The jobs of its block that a job starts after, from the plan itself: the jobs that wait for a ``prepare``
+    after it, and a job that closes another (``of``) after that one."""
     if job.get("of"):
         return [job["of"]]
     return [j["id"] for j in doc["jobs"] if j["kind"] == steps.PREPARE] if job.get("after") == steps.PREPARE else []

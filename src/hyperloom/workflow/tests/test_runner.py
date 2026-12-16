@@ -16,7 +16,6 @@ import fcntl
 import json
 import os
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -132,22 +131,6 @@ def test_the_run_command_says_when_the_workflow_is_done_and_where_it_stands(tmp_
     assert "The workflow is done: 1 block(s) booked." in out and "demo: " in out
     assert command.main(["run", str(spec), "--planner", STANDIN, "--poll", str(POLL)]) == 0  # asked again
     assert "The workflow is done" in capsys.readouterr().out and len(_launches(tmp_path)) == 4
-
-
-def test_a_job_is_launched_once_however_often_its_step_runs(tmp_path):
-    spec = _spec(tmp_path, WORK)
-    flow = _flow(spec)
-    steps.init(flow, steps.state_before(flow, 0))
-    steps.plan(flow, 0, steps.plan_file(flow, 0))
-    jid = steps.read(steps.plan_file(flow, 0))["jobs"][0]["id"]
-    out = steps.done_file(flow, jid)
-    assert steps.job(flow, jid, out, POLL) == 0
-    first = out.read_text()
-    out.unlink()  # as a driver removes the output of a step it runs again
-    assert steps.job(flow, jid, out, POLL) == 0
-    assert _launches(tmp_path) == [jid]
-    assert json.loads(out.read_text())["result"] == json.loads(first)["result"]
-    assert not _claims(tmp_path)  # its node is free again
 
 
 def test_a_block_s_plan_is_pinned_and_a_started_block_the_spec_changed_is_refused(tmp_path, capsys):
@@ -600,31 +583,3 @@ def test_a_run_of_the_fixed_steps_is_not_carried_on_by_a_spec_with_blocks_nor_th
     _spec(tmp_path / "blocks", None, fixed={"ONE": ["p1"]})
     assert _run(blocks) == steps.EXIT_CHANGED
     assert "the spec has none now" in capsys.readouterr().err
-
-
-@pytest.mark.skipif(shutil.which("snakemake") is None, reason="snakemake is not installed")
-def test_the_snakemake_rules_drive_the_same_steps_to_the_same_end(tmp_path):
-    flow = [
-        {"id": "a", "block": "work", "points": ["p1", "p2", "p3", "p4"], "close": True},
-        {"id": "m", "block": "merge", "points": ["p1", "p2"]},
-        {"id": "b", "block": "work", "points": ["p1", "p2"], "round": 2},
-    ]
-    (tmp_path / "one").mkdir()
-    (tmp_path / "two").mkdir()
-    one, two = _spec(tmp_path / "one", flow), _spec(tmp_path / "two", flow)
-    assert _run(one) == 0
-    env = {**os.environ, "PYTHON": sys.executable, planner.ENV: STANDIN}
-    done = subprocess.run(
-        ["bash", str(HERE.parent / "snakemake" / "flow.sh"), "run", str(two), "0.05"],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    assert done.returncode == 0, done.stdout[-2000:]
-
-    def shape(state: dict) -> list:
-        return [(j["id"], j["kind"], j["point"], j["state"]) for j in state["jobs"]]
-
-    assert shape(_state(two)) == shape(_state(one)) and _state(two)["tree"] == "merged"
-    assert len(_launches(tmp_path / "two")) == 13
