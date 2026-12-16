@@ -1342,7 +1342,8 @@ def test_atom_source_install_fetches_the_pinned_commit_under_rocm_torch_constrai
             [
                 f'git() {{ printf "%s\\n" "$*" >> "{git_log.as_posix()}"; }}',
                 "write_rocm_torch_constraints() { printf 'torch==2.11.0\\n' > \"$2\"; }",
-                f'install_atom_from_source "{python.as_posix()}" "{tmp_path.as_posix()}/deps"',
+                f'ATOM_ROOT="{tmp_path.as_posix()}/deps/atom"',
+                f'install_atom_from_source "{python.as_posix()}"',
             ]
         ),
     )
@@ -1359,6 +1360,24 @@ def test_atom_source_install_fetches_the_pinned_commit_under_rocm_torch_constrai
     assert atom_install, pip_calls
     assert "--constraint" in atom_install[0]
     assert " -e " in f" {atom_install[0]} "
+
+
+def test_source_builds_default_into_the_image_beside_vllm(tmp_path: Path):
+    """A multi-branch session lays its patches over a framework only where the image holds it, so a source build
+    defaults under /opt beside VLLM_ROOT, never into the workspace cache (HYPERLOOM_CACHE_DIR)."""
+    lib = _sourceable_installer(Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh", tmp_path)
+    env = {key: value for key, value in os.environ.items() if key not in {"SGLANG_ROOT", "AITER_ROOT", "ATOM_ROOT"}}
+    env["HYPERLOOM_CACHE_DIR"] = f"{tmp_path.as_posix()}/deps"
+
+    res = subprocess.run(
+        ["bash", "-c", f'source "{lib.as_posix()}"; printf "%s\\n" "$SGLANG_ROOT" "$AITER_ROOT" "$ATOM_ROOT"'],
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.split() == ["/opt/hyperloom/sglang", "/opt/hyperloom/aiter", "/opt/hyperloom/atom"]
 
 
 def test_atom_install_records_framework_atom_when_frameworks_omits_it(tmp_path: Path):
