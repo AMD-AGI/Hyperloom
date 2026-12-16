@@ -28,7 +28,7 @@ import os
 import shutil
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from hyperloom.common.path_segment import fs_safe_id
@@ -88,11 +88,13 @@ class OtherNodesRefused(RuntimeError):
 
 @dataclass(frozen=True)
 class OtherNodes:
-    """The nodes of this leg an agent's branch may be placed on: ``places`` answers where the next one can start, and
-    ``lines`` holds the line that enters each node's container."""
+    """The nodes of this leg an agent's branch may be placed on: ``places`` answers where the next one can start,
+    ``lines`` holds the line that enters each node's container, and ``client_env`` the names of the variables that
+    line's own client keeps, for the nodes whose file names some."""
 
     places: NodeCards
     lines: Mapping[str, tuple[str, ...]]
+    client_env: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -204,7 +206,8 @@ def join_other_nodes(
         ", ".join(f"{node.name} (cards {','.join(map(str, node.cards))})" for node in joined),
         home,
     )
-    return OtherNodes(places, {node.name: node.launch for node in joined})
+    kept = {node.name: node.client_env for node in joined if node.client_env}
+    return OtherNodes(places, {node.name: node.launch for node in joined}, kept)
 
 
 def sweep_then_prove(sandbox: Sandbox, request: NodeRequest, image_digest: str) -> list[str]:
@@ -282,7 +285,8 @@ def _proofs(
             node.name, node.cards, workload.framework, str(session.directory), str(probe), workload.declared
         )
         request = replace(request, reads=needs.reads, credentials=needs.credentials, runs=needs.runs)
-        return prove(LaunchLineSandbox(node.name, node.launch), request, session.image_digest)
+        sandbox = LaunchLineSandbox(node.name, node.launch, client_env=node.client_env)
+        return prove(sandbox, request, session.image_digest)
 
     with ThreadPoolExecutor(max_workers=len(nodes), thread_name_prefix="hl-prove-node") as pool:
         found = dict(zip((node.name for node in nodes), pool.map(proved, nodes)))

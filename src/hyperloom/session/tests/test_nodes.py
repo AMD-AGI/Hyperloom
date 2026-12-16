@@ -11,6 +11,7 @@ import pytest
 from hyperloom.session.nodes import NODES_ENV, GivenNode, given_nodes, read_nodes
 
 LAUNCH = ["ssh", "node-b", "docker", "exec", "-i", "session"]
+NODE_B = {"name": "node-b", "cards": [0], "launch": LAUNCH}
 
 
 def _file(tmp_path: Path, document: object) -> Path:
@@ -42,6 +43,15 @@ def test_a_file_with_no_node_gives_none(tmp_path):
     assert read_nodes(_file(tmp_path, _nodes()), "node-a") == ()
 
 
+def test_a_node_may_name_the_variables_its_line_s_own_client_keeps_and_none_does_by_itself(tmp_path):
+    path = _file(tmp_path, _nodes({**NODE_B, "client_env": ["AWS_PROFILE"]}, {**NODE_B, "name": "node-c"}))
+
+    named, unnamed = read_nodes(path, "node-a")
+
+    assert named == GivenNode("node-b", (0,), tuple(LAUNCH), ("AWS_PROFILE",))
+    assert unnamed.client_env == ()
+
+
 @pytest.mark.parametrize(
     ("document", "said"),
     [
@@ -62,6 +72,9 @@ def test_a_file_with_no_node_gives_none(tmp_path):
         (_nodes({"name": "node-b", "cards": [0], "launch": "ssh node-b"}), "a list of at least one word"),
         (_nodes({"name": "node-b", "cards": [0], "launch": []}), "a list of at least one word"),
         (_nodes({"name": "node-b", "cards": [0], "launch": ["ssh", ""]}), "a list of at least one word"),
+        (_nodes({**NODE_B, "client_env": "AWS_PROFILE"}), "client_env of node-b is a list of the names"),
+        (_nodes({**NODE_B, "client_env": ["AWS_PROFILE", "A=b"]}), "client_env of node-b is a list of the names"),
+        (_nodes({**NODE_B, "client_env": [""]}), "client_env of node-b is a list of the names"),
     ],
 )
 def test_what_cannot_be_read_is_refused_with_the_files_name(tmp_path, document, said):

@@ -18,6 +18,11 @@ A variable whose name is a credential's, or whose value is a URL with a password
 named to the node and its value stays here: the node's own environment must hold it, given by whoever started the
 node's container, or the node's shell refuses the command with :data:`NOT_HELD_EXIT` and says which names it lacks,
 and nothing else.
+The line's own client is started without those variables too (:func:`client_environment`): a client may hand its
+environment on to what it starts, as a scheduler's step does unless it is told otherwise, and what it was never given
+cannot cross. What the client itself authenticates with it keeps: the socket of an ``ssh``'s agent without being
+named (:data:`CLIENT_KEEPS`), and whatever else is named beside the node's line by whoever gives the session its
+nodes (:attr:`LaunchLineSandbox.client_env`).
 
 The node's own shell answers with the command's exit code on a line of its own after the command's standard error. A
 call that brings no such line did not reach the node, or lost it: it raises
@@ -33,11 +38,12 @@ handle and leaves the node's processes to whoever marked them.
 from __future__ import annotations
 
 import base64
+import os
 import secrets
 import shlex
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -61,8 +67,10 @@ __all__ = [
     "NOT_HELD",
     "NOT_HELD_EXIT",
     "TEMPLATE",
+    "CLIENT_KEEPS",
     "LaunchLineSandbox",
     "NodeUnreached",
+    "client_environment",
     "held_on_node",
 ]
 
@@ -101,6 +109,24 @@ def _has_password(value: str) -> bool:
         return False
 
 
+#: What a line's client keeps without being named: the path of the socket an ``ssh`` asks its agent through. It is
+#: what that client itself authenticates with and no credential's value, a path that only reads as one by its name
+#: (:func:`held_on_node`); and ``ssh`` hands its environment to nothing it starts on the far side.
+CLIENT_KEEPS = ("SSH_AUTH_SOCK",)
+
+
+def client_environment(environ: Mapping[str, str], kept: Collection[str] = ()) -> dict[str, str]:
+    """The environment a launch line's client is started with: ``environ`` less every variable a node holds itself
+    (:func:`held_on_node`), but for :data:`CLIENT_KEEPS` and the ``kept`` names.
+
+    A client may hand its environment on to what it starts on the node, as a scheduler's step does unless it is told
+    otherwise: a variable the client was never given cannot cross that way. ``kept`` names what else the client
+    itself authenticates with; such a variable is the client's, and goes where the client takes it."""
+
+    keeps = {*CLIENT_KEEPS, *kept}
+    return {name: value for name, value in environ.items() if name in keeps or not held_on_node(name, value)}
+
+
 class NodeUnreached(SandboxError):
     """What ran on a node of the session's own is not known to have ended: the node was not reached, or still runs
     it. Neither unavailable nor gone, which a platform's sandbox may be taken to have ended on: a node's container
@@ -113,7 +139,10 @@ class LaunchLineSandbox:
     ``bash -s`` is added. ``gone_after_sec`` is :data:`GONE_AFTER_SEC` unless a test says otherwise. ``on_gone`` is
     told the node and why, once, when the handle ends because no call reached the node for that long.
     ``call_limit_sec`` (:data:`CALL_LIMIT_SEC`) is the time limit of a call whose settings name none, as the calls
-    that write, read and list files here do: such a call is unavailable when the node does not answer in that time."""
+    that write, read and list files here do: such a call is unavailable when the node does not answer in that time.
+    ``client_env`` names the variables of this process's environment that the line's own client keeps though a node
+    would hold them (:func:`client_environment`), beside :data:`CLIENT_KEEPS`: none unless whoever gave the session
+    the node named some."""
 
     node: str
     launch: tuple[str, ...]
@@ -121,6 +150,7 @@ class LaunchLineSandbox:
     clock: Callable[[], float] = time.monotonic
     on_gone: Callable[[str, str], None] | None = None
     call_limit_sec: float = CALL_LIMIT_SEC
+    client_env: tuple[str, ...] = ()
     sandbox_id: str = field(init=False)
     _failing_since: float | None = field(default=None, init=False, repr=False)
     _ended: str = field(default="", init=False, repr=False)
@@ -149,9 +179,11 @@ class LaunchLineSandbox:
         limit = self.call_limit_sec if settings.timeout_sec is None else settings.timeout_sec
         script = _script(cmd, background, settings)
         try:
-            # The launch line is the operator's own, given with the session's nodes; no shell reads it here.
+            # The launch line is the operator's own, given with the session's nodes; no shell reads it here. Its
+            # client holds no credential of this process's: one that hands its environment on would carry it over.
             done = subprocess.run(
                 [*self.launch, "bash", "-s"],
+                env=client_environment(os.environ, self.client_env),
                 input=script,
                 capture_output=True,
                 text=True,

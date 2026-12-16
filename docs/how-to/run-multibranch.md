@@ -837,6 +837,14 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
   must hold it in its own environment, given by whoever starts the container there; a command that names one the
   node lacks is refused there, with the missing names. `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` does not
   withhold a credential on a node: a command there has what the node's container was given.
+- **The line's own program is started without those variables too.** Some programs hand their environment on to
+  what they start on the node (a scheduler's step does, unless it is told otherwise), so the first word of
+  `launch` is started with this machine's environment less every such variable, whatever the line is. One is
+  kept without being named: `SSH_AUTH_SOCK`, the path of the socket an `ssh` asks its agent through. It is what
+  `ssh` itself signs in with and no credential's value, and `ssh` hands it to nothing on the node.
+- **`client_env`**, which a node need not have, names what else that program itself needs of those variables, as
+  a list: `"client_env": ["AWS_PROFILE"]` for a cloud's client that signs in by a named profile. A variable named
+  there is the program's, and goes where the program takes it.
 - **A command on a node finds what a command at home finds.** It is given this machine's `PATH` before the node's
   container's own, so `python3` in a branch's command there is the session's interpreter, and the session's tools
   and the agent's CLI are found where a command at home finds them. The node's container must have them at the

@@ -13,10 +13,12 @@ import pytest
 from hyperloom.sandbox.socket import RunSettings, SandboxGone, SandboxUnavailable
 from hyperloom.sandbox.launch_line import (
     CALL_LIMIT_SEC,
+    CLIENT_KEEPS,
     NOT_HELD,
     NOT_HELD_EXIT,
     TEMPLATE,
     LaunchLineSandbox,
+    client_environment,
     held_on_node,
 )
 from hyperloom.sandbox.socket import NODE_NAME_KEY, DirEntry
@@ -320,3 +322,81 @@ def test_a_node_holds_what_is_named_as_a_credential_and_no_setting():
     assert held_on_node("ANTHROPIC_BASE_URL", "https://team:password@gateway.example/v1")
     plain = ("http://proxy:3128", "https://user@gateway.example", "a:b@c", "http://[not-a-host", "")
     assert not any(held_on_node("HTTPS_PROXY", value) for value in plain)
+
+
+#: A line whose client hands its own environment on to what it starts on the node, as a scheduler's step does unless
+#: it is told otherwise: the node's shell has whatever the client was started with.
+HANDS_ON = ("env",)
+#: Credentials this process holds: an agent's key, a model hub's token and a knowledge store's.
+HOME_CREDENTIALS = {"ANTHROPIC_API_KEY": "home-key", "HF_TOKEN": "home-token", "KB_STORE_TOKEN": "home-store-token"}
+PROXY = "http://user:home-password@proxy:3128"
+AGENT_SOCKET = "/run/user/agent.socket"
+#: A cloud client's profile: a name of the kind a node holds itself, which a line's client is given only by name.
+PROFILE = "team-profile"
+#: What the node's shell holds of each of the values, one after the other.
+HELD_THERE = 'printf "%s|" "${ANTHROPIC_API_KEY-}" "${HF_TOKEN-}" "${KB_STORE_TOKEN-}" "${HTTPS_PROXY-}"'
+
+
+@pytest.fixture
+def credentials_here(monkeypatch):
+    """This process holds :data:`HOME_CREDENTIALS`, a proxy's address with a password in it, a cloud client's
+    profile, the socket of an ``ssh``'s agent, and a setting that is no credential."""
+    for name, value in HOME_CREDENTIALS.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    monkeypatch.setenv("AWS_PROFILE", PROFILE)
+    monkeypatch.setenv("SSH_AUTH_SOCK", AGENT_SOCKET)
+    monkeypatch.setenv("OWN_SETTING", "plain")
+
+
+@pytest.mark.usefixtures("credentials_here")
+def test_a_client_that_hands_its_environment_on_gives_the_node_the_agent_s_socket_and_no_credential_s_value():
+    """A command given no environment reads none of the values there: the client was never given one to hand on.
+    What it does hand on is a setting, and the path of a socket that is this machine's."""
+    done = _node(HANDS_ON).run(f'{HELD_THERE}; echo "${{AWS_PROFILE-}}|${{SSH_AUTH_SOCK-}}|${{OWN_SETTING-}}"')
+
+    assert (done.exit_code, done.stdout) == (0, f"|||||{AGENT_SOCKET}|plain\n")
+
+
+def _asks_an_agent(seen: Path) -> tuple[str, ...]:
+    """A line shaped as ``ssh`` is: its client reads the socket of its agent itself, noted in ``seen``, and hands
+    nothing of its own environment to what it starts on the node but a PATH."""
+    return ("bash", "-c", 'printf "%s" "${SSH_AUTH_SOCK-}" > "$0"; exec env -i "PATH=$PATH" "$@"', str(seen))
+
+
+@pytest.mark.usefixtures("credentials_here")
+def test_a_client_that_asks_an_agent_for_its_key_is_started_with_the_agent_s_socket_though_nothing_names_it(tmp_path):
+    seen = tmp_path / "seen"
+
+    done = _node(_asks_an_agent(seen)).run(f'{HELD_THERE}; echo "${{SSH_AUTH_SOCK-}}"')
+
+    assert seen.read_text() == AGENT_SOCKET
+    assert (done.exit_code, done.stdout) == (0, "||||\n")
+
+
+@pytest.mark.usefixtures("credentials_here")
+def test_a_node_never_given_a_credential_refuses_the_command_that_names_it_whatever_its_client_hands_on(tmp_path):
+    ran = tmp_path / "ran"
+
+    done = _node(HANDS_ON).run(f"touch {ran}", settings=RunSettings(envs={"HF_TOKEN": "home-token"}))
+
+    assert done.exit_code == NOT_HELD_EXIT and not ran.exists()
+    assert f"{NOT_HELD}: HF_TOKEN (" in done.stderr and "home-token" not in done.stdout + done.stderr
+
+
+@pytest.mark.usefixtures("credentials_here")
+def test_the_client_keeps_what_else_it_signs_in_with_only_where_the_node_s_line_names_it():
+    said = f'{HELD_THERE}; echo "${{AWS_PROFILE-}}"'
+
+    assert _node(HANDS_ON).run(said).stdout == "||||\n"
+    assert _node(HANDS_ON, client_env=("AWS_PROFILE",)).run(said).stdout == f"||||{PROFILE}\n"
+
+
+def test_a_client_s_environment_is_this_process_s_less_what_a_node_holds_itself_but_for_an_agent_s_socket():
+    held = {**HOME_CREDENTIALS, "HTTPS_PROXY": PROXY, "AWS_PROFILE": PROFILE}
+    kept = {"PATH": "/bin", "NO_PROXY": "a", "SSH_AUTH_SOCK": AGENT_SOCKET}
+
+    assert client_environment({**held, **kept}) == kept
+    assert client_environment({**held, **kept}, ("AWS_PROFILE", "NOT_SET")) == {**kept, "AWS_PROFILE": PROFILE}
+    assert CLIENT_KEEPS == ("SSH_AUTH_SOCK",), "the one name kept without being named"
+    assert held_on_node("SSH_AUTH_SOCK"), "by its name it reads as a credential, which is why it is said"

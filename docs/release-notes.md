@@ -126,7 +126,9 @@ it.
   when the leg starts (its name, the account, the image, the session's directory, free cards that read as the
   session declares, the credentials by name, the model and what the gate's client reads, the session's `python3`
   and the agent's CLI, its clock), and a node with a problem is left out, with the problem in the log and in
-  `MB-toolbox/nodes/nodes.json`. A credential is never sent to a node: the node's container must hold it. A
+  `MB-toolbox/nodes/nodes.json`. A credential is never sent to a node: the node's container must hold it. The
+  program a node's line starts with is itself started without the session's credentials: it keeps the socket of
+  an `ssh`'s agent (`SSH_AUTH_SOCK`) and the variables the node's `client_env` names for it, and no other. A
   branch on another node keeps its home and its caches on that node, below `/tmp` in its container and not in the
   session's directory, so a later leg in another container compiles again. A session given other nodes must be in
   a directory no other account can reach, and is refused otherwise (exit 1).
