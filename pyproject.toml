@@ -139,7 +139,7 @@ arbor = "hyperloom.specialist.arbor_adapter:ADAPTER"
 include-package-data = false
 
 [tool.setuptools.packages.find]
-where = ["hyperloom/program", "src", "hyperloom/libs", "hyperloom/workload/agentx"]
+where = ["hyperloom/program", "hyperloom/libs", "hyperloom/workload/agentx"]
 # Test trees are not part of the distribution: their fixture data is not
 # package-data, so a shipped copy could never run. Singular/gerund spellings
 # are covered too; test_packaging_lint.py fails if a new one escapes.
@@ -230,18 +230,17 @@ inference_suite = [
 ]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-# Two recursive globs cover every package's tests/ directory, under src/ and under hyperloom/ --
+# One recursive glob covers every package's tests/ directory under hyperloom/ --
 # every package alike.
 # ``scripts/tests`` is listed separately because the operator scripts sit
 # outside the package on purpose -- they have to run on hosts with no Hyperloom
 # install -- so the glob above cannot reach them, and without this line their
 # tests are collected by nobody and fail in silence.
 testpaths = [
-    "src/**/tests",
     "hyperloom/**/tests",
     "scripts/tests",
 ]
-pythonpath = ["hyperloom/program", "src", "hyperloom/libs", "hyperloom/workload/agentx", ".", "scripts"]
+pythonpath = ["hyperloom/program", "hyperloom/libs", "hyperloom/workload/agentx", ".", "scripts"]
 markers = [
     "targeted_build_e2e: end-to-end tests that run a real AITER compile on a ROCm host; skip with '-m \"not targeted_build_e2e\"' in CI.",
     "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"' in CI.",
