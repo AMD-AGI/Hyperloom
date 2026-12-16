@@ -284,7 +284,7 @@ from hyperloom.session.environment import (
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome, SessionServices
 from hyperloom.session.specialist_reach import require_specialist_reach
 from hyperloom.scheduling import leg_lock, session_flow
-from hyperloom.scheduling.budget import leg_hand_off, leg_work_end
+from hyperloom.scheduling.budget import LEG_UNTIL_ENV, leg_hand_off, leg_work_end
 from hyperloom.scheduling.stops import EXIT_HANDED_OVER, HANDED_OVER_REASONS, SessionStopReason
 from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import Awaited
@@ -697,6 +697,21 @@ class HostedStart:
     stop_reason: Callable[[], str | None] | None = None
 
 
+#: What tells a run that it is a leg of a session: when the leg is over, its name, and the name of the leg before it.
+_LEG_VARIABLES = (LEG_UNTIL_ENV, leg_lock.LEG_ENV, leg_lock.LEG_BEFORE_ENV)
+
+
+def _take_no_leg() -> None:
+    """Drop from the environment what would tell this run that it is a leg (:data:`_LEG_VARIABLES`). A hosted run
+    is none: its host starts it again, and no later job runs ``run --resume`` over a session it handed over, so
+    one that took a leg's time would end for good with exit 75 and its session handed over to nobody. A grant's
+    runtime is not what keeps a hosted run from them: a host may state none."""
+
+    for name in _LEG_VARIABLES:
+        if os.environ.pop(name, None) is not None:
+            log.warning("hosted run: %s is set and ignored, a hosted run does not run in legs", name)
+
+
 def hosted_run() -> int:
     """``hosted run``: the session of the injected campaign spec, or the resume or finish of the one an earlier start
     of the run began; writes ``exit.json`` with ``final: true`` once CLOSE ran or when the run cannot be served."""
@@ -706,6 +721,7 @@ def hosted_run() -> int:
     # loads the operator's environment (load_operator_env).
     expand_custom_header_env_refs()
     host = take_host_info(os.environ, require=())
+    _take_no_leg()
     try:
         start = _hosted_start(host)
     except ValueError as exc:
