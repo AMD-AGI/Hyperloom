@@ -28,6 +28,7 @@ __all__ = [
     "GpuCard",
     "board_label",
     "canon_arch",
+    "card_label",
     "cards_of",
     "one_kind",
     "peak_rate",
@@ -149,6 +150,13 @@ def board_label(name: str) -> str:
     label = re.sub(r"[^a-z0-9]", "", kept)
     # A label names files, so one starting with a digit ("8060s") keeps its family word.
     return f"radeon{label}" if label[:1].isdigit() and "radeon" in words else label
+
+
+def card_label(card: GpuCard) -> str:
+    """The label ``card`` is filed under: its marketing name's (:func:`board_label`), else its gfx target's
+    (:data:`GPU_TYPE_BY_ARCH`) where the driver names the card by its family alone (``AMD Radeon Graphics`` on a
+    gfx950); ``""`` when neither tells one."""
+    return board_label(card.name) or GPU_TYPE_BY_ARCH.get(canon_arch(card.gfx), "")
 
 
 def cards_of(document: Any) -> dict[int, GpuCard]:

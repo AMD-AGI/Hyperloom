@@ -12,6 +12,7 @@ from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.gpu_card import (
     GpuCard,
     board_label,
+    card_label,
     cards_of,
     one_kind,
     probed_cards,
@@ -84,6 +85,19 @@ def test_a_card_without_a_clock_or_on_an_arch_without_rates_has_no_peak():
 )
 def test_a_marketing_name_is_filed_under_its_model_designation(name, label):
     assert board_label(name) == label
+
+
+@pytest.mark.parametrize(
+    ("name", "gfx", "label"),
+    [
+        ("AMD Instinct MI355X", "gfx950", "mi355x"),
+        ("AMD Radeon Graphics", "gfx950", "mi355x"),
+        ("", "gfx942", "mi300x"),
+        ("AMD Radeon Graphics", "gfx1201", ""),
+    ],
+)
+def test_a_card_its_driver_names_by_family_alone_is_filed_under_its_gfx_target(name, gfx, label):
+    assert card_label(dataclasses.replace(_MI355X, name=name, gfx=gfx)) == label
 
 
 @pytest.mark.parametrize("market_name", ["N/A", "0x1586"])

@@ -56,12 +56,19 @@ class ThisMachine:
     it; raises ValueError naming the option to give when it cannot be told."""
 
     def gpu_type(self) -> str:
-        """The label of the cards (``mi355x`` for an AMD Instinct MI355X)."""
+        """The label of the cards (``mi355x`` for an AMD Instinct MI355X, or for a gfx950 its driver names only by its
+        family)."""
 
         try:
-            return gpu_card.board_label(LocalCards(machine_cards()).card().name)
+            card = LocalCards(machine_cards()).card()
         except PeersUnavailable as exc:
             raise ValueError(f"this machine's GPU type cannot be read ({exc}); pass --gpu-type") from exc
+        label = gpu_card.card_label(card)
+        if not label:
+            raise ValueError(
+                f"this machine's GPU type cannot be told from its card, {card.describe()}; pass --gpu-type"
+            )
+        return label
 
     def card_count(self) -> int:
         return len(machine_cards())
