@@ -243,8 +243,9 @@ def write_text(path, text: str) -> None:
     """Write a file whole or not at all, with the folders above it that are missing: a record, and a file of a
     few words (a job's exit code, a node's claim, a note for a person). On shared storage the file is the group's
     to write whatever the umask, and so are the folders made for it
-    (:func:`~hyperloom_common.shared_storage.write_shared_bytes`); anywhere else both are what the umask leaves
-    them, as a plain create's are."""
+    (:func:`~hyperloom_common.shared_storage.write_shared_bytes`). Anywhere else the file is what the umask
+    leaves of ``664`` and a folder what it leaves of ``775``: a plain create's under any umask that takes the
+    others' write bit, and never the others' to write under one that leaves it."""
     path = Path(path)
     make_shared_dirs(path.parent)
     write_shared_bytes(path, text.encode(UTF8))
@@ -252,7 +253,8 @@ def write_text(path, text: str) -> None:
 
 def make_dirs(path) -> Path:
     """Make a folder of the record, with the folders above it that are missing: the group's on shared storage
-    (:func:`~hyperloom_common.shared_storage.make_shared_dirs`), as the umask leaves them anywhere else."""
+    (:func:`~hyperloom_common.shared_storage.make_shared_dirs`), and anywhere else what the umask leaves of
+    ``775`` (:func:`write_text` says what that is beside a plain create)."""
     return make_shared_dirs(Path(path))
 
 

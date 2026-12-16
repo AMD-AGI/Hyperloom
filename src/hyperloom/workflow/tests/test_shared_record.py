@@ -8,7 +8,8 @@ group than the one that began it: a later leg of a session, or a hosted run its 
 takes the driver's lock and the nodes' lock, books into the folders the first one made and replaces its records.
 These tests write a record as a plain account does (umask 022) below a directory set up to be shared, and read
 the modes: every file is the group's to write and every folder ``2775``, the ones a launched job makes itself
-too. Anywhere else a record is what the umask leaves it, as it was.
+too. Anywhere else a record is what the umask leaves of ``664`` and ``775``: as it was under any umask that takes
+the others' write bit, the tests' own among them.
 """
 
 from __future__ import annotations
