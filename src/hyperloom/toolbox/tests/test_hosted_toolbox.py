@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 
 import hyperloom
+from hyperloom_common.checkout import import_roots
 from hyperloom.hosted.host_info import Var
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.measurement import Validity
@@ -182,18 +183,18 @@ class Service:
 def _runner_template(
     name: str, key_file: Path, accepted_envs: tuple[str, ...] = (Var.SOURCE_SHA, MANIFEST_PIN_ENV)
 ) -> StandInTemplate:
-    source = Path(hyperloom.__file__).resolve().parents[1]
+    sources = [str(root) for root in import_roots(Path(hyperloom.__file__).resolve().parent)]
     return StandInTemplate(
         name,
         "measurement",
         sealed=True,
         accepted_envs=accepted_envs,
         start=_START,
-        binds=(*interpreter_binds(), str(source), str(key_file.parent)),
+        binds=(*interpreter_binds(), *sources, str(key_file.parent)),
         envs={
             "HYPERLOOM_SANDBOX_ROOT": "/",
             "HYPERLOOM_SIGNING_KEY_FILE": str(key_file),
-            "PYTHONPATH": str(source),
+            "PYTHONPATH": os.pathsep.join(sources),
         },
     )
 

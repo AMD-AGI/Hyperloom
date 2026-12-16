@@ -17,14 +17,15 @@ from pathlib import Path
 
 import pytest
 
-import hyperloom_common
+from hyperloom_common.checkout import import_roots
 
 from .agent_tools_harness import sourceable_agent_tools
 
 
 INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install_agent_tools.sh"
 _BASE_PATH = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
-_PACKAGE_ROOT = Path(hyperloom_common.__file__).resolve().parents[1]
+#: The folders Hyperloom's Python imports the app from: the one that holds this package first.
+_PACKAGE_ROOTS = import_roots(Path(__file__).resolve().parents[2])
 
 
 def _extract_func(name: str, *, required: bool = True) -> str:
@@ -142,7 +143,7 @@ def _run_claude_cli(
         "TEST_STATE": str(sandbox),
         # The config.json write is preflight's, run in Hyperloom's Python.
         "PYTHON": sys.executable,
-        "PYTHONPATH": str(_PACKAGE_ROOT),
+        "PYTHONPATH": os.pathsep.join(map(str, _PACKAGE_ROOTS)),
         "ANTHROPIC_API_KEY": "sk-hl-test-key",
         "ANTHROPIC_BASE_URL": "https://gateway.example.com/v1/",
         **(extra_env or {}),

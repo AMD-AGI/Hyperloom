@@ -28,6 +28,7 @@ import pytest
 
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.launch.frozen_base import freeze_base
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 from hyperloom.cli import session as cli
 from hyperloom.common.isolation.agent_isolation import AccountIsolation
@@ -278,9 +279,9 @@ def restart_leg(state_dir: str, image: list[str]) -> dict[str, object]:
 
 
 def _as_account(accounts: Accounts, uid: int, call: str) -> dict[str, object]:
-    source = Path(cli.__file__).parents[2]
+    roots = [str(root) for root in import_roots(Path(cli.__file__).parents[1])]
     code = (
-        f"import json, sys, tempfile\nsys.path.insert(0, {str(source)!r})\n"
+        f"import json, sys, tempfile\nsys.path[:0] = {roots!r}\n"
         "os.environ['MPLCONFIGDIR'] = tempfile.mkdtemp()  # this account has no home of its own\n"
         "from hyperloom.tests import test_hosted_resume as here\n"
         f"print(json.dumps(here.{call}))"
@@ -291,9 +292,9 @@ def _as_account(accounts: Accounts, uid: int, call: str) -> dict[str, object]:
 @pytest.mark.parametrize("image", [IMAGE[1], "sha256:" + "3" * 64], ids=["same-image", "another-image"])
 def test_a_restart_as_another_account_of_the_group_resumes_what_one_account_preempted(image: str) -> None:
     with other_accounts() as accounts:
-        source = Path(cli.__file__).parents[2]
-        if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
-            pytest.skip(f"another account cannot reach this checkout's {source}")
+        for source in import_roots(Path(cli.__file__).parents[1]):
+            if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
+                pytest.skip(f"another account cannot reach this checkout's {source}")
         if accounts.python != sys.executable:
             pytest.skip(f"another account cannot run {sys.executable}, whose environment holds the project's packages")
         workspace, state_dir = accounts.shared_dir("workspace"), accounts.shared_dir("state")

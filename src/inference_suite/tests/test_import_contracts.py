@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.checkout import package_dir
+
 SRC = Path(__file__).resolve().parents[2]
 CONFIG = SRC.parent / ".importlinter"
 ONLY_COMMON = "is-only-common"
@@ -168,7 +170,9 @@ def test_host_importing_the_resolution_names_from_the_package_root_keeps_every_s
     src = _write_tree(tmp_path, {})
     for package in (SUITE, "hyperloom_common"):
         shutil.rmtree(src / package)
-        shutil.copytree(SRC / package, src / package, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        source = package_dir(SRC.parent, package)
+        assert source is not None, f"the checkout holds no package {package}"
+        shutil.copytree(source, src / package, ignore=shutil.ignore_patterns("tests", "__pycache__"))
     (src / "hyperloom" / "consumer" / "__init__.py").write_text(
         f"from {SUITE} import {', '.join(ROOT_NAMES)}\n", encoding="utf-8"
     )

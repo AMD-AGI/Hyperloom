@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from hyperloom.common.isolation.bwrap import BwrapProbe
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.git_safety import recorded_admin_dir, trusted_admin_dir
 from hyperloom.common.isolation import agent_isolation
 from hyperloom.common.isolation.agent_isolation import (
@@ -255,7 +256,7 @@ def test_a_launch_by_a_uid_that_cannot_search_its_home_goes_on_without_what_lies
     """The same, with no stand-in: the app runs as a uid that cannot search the home it and the child are given
     (as root here: user 65534 through ``setpriv``, against a root-owned 0700 home; else the suite's own uid against
     a 0000 one)."""
-    src = Path(launch_env.__file__).resolve().parents[3]
+    roots = import_roots(Path(launch_env.__file__).resolve().parents[2])
     as_root = os.geteuid() == 0
     drop = ["setpriv", "--reuid", "65534", "--regid", "65534", "--clear-groups"] if as_root else []
     if as_root and shutil.which("setpriv") is None:
@@ -270,7 +271,7 @@ def test_a_launch_by_a_uid_that_cannot_search_its_home_goes_on_without_what_lies
         if as_root:
             os.chown(ws, 65534, 65534)
             os.chown(ws / "worktree", 65534, 65534)
-        env = {"PATH": os.defpath, "HOME": str(home), "PYTHONPATH": str(src)}
+        env = {"PATH": os.defpath, "HOME": str(home), "PYTHONPATH": os.pathsep.join(map(str, roots))}
         reached = subprocess.run([*drop, sys.executable, "-c", "import hyperloom"], env=env, capture_output=True)
         if reached.returncode != 0:
             pytest.skip(f"this interpreter or tree cannot be run as the other uid: {reached.stderr[-300:]!r}")

@@ -29,6 +29,7 @@ from hyperloom.measure.runner import cache_build
 from hyperloom.measure.runner.cache_build import RUNNER_TARGET_ENV, CacheEntry, runner_wheel_target
 from hyperloom.measure.runner.cache_build_lock import CacheBuildError
 import hyperloom
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 from hyperloom.measure.runner.cache_layout import manifest_from_json
 from hyperloom.measure.runner.cache_layout import MANIFEST_NAME, SOURCE_DIR
@@ -450,9 +451,9 @@ def _as_account(accounts: Accounts, uid: int, call: str) -> dict[str, object]:
     """``call``, an expression of this module's, evaluated by ``uid`` in a process of its own under umask ``022``: its
     JSON result."""
 
-    source = Path(hyperloom.__file__).parents[1]
+    roots = [str(root) for root in import_roots(Path(hyperloom.__file__).parent)]
     code = (
-        f"import json, sys\nfrom pathlib import Path\nsys.path.insert(0, {str(source)!r})\n"
+        f"import json, sys\nfrom pathlib import Path\nsys.path[:0] = {roots!r}\n"
         "from hyperloom.scheduling.tests import test_hosted_peers\n"
         f"print(json.dumps(test_hosted_peers.{call}))"
     )
@@ -476,9 +477,9 @@ def test_a_leg_on_another_account_of_the_group_builds_the_runner_cache_from_the_
     # The accounts' processes start in a directory they cannot read: no git command may look for a repository there.
     monkeypatch.chdir(tmp_path)
     with other_accounts() as accounts:
-        source = Path(hyperloom.__file__).parents[1]
-        if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
-            pytest.skip(f"another account cannot reach this checkout's {source}")
+        for source in import_roots(Path(hyperloom.__file__).parent):
+            if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
+                pytest.skip(f"another account cannot reach this checkout's {source}")
         if accounts.python != sys.executable:
             pytest.skip(f"another account cannot run {sys.executable}, whose environment holds the project's packages")
         sha = rig.cache.sha

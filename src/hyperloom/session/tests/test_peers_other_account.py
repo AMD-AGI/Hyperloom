@@ -30,6 +30,7 @@ from hyperloom.measure.runner import suite_publish
 from hyperloom.measure.tests.bundle_factory import REQUEST_ID, base_launch, make_bundle, verify_args
 from hyperloom.launch.frozen_base import freeze_base
 from hyperloom_common import gpu_card
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.shared_storage import SHARED_FILE_MODE
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 from hyperloom.contracts.blackboard.records import BuildNotice, ToolResultPointer
@@ -112,9 +113,9 @@ def build_peers(workspace: str, root: str | None, agentx: bool) -> dict[str, str
 
 
 def _as_account(accounts: Accounts, uid: int, call: str) -> dict[str, str]:
-    source = Path(hyperloom.__file__).parents[1]
+    roots = [str(root) for root in import_roots(Path(hyperloom.__file__).parent)]
     code = (
-        f"import json, sys\nsys.path.insert(0, {str(source)!r})\n"
+        f"import json, sys\nsys.path[:0] = {roots!r}\n"
         "from hyperloom.scheduling.tests import test_peers_other_account as here\n"
         f"print(json.dumps(here.{call}))"
     )
@@ -215,9 +216,9 @@ def _mode(path: Path) -> int:
 
 def test_another_account_of_the_group_takes_up_the_tool_jobs_and_tests_one_account_left() -> None:
     with other_accounts() as accounts:
-        source = Path(hyperloom.__file__).parents[1]
-        if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
-            pytest.skip(f"another account cannot reach this checkout's {source}")
+        for source in import_roots(Path(hyperloom.__file__).parent):
+            if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
+                pytest.skip(f"another account cannot reach this checkout's {source}")
         if accounts.python != sys.executable:
             pytest.skip(f"another account cannot run {sys.executable}, whose environment holds the project's packages")
         workspace = accounts.shared_dir("workspace")
@@ -244,9 +245,9 @@ def test_another_account_of_the_group_takes_up_the_tool_jobs_and_tests_one_accou
 @pytest.mark.parametrize("agentx", [False, True], ids=["inferencex", "agentx"])
 def test_another_account_of_the_group_builds_the_peers_of_a_session_one_account_left(agentx: bool) -> None:
     with other_accounts() as accounts:
-        source = Path(hyperloom.__file__).parents[1]
-        if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
-            pytest.skip(f"another account cannot reach this checkout's {source}")
+        for source in import_roots(Path(hyperloom.__file__).parent):
+            if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
+                pytest.skip(f"another account cannot reach this checkout's {source}")
         if accounts.python != sys.executable:
             pytest.skip(f"another account cannot run {sys.executable}, whose environment holds the project's packages")
         workspace = accounts.shared_dir("workspace")

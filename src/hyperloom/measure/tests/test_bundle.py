@@ -35,6 +35,7 @@ from hyperloom.measure.bundle import (
     reverify_record,
     verify_bundle,
 )
+from hyperloom_common.checkout import import_roots
 
 REPORT = "benchmark_sglang_20000101_000000/benchmark_report.json"
 PACK = {"version": "2-test", "digest": "sha256:" + "ab" * 32}
@@ -585,7 +586,7 @@ def test_a_copy_cut_short_by_a_file_size_limit_fails_and_lands_nothing(tmp_path:
     big = bytes(range(256)) * (3 * 4096) + b"x" * 500  # 3 MiB and 500 bytes: four writes of at most 1 MiB
     staged = make_bundle(tmp_path / "staging", {"big.bin": big, "small.txt": b"small\n"})
     out = tmp_path / "out"
-    source_root = Path(bundle_mod.__file__).resolve().parents[2]
+    roots = import_roots(Path(bundle_mod.__file__).resolve().parents[1])
     child = subprocess.run(
         [sys.executable, "-c", _MATERIALIZE_UNDER_A_FILE_SIZE_LIMIT, str(staged.staging), str(out), str(len(big) - 400)]
         + [placement],
@@ -593,7 +594,7 @@ def test_a_copy_cut_short_by_a_file_size_limit_fails_and_lands_nothing(tmp_path:
         capture_output=True,
         text=True,
         timeout=120,
-        env={**os.environ, "PYTHONPATH": str(source_root)},
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(map(str, roots))},
         check=False,
     )
     assert child.returncode == 0, child.stderr

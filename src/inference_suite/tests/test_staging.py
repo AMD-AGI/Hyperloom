@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 import inference_suite
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.shared_storage import current_umask
 from inference_suite import cli, staging
 from inference_suite.contracts import FailedStep
@@ -61,6 +62,8 @@ _CLIENT = "infx/bench_serving/benchmark_serving.py"
 _CLIENT_TEXT = "print('client')\n"
 _INSTALL_SH = Path(__file__).resolve().parents[2] / "hyperloom" / "host_setup" / "assets" / "install.sh"
 _SRC = Path(__file__).resolve().parents[2]
+#: The folders the interpreter install.sh runs imports the app from: the one that holds the suite first.
+_ROOTS = [str(root) for root in import_roots(Path(__file__).resolve().parents[1])]
 _SUITE_INSTALL_SH = _SRC / "inference_suite" / "install.sh"
 _SHA = "a" * 64
 _SITE = "agentx-python/lib/python3.12/site-packages"
@@ -577,7 +580,7 @@ _STALE_KEYS=()
 ensure_inference_suite_staging
 echo "STALE ${{_STALE_KEYS[*]:-}}"
 """
-    env = {**os.environ, "PYTHONPATH": f"{site}:{_SRC}"}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(site), *_ROOTS])}
     return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=120, check=False)
 
 

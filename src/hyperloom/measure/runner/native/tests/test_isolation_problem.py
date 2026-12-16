@@ -342,8 +342,9 @@ def test_in_a_real_one_id_user_namespace_setpriv_fails_and_only_bubblewrap_is_of
         pytest.skip("this host cannot make a user namespace (unshare --user)")
     assert premise.returncode != 0 and "Invalid argument" in premise.stderr, premise.stderr
 
+    roots = [str(SOURCE_ROOT), *map(str, isolated.BESIDE_SOURCE)]
     done = _in_one_id_namespace(
-        sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(SOURCE_ROOT)!r})\n" + _ISOLATION_IN_NAMESPACE
+        sys.executable, "-I", "-c", f"import sys; sys.path[:0] = {roots!r}\n" + _ISOLATION_IN_NAMESPACE
     )
 
     assert done is not None and done.returncode == 0, done.stderr if done else "no namespace"

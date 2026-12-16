@@ -17,9 +17,11 @@ import pytest
 from hyperloom.hosted import entry
 from hyperloom.hosted.host_info import Var
 from hyperloom.hosted.tests.test_campaign import MINIMAL
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 
-_SRC = str(Path(entry.__file__).parents[2])
+#: The folders a leg imports the app from: the one that holds this package first.
+_ROOTS = [str(root) for root in import_roots(Path(entry.__file__).parents[1])]
 
 #: One leg: the entry, with the packaged installer stood in for, run as this account. The hand-over is stood in for by
 #: what ``hyperloom hosted run`` writes in the state directory, with its own writers: it takes over the
@@ -31,7 +33,7 @@ leg = json.loads(sys.argv[1])
 for name in [name for name in os.environ if name.startswith(("HYPERLOOM_", "E2B_"))]:
     del os.environ[name]
 os.environ.update(leg["env"])
-sys.path.insert(0, leg["src"])
+sys.path[:0] = leg["roots"]
 from pathlib import Path
 from hyperloom.hosted import entry
 from hyperloom_common.shared_storage import make_shared_dirs
@@ -72,13 +74,13 @@ def _owner_and_mode(path: Path) -> tuple[int, int]:
 
 
 def _leg(accounts: Accounts, uid: int, name: str, env: dict[str, str], installer: Path) -> str:
-    leg = {"name": name, "src": _SRC, "installer": str(installer), "env": {**env, "TMPDIR": env[f"TMPDIR_{uid}"]}}
+    leg = {"name": name, "roots": _ROOTS, "installer": str(installer), "env": {**env, "TMPDIR": env[f"TMPDIR_{uid}"]}}
     return accounts.run(uid, f"import sys\nsys.argv[1:] = [{json.dumps(leg)!r}]\n{_LEG}", umask=0o077)
 
 
 def _reaches_the_checkout(accounts: Accounts) -> bool:
     probe = (
-        f"import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, {_SRC!r})\n"
+        f"import sys\nsys.dont_write_bytecode = True\nsys.path[:0] = {_ROOTS!r}\n"
         "import hyperloom.hosted.entry, hyperloom.scheduling.hosted_run\n"
     )
     try:

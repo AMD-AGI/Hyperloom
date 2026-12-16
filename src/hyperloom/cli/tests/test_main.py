@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.cli import main as cli
+from hyperloom_common.checkout import import_roots
 
 
 @pytest.fixture
@@ -135,11 +136,12 @@ def test_a_run_that_gives_its_branch_count_or_a_session_and_the_other_commands_a
 
 
 def test_python_dash_m_hyperloom_runs_the_dispatcher() -> None:
+    roots = import_roots(Path(cli.__file__).resolve().parents[1])
     proc = subprocess.run(
         [sys.executable, "-m", "hyperloom", "--help"],
         capture_output=True,
         text=True,
-        env={**os.environ, "PYTHONPATH": str(Path(cli.__file__).resolve().parents[2])},
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(map(str, roots))},
         check=False,
     )
     assert proc.returncode == 0

@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts, theirs
 from hyperloom.measure.runner import cache_build
 from hyperloom.measure.runner.cache_build_lock import CacheBuildError, build_lock, exclusive
@@ -34,7 +35,9 @@ from hyperloom.measure.runner.cache_layout import (
 )
 from hyperloom.measure.runner.tests.bootstrap_rig import CacheRef, Rig
 
-_SRC = str(Path(cache_build.__file__).parents[3])
+#: The folders a builder started by its code imports the app from, as one argument: the one that holds this package
+#: first.
+_SRC = os.pathsep.join(str(root) for root in import_roots(Path(cache_build.__file__).parents[2]))
 _SHARED_WRITE = stat.S_IWGRP | stat.S_IWOTH
 _ENTRY_READ = stat.S_IRGRP | stat.S_IXGRP
 
@@ -157,7 +160,7 @@ def test_the_entry_is_built_where_only_its_builder_can_reach(
 
 _KILLED_AFTER_THE_BUILD_TOOLS = """
 import os, signal, sys
-sys.path.insert(0, sys.argv[1])
+sys.path[:0] = sys.argv[1].split(os.pathsep)
 from hyperloom.measure.runner import cache_build
 tools_environment = cache_build._tools_environment
 def killed_after(*args):
@@ -212,7 +215,7 @@ def test_a_killed_build_leaves_the_cache_only_a_lock_another_accounts_builder_ta
 
 _KILLED_BEFORE_THE_RENAME = """
 import os, signal, sys
-sys.path.insert(0, sys.argv[1])
+sys.path[:0] = sys.argv[1].split(os.pathsep)
 from hyperloom.measure.runner import cache_build
 copy_tree = cache_build._copy_tree
 def killed_after(source, directory, last="", **flags):
@@ -292,7 +295,7 @@ def test_a_finished_entry_renamed_to_a_leftovers_name_is_never_swept_whatever_th
 #: The builder dies just after its copy is renamed into place, before the ``fchmod`` that gives the group its read.
 _KILLED_AFTER_THE_RENAME = """
 import os, signal, sys
-sys.path.insert(0, sys.argv[1])
+sys.path[:0] = sys.argv[1].split(os.pathsep)
 from hyperloom.measure.runner import cache_build
 real_rename = os.rename
 def rename_then_die(source, target, **kwargs):
