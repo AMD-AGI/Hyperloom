@@ -24,15 +24,13 @@ def _would_clean(tree: Path) -> str:
     return line
 
 
-def test_a_build_cleans_the_egg_info_at_the_root_and_the_one_below_src(tmp_path: Path) -> None:
-    """setuptools writes the egg-info at the root when the build finds packages in more than one folder, and below
-    ``src`` when that is the only one. A stale ``SOURCES.txt`` in either re-attaches what the build leaves out."""
-    at_root, below_src = tmp_path / "made.egg-info", tmp_path / "src" / "made.egg-info"
+def test_a_build_cleans_the_egg_info_at_the_root(tmp_path: Path) -> None:
+    """setuptools writes the egg-info at the root when the build finds packages in more than one folder, as this
+    tree's does. A stale ``SOURCES.txt`` there re-attaches what the build leaves out."""
+    at_root = tmp_path / "made.egg-info"
     at_root.mkdir()
-    below_src.mkdir(parents=True)
 
     line = _would_clean(tmp_path)
 
     assert str(tmp_path / "build") in line
     assert str(at_root) in line
-    assert str(below_src) in line

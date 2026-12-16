@@ -232,13 +232,13 @@ def test_loosening_the_config_relative_to_base_fails(repo: Repo) -> None:
     # The gate's own list, whether it is written on one line (an empty list is) or over several.
     exclude_start = text.index("exclude = [", metrics_start) + len("exclude = [")
     assert "\n[" not in text[metrics_start:exclude_start], "the gate's section has no exclude list of its own"
-    text = text[:exclude_start] + '"src/hyperloom/agents", ' + text[exclude_start:]
+    text = text[:exclude_start] + '"hyperloom/program/hyperloom/agents", ' + text[exclude_start:]
     pyproject.write_text(text, encoding="utf-8")
     code, report = repo.gate("--base-ref", base)
     assert code == 1
     loosened = section(report, "### Gate configuration loosened")
     assert "threshold `cyclomatic-complexity` loosened from 20 to 25" in loosened
-    assert "`exclude` gained `src/hyperloom/agents`" in loosened
+    assert "`exclude` gained `hyperloom/program/hyperloom/agents`" in loosened
 
 
 def test_raising_the_tuple_limit_or_dropping_a_vocabulary_root_is_loosening(repo: Repo) -> None:

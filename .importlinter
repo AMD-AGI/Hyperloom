@@ -8,7 +8,7 @@
 #
 # Run locally (no install of the project needed):
 #     pip install "import-linter==2.15"
-#     PYTHONPATH=hyperloom/program:src:hyperloom/libs:hyperloom/workload/agentx lint-imports --no-cache
+#     PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/workload/agentx lint-imports --no-cache
 #
 # The acyclic contract sets unmatched_ignore_imports_alerting = error and
 # carries no baseline of existing violations: its ignore_imports hold the

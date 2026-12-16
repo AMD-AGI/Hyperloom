@@ -59,7 +59,7 @@ as [`references/re-review.md`](references/re-review.md) says.
 | `base.txt` | merge-base sha; every "is this pre-existing" question is answered against it |
 | `ci.txt` | check runs at the current head: name, conclusion, url |
 | `comments.txt` | review and issue comments, each headed by author and time; an earlier card is settled (re-review.md), any other point already made is not repeated |
-| `testfiles.txt`, `docfiles.txt` | changed paths under a `tests/` directory; changed docs, prompts, `.md`/`.rst` — an empty `docfiles.txt` beside a `src/` or `hyperloom/` change is X3's shape |
+| `testfiles.txt`, `docfiles.txt` | changed paths under a `tests/` directory; changed docs, prompts, `.md`/`.rst` — an empty `docfiles.txt` beside a `hyperloom/` change is X3's shape |
 | `openprs.txt` | other open PRs touching the same files; a `# PARTIAL:` line names what was never compared, reported as `SKIPPED: V4` |
 | `skill.txt` | this skill's version (its tree hash, `+dirty` with uncommitted edits) and the environment's model; the card's `Skill:` is the version, its `Model:` the model your system prompt names, else this one |
 | `risk.txt` | the PR's risk, graded from its changed paths by `risk.py` with `references/tiers.md` as its data, then one line per path; the floor of the card's `Risk:` |
@@ -99,7 +99,7 @@ anchors in no path, symbol or condition is rewritten before going on.
 
 ## Step 3 — Core-file risk
 
-One line per changed non-test `src/` or `hyperloom/` file, Tier 3 included — check the list against `files.txt` — into
+One line per changed non-test `hyperloom/` file, Tier 3 included — check the list against `files.txt` — into
 `$WORK/core_files.txt`:
 
 ```

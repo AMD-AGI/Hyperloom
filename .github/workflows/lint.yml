@@ -75,7 +75,7 @@ jobs:
       # gate above only moves broad swallowing into the form it cannot flag.
       - name: Check for unjustified contextlib.suppress(Exception)
         id: broad_suppress
-        run: python scripts/check_broad_suppress.py src hyperloom scripts
+        run: python scripts/check_broad_suppress.py hyperloom scripts
 
 
   import-linter:
@@ -102,7 +102,7 @@ jobs:
 
       - name: Check architecture contracts
         env:
-          PYTHONPATH: hyperloom/program:src:hyperloom/libs:hyperloom/workload/agentx
+          PYTHONPATH: hyperloom/program:hyperloom/libs:hyperloom/workload/agentx
         run: lint-imports --no-cache
 
   compile:

@@ -11,7 +11,6 @@ _repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 for _path in (
     _repo_root,
     os.path.join(_repo_root, "hyperloom", "program"),
-    os.path.join(_repo_root, "src"),
     os.path.join(_repo_root, "hyperloom", "libs"),
     os.path.join(_repo_root, "hyperloom", "workload", "agentx"),
 ):

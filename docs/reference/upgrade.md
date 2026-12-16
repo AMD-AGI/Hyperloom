@@ -492,7 +492,7 @@ The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. Install the checkout again after updating it (`pip install -e .`, or
 the installer): an editable install made from the earlier tree does not find the
 package. A checkout that is used without an install names the new folder on its
-import path: `PYTHONPATH=hyperloom/program:src:hyperloom/libs:hyperloom/workload/agentx`.
+import path: `PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/workload/agentx`.
 
 ### Required: the multi-branch modules moved into `hyperloom`
 
@@ -2782,8 +2782,8 @@ changes.
 
 A resume on another node than the one that measured the baseline measures the root and the integration head again
 there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
-What CLOSE hands on after such a move (the record it writes to the Recipe KB, the search tree and the experience
-records) reads each recorded value over the baseline of the leg that recorded it, never over another node's.
+What CLOSE hands on after such a move (the record it writes to the Recipe KB and the search tree)
+reads each recorded value over the baseline of the leg that recorded it, never over another node's.
 
 A `final-only` on another node than the one that measured the session's latest baseline measures the root and the
 integration head again there too, before FINAL, so the gains it reports are over a baseline of its own node. This

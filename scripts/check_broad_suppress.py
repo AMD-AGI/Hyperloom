@@ -15,7 +15,7 @@ This mirrors ``# noqa: BLE001`` on the ``except`` form. ``# noqa`` itself cannot
 here: ruff reports no diagnostic on the line, so RUF100 would strip the marker as unused.
 
 Usage:
-    python scripts/check_broad_suppress.py src scripts
+    python scripts/check_broad_suppress.py hyperloom scripts
 
 Exit code 1 when an unjustified broad suppress is found. Test files are skipped.
 """
@@ -69,7 +69,7 @@ def _is_test_path(path: pathlib.Path) -> bool:
 def main(argv: list[str] | None = None) -> int:
     roots = [pathlib.Path(p) for p in (argv if argv is not None else sys.argv[1:])]
     if not roots:
-        roots = [pathlib.Path("src"), pathlib.Path("hyperloom"), pathlib.Path("scripts")]
+        roots = [pathlib.Path("hyperloom"), pathlib.Path("scripts")]
 
     files = []
     for root in roots:

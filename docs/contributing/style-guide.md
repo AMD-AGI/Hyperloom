@@ -163,7 +163,7 @@ The ceiling sits at twice the trigger because the trigger asks a question the ce
 Measure both sides — the head tree, and the same file at the merge base, since the verdict is a comparison:
 
 ```bash
-radon cc -s -n D <changed .py files under src/ and hyperloom/, tests excluded>
+radon cc -s -n D <changed .py files under hyperloom/, tests excluded>
 
 git show "$(git merge-base origin/main HEAD)":<path> > /tmp/base.py
 radon cc -s -n D /tmp/base.py
@@ -218,7 +218,7 @@ Run it locally without installing the project:
 
 ```bash
 pip install "import-linter==2.15"
-PYTHONPATH=hyperloom/program:src:hyperloom/libs:hyperloom/workload/agentx lint-imports --no-cache
+PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/workload/agentx lint-imports --no-cache
 ```
 
 ### Type checking (mypy)

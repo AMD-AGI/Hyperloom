@@ -18,18 +18,16 @@ on:
   push:
     branches: [main]
     # Rebuild when docs, the source packages they document, or the build deps
-    # change. autodoc pulls docstrings out of the code (under src/ and hyperloom/), so source
+    # change. autodoc pulls docstrings out of the code (under hyperloom/), so source
     # edits can change the rendered site even when docs/ is untouched.
     paths:
       - "docs/**"
-      - "src/**"
       - "hyperloom/**"
       - "examples/**"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
-      - "src/**"
       - "hyperloom/**"
       - "examples/**"
       - ".github/workflows/docs.yml"

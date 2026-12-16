@@ -152,7 +152,7 @@ awk -F'\t' '
 
 
 # The X family's mechanical input, the counterpart of testfiles.txt for the T family. An empty
-# docfiles.txt beside a changed src/ or hyperloom/ file is the shape X3 fires on, so the emptiness is the signal.
+# docfiles.txt beside a changed hyperloom/ file is the shape X3 fires on, so the emptiness is the signal.
 grep -E '(^|/)docs/|(^|/)prompts/|\.md$|\.rst$' "$WORK/files.txt" > "$WORK/docfiles.txt" \
   || : > "$WORK/docfiles.txt"
 
