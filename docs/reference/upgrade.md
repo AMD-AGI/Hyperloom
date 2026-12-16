@@ -2726,10 +2726,7 @@ unknown keys must accept both.
 
 ### Required: the Experience KB is removed
 
-A session reads and writes no Experience KB, and the workspace's service and its commands are gone. Other entries
-of this section speak of the Experience KB's own commands, files and variables (`hyperloom-kb ...`,
-`hyperloom_kb`, `HYPERLOOM_KB_*`). They describe changes made before it left the tree, and apply to nothing in
-this release.
+A session reads and writes no Experience KB, and the workspace's service and its commands are gone.
 
 A workspace that had the Experience KB on no longer has:
 

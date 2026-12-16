@@ -49,9 +49,7 @@ it.
   `HYPERLOOM_KB_HOME` are no longer read; a session that finds `HYPERLOOM_KB_URL` set logs one WARNING and runs,
   and the lines can be removed from `.env`, with `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN`,
   `HYPERLOOM_KB_DATABASE_URL` and the three `LOCAL_KB_PLANNER_*`, which nothing reads either. A workspace's stored
-  data home is not read again. Other entries of this release speak of the Experience KB's own commands, files and
-  variables (`hyperloom-kb ...`, `hyperloom_kb`, `HYPERLOOM_KB_*`): they describe changes made before it left the
-  tree, and apply to nothing in this release. See
+  data home is not read again. See
   [Upgrade](reference/upgrade.md#required-the-experience-kb-is-removed).
 
 - **A session can give a branch to the engine.** **Breaking** only where an adapter package for the engine is
