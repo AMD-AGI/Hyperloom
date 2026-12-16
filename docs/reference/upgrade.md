@@ -2834,6 +2834,11 @@ A session that uses none of these runs as before. Two of them every session now 
 * **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (the engine's checkout), `HYPERLOOM_NODES` (a file of a leg's other
   nodes), `HYPERLOOM_LEG_UNTIL`, `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`.
+  * **A node's own program signs in with what its entry names:** the program a node's line starts with is
+    started without the session's credentials. A variable it needs that reads as a credential, other than the
+    socket of an `ssh`'s agent, is named in that node's `client_env`; a node whose line cannot sign in fails its
+    proof when the leg starts, with the program's own words (see
+    [A session on several nodes](../how-to/run-multibranch.md#a-session-on-several-nodes)).
 * **Files in a session's directory:** `MB-flow/` (the session as a flow), `MB-scheduling/MB-alive` (the driver's
   sign of life), `MB-scheduling/conc-sweep/run-<n>/` (a run of the sweep), `MB-final/` (FINAL's steps, made when
   FINAL has one to keep: a new session's directory has no empty one),

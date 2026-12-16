@@ -844,7 +844,8 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
   `ssh` itself signs in with and no credential's value, and `ssh` hands it to nothing on the node.
 - **`client_env`**, which a node need not have, names what else that program itself needs of those variables, as
   a list: `"client_env": ["AWS_PROFILE"]` for a cloud's client that signs in by a named profile. A variable named
-  there is the program's, and goes where the program takes it.
+  there is the program's, and goes where the program takes it. A node whose line cannot sign in for want of such
+  a variable fails its proof when the leg starts, with the program's own words, and is left out.
 - **A command on a node finds what a command at home finds.** It is given this machine's `PATH` before the node's
   container's own, so `python3` in a branch's command there is the session's interpreter, and the session's tools
   and the agent's CLI are found where a command at home finds them. The node's container must have them at the
