@@ -32,7 +32,7 @@ decides what lands, and an LLM judge decides which branches to grow or stop.
 Ships four packages: `src/hyperloom/` (the session), `src/kernelforge/` (the Forge
 kernel backend), `src/inference_suite/` (the benchmark rounds a session measures) and
 `hyperloom/libs/hyperloom_kb/` (the Experience KB service and its `hyperloom-kb*` commands), over the
-`src/hyperloom_common/` library they build on. All five are exercised in CI.
+`hyperloom/libs/hyperloom_common/` library they build on. All five are exercised in CI.
 
 ## Common commands
 

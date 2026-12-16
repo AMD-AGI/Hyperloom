@@ -317,7 +317,7 @@ branch = false
 # combine into consistent totals.
 relative_files = true
 source = [
-    "src/hyperloom_common",
+    "hyperloom/libs/hyperloom_common",
     "src/hyperloom",
     "src/kernelforge",
     "hyperloom/libs/hyperloom_kb",
@@ -618,7 +618,7 @@ exclude = ["**/*.md", "**/*.rst"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["src/hyperloom_common", "src/hyperloom", "src/inference_suite"]
+files = ["hyperloom/libs/hyperloom_common", "src/hyperloom", "src/inference_suite"]
 exclude = [
     ".*/tests/.*",
     "build",

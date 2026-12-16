@@ -40,7 +40,7 @@ def test_vendored_forge_changes_trigger() -> None:
 
 def test_shared_package_changes_trigger() -> None:
     """KernelForge runs on hyperloom_common, so a change there changes what the smoke exercises."""
-    for path in ("src/hyperloom_common/io.py", "src/hyperloom_common/llm/llm_config.py"):
+    for path in ("hyperloom/libs/hyperloom_common/io.py", "hyperloom/libs/hyperloom_common/llm/llm_config.py"):
         assert gate.requires_forge_e2e([path]), path
 
 

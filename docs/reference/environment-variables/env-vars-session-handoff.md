@@ -49,4 +49,4 @@ A spend report can then be grouped by component, or by session.
 Fields with per-call cardinality (a task or kernel id) are deliberately not in
 the tag list: one tag per task would give the rollup as many buckets as there
 are tasks. Supporting another gateway means adding a preset in
-`src/hyperloom_common/llm/llm_attribution.py`, not setting a different string here.
+`hyperloom/libs/hyperloom_common/llm/llm_attribution.py`, not setting a different string here.
