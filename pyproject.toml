@@ -95,7 +95,7 @@ hosted = [
     "e2b>=2.53.1,<3",
 ]
 # The measurement runner inside a sealed sandbox: it reads the YAML config and signs its result manifest. The sealed
-# runner installs ``src/inference_suite/runner.lock``, this list compiled with hashes, and never resolves this list
+# runner installs ``hyperloom/workload/agentx/inference_suite/runner.lock``, this list compiled with hashes, and never resolves this list
 # itself.
 # The framework stack (torch, triton, sglang, aiter) is the framework image's and must not be listed here.
 #
@@ -180,7 +180,7 @@ arbor = "hyperloom.specialist.arbor_adapter:ADAPTER"
 include-package-data = false
 
 [tool.setuptools.packages.find]
-where = ["src", "hyperloom/libs"]
+where = ["src", "hyperloom/libs", "hyperloom/workload/agentx"]
 # Test trees are not part of the distribution: their fixture data is not
 # package-data, so a shipped copy could never run. Singular/gerund spellings
 # are covered too; test_packaging_lint.py fails if a new one escapes.
@@ -303,7 +303,7 @@ testpaths = [
     "hyperloom/**/tests",
     "scripts/tests",
 ]
-pythonpath = ["src", "hyperloom/libs", ".", "scripts"]
+pythonpath = ["src", "hyperloom/libs", "hyperloom/workload/agentx", ".", "scripts"]
 markers = [
     "targeted_build_e2e: end-to-end tests that run a real AITER compile on a ROCm host; skip with '-m \"not targeted_build_e2e\"' in CI.",
     "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"' in CI.",
@@ -321,7 +321,7 @@ source = [
     "src/hyperloom",
     "src/kernelforge",
     "hyperloom/libs/hyperloom_kb",
-    "src/inference_suite",
+    "hyperloom/workload/agentx/inference_suite",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
 # live-serving plumbing that is covered end-to-end rather than by unit tests.
@@ -339,7 +339,7 @@ omit = [
     # quantization_agent CLI driver (argparse entrypoint).
     "src/hyperloom/agents/quantization/cli.py",
     # lm-eval model class, imported only inside the eval process; CI does not install lm-eval.
-    "src/inference_suite/eval/model.py",
+    "hyperloom/workload/agentx/inference_suite/eval/model.py",
     # Operator CLIs, not library code.
     "src/hyperloom/host_setup/check.py",
     # --- kernelforge (ported verbatim from KernelForge's own omit list) ---
@@ -616,7 +616,7 @@ exclude = ["**/*.md", "**/*.rst"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["hyperloom/libs/hyperloom_common", "src/hyperloom", "src/inference_suite"]
+files = ["hyperloom/libs/hyperloom_common", "src/hyperloom", "hyperloom/workload/agentx/inference_suite"]
 exclude = [
     ".*/tests/.*",
     "build",

@@ -235,7 +235,7 @@ InferenceX into `INFERENCEX_PATH`; an InferenceX checkout of your own exported
 there in the shell reaches the runtime through the kernel-agent env file, not
 `.env`.
 The installer also stages the InferenceX client at the commit
-`src/inference_suite/pins.py` pins, the GSM8K task and the AgentX harness into
+`hyperloom/workload/agentx/inference_suite/pins.py` pins, the GSM8K task and the AgentX harness into
 `INFERENCE_SUITE_TOOL_CACHE`, which every benchmark round reads without fetching
 anything; see [Staging and pins](../reference/inference-suite.md#staging-and-pins).
 After a code update that moves a pin, `install.sh --check-only` exits non-zero

@@ -104,7 +104,7 @@ jobs:
 
       - name: Check architecture contracts
         env:
-          PYTHONPATH: src:hyperloom/libs
+          PYTHONPATH: src:hyperloom/libs:hyperloom/workload/agentx
         run: lint-imports --no-cache
 
   compile:
@@ -126,7 +126,7 @@ jobs:
           python-version: "3.11"
 
       - name: Byte-compile package sources
-        run: python -m compileall -q hyperloom/libs/hyperloom_common src/kernelforge src/hyperloom src/inference_suite
+        run: python -m compileall -q hyperloom/libs/hyperloom_common src/kernelforge src/hyperloom hyperloom/workload/agentx/inference_suite
 
   bandit:
     name: bandit (medium+, production code)
@@ -168,7 +168,7 @@ jobs:
           # kernelforge/data out of the scan) is inert unless the config is
           # passed. B101 in the same table is already below --severity-level
           # medium, so the config changes nothing for the existing scan.
-          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common src/hyperloom src/kernelforge src/inference_suite scripts \
+          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common src/hyperloom src/kernelforge hyperloom/workload/agentx/inference_suite scripts \
             -x "*/tests/*" -q --severity-level medium
 
       - name: Advisory notice when Bandit failed
@@ -233,7 +233,7 @@ jobs:
       - name: Mypy
         id: mypy
         continue-on-error: true
-        run: mypy hyperloom/libs/hyperloom_common src/hyperloom src/inference_suite
+        run: mypy hyperloom/libs/hyperloom_common src/hyperloom hyperloom/workload/agentx/inference_suite
 
       - name: Advisory notice when Mypy failed
         if: always() && steps.mypy.outcome == 'failure'

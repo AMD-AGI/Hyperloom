@@ -37,7 +37,7 @@
 /src/hyperloom/trace_analysis/                                  @AMD-AGI/SaFE
 
 # InferenceSuite
-/src/inference_suite/                                           @AMD-AGI/SaFE
+/hyperloom/workload/agentx/inference_suite/                     @AMD-AGI/SaFE
 
 # KERNEL opt (the kernel_optimization.py CLI wrapper was retired)
 /src/kernelforge/cli/                                           @AMD-AGI/SaFE

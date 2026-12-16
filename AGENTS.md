@@ -30,7 +30,7 @@ decides what lands, and an LLM judge decides which branches to grow or stop.
 | Before taking up an upstream PR: whether an AMD deployment runs the code it changes, whether your tree has it, and what to do with it | [`.claude/skills/analyze-upstream-pr/`](.claude/skills/analyze-upstream-pr/) |
 
 Ships four packages: `src/hyperloom/` (the session), `src/kernelforge/` (the Forge
-kernel backend), `src/inference_suite/` (the benchmark rounds a session measures) and
+kernel backend), `hyperloom/workload/agentx/inference_suite/` (the benchmark rounds a session measures) and
 `hyperloom/libs/hyperloom_kb/` (the Experience KB service and its `hyperloom-kb*` commands), over the
 `hyperloom/libs/hyperloom_common/` library they build on. All five are exercised in CI.
 

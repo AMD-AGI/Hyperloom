@@ -117,7 +117,7 @@ repos:
     hooks:
       - id: import-linter
         name: import-linter (architecture contracts)
-        entry: env PYTHONPATH=src:hyperloom/libs lint-imports --no-cache
+        entry: env PYTHONPATH=src:hyperloom/libs:hyperloom/workload/agentx lint-imports --no-cache
         language: python
         additional_dependencies: ["import-linter==2.15"]
         pass_filenames: false
