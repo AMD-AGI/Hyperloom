@@ -86,7 +86,6 @@ _IN_SRC = dict.fromkeys(cache_layout.PACKAGES, "src")
 _IN_FRAME = {
     "hyperloom": "hyperloom/program",
     "hyperloom_common": "hyperloom/libs",
-    "hyperloom_kb": "hyperloom/libs",
     "inference_suite": "hyperloom/tools",
 }
 _IN_BOTH = {**_IN_FRAME, "hyperloom": "src"}
@@ -94,7 +93,6 @@ _IN_BOTH = {**_IN_FRAME, "hyperloom": "src"}
 _IN_DEEPER = {
     "hyperloom": "hyperloom/program",
     "hyperloom_common": "src",
-    "hyperloom_kb": "hyperloom/libs",
     "inference_suite": "hyperloom/workload/agentx",
 }
 _SOURCES = pytest.mark.parametrize(
@@ -163,7 +161,7 @@ def test_a_source_in_which_no_package_is_found_is_taken_to_keep_them_in_src(tmp_
 
 def test_what_is_three_directories_down_or_inside_a_package_is_no_package_of_the_source(tmp_path: Path) -> None:
     source = _source(tmp_path / "source", {"hyperloom": "hyperloom/program"})
-    for inside in ("hyperloom/workload/agentx/more/inference_suite", "hyperloom/program/hyperloom/hyperloom_kb"):
+    for inside in ("hyperloom/workload/agentx/more/inference_suite", "hyperloom/program/hyperloom/hyperloom_common"):
         (source / inside).mkdir(parents=True)
         (source / inside / "__init__.py").write_text("", encoding="utf-8")
 

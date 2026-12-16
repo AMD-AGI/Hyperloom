@@ -31,7 +31,6 @@ IN_SRC = dict.fromkeys(PACKAGES, "src")
 IN_FRAME = {
     "hyperloom": "hyperloom/program",
     "hyperloom_common": "hyperloom/libs",
-    "hyperloom_kb": "hyperloom/libs",
     "inference_suite": "hyperloom/tools",
 }
 #: Some packages in ``src`` and the others below ``hyperloom``.
@@ -40,7 +39,6 @@ IN_BOTH = {**IN_FRAME, "hyperloom": "src"}
 IN_DEEPER = {
     "hyperloom": "hyperloom/program",
     "hyperloom_common": "src",
-    "hyperloom_kb": "hyperloom/libs",
     "inference_suite": "hyperloom/workload/agentx",
 }
 LAYOUTS = pytest.mark.parametrize(
@@ -77,7 +75,7 @@ def test_a_checkout_names_each_folder_of_packages_once_in_the_order_of_the_packa
     frame = tree / "hyperloom"
 
     assert package_roots(tree) == (frame / "program", frame / "libs", frame / "tools")
-    assert package_dir(tree, "hyperloom_kb") == frame / "libs" / "hyperloom_kb"
+    assert package_dir(tree, "hyperloom_common") == frame / "libs" / "hyperloom_common"
 
 
 def test_a_checkout_between_the_two_layouts_names_both_kinds_of_folder(tmp_path: Path) -> None:
@@ -106,7 +104,7 @@ def test_a_package_two_folders_below_hyperloom_is_found_after_the_nearer_places(
     frame = tree / "hyperloom"
 
     assert package_dir(tree, "inference_suite") == frame / "workload" / "agentx" / "inference_suite"
-    assert package_roots(tree) == (frame / "program", tree / "src", frame / "libs", frame / "workload" / "agentx")
+    assert package_roots(tree) == (frame / "program", tree / "src", frame / "workload" / "agentx")
     # A package of that name one folder below hyperloom is the nearer one, and one in src nearer still.
     _packages(tree, {"inference_suite": "hyperloom/tools"})
     assert package_dir(tree, "inference_suite") == frame / "tools" / "inference_suite"
@@ -117,11 +115,11 @@ def test_a_package_two_folders_below_hyperloom_is_found_after_the_nearer_places(
 def test_what_is_three_folders_down_or_inside_a_package_is_no_package_of_the_checkout(tmp_path: Path) -> None:
     tree = _checkout(tmp_path / "tree", {"hyperloom": "hyperloom/program"})
     deep = _packages(tree, {"inference_suite": "hyperloom/workload/agentx/more"})
-    inside = _packages(tree, {"hyperloom_kb": "hyperloom/program/hyperloom"})
+    inside = _packages(tree, {"hyperloom_common": "hyperloom/program/hyperloom"})
 
     assert package_dir(deep, "inference_suite") is None
-    assert package_dir(inside, "hyperloom_kb") is None
-    assert checkout_of(tree / "hyperloom/program/hyperloom/hyperloom_kb") is None
+    assert package_dir(inside, "hyperloom_common") is None
+    assert checkout_of(tree / "hyperloom/program/hyperloom/hyperloom_common") is None
     assert package_roots(tree) == (tree / "hyperloom" / "program",)
 
 

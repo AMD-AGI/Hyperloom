@@ -29,8 +29,8 @@ def _skill(root: Path, body: str) -> None:
 
 
 def test_resolvable_references_pass(root: Path) -> None:
-    (root / "src" / "hyperloom_kb").mkdir(parents=True)
-    (root / "src" / "hyperloom_kb" / "__main__.py").write_text(
+    (root / "src" / "hyperloom" / "served").mkdir(parents=True)
+    (root / "src" / "hyperloom" / "served" / "__main__.py").write_text(
         'if __name__ == "__main__":\n    main()\n', encoding="utf-8"
     )
     _skill(
@@ -39,7 +39,7 @@ def test_resolvable_references_pass(root: Path) -> None:
         '"$PYTHON" -m hyperloom check "$MODEL_PATH"\n'
         "python -m hyperloom.agents.example.runtime.cli prepare --request r\n"
         '"$PYTHON" -m pip install x\n'
-        "python3 -m hyperloom_kb --host 0.0.0.0 --port 8787\n"
+        "python3 -m hyperloom.served --host 0.0.0.0 --port 8787\n"
         'python3 -m hyperloom review show --session "$S"\n'
         "python3 -m atom.entrypoints.openai_server --help\n"
         'python3 "$REPO_ROOT/src/hyperloom/tool.py" x\n'
@@ -73,16 +73,17 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
 
 
 def test_a_module_is_found_in_each_folder_the_build_finds_packages_in(root: Path) -> None:
-    """``pyproject.toml`` says where the packages are; a tree that has none is read as ``src``, as the others here."""
+    """``pyproject.toml`` says where the packages are; a tree that has none is read as ``src``, as the others here.
+    The tree here has modules of the one package in two folders, so that each folder is seen to be looked in."""
     (root / "pyproject.toml").write_text(
-        '[tool.setuptools.packages.find]\nwhere = ["src", "hyperloom/libs"]\n', encoding="utf-8"
+        '[tool.setuptools.packages.find]\nwhere = ["src", "hyperloom/program"]\n', encoding="utf-8"
     )
-    package = root / "hyperloom" / "libs" / "hyperloom_kb"
+    package = root / "hyperloom" / "program" / "hyperloom" / "served"
     package.mkdir(parents=True)
     (package / "__main__.py").write_text('if __name__ == "__main__":\n    main()\n', encoding="utf-8")
     _skill(
         root,
-        "python3 -m hyperloom_kb --port 8787\n"
+        "python3 -m hyperloom.served --port 8787\n"
         "python -m hyperloom.agents.example.runtime.cli prepare\n"
         "python -m hyperloom.absent.cli\n",
     )

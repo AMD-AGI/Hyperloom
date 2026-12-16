@@ -143,7 +143,11 @@ class Install:
 
 #: A checkout part of the way through a move: one package still in src/, one a folder below the checkout's folder
 #: hyperloom/, one two folders below it.
-SEVERAL_FOLDERS = {"hyperloom": "src", "hyperloom_kb": "hyperloom/libs", "inference_suite": "hyperloom/workload/agentx"}
+SEVERAL_FOLDERS = {
+    "hyperloom": "src",
+    "hyperloom_common": "hyperloom/libs",
+    "inference_suite": "hyperloom/workload/agentx",
+}
 
 
 @pytest.fixture

@@ -26,7 +26,6 @@
 root_packages =
     hyperloom
     hyperloom_common
-    hyperloom_kb
     inference_suite
 include_external_packages = False
 exclude_type_checking_imports = True
@@ -68,7 +67,6 @@ type = forbidden
 source_modules = hyperloom_common
 forbidden_modules =
     hyperloom
-    hyperloom_kb
     inference_suite
 ignore_imports =
     hyperloom_common.tests.** -> **
@@ -98,7 +96,6 @@ type = forbidden
 source_modules = inference_suite
 forbidden_modules =
     hyperloom
-    hyperloom_kb
 ignore_imports =
     inference_suite.tests.** -> **
     inference_suite.**.tests.** -> **

@@ -112,9 +112,6 @@ dev = [
 
 [project.scripts]
 hyperloom = "hyperloom.cli.main:main"
-hyperloom-kb = "hyperloom_kb.cli:main"
-hyperloom-kb-serve = "hyperloom_kb.http_service:main"
-hyperloom-kb-collect = "hyperloom_kb.collect.cli:main"
 hyperloom-multibranch = "hyperloom.cli.session:main"
 
 # The adapters of the agents a session runs as a component of a branch
@@ -174,10 +171,6 @@ exclude = [
 ".agents/skills/hyperloom-run" = ["hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md"]
 ".claude/skills/hyperloom-run" = ["hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md"]
 ".cursor/skills/hyperloom-run" = ["hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md"]
-# Operates any Experience KB service with the hyperloom-kb CLI: labels, restores, exclusions.
-".agents/skills/hyperloom-kb" = ["hyperloom/libs/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
-".claude/skills/hyperloom-kb" = ["hyperloom/libs/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
-".cursor/skills/hyperloom-kb" = ["hyperloom/libs/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 # Demo run skills chained from /hyperloom-setup.
 ".agents/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
 ".claude/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
@@ -207,11 +200,6 @@ hyperloom = [
 "hyperloom.agents.quantization" = [
     "SKILL.md",
     "README.md",
-]
-hyperloom_kb = [
-    "py.typed",
-    "declarations/*.yaml",
-    "mappings/*.yaml",
 ]
 # The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
 # the sealed runner's locks, which lm-eval and the sealed runner both install from.
@@ -254,7 +242,6 @@ relative_files = true
 source = [
     "hyperloom/libs/hyperloom_common",
     "hyperloom/program/hyperloom",
-    "hyperloom/libs/hyperloom_kb",
     "hyperloom/workload/agentx/inference_suite",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
@@ -460,9 +447,6 @@ ignorelist = ["aiter"]
 "**/tests/**/*.py" = ["F811", "E402", "F841", "C408", "A002", "A006"]
 # Sphinx reads the module-level name ``copyright``.
 "docs/conf.py" = ["A001"]
-# A keyword name that mirrors a stdlib signature the override must keep:
-# ``BaseHTTPRequestHandler.log_message(format, ...)``.
-"hyperloom/libs/hyperloom_kb/http_service.py" = ["A002"]
 # These call the root logger directly; a root-level call configures logging on
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.

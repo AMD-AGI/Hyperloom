@@ -6,4 +6,3 @@ them may depend on what is here.
 | Here | What it is | Today |
 | --- | --- | --- |
 | `hyperloom_common/` | Names, paths and small helpers that the others all use. It imports nothing else from the project | here |
-| `hyperloom_kb/` | The Experience KB: the experiences and learnings of earlier sessions, its service and its commands (`hyperloom-kb`, `hyperloom-kb-serve`, `hyperloom-kb-collect`). Of the project it imports `hyperloom_common` alone | here |

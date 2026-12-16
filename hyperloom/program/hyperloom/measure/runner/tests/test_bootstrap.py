@@ -116,13 +116,13 @@ def _imported_from(work: Path) -> list[str]:
     [
         {"hyperloom": "hyperloom/program", "inference_suite": "hyperloom/tools"},
         # Between the two layouts, as a first move leaves a tree: one other package below hyperloom, the rest in src.
-        {"hyperloom": "src", "hyperloom_kb": "hyperloom/libs", "inference_suite": "src"},
+        {"hyperloom": "src", "hyperloom_common": "hyperloom/libs", "inference_suite": "src"},
         # And with the suite, whose directory holds the lock, below hyperloom while the runner's package is in src.
         {"hyperloom": "src", "inference_suite": "hyperloom/tools"},
         # The suite two directories below hyperloom: with every package moved, and with the suite alone.
         {
             "hyperloom": "hyperloom/program",
-            "hyperloom_kb": "hyperloom/libs",
+            "hyperloom_common": "hyperloom/libs",
             "inference_suite": "hyperloom/workload/agentx",
         },
         {"hyperloom": "src", "inference_suite": "hyperloom/workload/agentx"},
@@ -159,7 +159,7 @@ def test_a_commit_that_keeps_packages_below_hyperloom_is_run_from_each_of_their_
     assert probe["runner_file"] == str(source / places["hyperloom"] / _RUNNER_MAIN.removeprefix("src/"))
     assert probe["revision"] == cache.sha
     # Each directory the source keeps a package in, once, in the packages' order, ahead of the base's.
-    kept = [places[name] for name in ("hyperloom", "hyperloom_kb", "inference_suite") if name in places]
+    kept = [places[name] for name in ("hyperloom", "hyperloom_common", "inference_suite") if name in places]
     expected = [str(source / directory) for directory in dict.fromkeys(kept)]
     assert _imported_from(tmp_path)[: len(expected)] == expected
     assert probe["lock_origin"] == "lock" and probe["sdist_origin"] == "sdist"

@@ -197,7 +197,7 @@ def test_a_package_below_the_checkout_s_own_folder_hyperloom_is_not_in_the_sessi
     text = """Name Stmts Miss Cover
 ----------------------------------------
 hyperloom/program/hyperloom/a.py 10 2 80.00%
-hyperloom/libs/hyperloom_kb/a.py 10 9 10.00%
+hyperloom/libs/hyperloom_common/a.py 10 9 10.00%
 /checkout/hyperloom/tools/inference_suite/a.py 10 9 10.00%
 TOTAL 30 20 33.33%
 """

@@ -90,18 +90,20 @@ def test_data_files_sources_exist():
     assert not missing, f"data-files entries point at missing sources: {missing}"
 
 
-def test_the_experience_kb_runtime_ships_inside_this_distribution() -> None:
+def test_no_command_requirement_or_package_data_names_the_package_hyperloom_kb() -> None:
+    """The tree holds no ``hyperloom_kb``: a line of ``pyproject.toml`` left behind for it is told here."""
     pyproject = _pyproject()
     project = pyproject["project"]
     assert project["dependencies"] == []
     for name, requirements in project["optional-dependencies"].items():
         assert not any(requirement.startswith("hyperloom-kb") for requirement in requirements), name
-    assert project["scripts"]["hyperloom-kb"] == "hyperloom_kb.cli:main"
-    assert project["scripts"]["hyperloom-kb-serve"] == "hyperloom_kb.http_service:main"
-    assert project["scripts"]["hyperloom-kb-collect"] == "hyperloom_kb.collect.cli:main"
-    shipped = pyproject["tool"]["setuptools"]["package-data"]["hyperloom_kb"]
-    for resource in ("declarations/inference-recipe-v1.yaml", "mappings/kernelforge-v1.yaml"):
-        assert any(fnmatchcase(resource, pattern) for pattern in shipped), resource
+    left = {
+        name: target
+        for name, target in project["scripts"].items()
+        if name.startswith("hyperloom-kb") or "hyperloom_kb" in target
+    }
+    assert left == {}, f"[project.scripts] names a package this checkout does not hold: {left}"
+    assert "hyperloom_kb" not in pyproject["tool"]["setuptools"]["package-data"]
 
 
 def _module_path(dotted: str) -> Path | None:
