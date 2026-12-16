@@ -49,8 +49,10 @@ from hyperloom.blackboard.tools import (
     MAX_LINES,
     MAX_REPLY_CHARS,
     PATCH_PAGE_CHARS,
+    PATCH_SETTINGS_TITLE,
     RELATED_TITLE,
     RELATED_WORK,
+    SETTINGS_TITLE,
     BlackboardTool,
     blackboard_tools,
     outcome,
@@ -662,6 +664,14 @@ def test_the_brief_lists_every_op_of_at_least_one_percent_with_its_ceiling_befor
         "- norm: 1.0% of GPU time, at most +1.0%",
     ]
     assert "Ceilings" not in render_brief(StartupBrief("c1", ()))
+
+
+def test_the_brief_lists_the_settings_its_commits_patches_read_before_the_settings_no_test_tried() -> None:
+    setting = "HL_MIN_TOKENS: default 4096 in a patch of sglang; the recipe does not set it"
+    brief = StartupBrief("c1", (), settings_menu=("a family of settings",), patch_settings=(setting,))
+
+    assert render_brief(brief).splitlines()[1:4] == [PATCH_SETTINGS_TITLE, f"- {setting}", SETTINGS_TITLE]
+    assert PATCH_SETTINGS_TITLE not in render_brief(StartupBrief("c1", ()))
 
 
 def test_a_long_brief_line_is_cut_before_the_id_it_ends_with_and_keeps_the_id() -> None:
