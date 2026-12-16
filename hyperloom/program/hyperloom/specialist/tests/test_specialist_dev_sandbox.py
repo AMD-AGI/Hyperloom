@@ -24,7 +24,7 @@ from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.common.isolation.bwrap import BwrapProbe
 from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.contracts.lifecycle import BranchTask
-from hyperloom.contracts.blackboard.vocab import LeaseKind, UsageSource
+from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, QueueState, RequestRejected
 from hyperloom.specialist.agent_onboarding import CommandResult
 from hyperloom.specialist.agent_session import AgentCommand, AgentSession, AgentSetup, BranchPlace
@@ -35,7 +35,6 @@ from hyperloom.specialist.dev_sandbox import (
     DevLeases,
     DevLimits,
     LeaseTerm,
-    forge_spend,
     hosted_dev_sandboxes,
     local_dev_sandboxes,
     register_dev_sandbox_tools,
@@ -143,13 +142,10 @@ class _Logs:
     """A branch log and nothing else: the dev sandbox writes no test, claim or judgement."""
 
     def __init__(self) -> None:
-        self.entries, self.usage = [], []
+        self.entries = []
 
     async def append_branch_log(self, entry):
         self.entries.append(entry)
-
-    async def record_llm_usage(self, usage):
-        self.usage.append(usage)
 
 
 class _Server:
@@ -541,78 +537,6 @@ async def test_a_lease_term_is_short_or_long(rig):
         await server.call("dev_sandbox_lease", term="forever")
 
 
-async def test_the_llm_spend_forge_ledgers_under_a_lease_is_the_branchs_once_it_ends(rig):
-    built = rig.build()
-    granted = await built.server.call("dev_sandbox_lease", term="long", minutes=60)
-    root = Path(granted["root"])
-    for run, cost in (("fuse-1", 1.25), ("loop-2/nested", 0.5)):
-        (root / run).mkdir(parents=True)
-        ledger = {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 7, "total_cost_usd": cost}
-        (root / run / "llm_usage.json").write_text(json.dumps(ledger))
-    await built.server.call("dev_sandbox_release")
-    (usage,) = rig.logs.usage
-    assert (usage.branch, usage.source, usage.cost_usd) == (B1, UsageSource.SPECIALIST, 1.75)
-    assert (usage.tokens.input, usage.tokens.output, usage.tokens.cache_read) == (200, 40, 14)
-    assert usage.launch == "forge:lease-1"
-
-
-async def test_a_running_lease_charges_its_forge_spend_as_it_grows_and_counts_each_dollar_once(rig):
-    built = rig.build()
-    granted = await built.server.call("dev_sandbox_lease", term="long", minutes=6 * 60)
-    ledger = Path(granted["root"]) / "fuse" / "llm_usage.json"
-    ledger.parent.mkdir()
-    ledger.write_text(json.dumps({"input_tokens": 100, "total_cost_usd": 1.0}))
-    rig.clock.now += LIMITS.spend_s
-    await built.leases.sweep()
-    assert [usage.cost_usd for usage in rig.logs.usage] == [1.0], "the budget sees the spend within one sweep"
-    rig.clock.now += 1
-    await built.leases.sweep()
-    assert len(rig.logs.usage) == 1, "nothing new, nothing charged"
-    ledger.write_text(json.dumps({"input_tokens": 300, "total_cost_usd": 2.5}))
-    await built.server.call("dev_sandbox_release")
-    assert [usage.cost_usd for usage in rig.logs.usage] == [1.0, 1.5]
-    assert [usage.tokens.input for usage in rig.logs.usage] == [100, 200]
-
-
-async def test_a_forge_rerun_that_restarts_its_ledger_charges_its_new_spend_and_keeps_the_old(rig):
-    built = rig.build()
-    granted = await built.server.call("dev_sandbox_lease", term="long", minutes=6 * 60)
-    ledger = Path(granted["root"]) / "ff" / "llm_usage.json"
-    ledger.parent.mkdir()
-    ledger.write_text(json.dumps({"output_tokens": 290, "total_cost_usd": 5.0}))
-    rig.clock.now += LIMITS.spend_s
-    await built.leases.sweep()
-    ledger.write_text(json.dumps({"output_tokens": 30, "total_cost_usd": 0.5}))
-    rig.clock.now += LIMITS.spend_s
-    await built.leases.sweep()
-    ledger.write_text(json.dumps({"output_tokens": 50, "total_cost_usd": 0.75}))
-    await built.server.call("dev_sandbox_release")
-    assert [usage.cost_usd for usage in rig.logs.usage] == [5.0, 0.5, 0.25]
-    assert [usage.tokens.output for usage in rig.logs.usage] == [290, 30, 20]
-
-
-def test_a_forge_lane_s_copy_of_the_ledger_is_not_spend_of_its_own(tmp_path):
-    experiments = tmp_path / "forge_pa" / "forge_experiments"
-    lane = tmp_path / "forge_pa" / "forge-lanes-df56e2d3" / "1" / "forge_experiments"
-    for directory in (experiments, lane):
-        directory.mkdir(parents=True)
-        (directory / "llm_usage.json").write_text(json.dumps({"output_tokens": 40, "total_cost_usd": 2.0}))
-    assert list(forge_spend(tmp_path)) == [experiments / "llm_usage.json"]
-
-
-def test_a_ledger_removed_while_the_spend_is_read_is_skipped(tmp_path, monkeypatch):
-    gone = tmp_path / "loop" / "llm_usage.json"
-    monkeypatch.setattr(Path, "rglob", lambda self, pattern: iter([gone]))
-    assert forge_spend(tmp_path) == {}
-
-
-async def test_a_lease_whose_tools_kept_no_ledger_records_no_spend(rig):
-    built = rig.build()
-    await built.server.call("dev_sandbox_lease")
-    await built.server.call("dev_sandbox_release")
-    assert rig.logs.usage == []
-
-
 async def test_the_watch_reclaims_without_a_call(rig):
     built = rig.build(limits=replace(LIMITS, poll_s=0.01))
     await built.server.call("dev_sandbox_lease", minutes=1)
@@ -677,20 +601,13 @@ async def test_reclaim_by_the_runtime_releases_and_is_idempotent(rig):
 
 async def test_a_run_end_keeps_a_long_lease_running_a_process_until_its_own_rules_end_it(rig):
     built = rig.build()
-    granted = await built.server.call("dev_sandbox_lease", term="long", minutes=6 * 60)
+    await built.server.call("dev_sandbox_lease", term="long", minutes=6 * 60)
     await built.server.call("dev_sandbox_start", command="forge-loop")
     await built.leases.reclaim_unless_busy(B1, "its specialist's run ended")
     await built.leases.reclaim_unless_busy(B1, "its specialist was stopped")
     assert rig.toolbox.released == [] and not rig.sandboxes[B1].stopped and built.leases.busy(B1)
     (kept,) = [entry.content for entry in rig.logs.entries if "kept" in entry.content]
     assert "its specialist's run ended" in kept and "process 1" in kept and "dev_sandbox_read" in kept
-
-    ledger = Path(granted["root"]) / "loop" / "llm_usage.json"
-    ledger.parent.mkdir()
-    ledger.write_text(json.dumps({"input_tokens": 100, "total_cost_usd": 1.0}))
-    rig.clock.now += LIMITS.spend_s
-    await built.leases.sweep()
-    assert [usage.cost_usd for usage in rig.logs.usage] == [1.0], "the kept lease's Forge spend is still charged"
 
     rig.sandboxes[B1].processes[0].code = 0
     assert not built.leases.busy(B1)

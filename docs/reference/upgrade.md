@@ -63,6 +63,7 @@ tree, and apply to nothing in this release.
 | `SKIP_FORGE_PROFILING` | Not read. `install.sh` has no profiler step: it installs no `rocprof-compute`, makes no analysis venv (`ROCPC_VENV`) and holds no `pandas` version. |
 | `kernelforge ... OK`, `kernelforge gemm-tune OK` and `openai_codex OK` in an install's log | Not printed: `install.sh` makes none of the three checks. A missing `openai_codex` is reported when a Codex session starts. |
 | `FORGE_*` and `KERNELFORGE_*` variables in `.env` | Still accepted in `.env`; nothing in this release acts on them. |
+| The LLM usage record of a dev sandbox lease (launch `forge:<lease>`) | Not written: a lease records its branch-log notices and nothing else. |
 | `python -m kernelforge.knowledge.pr_knowledge.inclusion` | `python scripts/pr_inclusion.py`, from the checkout's root, with the same options, output and exit codes. |
 
 ### Required: `hyperloom optimize` is removed; sessions are started with `hyperloom run`

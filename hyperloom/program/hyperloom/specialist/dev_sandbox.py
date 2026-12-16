@@ -26,22 +26,20 @@ the sandbox's :attr:`DevSandbox.cache_root`: a cache beside the package it compi
 its files in the next patch. A lease's sandbox lives as long as the lease asks, unless the toolbox lets it live less, which then bounds the
 lease. A lease whose sandbox is not up within :attr:`DevLimits.lease_wait_s` answers that it is starting, so the MCP
 call returns, and the specialist's next lease call waits for the same sandbox again; a command meanwhile is refused
-(``lease_not_ready``). Nothing a dev sandbox measures is written as a test, claim or judgement; its records are branch-log notices and the LLM spend the
-Forge runs under its root keep in their ledgers, charged to the branch every :attr:`DevLimits.spend_s` and when the
-lease ends.
+(``lease_not_ready``). Nothing a dev sandbox measures is written as a test, claim or judgement; its records are
+branch-log notices.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import math
 import os
 import re
 import time
 from collections.abc import Callable, Coroutine, Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
@@ -57,9 +55,8 @@ from hyperloom.common.ports import DEV_SANDBOX_PORTS
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
-from hyperloom.contracts.blackboard.records import BranchLogRecord, LlmUsage, LlmUsageRecord
-from hyperloom.contracts.blackboard.vocab import LeaseKind, UsageSource
-from hyperloom.contracts.llm_prices import TokenCounts
+from hyperloom.contracts.blackboard.records import BranchLogRecord
+from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import (
     BranchLease,
     LeaseCharge,
@@ -122,8 +119,6 @@ class DevLimits:
     #: A long lease, for work that runs for hours: taken back only when it expires, or once
     #: nothing it started runs and it sat idle.
     long_max_s: float = 6 * 3600.0
-    #: How often a held lease's Forge spend is charged, so the session's dollar cap sees it during a long lease.
-    spend_s: float = 60.0
     queued_s: float = 300.0
     cooldown_s: float = 600.0
     #: How long a lease given back is held for the first branch in line before it passes to the next.
@@ -182,8 +177,6 @@ class DevSandbox(AgentSandbox, Protocol):
 class BranchLogAppender(Protocol):
     async def append_branch_log(self, entry: BranchLogEntry) -> BranchLogRecord: ...
 
-    async def record_llm_usage(self, usage: LlmUsage) -> LlmUsageRecord: ...
-
 
 #: The sandbox of a branch's lease.
 SandboxFor = Callable[[str, BranchLease], DevSandbox]
@@ -238,10 +231,6 @@ class Released:
     seconds: float
 
 
-#: What one Forge ledger says its runs spent: dollars and tokens.
-Spend = tuple[float, TokenCounts]
-
-
 @dataclass
 class _Lease:
     lease: BranchLease
@@ -253,8 +242,6 @@ class _Lease:
     term: LeaseTerm = LeaseTerm.SHORT
     queued_since: float | None = None
     processes: dict[int, AgentProcess] = field(default_factory=dict)
-    charged: dict[Path, Spend] = field(default_factory=dict)
-    charged_at: float = 0.0
     #: Whether the branch log says the lease outlived a run, since the branch's last call.
     kept_noted: bool = False
 
@@ -470,9 +457,6 @@ class DevLeases:
             reason = self._overdue(held, now)
             if reason:
                 await self._end(branch, reason)
-            elif now - held.charged_at >= self._limits.spend_s:
-                held.charged_at = now
-                await self._charge(branch, held)
 
     def _overdue(self, held: _Lease, now: float) -> str:
         limits, quiet = self._limits, now - held.last_call
@@ -594,23 +578,6 @@ class DevLeases:
         await self._offer()
         minutes = (self._clock() - held.granted) / MINUTE
         await self._note(branch, f"dev sandbox ended after {minutes:.1f} min: {reason}")
-        await self._charge(branch, held)
-
-    async def _charge(self, branch: str, held: _Lease) -> None:
-        """Record what the Forge runs under the lease spent since the last charge."""
-        spent = await asyncio.to_thread(forge_spend, held.sandbox.root)
-        cost, tokens = 0.0, TokenCounts()
-        for ledger, now in spent.items():
-            before = held.charged.get(ledger, (0.0, TokenCounts()))
-            # A ledger whose total fell was restarted by a rerun in the same directory: all it holds is new.
-            new = now if _fell(now, before) else (now[0] - before[0], now[1].less(before[1]))
-            cost, tokens = cost + new[0], tokens + new[1]
-        if cost <= 0 and tokens == TokenCounts():
-            return
-        held.charged.update(spent)
-        await self._blackboards(branch).record_llm_usage(
-            LlmUsage(branch, UsageSource.SPECIALIST, cost, tokens, f"forge:{held.lease.lease_id}")
-        )
 
     def _watching(self) -> None:
         if self._watch is None or self._watch.done():
@@ -634,41 +601,9 @@ class DevLeases:
         return first, first + self._limits.ports - 1
 
 
-#: The ledger Forge's loop and FlyDSL rewrite keep in each experiments directory (``kernelforge.tracker.usage_ledger``):
-#: the running total of the LLM calls made from it.
-FORGE_LEDGER = "llm_usage.json"
-#: The directories forge-loop clones its workspace into for one fan-out round (``kernelforge``'s ``LANE_ROOT_PREFIX``)
-#: and removes after it: a lane's ledger is a copy of its run's, whose process records the lane's spend itself.
-FORGE_LANE_PREFIX = "forge-lanes-"
-
-
-def forge_spend(root: Path) -> dict[Path, Spend]:
-    """What each Forge ledger under ``root`` says its runs spent on LLM calls, by ledger path."""
-    spent = {}
-    for path in sorted(root.rglob(FORGE_LEDGER)):
-        if any(part.startswith(FORGE_LANE_PREFIX) for part in path.relative_to(root).parts):
-            continue
-        try:
-            ledger = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            continue
-        tokens = TokenCounts(
-            input=int(ledger.get("input_tokens", 0)),
-            output=int(ledger.get("output_tokens", 0)),
-            cache_read=int(ledger.get("cache_read_input_tokens", 0)),
-            cache_write=int(ledger.get("cache_creation_input_tokens", 0)),
-        )
-        spent[path] = (float(ledger.get("total_cost_usd", 0.0)), tokens)
-    return spent
-
-
 def _ordinal(place: int) -> str:
     digits = f"0{place}"
     return f"{place}{'th' if digits[-2] == '1' else {'1': 'st', '2': 'nd', '3': 'rd'}.get(digits[-1], 'th')}"
-
-
-def _fell(now: Spend, before: Spend) -> bool:
-    return now[0] < before[0] or any(getattr(now[1], f.name) < getattr(before[1], f.name) for f in fields(now[1]))
 
 
 def _report_failure(task: asyncio.Task[None]) -> None:
@@ -929,7 +864,6 @@ __all__ = [
     "LeaseSource",
     "SandboxFor",
     "Starting",
-    "forge_spend",
     "hosted_dev_sandboxes",
     "local_dev_sandboxes",
     "register_dev_sandbox_tools",
