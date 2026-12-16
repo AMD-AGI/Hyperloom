@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 import inference_suite
-from hyperloom_common.checkout import import_roots
+from hyperloom_common.checkout import checkout_of, import_roots, package_dir
 from hyperloom_common.shared_storage import current_umask
 from inference_suite import cli, staging
 from inference_suite.contracts import FailedStep
@@ -60,11 +60,13 @@ from hyperloom.measure.runner.cache_layout import LockPin, lock_file, parse_lock
 
 _CLIENT = "infx/bench_serving/benchmark_serving.py"
 _CLIENT_TEXT = "print('client')\n"
-_INSTALL_SH = Path(__file__).resolve().parents[2] / "hyperloom" / "host_setup" / "assets" / "install.sh"
-_SRC = Path(__file__).resolve().parents[2]
+#: The suite's own folder, and the checkout these tests run in, wherever it keeps the suite and the session package.
+_SUITE = Path(__file__).resolve().parents[1]
+_CHECKOUT = checkout_of(_SUITE)
+_INSTALL_SH = package_dir(_CHECKOUT, "hyperloom") / "host_setup" / "assets" / "install.sh"
 #: The folders the interpreter install.sh runs imports the app from: the one that holds the suite first.
-_ROOTS = [str(root) for root in import_roots(Path(__file__).resolve().parents[1])]
-_SUITE_INSTALL_SH = _SRC / "inference_suite" / "install.sh"
+_ROOTS = [str(root) for root in import_roots(_SUITE)]
+_SUITE_INSTALL_SH = _SUITE / "install.sh"
 _SHA = "a" * 64
 _SITE = "agentx-python/lib/python3.12/site-packages"
 _RECORDS = {f"{_SITE}/{name.replace('-', '_')}-{version}.dist-info/RECORD" for name, version in WHEELS.items()}
@@ -825,7 +827,7 @@ def test_a_failed_lm_eval_install_is_refused_and_stages_nothing(pinned, monkeypa
 
 
 def test_the_lm_eval_pin_is_the_release_the_runner_extra_locks() -> None:
-    pyproject = (_SRC.parent / "pyproject.toml").read_text(encoding="utf-8")
+    pyproject = (_CHECKOUT / "pyproject.toml").read_text(encoding="utf-8")
 
     assert f'"{LM_EVAL_REQUIREMENT}",' in pyproject
 
@@ -853,7 +855,7 @@ def test_lm_eval_installs_from_a_requirement_file_pinning_its_whole_tree_with_ha
 
 @pytest.mark.parametrize("python_version", ["3.10", "3.12", "3.14", f"{sys.version_info[0]}.{sys.version_info[1]}"])
 def test_the_runner_lock_is_the_one_the_sealed_runner_installs_on_that_python(python_version) -> None:
-    tree = _SRC.parent
+    tree = _CHECKOUT
     expected = tree / lock_file(tree, python_version)
 
     assert staging._runner_lock(python_version) == expected.resolve()

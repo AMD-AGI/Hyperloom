@@ -27,8 +27,10 @@ from inference_suite.contracts import (
 )
 from inference_suite.contracts.launch import LAUNCH_SCHEMA
 from inference_suite.contracts.layout import HOST_DERIVED
+from hyperloom_common.checkout import checkout_of
 
-DOC = Path(__file__).resolve().parents[3] / "docs" / "reference" / "inference-suite.md"
+#: The page is at the root of the checkout these tests run in, wherever that checkout keeps the package.
+DOC = checkout_of(Path(__file__).resolve().parents[1]) / "docs" / "reference" / "inference-suite.md"
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
 _CLI_ROW = re.compile(r"^\| `(run|stop|resolve) ([^`]*)` \|", re.MULTILINE)
 _FLAG = re.compile(r"--[a-z][a-z-]*")

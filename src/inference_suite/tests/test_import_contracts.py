@@ -15,10 +15,11 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_common.checkout import package_dir
+from hyperloom_common.checkout import checkout_of, package_dir
 
-SRC = Path(__file__).resolve().parents[2]
-CONFIG = SRC.parent / ".importlinter"
+#: The checkout these tests run in, wherever it keeps the package: the import rules are at its root.
+CHECKOUT = checkout_of(Path(__file__).resolve().parents[1])
+CONFIG = CHECKOUT / ".importlinter"
 ONLY_COMMON = "is-only-common"
 PUBLIC_INTERFACE = "is-public-interface"
 LAYERS = "is-layers"
@@ -170,7 +171,7 @@ def test_host_importing_the_resolution_names_from_the_package_root_keeps_every_s
     src = _write_tree(tmp_path, {})
     for package in (SUITE, "hyperloom_common"):
         shutil.rmtree(src / package)
-        source = package_dir(SRC.parent, package)
+        source = package_dir(CHECKOUT, package)
         assert source is not None, f"the checkout holds no package {package}"
         shutil.copytree(source, src / package, ignore=shutil.ignore_patterns("tests", "__pycache__"))
     (src / "hyperloom" / "consumer" / "__init__.py").write_text(

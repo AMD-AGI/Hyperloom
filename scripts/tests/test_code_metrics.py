@@ -22,6 +22,7 @@ import yaml
 import code_metrics
 import code_metrics_collect as collect
 import code_metrics_report
+from hyperloom_common.checkout import PACKAGES, package_dir, package_roots
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSIONS = {"ruff": "0.16.2"}
@@ -849,13 +850,20 @@ def test_every_package_under_src_is_measured() -> None:
     config = code_metrics.parse_config((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert config is not None
     production, _tests = collect.list_files(ROOT, config.roots, config.exclude)
-    # A package is a folder of ``src`` or of one folder of ``hyperloom``: its name is the part after that.
-    homes = {"src": 1, "hyperloom": 2}
-    packages = {p.parent.name for p in (ROOT / "src").glob("*/__init__.py")}
-    packages |= {p.parent.name for p in (ROOT / "hyperloom").glob("*/*/__init__.py")}
-    assert {"hyperloom", "kernelforge", "hyperloom_kb"} <= packages
-    measured = {Path(path).parts[homes[Path(path).parts[0]]] for path in production if Path(path).parts[0] in homes}
-    assert packages <= measured
+    # A package is where the checkout keeps it (``src``, or a folder one or two levels below ``hyperloom``); the
+    # gate measures it when a file of its folder is among the production files.
+    folders = {name: package_dir(ROOT, name) for name in PACKAGES}
+    assert all(folders.values()), f"this checkout holds no {[name for name, found in folders.items() if not found]}"
+    places = {name: folder.relative_to(ROOT) for name, folder in folders.items()}
+    unmeasured = [name for name, place in places.items() if not any(Path(p).is_relative_to(place) for p in production)]
+    assert unmeasured == []
+    # And no other package stands beside one of them. A package alone in a folder of its own is not seen here.
+    beside = {
+        child.name for root in package_roots(ROOT) for child in root.iterdir() if (child / "__init__.py").is_file()
+    }
+    assert beside <= set(PACKAGES), (
+        f"packages this checkout holds and PACKAGES does not name: {sorted(beside - set(PACKAGES))}"
+    )
 
 
 # --- touched-file scope, the comparison with the base, the override label ----
