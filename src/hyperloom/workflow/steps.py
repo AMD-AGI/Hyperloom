@@ -101,6 +101,9 @@ TRIES = "tries.json"
 JOB_LOG = "job.log"
 #: The lock of the nodes' folder, and the count of each node's failed launches in a row, both in that folder.
 POOL_LOCK, FAILURES = "pool.lock", "failures.json"
+#: What a planner's job may not name: a node to run on, a job it closes, or a kind of job it starts after. The
+#: runner places no job and chains none, and a plan that asks for either is refused (:func:`plan`).
+PLACED = ("node", "of", "after")
 
 
 @dataclass(frozen=True)
@@ -435,7 +438,7 @@ def plan_of(flow: Flow, k: int) -> dict:
     return read(pinned(flow, k))
 
 
-def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
+def try_claim(flow: Flow, job: dict) -> str | None:
     """A free node for the job, held by a file until the job has ended: the node the job holds or could take now,
     else ``None``. A claim names its job by the job's folder.
 
@@ -518,6 +521,20 @@ def init(flow: Flow, out) -> int:
     return 0
 
 
+def _unplaced(block: dict, jobs: list[dict]) -> list[dict]:
+    """The jobs a planner gave for ``block``, refused when one names a node or another job (:data:`PLACED`). The
+    runner would start such a job as any other, in the plan's order on a free node, and say nothing of it."""
+    for job in jobs:
+        named = [key for key in PLACED if job.get(key)]
+        if named:
+            raise SystemExit(
+                f"block {block['id']}: the job {job.get('id')} names {', '.join(named)}. This runner places no job "
+                "on a node and starts none after another job: each job of a block starts on a free node, in the "
+                "plan's order"
+            )
+    return jobs
+
+
 def plan(flow: Flow, k: int, out) -> int:
     spec, p = flow.spec, flow.planner
     b = flow.blocks[k]
@@ -535,7 +552,7 @@ def plan(flow: Flow, k: int, out) -> int:
         state = read(state_before(flow, k))
         state["step"] = k
         had = len(state["log"])
-        jobs = [] if state.get("ended_early") else p.plan_block(spec, state, k)
+        jobs = [] if state.get("ended_early") else _unplaced(b, p.plan_block(spec, state, k))
         doc = {
             "block": b["id"],
             "kind": b["block"],
