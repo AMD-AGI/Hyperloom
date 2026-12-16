@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common import dep_checkouts
+from hyperloom_common.checkout import checkout_of
 
 
 @pytest.fixture(autouse=True)
@@ -29,12 +30,15 @@ def test_the_cache_defaults_to_the_repo_root_cache(tmp_path, monkeypatch):
 
 
 def test_without_repo_root_it_is_install_sh_s_root_not_the_working_directory(tmp_path, monkeypatch):
-    # install.sh resolves REPO_ROOT from its own location: the source checkout holding pyproject.toml, else the
-    # directory holding the installed package. A process started from another directory must find the same .cache.
+    # install.sh resolves REPO_ROOT from its own location: the source checkout the package is in, wherever in it the
+    # package sits, else the directory holding the installed package (or the one above it when that has a
+    # pyproject.toml). A process started from another directory must find the same .cache.
     monkeypatch.chdir(tmp_path)
-    package_parent = Path(dep_checkouts.__file__).resolve().parents[2]
+    package = Path(dep_checkouts.__file__).resolve().parents[1]
+    package_parent = package.parent
     source_root = package_parent.parent
-    expected = source_root if (source_root / "pyproject.toml").is_file() else package_parent
+    installed = source_root if (source_root / "pyproject.toml").is_file() else package_parent
+    expected = checkout_of(package) or installed
     assert dep_checkouts.deps_cache_root() == expected / ".cache"
     assert dep_checkouts.deps_cache_root() != tmp_path / ".cache"
 
