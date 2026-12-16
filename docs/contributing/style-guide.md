@@ -32,7 +32,7 @@ When this guide and tooling disagree, tooling wins — update the guide if you c
 | Minimum Python | 3.10 | `requires-python` in `pyproject.toml` |
 | Target version | 3.10 (`py310`) | `[tool.ruff] target-version` |
 | Line length | 120 | `[tool.ruff] line-length` |
-| Package layout | `hyperloom/program/hyperloom/...` | setuptools `where = ["src"]` |
+| Package layout | `hyperloom/program/hyperloom/...` | setuptools `where` in `pyproject.toml` |
 
 ### Formatting and lint (Ruff)
 
