@@ -113,9 +113,8 @@ it.
   left the command exits 75 though the session has ended and chosen. `hyperloom run --resume` over a session whose
   phases are over and whose sweep is left is then admitted, though FINAL chose, and runs the sweep alone: before,
   it was refused (exit 2), and in a chain of jobs the scheduler's wall cut the sweep and nothing ran the rest. A
-  sweep's report marks each point left for want of time, the session's flow record says how many, a point's row
-  names the node its test ran on, and each run of a sweep keeps a record under
-  `MB-scheduling/conc-sweep/run-<n>/`. `--extend-hours` over a
+  sweep's report marks each point left for want of time, the session's flow record says how many, and a point's
+  row names the node its test ran on. `--extend-hours` over a
   session whose sweep is left goes on with the session instead, when FINAL chose nothing: the sweep that round
   left is not run, and the round it then runs ends with a sweep of its own.
 

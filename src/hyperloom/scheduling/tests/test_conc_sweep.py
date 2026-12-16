@@ -432,6 +432,11 @@ def test_a_stop_signal_takes_the_tests_back_and_keeps_what_landed(tmp_path: Path
     assert len(tests.requests) == 2, "a test still queued for a slot is not submitted once the stop came"
     measured = [p["conc"] for arm in ("baseline", "optimized") for p in _summary(layout)[arm]["points"]]
     assert measured == [WORKLOAD.conc]
+    # The report is what a later run carries on from: it measures what this one left, the cut test first.
+    later = _Tests()
+    asyncio.run(_sweep(layout, _settings(AGENTX, parallel=1), later).run(_never()))
+    asked = [(request.parent_commit, tuple(request.concurrency)) for request in later.requests]
+    assert asked[0] == ("c0ffee", (WORKLOAD.conc,)) and len(asked) == 5
 
 
 @pytest.mark.parametrize("chosen", [CHOSEN, None], ids=["chose", "chose_none"])
@@ -521,6 +526,22 @@ def test_the_sweep_runs_as_many_tests_at_once_as_asked_within_the_tests_allowed_
 
     assert tests.peak == peak
     assert [(r.parent_commit, r.concurrency) for r in tests.requests][:2] == [("root", (16,)), ("c0ffee", (16,))]
+
+
+def test_a_test_that_fails_in_the_sweep_itself_leaves_its_points_unmeasured_and_the_rest_run(
+    tmp_path: Path, inferencex_base: None, caplog: pytest.LogCaptureFixture
+):
+    class Broken(_Tests):
+        async def result(self, request: Any) -> TestResult:
+            if request.parent_commit == "root" and tuple(request.concurrency) == (4,):
+                raise LookupError("no such sandbox")
+            return await super().result(request)
+
+    payload = asyncio.run(_sweep(_layout(tmp_path), _settings(AGENTX, sweep_parallel=1), Broken()).run(_never()))
+
+    measured = {arm: [point["conc"] for point in payload[arm]["points"]] for arm in (final.BASELINE, final.OPTIMIZED)}
+    assert measured == {"baseline": [16, 32], "optimized": [4, 16, 32]} and payload["status"] != "succeeded"
+    assert "the test baseline-c4 failed in the sweep itself" in caplog.text
 
 
 def test_a_point_that_would_end_past_the_deadline_is_skipped_and_not_started(

@@ -1,11 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A run of the conc sweep is a flow whose jobs are its tests, and a point is a node's.
+"""A point of the conc sweep is a node's.
 
-The sweep's tests are started by the workflow runner, each once and in the sweep's order, and the runner's record of
-the run says how each ended; a test a stop took back is a job that was cut. Each point's row names the node its test
-ran on, and a later run on another node keeps of an earlier run only what it can pair on one node.
+Each point's row names the node its test ran on, and a later run on another node keeps of an earlier run only what it
+can pair on one node.
 """
 
 from __future__ import annotations
@@ -20,132 +19,25 @@ import pytest
 
 from hyperloom.contracts.measurement import SandboxFacts, TestResult
 from hyperloom.scheduling import final
-from hyperloom.scheduling.conc_sweep import flow as sweep_flow
 from hyperloom.scheduling.tests.test_conc_sweep import (  # noqa: F401
     AGENTX,
     _layout,
     _never,
     _settings,
-    _stopped_after_its_first_test,
     _summary,
     _sweep,
     _Tests,
     inferencex_base,
 )
 from hyperloom.session.layout import SessionLayout
-from hyperloom.workflow import planner, steps
 
 ARMS = ("baseline", "optimized")
 #: The node an earlier run of a sweep ran on, and two others of the same kind.
 FIRST, OTHER, THIRD = "node-a", "node-b", "node-c"
 
 
-def _runs(layout: SessionLayout) -> list[str]:
-    runs = layout.scheduling / final.SWEEP_RUNS_DIR
-    return sorted(path.name for path in runs.iterdir()) if runs.is_dir() else []
-
-
-def _flow(layout: SessionLayout, run: int = 1) -> steps.Flow:
-    """The flow of run number ``run`` of the sweep in ``layout``, loaded as a person's ``status`` loads it."""
-
-    spec = layout.scheduling / final.SWEEP_RUNS_DIR / f"run-{run}" / sweep_flow.SPEC_FILE
-    return steps.load(spec, planner.load(sweep_flow.MODULE))
-
-
-def _booked(layout: SessionLayout, run: int = 1) -> dict[str, tuple[int, dict[str, str]]]:
-    """What the runner's state says of each test of a run that ended: its exit code and its points."""
-
-    blocks, state = steps.latest_state(_flow(layout, run))
-    assert blocks == 1, "the run's one block is booked"
-    return {name: (how["rc"], how["points"]) for name, how in state["tests"].items()}
-
-
 def _asked(tests: _Tests) -> list[tuple[str, tuple[int, ...]]]:
     return [(request.parent_commit, tuple(request.concurrency)) for request in tests.requests]
-
-
-def test_a_run_s_tests_are_the_jobs_of_a_flow_whose_record_says_how_each_ended(tmp_path: Path, inferencex_base: None):
-    layout, settings = _layout(tmp_path), _settings(AGENTX, sweep_parallel=1)
-
-    asyncio.run(_sweep(layout, settings, _Tests(frozenset({"c0ffee"}))).run(_never()))
-
-    measured, failed = (0, "succeeded"), (1, "failed")
-    assert list(_booked(layout).items()) == [
-        (f"{arm}-c{conc}", (code, {str(conc): status}))
-        for conc in (16, 4, 32)
-        for arm, (code, status) in zip(ARMS, (measured, failed))
-    ]
-    flow = _flow(layout)
-    assert sweep_flow.render(sweep_flow.status(flow.spec, steps.latest_state(flow)[1])).splitlines()[:3] == [
-        "6 of 6 tests booked",
-        "  baseline-c16: exit 0 (16: succeeded)",
-        "  optimized-c16: exit 1 (16: failed)",
-    ]
-
-    tests = _Tests()
-    payload = asyncio.run(_sweep(layout, settings, tests).run(_never()))
-
-    assert payload["status"] == "succeeded"
-    assert _asked(tests) == [("c0ffee", (16,)), ("c0ffee", (4,)), ("c0ffee", (32,))]
-    assert list(_booked(layout, run=2)) == ["optimized-c16", "optimized-c4", "optimized-c32"], "a run's own flow"
-    assert {code for code, _points in _booked(layout, run=2).values()} == {0}
-
-    asyncio.run(_sweep(layout, settings, _Tests()).run(_never()))
-
-    assert _runs(layout) == ["run-1", "run-2"], "a run with no test left to run has no flow"
-
-
-def test_an_inferencex_arm_is_one_job_whose_result_names_each_of_its_points(tmp_path: Path, inferencex_base: None):
-    layout = _layout(tmp_path)
-
-    asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
-
-    every = {"4": "succeeded", "16": "succeeded", "32": "succeeded"}
-    assert _booked(layout) == {"baseline-c4-16-32": (0, every), "optimized-c4-16-32": (0, every)}
-    plan = steps.read(steps.pinned(_flow(layout), 0))
-    assert [job["test"]["commit"] for job in plan["jobs"]] == ["root", "c0ffee"]
-    assert _flow(layout).spec["nodes"] == ["slot-1", "slot-2"], "as many slots as tests run at once"
-
-
-def test_a_test_a_stop_took_back_is_a_job_that_was_cut_and_the_runner_books_nothing_for_it(
-    tmp_path: Path, inferencex_base: None
-):
-    layout = _layout(tmp_path)
-
-    _stopped_after_its_first_test(layout)
-
-    flow = _flow(layout)
-    assert sorted(path.stem for path in (flow.workdir / "done").glob("*.json")) == ["s0-baseline-c16"]
-    assert steps.latest_state(flow)[0] == 0, "a block with a job that was cut is not booked"
-    cut = flow.workdir / "run" / "s0-optimized-c16"
-    assert (cut / "handover-1.rc").read_text().strip() == str(steps.HANDED_OVER) and not (cut / "rc").exists()
-    assert not (flow.workdir / "run" / "s0-baseline-c4" / steps.STARTED).exists(), "the tests after it never started"
-    # The report is what a later run carries on from: it measures what this one left, as jobs of a flow of its own.
-    later = _Tests()
-    asyncio.run(_sweep(layout, _settings(AGENTX, parallel=1), later).run(_never()))
-    assert _asked(later)[0] == ("c0ffee", (16,)) and len(_asked(later)) == 5
-    left = [f"{arm}-c{conc}" for conc in (4, 32) for arm in ARMS]
-    assert list(_booked(layout, run=2)) == ["optimized-c16", *left]
-
-
-def test_a_test_that_fails_in_the_sweep_itself_is_a_job_that_failed_and_the_rest_run(
-    tmp_path: Path, inferencex_base: None, caplog: pytest.LogCaptureFixture
-):
-    class Broken(_Tests):
-        async def result(self, request: Any) -> TestResult:
-            if request.parent_commit == "root" and tuple(request.concurrency) == (4,):
-                raise LookupError("no such sandbox")
-            return await super().result(request)
-
-    layout = _layout(tmp_path)
-
-    payload = asyncio.run(_sweep(layout, _settings(AGENTX, sweep_parallel=1), Broken()).run(_never()))
-
-    measured = {arm: [point["conc"] for point in payload[arm]["points"]] for arm in ARMS}
-    assert measured == {"baseline": [16, 32], "optimized": [4, 16, 32]} and payload["status"] != "succeeded"
-    booked = _booked(layout)
-    assert booked["baseline-c4"] == (1, {}) and booked["optimized-c4"] == (0, {"4": "succeeded"})
-    assert "the test baseline-c4 failed in the sweep itself" in caplog.text
 
 
 class _OnNode(_Tests):

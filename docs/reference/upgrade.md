@@ -2840,7 +2840,7 @@ A session that uses none of these runs as before. Two of them every session now 
     proof when the leg starts, with the program's own words (see
     [A session on several nodes](../how-to/run-multibranch.md#a-session-on-several-nodes)).
 * **Files in a session's directory:** `MB-flow/` (the session as a flow), `MB-scheduling/MB-alive` (the driver's
-  sign of life), `MB-scheduling/conc-sweep/run-<n>/` (a run of the sweep), `MB-final/` (FINAL's steps, made when
+  sign of life), `MB-final/` (FINAL's steps, made when
   FINAL has one to keep: a new session's directory has no empty one),
   `MB-toolbox/nodes/nodes.json` (a leg's other nodes and their proofs), `MB-toolbox/baseline-environment.json`
   (what the baseline was measured on, the node among it; a session on this machine's own cards writes it too now,
