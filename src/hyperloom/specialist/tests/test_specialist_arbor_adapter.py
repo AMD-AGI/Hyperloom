@@ -118,6 +118,7 @@ from hyperloom.tests.arbor_rig import (
     real_engine,
 )
 from hyperloom.tests.base_records import MODEL_ID, TOKEN, base_record, frozen_credential_base, write_record
+from hyperloom_common.checkout import checkout_of
 from inference_suite.contracts import AgentxResult, Redacted, RunStatus
 from inference_suite.contracts.launch import unlaunchable_flags
 from inference_suite.contracts.report import AGENTX_COUNT_KEYS, AGENTX_LATENCY_KEYS, AGENTX_THROUGHPUT_KEYS
@@ -1569,7 +1570,7 @@ def test_a_workspace_its_agent_made_a_partial_clone_fetches_nothing_as_its_root_
 def test_the_project_declares_the_adapter_under_the_entry_point_group_mb_reads() -> None:
     """What makes MB find the adapter once the project is installed."""
     tomllib = pytest.importorskip("tomllib")
-    pyproject = Path(hyperloom.__file__).resolve().parents[2] / "pyproject.toml"
+    pyproject = checkout_of(Path(hyperloom.__file__).resolve().parent) / "pyproject.toml"
 
     declared = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["entry-points"][ENTRY_POINT_GROUP]
     module, _, attribute = declared["arbor"].partition(":")

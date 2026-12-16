@@ -54,6 +54,7 @@ from hyperloom.common.preflight import model_catalog
 from hyperloom.tests.session_fixtures import MI355X_CARD
 from hyperloom.common.isolation import bwrap as bwrap_module, agent_isolation
 from hyperloom_common import gpu_card
+from hyperloom_common.checkout import checkout_of
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom.common.isolation.bwrap import BwrapProbe
 from hyperloom_common.kb_store import KBStoreClient
@@ -995,7 +996,12 @@ def test_a_base_launch_record_given_as_an_agent_launch_is_refused_for_the_refere
 
 
 def test_an_unfilled_template_is_a_usage_error(tmp_path: Path) -> None:
-    template = Path(__file__).parents[3] / "examples" / "multibranch-agent-launch" / "launch.template.json"
+    template = (
+        checkout_of(Path(__file__).resolve().parents[1])
+        / "examples"
+        / "multibranch-agent-launch"
+        / "launch.template.json"
+    )
 
     with pytest.raises(ValueError, match="--agent-launch: .*still hold the template's placeholders"):
         _settings("--autonomous-agent", "/agents/component", "--agent-launch", str(template))

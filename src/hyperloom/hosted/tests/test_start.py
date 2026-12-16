@@ -18,6 +18,7 @@ import pytest
 from hyperloom.common.env_safety import missing_capabilities
 from hyperloom.common.id_map import unmapped_ids
 from hyperloom.common.tests._id_map_helpers import HOST_MAP, ONE_ID_MAP
+from hyperloom_common.checkout import checkout_of
 
 SH = shutil.which("sh") or "sh"
 START = Path(__file__).resolve().parent.parent / "start.sh"
@@ -643,7 +644,7 @@ def test_a_layer_built_under_a_private_umask_is_readable_and_runnable_by_every_a
         "src/hyperloom/hosted/start.sh",
     ):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(START.parent.parent.parent.parent / rel, root / rel)
+        shutil.copy(checkout_of(START.parent.parent) / rel, root / rel)
     for cmd in (
         ["init", "-q"],
         ["add", "-A"],

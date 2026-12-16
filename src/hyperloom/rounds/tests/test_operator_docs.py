@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
+from hyperloom_common.checkout import checkout_of
 
-DOCS = Path(__file__).resolve().parents[4] / "docs"
+DOCS = checkout_of(Path(__file__).resolve().parents[2]) / "docs"
 
 
 @pytest.mark.parametrize(

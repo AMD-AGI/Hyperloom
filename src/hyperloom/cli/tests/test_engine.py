@@ -16,6 +16,7 @@ from hyperloom.cli import engine
 from hyperloom.cli import main as cli
 from hyperloom.common import engine_location
 from hyperloom.specialist.arbor_adapter import CONTRACT_KEYS
+from hyperloom_common.checkout import checkout_of
 
 ECHO = """
 import json, os, sys
@@ -151,5 +152,5 @@ def test_an_installed_package_looks_for_no_engine_beside_it(tmp_path: Path, monk
 def test_the_engine_s_page_names_the_contract_the_adapter_speaks() -> None:
     """The tree carries no engine and pins none, so the page says which engine it works with by the host contract
     the adapter speaks: the page and the adapter must name the same one."""
-    page = Path(__file__).resolve().parents[4] / "docs" / "how-to" / "engine-branch.md"
+    page = checkout_of(Path(__file__).resolve().parents[2]) / "docs" / "how-to" / "engine-branch.md"
     assert f"host contract {CONTRACT_KEYS['interface']} or later" in page.read_text(encoding="utf-8")
