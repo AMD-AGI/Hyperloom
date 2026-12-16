@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.scheduling import session_flow
+from hyperloom.scheduling import lifecycle, session_flow
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
@@ -26,20 +26,26 @@ from hyperloom.scheduling.decisions import DecisionKind
 from hyperloom.scheduling.exports import NOT_ENDED
 from hyperloom.scheduling.final_steps import CHECKS_DIR, CHOSEN_FILE, REGRESSION, REPRODUCTION, SWEEP
 from hyperloom.scheduling.phases import FINAL_LEFT
-from hyperloom.scheduling.resumption import persisted_run, resumable_run
+from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome
 from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStatus, SessionStopReason
 from hyperloom.tests import test_skeleton
 from hyperloom.tests.test_skeleton import (
+    MAPPED,
     ONE_TEST_SECONDS,
     OPENING,
     SETTINGS,
     START,
     TINY_GPU_HOURS,
+    KEPT_MAP,
+    DossierOutcome,
+    DossierStart,
     ScriptedCompletion,
     Stage,
     _decisions,
     _merge_confirm_at_the_soft_stop,
+    _one_component_agent,
+    _pass_wrote,
     _recovery,
     _regression_set_taking,
     _resumed,
@@ -296,3 +302,61 @@ async def test_a_session_handed_over_in_explore_is_taken_up_by_the_next_leg_thou
     assert (finished.stop_reason, finished.error, finished.exit_code) == (SessionStopReason.GPU_HOURS_EXHAUSTED, "", 0)
     assert finished.final is not None and finished.final.chosen is not None
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, CLOSE, RESUME, EXPLORE, FINAL, CLOSE], "EXPLORE ended for the hours"
+
+
+async def test_a_leg_whose_time_is_over_before_prelude_recorded_the_baseline_hands_nothing_over_and_fails(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+
+    _, outcome = await _leg(stage, START + 2.0 + GRACE)
+
+    said = (outcome.stop_reason, outcome.status, outcome.exit_code)
+    assert said == (SessionStopReason.LEG_TIME_EXHAUSTED, SessionStatus.FAILED, 1), "not 75: no leg could take it up"
+    assert outcome.error == lifecycle.NOTHING_TO_HAND_OVER and outcome.final is None
+    assert _phase_rows(stage) == [PRELUDE, CLOSE] and session_flow.standing(_flow(stage)) == (PRELUDE, None)
+    report = json.loads(stage.layout.report.read_text())
+    assert (report["stop_reason"], report["error"]) == (
+        SessionStopReason.LEG_TIME_EXHAUSTED.value,
+        lifecycle.NOTHING_TO_HAND_OVER,
+    )
+    breakdown = json.loads((stage.layout.reports / "session_breakdown.json").read_text())
+    assert breakdown["outcome"]["status"] == SessionStatus.FAILED.value
+    # What the exit code said and what a resume says agree: there is no baseline to go on from.
+    with pytest.raises(ResumeRefused, match="recorded no baseline to resume from; start a new session"):
+        await asyncio.to_thread(resumable_run, stage.layout.root)
+
+
+async def test_a_session_that_was_to_stop_after_its_map_is_taken_up_by_the_next_leg_which_makes_the_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    map_file, dossier = _pass_wrote(tmp_path)
+    stage = _stage(tmp_path)
+
+    async def outlasting_the_leg(start: DossierStart) -> DossierOutcome:
+        await stage.time.sleep(2 * SETTINGS.max_hours * 3600)
+        return DossierOutcome(map_file, dossier, MAPPED)
+
+    async def mapping(start: DossierStart) -> DossierOutcome:
+        return DossierOutcome(map_file, dossier, MAPPED)
+
+    monkeypatch.setattr(lifecycle, "component_agents", _one_component_agent)
+    stage.settings = replace(SETTINGS, agents=("/agents/component",), stop_after_map=True)
+    stage.dossier_pass = outlasting_the_leg
+
+    _, outcome = await _leg(stage, BUDGET.deadline - 100.0)
+
+    assert _handed_over(outcome) and session_flow.standing(_flow(stage)) == (MAP, None), "cut in its dossier pass"
+    assert not (stage.layout.agent_map / KEPT_MAP).exists()
+
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    resumed.dossier_pass = mapping
+    finished = await resumed.resume(persisted.ended)
+
+    assert (finished.stop_reason, finished.error, finished.exit_code) == (SessionStopReason.MAPPED, "", 0)
+    assert (stage.layout.agent_map / KEPT_MAP).read_text() == map_file.read_text()
+    assert session_flow.standing(_flow(stage)) == (None, None)
+    # It ended, with its map: a resume has nothing to go on with, as for any session that was to stop there.
+    with pytest.raises(ResumeRefused, match="was to stop once its map was made"):
+        await asyncio.to_thread(resumable_run, stage.layout.root)

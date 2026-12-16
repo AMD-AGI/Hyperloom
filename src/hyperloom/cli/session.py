@@ -379,6 +379,15 @@ def run_session(
         return asyncio.run(_run_session(settings, peer_factory, services, announce, grant))
 
 
+def _require_reach(settings: RunSettings, layout: SessionLayout) -> None:
+    """Refuse a session whose specialists run as an account that cannot reach its directory
+    (:func:`~hyperloom.session.specialist_reach.require_specialist_reach`), as it starts and as a leg takes it up.
+    A session that stops once its map is made starts no specialist, and is asked for no reach either time."""
+
+    if not settings.stop_after_map:
+        require_specialist_reach(layout.branches)
+
+
 async def _run_session(
     settings: RunSettings,
     peer_factory: PeerFactory,
@@ -390,8 +399,7 @@ async def _run_session(
     layout = create_session(workspace_root(), settings.workload.model_basename, clock)
     announce(layout, settings.workload)
     logging.getLogger().addHandler(_file_handler(layout.scheduler_log))
-    if not settings.stop_after_map:
-        require_specialist_reach(layout.branches)
+    _require_reach(settings, layout)
     # A hosted run does not run in legs: its grant bounds it, and its host restarts it.
     hand_off = leg_hand_off(os.environ) if grant is None else math.inf
     host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock, hand_off)
@@ -1035,7 +1043,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == FINAL_ONLY_COMMAND:
                 return final_only(persisted, ready, announce=announce)
             deadline = resume_deadline(persisted.layout, Clock().now(), args.extend_hours)
-            require_specialist_reach(persisted.layout.branches)
+            _require_reach(settings, persisted.layout)
             return resume(persisted, ready, deadline, None, announce)
         return _start(settings, grant, announce, pinned, kb)
     except (EnvironmentIncomplete, PeersUnavailable, CacheBuildError, ToolboxInputsError, ResumeRefused) as exc:

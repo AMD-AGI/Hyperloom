@@ -2747,7 +2747,9 @@ sets `HYPERLOOM_LEG_UNTIL` (Unix seconds) in each job, and must then read three 
 * **`stop_reason` `leg_time_exhausted` or `review_awaited`** in `MB-reports/MB-report.json`, with `final` null, and
   **`outcome.status` `handed_over`** in `MB-reports/session_breakdown.json`, a fourth value beside `completed`,
   `failed` and `aborted`. A reader that takes a report and no process for an ended session must look at the reason:
-  with these two the session has not ended. With `review_awaited` a person decides the review before the next
+  with these two, no FINAL and an empty `error`, the session has not ended. A leg whose time was over before
+  PRELUDE recorded the baseline hands nothing over: it exits 1 with `leg_time_exhausted`, an `error` that says so
+  and the status `failed`. With `review_awaited` a person decides the review before the next
   job starts. The breakdown's `schema_version` stays `multibranch-2` and no key is added: a consumer that takes the
   three values for all of them meets the fourth only where a launcher sets `HYPERLOOM_LEG_UNTIL`.
 * **Exit code 75 with a chosen commit:** a session that ended and chose in a leg whose time ran out before its
