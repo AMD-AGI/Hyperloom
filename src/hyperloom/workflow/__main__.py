@@ -32,8 +32,7 @@ def _run(flow: steps.Flow, a: argparse.Namespace) -> int:
 
 def _go(flow: steps.Flow, a: argparse.Namespace) -> int:
     go = flow.workdir / "go" / f"round{a.round}"
-    go.parent.mkdir(parents=True, exist_ok=True)
-    go.write_text(f"{steps.now()} {' '.join(a.words)}\n", encoding=steps.UTF8)
+    steps.write_text(go, f"{steps.now()} {' '.join(a.words)}\n")
     print(f"round {a.round}: go-ahead written ({go})")
     return 0
 

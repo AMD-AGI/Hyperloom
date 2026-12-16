@@ -37,7 +37,8 @@ stops and its tests are withdrawn, so their cards are free. Then the integrator 
 back those still at their first reading; a merge whose first reading the rule gate already judged a gain, and whose
 confirm is queued or running, gets the time of one test for that confirm to end (:func:`confirm_seconds`), else it is
 named in a warning. A round with a merge whose test ended in that time still runs its regression set and lands that
-merge, up to a tick short of the session's deadline or the caller's cap, so FINAL reads that gain, and its merge tests
+merge, up to a tick short of the session's deadline, the caller's cap or the hand-off of the leg the session runs in
+(:func:`waits_end`), so FINAL reads that gain, and its merge tests
 still running by then are taken back. Then that task is cancelled and
 the integrator abandons its round, so the integration head the FINAL candidates are read from no longer moves and no
 merge test competes with FINAL's measurements; a profile of the integration head still running is cancelled before
@@ -49,7 +50,9 @@ ends at a tick as well once the toolbox has fewer usable cards than one test nee
 A session that runs in a leg, one scheduler job of several, is told when that leg hands it over
 (:attr:`ExploreWindow.hand_off`). EXPLORE then ends no later than that time, and when it is the bound EXPLORE ended at,
 before the session's own end and a caller's cap, EXPLORE ends for the leg's time: no merge is waited for, FINAL does
-not run in this leg, and the session's next leg takes it up. A session told no hand-off time ends EXPLORE as above.
+not run in this leg, and the session's next leg takes it up. An EXPLORE that ended sooner, for a reason of its own,
+waits for a merge no later than that time either (:func:`waits_end`): the session is not cut by its leg while
+EXPLORE runs, so EXPLORE itself must be over by then. A session told no hand-off time ends EXPLORE as above.
 
 In a session that runs as a flow, EXPLORE is one job of it, and the flow's record is told of what that job opens
 (:mod:`~hyperloom.scheduling.branch_jobs`): each branch, by the branch control, and the integrator, from its first
@@ -184,7 +187,8 @@ class ExploreWindow:
     (:mod:`~hyperloom.scheduling.map_rounds`): one, unless the session is given more. ``hand_off`` is the clock time
     EXPLORE must end at in the leg the session runs in, for the session to be handed over to its next leg
     (``math.inf`` in a session that is told none): EXPLORE ends no later (:func:`in_leg`), and when that is the
-    bound it ended at, it ends for the leg's time and not for its own (:func:`clock_end`). ``record`` is the
+    bound it ended at, it ends for the leg's time and not for its own (:func:`clock_end`); whatever it ended for, no
+    wait for a merge outlasts that time (:func:`waits_end`). ``record`` is the
     folder of the job EXPLORE runs as in the session's flow, where the flow's record is told of the branches and
     of the integrator (:mod:`~hyperloom.scheduling.branch_jobs`); ``None`` in a session with no flow under it.
     """
@@ -257,16 +261,24 @@ def spent_gpu_seconds(progress: Iterable[BranchProgress]) -> float:
     return sum(row.gpu_seconds + row.held_card_seconds for row in progress)
 
 
+def waits_end(window: ExploreWindow, cap: float) -> float:
+    """The latest clock time a wait for a merge may end at once EXPLORE is over: the session's deadline, ``cap``, what
+    the window's :attr:`~ExploreWindow.final_cap` last said, or the hand-off of the leg the session runs in, whichever
+    comes first. The session's leg does not cut it while EXPLORE runs, so no wait of EXPLORE's may outlast the
+    hand-off."""
+
+    return min(window.session_deadline, cap, window.hand_off)
+
+
 def confirm_seconds(window: ExploreWindow, ended: SessionStopReason, now: float, cap: float) -> float:
     """The clock seconds a round's merge tests waiting for their confirm get once EXPLORE ``ended`` at ``now``: one test
-    of the workload, or none where that test would end past the session's deadline or past ``cap``, what the window's
-    :attr:`~ExploreWindow.final_cap` last said, or where EXPLORE ended out of GPU hours, of cards to measure on or of
-    the leg's time.
+    of the workload, or none where that test would end past :func:`waits_end` (the session's deadline, ``cap`` or the
+    leg's hand-off), or where EXPLORE ended out of GPU hours, of cards to measure on or of the leg's time.
 
     It bounds the merge tests only: a round with a merge whose test ended in it still runs its regression set and lands
-    that merge, until one tick short of that deadline and ``cap``, so FINAL still starts before the deadline."""
+    that merge, until one tick short of :func:`waits_end`, so FINAL still starts before the deadline."""
 
-    fits = now + window.test_seconds <= min(window.session_deadline, cap)
+    fits = now + window.test_seconds <= waits_end(window, cap)
     return window.test_seconds if fits and ended not in ENDS_WITHOUT_CONFIRM else 0.0
 
 
@@ -329,7 +341,8 @@ class Explorer:
         In a leg that is told its hand-off time, EXPLORE ends no later than it (:func:`in_leg`). When that is the bound
         it ended at, this returns :attr:`~SessionStopReason.LEG_TIME_EXHAUSTED`: the branches stop and their tests are
         withdrawn as at any end of EXPLORE, no merge is waited for, and the caller hands the session over rather than
-        going on to FINAL.
+        going on to FINAL. When EXPLORE ended sooner, for a reason of its own, a merge is waited for no later than the
+        hand-off (:func:`waits_end`), so this has returned by then.
         """
 
         window = in_leg(window)
@@ -383,7 +396,7 @@ class Explorer:
                 if not await self._integrator.withdraw_unfinished():
                     return
             # The round is in its regression set. A tick short: a session in EXPLORE at its deadline runs no FINAL.
-            latest = min(window.session_deadline, self._cap) - EXPLORE_TICK_SECONDS
+            latest = waits_end(window, self._cap) - EXPLORE_TICK_SECONDS
             with contextlib.suppress(asyncio.TimeoutError):
                 await self._clock.wait_for(self._integrator.finish_round(), latest - self._clock.now())
 
@@ -784,4 +797,5 @@ __all__ = [
     "in_leg",
     "integration_row",
     "spent_gpu_seconds",
+    "waits_end",
 ]

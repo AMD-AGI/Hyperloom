@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import signal
 import subprocess
 import time
@@ -122,9 +123,9 @@ def test_the_state_keeps_the_keys_of_a_result_that_the_spec_lists(tmp_path):
     assert _booked(spec)["a"] == {"rc": 0, "count": 4, "out": str(tmp_path / "run" / "run" / "s0-a")}
 
 
-def test_a_step_s_command_puts_every_folder_of_the_tree_s_packages_ahead_of_the_shell_s_path(tmp_path, monkeypatch):
-    """The job imports every package of the app, and a tree may hold them in more than one folder: the command takes
-    the folders from the one place that says them, asked about this package's own folder."""
+def test_a_step_s_script_puts_every_folder_of_the_tree_s_packages_ahead_of_the_shell_s_path(tmp_path, monkeypatch):
+    """The job imports every package of the app, and a tree may hold them in more than one folder: the step's script
+    takes the folders from the one place that says them, asked about this package's own folder."""
     asked: list[Path] = []
 
     def roots(package: Path) -> tuple[Path, ...]:
@@ -133,10 +134,12 @@ def test_a_step_s_command_puts_every_folder_of_the_tree_s_packages_ahead_of_the_
 
     monkeypatch.setattr(fixed, "import_roots", roots)
     flow = _flow(_spec(tmp_path, [_say("a")]))
+    job = fixed.plan_block(flow.spec, {}, 0)[0]
 
-    command = fixed.command_of(flow.spec, {}, fixed.plan_block(flow.spec, {}, 0)[0])
+    fixed.note_file(flow.spec, job)
 
-    assert " PYTHONPATH=/tree/program:/tree/libs${PYTHONPATH:+:$PYTHONPATH} " in command
+    script = (fixed.job_dir(flow.spec, job) / fixed.SCRIPT).read_text()
+    assert " PYTHONPATH=/tree/program:/tree/libs${PYTHONPATH:+:$PYTHONPATH} " in script
     assert asked == [Path(fixed.__file__).resolve().parent.parent], "the folder of the package this module is in"
 
 
@@ -156,6 +159,47 @@ def test_a_step_s_command_outlives_a_stop_and_leaves_the_code_its_job_ended_with
             os.killpg(step.pid, signal.SIGKILL)
     assert (out / "rc").read_text().strip() == "7"  # the job ended in its own way, and its shell was still there
     assert fixed.collect(flow.spec, job) == {"rc": 7, "status": "stopped"}
+
+
+def _stand_in_ssh(tmp_path: Path, runs: bool) -> Path:
+    """A stand-in for ``ssh``: it notes what it is handed (the node, then the command's words) in ``ssh.args``.
+    With ``runs`` it then runs the command as the far end does: the words joined, and read again by a shell."""
+    ssh = tmp_path / "ssh"
+    then = 'shift; exec sh -c "$*"' if runs else "exit 0"
+    ssh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(str(tmp_path / "ssh.args"))}\n{then}\n')
+    ssh.chmod(0o755)
+    return ssh
+
+
+def test_the_program_a_launch_line_names_is_handed_the_whole_step_and_none_of_it_runs_on_this_machine(tmp_path):
+    """The step's command is one simple command. One of several parts would be cut at its first ``;``: the program
+    would get the first part, and this machine's shell would run the rest, the job among it."""
+    ssh = _stand_in_ssh(tmp_path, runs=False)
+    spec = _spec(tmp_path, [_say("a")], nodes=["far"], launch=f"{ssh} {{node}} {{command}}")
+    flow = _flow(spec)
+    job = fixed.plan_block(flow.spec, {}, 0)[0]
+    out = fixed.job_dir(flow.spec, job)
+    fixed.note_file(flow.spec, job)
+
+    assert steps.spawn(flow.spec, "far", fixed.command_of(flow.spec, {}, job)).wait(timeout=20) == 0
+
+    assert _calls(tmp_path) == [] and not (out / "rc").exists() and not (out / steps.JOB_LOG).exists()
+    assert (tmp_path / "ssh.args").read_text() == f"far bash {out / 'step.sh'}\n"
+
+
+def test_a_flow_whose_launch_line_reads_the_command_a_second_time_runs_each_step_to_its_end(tmp_path):
+    """``ssh`` joins the words it is handed, and a shell at the far end reads them again."""
+    ssh = _stand_in_ssh(tmp_path, runs=True)
+    spec = _spec(tmp_path, [_say("a"), _say("b", code=3)], nodes=["far"], launch=f"{ssh} {{node}} {{command}}")
+
+    assert _run(spec) == 0
+
+    run = tmp_path / "run" / "run"
+    handed = (tmp_path / "ssh.args").read_text().splitlines()
+    assert handed == [f"far bash {run / name / 'step.sh'}" for name in ("s0-a", "s1-b")]
+    assert _calls(tmp_path) == ["s0-a", "s1-b"]
+    booked = _booked(spec)
+    assert [(booked[name]["rc"], booked[name]["status"]) for name in "ab"] == [(0, "a said"), (3, "b said")]
 
 
 def test_a_started_step_that_the_spec_changed_is_refused_and_one_not_started_may_change(tmp_path, capsys):

@@ -38,9 +38,11 @@ The spec is a JSON file:
   again at once is never right. A spec that wants the runner's own way says ``"handover": "again"``: the step is
   then launched again in the same run, up to the runner's limit.
 
-A step's command is this module's own (``python -m hyperloom.workflow.fixed <job> <kind> --config FILE --out
-DIR``), which holds ``needs`` and then calls the job. ``inline`` runs a step in the caller's own process in place
-of the spec's launch line. ``code_of`` is the flow's own exit code, for a command that ends with one.
+A step's command is ``bash`` and a script in the step's folder (``step.sh``): one simple command, which a launch
+line can put after anything. The script runs this module's own (``python -m hyperloom.workflow.fixed <job> <kind>
+--config FILE --out DIR``), which holds ``needs`` and then calls the job. ``inline`` runs a step in the caller's
+own process in place of the spec's launch line. ``code_of`` is the flow's own exit code, for a command that ends
+with one.
 """
 
 from __future__ import annotations
@@ -54,8 +56,9 @@ import shlex
 import sys
 from pathlib import Path
 
-from hyperloom.workflow.steps import HANDED_OVER
+from hyperloom.workflow.steps import HANDED_OVER, make_dirs, write_text
 from hyperloom_common.checkout import import_roots
+from hyperloom_common.shared_storage import child_umask, write_shared_bytes
 
 ENDED, FAILED = "ended", "failed"
 #: The keys of a step's result that the run's state keeps, for a spec that lists none (``keep``).
@@ -64,6 +67,11 @@ MODULE = "hyperloom.workflow.fixed"
 UTF8 = "utf-8"
 #: What a step's job may leave in the step's folder: its result, as a JSON file.
 RESULT = "result.json"
+#: What a step's command runs, in the step's folder: the step as a shell script.
+SCRIPT = "step.sh"
+#: The script's mode on shared storage: whoever runs the step reads it, and the next account that launches the
+#: step replaces it whole. It is executed, so it is never the group's to write. Anywhere else the umask masks it.
+SCRIPT_MODE = 0o644
 #: The module that runs the steps of a spec that names none: the tree's own job kinds.
 DEFAULT_JOB = "hyperloom.workflow.kinds"
 _MODULE_NAME = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
@@ -132,16 +140,18 @@ def job_dir(spec: dict, job: dict) -> Path:
 
 
 def note_file(spec: dict, job: dict) -> None:
-    """What a step is handed before it starts: its job's config, as a file in its folder. For a step that needs
-    another, the config also names that one's folder (``_needs``), where the step finds how it ended."""
+    """What a step is handed before it starts: its job's config, as a file in its folder, and the script its
+    command runs (:data:`SCRIPT`). For a step that needs another, the config also names that one's folder
+    (``_needs``), where the step finds how it ended."""
     out = job_dir(spec, job)
-    out.mkdir(parents=True, exist_ok=True)
+    make_dirs(out)
     ids = [block["id"] for block in spec["_flow"]]
     block = spec["_flow"][ids.index(job["point"])]
     config = dict(block["config"])
     if "needs" in block:
         config["_needs"] = str(job_dir(spec, {"id": f"s{ids.index(block['needs'])}-{block['needs']}"}))
-    (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding=UTF8)
+    write_text(out / "config.json", json.dumps(config, indent=2) + "\n")
+    write_shared_bytes(out / SCRIPT, _script(spec, job).encode(UTF8), mode=SCRIPT_MODE)
 
 
 def argv_of(spec: dict, job: dict) -> list[str]:
@@ -157,7 +167,18 @@ def _for_job(config, out) -> list[str]:
 
 
 def command_of(spec: dict, state: dict, job: dict) -> str:
-    """A step's command: its job, by the Python that runs this and from this tree, its output in the step's
+    """A step's command: ``bash`` and the step's script (:data:`SCRIPT`, which :func:`note_file` left in the
+    step's folder).
+
+    It is one simple command, so a launch line may put anything before it: with ``ssh {node} {command}`` or a
+    queue's client the whole step runs where the line takes it. A command of several parts, pasted into such a
+    line, would be cut at its first ``;``: the line's program would get the first part, and the rest would run on
+    the machine that launched it."""
+    return f"bash {shlex.quote(str(job_dir(spec, job) / SCRIPT))}"
+
+
+def _script(spec: dict, job: dict) -> str:
+    """A step's script: its job, by the Python that runs this and from this tree, its output in the step's
     ``job.log`` and its exit code in ``rc``.
 
     From this tree: the job imports every package of the app, so its path begins with each folder this tree holds
@@ -167,15 +188,22 @@ def command_of(spec: dict, state: dict, job: dict) -> str:
     The shell that runs it outlives SIGTERM and SIGINT: a stop is sent to the step's whole process group, and a
     job that ends in its own way (it ends the round it is in, and stops what it started) must still have its code
     written. A shell with a handler runs it only once its command has ended, and the job is the shell's own
-    command, with no shell between them that the signal would end."""
-    q = shlex.quote(str(job_dir(spec, job)))
+    command, with no shell between them that the signal would end.
+
+    Where the step's folder is shared storage the script sets the umask that leaves what the step makes there the
+    group's: the launch line may start it on another machine, under an account's own umask."""
+    out = job_dir(spec, job)
+    q = shlex.quote(str(out))
     roots = shlex.quote(":".join(str(root) for root in import_roots(Path(__file__).resolve().parents[1])))
     words = " ".join(shlex.quote(word) for word in (sys.executable, "-m", MODULE, *argv_of(spec, job)))
-    run = f"PYTHONPATH={roots}${{PYTHONPATH:+:$PYTHONPATH}} {words}"
-    return (
-        f"trap : TERM INT; mkdir -p {q} && {{ {run} ; }} > {q}/job.log 2>&1; "
-        f"echo $? > {q}/rc.tmp && mv {q}/rc.tmp {q}/rc"
-    )
+    shared = child_umask(out)
+    lines = [
+        *([f"umask {shared:04o}"] if shared >= 0 else []),
+        "trap : TERM INT",
+        f"{{ PYTHONPATH={roots}${{PYTHONPATH:+:$PYTHONPATH}} {words} ; }} > {q}/job.log 2>&1",
+        f"echo $? > {q}/rc.tmp && mv {q}/rc.tmp {q}/rc",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def collect(spec: dict, job: dict) -> dict:
@@ -262,7 +290,7 @@ def unmet(needs: Path, out: Path) -> int | None:
     except (OSError, ValueError):
         result = {}
     result = result if isinstance(result, dict) else {}
-    (out / RESULT).write_text(json.dumps({**result, "not_run": why}, indent=2) + "\n", encoding=UTF8)
+    write_text(out / RESULT, json.dumps({**result, "not_run": why}, indent=2) + "\n")
     print(f"not run: {why}", file=sys.stderr)
     return code
 
@@ -276,7 +304,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True, help="the step's folder")
     a = ap.parse_args(argv)
     out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
+    make_dirs(out)
     needs = json.loads(Path(a.config).read_text(encoding=UTF8)).get("_needs")
     code = unmet(Path(str(needs)), out) if needs is not None else None
     if code is not None:
@@ -298,20 +326,26 @@ class _Ran:
         return 0
 
 
+def step_argv(spec: dict, command: str) -> list[str]:
+    """The arguments of the step that ``command`` runs (:func:`argv_of`), for a caller that runs the step itself
+    in place of the spec's launch line: the command names the step's script, whose folder is the step's."""
+    out = Path(shlex.split(command)[-1]).parent
+    kinds = {f"s{k}-{block['id']}": block["block"] for k, block in enumerate(spec["_flow"])}
+    return argv_of(spec, {"id": out.name, "kind": kinds[out.name]})
+
+
 def inline(spec: dict, node: str, command: str) -> _Ran:
     """Run a step in this process, in place of the spec's launch line: ``driver.run(flow, spawn_fn=inline)``.
     The step is over when this returns, and its exit code is in its ``rc``, as the launch line leaves it. For a
     caller whose steps must share its process."""
-    words = shlex.split(command)
-    at = words.index(MODULE)
-    argv = words[at + 1 : at + 7]  # the job's module, the kind, and the two options with their values
+    argv = step_argv(spec, command)
     out = Path(argv[-1])
-    out.mkdir(parents=True, exist_ok=True)
+    make_dirs(out)
     try:
         code = main(argv)
     except SystemExit as stopped:
         code = stopped.code if isinstance(stopped.code, int) else 1
-    (out / "rc").write_text(f"{code}\n", encoding=UTF8)
+    write_text(out / "rc", f"{code}\n")
     return _Ran()
 
 

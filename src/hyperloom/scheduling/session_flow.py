@@ -81,7 +81,7 @@ def open_flow(directory: Path, swept: bool = False) -> steps.Flow:
     the spec."""
     spec = directory / SPEC_FILE
     if not spec.is_file():
-        directory.mkdir(parents=True, exist_ok=True)
+        steps.make_dirs(directory)
         steps.write(spec, {"rounds": 1, "nodes": [NODE], "handover": "stop", **({SWEEP: True} if swept else {})})
     return steps.load(spec, sys.modules[__name__])
 
@@ -124,19 +124,19 @@ def explore_folder(flow: steps.Flow) -> Path | None:
 
 def leave_ending(out: Path, reason: str, error: str = "") -> None:
     """Leave in a phase's folder that the phase ended the session, for ``reason`` (a stop reason's value)."""
-    (out / RESULT).write_text(json.dumps({"ending": reason, "error": error}) + "\n", encoding=_UTF8)
+    steps.write_text(out / RESULT, json.dumps({"ending": reason, "error": error}) + "\n")
 
 
 def leave_explored(out: Path, reason: str) -> None:
     """Leave in EXPLORE's folder why EXPLORE ended (a stop reason's value), for a FINAL that a later run of the
     session's process runs."""
-    (out / RESULT).write_text(json.dumps({"explored": reason}) + "\n", encoding=_UTF8)
+    steps.write_text(out / RESULT, json.dumps({"explored": reason}) + "\n")
 
 
 def leave_swept(out: Path, status: str, left: int = 0) -> None:
     """Leave in the sweep's folder how a run of the sweep ended (its report's status, or why it did not run), and
     how many points it ``left`` for want of time."""
-    (out / RESULT).write_text(json.dumps({"swept": status, "left": left}) + "\n", encoding=_UTF8)
+    steps.write_text(out / RESULT, json.dumps({"swept": status, "left": left}) + "\n")
 
 
 def _block_id(name: str, number: int) -> str:
@@ -202,7 +202,7 @@ def job_dir(spec: dict, job: dict) -> Path:
 
 
 def note_file(spec: dict, job: dict) -> None:
-    job_dir(spec, job).mkdir(parents=True, exist_ok=True)  # a phase is handed nothing: it starts from the directory
+    steps.make_dirs(job_dir(spec, job))  # a phase is handed nothing: it starts from the directory
 
 
 def command_of(spec: dict, state: dict, job: dict) -> str:

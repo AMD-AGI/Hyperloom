@@ -18,6 +18,7 @@ from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.session_flow import Standing
 from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import Awaited
+from hyperloom.workflow.tests.shared_record import not_the_groups, on_shared_storage
 
 PRELUDE, MAP, EXPLORE, FINAL = session_flow.PHASES
 WHY = "time_exhausted"
@@ -160,3 +161,17 @@ async def test_the_spec_is_written_once_and_the_record_can_be_read_by_the_runner
     said = capsys.readouterr().out
     assert f"{MAP}: exit 0" in said and f"{EXPLORE}: {WHY}" in said and f"{FINAL}: not ended" in said
     assert f"ended in {EXPLORE}" in said
+
+
+async def test_on_shared_storage_a_session_s_flow_is_the_group_s_whatever_the_umask(tmp_path: Path) -> None:
+    """A later leg may be another account of the session's group. It takes the nodes' lock at the flow's first pass,
+    books into the folders the first leg made and writes a round into its spec: none of them is the first leg's
+    alone."""
+    with on_shared_storage(tmp_path) as shared:
+        flow = session_flow.open_flow(shared / "MB-flow")
+
+        assert await _drive(flow, _Phases(ends=EXPLORE)) == 0
+        session_flow.add_round(flow)
+
+        assert (steps.nodes_dir(flow) / steps.POOL_LOCK).is_file() and steps.lock_file(flow).is_file()
+        assert not_the_groups(shared / "MB-flow") == []

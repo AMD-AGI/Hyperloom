@@ -135,6 +135,8 @@ class SessionPhases:
     _exploring = False
     #: The folder of the flow's job that the phase in flight runs as.
     _phase_folder: Path | None = None
+    #: Whether the session waits for a person's review of its agent map: that pause is not the session's time.
+    _reviewing = False
 
     async def _phases(self, budget: SessionBudget) -> SessionOutcome:
         """The phases of a session's first run, from PRELUDE on. The flow is told here whether the session is to be
@@ -247,11 +249,16 @@ class SessionPhases:
     async def _alive(self) -> None:
         """Write the session's clock beside its decision log, again and again while its flow is driven. A run that
         takes the session up after a kill reckons the time it was down from there, and not from a last decision
-        that may be minutes old (:func:`~hyperloom.scheduling.decisions.downtime_until`)."""
+        that may be minutes old (:func:`~hyperloom.scheduling.decisions.downtime_until`).
+
+        Nothing is written while the session waits for a person's review of its agent map. That pause does not count
+        against the session's time, and the session gives it back to itself only when the wait ends: one killed
+        while it waits is then down, by that reckoning, from the moment it asked, and the pause is not lost."""
 
         while True:
-            with contextlib.suppress(OSError):
-                await asyncio.to_thread(note_alive, self._layout.decisions, self._clock.now())
+            if not self._reviewing:
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(note_alive, self._layout.decisions, self._clock.now())
             await self._clock.sleep(ALIVE_SECONDS)
 
     async def _as_job(self, name: str, entry: Entry, ended: list[SessionOutcome], out: Path) -> int:

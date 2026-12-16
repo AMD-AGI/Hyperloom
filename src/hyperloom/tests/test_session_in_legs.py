@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ import pytest
 from hyperloom.scheduling import session_flow
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
+from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.scheduling.budget import SessionBudget
 from hyperloom.scheduling.decisions import DecisionKind
@@ -30,11 +32,16 @@ from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStatus, SessionS
 from hyperloom.tests import test_skeleton
 from hyperloom.tests.test_skeleton import (
     ONE_TEST_SECONDS,
+    OPENING,
     SETTINGS,
     START,
+    TINY_GPU_HOURS,
+    ScriptedCompletion,
     Stage,
     _decisions,
+    _merge_confirm_at_the_soft_stop,
     _recovery,
+    _regression_set_taking,
     _resumed,
     _slow_final,
     _stage,
@@ -137,6 +144,27 @@ async def test_a_leg_whose_time_is_over_in_final_cuts_final_and_the_next_leg_ent
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, FINAL, CLOSE], "no EXPLORE again"
 
 
+async def test_a_leg_whose_explore_ended_of_itself_waits_for_no_merge_past_the_hand_off_and_closes_inside_the_leg(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    # The judge stops the session while a merge's confirm runs. The confirm ends in its time, and the round's
+    # regression set then never does: with no leg, EXPLORE waits for that round up to the session's own deadline.
+    _merge_confirm_at_the_soft_stop(stage, ONE_TEST_SECONDS / 2)
+    _regression_set_taking(stage, asyncio.Event().wait)
+    hand_off = BUDGET.deadline - ONE_TEST_SECONDS / 2
+
+    _, outcome = await _leg(stage, hand_off)
+
+    stopped = [row for row in _decisions(stage) if row["kind"] == "judge"][-1]
+    assert float(str(stopped["at"])) + ONE_TEST_SECONDS < hand_off - GRACE, (
+        "the confirm had its time before the hand-off"
+    )
+    assert _handed_over(outcome) and outcome.final is None
+    assert stage.time.now() <= hand_off, "the session closed inside its leg, not at its own deadline"
+    assert await stage.repo.head(INTEGRATION_BRANCH) == await stage.root(), "the merge still being checked is given up"
+
+
 async def test_a_final_that_cannot_end_a_step_inside_its_leg_does_not_start_it_and_the_next_leg_carries_final_on(
     tmp_path: Path,
 ) -> None:
@@ -225,3 +253,46 @@ async def test_a_session_goes_through_as_many_legs_as_its_time_takes(tmp_path: P
     [explored] = [job for job in steps.latest_state(_flow(other))[1]["jobs"] if job["kind"] == EXPLORE]
     assert explored["handed_over"] == 2, "EXPLORE handed itself over once a leg"
     assert second is not middle
+
+
+async def test_a_session_handed_over_in_final_with_its_gpu_hours_spent_is_taken_up_by_the_next_leg_at_final(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    # EXPLORE ends for the GPU hours, as a session that ran its course, and FINAL's validation outlasts the leg.
+    stage.settings = replace(SETTINGS, max_gpu_hours=TINY_GPU_HOURS)
+    stage.judge = ScriptedCompletion([OPENING])
+    stage.toolbox_type = _slow_final(stage)
+    spent = SessionStopReason.GPU_HOURS_EXHAUSTED.value
+
+    _, outcome = await _leg(stage, BUDGET.deadline + 600.0)
+
+    assert _handed_over(outcome) and outcome.final is None, "exit 75: the next leg is a run --resume"
+    assert session_flow.standing(_flow(stage)) == (FINAL, spent), "EXPLORE ended for the GPU hours, and FINAL was cut"
+
+    _, finished = await _leg(stage, None, taken_up=True)
+
+    assert (finished.stop_reason, finished.error, finished.exit_code) == (SessionStopReason.GPU_HOURS_EXHAUSTED, "", 0)
+    assert finished.final is not None and finished.final.chosen is not None
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, FINAL, CLOSE], "no EXPLORE again"
+
+
+async def test_a_session_handed_over_in_explore_is_taken_up_by_the_next_leg_though_its_gpu_hours_are_spent(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+
+    _, outcome = await _leg(stage, START + 1000.0)
+
+    assert _handed_over(outcome) and session_flow.standing(_flow(stage)) == (EXPLORE, None)
+    # By the time the next leg starts, the session has spent all EXPLORE has: the hours ran out after EXPLORE's last
+    # look at them, which a manifest with fewer hours stands in for.
+    manifest = json.loads(stage.layout.manifest.read_text())
+    manifest["settings"]["max_gpu_hours"] = TINY_GPU_HOURS
+    stage.layout.manifest.write_text(json.dumps(manifest))
+
+    _, finished = await _leg(stage, None, taken_up=True)
+
+    assert (finished.stop_reason, finished.error, finished.exit_code) == (SessionStopReason.GPU_HOURS_EXHAUSTED, "", 0)
+    assert finished.final is not None and finished.final.chosen is not None
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, CLOSE, RESUME, EXPLORE, FINAL, CLOSE], "EXPLORE ended for the hours"

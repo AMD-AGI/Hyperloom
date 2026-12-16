@@ -20,6 +20,7 @@ import pytest
 from hyperloom.scheduling.conc_sweep import flow as sweep_flow
 from hyperloom.scheduling.conc_sweep.flow import SweepTest, new_flow, run_tests
 from hyperloom.workflow import planner, steps
+from hyperloom.workflow.tests.shared_record import not_the_groups, on_shared_storage
 
 #: The most a test waits for what must happen, in seconds: far above what it takes, and no part of what is held.
 PATIENCE = 60.0
@@ -171,6 +172,18 @@ async def test_each_run_has_a_folder_of_its_own_beside_the_earlier_ones(tmp_path
     assert await run_tests(second, _async(_measured)) == 0
     assert list(_state(second)["tests"]) == ["optimized-c16"]
     assert steps.load(second.workdir.parent / sweep_flow.SPEC_FILE, sweep_flow).spec == second.spec
+
+
+async def test_on_shared_storage_a_run_s_record_is_the_group_s_whatever_the_umask(tmp_path: Path):
+    """The session's next leg may be another account of its group, and it takes the sweep up in the runs' folder:
+    the run's own folder, its spec and what the tests left are the group's to write."""
+    with on_shared_storage(tmp_path) as shared:
+        flow = new_flow(shared / "runs", TESTS[:2], 1)
+
+        assert await asyncio.wait_for(run_tests(flow, _async(_measured)), PATIENCE) == 0
+
+        assert (flow.workdir.parent / sweep_flow.SPEC_FILE).is_file() and list(flow.workdir.rglob("test.json"))
+        assert not_the_groups(shared / "runs") == []
 
 
 def _async(measure):

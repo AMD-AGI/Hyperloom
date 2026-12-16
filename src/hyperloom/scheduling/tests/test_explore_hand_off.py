@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 
 """EXPLORE in a leg that is told its hand-off time: it ends no later than that time, says the leg's time is used up
-when that is the bound it ended at, and then waits for no merge; when its own end or a caller's cap comes first, and in
-a session told no hand-off time, it ends as it always did."""
+when that is the bound it ended at, and then waits for no merge; when its own end or a caller's cap comes first, it
+ends for its own time and waits for a merge only up to the hand-off; and in a session told no hand-off time, it ends
+as it always did."""
 
 from __future__ import annotations
 
@@ -14,9 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.scheduling.explore import ExploreWindow, clock_end, confirm_seconds, in_leg
+from hyperloom.scheduling.explore import EXPLORE_TICK_SECONDS, ExploreWindow, clock_end, confirm_seconds, in_leg
 from hyperloom.scheduling.stops import ABORTED_REASONS, COMPLETED_REASONS, SessionStopReason
-from hyperloom.scheduling.tests.loop_doubles import doubled_loop
+from hyperloom.scheduling.tests.loop_doubles import NotedIntegrator, doubled_loop
+from hyperloom.scheduling.tests.peer_fakes import VirtualClock
 from hyperloom.scheduling.tests.test_branches import NOW
 
 END = NOW + 120.0
@@ -35,6 +37,26 @@ def _window(hand_off: float = math.inf) -> ExploreWindow:
 
 def _never_merging() -> asyncio.Future[None]:
     return asyncio.get_running_loop().create_future()
+
+
+class _RoundThatDoesNotEnd(NotedIntegrator):
+    """An integrator whose round holds a merge test that outlasts the time it is given, and then a regression set
+    that outlasts the session."""
+
+    def __init__(self, noted: list[str], time: VirtualClock) -> None:
+        super().__init__(noted)
+        self._time = time
+
+    async def finish_round(self) -> None:
+        await super().finish_round()
+        await self._time.sleep(24 * 3600.0)
+
+    def unfinished(self) -> tuple[str, ...]:
+        return ("b01",)
+
+    async def withdraw_unfinished(self) -> bool:
+        self._noted.append("merge tests withdrawn")
+        return True
 
 
 def test_in_a_leg_explore_ends_no_later_than_the_hand_off() -> None:
@@ -69,10 +91,18 @@ def test_the_legs_time_is_neither_a_session_that_ran_its_course_nor_an_aborted_o
 
 
 def test_no_merge_is_waited_for_once_the_legs_time_is_used_up() -> None:
-    window = in_leg(_window(MIDWAY))
+    window, in_time = in_leg(_window(MIDWAY)), MIDWAY - TEST_SECONDS
 
-    assert confirm_seconds(window, OWN, MIDWAY, math.inf) == TEST_SECONDS
-    assert confirm_seconds(window, LEG, MIDWAY, math.inf) == 0.0
+    assert confirm_seconds(window, OWN, in_time, math.inf) == TEST_SECONDS
+    assert confirm_seconds(window, LEG, in_time, math.inf) == 0.0
+
+
+def test_a_merge_whose_test_would_end_past_the_hand_off_is_not_waited_for() -> None:
+    window = in_leg(_window(END + TEST_SECONDS - 1.0))
+
+    assert clock_end(window) is OWN, "EXPLORE's own end comes first, less than one test before the hand-off"
+    assert confirm_seconds(window, OWN, END, math.inf) == 0.0
+    assert confirm_seconds(window, OWN, END - 1.0, math.inf) == TEST_SECONDS, "a test that ends at the hand-off fits"
 
 
 async def test_the_loop_ends_at_the_hand_off_and_says_the_legs_time_is_used_up(tmp_path: Path) -> None:
@@ -125,6 +155,33 @@ async def test_explore_told_no_hand_off_time_ends_for_its_own_time_and_waits_for
     assert reason is OWN and loop.time.now() == END
     assert loop.noted[0] == "batch of 0 to start by +120"
     assert loop.noted[-3:] == ["exploration ended: time_exhausted", "confirm waited for", "integrator abandoned"]
+
+
+async def test_explore_that_ended_for_its_own_time_waits_for_no_merge_past_the_hand_off(tmp_path: Path) -> None:
+    loop = doubled_loop(tmp_path)
+
+    reason = await loop.explorer.run(_window(END + TEST_SECONDS - 1.0))
+
+    assert reason is OWN and loop.time.now() == END
+    assert loop.noted[-2:] == ["exploration ended: time_exhausted", "integrator abandoned"]
+    assert "confirm waited for" not in loop.noted, "its test would end a second past the hand-off"
+
+
+async def test_a_round_still_in_its_regression_set_is_left_a_tick_before_the_hand_off(tmp_path: Path) -> None:
+    loop = doubled_loop(tmp_path)
+    loop.explorer._integrator = _RoundThatDoesNotEnd(loop.noted, loop.time)  # type: ignore[assignment]
+    hand_off = END + 60.0
+
+    reason = await loop.explorer.run(_window(hand_off))
+
+    assert reason is OWN
+    assert loop.noted[-4:] == [
+        "confirm waited for",
+        "merge tests withdrawn",
+        "confirm waited for",
+        "integrator abandoned",
+    ], "the merge test got its time, was taken back, and the round went on in its regression set"
+    assert loop.time.now() == hand_off - EXPLORE_TICK_SECONDS, "and not the session's deadline, ten minutes on"
 
 
 @pytest.mark.parametrize("hand_off", [NOW, NOW - 30.0], ids=["now", "already past"])

@@ -196,7 +196,7 @@ from hyperloom.cli.options import (
 )
 from hyperloom.cli.power_options import establish_declared_power
 from hyperloom.cli.gpu_power_apply import restore_applied_settings
-from hyperloom.scheduling.close import SessionBusy
+from hyperloom.scheduling.close import SessionBusy, reported_status
 from hyperloom.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS, LlmCritic
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.conc_sweep.report import SETTLED
@@ -284,8 +284,8 @@ from hyperloom.session.environment import (
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome, SessionServices
 from hyperloom.session.specialist_reach import require_specialist_reach
 from hyperloom.scheduling import leg_lock, session_flow
-from hyperloom.scheduling.budget import leg_hand_off, leg_work_end
-from hyperloom.scheduling.stops import EXIT_HANDED_OVER, HANDED_OVER_REASONS, SessionStopReason
+from hyperloom.scheduling.budget import LEG_UNTIL_ENV, leg_hand_off, leg_work_end
+from hyperloom.scheduling.stops import EXIT_HANDED_OVER, HANDED_OVER_REASONS, SessionStatus, SessionStopReason
 from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import Awaited
 from hyperloom.session.settings import (
@@ -409,7 +409,7 @@ async def _run_session(
             end = leg_work_end(hand_off, settings.max_hours) if grant is None else grant.tests_end_by
             sweep = partial(sweep_closed, layout, settings, peer_factory, services)
             left = await _sweep_block(layout, sweep, end)
-    return _exit_after_sweep(outcome, left, hand_off)
+    return _exit_after_sweep(outcome.exit_code, left, hand_off)
 
 
 def _with_sweep_options(settings: RunSettings, concs: tuple[int, ...] | None, parallel: int | None) -> RunSettings:
@@ -455,15 +455,25 @@ async def _sweep_block(layout: SessionLayout, sweep: SweepRun, end: float | None
     return "".join(left)
 
 
-def _exit_after_sweep(outcome: SessionOutcome | None, left: str, hand_off: float) -> int:
-    """The exit code of a run once the session's conc sweep ran: the session's own (0 for a run of the sweep alone,
-    ``outcome`` ``None``), unless the sweep left points for want of the leg's time, which is a hand-over (75): the
-    session has ended, its sweep has not, and the next leg goes on with it. A sweep a stop signal cut hands
-    nothing over, though its block is pending too: the operator stopped it."""
+def _exit_after_sweep(own: int, left: str, hand_off: float) -> int:
+    """The exit code of a run once the session's conc sweep ran: the session's ``own`` (its outcome's; for a run of
+    the sweep alone the one its report gives, :func:`_reported_code`), unless the session ran its course and the
+    sweep left points for want of the leg's time, which is a hand-over (75): the session has ended, its sweep has
+    not, and the next leg goes on with it. A session that failed keeps its code whatever its sweep left: 75 would
+    have the next leg end the sweep, and a chain of legs would end with how the sweep went, a failed session read
+    as one that ran its course. A sweep a stop signal cut hands nothing over, though its block is pending too: the
+    operator stopped it."""
 
-    if left and left != _SWEEP_CANCELLED and math.isfinite(hand_off):
+    if not own and left and left != _SWEEP_CANCELLED and math.isfinite(hand_off):
         return EXIT_HANDED_OVER
-    return 0 if outcome is None else outcome.exit_code
+    return own
+
+
+def _reported_code(layout: SessionLayout) -> int:
+    """The exit code the closed session in ``layout`` ended with, read back from its report: 0 when it completed,
+    :data:`EXIT_FAILED` when it did not (:func:`~hyperloom.scheduling.close.reported_status`). Blocks."""
+
+    return 0 if reported_status(layout) is SessionStatus.COMPLETED else EXIT_FAILED
 
 
 async def sweep_closed(
@@ -542,19 +552,22 @@ def resume(
 
 def _sweep_leg(persisted: PersistedRun, ready: ReadySession, announce: SessionAnnouncer) -> int:
     """The conc sweep alone, over a closed session whose sweep is still to run, under the session's lock file: it
-    carries on from its own report and starts no point that would end past the leg's time. 0 once it left no
-    point for want of time, 75 when it did again, :data:`EXIT_BUSY` when another run holds the lock."""
+    carries on from its own report and starts no point that would end past the leg's time. The session's own exit
+    code, as its report gives it (:func:`_reported_code`): 0 for a session that ran its course once the sweep left
+    no point for want of time, and 75 when it did again; 1 for a session that failed, whatever the sweep left.
+    :data:`EXIT_BUSY` when another run holds the lock."""
 
     layout, settings = persisted.layout, persisted.settings
     with _lock_file(layout.final_only_lock) as held:
         if not held:
             return EXIT_BUSY
         announce(layout, settings.workload)
+        own = _reported_code(layout)  # read before the sweep: a report that does not say it starts no test
         hand_off = leg_hand_off(os.environ)
         sweep = partial(sweep_closed, layout, settings, ready.peer_factory, ready.services)
         with adopting_orphans():
             left = asyncio.run(_sweep_block(layout, sweep, leg_work_end(hand_off, settings.max_hours)))
-    return _exit_after_sweep(None, left, hand_off)
+    return _exit_after_sweep(own, left, hand_off)
 
 
 #: What a run over a session directory runs on the session it builds there, given how that session ended.
@@ -618,7 +631,7 @@ async def _run_leg(
             return outcome.exit_code
         end = leg_work_end(hand_off, persisted.settings.max_hours) if deadline_unix is None else deadline_unix
         sweep = partial(sweep_closed, layout, persisted.settings, ready.peer_factory, ready.services)
-        return _exit_after_sweep(outcome, await _sweep_block(layout, sweep, end), hand_off)
+        return _exit_after_sweep(outcome.exit_code, await _sweep_block(layout, sweep, end), hand_off)
     finally:
         logging.getLogger().removeHandler(handler)
         handler.close()
@@ -697,6 +710,21 @@ class HostedStart:
     stop_reason: Callable[[], str | None] | None = None
 
 
+#: What tells a run that it is a leg of a session: when the leg is over, its name, and the name of the leg before it.
+_LEG_VARIABLES = (LEG_UNTIL_ENV, leg_lock.LEG_ENV, leg_lock.LEG_BEFORE_ENV)
+
+
+def _take_no_leg() -> None:
+    """Drop from the environment what would tell this run that it is a leg (:data:`_LEG_VARIABLES`). A hosted run
+    is none: its host starts it again, and no later job runs ``run --resume`` over a session it handed over, so
+    one that took a leg's time would end for good with exit 75 and its session handed over to nobody. A grant's
+    runtime is not what keeps a hosted run from them: a host may state none."""
+
+    for name in _LEG_VARIABLES:
+        if os.environ.pop(name, None) is not None:
+            log.warning("hosted run: %s is set and ignored, a hosted run does not run in legs", name)
+
+
 def hosted_run() -> int:
     """``hosted run``: the session of the injected campaign spec, or the resume or finish of the one an earlier start
     of the run began; writes ``exit.json`` with ``final: true`` once CLOSE ran or when the run cannot be served."""
@@ -706,6 +734,7 @@ def hosted_run() -> int:
     # loads the operator's environment (load_operator_env).
     expand_custom_header_env_refs()
     host = take_host_info(os.environ, require=())
+    _take_no_leg()
     try:
         start = _hosted_start(host)
     except ValueError as exc:

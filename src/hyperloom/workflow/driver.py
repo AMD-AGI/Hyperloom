@@ -121,7 +121,7 @@ def one_pass(flow: Flow, k: int, state: dict, handles: dict, spawn_fn=None) -> b
         if cannot is not None:
             steps.write(out, cannot)
             continue
-        jdir.mkdir(parents=True, exist_ok=True)
+        steps.make_dirs(jdir)
         with steps.locked(jdir / "start.lock"):
             node = None if (jdir / steps.STARTED).is_file() else steps.try_claim(flow, job, doc)
             if node is not None:
@@ -203,10 +203,9 @@ def driving(flow: Flow, spawn_fn=None, max_loops: int | None = None, stop=None):
     """Hold the workdir for one driver, and give its drive as a function: each call makes passes until jobs are
     left running and returns ``None``, or returns the exit code when the drive is over. With the workdir held by
     another driver, the function returns ``EXIT_HELD`` at once."""
-    flow.workdir.mkdir(parents=True, exist_ok=True)
+    steps.make_dirs(flow.workdir)
     held = steps.lock_file(flow)
-    held.parent.mkdir(parents=True, exist_ok=True)
-    with open(held, "a") as lock:  # the kernel drops it when this process ends, however it ends
+    with steps.appending(held) as lock:  # the kernel drops it when this process ends, however it ends
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

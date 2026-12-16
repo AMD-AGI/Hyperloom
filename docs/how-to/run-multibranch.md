@@ -932,7 +932,10 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   stays what the session was started with: the frontier policy and the budget the RSI archive records still follow
   it, and the time the session has is `deadline` less `started_at`. GPU hours and LLM dollars are not given back: the
   session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
-  `--max-gpu-hours` nor `--max-llm-usd`.
+  `--max-gpu-hours` nor `--max-llm-usd`. A session that ended with the GPU hours EXPLORE has all spent is refused
+  a resume that would explore again (exit 2, naming the hours): finish it with `final-only`. It is not refused
+  where the resume runs no EXPLORE, FINAL alone over a session whose EXPLORE had ended, nor where a leg handed the
+  session over (see [A session across several legs](#a-session-across-several-legs)).
 - **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
   new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
@@ -983,7 +986,9 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   [Launcher contract](#launcher-contract).
 
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
-tree that wrote it.
+tree that wrote it. On another node than the one that measured the session's latest baseline, a session on this
+machine's cards measures its root and its integration head again there before FINAL, as a resume there does before
+it explores.
 
 ## A session across several legs
 
@@ -1022,7 +1027,10 @@ esac
   it as `MB-final-only.lock.left-by-<name>`. Without the names, or with another name, the next leg is refused as any
   run over a held session: exit 3, with a message that names the leg that holds the lock and says what takes it over.
 - **The hand-over:** one CLOSE grace before that time the session hands itself over. EXPLORE ends for the leg's
-  time, with no merge waited for: a keep whose merge the hand-over cut is merged by the next leg. FINAL starts no
+  time, with no merge waited for: a keep whose merge the hand-over cut is merged by the next leg. An EXPLORE that
+  ended sooner of itself (its own time, a stop of the judge) gives a merge the time of one test only where that test
+  ends by that same moment, and gives up a merge still in its regression set five seconds before it: FINAL then
+  reads the integration head without that merge. FINAL starts no
   step of its validation that it cannot end by that same moment, one CLOSE grace before the leg's time is over. A
   step is priced in tests as long as the session's longest root test: the reproduction is one, the sweep one for
   each of its concurrencies, the regression set one for every run it has still to make. With steps left FINAL has
@@ -1035,16 +1043,19 @@ esac
   hand-over; the sweep runs after the leg that ends the session.
 - **The sweep goes on across legs too.** In a session that is to be swept, the concurrency sweep is the last block
   of the session's flow, after `final`. In a leg that is told its time it starts no point that would end later
-  than one CLOSE grace before that time. With points left for want of time the command exits 75: the session has
-  ended, with its report and status as FINAL left them, and its sweep has not. The next leg is the same
+  than one CLOSE grace before that time. With points left for want of time the command exits 75 when the session
+  ran its course: the session has ended, with its report and status as FINAL left them, and its sweep has not. A
+  session that failed exits with its own code, 1, though its sweep left points: it is not carried on by legs for
+  its sweep, and the points stay left for a run that is asked for them. The next leg is the same
   `hyperloom run --resume DIR`: over a session whose phases are over and whose sweep is left it is admitted though
-  FINAL chose, runs the sweep alone, which carries on from its own report, and exits 0 once no point is left for
-  want of time, 75 when points are left again. A sweep a stop signal cut is left too, and the command then exits
-  with the session's own code, not 75. `--extend-hours` on a session whose sweep is left goes on with the session
-  instead, when FINAL chose nothing (a session that chose is refused, as before): the sweep that round left is
-  not run, and the round it then runs ends with a sweep of its own. A point that was measured and failed, or that
-  the toolbox refused, is not left: the command exits 0 with such a report, whose status may be `partial` or
-  `failed`, and `hyperloom conc-sweep DIR`, which works as before, is what tries a failed point again.
+  FINAL chose, runs the sweep alone, which carries on from its own report, and exits with the session's own code
+  as its report gives it: for a session that ran its course, 0 once no point is left for want of time and 75 when
+  points are left again; for one that failed, 1 either way. A sweep a stop signal cut is left too, and the command
+  then exits with the session's own code, not 75. `--extend-hours` on a session whose sweep is left goes on with
+  the session instead, when FINAL chose nothing (a session that chose is refused, as before): the sweep that round
+  left is not run, and the round it then runs ends with a sweep of its own. A point that was measured and failed,
+  or that the toolbox refused, is not left: such a report, whose status may be `partial` or `failed`, hands nothing
+  over, and `hyperloom conc-sweep DIR`, which works as before, is what tries a failed point again.
 - **A review in a leg:** a leg does not wait for a person. A session that reaches the review of its agent map
   before EXPLORE (a map given with `--agent-directions`, the review on) in a leg that is told its time writes
   `MB-review/REVIEW.md` and a pending `MB-review/review.json` and hands itself over at once: `stop_reason`
@@ -1061,7 +1072,9 @@ esac
   validation on from the steps that ended, on the same node; on another node the tests are run again. The
   deadline moves by the time the session was down, as at any resume, so the wait between two legs is not spent:
   `--extend-hours` is allowed and is only for giving the session more time than `--max-hours` gave it. A session has
-  as many legs as its time takes.
+  as many legs as its time takes. The GPU hours EXPLORE has under `--max-gpu-hours` keep no leg from taking the
+  session up: where they are spent, FINAL alone needs none, and an EXPLORE that goes on ends for them at its first
+  look and FINAL runs.
 - **Exit 75 means the next leg and nothing else:** submit the next job, with the same command for every later
   job, until the command exits with another code (with the reason `review_awaited`, get the decision first). That
   holds for a chain to the end of its sweep. A leg that
@@ -1178,7 +1191,7 @@ two.
 | 1 | The session failed or was stopped, or the environment kept it from starting |
 | 2 | A usage error |
 | 3 | Another process holds the session |
-| 75 | The leg's time was used up, or the leg reached a review, before the work was over: the session handed itself over and has not ended, or it has ended and its concurrency sweep has points left. The next leg carries it on with `hyperloom run --resume` (see [A session across several legs](#a-session-across-several-legs)) |
+| 75 | The leg's time was used up, or the leg reached a review, before the work was over: the session handed itself over and has not ended, or it ran its course and its concurrency sweep has points left. The next leg carries it on with `hyperloom run --resume` (see [A session across several legs](#a-session-across-several-legs)) |
 
 Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
 the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a
