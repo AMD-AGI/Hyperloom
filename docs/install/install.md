@@ -497,5 +497,5 @@ the Claude CLI.
 
 Then run all Hyperloom commands inside that container with
 `docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" ...`,
-using `PYTHONPATH="$REPO_ROOT/src"` so the source checkout is importable. Use the
+using `PYTHONPATH="$REPO_ROOT/src:$REPO_ROOT/hyperloom/libs"` so the source checkout is importable. Use the
 same launch prompt as bare metal above.

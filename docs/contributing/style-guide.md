@@ -225,7 +225,7 @@ Run it locally without installing the project:
 
 ```bash
 pip install "import-linter==2.15"
-PYTHONPATH=src lint-imports --no-cache
+PYTHONPATH=src:hyperloom/libs lint-imports --no-cache
 ```
 
 ### Type checking (mypy)
