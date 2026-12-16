@@ -687,14 +687,15 @@ run that round again. `Launch.forced_acceptance` stays.
 | `inference_suite.contracts.GoldenUse` | removed |
 | `ServerConfig.golden`, `Launch.golden_use`, `Launch.golden` | removed; `Launch.base.golden_al` is the golden layer |
 
-### Required: the sealed runner's lock is `src/inference_suite/runner.lock`
+### Required: the sealed runner's lock is `hyperloom/workload/agentx/inference_suite/runner.lock`
 
 `requirements/runner.lock` and `requirements/runner-cp314.lock` are deleted.
 The sealed measurement runner installs the suite's own lock,
-`src/inference_suite/runner.lock` (`runner-cpXY.lock` for a Python version that
-has its own), which lm-eval already installed from. A script or image build
-that installed from a `requirements/` copy names the `src/inference_suite/`
-file. The lock's path is part of what a runner cache entry is built from, so
+`hyperloom/workload/agentx/inference_suite/runner.lock` (`runner-cpXY.lock` for a
+Python version that has its own), which lm-eval already installed from. A script
+or image build that installed from a `requirements/` copy names the
+`hyperloom/workload/agentx/inference_suite/` file. The lock's path is part of
+what a runner cache entry is built from, so
 each existing runner cache entry is rebuilt once, on the first session that
 uses it after the upgrade; that first start is slower.
 

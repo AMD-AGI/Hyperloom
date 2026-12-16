@@ -180,9 +180,10 @@ it.
   applies the base's golden layer whenever the base has one, as before. See
   [Upgrade](reference/upgrade.md#required-an-inference-suite-config-or-launch-names-no-golden-use).
 
-- **The sealed runner installs from `src/inference_suite/runner.lock`.** The duplicate `requirements/runner.lock` and
+- **The sealed runner installs from `hyperloom/workload/agentx/inference_suite/runner.lock`.** The duplicate
+  `requirements/runner.lock` and
   `requirements/runner-cp314.lock` are deleted; each runner cache entry is rebuilt once, on the first session that
-  uses it. See [Upgrade](reference/upgrade.md#required-the-sealed-runners-lock-is-srcinference_suiterunnerlock).
+  uses it. See [Upgrade](reference/upgrade.md#required-the-sealed-runners-lock-is-hyperloomworkloadagentxinference_suiterunnerlock).
 
 - **A hosted campaign spec's `multibranch` fields are checked with the rest of the spec.** The scalar fields of
   `multibranch` are typed by the spec validator and `contracts/campaign_spec.v1.schema.json`: a malformed one is
