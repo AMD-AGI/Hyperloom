@@ -20,7 +20,7 @@ decides what lands, and an LLM judge decides which branches to grow or stop.
 | Session phases, branches, specialists, judge and rule gate | [`docs/conceptual/optimization-loop.md`](docs/conceptual/optimization-loop.md) |
 | Profiling → trace digest → kernel value chain | [`docs/reference/kernel-execution-path.md`](docs/reference/kernel-execution-path.md) |
 | Benchmark rounds: base launch resolution, server lifecycle, run directory, `report.json` | [`docs/reference/inference-suite.md`](docs/reference/inference-suite.md) |
-| Agent instructions: launching and watching a session | [`hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md`](hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md) |
+| Agent instructions: launching and watching a session | [`hyperloom/skills/hyperloom-run/SKILL.md`](hyperloom/skills/hyperloom-run/SKILL.md) |
 | Workflow & PR process | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | Style, module layout, tests, shell/YAML, commit hygiene, REUSE, local setup | [`docs/contributing/style-guide.md`](docs/contributing/style-guide.md) |
 | PR checklist / AI review prompt | [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md), [`.github/copilot-instructions.md`](.github/copilot-instructions.md) |

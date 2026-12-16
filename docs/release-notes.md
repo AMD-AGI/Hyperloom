@@ -1319,10 +1319,10 @@ it.
   **Breaking** for a script, image, prompt or document that names a file of the
   package by its path in a checkout: `src/hyperloom/...` is now
   `hyperloom/program/hyperloom/...`, the install scripts
-  (`host_setup/assets/install.sh`) and the `hyperloom-run` skill's page among
-  them, and a checkout is installed again after it is updated. The import name,
-  the commands and a wheel install are unchanged. See
-  [Upgrade](reference/upgrade.md).
+  (`host_setup/assets/install.sh`) among them; the pages of the `hyperloom-setup`
+  and `hyperloom-run` skills are in `hyperloom/skills/`; and a checkout is
+  installed again after it is updated. The import name, the commands and a wheel
+  install are unchanged. See [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.1 release
 

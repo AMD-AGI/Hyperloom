@@ -412,7 +412,7 @@ longer written by `hyperloom setup` or read: delete the line from `.env`. A
 prompt or launcher that names the old file, or `@${HYPERLOOM_SKILL_PATH}`, loads
 the `hyperloom-run` skill by name instead. A wheel install puts it in
 `.agents/skills/`, `.claude/skills/` and `.cursor/skills/`; a source checkout
-loads `@hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md`. The demo skill
+loads `@hyperloom/skills/hyperloom-run/SKILL.md`. The demo skill
 `hyperloom-qwen3-14b-fp8-12h-forge` is removed; `hyperloom-qwen3-8b-3h`,
 `hyperloom-qwen3-14b-fp8-12h` and `hyperloom-custom-advanced` launch
 `hyperloom run` through `hyperloom-run`.
@@ -477,15 +477,17 @@ and `hyperloom.host_setup.check`.
 
 Only a source checkout is concerned: a wheel install keeps every path it had.
 The package's folder moved from `src/hyperloom/` to
-`hyperloom/program/hyperloom/` with every file below it. Its import name is
-still `hyperloom`, and the commands, their options, output and exit codes are
-unchanged. A script, image, prompt or document that names a file of the package
-by its path in a checkout has to name the new one:
+`hyperloom/program/hyperloom/` with every file below it but the pages of the two
+skills, `hyperloom-setup` and `hyperloom-run`, which are in `hyperloom/skills/`.
+Its import name is still `hyperloom`, and the commands, their options, output
+and exit codes are unchanged. A script, image, prompt or document that names a
+file of the package by its path in a checkout has to name the new one:
 
 | Before | Now |
 |---|---|
 | `src/hyperloom/host_setup/assets/install.sh`, and the scripts beside it | `hyperloom/program/hyperloom/host_setup/assets/install.sh` |
-| `@src/hyperloom/skills/hyperloom-run/SKILL.md` | `@hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md` |
+| `@src/hyperloom/skills/hyperloom-run/SKILL.md` | `@hyperloom/skills/hyperloom-run/SKILL.md` |
+| `src/hyperloom/skills/hyperloom-setup/SKILL.md` | `hyperloom/skills/hyperloom-setup/SKILL.md` |
 | any other `src/hyperloom/...` | `hyperloom/program/hyperloom/...` |
 
 The old paths are gone, not forwarded: `bash` reports `No such file or

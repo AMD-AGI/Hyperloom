@@ -8,7 +8,7 @@ myst:
 
 This is the single authoritative reference for credentials and
 environment configuration in Hyperloom. If any other document
-(`README.md`, `hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md`,
+(`README.md`, `hyperloom/skills/hyperloom-run/SKILL.md`,
 `docs/how-to/run-multibranch.md`) appears to contradict this
 page, this page wins. Open an issue against the contradicting file.
 

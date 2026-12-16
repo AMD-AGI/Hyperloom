@@ -59,7 +59,7 @@ With the agent still opened in the same workspace, run:
 ```
 
 This command runs the setup skill installed from
-[`hyperloom/program/hyperloom/skills/hyperloom-setup/SKILL.md`](../../hyperloom/program/hyperloom/skills/hyperloom-setup/SKILL.md).
+[`hyperloom/skills/hyperloom-setup/SKILL.md`](../../hyperloom/skills/hyperloom-setup/SKILL.md).
 
 The setup skill is interactive. It creates or updates `.env` in the current
 workspace, records the selected run scenario, and stops before launching an
@@ -440,7 +440,7 @@ With that in place, open the repository root in the agent and paste a launch
 prompt, filling in your workload and configuration:
 
 ```text
-Use the hyperloom-run skill (@hyperloom/program/hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
+Use the hyperloom-run skill (@hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
