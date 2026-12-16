@@ -242,7 +242,11 @@ How to run it (in a pod too) and what it shows is in the [Inspector](../inspecto
    hyperloom run --resume "$SESSION_DIR" --extend-hours 2
    ```
    Without `--extend-hours` the session has only the time it had left when
-   it stopped. Or finish it now, FINAL and CLOSE alone:
+   it stopped, and past its deadline it ends at once as `time_exhausted`,
+   with no FINAL. A session whose EXPLORE had ended and whose FINAL was cut
+   does not explore again and is not ended that way: its resume runs FINAL
+   alone, which the deadline does not cut. Or finish it now, FINAL and CLOSE
+   alone:
    ```bash
    hyperloom final-only "$SESSION_DIR"
    ```

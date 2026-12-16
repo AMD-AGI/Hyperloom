@@ -941,7 +941,9 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
   test and the CLOSE grace) the leg has no EXPLORE and goes straight to FINAL, and once the deadline has passed, as
   for a session that ended `time_exhausted` before FINAL, the leg ends at once as `time_exhausted` again with no
-  FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
+  FINAL. Give `--extend-hours`, or finish the session with `final-only`. A session whose EXPLORE had ended and whose
+  FINAL was cut gets no such WARNING, whatever time it has left: its resume enters at FINAL, which the deadline does
+  not cut, and the log says that the run goes on with FINAL alone. The resumed leg starts on the integration
   head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Hosted:** a session measured in a grant's sandboxes is resumed by a restart of its hosted run, not by
   `run --resume`. Its budget counts from the original start, for `--max-hours` as for `--max-gpu-hours`: the deadline

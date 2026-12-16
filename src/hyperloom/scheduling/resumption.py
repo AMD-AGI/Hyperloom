@@ -49,6 +49,8 @@ logger = logging.getLogger(__name__)
 RESUME_READER = "resume-check"
 #: What the log says of a resume over a session that has ended and has only its conc sweep left.
 SWEEP_ALONE = "this run goes on with the sweep alone"
+#: And of a resume over a session whose EXPLORE had ended and whose FINAL was cut.
+FINAL_ALONE = "this run goes on with FINAL alone"
 
 
 @dataclass(frozen=True)
@@ -303,7 +305,9 @@ class ResumeDeadline:
 def resume_deadline(layout: SessionLayout, now: float, extend_hours: float | None = None) -> ResumeDeadline:
     """The deadline ``run --resume`` resumes the session in ``layout`` up to at ``now``: the one its manifest holds,
     moved by the time the session was down and by ``extend_hours``, its ``--extend-hours``. Logs it with the time it
-    leaves, and a warning when that leaves EXPLORE none. GPU hours are not given back: the session reads what it
+    leaves, and a warning when that leaves EXPLORE none. A session whose EXPLORE had ended and whose FINAL was cut
+    is warned of nothing: its run enters at FINAL, which the deadline does not cut, and the log says that the run
+    goes on with FINAL alone, whatever time is left. GPU hours are not given back: the session reads what it
     spent from its blackboard. A session that has ended and has only its conc sweep left (:func:`only_sweep_left`),
     resumed with no more time asked for, has no deadline to move: the log says that the run goes on with the sweep
     alone, and the deadline is the session's own."""
@@ -328,7 +332,11 @@ def resume_deadline(layout: SessionLayout, now: float, extend_hours: float | Non
     baseline = baseline_decision(read_jsonl(layout.decisions))
     assert baseline is not None, "resumable_run admits a session only once PRELUDE recorded its baseline decision"
     budget = SessionBudget(manifest.started_at, until - manifest.started_at)
-    if until <= now:
+    if session_flow.final_is_next(layout.flow):
+        logger.info(
+            "the session's EXPLORE had ended and its FINAL was cut: %s, which the deadline does not cut", FINAL_ALONE
+        )
+    elif until <= now:
         logger.warning(
             "the session's deadline has passed, so this leg ends at once as time_exhausted, with no EXPLORE and no"
             " FINAL: give --extend-hours to explore further, or finish the session with final-only"
@@ -351,6 +359,7 @@ def _hours(seconds: float) -> str:
 
 __all__ = [
     "RESUME_READER",
+    "FINAL_ALONE",
     "SWEEP_ALONE",
     "PersistedRun",
     "ResumeDeadline",
