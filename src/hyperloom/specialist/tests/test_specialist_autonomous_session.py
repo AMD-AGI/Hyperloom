@@ -2431,28 +2431,42 @@ def _retracting(keeps: tuple[int, ...]) -> Component:
     return Component(keeps=keeps, retracts=FINDING, retracting_keep=2, flags=STEADY, started=started, tail=1.0)
 
 
-async def _landed_in_turn(rig: Rig, tmp_path: Path, landed: int) -> list[TestRequest]:
+async def _landed_in_turn(
+    rig: Rig, tmp_path: Path, landed: int, first_import_seconds: float = 10.0
+) -> list[TestRequest]:
     """Every import of a component agent's run, each measured once the one before was judged: the first ``landed`` of
-    them committed on the branch, the rest recorded only."""
+    them committed on the branch, the rest recorded only. The first import is waited for ``first_import_seconds``.
+
+    A failure here ends the session it started. Left running, the session is ended by the close of the test's event
+    loop, which cancels every task at once and waits for them all with no limit; a task that is starting a child at
+    that moment (the session runs git most of the time) then never ends, and the test's worker stands."""
 
     gate = LocalBlackboard(tmp_path / "blackboard", Writer(Role.GATE, "gate"))
     await rig.session.preflight()
     running = asyncio.create_task(rig.session.run())
-    while not running.done():
-        count = len(rig.toolbox.requests)
-        await _until(lambda: len(rig.toolbox.requests) > count or running.done(), "the next import")
-        if len(rig.toolbox.requests) > count:
-            request = rig.toolbox.requests[count]
-            request_id = request.request_id or ""
-            await rig.toolbox_blackboard.write_result(result(request_id))
-            made = None
-            if count < landed:
-                recipe = apply(await rig.repo.read_recipe(request.parent_commit), request.delta)
-                made = await rig.repo.commit(BRANCH, request.parent_commit, recipe, request_id)
-            conclusion = Conclusion.COMMITTED if made else Conclusion.RECORDED_ONLY
-            await gate.write_judgement(JudgementWrite(request_id, judgement(-3.0, (request_id,)), conclusion, made))
-    with pytest.raises(SessionFinished):
-        await asyncio.wait_for(running, 10)
+    try:
+        while not running.done():
+            count = len(rig.toolbox.requests)
+            seconds = 10.0 if count else first_import_seconds
+            await _until(lambda: len(rig.toolbox.requests) > count or running.done(), "the next import", seconds)
+            if len(rig.toolbox.requests) > count:
+                request = rig.toolbox.requests[count]
+                request_id = request.request_id or ""
+                await rig.toolbox_blackboard.write_result(result(request_id))
+                made = None
+                if count < landed:
+                    recipe = apply(await rig.repo.read_recipe(request.parent_commit), request.delta)
+                    made = await rig.repo.commit(BRANCH, request.parent_commit, recipe, request_id)
+                conclusion = Conclusion.COMMITTED if made else Conclusion.RECORDED_ONLY
+                judged = JudgementWrite(request_id, judgement(-3.0, (request_id,)), conclusion, made)
+                await gate.write_judgement(judged)
+        with pytest.raises(SessionFinished):
+            await asyncio.wait_for(running, 10)
+    finally:
+        if not running.done():
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+            await rig.session.stop()
     return rig.toolbox.requests
 
 
@@ -2499,7 +2513,9 @@ async def test_a_retraction_goes_alone_after_the_keep_it_was_made_on_and_before_
     rig = await _rig(tmp_path, _retracting((256, 512, 768)), start_seconds=0.2)
     rig.toolbox.refusals = [Backpressure(BRANCH, 1, 1)] * 40
 
-    first, retraction, after = await _landed_in_turn(rig, tmp_path, landed=2)
+    # Every refusal falls on the first import, and each refused submit computes the keep's patch again with git: some
+    # 250 git commands have to fit in the wait for that import.
+    first, retraction, after = await _landed_in_turn(rig, tmp_path, landed=2, first_import_seconds=60.0)
 
     assert "+max_num_seqs = 256" in rig.patch(first) and "-max_num_seqs = 256" in rig.patch(retraction)
     assert "+max_num_seqs = 768" in rig.patch(after)
