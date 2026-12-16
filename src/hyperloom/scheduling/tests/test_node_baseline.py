@@ -11,7 +11,7 @@ The bench's first leg merges ``c1`` onto the root. The session then moves to a n
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -126,6 +126,38 @@ async def test_the_root_and_the_head_measured_again_are_what_the_next_merge_is_j
     assert [(row["kind"], row["detail"]["root"], row["detail"]["head"]) for row in logged] == [
         (DecisionKind.PRELUDE.value, bench.root, head)
     ]
+
+
+async def test_the_snapshot_reads_each_value_against_the_baseline_of_the_node_it_was_measured_on(
+    tmp_path: Path,
+) -> None:
+    """What the exports read: the head at its value measured again, over this node's baseline; ``c2``, recorded on
+    the first node and not measured again, over the first node's; and for a test asked for before the move, the
+    head's value and the root's baseline as that test was judged against them."""
+
+    bench, head, c2 = await _moved_after_a_merge(tmp_path)
+    observer = bench.handle(Role.OBSERVER)
+    on_the_first = await observer.snapshot()
+    moved_at = bench.clock()
+
+    await _node_baseline(bench).measure(bench.root)
+
+    snapshot = await observer.snapshot()
+    first, here = snapshot.baselines
+    assert snapshot.value_of(head) == (await observer.recorded_value(head)).values
+    assert snapshot.value_of(head)[GRADED_OUTPUT] == pytest.approx(C1 * NODE)
+    assert snapshot.value_of(head, moved_at) == on_the_first.value_of(head)
+    assert snapshot.value_of(c2) == on_the_first.value_of(c2), "no test measured it again"
+    assert (snapshot.baseline_of(head), snapshot.baseline_of(c2), snapshot.baseline_of(bench.root)) == (
+        here,
+        first,
+        here,
+    )
+    assert on_the_first.baseline_of(head) == first == on_the_first.baseline
+    assert (snapshot.value_of(bench.root), snapshot.value_of(bench.root, moved_at)) == (here.values, first.values)
+    assert (snapshot.baseline_of(head, moved_at), snapshot.baseline_of(bench.root, moved_at)) == (first, first)
+    at_one_time = tuple(replace(record, requested_at=0.0) for record in snapshot.records)
+    assert replace(snapshot, records=at_one_time).baseline_of(c2) == here, "where the tests do not tell: the latest"
 
 
 async def test_a_session_that_merged_nothing_measures_its_root_alone(tmp_path: Path) -> None:

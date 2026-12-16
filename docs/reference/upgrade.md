@@ -2796,6 +2796,8 @@ session's baseline was measured on more than one node. A reader that refuses unk
 
 A resume on another node than the one that measured the baseline measures the root and the integration head again
 there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
+What CLOSE hands on after such a move (the record it writes to the Recipe KB, the search tree and the experience
+records) reads each recorded value over the baseline of the leg that recorded it, never over another node's.
 
 A `final-only` on another node than the one that measured the session's latest baseline measures the root and the
 integration head again there too, before FINAL, so the gains it reports are over a baseline of its own node. This

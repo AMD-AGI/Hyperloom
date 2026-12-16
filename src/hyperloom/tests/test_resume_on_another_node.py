@@ -18,21 +18,26 @@ from typing import Any
 
 import pytest
 
+from hyperloom.blackboard.knowledge.recipe_writeback import GAIN_METRIC, KB_METRIC
+from hyperloom.blackboard.rsi.archive import tree_from_snapshot
+from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
+from hyperloom.recipe_kb.models import RemoteWriteResult
 from hyperloom.rulegate.inferencex import BASELINE_TESTS
 from hyperloom.scheduling import resumption
 from hyperloom.scheduling.node_baseline import BASELINE_MEASURED_AGAIN
 from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
 from hyperloom.scheduling.roster import final_quota
 from hyperloom.scheduling.stops import SessionStopReason
-from hyperloom.scheduling.tests.peer_fakes import BASE_IMAGE_DIGEST, Curves, LeasingToolbox
+from hyperloom.scheduling.tests.peer_fakes import BASE_IMAGE_DIGEST, Curves, LeasingToolbox, OneChampionKB
 from hyperloom.session.manifest import read_manifest
 from hyperloom.tests.test_skeleton import (  # noqa: F401
     CONC,
     CURVES,
+    EXPLORED,
     SCRIPTS,
     SETTINGS,
     Stage,
@@ -139,16 +144,42 @@ def _baseline_tests(stage: Stage, resumed: Stage) -> list[Any]:
     return [test for test in asked if test.purpose is Purpose.BASELINE]
 
 
-async def _finish_on(stage: Stage, node: str, reads: Curves | None = None, **on: Any) -> tuple[Stage, Any]:
+class TakingKB(OneChampionKB):
+    """A Recipe KB that holds no champion and takes every write: ``written`` is the knowledge it was handed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.written: list[dict[str, Any]] = []
+
+    def search_identities(self, **_: Any) -> dict[str, Any]:
+        return {"items": [], "next_offset": None}
+
+    def write_if_better(
+        self, canonical_id: str, session_id: str, bundle: Any, profile: object, **options: object
+    ) -> RemoteWriteResult:
+        self.written.append(dict(bundle.knowledge))
+        return RemoteWriteResult("written", "", canonical_id, session_id)
+
+
+async def _finish_on(
+    stage: Stage, node: str, reads: Curves | None = None, kb: OneChampionKB | None = None, **on: Any
+) -> tuple[Stage, Any]:
     """Finish the session ``stage`` left with ``final-only`` on ``node``, where every test reads ``reads`` when it is
-    given: the stage of that run and its outcome. ``on`` is :func:`_on`'s."""
+    given, its CLOSE writing to ``kb``: the stage of that run and its outcome. ``on`` is :func:`_on`'s."""
 
     persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
     recovery = _recovery(stage, persisted.settings)
-    recovery.toolbox_type = _on(node, **on)
+    recovery.toolbox_type, recovery.recipe_kb = _on(node, **on), kb
     if reads is not None:
         recovery.measured = recovery.explored = reads
     return recovery, await recovery.finish(persisted.ended)
+
+
+def _tree_gains(snapshot: Any) -> dict[str, list[float]]:
+    """What each commit gained in the session's search tree, by branch."""
+
+    tree = tree_from_snapshot(snapshot, GRADED_OUTPUT)
+    return {branch.name: [commit.gain_pct for commit in branch.commits] for branch in tree.branches}
 
 
 def _reading(curves: Curves, reads: float) -> Curves:
@@ -268,8 +299,8 @@ async def test_a_final_only_on_another_node_than_the_latest_baselines_measures_i
     root, head = await stage.root(), await stage.repo.head(INTEGRATION_BRANCH)
     assert head != root, "the first leg merged its branch's commit"
 
-    at_the_end = {**CURVES, MERGED: dict.fromkeys(CURVES[MERGED], HEAD_AT_THE_END)}
-    recovery, outcome = await _finish_on(resumed, FIRST, at_the_end)
+    at_the_end, taking = {**CURVES, MERGED: dict.fromkeys(CURVES[MERGED], HEAD_AT_THE_END)}, TakingKB()
+    recovery, outcome = await _finish_on(resumed, FIRST, at_the_end, taking)
 
     again = _baseline_tests(resumed, recovery)
     assert len(again) == BASELINE_TESTS and {test.parent_commit for test in again} == {root}
@@ -284,6 +315,52 @@ async def test_a_final_only_on_another_node_than_the_latest_baselines_measures_i
     assert ended["baseline"]["output_throughput"] == pytest.approx(ROOT_VALUE), "this node's, not the other's 900"
     assert ended["final"]["output_throughput"] == pytest.approx(HEAD_AT_THE_END)
     assert ended["final"]["gain_pct"] == pytest.approx(-1.0), "under this node's root, not 10 % over the other's"
+    [written] = taking.written
+    assert (written[KB_METRIC], written[GAIN_METRIC]) == (pytest.approx(HEAD_AT_THE_END), pytest.approx(-1.0))
+    gains = _tree_gains(await stage.handle(Role.OBSERVER).snapshot())
+    assert gains[INTEGRATION_BRANCH] == [pytest.approx(-1.0)], "the head as this node measured it again, over its root"
+    assert gains["b01"] == [pytest.approx(4.0)], "the branch's commit, 1040 over the 1000 of the leg that recorded it"
+
+
+async def test_a_session_resumed_on_a_slower_node_hands_on_the_value_and_the_gain_final_measured_there(
+    tmp_path: Path,
+) -> None:
+    """Stopped in FINAL on one node with ``c1`` merged at 1040 over a baseline of 1000, and resumed on a node that
+    reads 0.9x: the head measures 936 there over a baseline of 900. The Recipe KB is handed that value and its
+    +4.0 %, and the search tree reads each commit over the baseline of the node it was recorded on: no figure
+    divides one node's value by the other node's baseline."""
+
+    stage = _stage(tmp_path)
+    stage.scripts, stage.toolbox_type = SCRIPTS, _cut_in_final_on(stage, FIRST)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    head, c2 = await stage.repo.head(INTEGRATION_BRANCH), await stage.repo.head("b02")
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed, taking = _resumed(stage, persisted.settings), TakingKB()
+    resumed.toolbox_type, resumed.recipe_kb = _on(OTHER), taking
+    resumed.measured, resumed.explored = _reading(CURVES, SLOWER), _reading(EXPLORED, SLOWER)
+
+    outcome = await resumed.resume(persisted.ended)
+
+    assert (outcome.error, outcome.exit_code) == ("", 0)
+    final = outcome.final
+    assert final is not None and final.chosen is not None and final.chosen.commit == head
+    check = final.chosen_check
+    assert check is not None and (check.curve[CONC], check.gain_pct) == (pytest.approx(936.0), pytest.approx(4.0))
+    [written] = taking.written
+    assert (written[KB_METRIC], written[GAIN_METRIC]) == (pytest.approx(936.0), pytest.approx(4.0))
+    ended = json.loads((stage.layout.reports / "session_breakdown.json").read_text())["outcome"]
+    assert (ended["final"]["output_throughput"], ended["final"]["gain_pct"]) == (
+        pytest.approx(936.0),
+        pytest.approx(4.0),
+    )
+    snapshot = await stage.handle(Role.OBSERVER).snapshot()
+    first, here = snapshot.baselines
+    assert (first.values[GRADED_OUTPUT], here.values[GRADED_OUTPUT]) == (pytest.approx(1000.0), pytest.approx(900.0))
+    assert snapshot.value_of(head)[GRADED_OUTPUT] == pytest.approx(936.0)
+    assert (snapshot.baseline_of(head), snapshot.baseline_of(c2)) == (here, first)
+    gains = _tree_gains(snapshot)
+    assert gains[INTEGRATION_BRANCH] == [pytest.approx(4.0)], "936 over this node's 900"
+    assert gains["b02"] == [pytest.approx(6.0)], "1060 over the first node's 1000"
 
 
 async def test_a_final_only_on_the_node_of_the_latest_baseline_measures_no_baseline_again(tmp_path: Path) -> None:

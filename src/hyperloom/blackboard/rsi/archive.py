@@ -361,9 +361,10 @@ def _directions(
 
 @dataclass(frozen=True)
 class _TreeReading:
-    """What every branch of one session's search tree is read against: its gains off ``metric`` from the baseline
-    value ``anchor``, its times from ``start``, each branch's tests, the Recipe KB champions built on another image
-    whose replays it tested, and the commits whose merge failed."""
+    """What every branch of one session's search tree is read against: its gains off ``metric``, each from the
+    baseline its commit's value is read against and from the latest baseline's value ``anchor`` where that one records
+    none, its times from ``start``, each branch's tests, the Recipe KB champions built on another image whose replays
+    it tested, and the commits whose merge failed."""
 
     snapshot: BlackboardSnapshot
     metric: str
@@ -374,8 +375,13 @@ class _TreeReading:
     merge_failed: frozenset[str] = frozenset()
 
     def gain(self, commit_id: str) -> float:
+        """What a commit's recorded value gained over the baseline of the node it was measured on
+        (:meth:`~hyperloom.contracts.blackboard.records.BlackboardSnapshot.baseline_of`)."""
+
         value = self.snapshot.value_of(commit_id).get(self.metric)
-        return (value / self.anchor - 1.0) * 100.0 if value else 0.0
+        own = self.snapshot.baseline_of(commit_id)
+        anchor = (own.values.get(self.metric) if own is not None else None) or self.anchor
+        return (value / anchor - 1.0) * 100.0 if value else 0.0
 
     def branch(self, node: BranchNode) -> TreeBranch:
         view, start, tests = self.snapshot.lineage, self.start, self.tests.get(node.branch, ())
