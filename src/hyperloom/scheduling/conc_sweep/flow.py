@@ -46,7 +46,7 @@ from typing import Any
 
 from hyperloom.workflow import driver, steps
 from hyperloom.workflow.steps import Flow
-from hyperloom_common.shared_storage import make_shared_dirs
+from hyperloom_common.shared_storage import make_shared_dirs, share_new_directory
 
 logger = logging.getLogger(__name__)
 
@@ -122,8 +122,8 @@ def job_dir(spec: dict[str, Any], job: dict[str, Any]) -> Path:
 def note_file(spec: dict[str, Any], job: dict[str, Any]) -> None:
     """What a job is handed before it starts: its test, as a file in its folder."""
     out = job_dir(spec, job)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "test.json").write_text(json.dumps(job["test"], indent=2) + "\n", encoding=UTF8)
+    steps.make_dirs(out)
+    steps.write_text(out / "test.json", json.dumps(job["test"], indent=2) + "\n")
 
 
 def command_of(spec: dict[str, Any], state: dict[str, Any], job: dict[str, Any]) -> str:
@@ -199,7 +199,8 @@ def new_flow(runs: Path, tests: Sequence[SweepTest], at_once: int) -> Flow:
     make_shared_dirs(runs)
     made = [int(path.name[4:]) for path in runs.glob("run-*") if path.name[4:].isdigit()]
     run = runs / f"run-{max(made, default=0) + 1}"
-    run.mkdir()
+    run.mkdir()  # new: a run takes no other's folder
+    share_new_directory(run)
     spec = {
         "name": "conc sweep",
         "_workdir": str(run / "work"),
@@ -317,9 +318,7 @@ async def _job(out: Path, test: SweepTest, run_test: RunTest, ended: Callable[[]
     except Exception:
         logger.exception("conc_sweep: the test %s failed in the sweep itself", test.name)
     finally:
-        tmp = out / "rc.tmp"
-        tmp.write_text(f"{code}\n", encoding=UTF8)
-        os.replace(tmp, out / "rc")
+        steps.write_text(out / "rc", f"{code}\n")
         ended()
 
 

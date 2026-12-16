@@ -54,7 +54,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from hyperloom.workflow.steps import HANDED_OVER
+from hyperloom.workflow.steps import HANDED_OVER, make_dirs, write_text
 
 ENDED, FAILED = "ended", "failed"
 #: The keys of a step's result that the run's state keeps, for a spec that lists none (``keep``).
@@ -134,13 +134,13 @@ def note_file(spec: dict, job: dict) -> None:
     """What a step is handed before it starts: its job's config, as a file in its folder. For a step that needs
     another, the config also names that one's folder (``_needs``), where the step finds how it ended."""
     out = job_dir(spec, job)
-    out.mkdir(parents=True, exist_ok=True)
+    make_dirs(out)
     ids = [block["id"] for block in spec["_flow"]]
     block = spec["_flow"][ids.index(job["point"])]
     config = dict(block["config"])
     if "needs" in block:
         config["_needs"] = str(job_dir(spec, {"id": f"s{ids.index(block['needs'])}-{block['needs']}"}))
-    (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding=UTF8)
+    write_text(out / "config.json", json.dumps(config, indent=2) + "\n")
 
 
 def argv_of(spec: dict, job: dict) -> list[str]:
@@ -257,7 +257,7 @@ def unmet(needs: Path, out: Path) -> int | None:
     except (OSError, ValueError):
         result = {}
     result = result if isinstance(result, dict) else {}
-    (out / RESULT).write_text(json.dumps({**result, "not_run": why}, indent=2) + "\n", encoding=UTF8)
+    write_text(out / RESULT, json.dumps({**result, "not_run": why}, indent=2) + "\n")
     print(f"not run: {why}", file=sys.stderr)
     return code
 
@@ -271,7 +271,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True, help="the step's folder")
     a = ap.parse_args(argv)
     out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
+    make_dirs(out)
     needs = json.loads(Path(a.config).read_text(encoding=UTF8)).get("_needs")
     code = unmet(Path(str(needs)), out) if needs is not None else None
     if code is not None:
@@ -301,12 +301,12 @@ def inline(spec: dict, node: str, command: str) -> _Ran:
     at = words.index(MODULE)
     argv = words[at + 1 : at + 7]  # the job's module, the kind, and the two options with their values
     out = Path(argv[-1])
-    out.mkdir(parents=True, exist_ok=True)
+    make_dirs(out)
     try:
         code = main(argv)
     except SystemExit as stopped:
         code = stopped.code if isinstance(stopped.code, int) else 1
-    (out / "rc").write_text(f"{code}\n", encoding=UTF8)
+    write_text(out / "rc", f"{code}\n")
     return _Ran()
 
 

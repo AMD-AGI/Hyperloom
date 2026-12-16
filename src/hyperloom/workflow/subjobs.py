@@ -73,7 +73,7 @@ def _open(job: Path, to: str) -> None:
 def tell(job: Path, word: dict) -> None:
     """Record a word the opened job in ``job`` was told, after those it was told before."""
     _open(job, "tell")
-    with open(job / WORDS, "a", encoding=steps.UTF8) as words:
+    with steps.appending(job / WORDS) as words:
         words.write(json.dumps(_stamped({"at": steps.now()}, word)) + "\n")
 
 

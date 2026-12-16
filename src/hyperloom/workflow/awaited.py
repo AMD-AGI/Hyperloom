@@ -33,7 +33,6 @@ A caller that holds the workdir by a rule of its own takes no lock of the driver
 from __future__ import annotations
 
 import asyncio
-import os
 import shlex
 import traceback
 from collections.abc import Awaitable, Callable, Mapping
@@ -56,9 +55,7 @@ def command(kind: str, out: Path) -> str:
 
 
 def _leave_rc(out: Path, code: int) -> None:
-    tmp = out / f"{RC}.tmp"
-    tmp.write_text(f"{code}\n", encoding=steps.UTF8)
-    os.replace(tmp, out / RC)
+    steps.write_text(out / RC, f"{code}\n")
 
 
 class _Noted:
@@ -108,12 +105,12 @@ class Awaited:
         return code
 
     async def _run(self, kind: str, out: Path) -> None:
-        out.mkdir(parents=True, exist_ok=True)
+        steps.make_dirs(out)
         (out / ERROR).unlink(missing_ok=True)  # of an earlier run of this job, which this run replaces
         try:
             code = int(await self._entries[kind](out) or 0)
         except Exception:
-            (out / ERROR).write_text(traceback.format_exc(), encoding=steps.UTF8)
+            steps.write_text(out / ERROR, traceback.format_exc())
             raise
         _leave_rc(out, code)
 

@@ -50,7 +50,6 @@ import contextlib
 import fcntl
 import json
 import os
-import secrets
 import signal
 import subprocess
 import sys
@@ -62,6 +61,7 @@ from types import ModuleType
 from typing import NamedTuple
 
 from hyperloom.workflow import planner as planners
+from hyperloom_common.shared_storage import child_umask, make_shared_dirs, open_shared_append, write_shared_bytes
 
 EXIT_CHANGED, EXIT_WAITING = 2, 3
 #: No node is left for the jobs that wait: launches failed on every one.
@@ -234,20 +234,40 @@ def read(path) -> dict:
 
 def write(path, doc: dict) -> None:
     """Write a record whole or not at all: a temporary file of its own (two writers never share one), then a
-    rename."""
+    rename. The record is the group's where its folder lies on shared storage (:func:`write_text`): the driver
+    that carries a flow on may be another account of the group than the one that began it."""
+    write_text(path, json.dumps(doc, indent=1) + "\n")
+
+
+def write_text(path, text: str) -> None:
+    """Write a file whole or not at all, with the folders above it that are missing: a record, and a file of a
+    few words (a job's exit code, a node's claim, a note for a person). On shared storage the file is the group's
+    to write whatever the umask, and so are the folders made for it
+    (:func:`~hyperloom_common.shared_storage.write_shared_bytes`); anywhere else both are what the umask leaves
+    them, as a plain create's are."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}-{secrets.token_hex(8)}.tmp")
-    tmp.write_text(json.dumps(doc, indent=1) + "\n", encoding=UTF8)
-    os.replace(tmp, path)
+    make_shared_dirs(path.parent)
+    write_shared_bytes(path, text.encode(UTF8))
+
+
+def make_dirs(path) -> Path:
+    """Make a folder of the record, with the folders above it that are missing: the group's on shared storage
+    (:func:`~hyperloom_common.shared_storage.make_shared_dirs`), as the umask leaves them anywhere else."""
+    return make_shared_dirs(Path(path))
+
+
+def appending(path):
+    """A file opened for appending, made when it is missing with the folders above it: the group's on shared
+    storage (:func:`~hyperloom_common.shared_storage.open_shared_append`), so the next account of the group
+    opens it too. A lock's file, and a file a job is told words in."""
+    return os.fdopen(open_shared_append(Path(path), make_parents=True), "a", encoding=UTF8)
 
 
 @contextlib.contextmanager
 def locked(path: Path):
     """A lock the kernel releases when its holder dies. It holds between processes of one host: the steps all run
-    where the driver runs."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a") as f:
+    where the driver runs. Its file is the group's on shared storage, so the next account can take the lock too."""
+    with appending(path) as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         try:
             yield
@@ -333,9 +353,15 @@ def launch_line(spec: dict, node: str, command: str) -> str:
 
 
 def spawn(spec: dict, node: str, command: str):
-    """Start a job on a node: the spec's launch line, in a session of its own, so it outlives this step."""
+    """Start a job on a node: the spec's launch line, in a session of its own, so it outlives this step. Where
+    the flow's folder is shared storage the line is started under the umask that leaves what a job makes there
+    the group's too (:func:`~hyperloom_common.shared_storage.child_umask`). That reaches a job the line runs on
+    this machine and under the umask it was given: not one it starts elsewhere, or under a umask of its own."""
     return subprocess.Popen(
-        ["bash", "-c", launch_line(spec, node, command)], stdin=subprocess.DEVNULL, start_new_session=True
+        ["bash", "-c", launch_line(spec, node, command)],
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+        umask=child_umask(Path(spec["_workdir"])),
     )
 
 
@@ -416,7 +442,7 @@ def past_bound(flow: Flow, job: dict, rec: dict, handle, hours) -> Looked:
             )
         return Looked(None, rec, handle)
     if not (jdir / "rc").exists():
-        (jdir / "rc").write_text("124\n")
+        write_text(jdir / "rc", "124\n")
     return Looked({"rc": 124, "why": f"over its bound of {hours} h ({rec['stopping']})"}, rec, handle)
 
 
@@ -606,7 +632,7 @@ def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
             return mine[0] if mine[0] in usable else None
         for n in want:
             if n not in held and n in usable and n not in avoid:
-                (pool / f"{n}.claim").write_text(me)
+                write_text(pool / f"{n}.claim", me)
                 return n
     return None
 
@@ -656,7 +682,7 @@ def chain(flow: Flow, state: dict, closing: dict, first: dict, spawn_fn=None):
     when it had been started before."""
     node, holder = first["ran_on"], str(flow.planner.job_dir(flow.spec, first))
     jdir = flow.planner.job_dir(flow.spec, closing)
-    jdir.mkdir(parents=True, exist_ok=True)
+    make_dirs(jdir)
     job = {**closing, "node": node, "ran_on": node}
     with locked(jdir / "start.lock"):
         if (jdir / STARTED).is_file():  # this step ran before: the closing job has its node, or had it
@@ -664,7 +690,7 @@ def chain(flow: Flow, state: dict, closing: dict, first: dict, spawn_fn=None):
             return None
         pool = nodes_dir(flow)
         with locked(pool / POOL_LOCK):
-            (pool / f"{node}.claim").write_text(str(jdir))
+            write_text(pool / f"{node}.claim", str(jdir))
         return launch(flow, job, state, spawn_fn, note=False)[1]
 
 
@@ -686,8 +712,7 @@ def gate(flow: Flow, rnd: int, out) -> int:
         f"Round {rnd} waits for a go-ahead. {st['booked']}/{st['of']} booked so far.\n"
         f"To go on: write {go} (who, and a word why), then run the flow again.\n"
     )
-    waiting.parent.mkdir(parents=True, exist_ok=True)
-    waiting.write_text(msg, encoding=UTF8)
+    write_text(waiting, msg)
     print(msg, file=sys.stderr)
     return EXIT_WAITING
 
@@ -803,7 +828,7 @@ def handover(flow: Flow, job: dict, rec: dict) -> dict:
     write(jdir / TRIES, {**had, "handed_over": count, "handed_over_on": [*(had.get("handed_over_on") or []), node]})
     most = getattr(flow.planner, "MAX_HANDOVERS", MAX_HANDOVERS)
     if count > most:
-        (jdir / "rc").write_text(f"{HANDED_OVER_TOO_OFTEN}\n")
+        write_text(jdir / "rc", f"{HANDED_OVER_TOO_OFTEN}\n")
         return {"rc": HANDED_OVER_TOO_OFTEN, "why": f"it handed itself over {count} times, and {most} is the most"}
     os.replace(jdir / STARTED, jdir / f"handover-{count}.json")  # that launch's record is set aside
     os.replace(jdir / "rc", jdir / f"handover-{count}.rc")
@@ -893,7 +918,7 @@ def _without_rc(flow: Flow, job: dict, launch: Launch, spawn_fn=None) -> Looked:
     # learns nothing from it.
     if "pid" not in rec and handle is None and age > LAUNCH_GRACE_S and not (jdir / JOB_LOG).exists():
         if not (jdir / "rc").exists():
-            (jdir / "rc").write_text("125\n")
+            write_text(jdir / "rc", "125\n")
         return Looked({"rc": 125, "why": "the launch was lost: a launch record, and no job"}, rec, handle)
     if age > 3600 * float(bound):
         return past_bound(flow, job, rec, handle, bound)
@@ -943,7 +968,7 @@ def job(flow: Flow, jid: str, out, poll: float = POLL_S, spawn_fn=None) -> int:
     doc = plan_of(flow, k)
     job = dict(next(j for j in doc["jobs"] if j["id"] == jid))
     jdir = p.job_dir(spec, job)
-    jdir.mkdir(parents=True, exist_ok=True)
+    make_dirs(jdir)
     state = read(state_before(flow, k))
     cannot = ready(flow, doc, job, state)
     if cannot is not None:
