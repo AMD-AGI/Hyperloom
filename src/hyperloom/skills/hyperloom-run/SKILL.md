@@ -546,6 +546,12 @@ above it:
   the time that was left when the session stopped, and a session past its deadline ends
   at once as `time_exhausted`. GPU hours and LLM dollars already spent are not given
   back.
+  One resume is for a session that has ended: without `--extend-hours`, over a session
+  that closed after FINAL and whose concurrency sweep is still to run (it never started,
+  a stop cut it, or a leg's time left points), the command runs the sweep alone, which can
+  take hours on the GPUs, and exits with the session's own code, or 75 where a leg's time
+  leaves points again. Give it only when that sweep is wanted. A session that chose in
+  FINAL and has no sweep left is refused (exit 2).
 - **Finish** runs FINAL and CLOSE alone over a session that ended before FINAL, a killed
   one included; its exit code stays what that session earned:
 
