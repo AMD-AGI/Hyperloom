@@ -2782,7 +2782,7 @@ unknown keys must accept both.
 
 ### Recommended: `run --resume` goes on from where the session stood
 
-`hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed in five places:
+`hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed in six places:
 
 * **It enters at FINAL alone** when the session's EXPLORE had ended and its FINAL was cut. Before, it ran EXPLORE
   again first, and ended at once with no FINAL when the deadline had passed; `final-only` was the way to finish
@@ -2798,6 +2798,10 @@ unknown keys must accept both.
 * **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
   minute apart. Before, it also got back the time between its last decision and the kill. A session that was
   stopped is as before.
+* **A merge test an earlier run left with no answer is offered once more on its head.** A run that ends takes its
+  merge tests back. Before, each commit whose merge test was running then was not offered again on that
+  integration head, and waited for another merge to move the head with its gain never measured, or measured once
+  and never landed.
 
 A resume on another node than the one that measured the baseline measures the root and the integration head again
 there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
