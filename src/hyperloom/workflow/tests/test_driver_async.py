@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shlex
 from pathlib import Path
 
 import pytest
@@ -124,8 +123,7 @@ async def test_a_job_may_run_as_a_task_of_the_loop_and_is_booked_when_it_has_end
     started: list[str] = []
 
     def as_a_task(spec: dict, node: str, command: str) -> _Task:
-        words = shlex.split(command)
-        argv = words[words.index(fixed.MODULE) + 1 :][:6]
+        argv = fixed.step_argv(spec, command)
         out = Path(argv[-1])
 
         async def job() -> None:

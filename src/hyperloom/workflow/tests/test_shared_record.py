@@ -14,8 +14,11 @@ too. Anywhere else a record is what the umask leaves it, as it was.
 from __future__ import annotations
 
 import json
+import stat
 import types
 from pathlib import Path
+
+import pytest
 
 from hyperloom.workflow import __main__ as runner
 from hyperloom.workflow import awaited, driver, fixed, planner, steps
@@ -83,15 +86,20 @@ async def test_the_record_of_jobs_the_caller_awaits_is_the_group_s_with_its_lock
         assert not_the_groups(flow.workdir) == []
 
 
-def test_what_a_launched_job_makes_in_its_folder_is_the_group_s_too(tmp_path):
+@pytest.mark.parametrize("launch", ["{command}", "umask 077; {command}"], ids=["here", "under-a-umask-of-its-own"])
+def test_what_a_launched_job_makes_in_its_folder_is_the_group_s_too(tmp_path, launch):
+    """Also where the launch line starts the step under a umask of its own, as an account on another machine has
+    one: the step's script sets the umask of a child that writes shared storage. The script itself is executed,
+    so it alone is not the group's to write: the group reads it, and the next account replaces it whole."""
     with on_shared_storage(tmp_path) as shared:
         said = {"id": "a", "kind": "say", "config": {"say": "a said"}}
-        flow = steps.load(_spec(shared, [said], launch="{command}"), fixed)
+        flow = steps.load(_spec(shared, [said], launch=launch), fixed)
 
         assert driver.run(flow, POLL) == 0
 
         folder = fixed.job_dir(flow.spec, fixed.plan_block(flow.spec, {}, 0)[0])
         assert {"rc", "result.json", steps.JOB_LOG} <= {path.name for path in folder.iterdir()}
+        assert stat.S_IMODE((folder / "step.sh").stat().st_mode) == 0o644
         assert not_the_groups(flow.workdir) == []
 
 

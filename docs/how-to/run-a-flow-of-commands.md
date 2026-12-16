@@ -146,10 +146,11 @@ the step's command and `{node}` for the node's name; `launch_by_node` gives one 
 
 - **On the machine `run` was started on:** `"nodes": ["here"]` and `"launch": "{command}"`. The name is only a
   name.
-- **Elsewhere:** a line such as `"ssh {node} {command}"`, or a queue's client. The step's command is run by the
-  Python that runs `hyperloom workflow run`, at that Python's path, so the place a line reaches needs the same
-  installation at the same path, and the flow's `workdir` and every path the configs name on storage both places
-  see.
+- **Elsewhere:** a line such as `"ssh {node} {command}"`, or a queue's client. The step's command is one simple
+  command, `bash` and a script in the step's folder (`step.sh`), so the whole step runs where the line takes it.
+  The script runs the step by the Python that runs `hyperloom workflow run`, at that Python's path, so the place
+  a line reaches needs `bash`, the same installation at the same path, and the flow's `workdir` and every path
+  the configs name on storage both places see.
 - **The environment:** a step's command inherits the environment of its launch line. With `{command}` alone that
   is the environment `hyperloom workflow run` was started in, so set what the commands read (the variables that
   name the image, `QUARK_ROOT`, the LLM credentials) before `run`.
@@ -196,6 +197,7 @@ where `<n>` counts the steps from 0:
 | File | What it holds |
 |---|---|
 | `config.json` | The step's config as it was handed over; for a step that `needs` another, also that step's folder (`_needs`) |
+| `step.sh` | What the step's command runs: the step's job, with its output to `job.log` and its exit code to `rc` |
 | `job.log` | What the step's command printed |
 | `rc` | The step's exit code, written when it ended |
 | `result.json` | What the step left |

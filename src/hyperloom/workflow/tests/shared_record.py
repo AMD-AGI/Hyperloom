@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from hyperloom.workflow import fixed
 from hyperloom_common.shared_storage import SHARED_DIR_MODE, SHARED_FILE_MODE
 from hyperloom_common.tests.fs_modes import setgid_dir, umasked
 
@@ -42,13 +43,19 @@ def _modes(root: Path) -> Iterator[tuple[Path, int]]:
         yield path, stat.S_IMODE(path.lstat().st_mode)
 
 
+def _on_shared_storage(path: Path) -> int:
+    """The mode ``path`` has on shared storage: a folder ``2775`` and a file ``664``, but a step's script, which
+    is executed: the group reads it and never writes it (``644``)."""
+    if path.is_dir():
+        return SHARED_DIR_MODE
+    return fixed.SCRIPT_MODE if path.name == fixed.SCRIPT else SHARED_FILE_MODE
+
+
 def not_the_groups(root: Path) -> list[str]:
     """What at or below ``root`` another account of the group could not carry on with: every folder that is not
-    ``2775`` and every file that is not ``664``, each with the mode it has."""
+    ``2775`` and every file that is not ``664`` (a step's script: ``644``), each with the mode it has."""
     return [
-        f"{path.relative_to(root.parent)} {mode:o}"
-        for path, mode in _modes(root)
-        if mode != (SHARED_DIR_MODE if path.is_dir() else SHARED_FILE_MODE)
+        f"{path.relative_to(root.parent)} {mode:o}" for path, mode in _modes(root) if mode != _on_shared_storage(path)
     ]
 
 
