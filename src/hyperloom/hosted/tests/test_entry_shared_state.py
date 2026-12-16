@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -78,22 +79,24 @@ def _leg(accounts: Accounts, uid: int, name: str, env: dict[str, str], installer
     return accounts.run(uid, f"import sys\nsys.argv[1:] = [{json.dumps(leg)!r}]\n{_LEG}", umask=0o077)
 
 
-def _reaches_the_checkout(accounts: Accounts) -> bool:
+def _imports_the_app(accounts: Accounts) -> None:
+    """The other account imports what a leg imports. The test is skipped where that account cannot reach the checkout
+    or run this interpreter, so a failure here is of the test's own making: the path it gives a leg."""
     probe = (
         f"import sys\nsys.dont_write_bytecode = True\nsys.path[:0] = {_ROOTS!r}\n"
         "import hyperloom.hosted.entry, hyperloom.scheduling.hosted_run\n"
     )
-    try:
-        accounts.run(accounts.second, probe)
-    except AssertionError:
-        return False
-    return True
+    accounts.run(accounts.second, probe)
 
 
 def test_a_leg_of_another_account_of_the_group_takes_over_everything_the_previous_leg_left_in_the_state_dir():
     with other_accounts() as accounts:
-        if not _reaches_the_checkout(accounts):
-            pytest.skip("the other accounts cannot read this checkout or its interpreter's packages")
+        for source in map(Path, _ROOTS):
+            if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (source, *source.parents)):
+                pytest.skip(f"another account cannot reach this checkout's {source}")
+        if accounts.python != sys.executable:
+            pytest.skip(f"another account cannot run {sys.executable}, whose environment holds the project's packages")
+        _imports_the_app(accounts)
         first, second = accounts.first, accounts.second
         state, user_data = accounts.shared_dir("state"), accounts.shared_dir("user-data")
         spec = accounts.root / "campaign.json"

@@ -11,6 +11,7 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -261,6 +262,12 @@ def test_a_launch_by_a_uid_that_cannot_search_its_home_goes_on_without_what_lies
     drop = ["setpriv", "--reuid", "65534", "--regid", "65534", "--clear-groups"] if as_root else []
     if as_root and shutil.which("setpriv") is None:
         pytest.skip("needs setpriv to run as another uid")
+    if as_root:
+        for root in roots:
+            if any(not directory.stat().st_mode & stat.S_IXOTH for directory in (root, *root.parents)):
+                pytest.skip(f"the other uid cannot reach this checkout's {root}")
+        if subprocess.run([*drop, sys.executable, "-I", "-c", "pass"], capture_output=True).returncode != 0:
+            pytest.skip(f"the other uid cannot run {sys.executable}")
     base = Path(tempfile.mkdtemp(prefix="hl-unsearchable-"))
     home, ws = base / "home", base / "ws"
     try:
@@ -272,9 +279,12 @@ def test_a_launch_by_a_uid_that_cannot_search_its_home_goes_on_without_what_lies
             os.chown(ws, 65534, 65534)
             os.chown(ws / "worktree", 65534, 65534)
         env = {"PATH": os.defpath, "HOME": str(home), "PYTHONPATH": os.pathsep.join(map(str, roots))}
-        reached = subprocess.run([*drop, sys.executable, "-c", "import hyperloom"], env=env, capture_output=True)
-        if reached.returncode != 0:
-            pytest.skip(f"this interpreter or tree cannot be run as the other uid: {reached.stderr[-300:]!r}")
+        # The uid reaches the checkout and runs this interpreter (the test is skipped above where it does not), so
+        # an import that fails is of this test's own making: the path it gives the child. It imports a module of
+        # the package: a folder named like the package answers ``import hyperloom`` by itself.
+        probe = [*drop, sys.executable, "-c", "import hyperloom.specialist.launch.launch_env"]
+        reached = subprocess.run(probe, env=env, capture_output=True, text=True)
+        assert reached.returncode == 0, reached.stderr
         home.chmod(0o700 if as_root else 0)
         done = subprocess.run(
             [*drop, sys.executable, "-c", _LAUNCH_AS_IT_IS, str(home), str(ws)],

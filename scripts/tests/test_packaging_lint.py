@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import shutil
 import subprocess
 from collections.abc import Callable
 from fnmatch import fnmatchcase
@@ -212,16 +213,15 @@ def _tracked_package_assets() -> list[str]:
     folder of packages."""
     assert _REPO_ROOT is not None
     roots = _roots()
-    try:
-        result = subprocess.run(
-            ["git", "ls-files", *(root.as_posix() for root in roots)],
-            cwd=_REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-    except (OSError, subprocess.CalledProcessError) as exc:
-        pytest.skip(f"git is required to enumerate tracked assets: {exc}")
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed: the tracked assets cannot be listed")
+    if not (_REPO_ROOT / ".git").exists():
+        pytest.skip(f"{_REPO_ROOT} is not a git repository: the tracked assets cannot be listed")
+    # In a repository, with git, the listing is owed: a failure of it is one, and no reason to skip.
+    result = subprocess.run(
+        ["git", "ls-files", *(root.as_posix() for root in roots)], cwd=_REPO_ROOT, capture_output=True, text=True
+    )
+    assert result.returncode == 0, f"git could not list the tracked files: {result.stderr.strip()}"
     listing = result.stdout.split()
     assets = []
     for entry in listing:
