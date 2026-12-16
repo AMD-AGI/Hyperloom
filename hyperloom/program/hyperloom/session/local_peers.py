@@ -7,10 +7,8 @@ service, the specialist runtime on them and the MCP service that serves the spec
 :func:`local_peers` builds them inside the session directory: the repository at ``MB-repo``, the toolbox's
 sandboxes, archive, submit log and measurement points under ``MB-toolbox``, and the patch and kernel files its
 environment compiler reads, like the repository, from the session's blob store at ``MB-blobs``. The MCP service listens on loopback for the whole session and hands every toolbox call to the loop the peers were built
-on; its learnings tool recalls this session's learnings, past sessions' learnings from the Experience KB
-``HYPERLOOM_KB_URL`` names and past sessions' lessons from the RSI lesson pool (:func:`specialist_recall`), and the
-briefs recall past sessions' tests from that Experience KB too
-(:func:`~hyperloom.session.experience_kb.experience_readers`). Every test is measured on a
+on; its learnings tool recalls this session's learnings and past sessions' lessons from the RSI lesson pool
+(:func:`specialist_recall`). Every test is measured on a
 :class:`MeasurementHost`: the :class:`ToolboxBackend` its tests run on -- this machine's cards
 (:class:`LocalCards`), or the host's sandbox service for a hosted session
 (:class:`~hyperloom.scheduling.hosted_peers.HostedSandboxes`) --, the image ``HYPERLOOM_ACTIVE_IMAGE_REF``
@@ -70,13 +68,11 @@ from hyperloom.blackboard.rsi.cases import CasePool, session_cases
 from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.lessons import LessonPool
 from hyperloom.blackboard.rsi.menu import session_menus
-from hyperloom.blackboard.knowledge.recall import ExperienceReader
 from hyperloom.repo.git_repo import GitExperimentRepo
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate.regression import RegressionSet, ReproRunner
 from hyperloom.rulegate.rules import AgentXRule, InferenceXRule, Rule, ScriptableRule
 from hyperloom.rulegate.service import GateService
-from hyperloom.session.experience_kb import experience_readers
 from hyperloom.session.launch_isolation import announce_launch_isolation, launch_isolation
 from hyperloom.session.peers import MeasuredSetup, PeerFactory, Peers, PeerSetup, PeersUnavailable
 from hyperloom.session.peers import require_ready_cards
@@ -419,12 +415,11 @@ def _canonical(out_dir: Path, workload: Workload, host: MeasurementHost, frozen:
     return replace(canonical, pinned_envs=workload.pinned_envs)
 
 
-def specialist_recall(reports: Path, learnings: ExperienceReader | None = None) -> LessonRecall:
-    """The specialists' learnings recall: this session's learnings, then past sessions' learnings ``learnings`` reads
-    from the Experience KB and past sessions' lessons from the RSI lesson pool beside the environment's archive, each
-    retrieval logged in ``reports``."""
+def specialist_recall(reports: Path) -> LessonRecall:
+    """The specialists' learnings recall: this session's learnings and past sessions' lessons from the RSI lesson pool
+    beside the environment's archive, each retrieval logged in ``reports``."""
 
-    return LessonRecall(learnings, pool=LessonPool.from_env(), log=RetrievalLog(reports / LEARNINGS_LOG))
+    return LessonRecall(pool=LessonPool.from_env(), log=RetrievalLog(reports / LEARNINGS_LOG))
 
 
 class MeasuredSession(NamedTuple):
@@ -675,15 +670,11 @@ def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None
 
 def _specialist_briefs(setup: PeerSetup, repo: GitExperimentRepo) -> SessionBriefs:
     """The briefs the session's specialists are given, read as an observer of the blackboard, with their learnings
-    recall (:func:`specialist_recall`) and past sessions' tests from the environment's Experience KB."""
+    recall (:func:`specialist_recall`)."""
 
-    readers = experience_readers(setup.workload.kind)
-    learnings = specialist_recall(setup.layout.reports, readers.learnings)
     return SessionBriefs(
         LocalBlackboard(setup.layout.blackboard, Writer(Role.OBSERVER, BRIEFS_READER)),
-        experiences=readers.tests,
-        metric=setup.workload.metric,
-        learnings=learnings,
+        learnings=specialist_recall(setup.layout.reports),
         repo=repo,
         stack_slot=repo.stack_kernel_slot,
         menus=session_menus(setup.workload.metric, setup.layout.reports, setup.source_changes),

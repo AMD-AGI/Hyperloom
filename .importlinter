@@ -51,7 +51,7 @@ layers =
     hyperloom.rounds
     hyperloom.agents
     hyperloom.contracts
-    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service
+    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.workflow

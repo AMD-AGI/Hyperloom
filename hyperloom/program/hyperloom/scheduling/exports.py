@@ -4,9 +4,7 @@
 """The CLOSE exports: the Recipe KB write-back of the final choice, the session's knowledge and the session breakdown.
 
 They read a blackboard that no longer changes. The write-back goes first, reading the patch and kernel files of the
-chosen commit's recipe from the session's blob store, then the blackboard's knowledge steps (the Experiences and the
-specialists' learnings to the Experience KB ``HYPERLOOM_KB_URL`` names, none without it
-(:func:`~hyperloom.session.experience_kb.close_targets`), and the search tree to the
+chosen commit's recipe from the session's blob store, then the blackboard's knowledge steps (the search tree to the
 archive, marking the replays of the champions PRELUDE prepared from another image), because the breakdown records both
 outcomes next to the chosen commit's recipe and how FINAL chose it; once the search tree is archived, the scheduler's
 LLM proposes one change to the scheduling playbook into the pool beside the archive (:func:`author_playbook`) and
@@ -53,9 +51,8 @@ from hyperloom.blackboard.rsi.authoring import author_playbook
 from hyperloom.blackboard.rsi.lesson_curation import curate_lessons
 from hyperloom.blackboard.rsi.archive import ARCHIVED, TreeArchive
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
-from hyperloom.blackboard.rsi.knowledge_close import CloseStep, KnowledgeClose, close_knowledge
+from hyperloom.blackboard.rsi.knowledge_close import CloseStep, CloseTargets, KnowledgeClose, close_knowledge
 from hyperloom.scheduling.decisions import stage_reached, stopped_at
-from hyperloom.session.experience_kb import close_targets
 from hyperloom.scheduling.final import FinalChoice
 from hyperloom.scheduling.integrator import ConflictLoss
 from hyperloom.session.layout import SessionLayout
@@ -207,8 +204,8 @@ class ExportServices:
 class SessionExports:
     """Exports one stopped session into ``layout``, through ``services``.
 
-    ``metric`` is the recorded-value metric and ``budget_seconds`` the session's budget. The archive and the
-    Experience KB are the environment's.
+    ``metric`` is the recorded-value metric and ``budget_seconds`` the session's budget. The archive is the
+    environment's.
     """
 
     def __init__(
@@ -330,11 +327,12 @@ class SessionExports:
             return RemoteWriteResult(KB_FAILED, f"{type(exc).__name__}: {exc}")
 
     def _close_knowledge(self, snapshot: BlackboardSnapshot) -> KnowledgeClose:
+        layout = self._layout
         return close_knowledge(
             snapshot,
             self._metric,
             budget_seconds=self._budget_seconds,
-            targets=close_targets(self._layout),
+            targets=CloseTargets(receipts=layout.reports, judge_transcript=layout.judge, blobs=layout.blobs),
             cross_image=_cross_image(self._warm_leads),
         )
 

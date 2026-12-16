@@ -123,7 +123,6 @@ CHECK = CandidateCheck(
 CHOICE = FinalChoice(CHECK.candidate, (CHECK,), "the higher value", METRIC, 64)
 LEFTOVER = ProcessRecord(4242, 4242, 0.0, "b01", ("sleep", "600"), "scope")
 BUDGET_SECONDS = 2 * 3600.0
-KB_URL = "HYPERLOOM_KB_URL"
 #: The source revision the manifest of these sessions records, which the breakdown reports the session as having run on.
 RAN_ON = "7c1d9a204"
 SETTINGS = RunSettings(
@@ -203,9 +202,8 @@ class UnreachableStore(FakeRecipeStore):
 
 @pytest.fixture(autouse=True)
 def no_knowledge_targets(monkeypatch: pytest.MonkeyPatch) -> None:
-    """CLOSE's knowledge steps find no archive unless a test names one, and no Experience KB in the environment."""
+    """CLOSE's knowledge steps find no archive unless a test names one."""
 
-    monkeypatch.delenv(KB_URL, raising=False)
     monkeypatch.delenv(ARCHIVE_ENV, raising=False)
 
 
@@ -303,7 +301,7 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     breakdown = json.loads(report.exports.breakdown.read_text())
     assert breakdown["close"]["kb_write_back"]["status"] == "written"
     knowledge = breakdown["close"]["knowledge"]
-    for step in ("experiences", "learnings"):
+    for step in ("experiences", "learnings", "multibranch_experiences"):
         assert (knowledge[step]["status"], knowledge[step]["reason"]) == (DISABLED, NO_KB)
     assert knowledge["archive"]["status"] == ARCHIVED and any((tmp_path / "archive").iterdir())
     assert [system for system, _user in author.calls] == [PLAYBOOK_SYSTEM_PROMPT]
@@ -651,7 +649,7 @@ async def test_close_marks_the_replays_of_the_champions_prelude_prepared_from_an
     await _closer(layout, blackboard, _clean(), final, None, warm_leads=leads).close(REASON, CHOICE, "", HARD_STOP)
 
     assert closed == [frozenset({"inference:other"})]
-    # The Experiences and the learnings go to the Experience KB the environment names.
+    # CLOSE names the session's reports, its judge's transcript and its blob store, and nothing else.
     assert targeted == [CloseTargets(receipts=layout.reports, judge_transcript=layout.judge, blobs=layout.blobs)]
 
 

@@ -22,7 +22,6 @@ from hyperloom.contracts.blackboard.records import (
 )
 from hyperloom.contracts.blackboard.vocab import Conclusion, LineageKind
 from hyperloom.blackboard import LocalBlackboard
-from hyperloom.blackboard.knowledge.experience import candidate_row
 from hyperloom.blackboard.knowledge.lessons import LessonKind, lesson_of
 from hyperloom.blackboard.rsi.analysis import failures_at
 from hyperloom.blackboard.rsi.frontier import STALLED_COMPONENT, StallBar, StopRule, stall_evidence
@@ -96,13 +95,6 @@ async def test_a_retraction_teaches_a_pitfall_naming_what_it_undid_not_a_worked_
         )
     else:
         assert lesson.kind is LessonKind.WORKED
-
-
-async def test_a_retraction_is_not_published_as_an_experience(session) -> None:
-    snapshot, retracting = session
-    row = candidate_row(_record(snapshot, "r-c2"), snapshot, snapshot.profile, METRIC)
-
-    assert (row is None) if retracting else row["decision"] == "keep"
 
 
 async def test_a_retraction_is_no_committed_test_for_the_learning_evaluation(session) -> None:

@@ -16,10 +16,8 @@ from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot
 from hyperloom.contracts.blackboard.vocab import LearningKind
 from hyperloom.blackboard.families import Family, Mechanism
-from hyperloom.blackboard.knowledge.experience import experience_identity
-from hyperloom.blackboard.knowledge.tests.fakes import FakeExperienceReader, completed_read
 from hyperloom.blackboard.learning_search import LEARNINGS_LOG, NOTES_HEADING, RetrievalLog
-from hyperloom.blackboard.rsi.briefing import CrossSessionBriefing, RecallCache
+from hyperloom.blackboard.rsi.briefing import CrossSessionBriefing
 from hyperloom.blackboard.rsi.lesson_recall import GIST_CHARS, SHOWN_BEFORE, LessonRecall, edited_lessons
 from hyperloom.blackboard.rsi.lessons import (
     LessonEvidence,
@@ -203,13 +201,13 @@ async def test_a_claim_names_a_lesson_its_launch_was_shown_already_by_its_gist_a
     query = "cuda graph max batch size"
 
     await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, focus="cuda graph", branch="s1", learnings=recall
+        blackboard, champions={}, refused={}, focus="cuda graph", branch="s1", learnings=recall
     ).startup_brief("c0")
     again = await recall.about(snapshot, query, branch="s1", room=ROOM)
     elsewhere = await recall.about(snapshot, query, branch="s2", room=ROOM)
     asked = await recall.lines(snapshot, "cuda graph", limit=5, branch="s1")
     await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, focus="moe", branch="s1", learnings=recall
+        blackboard, champions={}, refused={}, focus="moe", branch="s1", learnings=recall
     ).startup_brief("c0")
     relaunched = await recall.about(snapshot, query, branch="s1", room=ROOM)
 
@@ -229,7 +227,7 @@ async def test_a_lesson_a_claim_had_no_room_for_is_neither_logged_nor_named_agai
     whole = f"- [past-1, same conditions, measured] {CORRECTION} [{graph}]"
     query = "cuda graph max batch size"
     await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, focus="moe", branch="s1", learnings=recall
+        blackboard, champions={}, refused={}, focus="moe", branch="s1", learnings=recall
     ).startup_brief("c0")
 
     tight = await recall.about(snapshot, query, branch="s1", room=len(NOTES_HEADING) + len(whole) + 2)
@@ -248,7 +246,6 @@ async def test_the_brief_shows_past_lessons_as_learnt_before(tmp_path: Path, poo
 
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         focus="cuda graph",
@@ -258,71 +255,3 @@ async def test_the_brief_shows_past_lessons_as_learnt_before(tmp_path: Path, poo
     brief = await briefing.startup_brief("c0")
 
     assert f"learnt before: [past-1, same conditions, measured] {CORRECTION} [{graph}]" in brief.lessons
-
-
-def _kb_item(text: str, experience_id: str = "exp-kb", session: str = "sess-0") -> dict[str, object]:
-    return {
-        "experience_id": experience_id,
-        "source_run_id": session,
-        "identity": experience_identity(profile()),
-        "change_summary": text,
-        "decision": "measured",
-    }
-
-
-def _kb_learning(text: str) -> FakeExperienceReader:
-    return FakeExperienceReader(completed_read(_kb_item(text)))
-
-
-async def test_the_brief_and_the_learnings_tool_fill_the_slots_left_with_the_kbs_learnings_and_a_claim_reads_none(
-    tmp_path: Path, pool: LessonPool
-) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    snapshot = await blackboard.snapshot()
-    graph = lesson(pool, "graph", CORRECTION, evidence=MEASURED)
-    reader = _kb_learning("cuda graph capture needs eager prefill on this model")
-    log = tmp_path / LEARNINGS_LOG
-    recall = LessonRecall(reader, pool=pool, log=RetrievalLog(log))
-    kb = "[sess-0, same conditions, measured] cuda graph capture needs eager prefill on this model [exp-kb]"
-
-    told = await recall.lines(snapshot, "cuda graph", limit=5, branch="s1")
-    await recall.about(snapshot, "cuda graph max batch size", branch="s1", room=ROOM)
-    brief = await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, focus="cuda graph", branch="s2", learnings=recall
-    ).startup_brief("c0")
-    (asked, claim, _) = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-
-    assert told == [NOTES_HEADING, f"- [past-1, same conditions, measured] {CORRECTION} [{graph}]", f"- {kb}"]
-    assert f"learnt before: {kb}" in brief.lessons
-    assert (asked["past"], claim["past"]) == ([graph, "exp-kb"], [graph])
-    assert [context["observations"]["query"] for _, context, _ in reader.calls] == ["cuda graph"]
-
-
-def test_a_kb_learning_that_says_what_a_pool_lesson_says_or_said_is_left_to_the_pool(
-    snapshot: BlackboardSnapshot, pool: LessonPool
-) -> None:
-    """CLOSE writes a session's learnings to the pool and the KB alike: the KB's copy of a live lesson would list it
-    twice, and its copy of a retired one would bring back what the pool retired."""
-    graph = lesson(pool, "graph", CORRECTION, evidence=MEASURED)
-    gone = lesson(pool, "gone", "cuda graph capture needs eager prefill here")
-    pool.retire(LessonRetirement(gone, human_author("curator"), START, "fixed upstream"))
-    copies = (
-        _kb_item(f"  {CORRECTION.upper()} ", "exp-live", "past-1"),
-        _kb_item("cuda graph capture needs eager prefill here", "exp-gone", "past-1"),
-    )
-    reader = FakeExperienceReader(completed_read(*copies, _kb_item("cuda graph warmup needs two batches", "exp-new")))
-
-    found = LessonRecall(reader, pool=pool).notes(snapshot, "cuda graph", limit=5)
-
-    assert [item.experience_id for item in found.past] == [graph, "exp-new"]
-
-
-def test_no_kb_read_once_this_session_and_the_pool_fill_the_list(
-    snapshot: BlackboardSnapshot, pool: LessonPool
-) -> None:
-    graph = lesson(pool, "graph", CORRECTION, evidence=MEASURED)
-    reader = _kb_learning("cuda graph capture needs eager prefill on this model")
-
-    found = LessonRecall(reader, pool=pool).notes(snapshot, "cuda graph", limit=1)
-
-    assert [item.experience_id for item in found.past] == [graph] and reader.calls == []

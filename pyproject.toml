@@ -192,8 +192,6 @@ exclude = [
 [tool.setuptools.package-data]
 hyperloom = [
     "contracts/*.json",
-    "blackboard/knowledge/declarations/*.yaml",
-    "blackboard/knowledge/mappings/*.yaml",
     "specialist/backends/*.yml",
     "hosted/*.sh",
     # The baseline and profile point configurations, resolved by hyperloom.rounds.shipped_configs.

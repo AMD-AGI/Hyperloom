@@ -97,9 +97,8 @@ session on this machine's cards given neither runs on the identity of its softwa
 (:mod:`~hyperloom.session.image`), while a hosted one is refused; the application's
 inference_suite tool cache must hold a staging of the InferenceX client that verifies; the framework's package must be installed in the image;
 and the agent CLI the specialists run must be installed. A canonical measurement that cannot be taken fails the command
-the same way once the session directory exists. The Experience KB ``HYPERLOOM_KB_URL`` names (none when unset) gives
-the briefs past sessions' tests and learnings and takes this session's at CLOSE;
-:mod:`~hyperloom.session.experience_kb` starts its loopback service.
+the same way once the session directory exists. ``HYPERLOOM_KB_URL`` is no longer read: a session that finds it set
+says so once, as a warning in its log.
 ``run --measurement hosted`` measures every test in the sandboxes of a grant handed to the session in the environment
 (:data:`HANDED_GRANT`, read by :mod:`hyperloom.hosted.host_info`) instead of this machine's cards: as many tests run at
 once as the grant has cards and sandboxes for, and the session stops before the grant ends as ``hosted run`` does. Its
@@ -244,7 +243,6 @@ from hyperloom.session.llm import (
     RESOLVER_READ_TIMEOUT_SECONDS,
     completion,
 )
-from hyperloom.session.experience_kb import start_experience_kb
 from hyperloom.session.manifest import read_manifest
 from hyperloom.session.local_peers import (
     load_peers,
@@ -303,6 +301,8 @@ _SWEEP_CANCELLED = "cancelled"
 EXIT_BUSY = 3
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 log = logging.getLogger(__name__)
+#: A variable a workspace may still set, which a session no longer reads.
+UNREAD_KB_URL_ENV = "HYPERLOOM_KB_URL"
 #: What a grant handed to ``run --measurement hosted`` must give: the sandbox service, the measurement key and
 #: templates, the grant's limits and creation time, and the source the runner cache is built from.
 HANDED_GRANT = (HostGroup.SANDBOX, HostGroup.MEASUREMENT_KEY, HostGroup.GRANT, HostGroup.SOURCE)
@@ -680,6 +680,13 @@ def _swept_recipe_kb() -> None:
     """The Recipe KB of a conc sweep: none, as it runs no PRELUDE or CLOSE to read or write one."""
 
 
+def _warn_of_unread_kb_url() -> None:
+    """One warning for a workspace that still sets :data:`UNREAD_KB_URL_ENV`: it is set and no longer read."""
+
+    if (os.environ.get(UNREAD_KB_URL_ENV) or "").strip():
+        log.warning("%s is set and is no longer read", UNREAD_KB_URL_ENV)
+
+
 def hosted_ready_session(
     host: HostInfo, workload: Workload, *, local: bool = False, recipe_kb: RecipeKbSource = recipe_kb_from_env
 ) -> ReadySession:
@@ -701,12 +708,12 @@ def ready_session(
 ) -> ReadySession:
     """The peers ``load`` has for ``workload`` and the services, the Recipe KB ``recipe_kb`` makes (on this machine the
     KB Store's or the local one; a hosted session has none without the KB Store), the RSI archive and the directories
-    of ``storage`` checked and the Experience KB service started first; raises :class:`EnvironmentIncomplete` or
-    :class:`PeersUnavailable` naming the problem."""
+    of ``storage`` checked first, and a warning logged when ``HYPERLOOM_KB_URL`` is still set; raises
+    :class:`EnvironmentIncomplete` or :class:`PeersUnavailable` naming the problem."""
 
     client = recipe_kb()
     require_writable_storage(os.environ, storage)
-    start_experience_kb()
+    _warn_of_unread_kb_url()
     return ReadySession(load(workload), session_services(client))
 
 
