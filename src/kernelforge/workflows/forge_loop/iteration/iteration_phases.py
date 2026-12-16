@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import subprocess
 
 from kernelforge.agent_backends.session_resume import EXHAUSTED_END_REASON
 from kernelforge.evaluation.scoring import GateScoring
 from kernelforge.workflows.forge_loop.campaign.decision_labels import DecisionLabel
+from kernelforge.workflows.forge_loop.policy.round_budget import MEASUREMENT_SEC, merge_session_timeout_sec
 from kernelforge.workflows.forge_loop.roles.agent_extras import declared_extras
 from kernelforge.workflows.forge_loop.iteration.iteration_types import (
     IterationResult,
@@ -152,11 +154,12 @@ class IterationPhasesMixin:
         rest = [lane for lane in changed if lane is not start]
         agent_error, rationale = None, ""
         if rest:
-            session_sink["session_started"] = True
-            agent_error, rationale = await self._merge_session(
-                frame, start, rest, agent_fn=agents.agent_fn, digest=digest
+            agent_error, rationale = await self._run_bounded_merge(
+                frame,
+                start,
+                lambda: self._merge_session(frame, start, rest, agent_fn=agents.agent_fn, digest=digest),
+                sessions,
             )
-            sessions.append(RoundSession("merge", session_sink))
         else:
             # The round's only lane to leave a change, or none did: what that session handed back is the iteration's.
             lead = start if start is not None else results[0]
@@ -194,6 +197,36 @@ class IterationPhasesMixin:
             sessions=(RoundSession("", session_sink),),
             on_iteration=on_iteration,
         )
+
+    async def _run_bounded_merge(
+        self, frame: _IterationFrame, start, merge_fn, sessions
+    ) -> tuple[Exception | None, str]:
+        """Run the merge session within the budget left after reserving canonical measurement, else keep ``start``."""
+        measurement_reserve = MEASUREMENT_SEC + (float(self.ic.build_timeout_sec) if self.ic.build_command else 0.0)
+        merge_timeout = merge_session_timeout_sec(
+            remaining_sec=self._time_remaining(),
+            measurement_reserve_sec=measurement_reserve,
+        )
+        if merge_timeout <= 0 and start is not None:
+            print(f"  [merge] skipped (remaining budget reserves canonical measurement); keeping lane {start.lane_id}")
+            frame.session_sink.update(start.sink)
+            frame.session_sink.pop("benchmark_measurement", None)
+            return None, start.rationale
+        frame.session_sink["session_started"] = True
+        try:
+            coro = merge_fn()
+            result = await (asyncio.wait_for(coro, timeout=merge_timeout) if merge_timeout > 0 else coro)
+        except asyncio.TimeoutError:
+            log.warning("merge session timed out after %.1fs; falling back to leading lane", merge_timeout)
+            if start is not None:
+                self._git_discard_worktree()
+                self._apply_lane(start)
+                frame.session_sink.update(start.sink)
+                frame.session_sink.pop("benchmark_measurement", None)
+                return None, f"merge timed out; kept lane {start.lane_id}: {start.rationale}"
+            return TimeoutError("merge session timed out"), "merge session timed out"
+        sessions.append(RoundSession("merge", frame.session_sink))
+        return result
 
     async def _merge_session(
         self, frame: _IterationFrame, start, rest, *, agent_fn, digest
