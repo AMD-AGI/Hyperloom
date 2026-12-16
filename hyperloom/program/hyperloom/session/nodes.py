@@ -21,6 +21,11 @@ with, so the file is read each time a session starts or is carried on (:func:`gi
 - ``launch`` is a list of words, run as they are with ``bash -s`` added; no shell reads it on this host. It must pass
   its standard input on, since a command and its environment reach the node that way
   (:mod:`hyperloom.sandbox.launch_line`).
+- ``client_env``, which a node need not have, is a list of the names of variables the line's own client is started
+  with though a node would hold them: what the client itself authenticates with, such as ``AWS_PROFILE`` for a
+  cloud's client that signs in by a named profile. The client is started with no other variable whose name is a
+  credential's, but for the socket of an ``ssh``'s agent, which it keeps without being named
+  (:func:`~hyperloom.sandbox.launch_line.client_environment`).
 
 The home node, the one the session runs on, is not in the file: its cards are the toolbox's.
 """
@@ -38,17 +43,21 @@ __all__ = ["NODES_ENV", "GivenNode", "given_nodes", "read_nodes"]
 NODES_ENV = "HYPERLOOM_NODES"
 _NODES = "nodes"
 _KEYS = frozenset({"name", "cards", "launch"})
+#: The key a node need not have: the variables its line's own client keeps.
+_CLIENT_ENV = "client_env"
 _ENCODING = "utf-8"
 
 
 @dataclass(frozen=True)
 class GivenNode:
-    """One other node of the session: its ``name``, the ``cards`` a branch may be given there, and the ``launch`` line
-    that runs a command in its container."""
+    """One other node of the session: its ``name``, the ``cards`` a branch may be given there, the ``launch`` line
+    that runs a command in its container, and the names of the variables that line's own client keeps
+    (``client_env``, none unless the file names some)."""
 
     name: str
     cards: tuple[int, ...]
     launch: tuple[str, ...]
+    client_env: tuple[str, ...] = ()
 
 
 def given_nodes(environ: Mapping[str, str], home: str) -> tuple[GivenNode, ...]:
@@ -100,9 +109,12 @@ def read_nodes(path: Path, home: str) -> tuple[GivenNode, ...]:
 def _node(entry: object) -> GivenNode:
     if not isinstance(entry, Mapping):
         raise ValueError("a node is a JSON object")
-    unknown, missing = sorted(set(entry) - _KEYS), sorted(_KEYS - set(entry))
+    unknown, missing = sorted(set(entry) - _KEYS - {_CLIENT_ENV}), sorted(_KEYS - set(entry))
     if unknown or missing:
-        raise ValueError(f"a node has the keys {', '.join(sorted(_KEYS))}; unknown {unknown}, missing {missing}")
+        raise ValueError(
+            f"a node has the keys {', '.join(sorted(_KEYS))}, and may have {_CLIENT_ENV}; "
+            f"unknown {unknown}, missing {missing}"
+        )
     name, cards, launch = entry["name"], entry["cards"], entry["launch"]
     if not isinstance(name, str) or not name or name != name.strip() or any(c.isspace() for c in name):
         raise ValueError("a node's name is a word without spaces")
@@ -112,7 +124,15 @@ def _node(entry: object) -> GivenNode:
         raise ValueError(f"a card of {name} is given twice")
     if not isinstance(launch, list) or not launch or not all(isinstance(word, str) and word for word in launch):
         raise ValueError(f"the launch line of {name} is a list of at least one word")
-    return GivenNode(name, tuple(cards), tuple(launch))
+    return GivenNode(name, tuple(cards), tuple(launch), _client_env(entry, name))
+
+
+def _client_env(entry: Mapping[str, object], name: str) -> tuple[str, ...]:
+    """The names the entry of the node ``name`` gives its line's own client; none when it has no such key."""
+    kept = entry.get(_CLIENT_ENV, [])
+    if not isinstance(kept, list) or not all(isinstance(word, str) and word.isidentifier() for word in kept):
+        raise ValueError(f"{_CLIENT_ENV} of {name} is a list of the names of environment variables")
+    return tuple(kept)
 
 
 def _is_card(card: object) -> bool:

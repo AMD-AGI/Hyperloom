@@ -47,10 +47,9 @@ dataset, on a server per point, which the executor scales the attempt timeout by
 in ``MB-reports/session_breakdown.json``; a later run measures only the points not yet measured. These tests are
 session measurements with no accuracy and no checks.
 
-A run's tests are the jobs of a flow of its own (:mod:`~hyperloom.scheduling.conc_sweep.flow`), kept in
-``MB-scheduling/conc-sweep/run-<n>``: the workflow runner starts each test once, in the sweep's order and as many at
-once as the session allows, and its record says how each ended. A stop cuts the tests that run, which the runner
-books nothing for, and ends the run there.
+A run's tests are started in the sweep's order, as many at once as the session allows. A test that fails in the sweep
+itself is logged by its name and leaves its points unmeasured, and the others run. A stop cuts the tests that run and
+starts no other. The report is what a later run carries on from.
 
 A point's row names the node its test ran on. A session whose tests run on this machine's cards may be swept on
 another node than an earlier run of its sweep, and one launch does not read the same on two nodes: a later run there
@@ -82,7 +81,6 @@ from hyperloom.contracts.toolbox import RequestRejected, TestWithdrawn
 from hyperloom.blackboard.changes import same_recipe
 from hyperloom.blackboard.codec import decode
 from hyperloom.scheduling.budget import FinalWork
-from hyperloom.scheduling.conc_sweep.flow import SweepTest, new_flow, run_tests
 from hyperloom.scheduling.conc_sweep.plot import ConcCurveOptions
 from hyperloom.scheduling.conc_sweep.points import (
     SCHEMA_VERSION,
@@ -119,7 +117,6 @@ from hyperloom.sandbox.node import node_name
 from hyperloom.session.requests import SessionChecks, SessionTests, integration_test_request, together
 from hyperloom.session.settings import RunSettings, Workload
 from hyperloom.toolbox.resume_guard import MeasuredOn
-from hyperloom.workflow.steps import HANDED_OVER
 
 if TYPE_CHECKING:
     from inference_suite.contracts import BaseLaunch
@@ -669,8 +666,6 @@ class FinalSelector:
 
 
 BASELINE, OPTIMIZED = "baseline", "optimized"
-#: Where each run of a sweep keeps its flow, in the session's scheduling directory: a folder ``run-<n>`` a run.
-SWEEP_RUNS_DIR = "conc-sweep"
 NO_OPTIMIZATION = "no_optimization"
 NO_SWEEP_POINTS = "no_sweep_points"
 SKIPPED_BUDGET = "skipped_budget"
@@ -773,7 +768,8 @@ def points_left_for_time(report: Mapping[str, Any]) -> int:
     """How many points of a sweep's ``report`` ended without a test of theirs having ended: those not started because
     they would have ended past the sweep's deadline (:data:`SKIPPED_BUDGET`), and those whose test was taken back
     before it ended, which leave no row. A later run with more time measures them. A point that was measured and
-    failed, or whose test the toolbox refused, is none of them: its test ended, and the report says how.
+    failed, or whose test the toolbox refused or failed in the sweep itself, is none of them: its test ended, and the
+    report says how.
 
     It tells two sweeps apart that both end ``partial``: one that ran out of time, which a run that follows can go
     on with, and one that is as done as it gets. A sweep that measured nothing (``skipped``) has none."""
@@ -861,6 +857,15 @@ def points_of(arm: str, concs: Sequence[int], result: TestResult) -> list[dict[s
     return rows
 
 
+def _failed_points(arm: str, concs: Sequence[int], error: str) -> list[dict[str, Any]]:
+    """One report row per concurrency of a test that ended without a result: failed, with ``error``."""
+    return [{"arm": arm, "conc": conc, "status": "failed", "error": error} for conc in concs]
+
+
+def _test_name(arm: str, concs: Sequence[int]) -> str:
+    return f"{arm}-c{'-'.join(map(str, concs))}"
+
+
 def kept_arms(points: Mapping[str, Mapping[str, Any]], arms: int, here: str) -> set[str]:
     """The arms of one concurrency whose earlier points a run on the node ``here`` keeps; ``points`` is each arm's
     measured point there, ``arms`` how many arms the sweep runs.
@@ -921,15 +926,10 @@ class ConcSweep:
 
     async def run(self, stop: Awaitable[int]) -> dict[str, Any]:
         """Run the arms' tests, ``parallel`` at a time, until they end or ``stop`` returns a signal, which takes their
-        tests back.
-
-        The tests left to run are the jobs of a flow of this run's own
-        (:mod:`~hyperloom.scheduling.conc_sweep.flow`), in the session's scheduling directory: the workflow runner
-        starts each once, in their order, and its record says how each ended. A test a stop took back is a job that
-        was cut, which the runner books nothing for; the report is what a later run carries on from."""
+        tests back. The report is what a later run carries on from."""
         self._resume()
-        tests = [SweepTest(arm, commit, concs) for arm, commit, concs in self._tests()]
-        points = sum(len(test.concs) for test in tests)
+        tests = self._tests()
+        points = sum(len(concs) for _, _, concs in tests)
         self.estimated_sec = self.per_point_sec * points / max(1, min(self.parallel, len(tests)))
         self._log_plan()
         arms = asyncio.ensure_future(self._run_tests(tests))
@@ -977,28 +977,26 @@ class ConcSweep:
             ]
         return [(arm, commit, (conc,)) for conc in order for arm, commit in arms if conc in self.pending(arm)]
 
-    async def _run_tests(self, tests: Sequence[SweepTest]) -> None:
-        """Run ``tests`` as the jobs of a new flow, ``parallel`` at a time; a run with no test left has none."""
-        if not tests:
-            return
-        flow = new_flow(self.layout.scheduling / SWEEP_RUNS_DIR, tests, self.parallel)
-        logger.info("conc_sweep: the run's tests are the jobs of the flow in %s", flow.workdir.parent)
-        code = await run_tests(flow, self._job)
-        if code not in (0, HANDED_OVER):
-            logger.warning("conc_sweep: the flow in %s ended with exit code %d", flow.workdir.parent, code)
+    async def _run_tests(self, tests: Sequence[tuple[str, str, tuple[int, ...]]]) -> None:
+        """Run ``tests`` in their order, ``parallel`` at a time. A test that could not be run or recorded, as when
+        the report cannot be written, is logged by its name; the others run."""
+        slots = asyncio.Semaphore(max(1, self.parallel))
 
-    async def _job(self, test: SweepTest) -> dict[str, Any] | None:
-        """One test as a job of the run's flow: how each of its points stands once it has ended, with the job's
-        ``rc``, 0 when every point was measured; ``None`` for a test a stop cut before it ended."""
-        if not await self._test(test.arm, test.commit, test.concs):
-            return None
-        rows = self.measured[test.arm]
-        points = {str(conc): rows.get(conc, {}).get("status", "not_measured") for conc in test.concs}
-        return {"rc": 0 if set(points.values()) == {_SUCCEEDED} else 1, "points": points}
+        async def one(arm: str, commit: str, concs: tuple[int, ...]) -> None:
+            async with slots:
+                try:
+                    await self._test(arm, commit, concs)
+                except Exception:
+                    logger.exception("conc_sweep: the test %s could not be run or recorded", _test_name(arm, concs))
+
+        await asyncio.gather(*(one(*test) for test in tests))
 
     async def _test(self, arm: str, commit: str, concs: tuple[int, ...]) -> bool:
         """Measure ``arm`` at ``concs`` and record each point; ``False`` when a stop of the sweep cut the test, or
-        came before it started, so that it measured nothing and is still to run."""
+        came before it started, so that it measured nothing and is still to run.
+
+        A test that fails in the sweep itself ended: each point it had asked for is recorded as failed, with the
+        error, as the points of a refused request are. A point it had left for want of time stays as that."""
         if self.cancel_reason:
             return False
         concs = tuple(ladder(concs, self.workload.conc))
@@ -1011,13 +1009,15 @@ class ConcSweep:
             return True
         request = integration_test_request(TestKind.SWEEP, Purpose.HEALTH, commit, concurrency=concs)
         try:
-            result = await self.tests.result(request)
+            rows = points_of(arm, concs, await self.tests.result(request))
         except TestWithdrawn:
             return not self.cancel_reason  # withdrawn by something else than this sweep's stop: it ended, unmeasured
         except RequestRejected as exc:
-            self._record([{"arm": arm, "conc": conc, "status": "failed", "error": str(exc)} for conc in concs])
-            return True
-        self._record(points_of(arm, concs, result))
+            rows = _failed_points(arm, concs, str(exc))
+        except Exception as exc:
+            logger.exception("conc_sweep: the test %s failed in the sweep itself", _test_name(arm, concs))
+            rows = _failed_points(arm, concs, f"{type(exc).__name__}: {exc}")
+        self._record(rows)
         return True
 
     def _points_that_fit(self, wanted: int) -> int:

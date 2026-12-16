@@ -526,3 +526,11 @@ def test_the_branches_of_a_node_share_one_handle_which_says_when_the_node_is_gon
     assert handle is sandboxes.handle("node-b") and told == ["node-b"]
     with pytest.raises(SandboxGone, match="node-z is no node this session was given"):
         sandboxes.handle("node-z")
+
+
+def test_a_node_s_handle_gives_its_line_s_client_the_variables_named_for_that_node_and_no_other(tmp_path):
+    lines = {"node-b": ("ssh", "node-b", "enter"), "node-c": ("ssh", "node-c", "enter")}
+    sandboxes = NodeAgentSandboxes(_Home(tmp_path), lines, client_env={"node-b": ("AWS_PROFILE",)})
+
+    assert sandboxes.handle("node-b").client_env == ("AWS_PROFILE",)
+    assert sandboxes.handle("node-c").client_env == ()

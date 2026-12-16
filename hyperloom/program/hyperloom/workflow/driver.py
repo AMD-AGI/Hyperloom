@@ -90,7 +90,7 @@ def one_pass(flow: Flow, k: int, state: dict, handles: dict, spawn_fn=None) -> b
         job = dict(planned)
         steps.make_dirs(jdir)
         with steps.locked(jdir / "start.lock"):
-            node = None if (jdir / steps.STARTED).is_file() else steps.try_claim(flow, job, doc)
+            node = None if (jdir / steps.STARTED).is_file() else steps.try_claim(flow, job)
             if node is not None:
                 job["ran_on"] = node
                 handles[jid] = steps.launch(flow, job, dict(state), spawn_fn)[1]

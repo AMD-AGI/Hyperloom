@@ -191,11 +191,14 @@ class NodeAgentSandboxes:
     The branches placed on one node share its handle (:meth:`handle`), so a node no call reaches for long is gone
     for all of them, and ``on_gone`` is told so once, with the node and why. A handle holds nothing but the node's
     name and its line: a run after a crash, which reads its lease from the lease file, is given its sandbox again,
-    as a lease this process did not grant is not refused here."""
+    as a lease this process did not grant is not refused here. ``client_env`` holds, for a node whose file names
+    some, the variables that node's line gives its own client
+    (:attr:`~hyperloom.sandbox.launch_line.LaunchLineSandbox.client_env`)."""
 
     home: AgentSandboxes
     lines: Mapping[str, tuple[str, ...]]
     on_gone: Callable[[str, str], None] | None = None
+    client_env: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     _handles: dict[str, LaunchLineSandbox] = field(default_factory=dict, init=False)
     _placed: dict[Path, str] = field(default_factory=dict, init=False)
 
@@ -226,7 +229,10 @@ class NodeAgentSandboxes:
         if node not in self.lines:
             raise SandboxGone(f"{node} is no node this session was given")
         if node not in self._handles:
-            self._handles[node] = LaunchLineSandbox(node, tuple(self.lines[node]), on_gone=self.on_gone)
+            kept = tuple(self.client_env.get(node, ()))
+            self._handles[node] = LaunchLineSandbox(
+                node, tuple(self.lines[node]), on_gone=self.on_gone, client_env=kept
+            )
         return self._handles[node]
 
     def claude_config(self, place: BranchPlace) -> Path:

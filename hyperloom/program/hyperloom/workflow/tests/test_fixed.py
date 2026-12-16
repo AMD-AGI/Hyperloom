@@ -314,6 +314,31 @@ def test_where_a_hand_over_ends_the_run_a_step_hands_itself_over_as_often_as_the
     assert _booked(spec)["h"]["rc"] == 0 and _calls(tmp_path) == ["s0-h"] * (more + 1) + ["s1-b"]
 
 
+def test_a_step_that_died_with_its_run_is_taken_as_running_until_a_75_written_into_its_rc_has_it_launched_again(
+    tmp_path,
+):
+    """What the how-to says of a step that left no ``rc``: nothing tells a later run that it is gone, and a 75
+    written by hand is taken as the step's own hand-over."""
+    go = tmp_path / "go"
+    spec = _spec(tmp_path, [{"id": "w", "kind": "wait", "config": {"until": str(go)}}, _say("b")])
+    folder = tmp_path / "run" / "run" / "s0-w"
+
+    assert _run(spec, max_loops=2) == driver.EXIT_PASSES  # the run ends, and its step runs on
+    _wait_for(folder / "ready")
+    os.killpg(json.loads((folder / steps.STARTED).read_text())["pid"], signal.SIGKILL)  # as when the machine goes down
+    assert _run(spec, max_loops=2) == driver.EXIT_PASSES and not (folder / "rc").exists() and not _booked(spec)
+
+    (folder / "rc").write_text("75\n")
+    go.write_text("")
+    assert _run(spec) == steps.HANDED_OVER and not _booked(spec)
+    assert _run(spec) == 0
+    assert _calls(tmp_path) == ["s0-w", "s0-w", "s1-b"] and _booked(spec)["w"] == {
+        "rc": 0,
+        "status": "waited",
+        "out": str(folder),
+    }
+
+
 def test_a_step_whose_job_does_not_load_ends_with_2_and_says_which(tmp_path, capsys):
     config = tmp_path / "config.json"
     config.write_text("{}")

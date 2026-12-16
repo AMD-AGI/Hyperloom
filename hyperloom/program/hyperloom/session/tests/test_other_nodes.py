@@ -401,3 +401,22 @@ async def test_a_session_asks_its_nodes_for_what_its_gate_s_client_reads_only_wh
     assert sandboxes.agents.home is home.agents and sandboxes.dev is home.dev
     assert await places.node_for_agent() == "node-b"
     assert places.root_of("b03") == tmp_path / "session-0" / "b03" / "session" / "sandbox"
+
+
+async def test_a_node_s_line_is_given_the_variables_its_file_names_for_its_client_at_its_proof_and_after(
+    local: Make, tmp_path: Path
+) -> None:
+    """The proof runs the same line a branch's commands then run by: its client keeps what the file names, and
+    nothing a node holds itself where the file names none."""
+    box = await local(cards=2)
+    kept: dict[str, tuple[str, ...]] = {}
+
+    def prove(sandbox, request, image_digest) -> list[str]:
+        kept[request.node] = sandbox.client_env
+        return []
+
+    named = {**_node("node-b", 4), "client_env": ["AWS_PROFILE"]}
+    joined = _join(_environ(tmp_path, named, _node("node-c", 0)), tmp_path, box, prove)
+
+    assert kept == {"node-b": ("AWS_PROFILE",), "node-c": ()}
+    assert joined is not None and dict(joined.client_env) == {"node-b": ("AWS_PROFILE",)}

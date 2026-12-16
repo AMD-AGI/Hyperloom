@@ -551,7 +551,9 @@ def other_node_sandboxes(
         raise PeersUnavailable(str(error)) from error
     if others is None:
         return sandboxes, None
-    agents = NodeAgentSandboxes(sandboxes.agents, others.lines, on_gone=others.places.leave_out)
+    agents = NodeAgentSandboxes(
+        sandboxes.agents, others.lines, on_gone=others.places.leave_out, client_env=others.client_env
+    )
     places = NodePlaces(others.places, agents.handle, lambda b: layout.branch_dir(b) / SESSION_DIR / SANDBOX_DIR)
     return replace(sandboxes, agents=agents), places
 

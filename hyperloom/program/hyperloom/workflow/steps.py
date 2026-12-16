@@ -31,8 +31,11 @@ The job itself runs in a session of its own (``spawn``), so it outlives a killed
 
 **The spec's key ``reattach`` is the runner's own** (a planner does not read it). With ``reattach: true`` the
 spec's launch line finds its job by the job's id, so running it again starts nothing new (a queue's client, for
-example). Then a launch process that died without an ``rc`` is run again, by the driver or by one started later,
-a few times at most. Without the key such a job is booked failed.
+example). Then a launch line that ends with an error before its job left an ``rc`` is run again by the driver
+that started it, on the same node and as the same launch, ``MAX_REATTACH`` times at most. Without the key such a
+job is pending again and is launched anew, ``LAUNCH_TRIES`` times at most (:func:`launch_failed`). A driver
+started later runs no launch line again, with the key or without: it looks for the job's ``rc`` until the job's
+bound, so a job that died with its launch line is booked only then, unless a person writes its ``rc``.
 
 **A job may hand itself over.** Where a node is held for a few hours only, a long job ends its part at the hand-off
 time and leaves ``rc`` 75 (``HANDED_OVER``): it has not ended, and its command run again carries it on. The runner
@@ -101,6 +104,9 @@ TRIES = "tries.json"
 JOB_LOG = "job.log"
 #: The lock of the nodes' folder, and the count of each node's failed launches in a row, both in that folder.
 POOL_LOCK, FAILURES = "pool.lock", "failures.json"
+#: What a planner's job may not name: a node to run on, a job it closes, or a kind of job it starts after. The
+#: runner places no job and chains none, and a plan that asks for either is refused (:func:`plan`).
+PLACED = ("node", "of", "after")
 
 
 @dataclass(frozen=True)
@@ -435,9 +441,18 @@ def plan_of(flow: Flow, k: int) -> dict:
     return read(pinned(flow, k))
 
 
-def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
+def holder(claim: Path) -> str:
+    """The job a node's claim names, by the job's id. A claim holds that id. One written before claims did holds the
+    job's folder, whose last part is the id, and is read as the same job's: by its id a job is the same job from
+    wherever the flow's folder is reached, and by its folder it was another once the folder had another path."""
+    return Path(claim.read_text(encoding=UTF8).strip()).name
+
+
+def try_claim(flow: Flow, job: dict) -> str | None:
     """A free node for the job, held by a file until the job has ended: the node the job holds or could take now,
-    else ``None``. A claim names its job by the job's folder.
+    else ``None``. A claim names its job by the job's id (:func:`holder`), so a run that reaches the flow's folder
+    by another path than the run before it (a folder renamed or moved, storage mounted elsewhere) finds each node
+    held by the job that held it.
 
     A node is not free again when its job's ``rc`` is there: it is free when the job has been finished
     (``finish``), which gives the node back to the pool and books the job. A claim whose job is booked (its
@@ -446,11 +461,8 @@ def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
     A node that is out is not taken. Nor is one where this job's launch failed, while another node that could run
     it has not failed it: the job waits for that one."""
     spec = flow.spec
-    pool, me = nodes_dir(flow), str(flow.planner.job_dir(spec, job))
+    pool, me = nodes_dir(flow), job["id"]
     failed_on = tries(flow, job).get("failed_on") or []
-
-    def ended(who: str) -> bool:
-        return done_file(flow, Path(who).name).is_file()
 
     with locked(pool / POOL_LOCK):
         fails = failures(flow)
@@ -461,8 +473,8 @@ def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
             f = pool / f"{n}.claim"
             if not f.is_file():
                 continue
-            who = f.read_text().strip()
-            if who != me and ended(who):
+            who = holder(f)
+            if who != me and done_file(flow, who).is_file():
                 f.unlink()
             else:
                 held[n] = who
@@ -477,10 +489,11 @@ def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
 
 
 def release(flow: Flow, node: str, me: str) -> None:
+    """Give ``node`` back to the pool when the job ``me`` (its id) holds it."""
     pool = nodes_dir(flow)
     with locked(pool / POOL_LOCK):
         f = pool / f"{node}.claim"
-        if f.is_file() and f.read_text().strip() == me:
+        if f.is_file() and holder(f) == me:
             f.unlink()
 
 
@@ -518,6 +531,20 @@ def init(flow: Flow, out) -> int:
     return 0
 
 
+def _unplaced(block: dict, jobs: list[dict]) -> list[dict]:
+    """The jobs a planner gave for ``block``, refused when one names a node or another job (:data:`PLACED`). The
+    runner would start such a job as any other, in the plan's order on a free node, and say nothing of it."""
+    for job in jobs:
+        named = [key for key in PLACED if job.get(key)]
+        if named:
+            raise SystemExit(
+                f"block {block['id']}: the job {job.get('id')} names {', '.join(named)}. This runner places no job "
+                "on a node and starts none after another job: each job of a block starts on a free node, in the "
+                "plan's order"
+            )
+    return jobs
+
+
 def plan(flow: Flow, k: int, out) -> int:
     spec, p = flow.spec, flow.planner
     b = flow.blocks[k]
@@ -535,7 +562,7 @@ def plan(flow: Flow, k: int, out) -> int:
         state = read(state_before(flow, k))
         state["step"] = k
         had = len(state["log"])
-        jobs = [] if state.get("ended_early") else p.plan_block(spec, state, k)
+        jobs = [] if state.get("ended_early") else _unplaced(b, p.plan_block(spec, state, k))
         doc = {
             "block": b["id"],
             "kind": b["block"],
@@ -572,7 +599,7 @@ def launch_failed(flow: Flow, job: dict, rec: dict, code: int) -> dict:
     if count >= LAUNCH_TRIES:
         return {"rc": code, "why": f"the launch line failed {count} times before the job wrote its rc"}
     os.replace(jdir / STARTED, jdir / f"launch-{count}.json")  # its launch record is set aside
-    release(flow, node, str(jdir))
+    release(flow, node, job["id"])
     event(flow, k, f"{job['id']}: the launch on {node} failed (exit {code}); the job is pending again")
     return AGAIN
 
@@ -615,7 +642,7 @@ def handover(flow: Flow, job: dict, rec: dict) -> dict:
     os.replace(jdir / "rc", jdir / f"handover-{count}.rc")
     if (jdir / JOB_LOG).is_file():  # the next launch writes its log anew: this launch's is kept beside its record
         os.replace(jdir / JOB_LOG, jdir / f"handover-{count}.log")
-    release(flow, node, str(jdir))
+    release(flow, node, job["id"])
     event(flow, k, f"{job['id']}: handed over on {node} (exit {HANDED_OVER}), not ended; its next launch carries it on")
     return AGAIN
 
@@ -637,7 +664,7 @@ def cut(flow: Flow, k: int) -> None:
         count = int(had.get("cut", 0)) + 1
         write(jdir / TRIES, {**had, "cut": count})
         os.replace(jdir / STARTED, jdir / f"cut-{count}.json")  # that launch's record is set aside
-        release(flow, rec["node"], str(jdir))
+        release(flow, rec["node"], job["id"])
         event(flow, k, f"{job['id']}: cut with the driver that awaited it, not ended; its next launch carries it on")
 
 
@@ -706,12 +733,10 @@ def _without_rc(flow: Flow, job: dict, launch: Launch, spawn_fn=None) -> Looked:
 
 def finish(flow: Flow, job: dict, ended: Ended) -> None:
     """Give an ended job's node back to the pool, and book what the job left as its ``done`` file."""
-    spec, p = flow.spec, flow.planner
     rec, got = ended
-    jid, jdir = job["id"], p.job_dir(spec, job)
-    release(flow, rec["node"], str(jdir))
+    release(flow, rec["node"], job["id"])
     write(
-        done_file(flow, jid),
+        done_file(flow, job["id"]),
         {
             **job,
             **tries(flow, job),

@@ -11,12 +11,13 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import logging
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from hyperloom.scheduling import lifecycle, session_flow
+from hyperloom.scheduling import lifecycle, resumption, session_flow
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
@@ -413,3 +414,26 @@ async def test_a_final_only_whose_final_left_steps_leaves_its_block_pending_and_
 
     assert finished.final is not None and finished.final.chosen is not None and finished.exit_code == 0
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, FINAL, CLOSE, RESUME, FINAL, CLOSE], "no EXPLORE"
+
+
+async def test_a_resume_of_a_session_that_stands_at_final_says_that_final_runs_and_warns_of_no_time(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Past its deadline a resumed session ends at once, and the resume's line on the time it has left warns of
+    that. A session whose EXPLORE had ended and whose FINAL was cut does not end so: its run enters at FINAL, which
+    the deadline does not cut. The resume says that, and warns of nothing."""
+
+    stage = _stage(tmp_path)
+    stage.toolbox_type = _slow_final(stage, interrupt=True)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    assert session_flow.final_is_next(stage.layout.flow)
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+
+    with caplog.at_level(logging.INFO, logger=resumption.__name__):
+        outcome = await resumed.resume(persisted.ended)
+
+    said = [record for record in caplog.records if record.name == resumption.__name__]
+    assert "which leaves it 0.00 h" in said[0].getMessage(), "the session's deadline had passed"
+    assert [record.levelname for record in said[1:]] == ["INFO"] and resumption.FINAL_ALONE in said[1].getMessage()
+    assert outcome.final is not None and outcome.final.chosen is not None and outcome.exit_code == 0

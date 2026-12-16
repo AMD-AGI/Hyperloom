@@ -2764,7 +2764,7 @@ changes.
 * **It enters at FINAL alone** when the session's EXPLORE had ended and its FINAL was cut. Before, it ran EXPLORE
   again first, and ended at once with no FINAL when the deadline had passed; `final-only` was the way to finish
   such a session, and still works.
-* **It is admitted over a session that chose in FINAL when its concurrency sweep is still to run,** and runs the
+* **It is admitted over a session that closed after FINAL chose, when its concurrency sweep is still to run,** and runs the
   sweep alone. Before, it was refused with exit 2 ("already chose in FINAL"), which a session that chose and whose
   sweep is over still gets.
 * **It does not ask again for a review that was decided,** while the map and the dossier are unchanged. A launcher
@@ -2811,8 +2811,13 @@ A session that uses none of these runs as before. Two of them every session now 
 * **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (the engine's checkout), `HYPERLOOM_NODES` (a file of a leg's other
   nodes), `HYPERLOOM_LEG_UNTIL`, `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`.
+  * **A node's own program signs in with what its entry names:** the program a node's line starts with is
+    started without the session's credentials. A variable it needs that reads as a credential, other than the
+    socket of an `ssh`'s agent, is named in that node's `client_env`; a node whose line cannot sign in fails its
+    proof when the leg starts, with the program's own words (see
+    [A session on several nodes](../how-to/run-multibranch.md#a-session-on-several-nodes)).
 * **Files in a session's directory:** `MB-flow/` (the session as a flow), `MB-scheduling/MB-alive` (the driver's
-  sign of life), `MB-scheduling/conc-sweep/run-<n>/` (a run of the sweep), `MB-final/` (FINAL's steps, made when
+  sign of life), `MB-final/` (FINAL's steps, made when
   FINAL has one to keep: a new session's directory has no empty one),
   `MB-toolbox/nodes/nodes.json` (a leg's other nodes and their proofs), `MB-toolbox/baseline-environment.json`
   (what the baseline was measured on, the node among it; a session on this machine's own cards writes it too now,

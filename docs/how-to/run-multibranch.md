@@ -833,6 +833,15 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
   must hold it in its own environment, given by whoever starts the container there; a command that names one the
   node lacks is refused there, with the missing names. `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` does not
   withhold a credential on a node: a command there has what the node's container was given.
+- **The line's own program is started without those variables too.** Some programs hand their environment on to
+  what they start on the node (a scheduler's step does, unless it is told otherwise), so the first word of
+  `launch` is started with this machine's environment less every such variable, whatever the line is. One is
+  kept without being named: `SSH_AUTH_SOCK`, the path of the socket an `ssh` asks its agent through. It is what
+  `ssh` itself signs in with and no credential's value, and `ssh` hands it to nothing on the node.
+- **`client_env`**, which a node need not have, names what else that program itself needs of those variables, as
+  a list: `"client_env": ["AWS_PROFILE"]` for a cloud's client that signs in by a named profile. A variable named
+  there is the program's, and goes where the program takes it. A node whose line cannot sign in for want of such
+  a variable fails its proof when the leg starts, with the program's own words, and is left out.
 - **A command on a node finds what a command at home finds.** It is given this machine's `PATH` before the node's
   container's own, so `python3` in a branch's command there is the session's interpreter, and the session's tools
   and the agent's CLI are found where a command at home finds them. The node's container must have them at the
@@ -937,7 +946,9 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
   test and the CLOSE grace) the leg has no EXPLORE and goes straight to FINAL, and once the deadline has passed, as
   for a session that ended `time_exhausted` before FINAL, the leg ends at once as `time_exhausted` again with no
-  FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
+  FINAL. Give `--extend-hours`, or finish the session with `final-only`. A session whose EXPLORE had ended and whose
+  FINAL was cut gets no such WARNING, whatever time it has left: its resume enters at FINAL, which the deadline does
+  not cut, and the log says that the run goes on with FINAL alone. The resumed leg starts on the integration
   head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Hosted:** a session measured in a grant's sandboxes is resumed by a restart of its hosted run, not by
   `run --resume`. Its budget counts from the original start, for `--max-hours` as for `--max-gpu-hours`: the deadline
@@ -1043,10 +1054,12 @@ esac
   ran its course: the session has ended, with its report and status as FINAL left them, and its sweep has not. A
   session that failed exits with its own code, 1, though its sweep left points: it is not carried on by legs for
   its sweep, and the points stay left for a run that is asked for them. The next leg is the same
-  `hyperloom run --resume DIR`: over a session whose phases are over and whose sweep is left it is admitted though
+  `hyperloom run --resume DIR`: over a session that closed after FINAL and whose sweep is left it is admitted though
   FINAL chose, runs the sweep alone, which carries on from its own report, and exits with the session's own code
   as its report gives it: for a session that ran its course, 0 once no point is left for want of time and 75 when
-  points are left again; for one that failed, 1 either way. A sweep a stop signal cut is left too, and the command
+  points are left again; for one that failed, 1 either way. A session that was killed inside CLOSE left no report:
+  it is not swept alone. Its resume is that of a session a kill ended: it goes on with a round of its own in the
+  time the session has left, and the sweep is then that round's. A sweep a stop signal cut is left too, and the command
   then exits with the session's own code, not 75. `--extend-hours` on a session whose sweep is left goes on with
   the session instead, when FINAL chose nothing (a session that chose is refused, as before): the sweep that round
   left is not run, and the round it then runs ends with a sweep of its own. A point that was measured and failed,

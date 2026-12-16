@@ -302,6 +302,21 @@ def test_a_launch_line_that_dies_before_its_job_ran_is_run_again(tmp_path, reatt
         assert len(list(run.glob("s0-*/launch-1.json"))) == 1  # the failed launch's record
 
 
+@pytest.mark.parametrize("key", steps.PLACED)
+def test_a_job_that_names_a_node_or_another_job_is_refused_before_its_block_is_pinned(tmp_path, monkeypatch, key):
+    """The runner places no job on a node and starts none after another. A planner that asks for either is told
+    so, where it would otherwise see its jobs start in the plan's order on any free node."""
+    spec = _spec(tmp_path, WORK)
+    flow = _flow(spec)
+    planned = flow.planner.plan_block
+    monkeypatch.setattr(flow.planner, "plan_block", lambda *given: [{**job, key: "n1"} for job in planned(*given)])
+    with pytest.raises(SystemExit, match=f"names {key}. This runner places no job on a node"):
+        driver.run(flow, POLL)
+    assert not steps.pinned(flow, 0).is_file() and _launches(tmp_path) == []
+    monkeypatch.setattr(flow.planner, "plan_block", lambda *given: [{**job, key: None} for job in planned(*given)])
+    assert driver.run(flow, POLL) == 0, "a key with nothing in it names nothing"
+
+
 def test_a_workflow_ends_early_when_every_point_is_done(tmp_path):
     spec = _spec(tmp_path, [*WORK, {"id": "b", "block": "work", "points": ["p1", "p2"]}], target=1.0)
     assert _run(spec) == 0

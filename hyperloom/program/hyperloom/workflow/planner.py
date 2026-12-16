@@ -14,7 +14,8 @@ plain dictionaries the planner itself defines. The runner reads these keys of th
 - **of the spec:** ``_workdir``, ``_flow`` (each block's ``id`` and ``block``), ``nodes``, ``launch``,
   ``launch_by_node``, ``measure.job_hours``, ``until``, ``name``; and the runner's own two, ``reattach`` and
   ``handover``;
-- **of a job:** ``id`` (it starts with ``s<block number>-``) and ``kind``;
+- **of a job:** ``id`` (it starts with ``s<block number>-``) and ``kind``. A job that names a ``node``, or
+  another job by ``of`` or ``after``, is refused: the runner places no job and chains none;
 - **of the state:** ``step``, ``log``, ``jobs``, ``ended_early``;
 - **of a status:** ``booked`` and ``of``: how much of the run is done, of how much, as the planner counts it.
 
