@@ -45,6 +45,7 @@ from hyperloom.rulegate.rules import InferenceXRule
 from hyperloom.specialist.agent_onboard import cli_onboard
 from hyperloom.specialist.agent_session import AgentCommand, AgentSetup
 from hyperloom.specialist.backends import bridge, dsh_cli
+from hyperloom.specialist.backends.base import IMPORT_ROOTS
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom.specialist.judging import NOTICE, Judging
 from hyperloom.specialist.model_sessions import SESSION_DIR, model_sessions
@@ -302,7 +303,7 @@ class _ScriptedModel:
         environment, it does not say where this app's packages are, which a test may import from a source tree; what
         else this interpreter was pointed at, the harness SDK among it, it keeps."""
         home.mkdir()
-        others = [entry for entry in sys.path if entry and Path(entry).resolve() != APP_PACKAGES]
+        others = [entry for entry in sys.path if entry and Path(entry).resolve() not in IMPORT_ROOTS]
         return {
             "PATH": os.environ.get("PATH", ""),
             "HOME": str(home),
@@ -492,11 +493,12 @@ def test_the_commands_the_deepseek_harness_s_tools_run_are_not_pointed_at_the_ap
         model.stop()
 
     assert ran.returncode == 0, ran.stderr
-    # The bridge itself was: it is this app's module, and it ran.
-    assert env["PYTHONPATH"].split(os.pathsep)[0] == str(APP_PACKAGES)
+    # The bridge itself was: it is this app's module, and it ran. Its own folders come first, every one of them.
+    roots = [str(root) for root in IMPORT_ROOTS]
+    assert env["PYTHONPATH"].split(os.pathsep)[: len(roots)] == roots and roots[0] == str(APP_PACKAGES)
     result = json.loads(next(line for line in ran.stdout.splitlines() if '"result"' in line))["result"]
     imports = re.search(r"imports=\[(.*?)\]", result).group(1).split(os.pathsep)
-    assert imports == (env["PYTHONPATH"].split(os.pathsep)[1:] or [""])
+    assert imports == (env["PYTHONPATH"].split(os.pathsep)[len(roots) :] or [""])
 
 
 @needs_harness

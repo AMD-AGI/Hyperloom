@@ -18,8 +18,10 @@ from hyperloom.specialist.backends.codex import CODEX_BYPASS_FLAG
 from hyperloom.specialist.backends.claude import ALLOWED_TOOLS, TOOLS
 from hyperloom.specialist.backends.codex import MODULE as CODEX_CLI
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
-from hyperloom.specialist.backends.base import PACKAGES as APP_PACKAGES
+from hyperloom.specialist.backends.base import IMPORT_ROOTS
 
+#: What a bridge is told to import the app from: every folder the checkout holds packages in, this package's first.
+APP_IMPORTS = os.pathsep.join(map(str, IMPORT_ROOTS))
 MODEL = "claude-sonnet-5-5"
 SUB_MODEL = "claude-haiku-5-5"
 TOO_OLD = (
@@ -220,7 +222,7 @@ async def test_a_deepseek_harness_answers_from_a_home_of_the_run_s_own_that_goes
     # The home is beside the log, never in the checkout, and nothing of the conversation is left once the run ended.
     assert ran["home"] == str(tmp_path / "agent" / "onboard-1.dsh") and not Path(ran["home"]).exists()
     # The bridge is a module of this app, which the environment the run was given does not say where to import from.
-    assert ran["imports"] == str(APP_PACKAGES)
+    assert ran["imports"] == APP_IMPORTS
     [recorded] = usage.recorded
     assert (recorded.branch, recorded.tokens, recorded.launch) == ("b07", TokenCounts(10, 40, 30), "s-1")
     assert recorded.cost_usd == pytest.approx(price_of(HARNESS_MODEL).cost_usd(TokenCounts(10, 40, 30)))
@@ -238,7 +240,7 @@ async def test_codex_answers_from_a_home_of_the_run_s_own_that_goes_with_it(tmp_
     # Codex refuses a home that does not exist, so the run's is made before it starts and removed after it ended.
     assert ran["home"] == str(tmp_path / "agent" / "onboard-1.codex") and not Path(ran["home"]).exists()
     assert ran["existed"]
-    assert ran["imports"] == str(APP_PACKAGES)
+    assert ran["imports"] == APP_IMPORTS
     [recorded] = usage.recorded
     assert (recorded.branch, recorded.tokens) == ("b07", TokenCounts(10, 40, 30))
 
