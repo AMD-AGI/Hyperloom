@@ -28,7 +28,9 @@ def test_publishing_never_overrides_an_operator_value(monkeypatch, tmp_path):
     )
 
     monkeypatch.setenv("CUSTOM_REPO_PATH", "/operator/checkout")
-    monkeypatch.delenv("CUSTOM_DIR", raising=False)
+    # The alias is set before it is removed, so that monkeypatch owns it: what is published into it ends with the test.
+    monkeypatch.setenv("CUSTOM_DIR", "")
+    monkeypatch.delenv("CUSTOM_DIR")
     _publish_scriptable_repo_root("custom", str(tmp_path / "cache" / "my-framework"))
 
     import os

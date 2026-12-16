@@ -16,6 +16,11 @@ def test_vllm_launch_uses_one_source_root(monkeypatch, switch) -> None:
     monkeypatch.setenv("HYPERLOOM_VLLM_IMAGE_SOURCE", switch)
     monkeypatch.setenv("FRAMEWORK_REPO_PATH", "/app/vllm")
     monkeypatch.setenv("PYTHONPATH", "/workspace:/opt/python")
+    # The launch also writes the root into the process under these two names. Each is set before it is removed, so
+    # that monkeypatch owns it: what is written into it ends with the test.
+    for name in ("VLLM_REPO_PATH", "VLLM_DIR"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     bench = {"framework": "vllm"}
     envs: dict[str, str] = {}
 
