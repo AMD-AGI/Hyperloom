@@ -49,6 +49,10 @@ from hyperloom.specialist.tests.test_specialist_autonomous_session import (
     _manifest,
     _on_base,
 )
+from hyperloom.specialist.tests.test_specialist_runtime import BRANCH as SUPERVISED
+from hyperloom.specialist.tests.test_specialist_runtime import _Session as RuntimeRig
+from hyperloom.specialist.tests.test_specialist_runtime import _any_notice
+from hyperloom.specialist.tests.test_specialist_runtime import _until as _until_true
 from hyperloom.tests.agent_rig import BRANCH, ROOT, LocalSandbox, Toolbox, _until
 from hyperloom.tests.branch_rig import branch_rig
 from hyperloom.toolbox.node_cards import NodeCards
@@ -266,3 +270,60 @@ async def test_a_stop_while_the_node_cannot_be_reached_is_no_stop_and_its_cards_
 
     assert marked_pids(placed.sandbox_root) == [], "the node answers again, and the place ends what was left"
     assert NODE not in placed.account.nodes(), "a node left out stays out for the leg"
+
+
+class _CrashesOnItsNode:
+    """The placed session under the runtime's supervisor, its run made to crash: it is made ready on its node, its
+    run crashes once the node's launch line has stopped answering, and its stop and its release are its own."""
+
+    def __init__(self, placed: Placed) -> None:
+        self._placed = placed
+
+    async def preflight(self) -> None:
+        await self._placed.session.preflight()
+
+    async def run(self) -> None:
+        self._placed.unreachable.touch()
+        raise RuntimeError("the agent CLI exited 1")
+
+    async def set_k(self, k: int) -> None:
+        return None
+
+    async def stop(self) -> None:
+        await self._placed.session.stop()
+
+    async def release(self) -> None:
+        await self._placed.session.release()
+
+
+async def test_a_specialist_that_crashes_on_a_node_whose_launch_line_stopped_answering_is_given_up_and_keeps_its_card(
+    tmp_path: Path,
+) -> None:
+    """The stop the supervisor asks after a crash is no stop there either. The crash is counted and noted all the
+    same and the specialist given up, which is what has the scheduler stop the branch; that stop asks the session
+    again, and the lease is given back only once the node answered and the agent was ended."""
+
+    placed = await _placed(tmp_path / "node")
+    rig = RuntimeRig(tmp_path / "runtime")
+    await rig.open()
+    runtime = rig.runtime(lambda start: _CrashesOnItsNode(placed))
+    try:
+        await runtime.start(SUPERVISED, await rig.repo.head(SUPERVISED))
+        await _until_true(lambda: _any_notice(rig, "not restarted"), "the runtime to give the specialist up")
+
+        status = await runtime.status(SUPERVISED)
+        assert status is not None
+        assert (status.running, status.crashes, status.gave_up, status.crashed_out) == (False, 1, True, True)
+        [given_up] = [notice for notice in await rig.notices() if "not restarted" in notice]
+        assert f"{NODE} was not reached" in given_up
+        with pytest.raises(NodeUnreached):
+            await runtime.stop(SUPERVISED)
+        assert marked_pids(placed.sandbox_root), "nothing reached the agent: it runs on"
+        assert placed.account.free(NODE) == (5,), "so its card is not given to another branch"
+    finally:
+        placed.unreachable.unlink(missing_ok=True)
+        await runtime.stop(SUPERVISED)
+        await rig.toolbox.close()
+
+    assert marked_pids(placed.sandbox_root) == [], "the node answers again, and the branch's stop ends the agent"
+    assert placed.account.free(NODE) == NODE_CARDS, "and gives its card back"

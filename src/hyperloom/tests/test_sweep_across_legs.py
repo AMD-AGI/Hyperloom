@@ -29,6 +29,7 @@ from hyperloom.scheduling.resumption import (
     PersistedRun,
     ResumeDeadline,
     only_sweep_left,
+    persisted_run,
     resumable_run,
     resume_deadline,
     sweep_left,
@@ -37,7 +38,7 @@ from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStopReason
 from hyperloom.session.layout import SessionLayout
 from hyperloom.tests.test_session_as_a_flow import FailingRegressionSet, _flow, _taken_up
-from hyperloom.tests.test_skeleton import SETTINGS, START, Stage, _stage
+from hyperloom.tests.test_skeleton import SETTINGS, START, Stage, _recovery, _slow_final, _stage
 from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import Awaited
 
@@ -286,3 +287,22 @@ async def test_a_session_that_failed_keeps_its_exit_code_though_its_sweep_left_p
 
     assert later == 1, "not 0: the sweep is over, and the session still failed"
     assert not only_sweep_left(stage.layout) and _swept(stage) == {"rc": 0, "swept": SUCCEEDED, "left": 0}
+
+
+async def test_a_session_a_final_only_finished_at_final_stands_at_its_sweep_which_is_then_the_flow_s_block(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.settings, stage.toolbox_type = SWEPT, _slow_final(stage, interrupt=True)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    assert session_flow.final_is_next(stage.layout.flow) and not only_sweep_left(stage.layout)
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+
+    finished = await _recovery(stage, persisted.settings).finish(persisted.ended)
+
+    assert finished.final is not None and finished.final.chosen is not None
+    assert only_sweep_left(stage.layout), "FINAL is booked: the sweep is what the flow goes on with"
+
+    assert await cli._sweep_block(stage.layout, Sweeps(_report(SUCCEEDED, left=0)), None) == ""
+
+    assert _swept(stage) == {"rc": 0, "swept": SUCCEEDED, "left": 0} and not only_sweep_left(stage.layout)

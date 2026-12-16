@@ -731,8 +731,8 @@ times.
 - **Merges and FINAL:** a merge test that breaks the budget keeps its commit off the integration branch, a
   foundation fix included, and a retraction that breaks it does not land. A FINAL reproduction that breaks it does
   not count as reproduced, the root's included: only the refusals that say a commit is not faster are waived, for the
-  root and for a candidate whose record was measured on another node than FINAL's, which is reproduced there and
-  not held to that record.
+  root, and for a candidate whose value was recorded on another node than FINAL's those of them that compare its
+  cold start with that value.
 - **The baseline:** PRELUDE holds the root to the budget first. Every root test the baseline is read from must
   report its power and keep the budget, one the bar leaves out as far off the others included; otherwise the session
   ends in PRELUDE (`stop_reason` `prelude_baseline_failed`, exit 1), since every candidate is compared with a root
@@ -1036,10 +1036,10 @@ esac
   each of its concurrencies, the regression set one for every run it has still to make. With steps left FINAL has
   chosen nothing, records which are left, and the session is handed over; a step that overruns its price is cut
   at that moment. CLOSE runs inside the grace, and the process exits 75. A time already past is not refused: the
-  leg hands over at once.
+  leg hands over at once, where the session has its baseline (for a first leg, see below).
 - **What it leaves:** `MB-reports/MB-report.json` with `stop_reason` `leg_time_exhausted` and `final` null, and
   `outcome.status` `handed_over` in `MB-reports/session_breakdown.json`. The session has not ended: a report and no
-  process no longer mean an ended session when the reason is `leg_time_exhausted`. No concurrency sweep follows a
+  process no longer mean an ended session when the status is `handed_over`. No concurrency sweep follows a
   hand-over; the sweep runs after the leg that ends the session.
 - **The sweep goes on across legs too.** In a session that is to be swept, the concurrency sweep is the last block
   of the session's flow, after `final`. In a leg that is told its time it starts no point that would end later
@@ -1074,15 +1074,20 @@ esac
   `--extend-hours` is allowed and is only for giving the session more time than `--max-hours` gave it. A session has
   as many legs as its time takes. The GPU hours EXPLORE has under `--max-gpu-hours` keep no leg from taking the
   session up: where they are spent, FINAL alone needs none, and an EXPLORE that goes on ends for them at its first
-  look and FINAL runs.
+  look and FINAL runs. A session that was to stop once its map was made (`--stop-after-map`) and was handed over
+  before that is taken up too: the next leg makes the map and ends the session, where a resume of such a session
+  that ended any other way is refused.
 - **Exit 75 means the next leg and nothing else:** submit the next job, with the same command for every later
   job, until the command exits with another code (with the reason `review_awaited`, get the decision first). That
   holds for a chain to the end of its sweep. A leg that
   failed, or whose stop left a process or a test behind, exits 1: stop the chain.
-- **The first leg must be long enough for PRELUDE.** A leg whose time is over before the baseline is recorded exits
-  75 as well, and the resume after it is refused, exit 2: `recorded no baseline to resume from; start a new
-  session`, or, when the leg was over before PRELUDE had committed the root, `committed no root, so FINAL has nothing
-  to validate`.
+- **The first leg must be long enough for PRELUDE.** The next leg takes the session up from the baseline PRELUDE
+  recorded. A leg whose time is over before the baseline is recorded, a time already past included, hands nothing
+  over: the command exits 1 and not 75, with `stop_reason` `leg_time_exhausted`, `outcome.status` `failed`, and a
+  report whose `error` says that the leg's time was over before PRELUDE recorded the baseline. Start a new session
+  with a longer first leg. A resume of this one is refused, exit 2: `recorded no baseline to resume from; start a
+  new session`, or, when the leg was over before PRELUDE had committed the root, `committed no root, so FINAL has
+  nothing to validate`.
 - **With an engine branch, every leg must be long enough for the engine's first iteration:** at least
   `--agent-share-minutes` plus the session's baseline and three tests of the workload, or the engine's branch is not
   opened in that leg, and the session says why; see

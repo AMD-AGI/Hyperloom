@@ -15,7 +15,9 @@ idle conversation or starts fresh as the session decides, and ``MAX_IDLE_SESSION
 session that submitted a test starting the count again. Then
 the specialist gives up and the scheduler stops the branch, freeing its slot for a fresh branch.
 A session that finished, a third-party agent that ended its run and whose last keep settled, ends its specialist the
-same way. Past any of these the branch keeps its judge, which settles what was already measured, and the scheduler stops
+same way. So does a session whose stop fails once its run has ended: a stop that failed is no stop, as on a node
+whose launch line no longer answers, and no session is started beside what may still run. That session stays the
+branch's, and the stop of the branch asks it again. Past any of these the branch keeps its judge, which settles what was already measured, and the scheduler stops
 it once nothing of it waits for a confirm; ``status`` tells it. A judge that fails is a defect of this code, not of the
 specialist: it is not restarted, and the branch's session is stopped so no candidate is measured that nothing would
 judge. Both leave a notice in the branch log. A branch stopped with ``finish_tests`` keeps its judge, without its
@@ -347,33 +349,51 @@ class SpecialistRuntime:
                 await state.session.run()
                 return
             except SessionFinished as error:
-                await state.session.stop()
-                state.session, state.gave_up, state.finished = None, True, str(error)
-                await _notice(state, f"{error}; it is not restarted")
+                unstopped = await self._unstopped(state, state.session)
+                state.gave_up, state.finished = True, str(error)
+                await _notice(state, f"{error}; it is not restarted{unstopped}")
                 return
             except SessionIdle as error:
-                await state.session.stop()
+                unstopped = await self._unstopped(state, state.session)
                 logger.info("the specialist of %s found nothing to test: %s", state.name, error)
                 idle = 0 if error.tested else idle + 1
-                if idle < MAX_IDLE_SESSIONS:
+                if idle < MAX_IDLE_SESSIONS and not unstopped:
                     await _notice(state, _idle_restarted(error))
                     continue
-                state.session, state.gave_up = None, True
+                state.gave_up = True
                 record = await self._record_exhausted(state)
-                await _notice(state, f"the specialist found nothing to test ({error}); it is not restarted{record}")
+                found = f"the specialist found nothing to test ({error}); it is not restarted"
+                await _notice(state, f"{found}{record}{unstopped}")
                 return
             except Exception as error:
                 logger.exception("the specialist of %s crashed", state.name)
-                await state.session.stop()
+                unstopped = await self._unstopped(state, state.session)
                 state.crashes += 1
                 state.lost += isinstance(error, SessionCrashed) and error.lost
                 why = restarts.give_up(error, self._pacing.clock())
-                if not why:
+                if not (why or unstopped):
                     await _notice(state, _restarted(error))
                     continue
-                state.session, state.gave_up, state.crashed_out = None, True, True
-                await _notice(state, f"the specialist {why} ({error!r}); it is not restarted")
+                state.gave_up, state.crashed_out = True, True
+                await _notice(state, f"the specialist {why or _UNSTOPPED} ({error!r}); it is not restarted{unstopped}")
                 return
+
+    async def _unstopped(self, state: _Branch, session: Session) -> str:
+        """Stop the branch's ``session``, whose run ended or which could not be made ready, and let go of it; ``""``
+        once it is stopped, else what the notice of its end says of a stop that failed.
+
+        A stop that failed is no stop: what the session ran is not known to have ended, as on a node whose launch
+        line no longer answers. The caller then starts no session beside it and gives the specialist up, so that the
+        scheduler stops the branch. The session stays the branch's: the stop of the branch asks it again, before
+        anything the branch holds is given back."""
+
+        try:
+            await session.stop()
+        except Exception as error:
+            logger.exception("the session of %s could not be stopped", state.name)
+            return f"; its session's stop failed ({error})"
+        state.session = None
+        return ""
 
     async def _built(self, state: _Branch, start: SessionStart) -> Session | None:
         """The branch's next session; ``None``, its specialist given up with the reason, when it cannot be built."""
@@ -402,10 +422,10 @@ class SpecialistRuntime:
             logger.exception("the preflight of %s failed", state.name)
         else:
             return True
-        await session.stop()
-        state.session, state.gave_up, state.unready = None, True, why
+        unstopped = await self._unstopped(state, session)
+        state.gave_up, state.unready = True, why
         state.failed_in_sandbox = in_sandbox
-        await _notice(state, f"the specialist's preflight failed ({why}); it is not started")
+        await _notice(state, f"the specialist's preflight failed ({why}); it is not started{unstopped}")
         return False
 
     async def _record_exhausted(self, state: _Branch) -> str:
@@ -454,6 +474,8 @@ async def _notice(state: _Branch, content: str) -> None:
 
 #: How the notices of a crashed and of an idle session's restart open.
 _CRASHED, _IDLE = "the specialist crashed (", "the specialist found nothing to test ("
+#: What the give-up notice says of a specialist that is inside its restart limits and is given up all the same.
+_UNSTOPPED = "crashed with a session that could not be stopped"
 
 
 def restart_notice(content: str) -> bool:

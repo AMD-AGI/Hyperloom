@@ -1,11 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom workflow``: run a flow of steps, look at one, or give a round its go-ahead.
+"""``hyperloom workflow``: run a flow of steps, or look at one.
 
     hyperloom workflow run    FLOW [--poll SECONDS] [--planner P]    run the steps; start it again to carry it on
     hyperloom workflow status FLOW [--json] [--planner P]            how far it is, and what runs now
-    hyperloom workflow go     FLOW ROUND WHO AND WHY...              a round's go-ahead, for a flow that waits for one
 
 ``FLOW`` is a JSON file that lists steps, each one Hyperloom command (``kinds.py`` says what a step of each kind
 takes and leaves). A session that starts from an enablement's base launch, and is swept after it closed:
@@ -33,12 +32,11 @@ takes and leaves). A session that starts from an enablement's base launch, and i
 
 **Exit codes of ``run``.** 0: every step ended with 0. Otherwise the exit code of the first step that did not,
 which is its command's own. The runner's own, when it stops before the flow has ended: 2 a started step was
-changed in the flow file, 3 the flow waits for a go-ahead, 4 another ``run`` holds the workdir, 6 no node is left
-for the steps that wait, 75 a step handed itself over and the flow has not ended. ``status`` says which step
-ended how.
+changed in the flow file, 4 another ``run`` holds the workdir, 6 no node is left for the steps that wait, 75 a
+step handed itself over and the flow has not ended. ``status`` says which step ended how.
 
-Without ``--planner`` a flow is one of fixed steps (``fixed.py``). The option names another planner, a module or
-the path of a ``.py`` file, for a flow whose blocks are planned as it runs.
+Without ``--planner`` a flow is one of fixed steps (``fixed.py``). The option names another planner, a module,
+for a flow whose blocks are planned as it runs.
 """
 
 from __future__ import annotations
@@ -70,7 +68,7 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def _passed_on(args: argparse.Namespace) -> int:
-    """``status`` and ``go`` are the runner's own commands, with the planner of fixed steps unless one is named."""
+    """``status`` is the runner's own command, with the planner of fixed steps unless one is named."""
     words = [args.command, args.flow, *args.rest]
     return runner.main([*words, _PLANNER, args.planner or fixed.MODULE])
 
@@ -81,10 +79,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     run = commands.add_parser("run", help="Run the flow's steps in their order; start it again to carry it on.")
     run.add_argument("--poll", type=float, default=steps.POLL_S, help="seconds between two looks at a running step")
     run.set_defaults(handler=_run)
-    for name, said in (("status", "How far the flow is, and what runs now."), ("go", "Give a round its go-ahead.")):
-        commands.add_parser(name, help=said + " The runner's own options follow the flow.").set_defaults(
-            handler=_passed_on
-        )
+    said = "How far the flow is, and what runs now. The runner's own options follow the flow."
+    commands.add_parser("status", help=said).set_defaults(handler=_passed_on)
     for one in commands.choices.values():
         one.add_argument("flow", help="the flow, a JSON file")
         one.add_argument(_PLANNER, default=None, help="another planner than the one of fixed steps")

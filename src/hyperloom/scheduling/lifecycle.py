@@ -151,6 +151,7 @@ from hyperloom.scheduling.root_shares import RootShares, ShareSources, root_shar
 from hyperloom.session.requests import SessionChecks, SessionTests
 from hyperloom.scheduling.resumption import (
     ResumeDeadline,
+    baseline_decided,
     baseline_is_here,
     final_baseline_is_here,
     recorded_baseline,
@@ -211,6 +212,11 @@ CUT_SHORT = "CLOSE was cut short after a stop signal"
 CONC_SWEEP = "conc_sweep"
 #: Why FINAL over a session that ended before its baseline was recorded chose nothing.
 NO_BASELINE = "no candidate: the session ended before PRELUDE recorded its baseline, so FINAL had nothing to validate"
+#: Why a session whose leg's time was over before PRELUDE recorded its baseline is not handed over.
+NOTHING_TO_HAND_OVER = (
+    "the leg's time was over before PRELUDE recorded the baseline, so there is nothing to hand over: "
+    "start a new session in a leg that has the time for it"
+)
 #: Why a session that was to stop after its map kept none.
 NO_AGENT_TO_MAP = "no map: no agent named is a component agent whose directions could be mapped"
 NO_MAP = "no map: the dossier pass set none and none could be generated from the root's shares"
@@ -423,6 +429,11 @@ class Session(SessionPhases):
         (:func:`~hyperloom.scheduling.resumption.final_baseline_is_here`): on another node than this one, the node
         the session started on included once a later leg measured the baseline elsewhere, the root and the integration
         head are measured again here before FINAL (:meth:`_final_phases`).
+
+        The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over: the FINAL run here is
+        that block's job, and one that ran to its end ends the round there (:meth:`_final_of_a_finish`), so a run
+        that takes the session up afterwards explores again and does not run FINAL a second time over the same
+        candidates.
         """
 
         landed = await recorded_baseline(self._blackboard) is not None
@@ -567,7 +578,7 @@ class Session(SessionPhases):
             ending = SessionOutcome(SessionStopReason.SIGNAL, None, None, f"stopped by signal {self._signals.received}")
             hard_stop.bring_forward()
         elif leg.done() and (self._in_final or not deadline.done()):
-            ending = SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, "")
+            ending = SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, await self._not_handed_over())
             hard_stop.bring_forward()
         else:
             ending = SessionOutcome(
@@ -575,6 +586,17 @@ class Session(SessionPhases):
             )
         await self._unwind(phases, hard_stop.at)
         return ending
+
+    async def _not_handed_over(self) -> str:
+        """Why a session its leg's time cut is not handed over, as the error it ends with; ``""`` for one that is.
+
+        A session is handed over for its next leg to take up, and a take-up starts from the baseline PRELUDE
+        recorded: ``run --resume`` refuses a session without one. A leg whose time is over before that has nothing
+        to hand over, so its session must not end as one that goes on (exit 75). With this error it ends failed,
+        exit 1, its stop reason still the leg's time: the next thing to run is a new session, in a leg that has the
+        time for PRELUDE."""
+
+        return "" if await asyncio.to_thread(baseline_decided, self._layout) else NOTHING_TO_HAND_OVER
 
     async def _stopped(self, watched: Watched) -> None:
         """Return once the phases have ended, or have to be cut: by a stop signal; by the session's deadline, which
@@ -972,11 +994,14 @@ class Session(SessionPhases):
             if failed is not None:
                 return replace(failed, stop_reason=ended)
             candidates = await self._final_candidates()
-        outcome = await self._final(candidates, ended)
-        chose = outcome.final is not None and outcome.final.chosen is not None
-        if restart and chose and ended not in COMPLETED_REASONS:
-            return replace(outcome, stop_reason=SessionStopReason.FINISHED_AFTER_RESTART)
-        return outcome
+
+        def ends(outcome: SessionOutcome) -> SessionOutcome:
+            chose = outcome.final is not None and outcome.final.chosen is not None
+            if restart and chose and ended not in COMPLETED_REASONS:
+                return replace(outcome, stop_reason=SessionStopReason.FINISHED_AFTER_RESTART)
+            return outcome
+
+        return await self._final_of_a_finish(candidates, ended, ends)
 
     async def _no_final(self, ended: SessionStopReason) -> SessionOutcome:
         """No FINAL over a session that recorded no baseline: its unfinished tests, a measurement still running
@@ -1161,6 +1186,7 @@ __all__ = [
     "JUDGE_PROMPT_KEY",
     "LESSONS_KEY",
     "NO_BASELINE",
+    "NOTHING_TO_HAND_OVER",
     "NO_CARDS_LEFT",
     "Session",
 ]

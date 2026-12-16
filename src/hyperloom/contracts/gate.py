@@ -80,6 +80,10 @@ class SessionGate(Protocol):
     async def speed_gates(self) -> frozenset[str]:
         """The refusals of the session's rule that say only that a candidate is not faster than its parent."""
 
+    async def root_gates(self) -> frozenset[str]:
+        """Those of :meth:`speed_gates` that read a candidate against the root's baseline and nothing of its parent's
+        record: they hold on the node the baseline was measured on, wherever the parent's value was recorded."""
+
 
 @dataclass(frozen=True)
 class RegressionOutcome:

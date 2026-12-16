@@ -379,6 +379,15 @@ def run_session(
         return asyncio.run(_run_session(settings, peer_factory, services, announce, grant))
 
 
+def _require_reach(settings: RunSettings, layout: SessionLayout) -> None:
+    """Refuse a session whose specialists run as an account that cannot reach its directory
+    (:func:`~hyperloom.session.specialist_reach.require_specialist_reach`), as it starts and as a leg takes it up.
+    A session that stops once its map is made starts no specialist, and is asked for no reach either time."""
+
+    if not settings.stop_after_map:
+        require_specialist_reach(layout.branches)
+
+
 async def _run_session(
     settings: RunSettings,
     peer_factory: PeerFactory,
@@ -390,8 +399,7 @@ async def _run_session(
     layout = create_session(workspace_root(), settings.workload.model_basename, clock)
     announce(layout, settings.workload)
     logging.getLogger().addHandler(_file_handler(layout.scheduler_log))
-    if not settings.stop_after_map:
-        require_specialist_reach(layout.branches)
+    _require_reach(settings, layout)
     # A hosted run does not run in legs: its grant bounds it, and its host restarts it.
     hand_off = leg_hand_off(os.environ) if grant is None else math.inf
     host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock, hand_off)
@@ -433,9 +441,9 @@ SweepRun = Callable[["float | None"], Awaitable[dict[str, Any]]]
 async def _sweep_block(layout: SessionLayout, sweep: SweepRun, end: float | None) -> str:
     """Run the conc sweep of the closed session in ``layout`` as the sweep's block of the session's flow, where the
     flow stands at one; with no record in the flow where it does not (a session an earlier tree wrote, or one
-    whose FINAL a ``final-only`` ran). What it left: ``""`` when no point is left for want of time, so the block
-    is booked; else the report's status, the block being pending again: the session's next run goes on with the
-    sweep alone, which carries on from its own report."""
+    that a ``final-only`` finished before its EXPLORE was over). What it left: ``""`` when no point is left for
+    want of time, so the block is booked; else the report's status, the block being pending again: the session's
+    next run goes on with the sweep alone, which carries on from its own report."""
 
     if not only_sweep_left(layout):
         await sweep(end)
@@ -1035,7 +1043,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == FINAL_ONLY_COMMAND:
                 return final_only(persisted, ready, announce=announce)
             deadline = resume_deadline(persisted.layout, Clock().now(), args.extend_hours)
-            require_specialist_reach(persisted.layout.branches)
+            _require_reach(settings, persisted.layout)
             return resume(persisted, ready, deadline, None, announce)
         return _start(settings, grant, announce, pinned, kb)
     except (EnvironmentIncomplete, PeersUnavailable, CacheBuildError, ToolboxInputsError, ResumeRefused) as exc:

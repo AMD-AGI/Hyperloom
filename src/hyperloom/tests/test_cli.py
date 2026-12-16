@@ -2911,6 +2911,34 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
     assert json.loads(info_file.read_text(encoding="utf-8"))["pid"] == os.getpid()
 
 
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_run_resume_takes_up_a_stop_after_map_session_a_leg_handed_over_and_asks_no_specialist_reach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its map is not made yet, so the next leg makes it. Such a session starts no specialist, so its first leg asked
+    for no reach of theirs, and the leg that takes it up asks for none either."""
+
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    _manifest(layout, settings=encode(replace(_settings(), stop_after_map=True)))
+    _report(layout, stop_reason=SessionStopReason.LEG_TIME_EXHAUSTED.value)
+    taken_up: list[SessionStopReason] = []
+
+    async def run_leg(persisted: PersistedRun, *_: object) -> int:
+        taken_up.append(persisted.ended)
+        return 0
+
+    def no_reach(branches: Path) -> None:
+        raise cli.EnvironmentIncomplete("the specialists' account cannot reach the session")
+
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "require_specialist_reach", no_reach)
+    monkeypatch.setattr(cli, "_run_leg", run_leg)
+
+    assert cli.main(["run", "--resume", str(layout.root)]) == 0
+
+    assert taken_up == [SessionStopReason.LEG_TIME_EXHAUSTED]
+
+
 @pytest.mark.usefixtures("ready_environment")
 def test_a_conc_sweep_of_a_directory_no_multibranch_session_ran_in_is_refused_as_usage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

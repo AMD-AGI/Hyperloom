@@ -138,12 +138,14 @@ it.
   the root and the integration head again before EXPLORE opens, or before a FINAL it enters alone: before, every
   new test was judged against the baseline another node had measured. In another image, on another count of cards
   or from another base launch the resume is refused (exit 1) and the session is left as it was. FINAL ranks heads
-  recorded on different nodes by what each gained over its own node's baseline, and a candidate recorded on
-  another node is reproduced without being held to that record, as the root is. Two things every session on this
-  machine's cards now writes, whether or not it changes node: `MB-toolbox/baseline-environment.json`, what the
-  baseline was measured on (before, only a hosted session wrote it), which the resume reads; and, in
-  `MB-report.json`, a key `node` for each FINAL candidate, null unless the baseline was measured on more than one
-  node.
+  recorded on different nodes by what each gained over its own node's baseline, and holds each candidate to its
+  record carried to the node FINAL runs on: the value the judgement that made the commit recorded, times this
+  node's baseline over the baseline that value was read against, within the tolerance a record always had. That
+  holds a head recorded on another node, and the head a leg measured again on its node, so a commit that does not
+  hold its record is not reproduced under another node name either. Two things every session on this machine's
+  cards now writes, whether or not it changes node: `MB-toolbox/baseline-environment.json`, what the baseline was
+  measured on (before, only a hosted session wrote it), which the resume reads; and, in `MB-report.json`, the keys
+  `node` and `carried` for each FINAL candidate, null unless the baseline was measured more than once.
 
 - **A session that was killed is given back the time it was down, and at most a minute more.** A resume moves the deadline by
   the time the session was down. While a session runs, its driver now writes its clock each minute to

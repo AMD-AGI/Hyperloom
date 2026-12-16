@@ -112,6 +112,16 @@ def sweep_is_next(flow: steps.Flow) -> bool:
     return standing(flow).next == SWEEP
 
 
+def final_is_next(directory: Path) -> bool:
+    """Whether the flow whose record is in ``directory`` stands at FINAL with its EXPLORE over: a run that takes the
+    session up enters at FINAL alone, and a run that finishes the session runs that block's job. ``False`` where no
+    flow is recorded there. Reads only."""
+    if not (directory / SPEC_FILE).is_file():
+        return False
+    at = standing(open_flow(directory))
+    return at.next == FINAL and at.explored is not None
+
+
 def explore_folder(flow: steps.Flow) -> Path | None:
     """The folder of the job EXPLORE last ran as, in whichever round; ``None`` while EXPLORE never started. What
     EXPLORE opened as it ran is recorded there (:mod:`hyperloom.workflow.subjobs`)."""
@@ -281,6 +291,7 @@ __all__ = [
     "Standing",
     "add_round",
     "explore_folder",
+    "final_is_next",
     "leave_ending",
     "leave_explored",
     "leave_swept",

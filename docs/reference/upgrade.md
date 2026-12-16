@@ -2748,7 +2748,9 @@ sets `HYPERLOOM_LEG_UNTIL` (Unix seconds) in each job, and must then read three 
 * **`stop_reason` `leg_time_exhausted` or `review_awaited`** in `MB-reports/MB-report.json`, with `final` null, and
   **`outcome.status` `handed_over`** in `MB-reports/session_breakdown.json`, a fourth value beside `completed`,
   `failed` and `aborted`. A reader that takes a report and no process for an ended session must look at the reason:
-  with these two the session has not ended. With `review_awaited` a person decides the review before the next
+  with these two, no FINAL and an empty `error`, the session has not ended. A leg whose time was over before
+  PRELUDE recorded the baseline hands nothing over: it exits 1 with `leg_time_exhausted`, an `error` that says so
+  and the status `failed`. With `review_awaited` a person decides the review before the next
   job starts. The breakdown's `schema_version` stays `multibranch-2` and no key is added: a consumer that takes the
   three values for all of them meets the fourth only where a launcher sets `HYPERLOOM_LEG_UNTIL`.
 * **Exit code 75 with a chosen commit:** a session that ended and chose in a leg whose time ran out before its
@@ -2768,15 +2770,20 @@ package has nothing to do.
 ### Required: a reader of the report's FINAL table reads the renamed column
 
 In `MB-reports/MB-report.md`, the column `waived for the root` of FINAL's table is
-`waived (the root, or a record of another node)`: FINAL holds neither the root nor a candidate whose value was
-recorded on another node to the speed refusals. A tool that finds the column by its heading must look for the new
-one. `MB-report.json` keeps its keys and gains one, in every session whose FINAL runs: each FINAL candidate
-(`final.chosen` and `final.checks[].candidate`) has `node`, the node its value was recorded on, null unless the
-session's baseline was measured on more than one node. A reader that refuses unknown keys must accept it.
+`waived (the root, or a record of another node)`: FINAL holds the root to none of the speed refusals, and a
+candidate whose value was recorded on another node to none of those that compare its cold start with that value.
+A tool that finds the column by its heading must look for the new one. `MB-report.json` keeps its keys and gains
+two, in every session whose FINAL runs: each FINAL candidate (`final.chosen` and `final.checks[].candidate`) has
+`node`, the node its value was recorded on, and `carried`, what its record is worth on the node FINAL ran on: the
+value the judgement that made the commit recorded, times that node's baseline over the baseline the value was read
+against. Both are null unless the session's baseline was measured more than once. In such a session the column
+`vs its record %` (`reproduction_pct`) is read against `carried`, and a cold start more than 5 % below it does
+not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
+unknown keys must accept both.
 
 ### Recommended: `run --resume` goes on from where the session stood
 
-`hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed in five places:
+`hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed in six places:
 
 * **It enters at FINAL alone** when the session's EXPLORE had ended and its FINAL was cut. Before, it ran EXPLORE
   again first, and ended at once with no FINAL when the deadline had passed; `final-only` was the way to finish
@@ -2792,9 +2799,15 @@ session's baseline was measured on more than one node. A reader that refuses unk
 * **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
   minute apart. Before, it also got back the time between its last decision and the kill. A session that was
   stopped is as before.
+* **A merge test an earlier run left with no answer is offered once more on its head.** A run that ends takes its
+  merge tests back. Before, each commit whose merge test was running then was not offered again on that
+  integration head, and waited for another merge to move the head with its gain never measured, or measured once
+  and never landed.
 
 A resume on another node than the one that measured the baseline measures the root and the integration head again
 there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
+What CLOSE hands on after such a move (the record it writes to the Recipe KB, the search tree and the experience
+records) reads each recorded value over the baseline of the leg that recorded it, never over another node's.
 
 A `final-only` on another node than the one that measured the session's latest baseline measures the root and the
 integration head again there too, before FINAL, so the gains it reports are over a baseline of its own node. This
@@ -2818,7 +2831,7 @@ A session that uses none of these runs as before. Two of them every session now 
 `MB-toolbox/baseline-environment.json` and the key `node` in `MB-report.json`.
 
 * **Commands:** `hyperloom engine ARGS...` (one of the engine's own commands) and
-  `hyperloom workflow run|status|go FLOW` (several Hyperloom commands as one flow).
+  `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
 * **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (the engine's checkout), `HYPERLOOM_NODES` (a file of a leg's other
   nodes), `HYPERLOOM_LEG_UNTIL`, `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`.
@@ -2832,7 +2845,8 @@ A session that uses none of these runs as before. Two of them every session now 
   refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **In reports:** a sweep's report marks each point left for want of time, and the session's flow record says how
-  many; a point's row names the node its test ran on; and each FINAL candidate in `MB-report.json` has `node`.
+  many; a point's row names the node its test ran on; and each FINAL candidate in `MB-report.json` has `node`
+  and `carried`.
 
 ## Upgrading from 1.2.0
 

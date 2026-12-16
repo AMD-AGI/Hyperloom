@@ -21,7 +21,6 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.workflow import __main__ as runner
 from hyperloom.workflow import awaited, driver, fixed, planner, steps
 from hyperloom.workflow.tests.shared_record import (
     not_a_plain_create_s,
@@ -102,16 +101,6 @@ def test_what_a_launched_job_makes_in_its_folder_is_the_group_s_too(tmp_path, la
         assert {"rc", "result.json", steps.JOB_LOG} <= {path.name for path in folder.iterdir()}
         assert stat.S_IMODE((folder / "step.sh").stat().st_mode) == 0o644
         assert not_the_groups(flow.workdir) == []
-
-
-def test_a_round_s_go_ahead_is_the_group_s_in_a_flow_that_has_not_run_yet(tmp_path):
-    with on_shared_storage(tmp_path) as shared:
-        spec = _spec(shared, [_step("first")])
-
-        assert runner.main(["go", str(spec), "--planner", fixed.MODULE, "1", "someone:", "go", "on"]) == 0
-
-        assert (shared / "flow" / "go" / "round1").read_text().endswith("someone: go on\n")
-        assert not_the_groups(shared / "flow") == []
 
 
 async def test_outside_shared_storage_a_record_is_what_the_umask_leaves_it_as_a_plain_create_s_is(tmp_path):

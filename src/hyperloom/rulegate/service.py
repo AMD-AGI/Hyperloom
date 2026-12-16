@@ -115,6 +115,9 @@ class GateService:
     async def speed_gates(self) -> frozenset[str]:
         return self._rule.speed_gates
 
+    async def root_gates(self) -> frozenset[str]:
+        return self._rule.root_gates
+
     async def _retest_of(self, first: TestRecord) -> str:
         snapshot = await self._blackboard.snapshot()
         asked = [

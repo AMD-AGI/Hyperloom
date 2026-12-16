@@ -48,7 +48,8 @@ RETRACTION_ID = "retraction"
 
 class Rule(Protocol):
     """How the session's workload is judged; ``accuracy_round`` says whether its tests run the eval it reads, and
-    ``speed_gates`` are the refusals that say only that a candidate is not faster than its parent;
+    ``speed_gates`` are the refusals that say only that a candidate is not faster than its parent, ``root_gates``
+    those of them that read the candidate against the root's baseline and nothing of its parent's record;
     ``runs_consistency_checks`` whether its tests can hold their server for the long-context check.
 
     PRELUDE submits ``baseline_tests`` root tests, and the baseline needs ``min_baselines`` of them measured.
@@ -59,6 +60,7 @@ class Rule(Protocol):
 
     accuracy_round: bool
     speed_gates: frozenset[str]
+    root_gates: frozenset[str]
     runs_consistency_checks: bool
     baseline_tests: int
     min_baselines: int
@@ -90,6 +92,7 @@ class InferenceXRule(Rule):
     power_budget: PowerBudget = PowerBudget()
     accuracy_round = True
     speed_gates = inferencex.SPEED_GATES
+    root_gates = inferencex.ROOT_GATES
     runs_consistency_checks = True
     baseline_tests = inferencex.BASELINE_TESTS
     min_baselines = inferencex.MIN_BASELINES
@@ -167,6 +170,7 @@ class AgentXRule(Rule):
     power_budget: PowerBudget = PowerBudget()
     accuracy_round = False
     speed_gates = agentx.SPEED_GATES
+    root_gates = agentx.ROOT_GATES
     # An AgentX test holds no server for it (BenchmarkPoint.holds_accuracy_checks), so the check is not read.
     runs_consistency_checks = False
     baseline_tests = 1

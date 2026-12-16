@@ -971,7 +971,9 @@ class BlackboardSnapshot:
     ``resolved_patches`` are the model-written patches of every merge recorded, in the order the merges were.
     ``op_shares`` holds, by commit, the op shares :meth:`RecordSearch.op_shares` gives it: a commit no tool profiled
     has those of the last profiled commit of the same recipe. ``agent_map`` holds the directions of the agent map the
-    scheduler wrote last, in the map's order; none in a session without a map."""
+    scheduler wrote last, in the map's order; none in a session without a map. ``remeasured`` holds, by commit, each
+    value the rule gate recorded for it after the judgement that made it, the earliest first: a session carried on to
+    another node measures its integration head again there."""
 
     taken_at: float
     profile: SessionProfile | None
@@ -993,6 +995,7 @@ class BlackboardSnapshot:
     agent_manifests: Mapping[str, AgentManifestRecord] = field(default_factory=dict)
     card_holds: tuple[CardHold, ...] = ()
     agent_map: tuple[MapDirection, ...] = ()
+    remeasured: Mapping[str, tuple[RecordedValue, ...]] = field(default_factory=dict)
 
     @property
     def baseline(self) -> BaselineRecord | None:
@@ -1033,15 +1036,60 @@ class BlackboardSnapshot:
 
         return _environment_changes(self.records)
 
-    def value_of(self, commit_id: str) -> Mapping[str, float]:
-        """The recorded value of a commit: the baseline for the root, else the judgement that made the commit."""
+    def value_of(self, commit_id: str, at: float | None = None) -> Mapping[str, float]:
+        """The recorded value of a commit: the root's latest baseline; for any other commit its value as it was last
+        measured again, else the value the judgement that made the commit recorded. With ``at``, the value a test
+        asked for at that time was judged against: a baseline or a measure whose tests were asked for later is not
+        in it."""
 
+        recorded = self._recorded(commit_id, at)
+        return recorded.values if recorded is not None else {}
+
+    def baseline_of(self, commit_id: str, at: float | None = None) -> BaselineRecord | None:
+        """The baseline the recorded value of a commit is read against: the latest the rule gate had anchored when the
+        value's tests were asked for. A session carried on to another node measures its baseline again there before
+        it judges anything, so that is the baseline of the node the value was measured on. With ``at``, the baseline
+        of the value :meth:`value_of` answers for that time. The latest of all in a session with one baseline, for a
+        commit with no recorded value, and where the tests do not tell: the value is then read as it is recorded."""
+
+        recorded = self._recorded(commit_id, at)
+        if recorded is None or len(self.baselines) < 2:
+            return self.baseline
+        asked = self._asked()
+        when = max((asked[request_id] for request_id in recorded.request_ids if request_id in asked), default=None)
+        if when is None:
+            return self.baseline
+        anchored = [row for row in self.baselines if all(asked.get(test, math.inf) <= when for test in row.request_ids)]
+        return anchored[-1] if anchored else self.baselines[0]
+
+    def _recorded(self, commit_id: str, at: float | None) -> RecordedValue | None:
         node = self.lineage.commit(commit_id)
         if node is not None and node.origin is CommitOrigin.ROOT:
-            baseline = next((row for row in reversed(self.baselines) if row.root_commit == commit_id), None)
-            return baseline.values if baseline is not None else {}
+            anchored = [row for row in self.baselines if row.root_commit == commit_id]
+            if at is not None and anchored:
+                # Before the first baseline was anchored the root had no value yet: it is read at that one.
+                anchored = [row for row in anchored if self._asked_by(row.request_ids, at)] or anchored[:1]
+            return RecordedValue(commit_id, anchored[-1].values, anchored[-1].request_ids) if anchored else None
+        again = self.remeasured.get(commit_id, ())
+        if at is not None:
+            again = tuple(value for value in again if self._asked_by(value.request_ids, at))
+        if again:
+            return again[-1]
         made = next((record for record in self.records if record.commit_id == commit_id), None)
-        return made.judgement.recorded_value if made is not None and made.judgement is not None else {}
+        if made is None or made.judgement is None:
+            return None
+        return RecordedValue(commit_id, made.judgement.recorded_value, made.judgement.request_ids)
+
+    def _asked(self) -> dict[str, float]:
+        """When each test was asked for, by its request id."""
+
+        return {record.request_id: record.requested_at for record in self.records}
+
+    def _asked_by(self, request_ids: Iterable[str], at: float) -> bool:
+        """Whether every one of the tests ``request_ids`` was asked for by ``at``."""
+
+        asked = self._asked()
+        return all(asked.get(request_id, math.inf) <= at for request_id in request_ids)
 
     def map_holders(self) -> dict[str, str]:
         """The agent branch that holds each open direction of ``agent_map``, by the direction's id: its ``holder``

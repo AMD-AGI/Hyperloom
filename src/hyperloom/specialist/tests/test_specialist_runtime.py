@@ -27,6 +27,7 @@ from hyperloom.rulegate.baseline import write_inferencex_baseline
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate.rules import InferenceXRule
 from hyperloom.contracts.blackboard.exhausted import EXHAUSTED_PREFIX
+from hyperloom.sandbox.launch_line import NodeUnreached
 from hyperloom.specialist.judging import NOTICE, Judging
 import hyperloom.specialist.runtime as runtime_module
 from hyperloom.specialist.runtime import (
@@ -65,6 +66,8 @@ class _Runs:
         self.released: list[str] = []
         #: Set, a run's stop waits for it.
         self.stops_after: asyncio.Event | None = None
+        #: Set, a run's stop raises it and stops nothing.
+        self.stop_fails: Exception | None = None
 
     def __call__(self, start: SessionStart) -> "_Run":
         run = _Run(self, start)
@@ -96,6 +99,8 @@ class _Run:
     async def stop(self) -> None:
         if self._runs.stops_after is not None:
             await self._runs.stops_after.wait()
+        if self._runs.stop_fails is not None:
+            raise self._runs.stop_fails
         self.stopped.set()
 
     async def release(self) -> None:
@@ -419,6 +424,68 @@ async def test_a_branch_whose_preflight_failed_gives_back_what_it_holds_when_it_
 
 def _idle(tested: bool = False, resumable: bool = False) -> SessionIdle:
     return SessionIdle("its model ended 3 turns in a row with nothing to test", tested=tested, resumable=resumable)
+
+
+#: What the stop of a session says on a node whose launch line no longer answers.
+UNREACHED = "what ran in /s1/sandbox is not known to have ended on node:node-b: node-b was not reached"
+#: How a session's run may end, each with the runs that end so and the status its specialist is then left with.
+ENDED_AND_NOT_STOPPED = {
+    "crashed": (lambda: _Runs(crashes=1), SpecialistStatus(False, 1, 0, True, False, crashed_out=True)),
+    "finished": (
+        lambda: _Runs(errors=(SessionFinished("the agent finished its run: deadline"),)),
+        SpecialistStatus(False, 0, 0, True, False, finished="the agent finished its run: deadline"),
+    ),
+    "idle": (lambda: _Runs(errors=(_idle(),)), SpecialistStatus(False, 0, 0, True, False)),
+    "not ready": (
+        lambda: _Runs(preflight=PreflightFailed(("its install failed",))),
+        SpecialistStatus(False, 0, 0, True, False, unready="its install failed"),
+    ),
+}
+
+
+@pytest.mark.parametrize("how", list(ENDED_AND_NOT_STOPPED))
+async def test_a_session_that_cannot_be_stopped_once_it_ended_gives_its_specialist_up_and_stays_the_branch_s(
+    session, how
+):
+    """A stop that failed is no stop, as on a node whose launch line no longer answers. The crash is counted and
+    the notice written all the same, and no session is started beside one that may still run: the specialist is
+    given up, so the scheduler stops the branch. That stop asks the session again, and gives back nothing the
+    branch holds until the session is stopped."""
+    make, expected = ENDED_AND_NOT_STOPPED[how]
+    runs = make()
+    runs.stop_fails = NodeUnreached(UNREACHED)
+    runtime = session.runtime(runs)
+
+    await runtime.start(BRANCH, await session.repo.head(BRANCH), BranchTask(agent="https://example.com/agent.git"))
+    await _until(lambda: _any_notice(session, UNREACHED), "the notice of the session that ended and was not stopped")
+
+    assert await runtime.status(BRANCH) == expected
+    assert len(runs.started) == 1 and not runs.started[0].stopped.is_set()
+    with pytest.raises(NodeUnreached):
+        await runtime.stop(BRANCH)
+    assert runs.released == []
+
+    runs.stop_fails = None  # the node answers again
+    await runtime.stop(BRANCH)
+
+    assert runs.started[0].stopped.is_set() and runs.released == [BRANCH]
+
+
+async def test_a_first_crash_whose_session_was_not_stopped_is_given_up_with_both_reasons_and_no_restart(session):
+    runs = _Runs(crashes=1)
+    runs.stop_fails = NodeUnreached(UNREACHED)
+    runtime = session.runtime(runs)
+
+    await runtime.start(BRANCH, await session.repo.head(BRANCH))
+    await _until(lambda: _any_notice(session, "not restarted"), "the runtime to give up")
+
+    notices = await session.notices()
+    [given_up] = [notice for notice in notices if "not restarted" in notice]
+    assert "crashed with a session that could not be stopped (RuntimeError('the agent CLI exited 1'))" in given_up
+    assert UNREACHED in given_up and not restart_notice(given_up)
+    assert not any("is restarted" in notice for notice in notices), "inside the restart limits, and not restarted"
+    runs.stop_fails = None
+    await runtime.stop(BRANCH)
 
 
 @pytest.mark.parametrize("kind", ["", "direction", "repair"])

@@ -300,12 +300,18 @@ def test_a_run_ends_where_a_step_hands_itself_over_and_the_next_run_carries_the_
     assert "run 1 of the job" not in (folder / steps.JOB_LOG).read_text()
 
 
-def test_inline_runs_each_step_in_the_caller_s_own_process(tmp_path):
-    spec = _spec(tmp_path, [_say("a", code=5), {**_say("b"), "needs": "a"}, _say("c")])
-    assert _run(spec, spawn_fn=fixed.inline) == 0
-    ran_by = [line.split()[1] for line in (tmp_path / "calls.log").read_text().splitlines()]
-    assert ran_by == [str(os.getpid())] * 2 and _calls(tmp_path) == ["s0-a", "s2-c"]
-    assert [_booked(spec)[name]["rc"] for name in "abc"] == [5, 5, 0]
+def test_where_a_hand_over_ends_the_run_a_step_hands_itself_over_as_often_as_the_run_is_started_again(tmp_path):
+    """The runner's limit is for a step it launches again itself, in the same run: one that handed over for ever
+    would never let that run end. Where each hand-over ends the run, what starts the next run decides how often,
+    as for a session of many legs that is one step of a flow."""
+    more = steps.MAX_HANDOVERS + 1
+    spec = _spec(tmp_path, [{"id": "h", "kind": "hand", "config": {"times": more}}, _say("b")])  # no `handover` said
+
+    assert [_run(spec) for _ in range(more)] == [steps.HANDED_OVER] * more, "the 17th hand-over is one more"
+    assert not _booked(spec)
+
+    assert _run(spec) == 0
+    assert _booked(spec)["h"]["rc"] == 0 and _calls(tmp_path) == ["s0-h"] * (more + 1) + ["s1-b"]
 
 
 def test_a_step_whose_job_does_not_load_ends_with_2_and_says_which(tmp_path, capsys):

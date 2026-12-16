@@ -140,17 +140,29 @@ class ResumeRefused(ValueError):
     """Why a session that ended before FINAL cannot be resumed; it can still be finished."""
 
 
+def baseline_decided(layout: SessionLayout) -> bool:
+    """Whether PRELUDE recorded the decision that names the baseline of the session in ``layout``: what a resume
+    takes a session up from (:func:`require_resumable`), and so what a leg must have before it hands its session
+    over. Reads only. Blocks."""
+
+    return baseline_decision(read_jsonl(layout.decisions)) is not None
+
+
 def require_resumable(persisted: PersistedRun, *, explores: bool = True) -> None:
     """Raise ResumeRefused when a resume has nothing to continue ``persisted`` from: PRELUDE recorded no baseline or
     not the decision that names it, the session was to stop once its map was made, or it already spent the GPU hours
-    EXPLORE has under ``--max-gpu-hours``, which would send the resume straight to FINAL. The last is asked only of
-    a resume that is held to having an EXPLORE to run (``explores``); ``run --resume`` is not, over a session it
-    takes up as it stands (:func:`needs_no_explore_hours`). Blocks."""
+    EXPLORE has under ``--max-gpu-hours``, which would send the resume straight to FINAL.
+
+    A session that was to stop once its map was made is not refused where a leg handed it over
+    (:data:`~hyperloom.scheduling.stops.HANDED_OVER_REASONS`): its map is not made yet, and the next leg takes it up
+    where its flow stands and makes it. The GPU hours are asked only of a resume that is held to having an EXPLORE
+    to run (``explores``); ``run --resume`` is not, over a session it takes up as it stands
+    (:func:`needs_no_explore_hours`). Blocks."""
 
     root = persisted.layout.root
-    if baseline_decision(read_jsonl(persisted.layout.decisions)) is None:
+    if not baseline_decided(persisted.layout):
         raise ResumeRefused(f"the session in {root} recorded no baseline to resume from; start a new session")
-    if persisted.settings.stop_after_map:
+    if persisted.settings.stop_after_map and persisted.ended not in HANDED_OVER_REASONS:
         raise ResumeRefused(f"the session in {root} was to stop once its map was made, so it has no EXPLORE to resume")
     explore_gpu = explore_gpu_seconds(persisted.settings.max_gpu_hours)
     if explores and explore_gpu != math.inf:
@@ -175,13 +187,7 @@ def needs_no_explore_hours(persisted: PersistedRun) -> bool:
 
     Reads only. Blocks."""
 
-    if persisted.ended in HANDED_OVER_REASONS:
-        return True
-    spec = persisted.layout.flow / session_flow.SPEC_FILE
-    if not spec.is_file():
-        return False
-    standing = session_flow.standing(session_flow.open_flow(persisted.layout.flow))
-    return standing.next == session_flow.FINAL and standing.explored is not None
+    return persisted.ended in HANDED_OVER_REASONS or session_flow.final_is_next(persisted.layout.flow)
 
 
 def only_sweep_left(layout: SessionLayout) -> bool:
@@ -343,6 +349,7 @@ __all__ = [
     "PersistedRun",
     "ResumeDeadline",
     "ResumeRefused",
+    "baseline_decided",
     "baseline_is_here",
     "final_baseline_is_here",
     "held_lock",

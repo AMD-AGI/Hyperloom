@@ -229,7 +229,6 @@ every step's record:
 | 0 | Every step ended with 0 |
 | a step's own | The exit code of the first step that did not end with 0, which is its command's; `status` says which |
 | 2 | A started step was changed in the flow file |
-| 3 | The flow waits for a go-ahead |
 | 4 | Another `run` holds the `workdir` |
 | 6 | No node is left for the steps that wait: the launch line failed on every one |
 | 75 | A step handed itself over: the flow has not ended, and `run` again carries it on |
@@ -242,7 +241,6 @@ every step's record:
 
 ## Other planners
 
-A flow file as above is a flow of fixed steps. `--planner P` names another planner, a module or the path of a
-`.py` file, for a flow whose blocks are planned as it runs; the option may stand before or after the flow.
-`hyperloom workflow go FLOW ROUND WHO AND WHY...` gives a round its go-ahead, for such a flow that waits for one.
-A flow of fixed steps has one round and waits for none.
+A flow file as above is a flow of fixed steps. `--planner P` names another planner, a module, for a flow whose
+blocks are planned as it runs; the option may stand before or after the flow. A session keeps its phases as such
+a flow, and `status --planner hyperloom.scheduling.session_flow` reads it.

@@ -275,7 +275,7 @@ def candidate_row(
         "learn_source": learn_source,
         "decision": _decision(record),
         "conclusion": record.conclusion.value if record.conclusion is not None else "",
-        "baseline_value": snapshot.value_of(request.parent_commit).get(metric),
+        "baseline_value": snapshot.value_of(request.parent_commit, record.requested_at).get(metric),
         **_measured(record, metric),
         "accuracy": _accuracy(record, snapshot.records),
         "error_class": (result.failure_reason or "") if failed else "",

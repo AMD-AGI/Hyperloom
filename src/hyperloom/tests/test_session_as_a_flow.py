@@ -17,7 +17,7 @@ import pytest
 
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.scheduling import session_flow
-from hyperloom.scheduling.resumption import resumable_run
+from hyperloom.scheduling.resumption import persisted_run, resumable_run
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.tests.test_skeleton import (
@@ -25,7 +25,9 @@ from hyperloom.tests.test_skeleton import (
     NoObjectStore,
     Stage,
     UnmeasuredRootToolbox,
+    _as_another_pod,
     _decisions,
+    _recovery,
     _resumed,
     _signalling,
     _slow_final,
@@ -198,6 +200,36 @@ async def test_a_session_whose_final_chose_nothing_and_is_taken_up_again_runs_a_
     assert booked == len(flow.blocks) and list(state["phases"]) == [block["id"] for block in flow.blocks]
     assert _ending(flow) == {"phase": "final-2", "rc": 0, "ending": outcome.stop_reason.value, "error": ""}
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, EXPLORE, FINAL, CLOSE]
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["final-only", "the restart of a hosted run"])
+async def test_a_session_killed_in_final_is_finished_by_a_run_whose_final_is_the_flow_s_job_set_aside_and_run_again(
+    tmp_path: Path, restart: bool
+) -> None:
+    """A kill leaves FINAL's job started and with no exit code. The driver that runs FINAL for the run that finishes
+    the session sets that launch aside first, as the driver of a resume does; FINAL runs, and the flow books it with
+    the reason the report gives."""
+
+    stage = _stage(tmp_path)
+    stage.toolbox_type = _slow_final(stage, interrupt=True)
+    await stage.run()
+    stage.layout.report.unlink()  # a kill leaves no report, and the processes the session recorded are gone
+    _as_another_pod(stage.layout.pids)
+    job = _folder(_flow(stage), 3)
+    assert session_flow.final_is_next(stage.layout.flow), "EXPLORE had ended"
+    assert (job / steps.STARTED).is_file() and not (job / awaited.RC).exists(), "FINAL's job started and never ended"
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+    assert persisted.ended is SessionStopReason.KILLED
+
+    finished = await _recovery(stage, persisted.settings).finish(persisted.ended, restart=restart)
+
+    reason = SessionStopReason.FINISHED_AFTER_RESTART if restart else SessionStopReason.KILLED
+    assert (finished.stop_reason, finished.error) == (reason, "")
+    assert finished.final is not None and finished.final.chosen is not None
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, FINAL, CLOSE]
+    flow = _flow(stage)
+    assert _ending(flow) == {"phase": FINAL, "rc": 0, "ending": reason.value, "error": ""}, "as the report says it"
+    assert session_flow.standing(flow) == (None, None) and (job / "cut-1.json").is_file()
 
 
 async def test_explore_s_branches_are_jobs_of_the_job_it_runs_as_and_a_take_up_ends_those_a_run_left_open(

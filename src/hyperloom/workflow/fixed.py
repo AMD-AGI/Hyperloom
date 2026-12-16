@@ -40,9 +40,8 @@ The spec is a JSON file:
 
 A step's command is ``bash`` and a script in the step's folder (``step.sh``): one simple command, which a launch
 line can put after anything. The script runs this module's own (``python -m hyperloom.workflow.fixed <job> <kind>
---config FILE --out DIR``), which holds ``needs`` and then calls the job. ``inline`` runs a step in the caller's
-own process in place of the spec's launch line. ``code_of`` is the flow's own exit code, for a command that ends
-with one.
+--config FILE --out DIR``), which holds ``needs`` and then calls the job. ``code_of`` is the flow's own exit code,
+for a command that ends with one.
 """
 
 from __future__ import annotations
@@ -315,38 +314,6 @@ def main(argv=None) -> int:
         print(f"the job {a.job} does not load: {exc}", file=sys.stderr)
         return 2
     return int(job.main([a.kind, *_for_job(a.config, a.out)]) or 0)
-
-
-class _Ran:
-    """The handle of a step that ran in this process: it is over."""
-
-    pid = None
-
-    def poll(self) -> int:
-        return 0
-
-
-def step_argv(spec: dict, command: str) -> list[str]:
-    """The arguments of the step that ``command`` runs (:func:`argv_of`), for a caller that runs the step itself
-    in place of the spec's launch line: the command names the step's script, whose folder is the step's."""
-    out = Path(shlex.split(command)[-1]).parent
-    kinds = {f"s{k}-{block['id']}": block["block"] for k, block in enumerate(spec["_flow"])}
-    return argv_of(spec, {"id": out.name, "kind": kinds[out.name]})
-
-
-def inline(spec: dict, node: str, command: str) -> _Ran:
-    """Run a step in this process, in place of the spec's launch line: ``driver.run(flow, spawn_fn=inline)``.
-    The step is over when this returns, and its exit code is in its ``rc``, as the launch line leaves it. For a
-    caller whose steps must share its process."""
-    argv = step_argv(spec, command)
-    out = Path(argv[-1])
-    make_dirs(out)
-    try:
-        code = main(argv)
-    except SystemExit as stopped:
-        code = stopped.code if isinstance(stopped.code, int) else 1
-    write_text(out / "rc", f"{code}\n")
-    return _Ran()
 
 
 if __name__ == "__main__":

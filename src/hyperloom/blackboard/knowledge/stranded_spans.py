@@ -68,7 +68,7 @@ class _Values:
 def _values(snapshot: BlackboardSnapshot, metric: str, root: float) -> _Values:
     found: dict[str, list[tuple[float, float]]] = {}
     for node in sorted(snapshot.lineage.commits, key=lambda item: item.at):
-        value = snapshot.value_of(node.commit_id).get(metric)
+        value = snapshot.value_of(node.commit_id, node.at).get(metric)
         if value:
             found.setdefault(node.branch, []).append((node.at, value))
     return _Values(found, root)
