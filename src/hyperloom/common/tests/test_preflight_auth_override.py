@@ -262,14 +262,14 @@ def _working_directory(tmp_path, monkeypatch, package: str | None):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
     (tmp_path / ".env").write_text("HYPERLOOM_RUN_MODE=baremetal\n", encoding="utf-8")
-    (tmp_path / "hyperloom" / "scheduler").mkdir(parents=True)
-    (tmp_path / "hyperloom" / "scheduler" / "README.md").write_text("what belongs here\n", encoding="utf-8")
+    (tmp_path / "hyperloom" / "program").mkdir(parents=True)
+    (tmp_path / "hyperloom" / "program" / "README.md").write_text("what belongs here\n", encoding="utf-8")
     if package is not None:
         (tmp_path / package).mkdir(parents=True, exist_ok=True)
         (tmp_path / package / "__init__.py").write_text("", encoding="utf-8")
 
 
-@pytest.mark.parametrize("package", ["src/hyperloom", "hyperloom/scheduler/hyperloom"])
+@pytest.mark.parametrize("package", ["src/hyperloom", "hyperloom/program/hyperloom"])
 def test_the_dotenv_of_a_checkout_in_the_working_directory_is_found(tmp_path, monkeypatch, package):
     _working_directory(tmp_path, monkeypatch, package)
     assert cli_preflight_env._resolve_dotenv_file() == tmp_path / ".env"

@@ -27,11 +27,11 @@ except ModuleNotFoundError:  # pragma: no cover
 
 #: Every package in ``src``.
 IN_SRC = dict.fromkeys(PACKAGES, "src")
-#: Every package in a folder below ``hyperloom``, two of them in the same one.
+#: Every package in a folder below ``hyperloom``, three of them in the same one.
 IN_FRAME = {
-    "hyperloom": "hyperloom/scheduler",
+    "hyperloom": "hyperloom/program",
     "hyperloom_common": "hyperloom/libs",
-    "hyperloom_kb": "hyperloom/knowledge",
+    "hyperloom_kb": "hyperloom/libs",
     "inference_suite": "hyperloom/tools",
     "kernelforge": "hyperloom/libs",
 }
@@ -78,7 +78,7 @@ def test_a_checkout_names_each_folder_of_packages_once_in_the_order_of_the_packa
     tree = _checkout(tmp_path / "tree", IN_FRAME)
     frame = tree / "hyperloom"
 
-    assert package_roots(tree) == (frame / "scheduler", frame / "libs", frame / "knowledge", frame / "tools")
+    assert package_roots(tree) == (frame / "program", frame / "libs", frame / "tools")
     assert package_dir(tree, "kernelforge") == frame / "libs" / "kernelforge"
 
 
@@ -86,13 +86,13 @@ def test_a_checkout_between_the_two_layouts_names_both_kinds_of_folder(tmp_path:
     tree = _checkout(tmp_path / "tree", IN_BOTH)
     frame = tree / "hyperloom"
 
-    assert package_roots(tree) == (tree / "src", frame / "libs", frame / "knowledge", frame / "tools")
+    assert package_roots(tree) == (tree / "src", frame / "libs", frame / "tools")
 
 
 def test_the_folder_named_like_a_package_at_the_root_is_not_the_package(tmp_path: Path) -> None:
     tree = _checkout(tmp_path / "tree", IN_FRAME)
 
-    assert package_dir(tree, "hyperloom") == tree / "hyperloom" / "scheduler" / "hyperloom"
+    assert package_dir(tree, "hyperloom") == tree / "hyperloom" / "program" / "hyperloom"
     assert tree not in package_roots(tree)
 
 

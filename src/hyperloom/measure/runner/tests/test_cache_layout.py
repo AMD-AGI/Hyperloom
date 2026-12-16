@@ -84,9 +84,9 @@ def test_the_parser_reads_the_lock_of_this_repository() -> None:
 #: Where a source tree keeps the app's packages: all in ``src``, each one directory below ``hyperloom``, some in each.
 _IN_SRC = dict.fromkeys(cache_layout.PACKAGES, "src")
 _IN_FRAME = {
-    "hyperloom": "hyperloom/scheduler",
+    "hyperloom": "hyperloom/program",
     "hyperloom_common": "hyperloom/libs",
-    "hyperloom_kb": "hyperloom/knowledge",
+    "hyperloom_kb": "hyperloom/libs",
     "inference_suite": "hyperloom/tools",
     "kernelforge": "hyperloom/libs",
 }

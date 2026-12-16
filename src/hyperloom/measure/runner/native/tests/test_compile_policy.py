@@ -152,7 +152,7 @@ def test_the_program_for_several_directories_imports_the_builder_from_the_first_
     tmp_path: Path,
 ) -> None:
     # A stand-in builder that imports a module of the second directory, as the builder imports the app's others.
-    source, libs = tmp_path / "scheduler", tmp_path / "libs"
+    source, libs = tmp_path / "program", tmp_path / "libs"
     native = source / "hyperloom" / "measure" / "runner" / "native"
     native.mkdir(parents=True)
     for package in (native, *list(native.parents)[:3]):

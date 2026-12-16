@@ -22,16 +22,16 @@ def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(wheel, "_REPO_ROOT", tmp_path)
     (tmp_path / "src" / "one").mkdir(parents=True)
     (tmp_path / "src" / "one" / "a.json").write_text("{}", encoding="utf-8")
-    (tmp_path / "hyperloom" / "knowledge" / "two" / "sub").mkdir(parents=True)
-    (tmp_path / "hyperloom" / "knowledge" / "two" / "sub" / "b.yaml").write_text("x: 1\n", encoding="utf-8")
+    (tmp_path / "hyperloom" / "libs" / "two" / "sub").mkdir(parents=True)
+    (tmp_path / "hyperloom" / "libs" / "two" / "sub" / "b.yaml").write_text("x: 1\n", encoding="utf-8")
     return tmp_path
 
 
 def test_declared_data_is_looked_for_in_the_folder_that_holds_the_package(tree: Path) -> None:
     """The wheel names a file by its path below the folder its package was found in, whichever folder that is."""
-    config = _config(["src", "hyperloom/knowledge"], {"one": ["*.json"], "two.sub": ["*.yaml"]})
+    config = _config(["src", "hyperloom/libs"], {"one": ["*.json"], "two.sub": ["*.yaml"]})
     assert wheel.package_place(config, "one") == tree / "src"
-    assert wheel.package_place(config, "two.sub") == tree / "hyperloom" / "knowledge"
+    assert wheel.package_place(config, "two.sub") == tree / "hyperloom" / "libs"
     assert wheel._check_declared_package_data_is_present(config, ["one/a.json", "two/sub/b.yaml"]) == []
     assert wheel._check_declared_package_data_is_present(config, ["one/a.json"]) == [
         "two.sub: declared 'two/sub/b.yaml' is missing from the wheel"
