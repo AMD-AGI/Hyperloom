@@ -14,6 +14,7 @@ from dataclasses import replace
 import pytest
 
 from hyperloom.common.env_safety import credential_arg_indices
+from hyperloom_common.checkout import checkout_of, package_dir
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.launch.launch_credentials import credentials_in_the_clear
 from hyperloom.measure.tests.bundle_factory import base_launch
@@ -64,7 +65,8 @@ def test_an_env_and_a_flag_of_the_same_name_are_both_credentials(name):
     assert credential_arg_indices((f"{flag}=opaque",)) == [0]
 
 
-_SNAPSHOTS = Path(__file__).parents[3] / "inference_suite" / "tests" / "fixtures"
+# The suite's recorded recipes are in the suite's own folder, wherever the checkout keeps that package.
+_SNAPSHOTS = package_dir(checkout_of(Path(__file__).resolve().parents[2]), "inference_suite") / "tests" / "fixtures"
 _SNAPSHOT_CREDENTIALS = {"--api-key", "ANTHROPIC_AUTH_TOKEN"}
 
 
