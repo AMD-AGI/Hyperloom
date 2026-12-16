@@ -9,6 +9,7 @@ pending again and the command exits 75, and the session's next run goes on with 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 from dataclasses import replace
@@ -32,6 +33,7 @@ from hyperloom.scheduling.resumption import (
     resume_deadline,
     sweep_left,
 )
+from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStopReason
 from hyperloom.session.layout import SessionLayout
 from hyperloom.tests.test_session_as_a_flow import FailingRegressionSet, _flow, _taken_up
@@ -122,8 +124,10 @@ async def test_a_sweep_that_left_points_for_want_of_time_is_pending_again_and_th
     assert only_sweep_left(stage.layout) and _swept(stage) is None, "nothing is booked: the block is pending again"
     folder = session_flow.job_dir(_flow(stage).spec, {"id": f"s4-{SWEEP}"})
     assert (folder / "handover-1.json").is_file() and steps.read(folder / steps.TRIES)["handed_over"] == 1
-    assert cli._exit_after_sweep(None, left, LEG_END) == EXIT_HANDED_OVER == 75
-    assert cli._exit_after_sweep(None, left, math.inf) == 0, "no leg: the command's code is the session's"
+    own = cli._reported_code(stage.layout)
+    assert own == 0, "the session ran its course, as its report says"
+    assert cli._exit_after_sweep(own, left, LEG_END) == EXIT_HANDED_OVER == 75
+    assert cli._exit_after_sweep(own, left, math.inf) == 0, "no leg: the command's code is the session's"
 
     assert await cli._sweep_block(stage.layout, sweeps, None) == ""
 
@@ -138,7 +142,8 @@ async def test_a_sweep_a_stop_cut_is_pending_too_and_hands_nothing_over(tmp_path
     left = await cli._sweep_block(stage.layout, Sweeps(_report(CANCELLED, left=3)), None)
 
     assert left == CANCELLED and only_sweep_left(stage.layout)
-    assert cli._exit_after_sweep(None, left, LEG_END) == 0, "the operator stopped it: no next leg is asked for"
+    own = cli._reported_code(stage.layout)
+    assert cli._exit_after_sweep(own, left, LEG_END) == own == 0, "the operator stopped it: no next leg is asked for"
 
 
 async def test_a_session_with_no_sweep_s_block_is_swept_as_before_with_no_record_in_its_flow(tmp_path: Path) -> None:
@@ -225,8 +230,17 @@ def test_run_resume_over_a_session_whose_sweep_is_left_runs_the_sweep_alone(
 
 def _phases_over(layout: SessionLayout) -> None:
     """The flow's record of a session that is to be swept and ran its four phases to its end, as the session's own
-    drive leaves it: FINAL ended the session, and the drive stopped before the sweep."""
+    drive leaves it: FINAL ended the session, and the drive stopped before the sweep. With it, what CLOSE's report
+    says of how that session ended: it ran its course, FINAL chose, and the stop left nothing behind."""
 
+    ran_its_course = {
+        "stop_reason": SessionStopReason.TIME_EXHAUSTED.value,
+        "error": "",
+        "final": {"chosen": {"commit": "c" * 40}},
+        "stop": {"clean": True},
+    }
+    layout.report.parent.mkdir(parents=True, exist_ok=True)
+    layout.report.write_text(json.dumps(ran_its_course), encoding="utf-8")
     flow = session_flow.open_flow(layout.flow, swept=True)
 
     async def phase(name: str, out: Path) -> int:
@@ -237,3 +251,38 @@ def _phases_over(layout: SessionLayout) -> None:
     jobs = Awaited({name: partial(phase, name) for name in session_flow.PHASES})
     drive = driver.passes(flow, jobs, None, partial(session_flow.sweep_is_next, flow))
     assert asyncio.run(jobs.drive(partial(driver.more, drive))) == driver.EXIT_STOPPED
+
+
+async def test_a_session_that_failed_keeps_its_exit_code_though_its_sweep_left_points_and_once_a_later_run_ended_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = _stage(tmp_path)
+    stage.settings, stage.regression = SWEPT, FailingRegressionSet()
+    failed = await stage.run()
+    assert failed.exit_code == 1 and failed.final is not None and failed.final.chosen is None
+    reports = [_report(PARTIAL, left=2), _report(SUCCEEDED, left=0)]
+
+    async def sweep_closed(*_: object) -> dict[str, Any]:
+        return reports.pop(0)
+
+    async def ended(*_: object) -> SessionOutcome:
+        return failed
+
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+    monkeypatch.setattr(cli, "Session", lambda *_: None)
+    monkeypatch.setenv(LEG_UNTIL_ENV, str(LEG_END))
+    persisted = PersistedRun(stage.layout, SWEPT, failed.stop_reason)
+    ready = SimpleNamespace(peer_factory=None, services=None)
+
+    # The leg that ended the session: a session that failed is swept too, its root alone.
+    code = await cli._run_leg(persisted, ready, ended)  # type: ignore[arg-type]
+
+    assert code == 1, "not 75: the next leg would end the sweep, and the chain would end with the sweep's code"
+    assert only_sweep_left(stage.layout), "the points are left all the same, for a run that is asked for them"
+
+    # A run that is asked for them: the sweep alone, which has the session's directory and no outcome of it.
+    resume = partial(cli.resume, persisted, ready, ResumeDeadline(LEG_END), None, lambda *_: None)  # type: ignore[arg-type]
+    later = await asyncio.to_thread(resume)
+
+    assert later == 1, "not 0: the sweep is over, and the session still failed"
+    assert not only_sweep_left(stage.layout) and _swept(stage) == {"rc": 0, "swept": SUCCEEDED, "left": 0}

@@ -31,7 +31,7 @@ from hyperloom.scheduling.final import FinalChoice
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.processes import live_processes
-from hyperloom.scheduling.stops import SessionStopper, SessionStopReason, StopReport, session_status
+from hyperloom.scheduling.stops import SessionStatus, SessionStopper, SessionStopReason, StopReport, session_status
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +132,21 @@ def reported_end(layout: SessionLayout) -> SessionStopReason:
         return SessionStopReason(read_json_strict(layout.report, require_dict=True)["stop_reason"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"{layout.report} gives no stop reason of the session: {exc}") from exc
+
+
+def reported_status(layout: SessionLayout) -> SessionStatus:
+    """How the closed session in ``layout`` ended, by its report: reckoned from the stop reason, FINAL's choice, the
+    error and the stop CLOSE wrote there as the session's own run reckoned it for its exit code
+    (:func:`~hyperloom.scheduling.stops.session_status`). For a run that has only the directory, as a run of the
+    conc sweep alone has. Raises ValueError where the report does not say it. Blocks."""
+
+    try:
+        document = read_json_strict(layout.report, require_dict=True)
+        final, ended = document["final"], SessionStopReason(document["stop_reason"])
+        chose = final is not None and final["chosen"] is not None
+        return session_status(ended, chose, str(document["error"] or ""), bool(document["stop"]["clean"]))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"{layout.report} does not say how the session ended: {exc}") from exc
 
 
 def _final_lines(final: FinalChoice | None) -> list[str]:
@@ -277,4 +292,5 @@ __all__ = [
     "report_document",
     "report_markdown",
     "reported_end",
+    "reported_status",
 ]

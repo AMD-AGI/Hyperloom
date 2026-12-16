@@ -475,7 +475,7 @@ failed, was stopped, or the environment kept it from starting; 2 a usage error, 
 resume or `final-only` the session refuses, except for an image that differs from the
 one its root was committed on, which exits 1; 3 another process holds the session; 75
 the leg's time was used up, or the leg reached a review, before the work was over: the
-session handed itself over and has not ended, or it has ended and its concurrency
+session handed itself over and has not ended, or it ran its course and its concurrency
 sweep has points left (only in a leg told its time, see
 [A session across several legs](#a-session-across-several-legs)).
 
@@ -607,7 +607,11 @@ hand-off time behaves as the sections above say.
   the session has ended: the report shows the commit FINAL chose, and it is a result to
   report, with the sweep still owed. The next leg is the same resume, which is then
   admitted though FINAL chose, runs the sweep alone and exits 0 once no point is left
-  for want of time. A point that failed is not left: the sweep's report says so.
+  for want of time. A session that failed exits 1 with the points left, and the chain
+  stops there: no leg carries it on for its sweep. A resume that is asked for those
+  points runs the sweep alone and exits 1 too, whatever the sweep did: the code is the
+  session's, so read the sweep's report for the sweep. A point that failed is not left:
+  the sweep's report says so.
 - **One 75 waits for a person:** with `stop_reason` `review_awaited` the session handed
   over because a leg does not wait at the review of an agent map (a map given with
   `--agent-directions`, the review on). The chain starts no next leg while

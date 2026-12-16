@@ -1040,16 +1040,19 @@ esac
   hand-over; the sweep runs after the leg that ends the session.
 - **The sweep goes on across legs too.** In a session that is to be swept, the concurrency sweep is the last block
   of the session's flow, after `final`. In a leg that is told its time it starts no point that would end later
-  than one CLOSE grace before that time. With points left for want of time the command exits 75: the session has
-  ended, with its report and status as FINAL left them, and its sweep has not. The next leg is the same
+  than one CLOSE grace before that time. With points left for want of time the command exits 75 when the session
+  ran its course: the session has ended, with its report and status as FINAL left them, and its sweep has not. A
+  session that failed exits with its own code, 1, though its sweep left points: it is not carried on by legs for
+  its sweep, and the points stay left for a run that is asked for them. The next leg is the same
   `hyperloom run --resume DIR`: over a session whose phases are over and whose sweep is left it is admitted though
-  FINAL chose, runs the sweep alone, which carries on from its own report, and exits 0 once no point is left for
-  want of time, 75 when points are left again. A sweep a stop signal cut is left too, and the command then exits
-  with the session's own code, not 75. `--extend-hours` on a session whose sweep is left goes on with the session
-  instead, when FINAL chose nothing (a session that chose is refused, as before): the sweep that round left is
-  not run, and the round it then runs ends with a sweep of its own. A point that was measured and failed, or that
-  the toolbox refused, is not left: the command exits 0 with such a report, whose status may be `partial` or
-  `failed`, and `hyperloom conc-sweep DIR`, which works as before, is what tries a failed point again.
+  FINAL chose, runs the sweep alone, which carries on from its own report, and exits with the session's own code
+  as its report gives it: for a session that ran its course, 0 once no point is left for want of time and 75 when
+  points are left again; for one that failed, 1 either way. A sweep a stop signal cut is left too, and the command
+  then exits with the session's own code, not 75. `--extend-hours` on a session whose sweep is left goes on with
+  the session instead, when FINAL chose nothing (a session that chose is refused, as before): the sweep that round
+  left is not run, and the round it then runs ends with a sweep of its own. A point that was measured and failed,
+  or that the toolbox refused, is not left: such a report, whose status may be `partial` or `failed`, hands nothing
+  over, and `hyperloom conc-sweep DIR`, which works as before, is what tries a failed point again.
 - **A review in a leg:** a leg does not wait for a person. A session that reaches the review of its agent map
   before EXPLORE (a map given with `--agent-directions`, the review on) in a leg that is told its time writes
   `MB-review/REVIEW.md` and a pending `MB-review/review.json` and hands itself over at once: `stop_reason`
@@ -1183,7 +1186,7 @@ two.
 | 1 | The session failed or was stopped, or the environment kept it from starting |
 | 2 | A usage error |
 | 3 | Another process holds the session |
-| 75 | The leg's time was used up, or the leg reached a review, before the work was over: the session handed itself over and has not ended, or it has ended and its concurrency sweep has points left. The next leg carries it on with `hyperloom run --resume` (see [A session across several legs](#a-session-across-several-legs)) |
+| 75 | The leg's time was used up, or the leg reached a review, before the work was over: the session handed itself over and has not ended, or it ran its course and its concurrency sweep has points left. The next leg carries it on with `hyperloom run --resume` (see [A session across several legs](#a-session-across-several-legs)) |
 
 Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
 the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a

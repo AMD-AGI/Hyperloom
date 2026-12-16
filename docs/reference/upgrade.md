@@ -2752,6 +2752,7 @@ sets `HYPERLOOM_LEG_UNTIL` (Unix seconds) in each job, and must then read three 
   three values for all of them meets the fourth only where a launcher sets `HYPERLOOM_LEG_UNTIL`.
 * **Exit code 75 with a chosen commit:** a session that ended and chose in a leg whose time ran out before its
   concurrency sweep was over exits 75 with its report as FINAL left it. The same resume runs the sweep alone.
+  A session that failed exits 1 there, with the points left, and the resume that runs its sweep alone exits 1 too.
 
 Name the legs too (`HYPERLOOM_LEG`, and from the second job on `HYPERLOOM_LEG_BEFORE`): the next leg then takes
 over the lock a killed leg left, where an unnamed one is refused with exit 3 until the lock file is deleted.
