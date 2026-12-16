@@ -17,6 +17,9 @@ Its brief has three parts:
 * the menu: the direction families ranked for the branch on its start commit (:mod:`rsi.menu`), each with its best note
   under it, none for a branch of the menu's control. A claim's reply says the same of the claimed direction's family
   (:meth:`direction_note`);
+* the patch settings: the tuning values the start commit's patches read from the environment
+  (:mod:`blackboard.patch_settings`), each with its default and the value the recipe sets, so that a branch that did
+  not write a patch can test another value of its setting as a config change;
 * the focus history: every stopped branch whose ``OPEN`` names the focus the branch's own ``OPEN`` names, with its
   tests, its commits and its latest exhausted record, so that a branch reopened on that focus starts where those ended.
   An ``OPEN`` names the profile op the scheduler read in the judge's words, or those words when they named none, the
@@ -87,6 +90,7 @@ from hyperloom.blackboard.learning_search import (
     render_session_learning,
     session_matches,
 )
+from hyperloom.blackboard.patch_settings import PatchScan, scan_patch, setting_lines
 from hyperloom.blackboard.rsi.analysis import FailureTier, failures_at, repeated_failures
 from hyperloom.blackboard.rsi.cases import CasePool, known_defects
 from hyperloom.blackboard.changes import delta_layer
@@ -110,11 +114,13 @@ KNOWN_DEFECT = "known defect of the root, a case from"
 
 
 class RecipeReads(Protocol):
-    """What a replay reads of the experiment repository, as ``contracts.repo.ExperimentRepo`` gives it."""
+    """What a briefing reads of the experiment repository, as ``contracts.repo.ExperimentRepo`` gives it."""
 
     async def head(self, branch: str) -> str: ...
 
     async def read_recipe(self, commit: str) -> Recipe: ...
+
+    async def patch_text(self, commit: str, path: str) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -281,7 +287,9 @@ class CrossSessionBriefing(StartupBriefProvider):
     :meth:`peer_replay` found its change no longer applies to or already in, which the briefs from them leave out.
     ``menus`` draws the branch's two lists of directions (:mod:`rsi.menu`); without it the brief has neither.
     ``cases`` is the case pool (:mod:`rsi.cases`): a pooled case that reproduced on the root is a defect the root
-    carries, which the brief names first among its lessons.
+    carries, which the brief names first among its lessons. ``recipes`` keeps each commit's recipe the brief read and
+    ``patch_scans`` the settings each patch it read adds or removes (:mod:`blackboard.patch_settings`), by the
+    patch's sha256: a commit's recipe and a patch's text never change, so a session reads each once.
     """
 
     blackboard: Blackboard
@@ -300,6 +308,8 @@ class CrossSessionBriefing(StartupBriefProvider):
     stack_slot: StackSlot | None = None
     menus: DirectionMenus | None = None
     cases: CasePool | None = None
+    recipes: dict[str, Recipe] = field(default_factory=dict)
+    patch_scans: dict[str, PatchScan] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.identities is None and self.experiences is not None:
@@ -354,13 +364,37 @@ class CrossSessionBriefing(StartupBriefProvider):
         if kept is not None:
             return kept
         try:
-            recipe = await repo.read_recipe(commit)
+            recipe = await self._recipe(repo, commit)
             kept = frozenset(item.canonical_id for item in prepared if item.is_on(recipe))
         except (KeyError, RuntimeError, ValueError) as exc:
             log.warning("could not read %s to find the warm-start champions it is: %s", commit, exc)
             return frozenset()
         self.champions[commit] = kept
         return kept
+
+    async def _recipe(self, repo: RecipeReads, commit: str) -> Recipe:
+        """``commit``'s recipe, read from ``repo`` once a session."""
+
+        kept = self.recipes.get(commit)
+        if kept is None:
+            kept = self.recipes[commit] = await repo.read_recipe(commit)
+        return kept
+
+    async def _patch_settings(self, commit: str) -> tuple[str, ...]:
+        """A line for each tuning value the patches of ``commit``'s recipe read from the environment; none without a
+        repository, or when the recipe or one of its patches cannot be read."""
+
+        if self.repo is None:
+            return ()
+        try:
+            recipe = await self._recipe(self.repo, commit)
+            for patch in (patch for component in recipe.components for patch in component.patches):
+                if patch.sha256 not in self.patch_scans:
+                    self.patch_scans[patch.sha256] = scan_patch(await self.repo.patch_text(commit, patch.path))
+        except (KeyError, RuntimeError, ValueError) as exc:
+            log.warning("could not read the patches of %s for the settings they read: %s", commit, exc)
+            return ()
+        return setting_lines(recipe, self.patch_scans)
 
     async def peer_replay(self, request_id: str) -> PeerReplay:
         """The change another branch's test ``request_id`` tried, to test on this branch's head, with the head's kernel
@@ -541,6 +575,7 @@ class CrossSessionBriefing(StartupBriefProvider):
             focus_history=_focus_history(snapshot, self.branch, start_commit),
             agent_map=_shown_map(snapshot, self.branch),
             map_holders=snapshot.map_holders(),
+            patch_settings=await self._patch_settings(start_commit),
         )
 
     def _record_brief(self, snapshot: BlackboardSnapshot, kept: Sequence[_Item], logged: Notes) -> None:
@@ -584,6 +619,8 @@ class SessionBriefs:
     _champions: dict[str, frozenset[str]] = field(init=False, default_factory=dict)
     _focus: dict[str, str] = field(init=False, default_factory=dict)
     _refused: dict[str, set[str]] = field(init=False, default_factory=dict)
+    _recipes: dict[str, Recipe] = field(init=False, default_factory=dict)
+    _patch_scans: dict[str, PatchScan] = field(init=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         self._identities = IdentityIndex.of(self.experiences) if self.experiences is not None else None
@@ -610,6 +647,8 @@ class SessionBriefs:
             refused=self._refused,
             menus=self.menus,
             cases=self.cases,
+            recipes=self._recipes,
+            patch_scans=self._patch_scans,
         )
 
     async def text(self, branch: str, commit: str) -> str:
