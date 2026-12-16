@@ -1047,10 +1047,12 @@ esac
   ran its course: the session has ended, with its report and status as FINAL left them, and its sweep has not. A
   session that failed exits with its own code, 1, though its sweep left points: it is not carried on by legs for
   its sweep, and the points stay left for a run that is asked for them. The next leg is the same
-  `hyperloom run --resume DIR`: over a session whose phases are over and whose sweep is left it is admitted though
+  `hyperloom run --resume DIR`: over a session that closed after FINAL and whose sweep is left it is admitted though
   FINAL chose, runs the sweep alone, which carries on from its own report, and exits with the session's own code
   as its report gives it: for a session that ran its course, 0 once no point is left for want of time and 75 when
-  points are left again; for one that failed, 1 either way. A sweep a stop signal cut is left too, and the command
+  points are left again; for one that failed, 1 either way. A session that was killed inside CLOSE left no report:
+  it is not swept alone. Its resume is that of a session a kill ended: it goes on with a round of its own in the
+  time the session has left, and the sweep is then that round's. A sweep a stop signal cut is left too, and the command
   then exits with the session's own code, not 75. `--extend-hours` on a session whose sweep is left goes on with
   the session instead, when FINAL chose nothing (a session that chose is refused, as before): the sweep that round
   left is not run, and the round it then runs ends with a sweep of its own. A point that was measured and failed,

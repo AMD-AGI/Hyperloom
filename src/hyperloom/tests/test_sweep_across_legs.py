@@ -38,7 +38,7 @@ from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStopReason
 from hyperloom.session.layout import SessionLayout
 from hyperloom.tests.test_session_as_a_flow import FailingRegressionSet, _flow, _taken_up
-from hyperloom.tests.test_skeleton import SETTINGS, START, Stage, _recovery, _slow_final, _stage
+from hyperloom.tests.test_skeleton import SETTINGS, START, Stage, _as_another_pod, _recovery, _slow_final, _stage
 from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import Awaited
 
@@ -306,3 +306,29 @@ async def test_a_session_a_final_only_finished_at_final_stands_at_its_sweep_whic
     assert await cli._sweep_block(stage.layout, Sweeps(_report(SUCCEEDED, left=0)), None) == ""
 
     assert _swept(stage) == {"rc": 0, "swept": SUCCEEDED, "left": 0} and not only_sweep_left(stage.layout)
+
+
+async def test_a_session_killed_inside_close_is_taken_up_as_killed_and_not_as_one_with_only_its_sweep_left(
+    tmp_path: Path,
+) -> None:
+    """FINAL's block is booked before CLOSE writes the report, so a session killed between the two stands at its
+    sweep and has no report. It did not close: ``run --resume`` takes it up as it takes any session a kill left
+    without a report, and asks no report that is not there how the session ended."""
+
+    stage = await _closed(tmp_path)
+    stage.layout.report.unlink()  # the kill came before CLOSE wrote it, and the session's processes are gone
+    _as_another_pod(stage.layout.pids)
+    assert session_flow.standing(_flow(stage)) == (SWEEP, None), "FINAL is booked: the flow stands at the sweep"
+
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    assert persisted.ended is SessionStopReason.KILLED
+    assert not only_sweep_left(stage.layout)
+    assert await asyncio.to_thread(sweep_left, stage.layout.root) is None
+
+    _, outcome = await _taken_up(stage)
+
+    assert outcome.error == "" and outcome.final is not None and outcome.final.chosen is not None
+    flow = _flow(stage)
+    assert [block["id"] for block in flow.blocks][-4:] == ["map-2", "explore-2", "final-2", "sweep-2"]
+    assert steps.latest_state(flow)[1]["phases"][SWEEP] == {"rc": 0, "swept": NOT_SWEPT, "left": 0}
+    assert only_sweep_left(stage.layout), "it closed now, and the sweep of the round it ran is the one left"

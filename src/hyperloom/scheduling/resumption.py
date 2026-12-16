@@ -191,11 +191,17 @@ def needs_no_explore_hours(persisted: PersistedRun) -> bool:
 
 
 def only_sweep_left(layout: SessionLayout) -> bool:
-    """Whether all the session in ``layout`` has left to run is its conc sweep: its flow's phases are over, and the
-    sweep the command runs once a session closed is still to run, or left points for want of time. Reads only."""
+    """Whether all the session in ``layout`` has left to run is its conc sweep: it closed, its flow's phases are
+    over, and the sweep the command runs once a session closed is still to run, or left points for want of time.
+
+    A session with no report did not close. FINAL's block is booked in the flow before CLOSE writes the report, so
+    a session killed between the two stands at its sweep too, and it is no session that has only its sweep left: a
+    run over it takes it up as killed (:func:`persisted_run`). Reads only."""
 
     spec = layout.flow / session_flow.SPEC_FILE
-    return spec.is_file() and session_flow.sweep_is_next(session_flow.open_flow(layout.flow))
+    if not spec.is_file() or not layout.report.is_file():
+        return False
+    return session_flow.sweep_is_next(session_flow.open_flow(layout.flow))
 
 
 def sweep_left(root: Path) -> PersistedRun | None:
