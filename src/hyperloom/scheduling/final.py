@@ -210,9 +210,10 @@ async def choose_candidates(
 ) -> FinalCandidates:
     """The head of ``integration`` and the specialist head with the highest recorded ``metric`` over every branch the
     blackboard knows, against the session's baseline, ``anchor``'s; its root commit is the integration head still
-    when nothing merged. Heads recorded on more than one node are ranked by what each gained over the baseline of
-    its own node (:meth:`~hyperloom.scheduling.final_nodes.Anchor.gain`), and each candidate carries what its record
-    is worth against that baseline (:attr:`~hyperloom.scheduling.final_nodes.Anchor.carried`).
+    when nothing merged. Each candidate carries what its record is worth against that baseline
+    (:attr:`~hyperloom.scheduling.final_nodes.Anchor.carried`), and the heads are ranked by it
+    (:meth:`~hyperloom.scheduling.final_nodes.Anchor.worth`): heads recorded on more than one node by what each
+    gained over the baseline of its own node, and the heads of a session of one baseline by their recorded values.
 
     A branch with no commit offers no single-branch candidate, and neither does one whose head carries the recipe the
     integration head already carries: a merge writes the branch's work as a new commit, so the two differ by commit
@@ -227,7 +228,7 @@ async def choose_candidates(
         for row in offered
         if row is not None
     ]
-    ranked = sorted(named, key=lambda candidate: -anchor.gain(candidate.commit, candidate.recorded_value, metric))
+    ranked = sorted(named, key=lambda candidate: -anchor.worth(candidate.commit, candidate.recorded_value))
     value = integration.head_value.get(metric)
     node, carried = anchor.nodes.get(head), anchor.carried.get(head)
     candidate = FinalCandidate(INTEGRATION_LABEL, INTEGRATION_BRANCH, head, value, head == root, node, carried)

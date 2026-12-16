@@ -33,7 +33,8 @@ from hyperloom.recipe_kb.models import RemoteWriteResult
 from hyperloom.rulegate import rules as rulegate_rules
 from hyperloom.rulegate.inferencex import BASELINE_TESTS, GAIN_BELOW_THRESHOLD
 from hyperloom.scheduling import resumption
-from hyperloom.scheduling.final import BELOW_REPRODUCTION_TOLERANCE, CandidateCheck
+from hyperloom.scheduling.final import BELOW_REPRODUCTION_TOLERANCE, BEST_BRANCH_LABEL, CandidateCheck
+from hyperloom.scheduling.final_nodes import session_anchor
 from hyperloom.scheduling.node_baseline import BASELINE_MEASURED_AGAIN
 from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
 from hyperloom.scheduling.roster import final_quota
@@ -44,6 +45,7 @@ from hyperloom.scheduling.tests.peer_fakes import (
     Curves,
     LeasingToolbox,
     OneChampionKB,
+    tagged,
 )
 from hyperloom.session.manifest import read_manifest
 from hyperloom.session.settings import RunSettings
@@ -84,6 +86,8 @@ ROOT_VALUE = CURVES[frozenset()][CONC]
 HEAD_AT_THE_END = 990.0
 #: The recipe of the head of the branch that did not merge, which FINAL validates as the best single branch.
 BRANCH_HEAD: frozenset[str] = frozenset({"c2"})
+#: The recipe a branch of a second leg commits.
+SECOND_LEG_HEAD: frozenset[str] = frozenset({"c3"})
 
 
 @pytest.fixture(autouse=True)
@@ -573,3 +577,40 @@ async def test_an_agentx_branch_head_recorded_on_another_node_is_held_to_the_dec
     assert not branch.reproduced and branch.refused_by == (DECODE_SPEED_BELOW_ROOT,)
     assert DECODE_SPEED_BELOW_ROOT not in branch.waived
     assert merged.reproduced and outcome.final.chosen.commit == head
+
+
+async def test_the_best_single_branch_of_heads_from_two_nodes_is_the_one_that_gained_more_on_its_own_node(
+    tmp_path: Path,
+) -> None:
+    """``b02`` committed ``c2`` at 1060 on the first node, 6.0 % over its root at 1000, before the operator stopped
+    the session. Resumed on a node that reads 0.9x, ``b03`` commits ``c3`` at 990, 10 % over this node's root at
+    900. Neither merges. By their recorded values ``c2`` is the higher; it gained less, and carried to this node it
+    is worth 954. FINAL takes ``c3`` for the session's single-branch work."""
+
+    stage = _stage(tmp_path)
+
+    async def stopped_by_the_operator(_branch: str, _head: str) -> None:
+        stage.signalled_at = stage.time.now()
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    stage.toolbox_type, stage.scripts = _on(FIRST), {"b02": SCRIPTS["b02"]}
+    stage.steps = {"b02": stage.once_committed(stopped_by_the_operator)}
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    c2 = await stage.repo.head("b02")
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    resumed.toolbox_type, resumed.scripts = _on(OTHER), {"b03": (tagged("c3"),)}
+    resumed.measured = {**_reading(CURVES, SLOWER), SECOND_LEG_HEAD: {MAIN_POINT: 900.0}}
+    resumed.explored = {**_reading(EXPLORED, SLOWER), SECOND_LEG_HEAD: {MAIN_POINT: 990.0}}
+
+    outcome = await resumed.resume(persisted.ended)
+
+    assert outcome.error == "" and outcome.final is not None
+    c3 = await resumed.repo.head("b03")
+    progress = await stage.handle(Role.OBSERVER).progress()
+    recorded = {row.head_commit: row.head_value[GRADED_OUTPUT] for row in progress if row.commits}
+    assert recorded == {c2: pytest.approx(1060.0), c3: pytest.approx(990.0)}, "by its recorded value c2 is the higher"
+    [best] = [check.candidate for check in outcome.final.checks if check.candidate.label == BEST_BRANCH_LABEL]
+    assert (best.branch, best.commit, best.node, best.carried) == ("b03", c3, OTHER, pytest.approx(990.0))
+    anchor = await session_anchor(stage.handle(Role.OBSERVER), progress, GRADED_OUTPUT)
+    assert anchor.carried[c2] == pytest.approx(954.0), "1060 over the first node's 1000, where the root reads 900"

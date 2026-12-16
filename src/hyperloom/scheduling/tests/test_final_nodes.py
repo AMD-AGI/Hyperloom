@@ -38,26 +38,19 @@ FIRST, OTHER = "node-a", "node-b"
 BASELINE_ON_OTHER = 900.0
 
 
-def _anchor(baseline: BaselineRecord, nodes: dict[str, str]) -> Anchor:
-    """The anchor of a session whose baseline is ``baseline`` on :data:`FIRST` and
-    :data:`BASELINE_ON_OTHER` on :data:`OTHER`."""
-
-    return Anchor(baseline, nodes, {FIRST: baseline.values[METRIC], OTHER: BASELINE_ON_OTHER})
-
-
 async def test_heads_recorded_on_two_nodes_are_ranked_by_their_gain_over_their_own_node_s_baseline(
     tmp_path: Path,
 ) -> None:
-    """``c7`` reads 1060 on the first node, 6 % over its baseline; ``i1`` reads 1000 on the other, 11 % over that
-    node's. By their values ``c7`` is the higher; it gained less."""
+    """``c7`` reads 1060 on the first node, 6 % over its baseline of 1000; ``i1`` reads 1000 on the other, 11 % over
+    that node's 900. By their values ``c7`` is the higher. Carried to the other node, where FINAL runs, ``c7`` is
+    worth 954 and ``i1`` its 1000: ``i1`` gained more, and stands for the session's single-branch work."""
 
     bench = await Bench(tmp_path).build({})
     i1, c7 = bench.commits["i1"], bench.commits["c7"]
     progress = (_row("b01", i1, 1000.0), _row("b02", c7, 1060.0))
     integration = _row(INTEGRATION_BRANCH, bench.root, BASELINE_ON_OTHER)
     baseline = await bench.baseline()
-
-    two_nodes = replace(_anchor(baseline, {i1: OTHER, c7: FIRST, bench.root: OTHER}), carried={i1: 1000.0, c7: 954.0})
+    two_nodes = Anchor(baseline, {i1: OTHER, c7: FIRST, bench.root: OTHER}, {i1: 1000.0, c7: 954.0})
 
     by_value = await choose_candidates(progress, integration, METRIC, bench.repo, Anchor(baseline))
     by_gain = await choose_candidates(progress, integration, METRIC, bench.repo, two_nodes)
@@ -67,13 +60,15 @@ async def test_heads_recorded_on_two_nodes_are_ranked_by_their_gain_over_their_o
     assert (by_gain.integration.node, by_gain.integration.root, by_gain.integration.carried) == (OTHER, True, None)
 
 
-def test_a_head_whose_node_is_not_known_is_read_against_the_session_s_baseline(tmp_path: Path) -> None:
-    baseline = BaselineRecord("root", {METRIC: 1000.0}, {}, {}, ())
-    anchor = _anchor(baseline, {"c1": OTHER})
+def test_a_head_whose_record_nothing_carries_is_worth_its_recorded_value() -> None:
+    """In a session of one baseline, and for a head no test tells the baseline of, the ranking is by the value as
+    it is recorded."""
 
-    assert anchor.gain("c1", 990.0, METRIC) == pytest.approx(1.1)
-    assert anchor.gain("c2", 990.0, METRIC) == pytest.approx(0.99)
-    assert Anchor(baseline).gain("c1", 990.0, METRIC) == pytest.approx(0.99)
+    baseline = BaselineRecord("root", {METRIC: 1000.0}, {}, {}, ())
+    anchor = Anchor(baseline, {"c1": OTHER}, {"c1": 1100.0})
+
+    assert (anchor.worth("c1", 990.0), anchor.worth("c2", 990.0)) == (1100.0, 990.0)
+    assert Anchor(baseline).worth("c1", 990.0) == 990.0
 
 
 def _selector(bench: Bench, node: str | None) -> FinalSelector:
@@ -204,7 +199,7 @@ def _baseline(value: float, *request_ids: str) -> BaselineRecord:
     return BaselineRecord("root", {METRIC: value}, {}, {}, request_ids)
 
 
-async def test_the_anchor_names_the_node_of_each_baseline_and_of_each_head_s_recorded_value() -> None:
+async def test_the_anchor_names_the_node_of_each_head_s_recorded_value() -> None:
     blackboard = TwoNodes(
         tests={"t1": FIRST, "t2": FIRST, "t3": FIRST, "t4": OTHER, "t5": OTHER, "t6": None, "t7": OTHER},
         values={"c1": ("t3",), "head": ("t6", "t7"), "c9": ("t6",)},
@@ -216,7 +211,6 @@ async def test_the_anchor_names_the_node_of_each_baseline_and_of_each_head_s_rec
     anchor = await session_anchor(blackboard, progress, METRIC)  # type: ignore[arg-type]
 
     assert anchor.baseline == blackboard.written[-1]
-    assert anchor.by_node == {FIRST: 1000.0, OTHER: BASELINE_ON_OTHER}
     assert anchor.nodes == {"c1": FIRST, "head": OTHER}, "a head no test names a node for, or with no value, has none"
     assert anchor.carried == {}, "a head whose commit the lineage does not know has no record to carry"
 
