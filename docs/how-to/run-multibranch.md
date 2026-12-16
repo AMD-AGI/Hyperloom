@@ -1022,7 +1022,10 @@ esac
   it as `MB-final-only.lock.left-by-<name>`. Without the names, or with another name, the next leg is refused as any
   run over a held session: exit 3, with a message that names the leg that holds the lock and says what takes it over.
 - **The hand-over:** one CLOSE grace before that time the session hands itself over. EXPLORE ends for the leg's
-  time, with no merge waited for: a keep whose merge the hand-over cut is merged by the next leg. FINAL starts no
+  time, with no merge waited for: a keep whose merge the hand-over cut is merged by the next leg. An EXPLORE that
+  ended sooner of itself (its own time, a stop of the judge) gives a merge the time of one test only where that test
+  ends by that same moment, and gives up a merge still in its regression set five seconds before it: FINAL then
+  reads the integration head without that merge. FINAL starts no
   step of its validation that it cannot end by that same moment, one CLOSE grace before the leg's time is over. A
   step is priced in tests as long as the session's longest root test: the reproduction is one, the sweep one for
   each of its concurrencies, the regression set one for every run it has still to make. With steps left FINAL has
