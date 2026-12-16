@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -180,6 +181,39 @@ async def test_a_session_cut_in_final_and_taken_up_again_enters_at_final(tmp_pat
     assert outcome.final is not None and outcome.final.chosen is not None and outcome.exit_code == 0
     booked, state = steps.latest_state(_flow(stage))
     assert booked == len(session_flow.PHASES) and list(state["phases"]) == [PRELUDE, MAP, EXPLORE, FINAL]
+
+
+@pytest.mark.parametrize("as_written_by", ["this tree", "a tree that named a job by its folder"])
+async def test_a_session_whose_directory_was_renamed_is_taken_up_where_it_stands(
+    tmp_path: Path, as_written_by: str
+) -> None:
+    """The operator stops a session in EXPLORE and renames its workspace. The phase's job still holds the flow's
+    node, by a claim. The claim names the job by its id, so the run that takes the session up under the new path
+    finds the node held by that job, sets its cut launch aside and launches it again. A claim that names the job's
+    folder, as an earlier tree wrote it, names the folder's old path: it is read by its last part, the job's id."""
+
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    workspace = tmp_path / "workspace"
+    old_flow = _flow(stage)
+    claim = steps.nodes_dir(old_flow) / f"{session_flow.NODE}.claim"
+    explore = _folder(old_flow, 2)
+    assert steps.holder(claim) == explore.name, "EXPLORE's job, cut with its driver, holds the node"
+    if as_written_by != "this tree":
+        claim.write_text(str(explore), encoding="utf-8")
+    moved = workspace.rename(tmp_path / "moved")
+    root = moved / stage.layout.root.relative_to(workspace)
+
+    persisted = await asyncio.to_thread(resumable_run, root)
+    resumed = _resumed(SimpleNamespace(layout=persisted.layout), persisted.settings)  # type: ignore[arg-type]
+    outcome = await resumed.resume(persisted.ended)
+
+    assert (outcome.error, outcome.exit_code) == ("", 0)
+    assert outcome.final is not None and outcome.final.chosen is not None
+    flow = session_flow.open_flow(persisted.layout.flow)
+    assert session_flow.standing(flow) == (None, None), "the round ran to its end under the new path"
+    assert not (steps.nodes_dir(flow) / f"{session_flow.NODE}.claim").exists(), "and the node is free"
 
 
 async def test_a_session_whose_final_chose_nothing_and_is_taken_up_again_runs_a_round_of_its_own(
