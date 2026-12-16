@@ -94,6 +94,14 @@ def test_with_no_engine_help_still_exits_0_and_a_command_is_refused_with_where_o
     assert out.out == "" and out.err.startswith("hyperloom engine: ") and "is not the engine's checkout" in out.err
 
 
+@pytest.fixture(autouse=True)
+def _the_module_is_called_under_its_own_name() -> None:
+    """Coverage decides once in a process whether it records a file, at the first call into it, and names the file
+    by the module's ``__file__`` at that moment. Tests here replace that name with a file of a made tree: were one
+    of them the first to call into the module in its process, no line of the module would be recorded there."""
+    engine_location.is_engine(Path(engine_location.__file__))
+
+
 def _a_clone(clone: Path, package_in: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A clone at ``clone`` that keeps the package in the folder ``package_in``, with this module in it."""
     module = clone / package_in / "hyperloom" / "common" / "engine_location.py"

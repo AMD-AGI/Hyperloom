@@ -845,6 +845,9 @@ def test_a_packaged_workspace_reads_its_own_dotenv_without_repo_root(tmp_path, m
     module.write_text("", encoding="utf-8")
     (workspace / ".env").write_text("HYPERLOOM_RUN_MODE=baremetal\n", encoding="utf-8")
     (workspace / ".env").chmod(0o600)
+    # Called under its own name before the name is replaced: coverage decides at the first call into a file, by
+    # the module's ``__file__`` then, whether it records the file in this process.
+    dep_checkouts.repo_root()
     monkeypatch.setattr(dep_checkouts, "__file__", str(module))
     monkeypatch.chdir(tmp_path)
     with mock.patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True):

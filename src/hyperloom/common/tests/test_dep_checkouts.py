@@ -16,6 +16,11 @@ from hyperloom.common import dep_checkouts
 def _no_inherited_roots(monkeypatch):
     for name in ("HYPERLOOM_CACHE_DIR", "REPO_ROOT", "INFERENCE_SUITE_TOOL_CACHE"):
         monkeypatch.delenv(name, raising=False)
+    # Coverage decides once in a process whether it records a file, at the first call into it, and names the file
+    # by the module's ``__file__`` at that moment. Tests here replace that name with a file of a made tree: were
+    # one of them the first to call into the module in its process, no line of the module would be recorded there.
+    # So every test calls it once under its own name first.
+    dep_checkouts.repo_root()
 
 
 def test_the_cache_defaults_to_the_repo_root_cache(tmp_path, monkeypatch):
