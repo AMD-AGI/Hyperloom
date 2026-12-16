@@ -32,8 +32,11 @@ from hyperloom_kb.http_service import create_http_server, serve_until_stopped
 from hyperloom_kb.observability import JsonLogFormatter, event
 from hyperloom_kb.tests.conftest import fresh_database
 from hyperloom_kb.tests.test_http_service import TOKEN, RunningServer, _declaration, _experience, _http
+from hyperloom_common.checkout import import_roots
 
 SCHEMA = _declaration()
+# The path a child of these tests is given in place of the ambient one: every folder the app's packages are in.
+_CHILD_PATH = os.pathsep.join(str(folder) for folder in import_roots(Path(__file__).resolve().parents[1]))
 
 
 def _lose(database: Database) -> None:
@@ -276,7 +279,7 @@ def test_sigterm_stops_the_service_once_it_drained(tmp_path: Path) -> None:
         key: value for key, value in os.environ.items() if not key.startswith(("ANTHROPIC_", "OPENAI_", "HYPERLOOM_"))
     } | {
         "HYPERLOOM_KB_TOKEN": TOKEN,
-        "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
+        "PYTHONPATH": _CHILD_PATH,
     }
     log_path = tmp_path / "service.log"
     with log_path.open("wb") as log:

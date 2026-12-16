@@ -37,8 +37,13 @@ from hyperloom_kb import local_service
 from hyperloom_kb.database import SQLITE_FILE
 from hyperloom_kb.experience_service import ExperienceHTTPService, HTTPServiceConfig, code_digest
 from hyperloom_kb.tests.conftest import fresh_database
+from hyperloom_common.checkout import checkout_of, import_roots, package_dir
 
 TOKEN = "local-service-token"
+_PACKAGE = Path(__file__).resolve().parents[1]
+# A child of these tests is given a path of its own, in place of the ambient one: every folder the app's packages
+# are in, since the service imports hyperloom_common, which need not lie beside this package.
+_CHILD_PATH = os.pathsep.join(str(folder) for folder in import_roots(_PACKAGE))
 
 
 def _free_port() -> int:
@@ -289,7 +294,7 @@ def test_a_service_serving_an_older_declaration_is_restarted_with_the_packaged_o
     older = subprocess.Popen(
         [sys.executable, "-m", "hyperloom_kb", "--declaration", str(declaration)]
         + ["--home", str(tmp_path / "home"), "--port", str(port)],
-        env={**env, "HYPERLOOM_KB_TOKEN": TOKEN, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+        env={**env, "HYPERLOOM_KB_TOKEN": TOKEN, "PYTHONPATH": _CHILD_PATH},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -313,8 +318,10 @@ def test_a_service_started_from_other_code_is_restarted_by_a_launch_and_kept_by_
 ) -> None:
     older_code = tmp_path / "older"
     for package in ("hyperloom_kb", "hyperloom_common"):
+        source = package_dir(checkout_of(_PACKAGE), package)
+        assert source is not None, package
         shutil.copytree(
-            Path(__file__).resolve().parents[2] / package,
+            source,
             older_code / package,
             ignore=shutil.ignore_patterns("tests", "__pycache__"),
         )

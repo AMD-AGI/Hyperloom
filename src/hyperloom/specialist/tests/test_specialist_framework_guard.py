@@ -28,6 +28,7 @@ from hyperloom.specialist.agent_sandbox import (
 )
 from hyperloom.specialist.agent_sessions import LocalAgentSandboxes
 from hyperloom.specialist.framework_guard import FrameworkGuard, FrameworksUnguarded, GuardedPackage
+from hyperloom_common.checkout import import_roots
 
 ORIGINAL = "def forward(x):\n    return x\n"
 
@@ -321,10 +322,8 @@ def test_the_frameworks_are_restored_when_the_process_exits(tmp_path: Path) -> N
         "guard.check()\n"
         "(Path(sys.argv[1]) / 'models' / 'qwen3.py').write_text('FUSED\\n')\n"
     )
-    env = {
-        **os.environ,
-        "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(__file__).parents[3]), os.environ.get("PYTHONPATH")])),
-    }
+    roots = map(str, import_roots(Path(__file__).resolve().parents[2]))
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [*roots, os.environ.get("PYTHONPATH")]))}
     done = subprocess.run(
         [sys.executable, "-c", script, str(vllm), str(tmp_path / "local-tmp")], env=env, capture_output=True, text=True
     )
