@@ -18,6 +18,9 @@ import pytest
 
 import code_metrics_design as design
 from code_metrics_collect import ToolError, Units
+from hyperloom_common.checkout import package_dir
+
+ROOT = Path(__file__).resolve().parents[2]
 
 CONTRACTS = """\
 [importlinter]
@@ -62,6 +65,9 @@ class Plain:
 LOW = "src/pkg/low/mod.py"
 USES_STATUS = "from pkg.common.states import Status\n"
 TOP = "src/pkg/top/mod.py"
+#: The same package where the tree keeps one that is not in ``src``: two folders below ``hyperloom``.
+MOVED = "hyperloom/work/kind/pkg/"
+MOVED_LOW, MOVED_TOP = MOVED + "low/mod.py", MOVED + "top/mod.py"
 
 
 def git(root: Path, *args: str) -> None:
@@ -83,7 +89,11 @@ def refusals(root: Path, base: dict[str, str], head: dict[str, str], max_tuple: 
     git(root, "commit", "-q", "-m", "base")
     write(root, head)
     scope = design.Scope(
-        roots=("src", "scripts"), exclude=(), contracts=CONTRACTS, vocabulary_roots=("src",), max_tuple=max_tuple
+        roots=("src", "hyperloom", "scripts"),
+        exclude=(),
+        contracts=CONTRACTS,
+        vocabulary_roots=("src", "hyperloom"),
+        max_tuple=max_tuple,
     )
     problems = design.design_problems(root, scope, Units(root), "HEAD")
     return sorted((p.check, p.where, p.line) for p in problems)
@@ -116,6 +126,49 @@ def test_unreadable_contracts_are_an_error_not_an_empty_unit_list() -> None:
         design.Packages.from_contracts("not an ini file")
 
 
+@pytest.mark.parametrize(
+    ("path", "module"),
+    [
+        ("src/pkg/top/mod.py", "pkg.top.mod"),
+        ("src/pkg/top/__init__.py", "pkg.top"),
+        ("hyperloom/libs/pkg/top/mod.py", "pkg.top.mod"),
+        ("hyperloom/work/kind/pkg/top/mod.py", "pkg.top.mod"),
+        ("hyperloom/work/kind/pkg/__init__.py", "pkg"),
+        ("hyperloom/program/hyperloom/top/mod.py", "hyperloom.top.mod"),
+        ("scripts/tool.py", "scripts.tool"),
+        ("hyperloom/a/b/c/pkg/mod.py", "hyperloom.a.b.c.pkg.mod"),
+    ],
+    ids=[
+        "in_src",
+        "a_package_s_own_module",
+        "one_folder_below_hyperloom",
+        "two_folders_below_hyperloom",
+        "the_package_itself_two_folders_below",
+        "a_package_named_as_the_folder_above_it",
+        "no_package_of_the_tree",
+        "three_folders_below_is_not_where_a_package_lies",
+    ],
+)
+def test_a_module_is_named_from_the_folder_that_holds_its_package(path: str, module: str) -> None:
+    packages = design.Packages(frozenset({"pkg", "hyperloom"}), ())
+    assert packages.module_of(path) == module
+
+
+def test_every_package_of_this_checkout_is_named_as_it_is_imported() -> None:
+    """The gate's reading of where a package lies agrees with the tree's folder rule, for every package the import
+    contracts root. In a folder this reading does not know, a package's modules would be named by their path, and
+    the checks that judge by a module's unit would judge them by none of theirs."""
+    packages = design.Packages.from_contracts((ROOT / ".importlinter").read_text(encoding="utf-8"))
+    folders = {name: package_dir(ROOT, name) for name in sorted(packages.roots)}
+    assert all(folders.values()), f"this checkout holds no {[name for name, found in folders.items() if not found]}"
+    named = {
+        name: packages.module_of((folder / "__init__.py").relative_to(ROOT).as_posix())
+        for name, folder in folders.items()
+        if folder is not None
+    }
+    assert named == {name: name for name in packages.roots}
+
+
 # --- A1 private-name reach ---------------------------------------------------------
 
 
@@ -140,6 +193,14 @@ def test_reaching_into_another_units_private_name_fails(tmp_path: Path, source: 
 def test_an_independent_sibling_is_another_unit(tmp_path: Path) -> None:
     alpha = "src/pkg/top/alpha/a.py"
     assert refusals(tmp_path, {alpha: ""}, {alpha: "from pkg.top.beta.b import _x\n"}) == [("private-reach", alpha, 1)]
+
+
+def test_a_package_below_hyperloom_is_judged_by_its_own_units(tmp_path: Path) -> None:
+    """Two folders below ``hyperloom`` a module is of the unit it imports as: a reach into another unit's private
+    name fails, by an absolute import and by a relative one, and a private name of its own unit passes."""
+    source = "from pkg.low.mod import _helper\nfrom ..low.mod import _other\nfrom pkg.top.other import _mine\n"
+    got = refusals(tmp_path, {MOVED_TOP: ""}, {MOVED_TOP: source})
+    assert got == [("private-reach", MOVED_TOP, 1), ("private-reach", MOVED_TOP, 2)]
 
 
 @pytest.mark.parametrize(
@@ -504,6 +565,19 @@ def test_an_abc_with_two_implementations_or_none_or_an_existing_one_passes(tmp_p
     assert refusals(tmp_path, {LOW: ""}, {LOW: two}) == []
     existing = "class Port(ABC):\n    pass\n"
     assert refusals(tmp_path / "e", {LOW: existing}, {LOW: existing + "\n\nclass Impl(Port):\n    pass\n"}) == []
+
+
+def test_a_package_below_hyperloom_keeps_its_units_for_an_interface(tmp_path: Path) -> None:
+    """Two folders below ``hyperloom``, an interface a lower unit declares for a higher one passes, and one with its
+    only implementation in its own unit fails, as in ``src``."""
+    common = MOVED + "common/ports.py"
+    across = {
+        common: "class Port(ABC):\n    pass\n",
+        MOVED_TOP: "from pkg.common.ports import Port\n\n\nclass Impl(Port):\n    pass\n",
+    }
+    assert refusals(tmp_path, {}, across) == []
+    within = {MOVED_LOW: "class Port(ABC):\n    pass\n\n\nclass Impl(Port):\n    pass\n"}
+    assert refusals(tmp_path / "within", {MOVED_LOW: ""}, within) == [("single-implementation", MOVED_LOW, 1)]
 
 
 # --- the diff ---------------------------------------------------------------------
