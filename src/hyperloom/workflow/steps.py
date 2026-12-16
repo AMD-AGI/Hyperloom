@@ -40,7 +40,9 @@ The job itself runs in a session of its own (``spawn``), so it outlives a killed
 **A job may hand itself over.** Where a node is held for a few hours only, a long job ends its part at the hand-off
 time and leaves ``rc`` 75 (``HANDED_OVER``): it has not ended, and its command run again carries it on. The runner
 books nothing for it, sets its launch record and its ``rc`` aside, and launches it again, on a node that is free
-by then, ``MAX_HANDOVERS`` times at most. The job's bound counts from each launch.
+by then, ``MAX_HANDOVERS`` times at most. The job's bound counts from each launch. A flow whose spec says
+``"handover": "stop"`` ends its run where a job hands itself over, and the job is launched again by the next run of
+the flow: the limit is not for such a flow (:func:`most_handovers`).
 """
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ import argparse
 import contextlib
 import fcntl
 import json
+import math
 import os
 import signal
 import subprocess
@@ -75,8 +78,8 @@ STOP_GRACE_S = 30.0
 AGAIN = {"again": True}
 #: The ``rc`` of a job that handed itself over at its hand-off time: it has not ended, and its command carries it on.
 HANDED_OVER = 75
-#: How often one job may hand itself over before the runner books it failed. A planner may give its own number
-#: (``MAX_HANDOVERS``).
+#: How often one job may hand itself over before the runner books it failed, where the runner launches it again in
+#: the same run. A planner may give its own number (``MAX_HANDOVERS``).
 MAX_HANDOVERS = 16
 #: The ``rc`` a job is booked with once it handed itself over more often than that: it failed. A code of its own,
 #: so that ``HANDED_OVER`` means one thing wherever it is read: not ended, and to be carried on.
@@ -818,17 +821,29 @@ def handed_over(jdir: Path) -> bool:
         return False
 
 
+def most_handovers(flow: Flow) -> float:
+    """How often one job of ``flow`` may hand itself over before it is booked failed: the planner's own number
+    (``MAX_HANDOVERS``), else the runner's. The limit is for a job the runner launches again itself, in the same
+    run: one that handed itself over for ever would never let that run end. A flow whose spec says
+    ``"handover": "stop"`` ends its run at a hand-over, and what starts the next run decides how often there is
+    one, so such a flow has no limit: a session of many legs may be one job of it."""
+    if flow.spec.get("handover") == "stop":
+        return math.inf
+    return getattr(flow.planner, "MAX_HANDOVERS", MAX_HANDOVERS)
+
+
 def handover(flow: Flow, job: dict, rec: dict) -> dict:
     """A job that handed itself over: it has not ended, so nothing is booked. Its launch record, its ``rc`` and
     what it printed are set aside, its node goes back to the pool, and it is pending again (``AGAIN``): its next
-    launch carries it on. After ``MAX_HANDOVERS`` it is booked failed instead, with why and with a code of its own
-    (``HANDED_OVER_TOO_OFTEN``), which its folder's ``rc`` says too: a job that is booked has ended."""
+    launch carries it on. Past the flow's limit (:func:`most_handovers`) it is booked failed instead, with why and
+    with a code of its own (``HANDED_OVER_TOO_OFTEN``), which its folder's ``rc`` says too: a job that is booked has
+    ended."""
     spec, node, k = flow.spec, rec["node"], block_of(job["id"])
     jdir = flow.planner.job_dir(spec, job)
     had = tries(flow, job)
     count = int(had.get("handed_over", 0)) + 1
     write(jdir / TRIES, {**had, "handed_over": count, "handed_over_on": [*(had.get("handed_over_on") or []), node]})
-    most = getattr(flow.planner, "MAX_HANDOVERS", MAX_HANDOVERS)
+    most = most_handovers(flow)
     if count > most:
         write_text(jdir / "rc", f"{HANDED_OVER_TOO_OFTEN}\n")
         return {"rc": HANDED_OVER_TOO_OFTEN, "why": f"it handed itself over {count} times, and {most} is the most"}
