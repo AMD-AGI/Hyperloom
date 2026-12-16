@@ -876,13 +876,13 @@ rule. A ref from `derive_schema_ref` passes.
 | `hyperloom_common.gpu_telemetry.GpuMonitorBlock`, `gpu_monitor` and its `MetricStats` re-export | removed; the report's `inference_suite.contracts.GpuMonitorBlock` is the one type |
 | `hyperloom_common.power_sources.amd_smi_query` | `hyperloom_common.amd_smi.read_amd_smi_json` |
 | `shared_storage.publish_shared_bytes(..., make_parents=True)` | drop the argument: it always makes the parents |
+| The modules `hyperloom_common.entry_points`, `hyperloom_common.kernel_names`, `hyperloom_common.llm.llm_stability_env` and `hyperloom_common.pr_monitor_urls` | removed; nothing in this release imports them |
 
 These parameters are removed: `fs_utils.append_text_nofollow(mode)`,
 `gpu_card.session_gfx(environ)`, `llm_attribution.gateway_selected(env)`,
 `llm_config.credential_shape_conflict(env)`,
 `llm_config.explicit_agent_backend(env_name)`,
-`llm_config.has_usable_provider_side(env)`,
-`pr_monitor_urls.pr_monitor_base_url(value)`, `shared_storage.open_shared(mode)`,
+`llm_config.has_usable_provider_side(env)`, `shared_storage.open_shared(mode)`,
 `shared_storage.open_shared_replacement(mode)` and
 `shared_storage.share_new_directory(mode)`. New:
 `hyperloom_common.jsonio.canonical_json`, the one canonical JSON encoding

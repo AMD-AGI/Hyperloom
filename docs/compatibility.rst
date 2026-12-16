@@ -61,13 +61,11 @@ The following table lists the minimum requirements for running Hyperloom.
   no default launch row for its architecture, the framework starts from its
   untuned fallback launch.
 
+  MI325X shares the gfx942/CDNA3 family with MI300X. Hyperloom keeps the
+  resolved GPU types distinct.
+
 Component support matrix
 ========================
-
-.. note::
-
-   MI325X shares the gfx942/CDNA3 family with MI300X. Hyperloom keeps the
-   resolved GPU types distinct.
 
 Inference frameworks
 --------------------
