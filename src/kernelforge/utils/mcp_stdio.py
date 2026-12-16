@@ -4,9 +4,9 @@
 """Newline-delimited JSON-RPC transport for the stdio MCP servers.
 
 ``knowledge.pr_knowledge.mcp_server`` speaks this wire protocol; only the tool set
-behind ``tools/call`` is its own. Keeping the envelope here means a protocol
-fix -- an error code, a method the client starts sending -- lands in one place,
-and the read loop has one set of tests.
+behind ``tools/call`` is its own. The request envelope is the shared library's
+(``hyperloom_common.mcp_envelope``), so a protocol fix -- an error code, a method
+the client starts sending -- lands in one place; the read loop is here.
 """
 
 from __future__ import annotations
@@ -18,11 +18,11 @@ import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from hyperloom_common.mcp_envelope import InvalidParamsError, dispatch_envelope
+
+__all__ = ["InvalidParamsError", "dispatch_envelope", "serve", "write_error", "write_message"]
+
 log = logging.getLogger(__name__)
-
-
-class InvalidParamsError(ValueError):
-    """Invalid agent-supplied MCP tool arguments."""
 
 
 def write_message(payload: dict[str, Any]) -> None:
@@ -40,41 +40,6 @@ def write_error(request_id: Any, code: int, message: str) -> None:
             "error": {"code": code, "message": message},
         }
     )
-
-
-async def dispatch_envelope(
-    method: str,
-    params: dict[str, Any],
-    *,
-    server_name: str,
-    tool_definitions: list[dict[str, Any]],
-    handle_tool_call: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
-) -> dict[str, Any]:
-    """Answer one supported MCP request, delegating ``tools/call`` to the server."""
-    if method == "initialize":
-        return {
-            "protocolVersion": params.get("protocolVersion") or "2024-11-05",
-            "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": server_name, "version": "0.1.0"},
-        }
-    if method == "ping":
-        return {}
-    if method == "tools/list":
-        return {"tools": tool_definitions}
-    if method == "tools/call":
-        # Not ``or {}``: a falsy-but-wrong value such as [] would coerce to an
-        # empty object and slip past the type check below.
-        arguments = params.get("arguments")
-        if arguments is None:
-            arguments = {}
-        if not isinstance(arguments, dict):
-            raise InvalidParamsError("tools/call arguments must be an object")
-        return await handle_tool_call(str(params.get("name") or ""), arguments)
-    if method in {"resources/list", "prompts/list"}:
-        return {"resources": []} if method == "resources/list" else {"prompts": []}
-    if method in {"logging/setLevel", "shutdown"}:
-        return {}
-    raise NotImplementedError(f"unsupported MCP method: {method}")
 
 
 async def serve(
