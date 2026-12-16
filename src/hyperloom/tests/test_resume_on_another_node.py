@@ -450,20 +450,22 @@ async def _final_on_the_other_node(
     *,
     scripts: Mapping[str, Sequence[RecipeDelta]] = SCRIPTS,
     measured: Curves = CURVES,
+    finishing: bool = False,
 ) -> tuple[Stage, SessionStopReason, str, str]:
-    """A session of ``settings`` stopped in FINAL on :data:`FIRST`, and the stage of its resume on :data:`OTHER`,
-    where every test reads ``reads``: that stage, how the first leg ended, the merged head and the head of ``b02``.
-    By default the first leg merged ``c1`` and committed ``c2`` on ``b02``, which did not merge; ``scripts`` and
-    ``measured`` are what its specialists do and what its own tests read."""
+    """A session of ``settings`` stopped in FINAL on :data:`FIRST`, and the stage of the run that carries it on on
+    :data:`OTHER`, where every test reads ``reads``: a ``run --resume``, or with ``finishing`` a ``final-only``.
+    That stage, how the first leg ended, the merged head and the head of ``b02``. By default the first leg merged
+    ``c1`` and committed ``c2`` on ``b02``, which did not merge; ``scripts`` and ``measured`` are what its
+    specialists do and what its own tests read."""
 
     stage = _stage(tmp_path)
     stage.settings, stage.scripts, stage.measured = settings, scripts, measured
     stage.toolbox_type = _cut_in_final_on(stage, FIRST)
     assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
-    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
-    resumed = _resumed(stage, persisted.settings)
-    resumed.toolbox_type, resumed.measured, resumed.explored = _on(OTHER), reads, reads
-    return resumed, persisted.ended, await stage.repo.head(INTEGRATION_BRANCH), await stage.repo.head("b02")
+    persisted = await asyncio.to_thread(persisted_run if finishing else resumable_run, stage.layout.root)
+    carried_on = (_recovery if finishing else _resumed)(stage, persisted.settings)
+    carried_on.toolbox_type, carried_on.measured, carried_on.explored = _on(OTHER), reads, reads
+    return carried_on, persisted.ended, await stage.repo.head(INTEGRATION_BRANCH), await stage.repo.head("b02")
 
 
 def _checks(outcome: Any, head: str, branch_head: str) -> tuple[CandidateCheck, CandidateCheck]:
@@ -543,23 +545,52 @@ async def test_a_branch_head_recorded_on_another_node_that_holds_its_gain_on_thi
     assert outcome.final.chosen.commit == c2
 
 
-async def test_an_agentx_branch_head_recorded_on_another_node_is_held_to_the_decode_speed_of_this_node_s_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_final_only_on_another_node_that_chooses_a_branch_head_publishes_the_pair_that_head_s_node_recorded(
+    tmp_path: Path,
 ) -> None:
-    """``c2`` was recorded on the first node. Resumed under another node name, its cold start reads a P50
-    interactivity over the merged head's and a decode speed 6.0 % under the root this leg measured. That floor reads
-    this node's root and nothing of the other node's record, so it holds: the head is refused by it, and FINAL
-    chooses the merged head."""
+    """Stopped in FINAL on the first node, with ``c1`` merged and ``c2`` recorded on a branch at 1060, 6.0 % over
+    the root at 1000. Finished with ``final-only`` on a node that reads 0.9x, where ``c2`` reads what its record is
+    worth there, 954, over the merged head's 936: FINAL chooses it. The Recipe KB is handed the pair the first
+    node recorded, 1060.0 and +6.0 %, and the search tree reads the head so: one node's value over that node's
+    baseline, for a chosen branch head as for the merged head."""
+
+    slower = _reading(CURVES, SLOWER)
+    reads = {**slower, BRANCH_HEAD: {**slower[BRANCH_HEAD], MAIN_POINT: 954.0}}
+    finishing, ended, head, c2 = await _final_on_the_other_node(tmp_path, reads, finishing=True)
+    finishing.recipe_kb = taking = TakingKB()
+
+    outcome = await finishing.finish(ended)
+
+    assert outcome.error == "" and outcome.final is not None and outcome.final.chosen is not None
+    assert outcome.final.chosen.commit == c2
+    merged, branch = _checks(outcome, head, c2)
+    assert (merged.curve[CONC], branch.curve[CONC]) == (pytest.approx(936.0), pytest.approx(954.0))
+    [written] = taking.written
+    assert (written[KB_METRIC], written[GAIN_METRIC]) == (pytest.approx(1060.0), pytest.approx(6.0))
+    gains = _tree_gains(await finishing.handle(Role.OBSERVER).snapshot())
+    assert gains["b02"] == [pytest.approx(6.0)], "1060 over the first node's 1000"
+    assert gains[INTEGRATION_BRANCH] == [pytest.approx(4.0)], "the head measured again here, 936 over 900"
+
+
+@pytest.mark.parametrize("finishing", [False, True], ids=["run_resume", "final_only"])
+async def test_an_agentx_branch_head_recorded_on_another_node_is_held_to_the_decode_speed_of_this_node_s_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, finishing: bool
+) -> None:
+    """``c2`` was recorded on the first node. Resumed under another node name, or finished there with
+    ``final-only``, its cold start reads a P50 interactivity over the merged head's and a decode speed 6.0 % under
+    the root this run measured. That floor reads this node's root and nothing of the other node's record, so it
+    holds: the head is refused by it, and FINAL chooses the merged head."""
 
     reads = {**CURVES, BRANCH_HEAD: {**CURVES[BRANCH_HEAD], MAIN_POINT: 1060.0}}
-    resumed, ended, head, c2 = await _final_on_the_other_node(tmp_path, reads, replace(SETTINGS, workload=AGENTX))
+    agentx = replace(SETTINGS, workload=AGENTX)
+    carried_on, ended, head, c2 = await _final_on_the_other_node(tmp_path, reads, agentx, finishing=finishing)
     read = rulegate_rules.agentx_reading
 
     def with_a_slow_decode(result: TestResult, graded: str) -> dict[str, float]:
         """The rule's reading of a result; of FINAL's cold start of ``c2``, with a TPOT whose decode speed is 6.0 %
         under the root's, which the fake toolbox, moving every axis together, cannot measure."""
 
-        request = resumed.toolbox.requests[result.request_id]
+        request = carried_on.toolbox.requests[result.request_id]
         if request.purpose is Purpose.FINAL and request.parent_commit == c2:
             slow = DEFAULT_BASELINE[TPOT_P50] / 0.94
             rounds = tuple(replace(row, metrics={**row.metrics, TPOT_P50: slow}) for row in result.rounds)
@@ -568,9 +599,10 @@ async def test_an_agentx_branch_head_recorded_on_another_node_is_held_to_the_dec
 
     monkeypatch.setattr(rulegate_rules, "agentx_reading", with_a_slow_decode)
 
-    outcome = await resumed.resume(ended)
+    outcome = await (carried_on.finish(ended) if finishing else carried_on.resume(ended))
 
-    assert (outcome.error, outcome.exit_code) == ("", 0)
+    assert outcome.error == "" and outcome.final is not None
+    assert finishing or outcome.exit_code == 0, "a final-only ends as the session ended, by a signal here"
     merged, branch = _checks(outcome, head, c2)
     assert (merged.candidate.node, branch.candidate.node) == (OTHER, FIRST)
     assert branch.curve[CONC] > merged.curve[CONC], "by its interactivity alone it would be chosen"
