@@ -58,7 +58,7 @@ _HTTP_ENDPOINT_RULES: tuple[tuple[str, str], ...] = (
 
 # First-party source trees.
 _SCAN_ROOTS: tuple[str, ...] = (
-    "src/hyperloom",
+    "hyperloom/program/hyperloom",
     "hyperloom/libs/hyperloom_common",
     "scripts",
     "docs",

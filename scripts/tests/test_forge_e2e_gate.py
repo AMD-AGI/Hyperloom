@@ -79,8 +79,8 @@ def test_unrelated_hyperloom_changes_do_not_trigger() -> None:
     assert not gate.requires_forge_e2e(
         [
             "docs/user-guide/quickstart.md",
-            "src/hyperloom/rounds/suite/config.py",
-            "src/hyperloom/recipe_kb/tests/test_client.py",
+            "hyperloom/program/hyperloom/rounds/suite/config.py",
+            "hyperloom/program/hyperloom/recipe_kb/tests/test_client.py",
         ]
     )
 
@@ -90,7 +90,7 @@ def test_previous_filename_can_trigger_a_rename_out_of_forge() -> None:
     # file cannot evade the gate.
     assert gate.requires_forge_e2e(
         [
-            "src/hyperloom/unrelated/new_home.py",
+            "hyperloom/program/hyperloom/unrelated/new_home.py",
             "src/kernelforge/workflows/forge_loop/old_home.py",
         ]
     )

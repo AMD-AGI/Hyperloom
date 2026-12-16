@@ -110,14 +110,14 @@ repos:
         entry: python scripts/check_cli_references.py
         language: system
         pass_filenames: false
-        files: (SKILL\.md|^src/hyperloom/cli/.+\.py)$
+        files: (SKILL\.md|^hyperloom/program/hyperloom/cli/.+\.py)$
 
   # --- Architecture contracts in .importlinter (mirrors lint.yml) ---
   - repo: local
     hooks:
       - id: import-linter
         name: import-linter (architecture contracts)
-        entry: env PYTHONPATH=src:hyperloom/libs:hyperloom/workload/agentx lint-imports --no-cache
+        entry: env PYTHONPATH=hyperloom/program:src:hyperloom/libs:hyperloom/workload/agentx lint-imports --no-cache
         language: python
         additional_dependencies: ["import-linter==2.15"]
         pass_filenames: false

@@ -496,7 +496,7 @@ _DOC_SUFFIXES = frozenset({".md", ".rst", ".sh", ".example", ".template"})
 # Where the line is documented today; the scan below must at least find these, so it cannot pass by finding nothing.
 _DOCUMENTED_IN = frozenset(
     {
-        "src/hyperloom/host_setup/assets/setup_env.sh.example",
+        "hyperloom/program/hyperloom/host_setup/assets/setup_env.sh.example",
         "docs/reference/upgrade.md",
     }
 )

@@ -34,7 +34,7 @@
 /*.toml                                                         @AMD-AGI/SaFE
 
 # Hyperloom Core
-/src/hyperloom/trace_analysis/                                  @AMD-AGI/SaFE
+/hyperloom/program/hyperloom/trace_analysis/                    @AMD-AGI/SaFE
 
 # InferenceSuite
 /hyperloom/workload/agentx/inference_suite/                     @AMD-AGI/SaFE
@@ -43,4 +43,4 @@
 /src/kernelforge/cli/                                           @AMD-AGI/SaFE
 
 # GEAK interface
-/src/hyperloom/specialist/geak_interface.py                     @yueliu14 @chao-xu-spec @AMD-AGI/SaFE
+/hyperloom/program/hyperloom/specialist/geak_interface.py       @yueliu14 @chao-xu-spec @AMD-AGI/SaFE

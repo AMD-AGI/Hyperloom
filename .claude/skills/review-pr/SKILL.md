@@ -53,13 +53,13 @@ as [`references/re-review.md`](references/re-review.md) says.
 | `meta.txt` | number, title, author, state, head sha, base ref, url, mergeable |
 | `title.txt`, `body.txt` | the title and the description; X2 checks both against the diff |
 | `diff.txt`, `files.txt` | the full diff against the merge base; its paths, one per line, the input to rule selection |
-| `numstat.txt`, `netlines.txt` | added, deleted, path; and E3's production total, `src/` outside `tests/`, binary rows excluded |
+| `numstat.txt`, `netlines.txt` | added, deleted, path; and E3's production total, `src/` and `hyperloom/` outside `tests/`, binary rows excluded |
 | `commits.txt` | subjects, oldest first; a late commit is where a description goes stale |
 | `messages.txt` | each commit's whole message, trailers included, under a `--- <sha>` line; X9 reads it |
 | `base.txt` | merge-base sha; every "is this pre-existing" question is answered against it |
 | `ci.txt` | check runs at the current head: name, conclusion, url |
 | `comments.txt` | review and issue comments, each headed by author and time; an earlier card is settled (re-review.md), any other point already made is not repeated |
-| `testfiles.txt`, `docfiles.txt` | changed paths under a `tests/` directory; changed docs, prompts, `.md`/`.rst` — an empty `docfiles.txt` beside a `src/` change is X3's shape |
+| `testfiles.txt`, `docfiles.txt` | changed paths under a `tests/` directory; changed docs, prompts, `.md`/`.rst` — an empty `docfiles.txt` beside a `src/` or `hyperloom/` change is X3's shape |
 | `openprs.txt` | other open PRs touching the same files; a `# PARTIAL:` line names what was never compared, reported as `SKIPPED: V4` |
 | `skill.txt` | this skill's version (its tree hash, `+dirty` with uncommitted edits) and the environment's model; the card's `Skill:` is the version, its `Model:` the model your system prompt names, else this one |
 | `risk.txt` | the PR's risk, graded from its changed paths by `risk.py` with `references/tiers.md` as its data, then one line per path; the floor of the card's `Risk:` |
@@ -99,7 +99,7 @@ anchors in no path, symbol or condition is rewritten before going on.
 
 ## Step 3 — Core-file risk
 
-One line per changed non-test `src/` file, Tier 3 included — check the list against `files.txt` — into
+One line per changed non-test `src/` or `hyperloom/` file, Tier 3 included — check the list against `files.txt` — into
 `$WORK/core_files.txt`:
 
 ```
