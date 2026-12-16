@@ -429,6 +429,11 @@ class Session(SessionPhases):
         (:func:`~hyperloom.scheduling.resumption.final_baseline_is_here`): on another node than this one, the node
         the session started on included once a later leg measured the baseline elsewhere, the root and the integration
         head are measured again here before FINAL (:meth:`_final_phases`).
+
+        The session's flow is told of this FINAL where it stands at FINAL, its EXPLORE over: the FINAL run here is
+        that block's job, and one that ran to its end ends the round there (:meth:`_final_of_a_finish`), so a run
+        that takes the session up afterwards explores again and does not run FINAL a second time over the same
+        candidates.
         """
 
         landed = await recorded_baseline(self._blackboard) is not None
@@ -989,11 +994,14 @@ class Session(SessionPhases):
             if failed is not None:
                 return replace(failed, stop_reason=ended)
             candidates = await self._final_candidates()
-        outcome = await self._final(candidates, ended)
-        chose = outcome.final is not None and outcome.final.chosen is not None
-        if restart and chose and ended not in COMPLETED_REASONS:
-            return replace(outcome, stop_reason=SessionStopReason.FINISHED_AFTER_RESTART)
-        return outcome
+
+        def ends(outcome: SessionOutcome) -> SessionOutcome:
+            chose = outcome.final is not None and outcome.final.chosen is not None
+            if restart and chose and ended not in COMPLETED_REASONS:
+                return replace(outcome, stop_reason=SessionStopReason.FINISHED_AFTER_RESTART)
+            return outcome
+
+        return await self._final_of_a_finish(candidates, ended, ends)
 
     async def _no_final(self, ended: SessionStopReason) -> SessionOutcome:
         """No FINAL over a session that recorded no baseline: its unfinished tests, a measurement still running

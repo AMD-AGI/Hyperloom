@@ -40,6 +40,7 @@ from hyperloom.tests.test_skeleton import (
     KEPT_MAP,
     DossierOutcome,
     DossierStart,
+    FailingRegressionSet,
     ScriptedCompletion,
     Stage,
     _decisions,
@@ -360,3 +361,55 @@ async def test_a_session_that_was_to_stop_after_its_map_is_taken_up_by_the_next_
     # It ended, with its map: a resume has nothing to go on with, as for any session that was to stop there.
     with pytest.raises(ResumeRefused, match="was to stop once its map was made"):
         await asyncio.to_thread(resumable_run, stage.layout.root)
+
+
+async def test_a_final_only_that_chose_nothing_ends_the_round_in_the_flow_and_a_later_resume_explores_again(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.toolbox_type, stage.regression = _slow_final(stage), FailingRegressionSet()
+    assert _handed_over((await _leg(stage, BUDGET.deadline + 600.0))[1])
+    cut = (FINAL, SessionStopReason.TIME_EXHAUSTED.value)
+    assert session_flow.standing(_flow(stage)) == cut, "EXPLORE was over, and the leg cut FINAL"
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+    recovery = _recovery(stage, persisted.settings)
+    recovery.regression = FailingRegressionSet()
+
+    finished = await recovery.finish(persisted.ended)
+
+    assert finished.final is not None and finished.final.chosen is None, "FINAL ran to its end and chose nothing"
+    assert _handed_over(finished), "the session stays handed over"
+    assert session_flow.standing(_flow(stage)) == (None, None), "its round is over in the flow, as in the report"
+
+    again = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, again.settings)
+    outcome = await resumed.resume(again.ended, extend_hours=1.0)
+
+    assert outcome.final is not None and outcome.final.chosen is not None
+    assert resumed.sessions.started, "EXPLORE opened branches: the session explored again"
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, FINAL, CLOSE, RESUME, EXPLORE, FINAL, CLOSE]
+    blocks = [block["id"] for block in _flow(stage).blocks]
+    assert blocks == [PRELUDE, MAP, EXPLORE, FINAL, "map-2", "explore-2", "final-2"], "a round of its own"
+
+
+async def test_a_final_only_whose_final_left_steps_leaves_its_block_pending_and_the_next_leg_enters_at_final(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    assert _handed_over((await _leg(stage, SHORT_LEG))[1])
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+    recovery = _recovery(stage, persisted.settings)
+
+    with pytest.MonkeyPatch.context() as patch:
+        hand_off = recovery.time.now() + SHORT
+        patch.setattr(test_skeleton, "SessionHost", functools.partial(SessionHost, hand_off=hand_off))
+        again = await recovery.finish(persisted.ended)
+
+    assert _handed_over(again) and again.final is None, "FINAL has steps left: it has not ended"
+    pending = (FINAL, SessionStopReason.TIME_EXHAUSTED.value)
+    assert session_flow.standing(_flow(stage)) == pending, "so its block is booked nothing"
+
+    _, finished = await _leg(stage, None, taken_up=True)
+
+    assert finished.final is not None and finished.final.chosen is not None and finished.exit_code == 0
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, FINAL, CLOSE, RESUME, FINAL, CLOSE], "no EXPLORE"

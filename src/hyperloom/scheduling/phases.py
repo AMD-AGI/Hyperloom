@@ -482,6 +482,40 @@ class SessionPhases:
         self._decisions.record(Decision(DecisionKind.FINAL, final.reason, detail={"chosen": encode(final.chosen)}))
         return SessionOutcome(reason, final, None, "")
 
+    async def _final_of_a_finish(
+        self, candidates: FinalCandidates, reason: SessionStopReason, ends: Callable[[SessionOutcome], SessionOutcome]
+    ) -> SessionOutcome:
+        """FINAL over ``candidates`` in a run that finishes the session, which ends for ``reason``; ``ends`` gives
+        how that run ends from how its FINAL did, and what it gives is the outcome.
+
+        Where the session's flow stands at FINAL, its EXPLORE over, this FINAL is that block's job. One that ran to
+        its end is booked ended, whether it chose or not, whatever the reason the session keeps: the round is over
+        in the flow as it is in the report, with the report's reason, so a run that takes the session up afterwards
+        runs a round of its own and explores again, where it would have entered at a FINAL that had already run. A
+        job a kill or a stop left started and not ended is set aside first, as a run that takes the session up sets
+        it aside. One that left steps for the next leg is not booked: its job is pending still, and the next run
+        enters at it. Where the flow stands earlier, the session stopped before its EXPLORE was over: nothing is
+        booked, and a later run goes on with that EXPLORE."""
+
+        if not session_flow.final_is_next(self._layout.flow):
+            return ends(await self._final(candidates, reason))
+        flow, ran = session_flow.open_flow(self._layout.flow), []
+
+        async def final(out: Path) -> int:
+            self._phase_folder = out
+            ran.append(outcome := ends(await self._final(candidates, reason)))
+            if outcome.final is None:
+                return steps.HANDED_OVER
+            session_flow.leave_ending(out, outcome.stop_reason.value, outcome.error)
+            return 0
+
+        jobs = Awaited({session_flow.FINAL: final})
+        before_sweep = partial(session_flow.sweep_is_next, flow)
+        code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs, None, before_sweep)))
+        if not ran:
+            raise RuntimeError(f"the session's flow ended with {code} before FINAL ran")
+        return ran[-1]
+
     async def _final_window(self) -> FinalWindow | None:
         """How long FINAL has in this leg: up to one CLOSE grace before the leg's time is over, a step priced by the
         session's longest root test. ``None``, no bound, for a session that is told no such time."""

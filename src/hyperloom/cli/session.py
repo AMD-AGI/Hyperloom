@@ -441,9 +441,9 @@ SweepRun = Callable[["float | None"], Awaitable[dict[str, Any]]]
 async def _sweep_block(layout: SessionLayout, sweep: SweepRun, end: float | None) -> str:
     """Run the conc sweep of the closed session in ``layout`` as the sweep's block of the session's flow, where the
     flow stands at one; with no record in the flow where it does not (a session an earlier tree wrote, or one
-    whose FINAL a ``final-only`` ran). What it left: ``""`` when no point is left for want of time, so the block
-    is booked; else the report's status, the block being pending again: the session's next run goes on with the
-    sweep alone, which carries on from its own report."""
+    that a ``final-only`` finished before its EXPLORE was over). What it left: ``""`` when no point is left for
+    want of time, so the block is booked; else the report's status, the block being pending again: the session's
+    next run goes on with the sweep alone, which carries on from its own report."""
 
     if not only_sweep_left(layout):
         await sweep(end)

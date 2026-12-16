@@ -187,13 +187,7 @@ def needs_no_explore_hours(persisted: PersistedRun) -> bool:
 
     Reads only. Blocks."""
 
-    if persisted.ended in HANDED_OVER_REASONS:
-        return True
-    spec = persisted.layout.flow / session_flow.SPEC_FILE
-    if not spec.is_file():
-        return False
-    standing = session_flow.standing(session_flow.open_flow(persisted.layout.flow))
-    return standing.next == session_flow.FINAL and standing.explored is not None
+    return persisted.ended in HANDED_OVER_REASONS or session_flow.final_is_next(persisted.layout.flow)
 
 
 def only_sweep_left(layout: SessionLayout) -> bool:
