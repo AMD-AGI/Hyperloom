@@ -520,8 +520,6 @@ exclude_dirs = [
     ".venv",
     "src/kernelforge/examples",
     "src/kernelforge/knowledge/local_wiki/resources",
-    # The engine's folder, when a checkout is there: its own repository lints it.
-    "arbor",
 ]
 
 # Pylint: minimal defaults for local runs; CI passes ``--errors-only``.
