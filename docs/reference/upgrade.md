@@ -2794,6 +2794,13 @@ session's baseline was measured on more than one node. A reader that refuses unk
 A resume on another node than the one that measured the baseline measures the root and the integration head again
 there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
 
+A `final-only` on another node than the one that measured the session's latest baseline measures the root and the
+integration head again there too, before FINAL, so the gains it reports are over a baseline of its own node. This
+includes the node the session started on, once a resume measured the baseline elsewhere. A baseline that cannot be
+measured there ends the command with no FINAL and exit 1, and the session can still be finished or resumed. On
+another count of cards or from another base launch a `final-only` is not refused: FINAL reads its candidates
+against the baseline as it is recorded, and a WARNING says so.
+
 ### Recommended: give a session with component agents the time one iteration needs
 
 A component agent's branch now opens only when the agent would have `--agent-share-minutes` (63 by default) before
@@ -2818,7 +2825,7 @@ A session that uses none of these runs as before. Two of them every session now 
   FINAL has one to keep: a new session's directory has no empty one),
   `MB-toolbox/nodes/nodes.json` (a leg's other nodes and their proofs), `MB-toolbox/baseline-environment.json`
   (what the baseline was measured on, the node among it; a session on this machine's own cards writes it too now,
-  where only a hosted session did, and a resume on another node reads it) and, under the agent plans,
+  where only a hosted session did, and a resume and a `final-only` read it) and, under the agent plans,
   `warm/openings.jsonl`. A session an earlier version wrote has none of them, and `run --resume` and `final-only`
   refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).

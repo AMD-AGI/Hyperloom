@@ -236,6 +236,26 @@ def baseline_is_here(layout: SessionLayout, measured_on: MeasuredOn | None) -> b
         ) from exc
 
 
+def final_baseline_is_here(layout: SessionLayout, measured_on: MeasuredOn | None) -> bool:
+    """Whether a ``final-only`` over the session in ``layout`` may read its candidates' gains over the baseline as it
+    is recorded; ``False`` when it must first measure the baseline again on this node, as a resume there does
+    (:func:`baseline_is_here`): the latest baseline is another node's, or nothing says whose it is.
+
+    A ``final-only`` is what finishes a session that cannot be resumed, so what refuses a resume does not refuse it:
+    on another count of cards, from another base launch or over a record that cannot be read, FINAL goes on against
+    the baseline as it is recorded, as it did before a session kept that record, and a WARNING says so. Another image
+    refuses the command before the session is built. Reads only. Blocks.
+    """
+
+    if measured_on is None or layout.runner_source.exists():
+        return True
+    try:
+        return check_local_baseline(layout.toolbox, measured_on.node, measured_on.cards)
+    except BaselineNotReusable as exc:
+        logger.warning("FINAL reads its candidates against the baseline as the session recorded it: %s", exc.reason)
+        return True
+
+
 @dataclass(frozen=True)
 class ResumeDeadline:
     """The deadline a resume runs a session up to, and the seconds of it ``--extend-hours`` added."""
@@ -300,6 +320,7 @@ __all__ = [
     "ResumeDeadline",
     "ResumeRefused",
     "baseline_is_here",
+    "final_baseline_is_here",
     "held_lock",
     "manifest_of_run",
     "only_sweep_left",

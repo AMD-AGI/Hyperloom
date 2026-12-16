@@ -983,7 +983,9 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   [Launcher contract](#launcher-contract).
 
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
-tree that wrote it.
+tree that wrote it. On another node than the one that measured the session's latest baseline, a session on this
+machine's cards measures its root and its integration head again there before FINAL, as a resume there does before
+it explores.
 
 ## A session across several legs
 

@@ -3,12 +3,14 @@
 
 """A session whose tests run on this machine's cards, resumed where a scheduler's next job put it: on the node of its
 baseline it goes on as it was, on another node of the same kind it measures its baseline again before it explores, and
-in another image it is refused before it writes anything."""
+in another image it is refused before it writes anything. A ``final-only`` reads its gains over the latest baseline
+and so measures it again too, on another node than that baseline's, before FINAL."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import signal
 from pathlib import Path
@@ -16,20 +18,27 @@ from typing import Any
 
 import pytest
 
-from hyperloom.contracts.blackboard import Role
+from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.rulegate.inferencex import BASELINE_TESTS
+from hyperloom.scheduling import resumption
 from hyperloom.scheduling.node_baseline import BASELINE_MEASURED_AGAIN
-from hyperloom.scheduling.resumption import ResumeRefused, resumable_run
+from hyperloom.scheduling.resumption import ResumeRefused, persisted_run, resumable_run
+from hyperloom.scheduling.roster import final_quota
 from hyperloom.scheduling.stops import SessionStopReason
-from hyperloom.scheduling.tests.peer_fakes import BASE_IMAGE_DIGEST, LeasingToolbox
+from hyperloom.scheduling.tests.peer_fakes import BASE_IMAGE_DIGEST, Curves, LeasingToolbox
 from hyperloom.session.manifest import read_manifest
 from hyperloom.tests.test_skeleton import (  # noqa: F401
+    CONC,
+    CURVES,
+    SCRIPTS,
+    SETTINGS,
     Stage,
     _decisions,
     FINAL_TEST_SECONDS,
+    _recovery,
     _resumed,
     _signalling,
     _stage,
@@ -46,6 +55,13 @@ CARDS = 8
 OTHER_IMAGE = "sha256:" + "c" * 64
 #: Why the toolbox of a node that cannot measure refuses a baseline test.
 REFUSAL = "this node's cards are not ready"
+#: What a test reads on :data:`OTHER` in the session that is finished back on :data:`FIRST`, of what it reads there.
+SLOWER = 0.9
+#: The recipe of the head that session merged, and what its root reads on :data:`FIRST`.
+MERGED: frozenset[str] = frozenset({"c1"})
+ROOT_VALUE = CURVES[frozenset()][CONC]
+#: What the merged head reads on :data:`FIRST` by the time the session is finished there: under its root.
+HEAD_AT_THE_END = 990.0
 
 
 @pytest.fixture(autouse=True)
@@ -56,14 +72,15 @@ def _this_image(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(IMAGE_DIGEST_VAR, BASE_IMAGE_DIGEST)
 
 
-def _on(node: str, *, refusing: bool = False) -> type[LeasingToolbox]:
-    """The stage's toolbox on ``node``: it knows where its tests run, as the toolbox of a session on this machine's
-    cards does, so its first baseline test records it. ``refusing`` refuses every baseline test."""
+def _on(node: str, *, refusing: bool = False, cards: int = CARDS) -> type[LeasingToolbox]:
+    """The stage's toolbox on ``node``, whose pool holds ``cards``: it knows where its tests run, as the toolbox of a
+    session on this machine's cards does, so its first baseline test records it. ``refusing`` refuses every baseline
+    test."""
 
     class OnNode(LeasingToolbox):
         def __init__(self, *args: Any, log: Path, **kwargs: Any) -> None:
             super().__init__(*args, log=log, **kwargs)
-            self.measured_on = MeasuredOn(log.parent, node, BASE_IMAGE_DIGEST, CARDS)
+            self.measured_on = MeasuredOn(log.parent, node, BASE_IMAGE_DIGEST, cards)
             if refusing:
                 self.reject_if(lambda test: RequestRejected(REFUSAL) if test.purpose is Purpose.BASELINE else None)
 
@@ -120,6 +137,28 @@ def _baseline_tests(stage: Stage, resumed: Stage) -> list[Any]:
 
     asked = (test for rid, test in resumed.toolbox.requests.items() if rid not in stage.toolbox.requests)
     return [test for test in asked if test.purpose is Purpose.BASELINE]
+
+
+async def _finish_on(stage: Stage, node: str, reads: Curves | None = None, **on: Any) -> tuple[Stage, Any]:
+    """Finish the session ``stage`` left with ``final-only`` on ``node``, where every test reads ``reads`` when it is
+    given: the stage of that run and its outcome. ``on`` is :func:`_on`'s."""
+
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+    recovery = _recovery(stage, persisted.settings)
+    recovery.toolbox_type = _on(node, **on)
+    if reads is not None:
+        recovery.measured = recovery.explored = reads
+    return recovery, await recovery.finish(persisted.ended)
+
+
+def _reading(curves: Curves, reads: float) -> Curves:
+    """``curves`` on a node where every test reads ``reads`` times what it reads on :data:`FIRST`."""
+
+    return {recipe: {point: value * reads for point, value in curve.items()} for recipe, curve in curves.items()}
+
+
+def _last(reasons: list[Any], reason: str) -> int:
+    return len(reasons) - 1 - reasons[::-1].index(reason)
 
 
 async def test_a_resume_on_the_node_of_its_baseline_measures_no_baseline_again(tmp_path: Path) -> None:
@@ -212,3 +251,86 @@ async def test_a_resume_that_enters_at_final_on_another_node_measures_its_baseli
     assert reasons.count("explore") == 1 and not resumed.sessions.started, "EXPLORE did not open again"
     measured, final = reasons.index(BASELINE_MEASURED_AGAIN), len(reasons) - 1 - reasons[::-1].index("final")
     assert reasons.index("resume") < measured < final, "after the resume is recorded, before this run's FINAL"
+
+
+async def test_a_final_only_on_another_node_than_the_latest_baselines_measures_it_there_before_final(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.scripts, stage.toolbox_type = {"b01": SCRIPTS["b01"]}, _cut_in_final_on(stage, FIRST)
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    resumed.toolbox_type = _cut_in_final_on(resumed, OTHER)
+    resumed.measured = resumed.explored = _reading(CURVES, SLOWER)
+    cut = await resumed.resume(persisted.ended)
+    assert (cut.stop_reason, cut.final) == (SessionStopReason.SIGNAL, None) and _record(stage)["node"] == OTHER
+    root, head = await stage.root(), await stage.repo.head(INTEGRATION_BRANCH)
+    assert head != root, "the first leg merged its branch's commit"
+
+    at_the_end = {**CURVES, MERGED: dict.fromkeys(CURVES[MERGED], HEAD_AT_THE_END)}
+    recovery, outcome = await _finish_on(resumed, FIRST, at_the_end)
+
+    again = _baseline_tests(resumed, recovery)
+    assert len(again) == BASELINE_TESTS and {test.parent_commit for test in again} == {root}
+    assert _record(stage)["node"] == FIRST
+    reasons = [row["reason"] for row in _decisions(stage)]
+    assert reasons.count(BASELINE_MEASURED_AGAIN) == 2, "by the resume on the other node, and by this run"
+    ended_before = _last(reasons, f"session_end: {SessionStopReason.SIGNAL.value}")
+    assert ended_before < _last(reasons, BASELINE_MEASURED_AGAIN) < _last(reasons, "final"), "in this run, before FINAL"
+    assert outcome.error == "" and outcome.final is not None and outcome.final.chosen is not None
+    assert outcome.final.chosen.commit == head
+    ended = json.loads((stage.layout.reports / "session_breakdown.json").read_text())["outcome"]
+    assert ended["baseline"]["output_throughput"] == pytest.approx(ROOT_VALUE), "this node's, not the other's 900"
+    assert ended["final"]["output_throughput"] == pytest.approx(HEAD_AT_THE_END)
+    assert ended["final"]["gain_pct"] == pytest.approx(-1.0), "under this node's root, not 10 % over the other's"
+
+
+async def test_a_final_only_on_the_node_of_the_latest_baseline_measures_no_baseline_again(tmp_path: Path) -> None:
+    stage = await _left_on_the_first_node(tmp_path)
+
+    recovery, outcome = await _finish_on(stage, FIRST)
+
+    assert outcome.error == "" and outcome.final is not None and outcome.final.chosen is not None
+    assert _baseline_tests(stage, recovery) == [] and _record(stage)["node"] == FIRST
+    assert not [row for row in _decisions(stage) if row["reason"] == BASELINE_MEASURED_AGAIN]
+    assert recovery.toolbox.policies == [final_quota(SETTINGS.caps)]
+
+
+async def test_a_final_only_whose_baseline_cannot_be_measured_on_its_node_chooses_nothing_and_leaves_the_session_open(
+    tmp_path: Path,
+) -> None:
+    stage = await _left_on_the_first_node(tmp_path)
+    first = await stage.handle(Role.OBSERVER).baseline()
+
+    recovery, outcome = await _finish_on(stage, OTHER, refusing=True)
+
+    assert (outcome.stop_reason, outcome.final, outcome.exit_code) == (SessionStopReason.SIGNAL, None, 1)
+    assert outcome.error.startswith("NodeBaselineFailed: the toolbox refused a root test")
+    assert outcome.close is not None and "final" not in [row["reason"] for row in _decisions(stage)]
+    assert await stage.handle(Role.OBSERVER).baseline() == first
+    assert _record(stage)["node"] is None, "no node's run takes the baseline for its own"
+    assert persisted_run(stage.layout.root).ended is SessionStopReason.SIGNAL, "open to another final-only"
+    assert (await asyncio.to_thread(resumable_run, stage.layout.root)).ended is SessionStopReason.SIGNAL
+
+    again, mended = await _finish_on(recovery, OTHER)
+
+    assert mended.error == "" and mended.final is not None and mended.final.chosen is not None
+    assert len(_baseline_tests(recovery, again)) == BASELINE_TESTS and _record(stage)["node"] == OTHER
+
+
+async def test_a_final_only_on_another_count_of_cards_is_not_refused_and_reads_the_baseline_as_it_is_recorded(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stage = await _left_on_the_first_node(tmp_path)
+    first = await stage.handle(Role.OBSERVER).baseline()
+
+    with caplog.at_level(logging.WARNING, logger=resumption.__name__):
+        recovery, outcome = await _finish_on(stage, OTHER, cards=CARDS // 2)
+
+    assert outcome.error == "" and outcome.final is not None and outcome.final.chosen is not None
+    assert _baseline_tests(stage, recovery) == [] and await stage.handle(Role.OBSERVER).baseline() == first
+    assert _record(stage)["node"] == FIRST and _record(stage)["cards"] == CARDS
+    [said] = [record.getMessage() for record in caplog.records if record.name == resumption.__name__]
+    assert said.startswith("FINAL reads its candidates against the baseline as the session recorded it: ")
+    assert str(CARDS) in said and str(CARDS // 2) in said
