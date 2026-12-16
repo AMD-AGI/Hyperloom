@@ -2,7 +2,7 @@
 
 This directory is the new shape of the repository's code. **It is filling:** each folder below has a page that
 says what belongs in it, and the code moves here one package at a time. The shared helpers and the Experience
-KB are here, in `libs/`, and the bench is here, in `workload/agentx/`; the rest is still under `src/`.
+KB are here, in `libs/`, the bench is here, in `workload/agentx/`, and the program is here, in `program/`.
 
 ## The map
 
@@ -11,11 +11,11 @@ The repository's top level is `docs/`, `examples/`, `scripts/` and this director
 | Folder | What belongs in it | Where that is today |
 | --- | --- | --- |
 | [`campaign/`](campaign/README.md) | What searches for a better recipe: the engine a session can give a branch to, and what it needs beside its code | not in this tree |
-| [`program/`](program/README.md) | What runs a session: its phases, its branches, its tests and its cards, on one node or several, in one job or a chain of them | `src/hyperloom` |
+| [`program/`](program/README.md) | What runs a session: its phases, its branches, its tests and its cards, on one node or several, in one job or a chain of them | here |
 | [`workload/`](workload/README.md) | What a session measures on: the bench, the contracts a launch and a result are written in, and the recipes | here |
 | [`tools/`](tools/README.md) | What a session and an engine look with: a tracer | not in this tree |
 | [`libs/`](libs/README.md) | What the others build on, and that depends on none of them: the shared helpers and the Experience KB | here |
-| [`skills/`](skills/README.md) | What tells an agent how to use the rest | `src/hyperloom/skills`, `hyperloom/libs/hyperloom_kb/skills` |
+| [`skills/`](skills/README.md) | What tells an agent how to use the rest | `hyperloom/program/hyperloom/skills`, `hyperloom/libs/hyperloom_kb/skills` |
 
 ## What does not change
 
