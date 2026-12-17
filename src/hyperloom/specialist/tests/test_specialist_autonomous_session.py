@@ -1793,7 +1793,8 @@ async def test_geak_resumes_twice_only_on_new_idle_grants_and_imports_its_final_
     rig.toolbox.queue_state = state
     running = asyncio.create_task(rig.session.run())
     await _until(lambda: rig.toolbox.released == ["L1"], "the first return")
-    for busy in (QueueState(running_by_branch={"b": 1}), QueueState(pending_build_by_branch={"b": 1})):
+    for queue_state in (QueueState(running_by_branch={"b": 1}), QueueState(pending_build_by_branch={"b": 1})):
+        busy = queue_state
         checks = rig.toolbox.queue_checks
         await _until(lambda: rig.toolbox.queue_checks > checks + 1, "a busy queue check while parked")
         assert not (checkout.parents[1] / autonomous_session.LEASE_FILE).exists()
