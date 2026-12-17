@@ -27,7 +27,7 @@ most 10%).
 | `HYPERLOOM_EVAL_LIMIT` | Unset (full task set) | Caps the number of eval problems (`lm_eval --limit`). Useful for smoke runs; see the noise caveat below before using it on a run whose rule-gate decisions matter. |
 
 The tolerance is deliberately not an env knob: `ACCURACY_THRESHOLD` in
-`hyperloom/program/hyperloom/common/gain_math.py` is a fixed
+`examples/multi-run/hyperloom/common/gain_math.py` is a fixed
 `0.05`, that is, a candidate must stay within 5 percentage points of the recorded
 baseline accuracy.
 

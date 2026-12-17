@@ -13,7 +13,7 @@ the agent launch skill
 
 ```{note}
 Shell paths on this page follow the recommended `pip install --target .` layout.
-In a source checkout, replace the `hyperloom/` prefix with `hyperloom/program/hyperloom/`.
+In a source checkout, replace the `hyperloom/` prefix with `examples/multi-run/hyperloom/`.
 The command blocks assume `REPO_ROOT` points at that workspace. No installer
 exports it for you, so run `export REPO_ROOT="$(pwd -P)"` from the workspace
 first — it does not survive a new shell.
@@ -69,7 +69,7 @@ still exported by the launching shell therefore wins over a rotated `.env` value
 1. Reconcile any stale credential export, then use the shared workspace loader:
    ```bash
    INSTALL_SH="$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
-   [ -f "$INSTALL_SH" ] || INSTALL_SH="$REPO_ROOT/hyperloom/program/hyperloom/host_setup/assets/install.sh"
+   [ -f "$INSTALL_SH" ] || INSTALL_SH="$REPO_ROOT/examples/multi-run/hyperloom/host_setup/assets/install.sh"
    . "${INSTALL_SH%/*}/runtime_env.sh"
    load_dotenv_no_clobber
    ```

@@ -7,7 +7,7 @@
 # calls install_agent_tools; the file has no entry point of its own.
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  echo "install_agent_tools.sh is sourced by install.sh; run hyperloom/program/hyperloom/host_setup/assets/install.sh" >&2
+  echo "install_agent_tools.sh is sourced by install.sh; run examples/multi-run/hyperloom/host_setup/assets/install.sh" >&2
   exit 2
 fi
 

@@ -28,7 +28,7 @@ decides what lands, and an LLM judge decides which branches to grow or stop.
 | Before building an optimization: whether it already exists in an open or merged upstream PR, and in your tree | [`.claude/skills/check-prior-art/`](.claude/skills/check-prior-art/) |
 | Before taking up an upstream PR: whether an AMD deployment runs the code it changes, whether your tree has it, and what to do with it | [`.claude/skills/analyze-upstream-pr/`](.claude/skills/analyze-upstream-pr/) |
 
-Ships two packages: `hyperloom/program/hyperloom/` (the session) and
+Ships two packages: `examples/multi-run/hyperloom/` (the session) and
 `hyperloom/workload/agentx/inference_suite/` (the benchmark rounds a session measures), over the
 `hyperloom/libs/hyperloom_common/` library they build on. All three are exercised in CI.
 
@@ -40,11 +40,11 @@ pip install -e ".[test,dev]"      # plus the dev tools: pre-commit, ruff, mypy, 
 pip install -e ".[test,ci]"       # mirror the coverage CI job locally
 
 pytest                            # full suite (testpaths: the tests below hyperloom/, examples/multi-run/ and scripts/)
-pytest hyperloom/program/hyperloom/rounds/tests/test_grid_runner.py -k subset
+pytest examples/multi-run/hyperloom/rounds/tests/test_grid_runner.py -k subset
 
 ruff check .                      # lint (E, F, W, BLE, RUF100 and the principle rules: style guide)
 ruff format --check .
-mypy hyperloom/program/hyperloom                # advisory (runs as a non-gating CI job)
+mypy examples/multi-run/hyperloom                # advisory (runs as a non-gating CI job)
 python scripts/code_metrics.py --base-ref origin/main   # code-metrics gate (tool pins: see the script)
 ```
 

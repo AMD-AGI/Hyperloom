@@ -32,7 +32,7 @@ When this guide and tooling disagree, tooling wins — update the guide if you c
 | Minimum Python | 3.10 | `requires-python` in `pyproject.toml` |
 | Target version | 3.10 (`py310`) | `[tool.ruff] target-version` |
 | Line length | 120 | `[tool.ruff] line-length` |
-| Package layout | `hyperloom/program/hyperloom/...` | setuptools `where` in `pyproject.toml` |
+| Package layout | `examples/multi-run/hyperloom/...` | setuptools `where` in `pyproject.toml` |
 
 ### Formatting and lint (Ruff)
 
@@ -147,7 +147,7 @@ Neither number identifies a problem on its own. A long function can be one promp
 Measure rather than argue:
 
 ```bash
-radon cc -s -n C hyperloom/program/hyperloom
+radon cc -s -n C examples/multi-run/hyperloom
 ```
 
 Passing a trigger is not a merge blocker — it means the PR description says why, or the change splits. Passing the ceiling below is, and so is the `code-metrics` gate above.
@@ -191,7 +191,7 @@ from hyperloom... import local...
 ```
 
 - **`from __future__ import annotations`** — use in new modules for forward references and cleaner hints.
-- **Module docstring** — required for public modules under `hyperloom/program/hyperloom/`.
+- **Module docstring** — required for public modules under `examples/multi-run/hyperloom/`.
 - **Imports** — stdlib, then third party, then `hyperloom.*`, separated by blank lines. Some modules intentionally import after constants (see per-file `E402` ignores); do not reorder those without understanding the cycle.
 - **Constants** — `UPPER_SNAKE_CASE` at module level; prefix private constants with `_`.
 - **Types** — use modern syntax (`str | None`, `list[str]`, `collections.abc` for parameters). Prefer typed public APIs; `Any` only at boundaries (JSON, subprocess, LLM payloads).
@@ -218,12 +218,12 @@ Run it locally without installing the project:
 
 ```bash
 pip install "import-linter==2.15"
-PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/workload/agentx lint-imports --no-cache
+PYTHONPATH=examples/multi-run:hyperloom/libs:hyperloom/workload/agentx lint-imports --no-cache
 ```
 
 ### Type checking (mypy)
 
-mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom` and `hyperloom/workload/agentx/inference_suite`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
+mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `hyperloom/libs/hyperloom_common`, `examples/multi-run/hyperloom` and `hyperloom/workload/agentx/inference_suite`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
 
 ```bash
 pip install mypy
@@ -238,7 +238,7 @@ Guidelines:
 
 ### Security (Bandit)
 
-Bandit scans production code (`hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/workload/agentx/inference_suite` and `scripts/`) with `-c pyproject.toml`. Tests are excluded. The CI job is advisory (`continue-on-error`).
+Bandit scans production code (`hyperloom/libs/hyperloom_common`, `examples/multi-run/hyperloom`, `hyperloom/workload/agentx/inference_suite` and `scripts/`) with `-c pyproject.toml`. Tests are excluded. The CI job is advisory (`continue-on-error`).
 
 - `B101` (assert) is skipped repo-wide — asserts are allowed in tests and invariants.
 - Fix medium-and-higher findings before merge; do not add new `nosec` comments without a security review comment in the PR.
@@ -273,7 +273,7 @@ When you replace a test, carry its contract and failure-mode assertions across, 
 
 ## Shell scripts
 
-Shell scripts live under `scripts/`, `hyperloom/program/hyperloom/**/assets/`, and agent tool directories.
+Shell scripts live under `scripts/`, `examples/multi-run/hyperloom/**/assets/`, and agent tool directories.
 
 - Target bash unless the shebang says otherwise.
 - **Quote variable expansions** — most ShellCheck findings are `SC2086` (unquoted `$var`).

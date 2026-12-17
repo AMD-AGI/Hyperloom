@@ -76,7 +76,7 @@ def _run_recipe(
     *,
     dotenv_extra: str = "",
     observed: tuple[str, ...] = ("USER_DATA_PATH", "OPENAI_API_KEY", "ONLY_IN_DOTENV"),
-    layout: str = "hyperloom/program",
+    layout: str = "examples/multi-run",
 ) -> dict[str, str]:
     """Run the shipped asset via documented wheel/source discovery, without installing."""
     assets = tmp_path / layout / "hyperloom" / "host_setup" / "assets"
@@ -583,7 +583,7 @@ export PYTHON=python_probe
 
 
 @pytest.mark.parametrize("doc", RECIPE_DOCS, ids=lambda p: p.parent.name + "/" + p.name)
-@pytest.mark.parametrize("layout", [".", "hyperloom/program"], ids=["wheel", "source"])
+@pytest.mark.parametrize("layout", [".", "examples/multi-run"], ids=["wheel", "source"])
 def test_recipe_keeps_caller_user_data_path(doc: Path, tmp_path: Path, layout: str) -> None:
     """Every shared preamble preserves non-empty exported paths and credentials."""
     if not doc.exists():

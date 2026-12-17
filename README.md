@@ -163,7 +163,7 @@ feedback through the
 
 ## Developer entry points
 
-- Runtime package: `hyperloom/program/hyperloom/`
+- Runtime package: `examples/multi-run/hyperloom/`
 - Contributor & AI authoring contract: [`AGENTS.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/AGENTS.md)
 - Agent launch instructions: [`src/hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md)
 - CLI entry point: `hyperloom <command>` (or `python -m hyperloom <command>`)

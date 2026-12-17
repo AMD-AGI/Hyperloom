@@ -30,7 +30,7 @@ below are explicit.
 
 ```{note}
 Shell paths on this page follow the recommended `pip install --target .` layout.
-In a source checkout, replace the `hyperloom/` prefix with `hyperloom/program/hyperloom/`.
+In a source checkout, replace the `hyperloom/` prefix with `examples/multi-run/hyperloom/`.
 The command blocks assume `REPO_ROOT` points at that workspace. No installer
 exports it for you, so run `export REPO_ROOT="$(pwd -P)"` from the workspace
 first — it does not survive a new shell.
@@ -458,7 +458,7 @@ the `hyperloom.inference_optimizer` package. The two commands, their options,
 output and exit codes are unchanged. A script, image or document that names an
 install script by path has to name the new one, in a wheel install and in a
 source checkout alike (there `src/` was in front of the old path, and
-`hyperloom/program/` is in front of the new one):
+`examples/multi-run/` is in front of the new one):
 
 | Before | Now |
 |---|---|
@@ -473,11 +473,11 @@ The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. The modules behind the two commands are `hyperloom.host_setup.setup`
 and `hyperloom.host_setup.check`.
 
-### Required: in a source checkout the `hyperloom` package is in `hyperloom/program/`
+### Required: in a source checkout the `hyperloom` package is in `examples/multi-run/`
 
 Only a source checkout is concerned: a wheel install keeps every path it had.
 The package's folder moved from `src/hyperloom/` to
-`hyperloom/program/hyperloom/` with every file below it but the pages of the two
+`examples/multi-run/hyperloom/` with every file below it but the pages of the two
 skills, `hyperloom-setup` and `hyperloom-run`, which are in `hyperloom/skills/`.
 Its import name is still `hyperloom`, and the commands, their options, output
 and exit codes are unchanged. A script, image, prompt or document that names a
@@ -485,16 +485,16 @@ file of the package by its path in a checkout has to name the new one:
 
 | Before | Now |
 |---|---|
-| `src/hyperloom/host_setup/assets/install.sh`, and the scripts beside it | `hyperloom/program/hyperloom/host_setup/assets/install.sh` |
+| `src/hyperloom/host_setup/assets/install.sh`, and the scripts beside it | `examples/multi-run/hyperloom/host_setup/assets/install.sh` |
 | `@src/hyperloom/skills/hyperloom-run/SKILL.md` | `@hyperloom/skills/hyperloom-run/SKILL.md` |
 | `src/hyperloom/skills/hyperloom-setup/SKILL.md` | `hyperloom/skills/hyperloom-setup/SKILL.md` |
-| any other `src/hyperloom/...` | `hyperloom/program/hyperloom/...` |
+| any other `src/hyperloom/...` | `examples/multi-run/hyperloom/...` |
 
 The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. Install the checkout again after updating it (`pip install -e .`, or
 the installer): an editable install made from the earlier tree does not find the
 package. A checkout that is used without an install names the new folder on its
-import path: `PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/workload/agentx`.
+import path: `PYTHONPATH=examples/multi-run:hyperloom/libs:hyperloom/workload/agentx`.
 
 ### Required: the multi-branch modules moved into `hyperloom`
 
