@@ -17,7 +17,7 @@ and one that still does then is kept out of the pool, with a warning naming what
 :data:`CARD_RECHECK_SEC` until it is free. The kernel's list is read by :func:`hyperloom.sandbox.card_occupancy.read_listed`;
 where it cannot be read, only a shared card is kept out until the reading succeeds.
 
-On an opted-in local single-GPU session a dev sandbox or autonomous branch may borrow the idle card. Checking the
+On an opted-in local single-GPU session an interruptible lease may borrow the idle card. Checking the
 measurement queue and promising the card take one turn of the toolbox loop. The lease never waits for a card: the
 holder retries later. New tests stay queued through release and drain, outside their execution timeouts.
 """
@@ -193,7 +193,7 @@ class BranchLeases:
         """
 
         wait = lease_wait(wait_sec, LEASE_WAIT_SECONDS)
-        shared = self._promise(holder, cards, charge.kind)
+        shared = self._promise(holder, cards, charge)
         gpu_ids: tuple[int, ...] = ()
         try:
             gpu_ids = await self._take(cards, 0.0 if shared else wait)
@@ -262,13 +262,19 @@ class BranchLeases:
     def _check(self, cards: int) -> None:
         refuse_unfit_cards(cards, self._capacity().measurement_cards, self.cards_per_test)
 
-    def _promise(self, holder: str, cards: int, kind: LeaseKind) -> bool:
+    def _promise(self, holder: str, cards: int, charge: LeaseCharge) -> bool:
         """Reserve cards, returning whether this is the exclusive, interruptible single-card lease."""
         with self._guard:
             if holder in self._promised:
                 raise RequestRejected(f"{holder!r} already holds a lease", RejectionCode.LEASE_EXISTS)
             idle = self.idle_for_sharing
-            if idle is not None and cards == 1 and kind in _SHARING_KINDS and self._capacity().measurement_cards == 1:
+            if (
+                idle is not None
+                and cards == 1
+                and charge.interruptible
+                and charge.kind in _SHARING_KINDS
+                and self._capacity().measurement_cards == 1
+            ):
                 if not idle():
                     raise SandboxUnavailable("a measurement is running or waiting for the single card")
                 shared = True

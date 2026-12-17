@@ -35,16 +35,7 @@ from hyperloom.specialist.agent_onboarding import (
 from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.agent_session import AgentCommand
 from hyperloom.specialist.component_agent import AgentCheckout
-from hyperloom.specialist.geak_interface import (
-    MAX_BUDGET_SECONDS,
-    PAUSE_FILE,
-    RESULT_CONFIG,
-    RESULT_FILE,
-    RUN_DIR,
-    RUNNER,
-    GeakPause,
-    with_geak_interface,
-)
+from hyperloom.specialist.geak_interface import MAX_BUDGET_SECONDS, RESULT_CONFIG, RUNNER, with_geak_interface
 from hyperloom.specialist.runtime import PreflightFailed
 from hyperloom.tests.agent_rig import Onboarder, Process, Sandbox, _committed, _setup, _write
 
@@ -180,69 +171,6 @@ async def test_a_geak_checkout_runs_through_its_interface_with_the_keep_and_conf
         "accepted_flags": "--tp 1 --mem-fraction-static 0.9",
         "accepted_env": "SGLANG_USE_AITER=1",
     }
-
-
-@pytest.mark.parametrize(
-    ("shared", "declaration"),
-    [
-        (False, "SEARCH_CHECKPOINT_VERSION = 1"),
-        (True, "SEARCH_CHECKPOINT_VERSION = 10"),
-        (True, "# SEARCH_CHECKPOINT_VERSION = 1"),
-        (True, "SEARCH_CHECKPOINT_VERSION = 1  # draft"),
-    ],
-)
-async def test_geak_needs_both_a_shared_card_and_the_exact_checkpoint_declaration(
-    tmp_path: Path, shared: bool, declaration: str
-) -> None:
-    source = _committed(_write(tmp_path / "geak", {RUNNER: f"SCHEMA_VERSION = 2\n{declaration}\n"}))
-    sandbox, onboard = Sandbox([Process(None)]), Onboarder([_manifest()])
-    spec = replace(GEAK_SPEC, shared=shared)
-    ready = await make_ready(str(source), spec, tmp_path / "agent", _setup(sandbox, onboard))
-    assert RUNNER in ready.manifest.launch
-    assert "--checkpoint-search" not in ready.manifest.launch and not ready.manifest.resume
-
-
-@pytest.mark.parametrize(
-    "invalid",
-    [
-        {"status": "timeout"},
-        {"version": True},
-        {"version": 2},
-        {"deadline": "123.5"},
-        {"deadline": True},
-        {"deadline": float("inf")},
-        {"deadline": float("nan")},
-        {"deadline": 0},
-        {"checkpoint_sha256": "F" * 64},
-        {"checkpoint_sha256": "1" * 63},
-        {"checkpoint_sha256": None},
-        {"eval_dir": "relative"},
-        {"eval_dir": "/"},
-    ],
-)
-def test_geak_pause_marker_requires_the_documented_fields(tmp_path: Path, invalid: dict) -> None:
-    run = tmp_path / RUN_DIR / "run"
-    run.mkdir(parents=True)
-    marker = tmp_path / PAUSE_FILE
-    valid = dict(status="paused", version=1, deadline=123.5, checkpoint_sha256="a" * 64, eval_dir=str(run))
-    marker.write_text(json.dumps(valid | invalid))
-    assert GeakPause.read(tmp_path) is None
-
-
-def test_geak_does_not_resume_an_escaped_run_or_a_terminal_result(tmp_path: Path) -> None:
-    root = tmp_path / RUN_DIR
-    root.mkdir(parents=True)
-    run = root / "run"
-    run.symlink_to(tmp_path)
-    marker = tmp_path / PAUSE_FILE
-    data = dict(status="paused", version=1, deadline=123.5, checkpoint_sha256="a" * 64, eval_dir=str(run))
-    marker.write_text(json.dumps(data))
-    assert GeakPause.read(tmp_path) is None
-    run.unlink()
-    run.mkdir()
-    assert GeakPause.read(tmp_path) == GeakPause(123.5, run, "a" * 64)
-    (tmp_path / RESULT_FILE).write_text('{"status": "timeout"}')
-    assert GeakPause.read(tmp_path) is None
 
 
 async def test_a_geak_checkout_whose_runner_declares_another_result_schema_is_onboarded_as_any_agent_with_a_warning(

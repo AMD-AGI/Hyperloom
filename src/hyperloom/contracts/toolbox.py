@@ -321,11 +321,12 @@ class MeasurementCapacity:
 class LeaseCharge:
     """What a lease's cards are for and who pays for them: the blackboard records every lease with its ``kind``, a tool
     job's ``tool``, and the ``branch`` its card time is charged to (the holder's own branch, or the branch that submitted
-    a tool's job)."""
+    a tool's job). ``interruptible`` means the holder can give the card back when a measurement queues."""
 
     kind: LeaseKind
     branch: str
     tool: str = ""
+    interruptible: bool = False
 
 
 @dataclass(frozen=True)

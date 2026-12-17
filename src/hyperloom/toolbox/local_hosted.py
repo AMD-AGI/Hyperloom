@@ -417,7 +417,7 @@ class LocalOptions:
     :func:`build_local_toolbox` adds the directories the native builds read; a confined
     runner reads each that exists, as :func:`runner_plan` allows; ``None`` for none. ``operator_checkout`` is that
     script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none. ``share_cards`` lets
-    a dev sandbox or autonomous branch borrow the only card at TP=1 when no measurement needs it. ``None`` takes
+    an interruptible lease borrow the only card at TP=1 when no measurement needs it. ``None`` takes
     ``HYPERLOOM_SHARE_MEASUREMENT_CARDS`` from the host environment; the default is off.
     """
 

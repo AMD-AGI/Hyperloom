@@ -40,8 +40,7 @@ class AgentSpec:
     ``review``, how its review gate is handed over (:data:`~.component_agent.REVIEW_HOST`
     when MB reviews before its branches open, :data:`~.component_agent.REVIEW_OFF` when
     nobody does, ``""`` to leave the config without either), and ``source_unkept``, why no change to the framework's
-    source can be kept on this image (``""`` when one can). ``shared`` marks a lease interruptible by measurements.
-    The onboarding model is told none of them."""
+    source can be kept on this image (``""`` when one can); the onboarding model is told none of them."""
 
     model: str
     framework: str
@@ -76,7 +75,6 @@ class AgentSpec:
     source_unkept: str = ""
     served_args: str = ""
     served_envs: Mapping[str, str] = field(default_factory=dict)
-    shared: bool = False
 
     def to_document(self) -> dict[str, object]:
         return {

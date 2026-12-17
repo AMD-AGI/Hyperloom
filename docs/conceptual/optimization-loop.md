@@ -109,28 +109,6 @@ If the driver cannot confirm that, the toolbox keeps checking before reuse.
   time, unsaved work may be lost. Hyperloom preserves the workspace but
   does not replay a shell command, start over or override an operator stop.
   Other Forge workflows do not resume automatically.
-- An autonomous branch (`--autonomous-agent`, for example GEAK) gets at most
-  `HYPERLOOM_SHARED_AGENT_HOURS` (default three hours) or the remaining
-  branch time. A queued test reclaims the GPU, even when the agent submitted
-  the test itself. Most agents end there.
-
-  A GEAK checkout declaring `SCHEMA_VERSION = 2` and
-  `SEARCH_CHECKPOINT_VERSION = 1` runs with `--checkpoint-search` on the
-  shared card. To use GEAK's standalone Node runtime, select the backend
-  in the launch environment (for example, `GEAK_AGENT_BACKEND=claude`).
-  Hyperloom does not switch backends. A serial search can continue from
-  the last completed phase, head or kernel milestone; work interrupted
-  within that unit may repeat.
-  Only a new, valid `hyperloom-mb/geak-result.json.paused.json` from this
-  handback lets Hyperloom request another idle grant. It waits without a GPU
-  and uses `--resume-search` in the same checkout and workspace each time.
-  Waiting counts against both the original slot and GEAK's deadline.
-  GEAK verifies the checkpoint and handoff before continuing.
-
-  An operator stop or a failed resume ends the search without a fresh launch.
-  Older checkouts, the native runtime and searches without a checkpoint end
-  on handback. Hyperloom still reads any final result GEAK flushes; a timeout
-  result is not a checkpoint.
 
 This does not enable `knob_tune` on the only GPU or change multi-GPU or
 hosted scheduling.

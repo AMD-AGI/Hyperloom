@@ -1,17 +1,47 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""An autonomous branch: onboard a third-party agent and measure what it keeps.
+"""A branch driven by a third-party agent that optimizes end to end by its own logic: an autonomous branch.
 
-Preflight leases a sandbox and starts the agent on the branch's launch and kernel tables. The manifest, lease
-and :class:`KeepWatch` survive a crash. A private lease lasts until the branch stops; an expired hosted sandbox
-is replaced on resume. A shared card goes back at the first queued measurement or the absolute end of the slot.
-The stall watch polls independently of imports so even an agent's own queued test can reclaim the card.
-
-Read each keep immediately, before the agent reuses its workspace. Submit cumulative keeps one at a time
-against the branch head, retrying eligible infrastructure failures (:mod:`keep_requeue`). The agent sees
-integration notes, not judgements. A clean exit or a shared handback ends the run once the last import settles,
-unless GEAK paused for measurement. Its next segment needs a fresh idle grant within the original deadline.
+The preflight leases the branch's sandbox, its own cards, from the toolbox, waiting while they are taken as long as the
+agent would still have the time it needs to run, makes the agent ready in it
+(:mod:`agent_onboarding`) and keeps the lease and the manifest in the branch's session directory, so a run after a crash
+resumes the agent in the same sandbox without onboarding again, or, when that sandbox ended (a hosted one is gone once
+its lifetime is over), in the sandbox of a new lease with the agent's install run there again. The agent starts with the
+launch a test serves the branch's start commit with (:func:`~.component_agent.started_on`), its kernel tables laid
+out in its directory as a test loads them (:mod:`start_tables`); a keep that leaves them so changes none. The preflight
+records the manifest in the blackboard for CLOSE's archive, and the lease goes back when the branch stops. A lease asks
+for the time left until the branch's deadline. A run then
+watches the agent's keep signal and reads each keep whole (:mod:`agent_import`) the moment it shows, since the agent
+goes on to its next candidate in the same workspace. Keeps are submitted as claimless explore tests against the branch
+head, one at a time: a keep that lands while an import is measured or judged waits, and a later keep replaces it, since
+each is cumulative. The import of the last keep that measured nothing for an infrastructure reason may go once more
+(:mod:`keep_requeue`), unless a later keep, which carries its change, went or waits. An agent that signals no keep has
+its workspace taken as its keep once, early enough before EXPLORE
+ends for the session's queued tests and then its own to be measured and judged in EXPLORE (:func:`collection_margin`),
+and again when it exits 0. What the run knows of the keeps is kept beside the manifest, so a keep waiting at a crash is
+submitted by the run after it. The agent's own LLM spend is read from its Claude CLI's transcripts (:mod:`agent_spend`)
+every :data:`SPEND_SECONDS` and once more when the run ends, and recorded as the branch's. At each keep, the findings
+the agent wrote down in its ledger since the last one become the branch's learnings, a finding it revised superseding
+what it said before, so other branches read them; what it wrote after its last keep is learnt when the branch stops. The
+branch's judge judges the imports as it judges any branch's tests; nothing of its verdicts reaches the agent, but
+what the integration head holds does, through the notes (:mod:`agent_knowledge`) rewritten whenever the head moves,
+and the agent is given until its last import can still be judged in EXPLORE as its time budget. An agent that writes
+a snapshot of each keep (component mode) runs to that time as its absolute deadline, against the commit its
+workspace starts on, and has its newest snapshot read whole, chained back to that commit, its launch only as it
+differs from the one MB started it with (:func:`read_snapshot`); a variable the measurement sets itself is left out of
+every keep and noted once; why it ended, from its exit file, goes into the branch log; one that refuses its config
+(exit 2) ends the branch with why, from its refusal file, and is never started again. So does an agent told at the
+preflight that no change to its component's source can land (:func:`~.worktree.source_unkept`) once a keep of it is
+refused for adding the component without its upstream repository and commit: keeps are cumulative, so every later one
+would be refused too. An agent that exits 0 finishes the run once what it kept last settled; one that exits otherwise is
+a crash the runtime restarts it from; one that exits 0 with no keep imported or waiting while its keep file, the
+counter the manifest names in it, or its last keep cannot be read has its trees taken as its last keep, on the launch it
+was started with, and the branch log says so. A session never ends idle: what the agent keeps, or does not, is its own business, bounded by the
+session's stops. A watch beside the run's poll makes the run a lost session when the running agent writes nothing
+(no output, transcript or file), or the poll does not come round, for :data:`STALL_SECONDS`: the runtime then kills
+the agent and resumes it, and gives the branch
+up after a few such losses in a row, so a hung agent does not hold its cards and its branch's slot.
 """
 
 from __future__ import annotations
@@ -21,9 +51,8 @@ import hashlib
 import json
 import logging
 import math
-import os
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -40,15 +69,15 @@ from hyperloom.contracts.recipe import (
     RecipeError,
 )
 from hyperloom.measure.compile import kernel_load_env
-from hyperloom.sandbox.socket import SandboxError, SandboxGone, SandboxUnavailable
+from hyperloom.sandbox.socket import SandboxGone, SandboxUnavailable
 from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.blackboard.records import Learning
 from hyperloom.contracts.blackboard.records import RetractionRef, TestRecord
 from hyperloom.contracts.blackboard.interfaces import UnknownRequest
-from hyperloom.contracts.blackboard.vocab import Conclusion
+from hyperloom.contracts.blackboard.vocab import Conclusion, LeaseKind
 from hyperloom.contracts.repo import ExperimentRepo
-from hyperloom.contracts.toolbox import Backpressure, BranchLease, RequestRejected
+from hyperloom.contracts.toolbox import Backpressure, BranchLease, LeaseCharge, RequestRejected
 from hyperloom.specialist.agent_import import (
     AITER,
     ComponentStart,
@@ -67,7 +96,6 @@ from hyperloom.specialist.agent_import import (
 )
 from hyperloom.blackboard.local.agent_manifest import sanitized_manifest
 from hyperloom.specialist.agent_knowledge import NOTES_FILE, IntegrationNotes
-from hyperloom.specialist.agent_lease import LEASE_FILE, QUEUED, AgentLeases
 from hyperloom.specialist.agent_ledger import read_findings
 from hyperloom.specialist.agent_manifest import WORKSPACE, AgentManifest, LedgerSource, read_field
 from hyperloom.specialist.agent_onboarding import (
@@ -83,14 +111,11 @@ from hyperloom.specialist.agent_onboarding import (
     tail,
 )
 from hyperloom.specialist.agent_spec import AgentSpec
-from hyperloom.specialist.agent_sandbox import LocalAgentSandbox
 from hyperloom.specialist.agent_session import BranchPlace
 from hyperloom.specialist.agent_spend import AgentSpend, newest_write
 from hyperloom.specialist.component_agent import EXIT_REFUSED, exit_reason, refused_reasons, served_config
 from hyperloom.specialist.component_agent import Served, started_on
-from hyperloom.specialist.dev_sandbox import MINUTE
-from hyperloom.specialist.framework_guard import FrameworksUnguarded
-from hyperloom.specialist.geak_interface import PAUSE_FILE, GeakPause, checkpointed, resume_search
+from hyperloom.specialist.dev_sandbox import MINUTE, TOO_MANY
 from hyperloom.rulegate.rules import RETRACTION_ID
 from hyperloom.specialist.judging import NOTICE
 from hyperloom.specialist.runtime import (
@@ -113,7 +138,6 @@ from hyperloom.specialist.tools import sync_to_head
 from hyperloom.specialist.worktree import WorktreeError, component_upstream, source_unkept
 from hyperloom.specialist import keep_requeue
 from hyperloom.specialist.keep_requeue import Ruling
-from hyperloom.specialist.keep_watch import KeepWatch
 from hyperloom.measure.framework.base import image_configs
 
 if TYPE_CHECKING:
@@ -124,6 +148,7 @@ log = logging.getLogger(__name__)
 MANIFEST_FILE = "agent-manifest.json"
 #: How often the run reads the agent's keeps, output and blackboard.
 POLL_SECONDS = 5.0
+LEASE_FILE = "agent-lease.json"
 #: How often the agent's LLM spend is read and recorded while it runs: one record per CLI session a minute, not a poll.
 SPEND_SECONDS = 60.0
 #: How long before the EXPLORE end the agent stops, and an agent that signals no keep has its workspace collected, for a
@@ -155,11 +180,6 @@ LAUNCH_REFUSED = "delta_not_applicable"
 #: How often a branch whose cards are taken asks the toolbox for them again: a dev lease or a tool job holding them
 #: ends within minutes of its lifetime, and each ask is one call that holds nothing when refused.
 LEASE_POLL_SECONDS = MINUTE
-#: The planned run on the measurement card. A queued test can end it at any poll.
-SHARED_RUN_SECONDS = 3 * 3600.0
-SHARED_RUN_HOURS_ENV = "HYPERLOOM_SHARED_AGENT_HOURS"
-#: The sandbox's SIGTERM grace counts against both this limit and the lease's absolute end.
-SHARED_STOP_GRACE_SECONDS = MINUTE
 #: The conclusions of a test that landed on its own branch.
 _LANDED = frozenset({Conclusion.COMMITTED, Conclusion.COMMITTED_WITH_REPRO})
 #: The toolbox's refusal of a kernel table put with no target for a variable no table was put for yet.
@@ -190,15 +210,77 @@ class AutonomousSetup:
     least_run_seconds: float = 0.0
 
 
-def shared_run_seconds(environ: Mapping[str, str]) -> float:
-    """The shared run budget. Raise ValueError for a nonpositive or nonfinite duration."""
-    named = environ.get(SHARED_RUN_HOURS_ENV, "").strip()
-    if not named:
-        return SHARED_RUN_SECONDS
-    seconds = float(named) * 3600.0
-    if not (math.isfinite(seconds) and seconds > 0):
-        raise ValueError(f"{SHARED_RUN_HOURS_ENV} must be a positive number of hours, not {named!r}")
-    return seconds
+@dataclass
+class KeepWatch:
+    """What a run knows of the agent's keeps: ``root``, the workspace's git commit every keep is read against (the agent
+    may commit on top of it); ``seq``, the keeps seen; ``mark``, what the keep file last said of them; ``base``, the
+    keeps seen before the agent last started its count over; ``pending``, the latest keep read and not submitted yet;
+    ``waiting``, the keeps read after it that go after it, in order: a later keep replaces the one before it unless
+    either is a retraction, which goes alone; ``imported``, the request each keep was submitted as, by the keep;
+    ``collected``, whether the workspace of an agent that signals no keep was taken ahead of the EXPLORE end; and
+    what of the agent's launch the toolbox refused, which every later keep that still runs with it is imported
+    without: ``refused_envs``, each variable with the value refused (``None``: the variable left unset), and
+    ``refused_args``, server arguments refused as a whole; ``learnt``, for each finding of the agent's ledger the branch
+    learnt, the learning it became and a digest of what it said; ``source_unkept``, why the preflight told the agent no
+    change to its component's source can land, ``""`` when it told it none; ``submitted``, the keep last submitted while
+    its import's outcome is not settled for a requeue (:meth:`AutonomousSession._requeue`), and ``requeue_at``, when
+    its import that measured nothing goes again (0: not decided yet); ``requeued``, the keeps whose import went once
+    more, and ``requeue_failures``, how many requeued imports in a row measured nothing again."""
+
+    root: str
+    seq: int = 0
+    mark: int | str | None = None
+    base: int = 0
+    pending: KeptChange | None = None
+    waiting: list[KeptChange] = field(default_factory=list)
+    imported: dict[str, str] = field(default_factory=dict)
+    collected: bool = False
+    refused_envs: dict[str, str | None] = field(default_factory=dict)
+    refused_args: str | None = None
+    learnt: dict[str, list[str]] = field(default_factory=dict)
+    source_unkept: str = ""
+    submitted: KeptChange | None = None
+    requeue_at: float = 0.0
+    requeued: list[int] = field(default_factory=list)
+    requeue_failures: int = 0
+
+    @classmethod
+    def load(cls, path: Path) -> KeepWatch:
+        document = json.loads(path.read_text(encoding=ENCODING))
+        pending = _kept_from(document.pop("pending"))
+        waiting = [_kept(kept) for kept in document.pop("waiting", [])]
+        submitted = _kept_from(document.pop("submitted", None))
+        return cls(**document, pending=pending, waiting=waiting, submitted=submitted)
+
+    def save(self, path: Path) -> None:
+        document = {
+            "root": self.root,
+            "seq": self.seq,
+            "mark": self.mark,
+            "base": self.base,
+            "pending": None if self.pending is None else asdict(self.pending),
+            "waiting": [asdict(kept) for kept in self.waiting],
+            "imported": self.imported,
+            "collected": self.collected,
+            "refused_envs": self.refused_envs,
+            "refused_args": self.refused_args,
+            "learnt": self.learnt,
+            "source_unkept": self.source_unkept,
+            "submitted": None if self.submitted is None else asdict(self.submitted),
+            "requeue_at": self.requeue_at,
+            "requeued": self.requeued,
+            "requeue_failures": self.requeue_failures,
+        }
+        write_shared_text(path, json.dumps(document))
+
+
+def _kept_from(document: dict[str, object] | None) -> KeptChange | None:
+    return None if document is None else _kept(document)
+
+
+def _kept(document: dict[str, object]) -> KeptChange:
+    retracts = document.pop("retracts", None)
+    return KeptChange(**document, retracts=None if retracts is None else Retraction(**retracts))
 
 
 class AutonomousSession:
@@ -208,7 +290,6 @@ class AutonomousSession:
         self._start = start
         self._setup = setup
         self._place = place
-        self._leases = AgentLeases(start, setup.toolbox, place.workspace / LEASE_FILE, setup.clock, setup.sleep)
         self._agent_dir = place.workspace / AGENT_DIR
         self._notes = IntegrationNotes(setup.repo, place.blackboard, self._agent_dir / NOTES_FILE)
         self._manifest: AgentManifest | None = None
@@ -222,8 +303,6 @@ class AutonomousSession:
         self._polled_at = self._heard_at = 0.0
         self._heard = ""
         self._stopped = asyncio.Event()
-        self._until = 0.0
-        self._handback: asyncio.Task[GeakPause | None] | None = None
 
     async def preflight(self) -> None:
         await sync_to_head(self._setup.repo, self._start.branch, self._place.worktree)
@@ -231,34 +310,8 @@ class AutonomousSession:
         recipe = await self._setup.repo.read_recipe(self._start.start_commit)
         tables = await self._lay_start_tables(recipe.kernels)
         unkept = await asyncio.to_thread(source_unkept, self._setup.component, recipe)
-        lease = await self._lease()
-        self._leases.hold(lease)
-        if not self._setup.toolbox.lease_shares():
-            await self._prepare(lease, root, recipe, tables, unkept)
-            return
-        # Onboarding alone can take minutes, including the wait to see whether the agent stays up.
-        try:
-            now = self._setup.clock()
-            self._until = min(self._start.task.deadline, now + shared_run_seconds(os.environ))
-            minutes = (self._until - now) / MINUTE
-            await self._note(f"the agent shares the measurement cards for up to {minutes:.0f} min unless a test queues")
-            onboarding = asyncio.create_task(self._prepare(lease, root, recipe, tables, unkept))
-            try:
-                while not onboarding.done():
-                    if reason := await self._leases.reclaim_reason(self._until):
-                        raise PreflightFailed([f"{reason} during onboarding; returning the measurement card"])
-                    await asyncio.wait((onboarding,), timeout=min(POLL_SECONDS, self._until - self._setup.clock()))
-                onboarding.result()
-            finally:
-                onboarding.cancel()
-                await asyncio.gather(onboarding, return_exceptions=True)
-        except BaseException:
-            await asyncio.shield(self._return_shared())
-            raise
-
-    async def _prepare(
-        self, lease: BranchLease, root: str, recipe: Recipe, tables: dict[str, StartTable], unkept: str
-    ) -> None:
+        lease = await self._lease(self._setup.spec.tp)
+        self._hold(lease)
         await self._notes.refresh()
         snapshot = await self._place.blackboard.snapshot()
         baseline = snapshot.baseline
@@ -275,7 +328,7 @@ class AutonomousSession:
             root_shares=None if baseline is None else snapshot.op_shares.get(baseline.root_commit),
             source_unkept=unkept,
         )
-        spec = replace(spec, cards=lease.gpu_ids, shared=bool(self._until))
+        spec = replace(spec, cards=lease.gpu_ids)
         self._sandbox = self._setup.sandbox(lease)
         ready = await make_ready(self._start.task.agent, spec, self._agent_dir, self._setup.onboarding(self._sandbox))
         self._manifest, self._process = ready.manifest, ready.process
@@ -285,9 +338,7 @@ class AutonomousSession:
         # Every snapshot of the agent's session is one of this branch's keeps, the first among them possibly written
         # while the preflight waited for the agent to start.
         mark = None if ready.manifest.snapshots is not None else self._mark(ready.manifest)
-        KeepWatch(root, mark=mark, source_unkept=ready.source_unkept, until=self._until).save(
-            self._place.workspace / WATCH_FILE
-        )
+        KeepWatch(root, mark=mark, source_unkept=ready.source_unkept).save(self._place.workspace / WATCH_FILE)
         await self._note(f"the agent {ready.manifest.source} at {ready.manifest.commit} is running")
         if unkept:
             component = self._setup.component
@@ -308,80 +359,41 @@ class AutonomousSession:
         return tables
 
     def _run_seconds(self, records: Iterable[TestRecord]) -> float:
-        """Reserve time to measure and judge the last keep within the branch or shared slot."""
+        """How long the agent may run: until the import of what it keeps last can still be measured and judged in
+        EXPLORE, by the session's ``records`` so far (:func:`collection_margin`), or, when the branch starts later than
+        that, until EXPLORE ends."""
 
-        return run_seconds(self._end() - self._setup.clock(), records, CUTOFF_SECONDS)
-
-    def _end(self) -> float:
-        """When the run ends: the branch's deadline, or sooner on cards shared with the tests."""
-        return self._until or self._start.task.deadline
+        return run_seconds(self._start.task.deadline - self._setup.clock(), records, CUTOFF_SECONDS)
 
     async def run(self) -> None:
+        manifest, process, sandbox = await self._running()
         self._unread = ""
         self._root = (await self._setup.repo.read_recipe(self._start.start_commit)).launch
         watch = KeepWatch.load(self._place.workspace / WATCH_FILE)
-        self._until = watch.until
         self._root_commit = watch.root
         self._start_tables = load_start_tables(self._place.workspace / START_TABLES_FILE)
-        if self._until and self._sandbox is None:
-            stored = self._stored_manifest()
-            reason = await self._leases.reclaim_reason(self._until)
-            if reason or checkpointed(stored):
-                await self._return_shared(reason)
-                await self._end_shared_run(stored, watch)
-        manifest, process, sandbox = await self._running()
-        while not self._stopped.is_set():
-            pause = await self._monitor(manifest, process, sandbox, watch)
-            if pause is None or self._stopped.is_set():
-                return
-            if not await self._resume_geak(manifest, pause):
-                await self._end_shared_run(manifest, watch)
-            assert self._process is not None and self._sandbox is not None
-            process, sandbox = self._process, self._sandbox
-
-    async def _monitor(
-        self, manifest: AgentManifest, process: AgentProcess, sandbox: AgentSandbox, watch: KeepWatch
-    ) -> GeakPause | None:
-        self._handback = None
-        roots = (self._place.workspace.parent, self._leases.held().root)
-        spend = self._setup.spend(roots, self._place.workspace / SPEND_FILE)
+        spend = self._setup.spend((self._place.workspace.parent, self._held().root), self._place.workspace / SPEND_FILE)
         self._polled_at = self._heard_at = self._setup.clock()
         poll = asyncio.ensure_future(self._poll(manifest, process, sandbox, watch, spend))
         stall = asyncio.ensure_future(self._stall(process, partial(self._written_at, spend)))
-        stalled = terminal = False
+        stalled = False
         try:
             done, _ = await asyncio.wait((poll, stall), return_when=asyncio.FIRST_COMPLETED)
             stalled = poll not in done
             (stall if stalled else poll).result()
-        except (asyncio.CancelledError, SessionRefused):
-            terminal = True
-            raise
         finally:
             poll.cancel()
             stall.cancel()
             await asyncio.gather(poll, stall, return_exceptions=True)
-            if self._handback is not None:
-                await self._handback
-            elif terminal and self._until:
-                # The runtime can drain the branch's tests before calling release().
-                await self._return_shared()
             # The poll may be stuck on the spend read itself; the next run reads what this one did not.
             if not stalled:
                 await self._record_spend(spend, final=True)
-        return self._handback.result() if self._handback is not None else None
 
     async def _poll(
         self, manifest: AgentManifest, process: AgentProcess, sandbox: AgentSandbox, watch: KeepWatch, spend: AgentSpend
     ) -> None:
         while not self._stopped.is_set():
-            if self._handback is not None:
-                if await asyncio.shield(self._handback) is None:
-                    await self._end_shared_run(manifest, watch)
-                return
-            code = process.returncode
-            if self._until and (code == 0 or code == EXIT_REFUSED and manifest.snapshots is not None):
-                self._handback = asyncio.create_task(self._return_shared())
-                await asyncio.shield(self._handback)
+            ended = process.returncode is not None
             await self._listen(process)
             await self._observe(manifest, watch)
             await self._notes.refresh()
@@ -389,7 +401,7 @@ class AutonomousSession:
                 await self._note(said)
             await self._collect_before_the_end(manifest, watch)
             await self._record_spend(spend, final=False)
-            if code is not None:
+            if ended:
                 await self._ended(manifest, process, watch)
             await self._submit(manifest, watch)
             await self._pause()
@@ -411,16 +423,7 @@ class AutonomousSession:
 
         bound = STALL_SECONDS
         while True:
-            # This poll is independent of keep imports, including one that queued the very test waiting for us.
-            delay = POLL_SECONDS
-            if self._until and self._sandbox is not None and self._handback is None:
-                reason = await self._leases.reclaim_reason(self._until)
-                if reason and self._handback is None:
-                    self._handback = asyncio.create_task(self._return_shared(reason))
-                    await asyncio.shield(self._handback)
-                else:
-                    delay = min(delay, self._until - self._setup.clock())
-            await self._setup.sleep(max(0, delay))
+            await self._setup.sleep(POLL_SECONDS)
             now = self._setup.clock()
             if now - self._polled_at > bound:
                 raise SessionCrashed(f"the run has not polled the agent for {bound:g} s", lost=True)
@@ -447,7 +450,7 @@ class AutonomousSession:
         if manifest.signals_keeps or watch.collected:
             return
         records = (await self._place.blackboard.snapshot()).records
-        if self._setup.clock() < self._end() - collection_margin(records, CUTOFF_SECONDS):
+        if self._setup.clock() < self._start.task.deadline - collection_margin(records, CUTOFF_SECONDS):
             return
         watch.collected = True
         await self._note("EXPLORE ends soon: the agent's workspace is taken as its keep now")
@@ -476,8 +479,8 @@ class AutonomousSession:
     async def release(self) -> None:
         """Give the branch's sandbox lease back, when its preflight took one."""
 
-        if self._leases.path.exists():
-            await self._setup.toolbox.release_branch_sandbox(self._leases.held().lease_id)
+        if (self._place.workspace / LEASE_FILE).exists():
+            await self._setup.toolbox.release_branch_sandbox(self._held().lease_id)
 
     async def stop(self) -> None:
         """Stop the agent and its sandbox, then learn what its ledger gained since the last keep, which none imports."""
@@ -493,7 +496,7 @@ class AutonomousSession:
             await self._learn(self._manifest.ledger, watch)
             watch.save(watch_file)
 
-    async def _dropped(self) -> bool:
+    async def _dropped(self) -> None:
         """Stop the sandbox the agent runs in, its holder and scratch with it, when there is one; a sandbox whose agent
         could not be killed is noted. The agent has no sandbox after."""
 
@@ -504,13 +507,6 @@ class AutonomousSession:
             except SandboxUnavailable as error:
                 log.warning("the agent of %s could not be killed: %s", self._start.branch, error)
                 await self._note(f"the agent could not be killed: {error}")
-                return False
-        return sandbox is not None
-
-    def _stored_manifest(self) -> AgentManifest:
-        document = json.loads((self._place.workspace / MANIFEST_FILE).read_text(encoding=ENCODING))
-        stored = AgentManifest.read(document)
-        return replace(stored, config=served_config(stored.config, self._setup.spec))
 
     async def _running(self) -> tuple[AgentManifest, AgentProcess, AgentSandbox]:
         """The agent preflight started, or, in a run after a crash, the agent resumed by the stored manifest, and the
@@ -518,19 +514,21 @@ class AutonomousSession:
 
         if self._manifest is not None and self._process is not None and self._sandbox is not None:
             return self._manifest, self._process, self._sandbox
-        manifest = self._stored_manifest()
+        document = json.loads((self._place.workspace / MANIFEST_FILE).read_text(encoding=ENCODING))
+        stored = AgentManifest.read(document)
+        manifest = replace(stored, config=served_config(stored.config, self._setup.spec))
         command = manifest.resume or manifest.launch
         checkout, env = self._agent_dir / SOURCE_DIR, agent_env(self._agent_dir)
         sandbox: AgentSandbox | None = None
-        if self._leases.path.exists():
+        if (self._place.workspace / LEASE_FILE).exists():
             try:
-                sandbox = self._sandbox = self._setup.sandbox(self._leases.held())
+                sandbox = self._sandbox = self._setup.sandbox(self._held())
                 process = await sandbox.start(command, checkout, env)
             except SandboxGone as gone:
                 await self._note(f"the agent's sandbox ended ({gone})")
                 await self._dropped()
                 await self.release()
-                self._leases.path.unlink()
+                (self._place.workspace / LEASE_FILE).unlink()
                 sandbox = None
         if sandbox is None:
             sandbox = await self._installed_again(manifest)
@@ -545,7 +543,7 @@ class AutonomousSession:
         without it; a lease whose install failed is given back."""
 
         await self._note("the agent is installed in a new sandbox and resumed")
-        lease = await self._lease()
+        lease = await self._lease(self._setup.spec.tp)
         installed = False
         try:
             sandbox = self._sandbox = self._setup.sandbox(lease)
@@ -558,7 +556,7 @@ class AutonomousSession:
         finally:
             if not installed:
                 await asyncio.shield(self._given_back(lease))
-        self._leases.hold(lease)
+        self._hold(lease)
         return sandbox
 
     async def _given_back(self, lease: BranchLease) -> None:
@@ -567,9 +565,61 @@ class AutonomousSession:
         await self._dropped()
         await self._setup.toolbox.release_branch_sandbox(lease.lease_id)
 
-    async def _lease(self) -> BranchLease:
-        return await self._leases.acquire(
-            self._setup.spec.tp, self._setup.least_run_seconds, LEASE_POLL_SECONDS, self._may_wait, self._note
+    async def _lease(self, cards: int) -> BranchLease:
+        """Lease ``cards`` for the branch's sandbox, for as long as is left until the branch's deadline.
+
+        Cards another lease or the session's tests hold now are given back within their lifetime, so a refusal for
+        want of them (:data:`~.dev_sandbox.TOO_MANY`, or none free within the toolbox's own wait) is asked again every
+        :data:`LEASE_POLL_SECONDS` while the agent would still run ``least_run_seconds`` once it starts
+        (:meth:`_may_wait`), the wait noted once in the branch log; past that, and on any other refusal, the
+        preflight fails with why."""
+
+        began, noted = self._setup.clock(), False
+        while True:
+            try:
+                lease = await self._lease_now(cards)
+                break
+            except RequestRejected as error:
+                if error.code not in TOO_MANY:
+                    raise PreflightFailed([f"the toolbox leased no cards for the agent's sandbox: {error}"]) from error
+                busy: Exception = error
+            except SandboxUnavailable as error:
+                busy = error
+            if not await self._may_wait():
+                waited = (self._setup.clock() - began) / MINUTE
+                need = self._setup.least_run_seconds / MINUTE
+                raise PreflightFailed(
+                    [
+                        f"the toolbox leased no cards for the agent's sandbox: it waited {waited:.1f} min for cards,"
+                        f" and the agent would now run under the {need:g} min it needs before EXPLORE ends: {busy}"
+                    ]
+                ) from busy
+            if not noted:
+                noted = True
+                log.info("the agent of %s waits for cards: %s", self._start.branch, busy)
+                await self._note(f"the agent's sandbox waits for cards, asked again until they are free: {busy}")
+            await self._setup.sleep(LEASE_POLL_SECONDS)
+        return lease
+
+    def _hold(self, lease: BranchLease) -> None:
+        """Keep ``lease`` for :meth:`release` and a later run."""
+
+        document = {
+            "lease_id": lease.lease_id,
+            "branch_id": lease.branch_id,
+            "gpu_ids": list(lease.gpu_ids),
+            "root": str(lease.root),
+            "env": dict(lease.env),
+            "remaining_cards": lease.remaining_cards,
+        }
+        write_shared_text(self._place.workspace / LEASE_FILE, json.dumps(document))
+
+    async def _lease_now(self, cards: int) -> BranchLease:
+        return await self._setup.toolbox.lease_branch_sandbox(
+            self._start.branch,
+            cards,
+            charge=LeaseCharge(LeaseKind.AUTONOMOUS, self._start.branch),
+            lifetime_sec=max(self._start.task.deadline - self._setup.clock(), 1.0),
         )
 
     async def _may_wait(self) -> bool:
@@ -579,6 +629,10 @@ class AutonomousSession:
         left = self._start.task.deadline - self._setup.clock() - LEASE_POLL_SECONDS
         records = (await self._place.blackboard.snapshot()).records
         return left > 0 and run_seconds(left, records, CUTOFF_SECONDS) >= self._setup.least_run_seconds
+
+    def _held(self) -> BranchLease:
+        document = json.loads((self._place.workspace / LEASE_FILE).read_text(encoding=ENCODING))
+        return BranchLease(**{**document, "gpu_ids": tuple(document["gpu_ids"]), "root": Path(document["root"])})
 
     async def _ended(self, manifest: AgentManifest, process: AgentProcess, watch: KeepWatch) -> None:
         """End the run of an agent that exited: for good when it refused its config, a crash when it failed, else once
@@ -590,10 +644,7 @@ class AutonomousSession:
             await self._note(refused)
             raise SessionRefused(refused)
         if process.returncode != 0:
-            failed = f"the agent exited {process.returncode}: {tail(await process.output())}"
-            if checkpointed(manifest):
-                raise SessionRefused(failed)
-            raise SessionCrashed(failed)
+            raise SessionCrashed(f"the agent exited {process.returncode}: {tail(await process.output())}")
         said = self._exit_reason(manifest) if manifest.snapshots is not None else ""
         unkept = manifest.keep is not None and not (watch.imported or watch.pending)
         if unkept and (why := self._unread or self._skipped):
@@ -604,82 +655,12 @@ class AutonomousSession:
         if not manifest.signals_keeps:
             await self._take(manifest, watch, watch.seq + 1)
         await self._learn(manifest.ledger, watch)
-        await self._settle(manifest, watch)
-        finished = f"the agent finished its run: {said}" if said else "the agent finished its run"
-        await self._note(finished)
-        raise SessionFinished(finished)
-
-    async def _settle(self, manifest: AgentManifest, watch: KeepWatch) -> None:
-        """Wait for the agent's imports to be measured and judged, holding no shared card."""
-
         while not self._stopped.is_set() and (
             watch.pending is not None or watch.submitted is not None or await self._busy()
         ):
             await self._submit(manifest, watch)
             await self._pause()
-
-    async def _return_shared(self, reason: str = "") -> GeakPause | None:
-        checkout = self._agent_dir / SOURCE_DIR
-        pausing = (
-            reason == QUEUED
-            and self._manifest is not None
-            and checkpointed(self._manifest)
-            and self._process is not None
-            and self._process.returncode is None
-            and not os.path.lexists(checkout / PAUSE_FILE)
-        )
-        # Local stop sends SIGTERM (GEAK flushes its result), then SIGKILL. Do not add another grace before it.
-        if isinstance(self._sandbox, LocalAgentSandbox):
-            left = max(0.0, self._until - self._setup.clock())
-            self._sandbox.grace_seconds = min(self._sandbox.grace_seconds, SHARED_STOP_GRACE_SECONDS, left)
-        stopped = await self._dropped()
-        await self.release()
-        self._leases.path.unlink(missing_ok=True)
-        if reason:
-            await self._note(f"{reason}: the agent was asked to stop and the measurement card returned")
-        return GeakPause.read(checkout) if pausing and stopped else None
-
-    async def _resume_geak(self, manifest: AgentManifest, pause: GeakPause) -> bool:
-        """Start only a verified pause on a fresh idle grant. No onboarding or installation between segments."""
-        self._until = min(self._until, pause.deadline)
-        checkout = self._agent_dir / SOURCE_DIR
-
-        def ready() -> bool:
-            return not self._stopped.is_set() and GeakPause.read(checkout) == pause
-
-        if self._setup.clock() >= self._until:
-            return False
-        await self._note("GEAK paused; waiting for an idle measurement card within its original budget")
-        lease, started = None, False
-        try:
-            lease = await self._leases.regrant(self._until, ready, POLL_SECONDS)
-            if lease is None or not ready():
-                return False
-            left = self._until - self._setup.clock()
-            if left <= 0:
-                return False
-            sandbox = self._sandbox = self._setup.sandbox(lease)
-            command = resume_search(manifest)
-            self._process = await asyncio.wait_for(sandbox.start(command, checkout, agent_env(self._agent_dir)), left)
-            await self._note("GEAK resumed in the same workspace on an idle measurement card")
-            started = not self._stopped.is_set()
-            return started
-        except (OSError, asyncio.TimeoutError, SandboxError, FrameworksUnguarded, RequestRejected) as error:
-            await self._note(f"GEAK could not resume: {error}")
-            return False
-        finally:
-            if lease is not None and not started:
-                await asyncio.shield(self._return_shared())
-
-    async def _end_shared_run(self, manifest: AgentManifest, watch: KeepWatch) -> None:
-        """Read a final keep after handback, including one flushed in response to SIGTERM."""
-
-        await self._observe(manifest, watch)
-        if not manifest.signals_keeps and not watch.collected:
-            await self._take(manifest, watch, watch.seq + 1)
-        await self._learn(manifest.ledger, watch)
-        await self._settle(manifest, watch)
-        finished = "the run on shared cards ended"
+        finished = f"the agent finished its run: {said}" if said else "the agent finished its run"
         await self._note(finished)
         raise SessionFinished(finished)
 
@@ -713,7 +694,7 @@ class AutonomousSession:
             await self._note(f"keep {seq} cannot be read and is skipped: {error}")
         else:
             self._skipped = ""
-            watch.enqueue(kept)
+            _enqueue(watch, kept)
             if kept.uncopied:
                 names = ", ".join(kept.uncopied)
                 await self._note(
@@ -1130,6 +1111,18 @@ def _reverted(kept: KeptChange, launch: LaunchConfig, names: tuple[str, ...], ar
     envs = {name: value for name, value in kept.envs.items() if name not in names}
     envs.update({name: launch.envs[name] for name in names if name in launch.envs})
     return replace(kept, server_args=launch.server_args if args else kept.server_args, envs=envs)
+
+
+def _enqueue(watch: KeepWatch, kept: KeptChange) -> None:
+    """Queue ``kept`` behind the keeps read and not submitted yet. Keeps are cumulative, so it replaces the last of them,
+    unless either is a retraction: a retraction goes alone, carrying no later change past the speed gate, and after
+    every keep before it, so the head it is measured on is the agent's state it undoes a keep of."""
+
+    queue = [*([watch.pending] if watch.pending is not None else []), *watch.waiting]
+    if queue and queue[-1].retracts is None and kept.retracts is None:
+        queue.pop()
+    queue.append(kept)
+    watch.pending, watch.waiting = queue[0], queue[1:]
 
 
 def collection_margin(records: Iterable[TestRecord], floor: float) -> float:

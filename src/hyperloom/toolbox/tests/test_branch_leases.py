@@ -244,6 +244,15 @@ async def test_a_lease_that_would_leave_less_than_one_test_needs_is_refused(
 
 
 @pytest.mark.parametrize("kind", [LeaseKind.DEV, LeaseKind.AUTONOMOUS])
+async def test_a_holder_that_cannot_yield_never_borrows_the_last_card(local: Make, kind: LeaseKind) -> None:
+    box = await local(cards=1, share=True, card_memory=CardList())
+    with pytest.raises(RequestRejected) as refused:
+        await box.lease_branch_sandbox("agent", 1, charge=LeaseCharge(kind, "agent"))
+    assert refused.value.code == "lease_leaves_no_measurement"
+    assert (await box.measurement_capacity()).leased_cards == 0
+
+
+@pytest.mark.parametrize("kind", [LeaseKind.DEV, LeaseKind.AUTONOMOUS])
 async def test_a_shared_lease_never_reserves_a_running_tests_card(local: Make, kind: LeaseKind) -> None:
     box = await local(cards=1, share=True, card_memory=CardList(), a=HANG)
     await box.submit_test(req("a"))
@@ -251,7 +260,7 @@ async def test_a_shared_lease_never_reserves_a_running_tests_card(local: Make, k
     assert (await box.queue_state()).running == 1
     assert box.provider.pool.free_cards() == (0,)
     with pytest.raises(SandboxUnavailable, match="measurement"):
-        await box.lease_branch_sandbox("agent", 1, charge=LeaseCharge(kind, "agent"), wait_sec=3600)
+        await box.lease_branch_sandbox("agent", 1, charge=LeaseCharge(kind, "agent", interruptible=True), wait_sec=3600)
     assert (await box.measurement_capacity()).leased_cards == 0
     await _until(lambda: _running(box) == 1, "the measurement got the card")
 
@@ -273,7 +282,7 @@ async def test_a_test_being_published_has_priority_over_a_shared_lease(
     try:
         await asyncio.wait_for(publishing.wait(), 5)
         with pytest.raises(SandboxUnavailable, match="measurement"):
-            await box.lease_branch_sandbox("agent", 1)
+            await box.lease_branch_sandbox("agent", 1, charge=LeaseCharge(LeaseKind.DEV, "agent", interruptible=True))
     finally:
         proceed.set()
     assert await _cards_of(box, await submitting) == (0,)
@@ -282,14 +291,14 @@ async def test_a_test_being_published_has_priority_over_a_shared_lease(
 async def test_a_queued_test_beats_a_second_lease_before_the_release_callback_runs(local: Make) -> None:
     box = await local(cards=1, share=True, card_memory=CardList(), c=FAST)
     assert box.lease_shares()
-    lease = await box.lease_branch_sandbox("agent", 1)
+    lease = await box.lease_branch_sandbox("agent", 1, charge=LeaseCharge(LeaseKind.DEV, "agent", interruptible=True))
     queued = await box.submit_test(req("c"))
     assert box.leases.tests_at_once() == 0, "a test that started now would wait for the card inside its own timeout"
     assert (await box.queue_state()).queued_by_branch == {"c": 1}, "no test started on the shared card"
     await box.release_branch_sandbox(lease.lease_id)
     assert box.provider.pool.free_cards() == (0,)
     with pytest.raises(SandboxUnavailable, match="measurement"):
-        await box.lease_branch_sandbox("b02", 1)
+        await box.lease_branch_sandbox("b02", 1, charge=LeaseCharge(LeaseKind.DEV, "b02", interruptible=True))
     assert await _cards_of(box, queued) == (0,)
     assert box.leases.tests_at_once() == 1
 
@@ -298,11 +307,12 @@ async def test_a_queued_test_beats_a_second_lease_before_the_release_callback_ru
 async def test_the_shared_card_must_be_confirmed_free_in_both_directions(local: Make, held: CardReading) -> None:
     reading = held
     box = await local(cards=1, share=True, card_memory=lambda _: reading, a=FAST)
+    charge = LeaseCharge(LeaseKind.DEV, "agent", interruptible=True)
     with pytest.raises(SandboxUnavailable, match="confirm"):
-        await box.lease_branch_sandbox("agent", 1)
+        await box.lease_branch_sandbox("agent", 1, charge=charge)
     assert box.leases.tests_at_once() == 1
     reading = CardReading()
-    lease = await box.lease_branch_sandbox("agent", 1)
+    lease = await box.lease_branch_sandbox("agent", 1, charge=charge)
     queued = await box.submit_test(req("a"))
     reading = held
     await box.release_branch_sandbox(lease.lease_id)
@@ -316,18 +326,22 @@ async def test_the_shared_card_must_be_confirmed_free_in_both_directions(local: 
 async def test_on_a_pool_of_one_test_a_tool_job_does_not_share(local: Make) -> None:
     box = await local(cards=1, share=True)
     with pytest.raises(RequestRejected) as refused:
-        await box.lease_branch_sandbox("b02", 1, charge=LeaseCharge(LeaseKind.TOOL_JOB, "b02", "knob_tune"))
+        await box.lease_branch_sandbox(
+            "b02", 1, charge=LeaseCharge(LeaseKind.TOOL_JOB, "b02", "knob_tune", interruptible=True)
+        )
     assert refused.value.code == "lease_leaves_no_measurement"
     assert (await box.measurement_capacity()).leased_cards == 0 and box.leases.tests_at_once() == 1
 
 
 async def test_on_a_pool_of_one_test_an_autonomous_branch_shares_like_a_dev_sandbox(local: Make) -> None:
     box = await local(cards=1, share=True, card_memory=CardList())
-    lease = await box.lease_branch_sandbox("b02", 1, charge=LeaseCharge(LeaseKind.AUTONOMOUS, "b02"))
+    lease = await box.lease_branch_sandbox(
+        "b02", 1, charge=LeaseCharge(LeaseKind.AUTONOMOUS, "b02", interruptible=True)
+    )
     assert box.lease_shares() and (lease.gpu_ids, lease.remaining_cards) == ((0,), 0)
     assert box.leases.tests_at_once() == 0
     with pytest.raises(RequestRejected) as refused:
-        await box.lease_branch_sandbox("b03", 1)
+        await box.lease_branch_sandbox("b03", 1, charge=LeaseCharge(LeaseKind.DEV, "b03", interruptible=True))
     assert refused.value.code == "lease_leaves_no_measurement", "one shared lease at a time"
     await box.release_branch_sandbox(lease.lease_id)
     await _until(lambda: box.leases.tests_at_once() == 1, "the shared card back for the tests")
@@ -350,7 +364,7 @@ async def test_only_a_single_usable_card_at_tp_one_can_share(
     box.provider.quarantined.update(quarantined)
     assert not box.lease_shares()
     with pytest.raises(RequestRejected, match="fewer"):
-        await box.lease_branch_sandbox("agent", cards)
+        await box.lease_branch_sandbox("agent", cards, charge=LeaseCharge(LeaseKind.DEV, "agent", interruptible=True))
 
 
 async def test_the_environment_opts_in_where_the_options_say_nothing(
@@ -369,7 +383,7 @@ async def test_without_the_opt_in_a_pool_of_one_test_shares_nothing_and_refuses_
     box = await local(cards=cards, tp=tp)
     assert not box.lease_shares()
     with pytest.raises(RequestRejected) as refused:
-        await box.lease_branch_sandbox("b02", 1)
+        await box.lease_branch_sandbox("b02", 1, charge=LeaseCharge(LeaseKind.DEV, "b02", interruptible=True))
     assert refused.value.code == "lease_leaves_no_measurement"
     assert box.leases.tests_at_once() == 1
 

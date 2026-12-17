@@ -26,7 +26,7 @@ from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.surface import SurfaceViolation, check_launch_envs
 from hyperloom_common.shared_storage import child_umask, copy_shared_file, make_shared_dirs
 from hyperloom.blackboard import LocalBlackboard
-from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, QueueState, RequestRejected
+from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, RequestRejected
 from hyperloom.specialist import component_agent
 from hyperloom.specialist.agent_manifest import AgentManifest
 from hyperloom.specialist.agent_onboarding import CommandResult, OnboardingSetup
@@ -347,10 +347,6 @@ class Toolbox:
         self.charges: list[LeaseCharge | None] = []
         self.released: list[str] = []
         self.cards_left = 1
-        #: The measurement cards a lease leaves; under the session's TP, the lease shares them.
-        self.remaining_cards = 1
-        self.queued_elsewhere = 0
-        self.queue_checks = 0
         self.lease_refusals: list[Exception] = []
         self.lease_tries = 0
         self.tables: dict[str, bytes] = {}
@@ -368,9 +364,6 @@ class Toolbox:
         artifact = self._variables.put(kind, target, env, data, rows_only)
         self.tables[artifact.sha256] = data
         return artifact
-
-    def lease_shares(self) -> bool:
-        return self.remaining_cards == 0
 
     async def lease_branch_sandbox(
         self,
@@ -390,17 +383,10 @@ class Toolbox:
         self.lifetimes.append(lifetime_sec)
         self.charges.append(charge)
         root = self._blackboard.root.parent / "lease"
-        return BranchLease(
-            f"L{len(self.leases)}", branch_id, (3,), root, {"HIP_VISIBLE_DEVICES": "3"}, self.remaining_cards
-        )
+        return BranchLease(f"L{len(self.leases)}", branch_id, (3,), root, {"HIP_VISIBLE_DEVICES": "3"}, 1)
 
     async def release_branch_sandbox(self, lease_id: str) -> None:
         self.released.append(lease_id)
-
-    async def queue_state(self) -> QueueState:
-        self.queue_checks += 1
-        waiting = sum(record.in_flight for record in (await self._blackboard.snapshot()).records)
-        return QueueState(queued_by_priority={1: self.queued_elsewhere + waiting})
 
     async def check_test(self, request: TestRequest) -> None:
         try:

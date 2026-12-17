@@ -740,9 +740,10 @@ class DevLeases:
 
     async def _lease_now(self, branch: str, cards: int, lifetime_sec: float) -> BranchLease:
         """Take only cards free now: waiting would reserve cards a test may need."""
+        charge = LeaseCharge(LeaseKind.DEV, branch, interruptible=self._limits.shared)
         try:
             return await self._toolbox.lease_branch_sandbox(
-                branch, cards, wait_sec=0, charge=LeaseCharge(LeaseKind.DEV, branch), lifetime_sec=lifetime_sec
+                branch, cards, wait_sec=0, charge=charge, lifetime_sec=lifetime_sec
             )
         except RequestRejected as error:
             raise DevRefused(error.code, error.reason) from error
