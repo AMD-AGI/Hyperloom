@@ -8,12 +8,13 @@ Sphinx builds the site from ``docs/``, and these tests do not run it: the build 
 theme from the network. They hold what a build would stop at, or leave out without a word. A page that has no line
 in the table of contents (``docs/sphinx/_toc.yml.in``) is not part of the site; a line that names no page stops the
 build; a link to a page that is not there stops it too. A command in a page's code block is what a reader runs, so
-it is held to the command table itself (``hyperloom/cli.py``), as ``tests/test_skills.py`` holds the skills.
+it is held to the command table itself (``hyperloom.cli``), as ``tests/test_skills.py`` holds the skills.
 """
 
 from __future__ import annotations
 
 import ast
+import importlib.util
 import re
 import runpy
 import shlex
@@ -148,19 +149,53 @@ def test_every_flag_a_page_gives_setup_is_one_setup_takes():
 VARIABLES = DOCS / "reference" / "environment-variables.md"
 #: A variable's name: capitals, digits and underscores, ending in none (a name that ends in one is a prefix).
 _VARIABLE = re.compile(r"^[A-Z][A-Z0-9_]*[A-Z0-9]$")
-#: A row of the page: the variable, then the file that reads it.
+#: A row of the page: the variable, then the module that reads it.
 _ROW = re.compile(r"^\| `([A-Z][A-Z0-9_]*)` \| `([^`]+)` \| \S", re.M)
+#: The one name in a row's second cell that is no module: the build's script, at the root of the source tree.
+BUILD_SCRIPT = "setup.py"
 #: What an expression is called when it holds an environment.
 _ENVIRONMENT = re.compile(r"(?:^|\.)(?:environ|env)$")
 #: The system's own, which every program reads: not settings of Hyperloom.
 THE_SYSTEM_S = frozenset({"PATH", "HOME", "PYTHONPATH"})
 
 
+def _package() -> Path:
+    """The folder of Hyperloom 2.0's own package, where this run imports it from."""
+    return Path(hyperloom.__file__).resolve().parent
+
+
 def _own_sources() -> list[Path]:
-    """Hyperloom 2.0's own code: ``hyperloom/`` less its tests and the files it only carries, and the build."""
+    """Hyperloom 2.0's own code: the package ``hyperloom`` less its tests and the files it only carries, and the
+    build."""
+    package = _package()
     skipped = {"tests", "assets", "_engine"}
-    found = [path for path in (ROOT / "hyperloom").rglob("*.py") if not skipped & set(path.parts)]
-    return sorted([*found, ROOT / "setup.py"])
+    found = [path for path in package.rglob("*.py") if not skipped & set(path.relative_to(package).parts)]
+    return sorted([*found, ROOT / BUILD_SCRIPT])
+
+
+def _module(path: Path) -> str:
+    """What a row calls one of :func:`_own_sources`: the module's name as Python imports it, or the build's script."""
+    if path == ROOT / BUILD_SCRIPT:
+        return BUILD_SCRIPT
+    parts = path.relative_to(_package()).with_suffix("").parts
+    return ".".join(["hyperloom", *(part for part in parts if part != "__init__")])
+
+
+def _source(where: str) -> Path | None:
+    """The file a row's second cell stands for: a module's source, found where its package is imported from, or
+    the build's script. None for a name that stands for no file, a path among them: a path is true of one layout of
+    the source tree, and a module's name of every one."""
+    if where == BUILD_SCRIPT:
+        return ROOT / BUILD_SCRIPT
+    top, *rest = where.split(".")
+    if not all(part.isidentifier() for part in (top, *rest)):
+        return None
+    spec = importlib.util.find_spec(top)
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    base = Path(next(iter(spec.submodule_search_locations))).joinpath(*rest)
+    candidates = [base.with_name(f"{base.name}.py"), base / "__init__.py"] if rest else [base / "__init__.py"]
+    return next((candidate for candidate in candidates if candidate.is_file()), None)
 
 
 def _rows() -> dict[str, str]:
@@ -191,7 +226,7 @@ def _variables_the_code_reads() -> dict[str, str]:
                     if isinstance(target, ast.Name) and _VARIABLE.match(node.value.value):
                         constants.setdefault(target.id, set()).add(node.value.value)
                         if target.id.startswith("ENV_") or target.id.endswith("_ENV"):
-                            read.setdefault(node.value.value, f"{_name(path)}:{node.lineno}")
+                            read.setdefault(node.value.value, f"{_module(path)}:{node.lineno}")
 
     def names(argument: ast.expr) -> set[str]:
         if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
@@ -217,7 +252,7 @@ def _variables_the_code_reads() -> dict[str, str]:
                 if _ENVIRONMENT.search(ast.unparse(node.comparators[0])):
                     found = names(node.left)
             for name in found:
-                read.setdefault(name, f"{_name(path)}:{node.lineno}")
+                read.setdefault(name, f"{_module(path)}:{node.lineno}")
     return {name: where for name, where in read.items() if name not in THE_SYSTEM_S}
 
 
@@ -229,14 +264,27 @@ def test_every_variable_the_code_reads_has_a_row():
     assert {name: where for name, where in read.items() if name not in rows} == {}
 
 
-def test_every_row_names_a_file_that_holds_the_variable():
-    """A row is found in the code, not copied from Hyperloom 1.x: the file it names holds the variable's name."""
+def test_every_row_names_a_module_that_holds_the_variable():
+    """A row is found in the code, not copied from Hyperloom 1.x: the module it names holds the variable's name."""
     lost = {}
     for name, where in _rows().items():
-        path = ROOT / where
-        if not path.is_file() or not re.search(rf"(?<![A-Z0-9_]){name}(?![A-Z0-9_])", path.read_text(encoding="utf-8")):
+        path = _source(where)
+        if path is None or not re.search(rf"(?<![A-Z0-9_]){name}(?![A-Z0-9_])", path.read_text(encoding="utf-8")):
             lost[name] = where
     assert lost == {}
+
+
+def test_a_module_s_name_stands_for_its_source_and_a_path_for_nothing():
+    """The rows of two pages are read through this. A module is found where its package is imported from, a
+    package by its ``__init__``, the build's script at the root; a path, or a name nothing is called, is no row."""
+    assert _source("hyperloom.frontdoor.flags") == Path(flags.__file__).resolve()
+    assert _source("hyperloom") == Path(hyperloom.__file__).resolve()
+    assert _source(BUILD_SCRIPT) == ROOT / BUILD_SCRIPT
+    for no_row in ("hyperloom/frontdoor/flags.py", "hyperloom.frontdoor.no_such_module", "no_such_package.flags", ""):
+        assert _source(no_row) is None, no_row
+    assert _module(Path(flags.__file__).resolve()) == "hyperloom.frontdoor.flags"
+    assert _module(Path(hyperloom.__file__).resolve()) == "hyperloom"
+    assert [path for path in _own_sources() if _source(_module(path)) != path] == []
 
 
 # -- the upgrade page, against the front door's own tables ------------------------------------------------------------
@@ -322,19 +370,21 @@ def test_the_upgrade_page_names_the_frameworks_2_0_serves():
 # -- the troubleshooting page, against the lines the code prints ------------------------------------------------------
 
 TROUBLESHOOTING = DOCS / "reference" / "troubleshooting.md"
-#: A row of the page: the words of a line, then the file that prints it.
-_QUOTED = re.compile(r"^\| `([^`]+)` \| `([^`]+\.py)` \| \S", re.M)
+#: A row of the page: the words of a line, then the module that prints it. A cell that still gives a path is taken
+#: for a row too, so that the test below refuses it and does not pass it by.
+_QUOTED = re.compile(r"^\| `([^`]+)` \| `([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+|[^`]+\.py)` \| \S", re.M)
 
 
 def test_every_line_the_troubleshooting_page_quotes_is_one_the_code_prints():
     """A reader finds the line they were given by its words. A message reworded in the code and not on the page
-    sends them nowhere, so each row's words must be in the file the row names, as the code writes them."""
+    sends them nowhere, so each row's words must be in the source of the module the row names, as the code writes
+    them."""
     rows = _QUOTED.findall(TROUBLESHOOTING.read_text(encoding="utf-8"))
     assert len(rows) > 25, "the reader of the page finds too few rows to hold"
     lost = []
     for words, where in rows:
-        path = ROOT / where
-        if not path.is_file() or words not in path.read_text(encoding="utf-8"):
+        path = _source(where)
+        if path is None or words not in path.read_text(encoding="utf-8"):
             lost.append((words, where))
     assert lost == []
     assert sorted({words for words, _ in rows if [w for w, _ in rows].count(words) > 1}) == [], "a line has two rows"
