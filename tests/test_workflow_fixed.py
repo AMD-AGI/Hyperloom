@@ -277,8 +277,10 @@ def test_a_merge_is_handed_what_its_base_started_from_and_the_next_round_starts_
 @pytest.mark.parametrize("changed,words", [
     ({"m1": {"config": {"add": "/s/c16"}}}, "names /s/c16 as its `add`: no campaign or merge before it"),
     ({"c64": {"config": {"start": None}}}, "which does not say what it starts from: give step c64 a `start`"),
-    ({"m1": {"config": {"add": "/s/c8"}}}, "names one session twice"),
-    ({"m1": {"config": {"session_dir": "/s/c64"}}}, "names one session twice"),
+    ({"m1": {"config": {"add": "/s/c8"}}}, "adds /s/c8 onto itself"),
+    ({"m1": {"config": {"session_dir": "/s/c64"}}}, "names /s/c64 as its own session, which step c64 has"),
+    ({"m1": {"config": {"conc": "8"}}}, "names `conc` as '8': a merge's point is whole numbers of 1 or more"),
+    ({"m1": {"config": {"isl": True}}}, "names `isl` as True"),
     ({"c64": {"config": {"start": "/s/yesterday"}}}, "a merge's two sessions start from the same tree"),
     ({"m1": {"needs": "c8"}}, "merges what step c64 leaves: name it in `needs`"),
     ({"m1": {"config": {"start": "installed"}}}, "and no `start`, which is its base's"),
@@ -329,7 +331,7 @@ def _merged(name, onto, add, needs, session=None):
     # a merge's own session is no campaign's
     ([*_round(), _campaign("more", None, session="/s/m1")], "names /s/m1, a merge's session"),
     # one directory spelled two ways is one session
-    ([_campaign("c8"), _campaign("c64"), {**_merged("m", "c8", "c8/", ["c8", "c64"])}], "names one session twice"),
+    ([_campaign("c8"), _campaign("c64"), {**_merged("m", "c8", "c8/", ["c8", "c64"])}], "adds /s/c8 onto itself"),
     # what a campaign starts from is the word or a session, and not its own
     ([{**_campaign("c8"), "config": {"session_dir": "/s/c8", "start": ""}}], "names what it starts from as"),
     ([{**_campaign("c8"), "config": {"session_dir": "/s/c8", "start": 1}}], "names what it starts from as"),

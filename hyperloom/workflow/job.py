@@ -71,8 +71,9 @@ run carried on launches it again. A round that had measured before the signal wa
 and the job exits 1.
 
 **What a merge leaves:** ``result.json`` with how it ended, its session, and the addition's ``outcome`` as the
-front door gives it, whose word is also the result's ``status``: kept, dropped, a conflict, unmeasured, or
-nothing to add. A merge that ended with 0 has a session a later step can read or start from, whatever became of
+front door gives it, whose word is also the result's ``status``: ``kept``, ``dropped`` (not ahead of the base),
+``conflict``, ``unmeasured``, ``not_integrated`` (declined before anything was merged) or ``nothing_to_add``. A
+merge that ended with 0 has a session a later step can read or start from, whatever became of
 the addition: with nothing kept it holds the base's tree. Cut at its job's hand-off time it exits 75, and the
 same job run again takes it up. ``unsafe`` says that the served tree could not be put back (exit 4): nothing may
 be served from that container.

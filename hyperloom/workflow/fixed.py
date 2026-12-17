@@ -32,7 +32,8 @@ The spec is a JSON file:
   one and no file read:
 
   - the merge's two sessions are those of campaigns or merges before it, each campaign among them says what it
-    starts from (``start``: ``installed``, or a session), and the merge needs the last step on each;
+    starts from (``start``: ``installed``, or a session), and the merge needs the last step on each; the point
+    it names, where it names one, is whole numbers of 1 or more;
   - the two started from the same tree, a merge's session counting as started where its base started, and
     neither started from the other;
   - a campaign that starts from a session of this flow needs the last step on it, which is before it;
@@ -149,6 +150,14 @@ class _Built:
             )
         self.last[session] = step["id"]
 
+    def _point(self, step: dict) -> None:
+        """A merge's point, where the file gives one: ``conc``, ``isl`` and ``osl`` are whole numbers of 1 or more,
+        which is what the front door takes; a quoted number would end the step when it starts."""
+        for key in ("conc", "isl", "osl"):
+            value = step["config"].get(key)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+                raise self.no(step, f"names `{key}` as {value!r}: a merge's point is whole numbers of 1 or more")
+
     def _same_start(self, step: dict, onto: str, add: str) -> None:
         if self.start[add] == onto or self.start[onto] == add:
             later, earlier = (add, onto) if self.start[add] == onto else (onto, add)
@@ -183,8 +192,13 @@ class _Built:
                 )
             if self.last[session] not in needed(step):
                 raise self.no(step, f"merges what step {self.last[session]} leaves: name it in `needs`")
-        if onto == add or own in self.last:
-            raise self.no(step, "names one session twice; its base, what it adds and its own differ")
+        if onto == add:
+            raise self.no(step, f"adds {add} onto itself: a merge's base and what it adds differ")
+        if own in self.last:
+            raise self.no(
+                step, f"names {own} as its own session, which step {self.last[own]} has: a merge's session is its own"
+            )
+        self._point(step)
         self._same_start(step, onto, add)
         for session in (onto, add):
             self.used.setdefault(session, step["id"])
