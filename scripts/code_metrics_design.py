@@ -76,7 +76,7 @@ _MODULE_NAME = re.compile(r"[A-Za-z_][\w.]*")
 _SRC = "src"
 #: The one folder of ``examples`` that holds packages, as its folders from the root down. It is asked by its
 #: name, as the tree's folder rule asks it.
-_EXAMPLE = ("examples", "multi-run")
+_EXAMPLE = ("examples", "agentx")
 #: The folder the tree keeps its other packages below, and how many folders deep one may lie there: the tree's
 #: folder rule (``hyperloom_common.checkout``), which a test holds this reading of it to.
 _FRAME = "hyperloom"
@@ -159,7 +159,7 @@ class Packages:
 
     def module_of(self, path: str) -> str:
         """The dotted module a repository path imports as. A root package lies in ``src``, in
-        ``examples/multi-run``, or one or two folders below ``hyperloom``, and the folders above it are no part of
+        ``examples/agentx``, or one or two folders below ``hyperloom``, and the folders above it are no part of
         its modules' names. A path that lies in none of those places is named as it lies."""
         parts = list(Path(path).with_suffix("").parts)
         parts = parts[self._folders_above(parts) :]

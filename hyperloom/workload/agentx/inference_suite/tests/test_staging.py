@@ -940,9 +940,9 @@ def _import_path_of_a_copy(tree: Path, suite: str, common: str | None, inherited
         ("hyperloom/workload/agentx", "hyperloom/libs", True, ["hyperloom/workload/agentx", "hyperloom/libs"]),
         ("hyperloom/workload/agentx", "src", True, ["hyperloom/workload/agentx", "src"]),
         ("hyperloom/tools", "hyperloom/libs/more", True, ["hyperloom/tools", "hyperloom/libs/more"]),
-        # Either of them in examples/multi-run, the one directory of examples/ a checkout keeps a package in.
-        ("hyperloom/workload/agentx", "examples/multi-run", True, ["hyperloom/workload/agentx", "examples/multi-run"]),
-        ("examples/multi-run", "hyperloom/libs", True, ["examples/multi-run", "hyperloom/libs"]),
+        # Either of them in examples/agentx, the one directory of examples/ a checkout keeps a package in.
+        ("hyperloom/workload/agentx", "examples/agentx", True, ["hyperloom/workload/agentx", "examples/agentx"]),
+        ("examples/agentx", "hyperloom/libs", True, ["examples/agentx", "hyperloom/libs"]),
         # A copy that is in no checkout takes nothing from a checkout it is installed below, or from nowhere: not one
         # in a directory of its own, not one three directories below hyperloom/, not one with no root file above it,
         # not one in another directory of examples/. And a checkout keeps nothing in another directory of examples/.

@@ -95,11 +95,11 @@ _IN_DEEPER = {
     "hyperloom_common": "src",
     "inference_suite": "hyperloom/workload/agentx",
 }
-#: And with the runner's package in ``examples/multi-run``, the others below ``hyperloom``.
+#: And with the suite in ``examples/agentx``, the others below ``hyperloom``.
 _IN_EXAMPLE = {
-    "hyperloom": "examples/multi-run",
+    "hyperloom": "hyperloom/program",
     "hyperloom_common": "hyperloom/libs",
-    "inference_suite": "hyperloom/workload/agentx",
+    "inference_suite": "examples/agentx",
 }
 _SOURCES = pytest.mark.parametrize(
     "places",
@@ -181,11 +181,11 @@ def test_what_is_three_directories_down_or_inside_a_package_is_no_package_of_the
 
 def test_no_other_directory_of_examples_is_one_the_source_keeps_packages_in(tmp_path: Path) -> None:
     source = _source(tmp_path / "source", {"hyperloom_common": "hyperloom/libs"})
-    for inside in ("examples/hyperloom", "examples/custom-workload/hyperloom", "examples/multi-run/more/hyperloom"):
+    for inside in ("examples/hyperloom", "examples/custom-workload/hyperloom", "examples/agentx/more/hyperloom"):
         (source / inside).mkdir(parents=True)
         (source / inside / "__init__.py").write_text("", encoding="utf-8")
 
-    # The module's rule again: examples/multi-run is asked by its name, and nothing else examples holds.
+    # The module's rule again: examples/agentx is asked by its name, and nothing else examples holds.
     assert source_packages(source) == ["hyperloom/libs"]
     assert [source / name for name in source_packages(source)] == list(checkout.package_roots(source))
 

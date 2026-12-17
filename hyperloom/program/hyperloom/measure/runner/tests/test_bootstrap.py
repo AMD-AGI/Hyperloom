@@ -128,11 +128,11 @@ def _imported_from(work: Path) -> list[str]:
             "inference_suite": "hyperloom/workload/agentx",
         },
         {"hyperloom": "src", "inference_suite": "hyperloom/workload/agentx"},
-        # The runner's package in examples/multi-run, the one place of packages that is not below hyperloom or in src.
+        # The suite in examples/agentx, the one place of packages that is not below hyperloom or in src.
         {
-            "hyperloom": "examples/multi-run",
+            "hyperloom": "hyperloom/program",
             "hyperloom_common": "hyperloom/libs",
-            "inference_suite": "hyperloom/workload/agentx",
+            "inference_suite": "examples/agentx",
         },
     ],
     ids=[
@@ -141,7 +141,7 @@ def _imported_from(work: Path) -> list[str]:
         "the-suite-alone",
         "the-suite-deeper",
         "the-suite-alone-deeper",
-        "the-runner-in-examples",
+        "the-suite-in-examples",
     ],
 )
 def test_a_commit_that_keeps_packages_below_hyperloom_is_run_from_each_of_their_directories(

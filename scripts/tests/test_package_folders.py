@@ -29,13 +29,9 @@ def _checkout(root: Path, *packages: str) -> Path:
     [
         ("src/hyperloom", "src/hyperloom_common", "src/inference_suite"),
         ("hyperloom/program/hyperloom", "hyperloom/libs/hyperloom_common", "hyperloom/workload/agentx/inference_suite"),
-        (
-            "examples/multi-run/hyperloom",
-            "hyperloom/libs/hyperloom_common",
-            "hyperloom/workload/agentx/inference_suite",
-        ),
+        ("hyperloom/program/hyperloom", "hyperloom/libs/hyperloom_common", "examples/agentx/inference_suite"),
     ],
-    ids=["src", "below-hyperloom", "examples-multi-run"],
+    ids=["src", "below-hyperloom", "examples-agentx"],
 )
 def test_the_folders_are_the_ones_the_checkout_rule_names(tmp_path, packages):
     """``hyperloom_common.checkout`` holds the rule, and this module says it again for a script that cannot
@@ -50,21 +46,21 @@ def test_the_folders_are_the_ones_the_checkout_rule_names(tmp_path, packages):
 
 
 def test_a_package_in_a_folder_that_is_no_place_of_packages_is_not_taken(tmp_path):
-    """Another folder of ``examples``, a folder below ``examples/multi-run``, a ``multi-run`` elsewhere, and a
+    """Another folder of ``examples``, a folder below ``examples/agentx``, a folder ``agentx`` elsewhere, and a
     package inside a package hold none of the app's packages."""
     tree = _checkout(
         tmp_path / "checkout",
-        "examples/multi-run/hyperloom",
+        "examples/agentx/inference_suite",
         "hyperloom/libs/hyperloom_common",
         "examples/other/hyperloom_common",
-        "examples/multi-run/below/inference_suite",
-        "tools/multi-run/hyperloom",
+        "examples/agentx/below/hyperloom",
+        "tools/agentx/inference_suite",
         "hyperloom/libs/hyperloom_common/inner",
     )
 
     found = package_folders.package_folders(tree)
 
-    assert sorted(found) == [tree / "examples" / "multi-run", tree / "hyperloom" / "libs"]
+    assert sorted(found) == [tree / "examples" / "agentx", tree / "hyperloom" / "libs"]
     assert sorted(found) == sorted(package_roots(tree))
 
 
@@ -73,11 +69,11 @@ def test_the_folders_of_this_checkout_are_the_ones_the_checkout_rule_names():
 
 
 def test_the_folders_are_put_first_on_the_import_path_each_once(tmp_path, monkeypatch):
-    tree = _checkout(tmp_path / "checkout", "examples/multi-run/hyperloom", "hyperloom/libs/hyperloom_common")
+    tree = _checkout(tmp_path / "checkout", "examples/agentx/inference_suite", "hyperloom/libs/hyperloom_common")
     monkeypatch.setattr(sys, "path", ["elsewhere"])
 
     first = package_folders.put_on_path(tree)
     again = package_folders.put_on_path(tree)
 
-    assert first == again == {tree / "examples" / "multi-run", tree / "hyperloom" / "libs"}
-    assert sys.path == [str(tree / "examples" / "multi-run"), str(tree / "hyperloom" / "libs"), "elsewhere"]
+    assert first == again == {tree / "examples" / "agentx", tree / "hyperloom" / "libs"}
+    assert sys.path == [str(tree / "examples" / "agentx"), str(tree / "hyperloom" / "libs"), "elsewhere"]

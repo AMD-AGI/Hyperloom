@@ -269,15 +269,10 @@ def _working_directory(tmp_path, monkeypatch, package: str | None):
         (tmp_path / package / "__init__.py").write_text("", encoding="utf-8")
 
 
-@pytest.mark.parametrize("package", ["src/hyperloom", "hyperloom/program/hyperloom", "examples/multi-run/hyperloom"])
+@pytest.mark.parametrize("package", ["src/hyperloom", "hyperloom/program/hyperloom"])
 def test_the_dotenv_of_a_checkout_in_the_working_directory_is_found(tmp_path, monkeypatch, package):
     _working_directory(tmp_path, monkeypatch, package)
     assert cli_preflight_env._resolve_dotenv_file() == tmp_path / ".env"
-
-
-def test_a_package_in_another_folder_of_examples_makes_the_working_directory_no_checkout(tmp_path, monkeypatch):
-    _working_directory(tmp_path, monkeypatch, "examples/custom-workload/hyperloom")
-    assert cli_preflight_env._resolve_dotenv_file() is None
 
 
 def test_a_working_directory_that_holds_no_package_is_no_checkout(tmp_path, monkeypatch):

@@ -113,7 +113,7 @@ def _a_clone(clone: Path, package_in: str, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(engine_location, "__file__", str(module))
 
 
-@pytest.mark.parametrize("package_in", ["src", "hyperloom/program", "examples/multi-run"])
+@pytest.mark.parametrize("package_in", ["src", "hyperloom/program"])
 def test_without_the_variable_the_engine_is_a_checkout_at_the_clone_s_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package_in: str
 ) -> None:

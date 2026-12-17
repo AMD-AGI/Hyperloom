@@ -48,7 +48,7 @@ for 3.14); every other version uses ``runner.lock`` there. The entry's lock is t
 refuses an entry whose wheels are for another Python than its own interpreter.
 
 Where a source keeps its packages is read from that source. A commit's tree keeps each package in ``src``, in
-``examples/multi-run`` or in a directory one or two levels below ``hyperloom``, and the locks are in the suite's own
+``examples/agentx`` or in a directory one or two levels below ``hyperloom``, and the locks are in the suite's own
 directory wherever that is (:func:`lock_file`); the paths above are those of a tree that keeps the suite in ``src``.
 The directories the runner imports the app from are the ones the unpacked source keeps packages in
 (:func:`source_packages`), so an entry is read by the layout of its own commit, whatever the layout of the commit that
@@ -146,7 +146,7 @@ _VERSION_LOCK = "runner-cp{digits}.lock"
 #: alone. The start-up script follows the same rule for the source it unpacked, and takes the four from here.
 PACKAGES = ("hyperloom", "hyperloom_common", "inference_suite")
 PACKAGES_DIR = "src"
-EXAMPLE_DIR = "examples/multi-run"
+EXAMPLE_DIR = "examples/agentx"
 FRAME_DIR = "hyperloom"
 _SUITE = "inference_suite"
 #: The file that makes a directory a package.
@@ -272,7 +272,7 @@ def _directories(parent: Path) -> list[Path]:
 
 def _package_dir(source: Path, name: str) -> Path | None:
     """The directory of the package ``name`` in the source tree ``source``: ``src/<name>``, else
-    ``examples/multi-run/<name>``, else the first ``hyperloom/<directory>/<name>``, else the first
+    ``examples/agentx/<name>``, else the first ``hyperloom/<directory>/<name>``, else the first
     ``hyperloom/<directory>/<directory>/<name>``; ``None`` when the tree has no such package. Only a directory with an
     ``__init__.py`` is a package, so the directory ``hyperloom`` at a tree's root is none."""
     below = _directories(source / FRAME_DIR)

@@ -5,7 +5,7 @@
 
 Such a script can import nothing of the app before its import path is set, so it cannot ask
 ``hyperloom_common.checkout``, which holds the rule. It imports this module, which is beside it, and the rule is
-said here once more: ``src``, ``examples/multi-run``, and the folders one and two levels below ``hyperloom``, each
+said here once more: ``src``, ``examples/agentx``, and the folders one and two levels below ``hyperloom``, each
 when it holds a package and is none itself.
 
 This module is found because Python puts the folder of the script it starts first on the import path. A script
@@ -18,7 +18,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_PLACES = ("src/*", "examples/multi-run/*", "hyperloom/*/*", "hyperloom/*/*/*")
+_PLACES = ("src/*", "examples/agentx/*", "hyperloom/*/*", "hyperloom/*/*/*")
 
 
 def package_folders(root: Path) -> set[Path]:
