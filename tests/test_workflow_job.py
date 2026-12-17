@@ -221,6 +221,66 @@ def test_a_merge_job_ends_with_the_front_door_s_code_whatever_became_of_the_addi
     )
 
 
+@pytest.fixture
+def two(tmp_path, served, environ, monkeypatch):
+    """Two campaign jobs that have ended, at two concurrencies, each with a launch it kept and what a finished
+    campaign leaves for a merge; the base's session and the addition's."""
+    sessions = []
+    for conc, kept in (("64", "--of-the-base 1"), ("16", "--of-the-addition 2")):
+        monkeypatch.setenv("STAND_IN_KEPT", kept)
+        session = tmp_path / "workspace" / "sessions" / f"c{conc}"
+        config = tmp_path / f"c{conc}.json"
+        config.write_text(json.dumps({"argv": _argv(served, "--conc", conc), "session_dir": str(session)}))
+        assert job.main(["campaign", "--config", str(config), "--out", str(tmp_path / f"job-c{conc}")]) == 0
+        sessions.append(session.resolve())
+    monkeypatch.delenv("STAND_IN_KEPT")
+    return sessions
+
+
+def _merge_of(tmp_path, two, **more):
+    """A merge's job over the two campaigns, through the front door's own call; its exit code and what it left."""
+    own = tmp_path / "workspace" / "sessions" / "m1"
+    config = {"onto": str(two[0]), "add": str(two[1]), "session_dir": str(own), "start": "installed", **more}
+    path = tmp_path / "merge.json"
+    path.write_text(json.dumps(config))
+    return job.main(["merge", "--config", str(path), "--out", str(tmp_path / "job-m1")]), _result(tmp_path / "job-m1")
+
+
+def test_a_merge_job_over_two_campaigns_that_ended_leaves_a_session_a_later_step_reads(tmp_path, two):
+    code, result = _merge_of(tmp_path, two)
+    assert code == 0 and (result["status"], result["unsafe"], result["handed_over"]) == ("kept", False, False)
+    assert result["outcome"]["outcome"] == "kept" and result["refused"] == []
+    merged = tmp_path / "workspace" / "sessions" / "m1"
+    assert result["session_dir"] == str(merged.resolve()) and api.has_session(merged)
+    # the same job again takes the merge up and ends as it ended
+    again, left = _merge_of(tmp_path, two)
+    assert again == 0 and left["status"] == "kept"
+
+
+@pytest.mark.parametrize("became", ["dropped", "conflict", "unmeasured", "not_integrated", "nothing_to_add"])
+def test_a_merge_job_ends_with_0_whatever_became_of_the_addition(tmp_path, two, monkeypatch, became):
+    monkeypatch.setenv("STAND_IN_MERGE", became)
+    code, result = _merge_of(tmp_path, two)
+    assert code == 0 and result["status"] == became and api.has_session(result["session_dir"])
+
+
+@pytest.mark.parametrize("engine,code,handed_over,unsafe", [("75", 75, True, False), ("3", 4, False, True)])
+def test_a_merge_job_that_was_cut_or_left_the_tree_unsafe_says_so(
+    tmp_path, two, monkeypatch, engine, code, handed_over, unsafe
+):
+    monkeypatch.setenv("STAND_IN_MERGE_CODE", engine)
+    got, result = _merge_of(tmp_path, two)
+    assert got == code == result["exit_code"]
+    assert (result["handed_over"], result["unsafe"], result["status"]) == (handed_over, unsafe, None)
+
+
+def test_a_merge_job_the_front_door_refuses_is_a_job_that_failed_with_why(tmp_path, two, capsys):
+    code, result = _merge_of(tmp_path, two, add=str(two[0]))  # a session added to itself
+    assert code == 2 == result["exit_code"] and result["refused"] and result["status"] is None
+    assert result["refused"][0] in capsys.readouterr().err
+    assert not api.has_session(tmp_path / "workspace" / "sessions" / "m1")
+
+
 def test_a_merge_job_whose_config_names_no_base_is_refused_before_the_front_door_is_asked(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="no `onto`"):
         _merge(tmp_path, monkeypatch, _Merged(0, {}), onto="")
