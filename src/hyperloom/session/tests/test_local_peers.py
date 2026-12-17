@@ -1470,6 +1470,7 @@ def test_the_local_cards_hand_their_toolbox_the_time_every_test_must_end_by(
 
     [options] = built
     assert options.tests_end_by == tests_end_by  # type: ignore[attr-defined]
+    assert options.share_cards is (None if tests_end_by is None else False)  # type: ignore[attr-defined]
 
 
 async def test_a_local_session_whose_staging_cannot_be_published_is_refused(
@@ -1656,13 +1657,19 @@ async def test_a_session_that_lends_no_dev_sandboxes_serves_no_dev_sandbox_tools
     assert not {name for name in tools if name.startswith("dev_sandbox_")}
 
 
+@pytest.mark.parametrize("single", [False, True])
 async def test_a_session_lending_dev_sandboxes_leases_the_toolbox_cards_to_a_specialist(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, single: bool
 ) -> None:
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
-    async with _peers(tmp_path, monkeypatch, WORKLOAD, dev_leases=2) as built:
+    if single:
+        monkeypatch.setenv(local_hosted.SHARE_CARDS_ENV, "1")
+    workload = replace(WORKLOAD, tp=1, gpu_type="r9700") if single else WORKLOAD
+    host = replace(HOST, backend=LocalCards((0,))) if single else HOST
+    async with _peers(tmp_path, monkeypatch, workload, host, dev_leases=2) as built:
         leases = built.wiring.dev_leases
         assert isinstance(leases, DevLeases) and leases.limits.cap == 2
+        assert leases.limits.shared is single
         await built.peers.toolbox.start()
         scheduler = LocalBlackboard(built.layout.blackboard, Writer(Role.SCHEDULER, "test-scheduler"))
         await scheduler.record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))
@@ -1670,12 +1677,19 @@ async def test_a_session_lending_dev_sandboxes_leases_the_toolbox_cards_to_a_spe
         grant = built.wiring.tokens.issue("b01")
         assert DEV_SANDBOX_TOOLS <= await asyncio.to_thread(_list_tools, grant)
 
-        leased = await asyncio.to_thread(_call_tool, grant, "dev_sandbox_lease", {"cards": 1, "minutes": 5})
+        request = {"cards": 1, "minutes": 360, "term": "long"} if single else {"cards": 1, "minutes": 5}
+        leased = await asyncio.to_thread(_call_tool, grant, "dev_sandbox_lease", request)
         assert leased["result"]["isError"] is False, leased
-        assert json.loads(leased["result"]["content"][0]["text"])["cards"] == 1
+        answer = json.loads(leased["result"]["content"][0]["text"])
+        assert answer["cards"] == 1
+        if single:
+            assert answer["expires_in_s"] == 300 and answer["max_lifetime_s"] == 6 * 3600
+            assert (await built.peers.toolbox.queue_state()).free_test_slots == 0
         [hold] = await scheduler.card_holds()
         assert (hold.start.kind, hold.start.branch_id) == (LeaseKind.DEV, "b01")
         await leases.reclaim("b01", "its branch stopped")
+        if single:
+            assert (await built.peers.toolbox.queue_state()).free_test_slots == 1
         released = await asyncio.to_thread(_call_tool, grant, "dev_sandbox_release")
 
     assert "no_lease" in released["result"]["content"][0]["text"]
@@ -2231,7 +2245,8 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
         return ModelSessions(lambda start: None, lambda branch: None)
 
     monkeypatch.setattr(model_sessions_module, "model_sessions", sessions)
-    leases = SimpleNamespace(limits=SimpleNamespace(cap=1))
+    leases = SimpleNamespace(limits=SimpleNamespace(cap=1, shared=False))
+    shared = SimpleNamespace(limits=SimpleNamespace(cap=1, shared=True))
     layout = SimpleNamespace(
         root=tmp_path,
         logs=tmp_path,
@@ -2239,7 +2254,7 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
         toolbox=tmp_path / "MB-toolbox",
         branch_dir=lambda branch: tmp_path,
     )
-    for held in (None, leases):
+    for held in (None, leases, shared):
         wiring = SimpleNamespace(
             setup=SimpleNamespace(
                 layout=layout,
@@ -2269,7 +2284,9 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
         )
         model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
 
-    without, lending = built
+    without, lending, interruptible = built
+    assert "max_lifetime_s" in interruptible.role and "kept while its process runs" not in interruptible.role
+    assert "kept while its process runs" in lending.role and "max_lifetime_s" not in lending.role
     assert (without.dev_leases, lending.dev_leases) == (None, leases)
     assert without.role == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE))
     assert (

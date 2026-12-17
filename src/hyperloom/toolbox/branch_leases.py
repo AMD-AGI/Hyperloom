@@ -15,7 +15,11 @@ the kernel lists the memory of a process that ended until the driver has freed i
 found held by the next test. A card that still holds memory is read again every second for up to :data:`CARD_DRAIN_SEC`,
 and one that still does then is kept out of the pool, with a warning naming what is on it, and read again every
 :data:`CARD_RECHECK_SEC` until it is free. The kernel's list is read by :func:`hyperloom.sandbox.card_occupancy.read_listed`;
-where it cannot be read the cards go back at once, as they did before anything was read.
+where it cannot be read, only a shared card is kept out until the reading succeeds.
+
+On an opted-in local single-GPU session a dev sandbox or autonomous branch may borrow the idle card. Checking the
+measurement queue and promising the card take one turn of the toolbox loop. The lease never waits for a card: the
+holder retries later. New tests stay queued through release and drain, outside their execution timeouts.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from hyperloom.sandbox.gated_pool import CardsHeld
 from hyperloom.sandbox.local import LocalSandboxProvider
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.blackboard.records import LeaseStart
+from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import RejectionCode, BranchLease, LeaseCharge, MeasurementCapacity, RequestRejected
 from hyperloom.toolbox.lease_ledger import LeaseLedger
 
@@ -54,6 +59,9 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+#: The leases that may share the measurement cards (:meth:`BranchLeases.shares`), each held for a capped time: a dev
+#: sandbox and an autonomous branch. A tool job holds a card per round of a sweep and is refused as before.
+_SHARING_KINDS = frozenset({LeaseKind.DEV, LeaseKind.AUTONOMOUS})
 
 #: As long as a measurement sandbox waits for its cards.
 LEASE_WAIT_SECONDS = float(DEFAULT_RUNNER_START_TIMEOUT_SEC)
@@ -90,6 +98,7 @@ class BranchLeases:
     them to be freed), so the toolbox can start the tests they now let run. ``drain`` says how a released lease's
     cards are waited on.
     ``ledger`` records each grant and each return of cards in the blackboard; the toolbox gives it its own.
+    ``idle_for_sharing`` is set by an opted-in single-card toolbox. It reads the queue synchronously on its owner loop.
     """
 
     def __init__(
@@ -103,6 +112,7 @@ class BranchLeases:
         self._provider = provider
         self._area = area
         self.cards_per_test = cards_per_test
+        self.idle_for_sharing: Callable[[], bool] | None = None
         self._env = _agent_env(env)
         self._guard = threading.Lock()
         self._promised: dict[str, int] = {}
@@ -124,11 +134,19 @@ class BranchLeases:
             return self._capacity()
 
     def tests_at_once(self) -> int:
-        """How many tests the cards left for measurement run at once, at least one so that a toolbox which lost its
-        cards fails its tests instead of parking them."""
+        """How many tests the cards left for measurement run at once: none while a shared lease holds or drains the
+        cards (the tests wait for its release), else at least one, so that a toolbox which lost its cards fails its
+        tests instead of parking them."""
 
         with self._guard:
-            return max(1, self._capacity().measurement_cards // self.cards_per_test)
+            capacity = self._capacity()
+            if self.shares() and capacity.leased_cards:
+                return 0
+            return max(1, capacity.measurement_cards // self.cards_per_test)
+
+    def shares(self) -> bool:
+        """Whether the local toolbox lends its only card when idle and not quarantined."""
+        return self.idle_for_sharing is not None and not self._provider.quarantined
 
     def can_lease(self, cards: int) -> bool:
         """Whether a lease of ``cards`` would leave as many cards as one test needs, as far as the pool's size goes."""
@@ -163,22 +181,24 @@ class BranchLeases:
         its ``branch_id``. ``charge`` goes into the blackboard's record of the grant, which is written before the lease is
         returned. ``root`` is the directory the lease works in, made if it is not there; one of its own below
         the area when omitted. ``wait_sec`` bounds the wait for cards (:func:`lease_wait`): ``None`` is
-        :data:`LEASE_WAIT_SECONDS`, ``0`` takes only cards that are free now.
+        :data:`LEASE_WAIT_SECONDS`, ``0`` takes only cards that are free now. A shared lease never waits.
 
         Raises:
             RequestRejected: ``lease_exists`` when the holder holds a lease, ``lease_leaves_no_measurement`` when
-                fewer than one test's cards would be left, ``invalid_request`` for fewer than one card or a
-                ``wait_sec`` that is negative or not a number.
-            SandboxUnavailable: When the cards were not free within the wait or the toolbox closed.
+                fewer than one test's cards would be left without sharing, ``invalid_request`` for fewer than one
+                card or a ``wait_sec`` that is negative or not a number.
+            SandboxUnavailable: When a test has priority, the cards are not free within the wait or the toolbox closed.
             RequestRejected, SandboxUnavailable: When the blackboard did not record the grant (see
                 :class:`~hyperloom.toolbox.lease_ledger.LeaseLedger`); the cards go back.
         """
 
         wait = lease_wait(wait_sec, LEASE_WAIT_SECONDS)
-        self._promise(holder, cards)
+        shared = self._promise(holder, cards, charge.kind)
         gpu_ids: tuple[int, ...] = ()
         try:
-            gpu_ids = await self._take(cards, wait)
+            gpu_ids = await self._take(cards, 0.0 if shared else wait)
+            if shared and (busy := self._busy(gpu_ids)):
+                raise SandboxUnavailable(f"cannot confirm the shared card is free: {busy[gpu_ids[0]]}")
             lease = self._grant(holder, gpu_ids, root)
             start = LeaseStart(
                 lease_id=lease.lease_id,
@@ -242,12 +262,21 @@ class BranchLeases:
     def _check(self, cards: int) -> None:
         refuse_unfit_cards(cards, self._capacity().measurement_cards, self.cards_per_test)
 
-    def _promise(self, holder: str, cards: int) -> None:
+    def _promise(self, holder: str, cards: int, kind: LeaseKind) -> bool:
+        """Reserve cards, returning whether this is the exclusive, interruptible single-card lease."""
         with self._guard:
             if holder in self._promised:
                 raise RequestRejected(f"{holder!r} already holds a lease", RejectionCode.LEASE_EXISTS)
-            self._check(cards)
+            idle = self.idle_for_sharing
+            if idle is not None and cards == 1 and kind in _SHARING_KINDS and self._capacity().measurement_cards == 1:
+                if not idle():
+                    raise SandboxUnavailable("a measurement is running or waiting for the single card")
+                shared = True
+            else:
+                self._check(cards)
+                shared = False
             self._promised[holder] = cards
+            return shared
 
     async def _take(self, cards: int, wait: float) -> tuple[int, ...]:
         """The cards, taken as soon as they are free and no process holds them; the pool is asked at least once, whatever
@@ -293,19 +322,24 @@ class BranchLeases:
         return lease
 
     def _busy(self, cards: Sequence[int]) -> dict[int, str]:
-        """The cards among ``cards`` the kernel lists memory on, each with what is listed; none when the list cannot be
-        read (said once in the log)."""
+        """Shared use needs positive clearance, including compute queues with no resident memory."""
 
         reading = self._read(cards)
         if reading.unavailable is not None:
+            if self.idle_for_sharing is not None:
+                return dict.fromkeys(cards, reading.unavailable)
             if reading.unavailable != self._unread:
                 self._unread = reading.unavailable
                 logger.warning("lease cards go back without a check for memory left on them: %s", reading.unavailable)
             return {}
         busy: dict[int, list[str]] = {}
         for holder in reading.holders:
-            if holder.vram > 0 and holder.card in cards:
+            if holder.card not in cards:
+                continue
+            if holder.vram > 0:
                 busy.setdefault(holder.card, []).append(f"kernel id {holder.pid} with {holder.vram / _GIB:.1f} GiB")
+            elif self.idle_for_sharing is not None and holder.queues:
+                busy.setdefault(holder.card, []).append(f"kernel id {holder.pid} with {holder.queues} compute queues")
         return {card: ", ".join(held) for card, held in busy.items()}
 
     def _give_back(self, lease_id: str, cards: Sequence[int]) -> None:

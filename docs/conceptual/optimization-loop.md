@@ -80,6 +80,61 @@ sweep of a compile-time kernel parameter), search the pull requests of its
 component's upstream repository, and, with `--dev-leases`, borrow cards for a
 while to check that a kernel runs or to run KernelForge.
 
+On a local session with one GPU and TP=1, the toolbox normally reserves the
+card for tests. Set `HYPERLOOM_SHARE_MEASUREMENT_CARDS=1` on the host to lend
+it **between** tests. A running, queued or submitting test takes priority over
+a new lease. A test submitted during a lease waits outside its execution
+timeout until the sandbox stops and the driver confirms the card is free.
+If the driver cannot confirm that, the toolbox keeps checking before reuse.
+
+- A dev sandbox gets up to five minutes. A long KernelForge lease renews in
+  five-minute intervals only while a process runs and no test waits, up to
+  the requested duration or six hours, whichever comes first. A waiting test
+  stops renewals. An idle sandbox yields at the next check; an active one
+  gets a yield notice and a bounded shutdown period.
+- For `forge-loop`, prepare a fresh Git workspace below the long lease's
+  root. Call `dev_sandbox_start` with `forge_loop_args` instead of `command`
+  and `cwd`: an array of CLI arguments starting with `--workspace`, its
+  absolute path, `--kernel`, the kernel path, `--driver`, the driver path,
+  and any session options. Run this job alone. Keep reading the same process
+  number with `dev_sandbox_read` while it yields. `dev_sandbox_release`
+  cancels the job, including a pending resume.
+
+  When a test queues, Hyperloom creates the workspace's `.stop` file.
+  Forge checks it between iterations. If Forge records a `force_stop` pause,
+  Hyperloom returns the card and resumes the same campaign with `--resume`
+  when the GPU is idle. Waiting counts against the original deadline.
+  The shutdown budget is 60 seconds including detection and termination;
+  driver cleanup can take longer. If Forge cannot reach a checkpoint in
+  time, unsaved work may be lost. Hyperloom preserves the workspace but
+  does not replay a shell command, start over or override an operator stop.
+  Other Forge workflows do not resume automatically.
+- An autonomous branch (`--autonomous-agent`, for example GEAK) gets at most
+  `HYPERLOOM_SHARED_AGENT_HOURS` (default three hours) or the remaining
+  branch time. A queued test reclaims the GPU, even when the agent submitted
+  the test itself. Most agents end there.
+
+  A GEAK checkout declaring `SCHEMA_VERSION = 2` and
+  `SEARCH_CHECKPOINT_VERSION = 1` runs with `--checkpoint-search` on the
+  shared card. To use GEAK's standalone Node runtime, select the backend
+  in the launch environment (for example, `GEAK_AGENT_BACKEND=claude`).
+  Hyperloom does not switch backends. A serial search can continue from
+  the last completed phase, head or kernel milestone; work interrupted
+  within that unit may repeat.
+  Only a new, valid `hyperloom-mb/geak-result.json.paused.json` from this
+  handback lets Hyperloom request another idle grant. It waits without a GPU
+  and uses `--resume-search` in the same checkout and workspace each time.
+  Waiting counts against both the original slot and GEAK's deadline.
+  GEAK verifies the checkpoint and handoff before continuing.
+
+  An operator stop or a failed resume ends the search without a fresh launch.
+  Older checkouts, the native runtime and searches without a checkpoint end
+  on handback. Hyperloom still reads any final result GEAK flushes; a timeout
+  result is not a checkpoint.
+
+This does not enable `knob_tune` on the only GPU or change multi-GPU or
+hosted scheduling.
+
 A specialist that crashes is restarted on its branch; one that ends idle again and
 again, or gives up, is stopped and its slot freed. The commits it made stay on
 the blackboard, so the integrator may still merge them.
