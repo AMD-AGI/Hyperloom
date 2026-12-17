@@ -43,7 +43,10 @@ from hyperloom.common.outside_facts import (
 from hyperloom.rounds.agentx_workload import is_agentx_client_key, is_agentx_client_script
 from hyperloom_common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
+from hyperloom_common.aiter_jit_cache import resolve_package_root
+from hyperloom_common.child_env import launch_environ
 from hyperloom_common.coerce import to_str_list
+from hyperloom_common.env import is_truthy
 from hyperloom_common.io import atomic_write_text
 from inference_suite.argv import sglang_graph_disabled
 from hyperloom_common import gpu_card
@@ -72,7 +75,7 @@ from hyperloom.launch.server_args import merge_server_args
 from hyperloom.launch.server_args import remove_moe_runner_backend_arg
 from hyperloom.launch.server_args import validate_server_args_shell_safe
 from inference_suite.argv import compact_json_server_args, remove_server_args
-from inference_suite import read_prompts
+from inference_suite import default_table, read_prompts
 from hyperloom.frameworks import framework_registry
 from hyperloom.frameworks.framework_registry import server_args_env_name
 from hyperloom.launch.frozen_base import ServerBase, session_cards, session_server_base
@@ -710,6 +713,29 @@ def _pin_runtime_build_envs(bench: dict[str, Any], model_path: str | None, flyds
         and fp8_is_per_channel_per_token(str(model_path or os.environ.get("MODEL_PATH", "")))
     ):
         envs.setdefault("SGLANG_USE_AITER_FP8_PER_TOKEN", "1")
+    _fill_platform_envs(envs, str(bench.get("framework") or ""), card)
+
+
+def _fill_platform_envs(envs: dict[str, Any], framework: str, card: gpu_card.GpuCard | None) -> None:
+    """Fill in the platform switches the default table gives ``framework`` on ``card``'s architecture that neither
+    ``envs`` nor the environment the server inherits names.
+
+    A recipe that serves the query replaces the table outright, so a recipe whose env omits a switch runs the
+    framework's default: vLLM on gfx950 without ``VLLM_ROCM_USE_AITER`` runs with aiter off. A value the base, the YAML
+    or the caller set is in ``envs`` already and wins. The points are rendered in the session process, and a runner
+    starts from the environment that process was launched with, not from its ``os.environ``, which holds what the
+    command line loaded from ``.env``. A switch that turns aiter on is filled only when aiter is importable here, in
+    the image the servers run from: the table names it for a stack that ships aiter.
+    """
+    row = default_table().row(framework.strip().lower(), card.gfx if card else None)
+    missing = {name: value for name, value in (row.env if row else {}).items() if name not in envs}
+    if not missing:
+        return
+    inherited = launch_environ()
+    for name, value in missing.items():
+        if name in inherited or ("AITER" in name and is_truthy(value) and resolve_package_root() is None):
+            continue
+        envs[name] = value
 
 
 def _apply_caller_removals(envs: dict[str, Any], framework_env: str, remove_args: Any, unset_envs: Any) -> None:
