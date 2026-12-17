@@ -9,7 +9,8 @@ said here once more: ``src``, ``examples/multi-run``, and the folders one and tw
 when it holds a package and is none itself.
 
 This module is found because Python puts the folder of the script it starts first on the import path. A script
-started with that switched off (``python -P`` or ``-I``) does not find it.
+started with that switched off (``python -P`` or ``-I``), or as a module from the checkout's root
+(``python -m scripts.<name>``), does not find it.
 """
 
 from __future__ import annotations

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+import package_folders
 import pr_inclusion as inclusion
 from hyperloom_common.checkout import package_roots
 from pr_inclusion import Inclusion, InclusionMethod, main, probe_inclusion
@@ -315,9 +316,10 @@ def test_cli_reports_a_tree_git_cannot_enter_as_unknown(tmp_path, capsys):
 
 
 def test_it_puts_on_the_path_the_folders_the_checkout_keeps_its_packages_in():
-    """The script says the folder rule itself, since it can import nothing of the app before its path is set.
-    ``hyperloom_common.checkout`` holds the rule."""
-    assert sorted(inclusion._PACKAGE_FOLDERS) == sorted(package_roots(inclusion._REPO_ROOT))
+    """The script can import nothing of the app before its path is set, so it asks the module beside it for the
+    folders. For the script's own checkout that module names the folders ``hyperloom_common.checkout``, which
+    holds the rule, names."""
+    assert sorted(package_folders.package_folders(inclusion._REPO_ROOT)) == sorted(package_roots(inclusion._REPO_ROOT))
 
 
 def test_cli_starts_with_no_import_path_given(cherry_picked, tmp_path):

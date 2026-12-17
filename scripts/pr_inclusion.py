@@ -56,7 +56,7 @@ import package_folders
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 # The folders this checkout keeps its packages in, on the import path: nothing of the app can be imported before
 # it. The module that says where they are is beside this file.
-_PACKAGE_FOLDERS = package_folders.put_on_path(_REPO_ROOT)
+package_folders.put_on_path(_REPO_ROOT)
 
 from hyperloom_common.git_safety import safe_directory_args  # noqa: E402
 

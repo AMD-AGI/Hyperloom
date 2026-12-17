@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+import package_folders
 from hyperloom_common.checkout import package_roots
 from inference_suite.contracts import FixedMetrics, Lifecycle, LifecycleMode, ProfileConfig
 from inference_suite.tests.test_config_contract import _config as _contract_config
@@ -946,9 +947,10 @@ class TestExitCodeContract:
 
 class TestImportPath:
     def test_it_puts_on_the_path_the_folders_the_checkout_keeps_its_packages_in(self):
-        """The script says the folder rule itself, since it can import nothing of the app before its path is set.
-        ``hyperloom_common.checkout`` holds the rule."""
-        assert sorted(pms._PACKAGE_FOLDERS) == sorted(package_roots(pms._REPO_ROOT))
+        """The script can import nothing of the app before its path is set, so it asks the module beside it for
+        the folders. For the script's own checkout that module names the folders ``hyperloom_common.checkout``,
+        which holds the rule, names."""
+        assert sorted(package_folders.package_folders(pms._REPO_ROOT)) == sorted(package_roots(pms._REPO_ROOT))
 
     def test_it_starts_with_no_import_path_given(self, tmp_path):
         """Started from another folder with no ``PYTHONPATH``, as an operator starts it. Where the packages are
