@@ -640,8 +640,8 @@ def test_a_layer_built_under_a_private_umask_is_readable_and_runnable_by_every_a
     root = tmp_path / "repo"
     for rel in (
         "scripts/hosted_app_image/build_layer.sh",
-        "hyperloom/program/hyperloom/hosted/app_bootstrap.sh",
-        "hyperloom/program/hyperloom/hosted/start.sh",
+        "examples/multi-run/hyperloom/hosted/app_bootstrap.sh",
+        "examples/multi-run/hyperloom/hosted/start.sh",
     ):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(checkout_of(START.parent.parent) / rel, root / rel)

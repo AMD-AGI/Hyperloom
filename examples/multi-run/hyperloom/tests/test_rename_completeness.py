@@ -82,7 +82,7 @@ _ALLOWED: tuple[tuple[str, str, str], ...] = (
         "A rule's Seen-in line quotes the PR that taught it, in the code as that PR had it.",
     ),
     (
-        "hyperloom/program/hyperloom/tests/test_rename_completeness.py",
+        "examples/multi-run/hyperloom/tests/test_rename_completeness.py",
         r".",
         "This file names the retired names in order to forbid them.",
     ),

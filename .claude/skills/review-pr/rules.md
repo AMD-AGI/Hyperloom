@@ -53,7 +53,7 @@ the rules listed. Rows overlap; a rule listed twice is read once.
 
 | The diff... | Read |
 |---|---|
-| changes any non-test file under `hyperloom/` | X1 X3 X8 |
+| changes any non-test file under `hyperloom/` or `examples/multi-run/` | X1 X3 X8 |
 | removes, narrows or skips a check because another mechanism is said to cover it: a CI job, a linter, a gate script, a type checker, another rule | E5 |
 | gives a measurement or a causal claim as the reason for the change: a function over a ceiling, a run truncated by a cap or timeout, a named session's duration or termination reason, a percentage or a unit's value at the base | E1 |
 | names a concrete failure it addresses: an error string, a session id, an RSI problem, `Fixes #N` | E2 E4 |
@@ -70,7 +70,7 @@ the rules listed. Rows overlap; a rule listed twice is read once.
 | touches persisted or shared state: `SCHEMA_VERSION`, `from_dict`, `CREATE TABLE`, a `record_*`/`read_*`/`seal_*` pair, `.save()`, a spec, manifest or recipe, a context manager, recovery or resume | X6 R4 P4 P5 |
 | touches a prompt, `SKILL.md`, `docs/**`, `*.md` or `*.rst` | X3 X5 |
 | adds error handling or a default: `except`, `contextlib.suppress`, `ignore_errors=True`, `.get(k, 0)`, `or {}`, an early `isinstance` guard, a noop or degraded implementation | S1 S2 S3 S4 S5 S7 S8 |
-| touches tests, or adds a large `hyperloom/` module with no matching test file | T1 T2 T3 T6 |
+| touches tests, or adds a large `hyperloom/` or `examples/multi-run/` module with no matching test file | T1 T2 T3 T6 |
 | touches async code, a lock, a subprocess, a poll or retry loop, a per-candidate step, a timeout or a budget | P1 P2 P3 P6 |
 | touches a metric, score, speedup or gain denominator, or a threshold compared against a number this repo did not produce | M1 M2 M3 |
 | matches or selects by name: substring, `startswith`, `fnmatch`, a first-wins loop, a dedup/grouping/sort key, or an LLM backend, model or credential choice | D5 D6 D7 |
@@ -82,8 +82,8 @@ the rules listed. Rows overlap; a rule listed twice is read once.
 | adds a new module, or adds methods, fields or imports to a module or class already over a size trigger | A5 |
 | extracts a function from a long one, or cites the complexity or size trigger as the reason for a split | A6 |
 | branches on a framework, backend, arch, decision, status or phase name, or adds a dict keyed by one | A7 |
-| carries a `baseline-raise` label in `meta.txt`, waiving the `code-metrics` gate, and adds or widens a `def`/`async def` under `hyperloom/` outside `tests/` | D12 D14 |
-| adds a `def` or `async def` under `hyperloom/`, or adds a parameter to one | A8 |
+| carries a `baseline-raise` label in `meta.txt`, waiving the `code-metrics` gate, and adds or widens a `def`/`async def` under `hyperloom/` or `examples/multi-run/` outside `tests/` | D12 D14 |
+| adds a `def` or `async def` under `hyperloom/` or `examples/multi-run/`, or adds a parameter to one | A8 |
 | adds a function whose body is one forwarding call | A12 |
 | adds an `isinstance`/`is None`/`or {}` guard on an internal value, a renaming local, or an `except ...: raise` | A13 |
 | adds or renames a function, parameter, module binding or import alias | A14 |
@@ -183,10 +183,10 @@ opened for stays live.
 
 **Severity:** blocking
 **Fires when:** `title.txt` or a commit subject is typed `refactor`, or the body gives simplification, complexity or structure as the reason, and `numstat.txt` shows the diff adding more production lines than it deletes.
-**The rule:** count `src/` and `hyperloom/` paths outside a `tests/` directory from `numstat.txt`; added minus deleted is the number, and it goes on the card beside the mechanism the change removed. A refactor that grows production code has to name what it took away -- a branch, a state, a copy, a layer -- and a new helper, a new module or a named unit around existing code is not that. `AGENTS.md` *Simplify by removing a mechanism* is the bullet. The comparison that settles it is the delete-first alternative: what the same goal costs when the duplicated or dead code goes first, which is frequently negative where the PR is positive.
+**The rule:** count `src/`, `hyperloom/` and `examples/multi-run/` paths outside a `tests/` directory from `numstat.txt`; added minus deleted is the number, and it goes on the card beside the mechanism the change removed. A refactor that grows production code has to name what it took away -- a branch, a state, a copy, a layer -- and a new helper, a new module or a named unit around existing code is not that. `AGENTS.md` *Simplify by removing a mechanism* is the bullet. The comparison that settles it is the delete-first alternative: what the same goal costs when the duplicated or dead code goes first, which is frequently negative where the PR is positive.
 **Seen in:** no single PR -- a window of thirteen. The seven refactors a card cleared with no finding landed at net +395 (#2010), +260 (#2014), +116 (#2016), +109 (#2018), +27 (#2012), +24 (#2007) and +13 (#2009) production lines; the six a human sent back over the same weeks landed at net -184 (#2019), -134 (#2020), -94 (#1961), -73 (#1992), -43 (#1998) and -26 (#1964). Same authors, same kind of change; the variable was whether anyone counted. #2046 went from +40 lines and 7 new functions to +0 once the count was asked for.
 **Not a finding when:** the body states the net figure and the mechanism removed, and the growth is a stated one-off -- a split that deletes a duplicated copy at a second site in the same diff, or a staged first half whose follow-up the body names.
-**Evidence:** `$WORK/netlines.txt` -- `net:` is the number, already summed over `src/` and `hyperloom/` paths outside `tests/`; `$WORK/body.txt` for the mechanism the PR claims to remove.
+**Evidence:** `$WORK/netlines.txt` -- `net:` is the number, already summed over `src/`, `hyperloom/` and `examples/multi-run/` paths outside `tests/`; `$WORK/body.txt` for the mechanism the PR claims to remove.
 **Report as:** `E3 -- refactor adds <N> net production lines and removes no mechanism; <alternative> reaches the same state at <M>`
 
 ### E4 -- Fix where the input is admitted, not where it finally breaks
@@ -300,7 +300,7 @@ opened for stays live.
 ### X1 -- The description must state every observable effect in the diff
 
 **Severity:** blocking
-**Fires when:** a non-test file under `hyperloom/**/*.py` changes and `body.txt` names no operator-visible effect and claims no exemption, or it names one and the diff carries further effects it does not mention.
+**Fires when:** a non-test file under `hyperloom/**/*.py` or `examples/multi-run/**/*.py` changes and `body.txt` names no operator-visible effect and claims no exemption, or it names one and the diff carries further effects it does not mention.
 **The rule:** A description covering only part of the diff counts as missing, in particular when it omits the step carrying the destructive or operator-visible side effect -- a forced full rebuild, a removed fallback, a renamed exported field, a newly populated report bucket, a new failure mode. It is verified against the diff, not against the PR title, and it states the new observable state and what the old behaviour cost, rather than restating the change. `AGENTS.md` makes the statement mandatory and the release cut aggregates these descriptions into the GitHub release, so an omission here is lost for good; the completeness test is the reviewer's addition.
 **Seen in:** PR #1532 -- the entry omitted the KERNEL-entry audit, the one step that forces a full JIT rebuild for the operator. Raised then against the `CHANGELOG.md` entry, which #1589 retired in favour of the description carrying the same obligation.
 **Not a finding when:** every changed path is under `docs/`, `*.md`, `*.rst` or a `tests/` directory, or the PR body names the exemption it claims (pure refactor, nothing operator-observable) and the diff supports that claim.
@@ -340,7 +340,7 @@ opened for stays live.
 ### X5 -- A new operator knob must land in the reference docs, the env template, the prompts and the launcher argv
 
 **Severity:** blocking
-**Fires when:** an added line matches `os\.environ(\.get)?[\[\(]\s*['"][A-Z][A-Z0-9_]{2,}` or `add_argument\(\s*['"]--` for a name absent from the base tree, or `files.txt` touches `hyperloom/program/hyperloom/cli/**`.
+**Fires when:** an added line matches `os\.environ(\.get)?[\[\(]\s*['"][A-Z][A-Z0-9_]{2,}` or `add_argument\(\s*['"]--` for a name absent from the base tree, or `files.txt` touches `examples/multi-run/hyperloom/cli/**`.
 **The rule:** Nothing enforces the sync between `os.environ` keys and `docs/reference/environment-variables.md` / `.env.template`, so the reviewer is the gate. Each new env var or flag is one of two kinds and the PR must say which: operator-facing config, documented with its unset default, or internal subprocess handoff, deliberately undocumented. An added or renamed flag must also reach the launcher that assembles the argv, the SKILL.md and examples that tell the agent to use it, and the how-to docs. Whether the knob should exist at all is `AGENTS.md`'s question, not this rule's.
 **Seen in:** PR #1472 -- `docs/reference/environment-variables.md`, touched by the same PR, still said `OPENAI_BASE_URL` was required together with `OPENAI_API_KEY`.
 **Not a finding when:** the variable is only written by a parent process and read by its own child (pure subprocess handoff) and the PR says so, or the flag is already present in the base tree and only its default moved.
@@ -421,7 +421,7 @@ lines added against <M> code lines`
 ### T2 -- Coverage may not be quietly reduced, and deleted end-to-end tests must be migrated
 
 **Severity:** blocking
-**Fires when:** a deleted line matches `^\-\s*(async\s+)?def test_`, a test file is deleted, an existing test's `range\(\d+`, iteration count or timing constant changes, an `@pytest.mark.targeted_build_e2e` is removed, or `numstat.txt` shows a new `hyperloom/**` module over 300 added lines with no path in `testfiles.txt`.
+**Fires when:** a deleted line matches `^\-\s*(async\s+)?def test_`, a test file is deleted, an existing test's `range\(\d+`, iteration count or timing constant changes, an `@pytest.mark.targeted_build_e2e` is removed, or `numstat.txt` shows a new `hyperloom/**` or `examples/multi-run/**` module over 300 added lines with no path in `testfiles.txt`.
 **The rule:** Edits to existing tests preserve the amount of work exercised: a loop rewrite that cuts iterations while the assertions stay unchanged is a silent loss -- the test still goes green while verifying much less. When a PR deletes tests along with the code they covered, the deleted test is named and something picks up its scenario at the same depth; a real end-to-end test replaced by tests that stub the expensive step is a coverage loss, not a migration. A large new module performing privileged or security-relevant actions needs at least a pure-function test for its decision logic, whatever the convention of its directory. `docs/contributing/style-guide.md` requires a replacement test to carry the original's contract and failure-mode assertions across and to keep them in the default CI selection, from which the `*_e2e` markers are excluded; T2 is the check that the PR did so, because the 90% floor cannot show that a specific assertion survived.
 **Seen in:** PR #1475 -- a loop change cut the exercised work 12.5x with the assertions untouched, so the loss was invisible in a green run.
 **Not a finding when:** the deleted tests covered code deleted in the same PR and no surviving route reaches that scenario, or the iteration count moved because the production loop bound moved with it.
@@ -497,7 +497,7 @@ constants in `tune_context` -- left the gemm_tune suite exactly as green as the 
 **Not a finding when:** the property cannot be observed at runtime and the test's docstring says
 it is a source-level rule -- T5's AST ordering check, an import boundary import-linter cannot
 express, a repo-wide banned shape such as
-`hyperloom/program/hyperloom/specialist/launch/tests/test_no_falsy_budget_tests.py`; or the text is itself
+`examples/multi-run/hyperloom/specialist/launch/tests/test_no_falsy_budget_tests.py`; or the text is itself
 the contract: documented CLI output, a persisted field, a prompt key a parser reads.
 **Evidence:** over the changed tests at the head, then break the behaviour a hit names locally and
 confirm the test still passes:
@@ -1002,7 +1002,7 @@ publishes it and is untouched, so <other reader>:<line> still resolves it as <ol
 
 **Severity:** blocking
 **Fires when:** `meta.txt` carries a `label: baseline-raise` line, which waives the `code-metrics` job, and the
-diff adds a `def` or `async def` under `hyperloom/` outside a `tests/` directory, or adds branches to an
+diff adds a `def` or `async def` under `hyperloom/` or `examples/multi-run/` outside a `tests/` directory, or adds branches to an
 existing one. Without that label the job already fails this ceiling on the files the PR touches and
 reports the two numbers itself, so the rule stays silent: re-measuring a green gate produced 22
 verdict lines and no finding across 23 recorded reviews.
@@ -1011,7 +1011,7 @@ function that reads long is not the same claim. Run the ceiling against the chan
 head, then against the same paths at `base.txt`, and match per function name:
 
 ```bash
-radon cc -s -n D $(cut -f3 "$WORK/numstat.txt" | grep '^hyperloom/.*\.py$' | grep -v '/tests/')
+radon cc -s -n D $(cut -f3 "$WORK/numstat.txt" | grep -E '^(hyperloom|examples/multi-run)/.*\.py$' | grep -v '/tests/')
 
 git show "$(cat "$WORK/base.txt")":<path> > "$WORK/base-<name>.py"
 radon cc -s -n D "$WORK/base-<name>.py"
@@ -1073,7 +1073,7 @@ resolves this shape -- reuse it`
 
 **Severity:** blocking
 **Fires when:** `meta.txt` carries a `label: baseline-raise` line, which waives the `code-metrics` job, and the
-diff adds a `def` or `async def` under `hyperloom/` outside a `tests/` directory, or adds a parameter to
+diff adds a `def` or `async def` under `hyperloom/` or `examples/multi-run/` outside a `tests/` directory, or adds a parameter to
 an existing one. Without that label the job already fails this limit on the files the PR touches,
 so the rule stays silent; it fired on none of 9 adjudications in the recorded reviews.
 **The rule:** measure, do not estimate. A first parameter named `self`/`cls` does not count; every
@@ -1167,7 +1167,7 @@ that a shape defect causes is still blocking, under the C or S rule it breaks, n
 **The rule:** code that would read the same in any project is a utility, and a utility has one home: `hyperloom_common` when more than one shipped package needs it, `hyperloom.common` when only the optimizer does. A generic helper that gets its second caller moves there, not beside the first caller, because a utility parked in an upper-layer business package forces every lower-layer reuser into an upward import (A2). The converse holds too: once a module named for a mechanism also knows benchmark timeouts and server-log markers, it is a business module with a misleading name, and lower layers that need the business half end up importing a "utility" module from the orchestrator. Lift the generic half into `common`, and give the business half a module named for its job, at the lowest layer that needs it.
 **Seen in:** PR #1611 -- "move the unified-diff parser out of the framework agent ... The canonical location is now common/ since the module has no framework-agent imports" (`hyperloom_common/unified_diff.py`). PR #1655 -- "common/github_urls.py: new module with public repo_slug() extracted from sources/_shared._repo_slug. The function was a pure GitHub-URL parser with no dependency on the PR-source backend layer". `rounds/subprocess_kill.py` -- named for process killing, it holds `subprocess_kill.py::kill_my_spawned_server` next to `::resolve_benchmark_timeouts`, `::server_log_death_excerpt` and `::stamp_server_ready`, and imports `subprocess_kill.py::parse_server_log_throughput` from `.bypass_analysis`. `inference_optimizer/cli/preflight.py::_emit_preflight_diagnostics` and `inference_optimizer/cli/__init__.py::_run_optimize` import the business function `resolve_benchmark_timeouts` upward out of it. PR #1348 (`orchestrator/kernel/gemm_shape_coverage.py::_safe_mtime`) and PR #1408 (`orchestrator/kernel/controller_submit.py::_read_json`) added copies beside `hyperloom_common/io.py::safe_mtime` and `hyperloom_common/jsonio.py::read_json` -- the D10 half, cited to show the drift this rule prevents.
 **Not a finding when:** the helper must run standalone or be injected as source text (an operator script under `scripts/`, which runs on hosts with no Hyperloom install; `measure/runner/import_origin_hook.py`, copied into a server's `site` directory as `sitecustomize.py`); the local version has a different contract and its name says so (the deleted Magpie script patcher's `atomic_write_text` added a log prefix and returned bool); the helper's semantics depend on business constants; it is a private three-line helper with a single caller and no `common` equivalent; the module is named for one business mechanism and every function serves it (`build_runtime/build_utils.py`); the business word appears only in a message or docstring.
-**Evidence:** `$WORK/diff.txt` for the added function or import; `git grep` over `hyperloom/libs/hyperloom_common` and `hyperloom/program/hyperloom/common` for an existing export of the same shape; the module's other importers for which layer needs it.
+**Evidence:** `$WORK/diff.txt` for the added function or import; `git grep` over `hyperloom/libs/hyperloom_common` and `examples/multi-run/hyperloom/common` for an existing export of the same shape; the module's other importers for which layer needs it.
 **Report as:** `A3 <file>:<line> -- <generic helper|business code> in <utility|business> module <module>; move <name> to <common module|module named for its job>`
 
 ### A4 -- Ask the owner: no navigation through a collaborator's collaborators, and logic beside the state it reads
@@ -1213,7 +1213,7 @@ that a shape defect causes is still blocking, under the C or S rule it breaks, n
 ### A8 -- No parameter only tests vary, and no flag argument added to a function that already exists
 
 **Severity:** blocking (`AGENTS.md` *Code shape*: "no flag argument that selects between two bodies"; "no parameter that is derivable, unread or set only by tests"). Narrowed to what no gate measures, which is not the same scope for both shapes. The flag argument is reported by `scripts/code_metrics_design.py::flag_argument_problems`, but only on a function absent from the base tree (it walks `change.new_functions()`), so this rule keeps the flag added to a function that already existed. The test-only parameter is measured by nothing, on any function: `pyproject.toml` selects no `ARG` rule; vulture reports a parameter no body reads, not a read one whose only non-default caller is a test; and `_selecting_flag` (`code_metrics_design.py:405-410`) matches only a body whose first statement is `if <flag>:` ending in `return` or `raise`, which a test seam usually is not. So the two shapes below carry different triggers -- do not read the first one's limit onto the second.
-**Fires when:** the diff adds a `def` or `async def` under `hyperloom/` outside a `tests/` directory, or adds a parameter to one, and the parameter is either (a) a `bool` or two-value `Literal` whose first use is `if <param>:` ending in `return`, with a production caller that also passes dummies (`""`, `0`, `None`) for parameters only the other body reads -- this shape where the function exists at the merge base, the gate having the rest, or on any function when `meta.txt` carries a `label: baseline-raise` line, which waives the gate's finding; or (b) one that only tests set to a non-default value, on any function, new or widened alike.
+**Fires when:** the diff adds a `def` or `async def` under `hyperloom/` or `examples/multi-run/` outside a `tests/` directory, or adds a parameter to one, and the parameter is either (a) a `bool` or two-value `Literal` whose first use is `if <param>:` ending in `return`, with a production caller that also passes dummies (`""`, `0`, `None`) for parameters only the other body reads -- this shape where the function exists at the merge base, the gate having the rest, or on any function when `meta.txt` carries a `label: baseline-raise` line, which waives the gate's finding; or (b) one that only tests set to a non-default value, on any function, new or widened alike.
 **The rule:** a signature states the callee's real inputs once. A flag that selects a behaviour is two functions sharing a name: split them, so neither caller supplies dummies for the other branch. A parameter varied only by tests is plumbing the change introduced -- the production path has one value, so the parameter is a seam for the test rather than an input, and the branch it guards is untested in the shape production runs. Parameter count alone is not this rule's finding: D14 counts, and this rule names which parameter goes.
 **Seen in:** PR #1660 -- "The partial flush's partial flag had no caller that passed False" and "write_reports=False, passed only by tests", both on functions that already existed; the same PR's 28-parameter `_sweep_one_arm_single_server` is D14's and A4's, not this rule's.
 **Not a finding when:** the function is a CLI entry point whose parameters are the operator's flags; the bool tunes a detail inside one behaviour (`verbose`, `exist_ok`); the parameter is an existing test seam on the merge base; the diff only forwards an existing parameter; the parameter is required by a Protocol or callback signature, or keeps the call shape of a sibling implementation of one interface that reads it, as `hyperloom/rulegate/rules.py::InferenceXRule.first` does with `root` for `AgentXRule.first` in the same file; or, for shape (a) alone, the function is new at this head on a PR with no `baseline-raise` label, where `flag_argument_problems` decides it -- a labelled PR waives that finding (`FLAG_ARGUMENT` is not in the gate's `ADVISORY` set), so shape (a) returns here; shape (b) has no exemption either way.
@@ -1444,7 +1444,7 @@ landed on `main` after this one forked can add a file importing the old name, wh
 importing.
 **Not a finding when:** the symbol is new in this PR and has no callers outside it, or the enumeration was run
 and the card states its scope.
-**Evidence:** `git grep -ln '<symbol>' -- hyperloom` against `$WORK/files.txt` -- any file in the first list and not
+**Evidence:** `git grep -ln '<symbol>' -- hyperloom examples/multi-run` against `$WORK/files.txt` -- any file in the first list and not
 the second is a caller the diff did not visit. Run it once per reshaped symbol and once for the function a moved
 call now sits inside: a test driving the entry point names neither half of a split. For a moved or deleted
 symbol, run it again against the merge:

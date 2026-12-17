@@ -136,7 +136,7 @@ arbor = "hyperloom.specialist.arbor_adapter:ADAPTER"
 include-package-data = false
 
 [tool.setuptools.packages.find]
-where = ["hyperloom/program", "hyperloom/libs", "hyperloom/workload/agentx"]
+where = ["examples/multi-run", "hyperloom/libs", "hyperloom/workload/agentx"]
 # Test trees are not part of the distribution: their fixture data is not
 # package-data, so a shipped copy could never run. Singular/gerund spellings
 # are covered too; test_packaging_lint.py fails if a new one escapes.
@@ -217,16 +217,24 @@ inference_suite = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 # One recursive glob covers every package's tests/ directory under hyperloom/ --
-# every package alike.
+# every package alike. The hyperloom package is in examples/multi-run, which has
+# an entry of its own.
+# The order of the entries is the order the suite runs in, and it is held as it
+# was while that package was below hyperloom/: the library's tests, the
+# package's, then the rest below hyperloom/. That is why the library's folder is
+# named before the glob that also reaches it: pytest takes a folder it is given
+# twice once. Do not sort or merge the entries.
 # ``scripts/tests`` is listed separately because the operator scripts sit
 # outside the package on purpose -- they have to run on hosts with no Hyperloom
-# install -- so the glob above cannot reach them, and without this line their
+# install -- so the globs above cannot reach them, and without this line their
 # tests are collected by nobody and fail in silence.
 testpaths = [
+    "hyperloom/libs/**/tests",
+    "examples/multi-run/**/tests",
     "hyperloom/**/tests",
     "scripts/tests",
 ]
-pythonpath = ["hyperloom/program", "hyperloom/libs", "hyperloom/workload/agentx", ".", "scripts"]
+pythonpath = ["examples/multi-run", "hyperloom/libs", "hyperloom/workload/agentx", ".", "scripts"]
 markers = [
     "targeted_build_e2e: end-to-end tests that run a real AITER compile on a ROCm host; skip with '-m \"not targeted_build_e2e\"' in CI.",
     "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"' in CI.",
@@ -241,7 +249,7 @@ branch = false
 relative_files = true
 source = [
     "hyperloom/libs/hyperloom_common",
-    "hyperloom/program/hyperloom",
+    "examples/multi-run/hyperloom",
     "hyperloom/workload/agentx/inference_suite",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
@@ -259,11 +267,11 @@ omit = [
     # denominator they stay out of, not the suite.
     "scripts/*",
     # quantization_agent CLI driver (argparse entrypoint).
-    "hyperloom/program/hyperloom/agents/quantization/cli.py",
+    "examples/multi-run/hyperloom/agents/quantization/cli.py",
     # lm-eval model class, imported only inside the eval process; CI does not install lm-eval.
     "hyperloom/workload/agentx/inference_suite/eval/model.py",
     # Operator CLIs, not library code.
-    "hyperloom/program/hyperloom/host_setup/check.py",
+    "examples/multi-run/hyperloom/host_setup/check.py",
 ]
 
 [tool.coverage.report]
@@ -437,7 +445,7 @@ ignorelist = ["aiter"]
 # C901 (mccabe) stays off: the style guide's complexity trigger (10) and the
 # code-metrics gate's ceiling (20) are counted with radon, which also counts every
 # and / or, ternary, comprehension and assert. Measure on demand:
-#   radon cc -s -n C hyperloom/program/hyperloom
+#   radon cc -s -n C examples/multi-run/hyperloom
 
 [tool.ruff.lint.per-file-ignores]
 # Tests re-import inside function bodies (E402), redefine fixtures (F811), and
@@ -450,7 +458,7 @@ ignorelist = ["aiter"]
 # These call the root logger directly; a root-level call configures logging on
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.
-"hyperloom/program/hyperloom/model_facts/model_config_utils.py" = ["LOG015"]
+"examples/multi-run/hyperloom/model_facts/model_config_utils.py" = ["LOG015"]
 
 # Markdown formatting in Ruff is still preview/experimental; keep ``ruff format``
 # scoped to Python so CI ``ruff format --check`` does not rewrite docs/skills.
@@ -459,7 +467,7 @@ exclude = ["**/*.md", "**/*.rst"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["hyperloom/libs/hyperloom_common", "hyperloom/program/hyperloom", "hyperloom/workload/agentx/inference_suite"]
+files = ["hyperloom/libs/hyperloom_common", "examples/multi-run/hyperloom", "hyperloom/workload/agentx/inference_suite"]
 exclude = [
     ".*/tests/.*",
     "build",
