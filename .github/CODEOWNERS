@@ -37,7 +37,7 @@
 /hyperloom/program/hyperloom/trace_analysis/                    @AMD-AGI/SaFE
 
 # InferenceSuite
-/hyperloom/workload/agentx/inference_suite/                     @AMD-AGI/SaFE
+/examples/agentx/inference_suite/                               @AMD-AGI/SaFE
 
 # GEAK interface
 /hyperloom/program/hyperloom/specialist/geak_interface.py       @yueliu14 @chao-xu-spec @AMD-AGI/SaFE
