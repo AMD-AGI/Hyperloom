@@ -28,10 +28,12 @@ _COMMANDS: dict[str, tuple[str, str]] = {
 }
 
 # Commands of 1.x that 2.0 will have, and that are not built in this tree yet: command -> one-line help.
-# `run` is one: 2.0 runs several branches of work as a flow of the workflow, not as 1.x's session of branches.
+# `run` is one: 2.0 runs several branches of work as a flow of the workflow, not as 1.x's session of branches,
+# which 1.x starts with `hyperloom-multibranch run`.
 _LATER: dict[str, str] = {"run": "Run several branches of work at once, as a flow of the workflow"}
 
-# Commands of 1.x that 2.0 leaves out.
+# Commands of 1.x that 2.0 leaves out. `final-only` and `review` are `hyperloom-multibranch`'s in 1.x; the answer
+# of each gives 1.x's name for it (``not_carried.IN_ONE_X``).
 _NOT_CARRIED: tuple[str, ...] = ("final-only", "review", "hosted")
 
 # ``hyperloom session <command>``: the same three cases.
@@ -50,7 +52,11 @@ def _usage() -> str:
     lines += [f"  {name:<12}{help_} (not in 2.0 yet)" for name, help_ in _LATER.items()]
     lines.append(f"  {'session':<12}Inspect a session: {', '.join(_SESSION_COMMANDS)}")
     lines += ["", "Run 'hyperloom <command> --help' for the options of a command."]
-    lines += ["", f"Commands of Hyperloom 1.x that 2.0 does not have: {', '.join(_NOT_CARRIED)}."]
+    left_out = [
+        f"{name} (1.x: {one_x})" if (one_x := not_carried.IN_ONE_X.get(f"hyperloom {name}")) else name
+        for name in _NOT_CARRIED
+    ]
+    lines += ["", f"Commands of Hyperloom 1.x that 2.0 does not have: {', '.join(left_out)}."]
     return "\n".join(lines)
 
 

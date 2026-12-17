@@ -356,6 +356,25 @@ def test_the_upgrade_page_names_every_command_2_0_does_not_have_yet():
     assert set(re.findall(r"`hyperloom ([a-z][a-z-]*)`", _section(text, heading))) == set(cli._LATER)
 
 
+def test_the_upgrade_page_gives_1_x_s_own_name_where_a_command_s_answer_does():
+    """A command Hyperloom 1.x has under another name: the page gives that name where it speaks of the command, as
+    the command's one line does. Without it a reader installs 1.x and finds no command of the name on the page."""
+    text = UPGRADE.read_text(encoding="utf-8")
+    rows = {
+        row.split("|")[1].strip().strip("`"): row
+        for row in _section(text, "## Commands 2.0 does not have").splitlines()
+        if row.startswith("| `")
+    }
+    later = _section(text, "## A command 2.0 does not have yet") if cli._LATER else ""
+    assert not_carried.IN_ONE_X, "the answers give another name for no command: this test holds nothing"
+    lost = [
+        typed
+        for typed, one_x in not_carried.IN_ONE_X.items()
+        if f"`{one_x}`" not in (later if typed.removeprefix("hyperloom ") in cli._LATER else rows.get(typed, ""))
+    ]
+    assert lost == []
+
+
 def test_a_command_the_upgrade_page_says_2_0_adds_is_one_the_front_door_has():
     section = _section(UPGRADE.read_text(encoding="utf-8"), "## A command 2.0 adds")
     added = set(re.findall(r"`hyperloom ([a-z][a-z-]*)", section))

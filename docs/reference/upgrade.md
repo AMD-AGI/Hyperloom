@@ -133,18 +133,19 @@ A command line that gives one of these ends with exit code 2 and one line for ea
 ## A command 2.0 does not have yet
 
 `hyperloom run` runs several branches of work at once. 2.0 will have it, as a flow of its workflow, and it is
-not built yet: the command answers with one line that says so and exit code 2, and the line names how to get
-the Hyperloom that has it.
+not built yet: the command answers with one line that says so and exit code 2. Hyperloom 1.x starts such a run
+with `hyperloom-multibranch run`, and the line gives that name and how to get the Hyperloom that has it.
 
 ## Commands 2.0 does not have
 
 Each answers with one line and exit code 2, so a script that calls one stops at once. The line names how to get
-the Hyperloom that has the command: `pip install "hyperloom-inference-optimizer<2"`.
+the Hyperloom that has the command: `pip install "hyperloom-inference-optimizer<2"`. Two of them are commands of
+`hyperloom-multibranch` in Hyperloom 1.x, and their line gives that name too.
 
 | Command | In Hyperloom 1.x |
 | --- | --- |
-| `hyperloom final-only` | the last step of a run of several branches |
-| `hyperloom review` | the review between a run's map and its branches |
+| `hyperloom final-only` | the last step of a run of several branches: `hyperloom-multibranch final-only` |
+| `hyperloom review` | the review between a run's map and its branches: `hyperloom-multibranch review` |
 | `hyperloom hosted` | the hosted entry |
 | `hyperloom-multibranch` | the console script of the runs with several branches |
 

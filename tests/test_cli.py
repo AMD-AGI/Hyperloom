@@ -89,6 +89,40 @@ def test_a_command_2_0_leaves_out_says_so_and_exits_2(command, capsys):
     assert "yet" not in err
 
 
+@pytest.mark.parametrize(
+    "command,one_x",
+    [
+        ("run", "hyperloom-multibranch run"),
+        ("final-only", "hyperloom-multibranch final-only"),
+        ("review", "hyperloom-multibranch review"),
+        ("hosted", None),
+    ],
+)
+def test_the_answer_gives_1_x_s_own_name_for_a_command_it_has_under_another(command, one_x, capsys):
+    """The answer sends a user to the 1.x install. In Hyperloom 1.x a run of several branches, its last step and
+    its review are commands of ``hyperloom-multibranch``: a line that did not say so would leave the user looking
+    for the command under the name that was typed. ``hosted`` is ``hyperloom``'s in 1.x, and its line names no
+    other command."""
+    assert cli.main([command]) == 2
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and not_carried.ONE_X in err
+    if one_x is None:
+        assert "hyperloom-multibranch" not in err and "Hyperloom 1.x does:" in err
+    else:
+        assert f"Hyperloom 1.x has it as `{one_x}`" in err and "Hyperloom 1.x does:" not in err
+
+
+def test_every_other_name_is_for_a_command_the_table_answers_for_and_the_usage_gives_it():
+    """A name for a command 2.0 has built, or never answered for, would be a line nobody is given."""
+    answered = {f"hyperloom {command}" for command in (*cli._LATER, *cli._NOT_CARRIED)}
+    assert set(not_carried.IN_ONE_X) <= answered
+    assert all(one_x.startswith("hyperloom-multibranch ") for one_x in not_carried.IN_ONE_X.values())
+    left_out = cli._usage().split("Commands of Hyperloom 1.x that 2.0 does not have: ")[1]
+    assert left_out == (
+        "final-only (1.x: hyperloom-multibranch final-only), review (1.x: hyperloom-multibranch review), hosted."
+    )
+
+
 def test_conc_sweep_is_a_command_of_2_0_and_takes_a_session(tmp_path, capsys):
     """In 1.x the command swept a session of several branches. In 2.0 it sweeps a finished campaign's session."""
     assert "conc-sweep" in cli._usage().split("Commands of Hyperloom 1.x")[0]
@@ -133,6 +167,7 @@ def test_run_is_a_command_2_0_will_have_and_says_not_yet(capsys):
     assert cli.main(["run", "--session-dir", "/x"]) == 2
     err = capsys.readouterr().err
     assert err == not_carried.line("hyperloom run", yet=True) + "\n" and " yet;" in err
+    assert "`hyperloom-multibranch run`" in err, "1.x's own name for it"
     usage = cli._usage()
     assert "  run         " in usage.split("Commands of Hyperloom 1.x")[0] and "(not in 2.0 yet)" in usage
     assert "run" not in cli._NOT_CARRIED
