@@ -240,8 +240,13 @@ install_hyperloom() {
     || { log "ERROR: wheel install failed (see $ROOT/pip-install.log)"; return 1; }
 }
 
+# Writes the runner's keys with this start's values (a passthrough key unset this
+# time is dropped) and keeps every other line of an existing .env: a rerun of the
+# attempt reuses the workspace and its agent.log, and finds setup's lines here.
+# Read first and written in place, so only .env ever holds the key the EXIT trap scrubs.
 write_dotenv() {
-  local k
+  local k old=""
+  [ -f "$ENV_FILE" ] && old="$(cat "$ENV_FILE")"
   ( umask 077
     {
       echo "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"
@@ -256,7 +261,10 @@ write_dotenv() {
       echo "HYPERLOOM_RUN_MODE=baremetal"
       echo "FRAMEWORK=${BACKEND}"
       echo "MODEL_PATH=${MODEL_PATH}"
-    } > "$ENV_FILE"
+    } | awk -F= -v passthrough="$PASSTHROUGH_KEYS" '
+      BEGIN { split(passthrough, keys, " "); for (i in keys) owned[keys[i]] = 1 }
+      NR == FNR { owned[$1] = 1; print; next }
+      !($1 in owned)' - <(printf '%s' "$old") > "$ENV_FILE"
   )
 }
 
@@ -288,8 +296,8 @@ DEMO_RESUME_NUDGE='Your previous turn ended without leaving a running hyperloom 
 # `setup complete: ...`") is not a report. The installer
 # has finished when .env holds HYPERLOOM_FRAMEWORK_ENV: only write_runtime_dotenv
 # in install_baremetal.sh writes that key, as the last step of a successful
-# install (--install-framework none included), and write_dotenv never does, so
-# its FRAMEWORK line cannot stand in for a setup that failed.
+# install (--install-framework none included), and write_dotenv only keeps it from
+# an earlier start, so its FRAMEWORK line cannot stand in for a setup that failed.
 setup_state() {
   grep -qiE "^[[:space:]]*[\`*]*setup complete: (baremetal|docker)/${BACKEND}[\`*]*[[:space:]]*\$" "$AGENT_LOG" || return 0
   if grep -q '^HYPERLOOM_FRAMEWORK_ENV=' "$ENV_FILE"; then echo complete; else echo unfinished; fi
