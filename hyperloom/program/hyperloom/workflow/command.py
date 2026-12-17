@@ -17,7 +17,7 @@ takes and leaves). A session that starts from an enablement's base launch, and i
         "config": {"argv": ["--model", "/models/m"], "enablement_out": "/data/repair"}},
        {"id": "session", "kind": "session", "needs": "repair",
         "config": {"argv": ["--model", "/models/m", "--reference-script", "/data/repair/handover/base_launch.json"]}},
-       {"id": "sweep", "kind": "sweep", "needs": "session", "config": {}}]}
+       {"id": "sweep", "kind": "sweep", "needs": "session", "config": {"concs": [16, 64]}}]}
 
 - **The steps run in their order,** each once, on the nodes the flow names, each by the flow's launch line. A step
   that ``needs`` an earlier one does not run when that one failed.

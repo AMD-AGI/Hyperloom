@@ -50,6 +50,8 @@ session:
   runs whatever the steps before it did.
 - **A flow can be written before any step has run:** a step finds what the one before it left at a path the flow
   file names, or in the folder of the step it needs.
+- **The flow above is a file of the repository,** with two more: `examples/workflow-defs/` of a checkout. Copy one
+  to where the run's record should be, and put your paths in.
 
 ## The kinds of step
 
@@ -82,7 +84,7 @@ Runs `hyperloom quantize`, with nobody to ask (`--interactive off`).
 | `workspace` | Where the command writes its runs |
 | `quark_root` | The AMD Quark checkout; `QUARK_ROOT` of the environment when not named |
 | `acceptable_eval_gap`, `max_requantize_attempts` | The command's options of those names |
-| `model_link` | A path at which the step leaves a link to the quantized model, for the next step's `--model` |
+| `model_link` | A path at which the step leaves a link to the quantized model, for the next step's `--model`. Name the link after the model: a session takes the model's name from the last part of the path |
 | `allow_partial` | `false` makes a partial result fail the step; `true`, the default, lets the flow go on |
 
 - **Leaves:** `status` (the command's: `success`, `partial` or `failed`), `quantized_model_dir`, `model_link`,
