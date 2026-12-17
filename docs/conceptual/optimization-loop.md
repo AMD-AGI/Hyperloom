@@ -84,6 +84,35 @@ A specialist that crashes is restarted on its branch; one that ends idle again a
 again, or gives up, is stopped and its slot freed. The commits it made stay on
 the blackboard, so the integrator may still merge them.
 
+### Autonomous agents between measurements
+
+On a local single-GPU TP=1 session, set `HYPERLOOM_SHARE_MEASUREMENT_CARDS=1`
+on the host to let an autonomous branch (`--autonomous-agent`, for example
+GEAK) borrow the GPU only while no test is running, queued or submitting.
+Sharing is off by default. A queued test reclaims the GPU even when the
+agent submitted the test itself. The test waits outside its execution
+timeout until the sandbox stops and the driver confirms the card is free.
+
+A GEAK checkout declaring `SCHEMA_VERSION = 2` and
+`SEARCH_CHECKPOINT_VERSION = 1` runs with `--checkpoint-search` on the
+shared card. To use GEAK's standalone Node runtime, select the backend in
+the launch environment (for example, `GEAK_AGENT_BACKEND=claude`).
+Hyperloom does not switch backends. A serial search can continue from
+the last completed phase, head or kernel milestone; work interrupted
+within that unit may repeat.
+
+Only a new, valid `hyperloom-mb/geak-result.json.paused.json` from this
+handback lets Hyperloom request another idle grant. It waits without a GPU
+and uses `--resume-search` in the same checkout and workspace each time.
+Waiting counts against `HYPERLOOM_SHARED_AGENT_HOURS` (default three hours)
+and the original branch and search deadlines. GEAK verifies the checkpoint
+and handoff before continuing.
+
+An operator stop or a failed resume ends the search without a fresh launch.
+Older checkouts, the native runtime and searches without a checkpoint end
+on handback. Hyperloom still reads any final result GEAK flushes; a timeout
+result is not a checkpoint.
+
 ### How a candidate is judged
 
 Every test is held to the same rule, whoever submitted it:

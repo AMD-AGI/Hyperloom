@@ -35,7 +35,7 @@ from hyperloom.sandbox.socket import SandboxGone
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.contracts.blackboard.vocab import Conclusion, LeaseKind
-from hyperloom.contracts.toolbox import Backpressure, BranchLease, LeaseCharge, RequestRejected
+from hyperloom.contracts.toolbox import Backpressure, BranchLease, LeaseCharge, QueueState, RequestRejected
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.blackboard.records import BaselineRecord, JudgementWrite, ToolResultPointer
 from hyperloom.blackboard import LocalBlackboard
@@ -56,17 +56,18 @@ from hyperloom.specialist.agent_sessions import AgentSandboxes, LocalAgentSandbo
 from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.agent_session import BranchPlace
 from hyperloom.specialist.agent_manifest import AgentManifest
+from hyperloom.specialist.geak_interface import PAUSE_FILE, RUNNER
 from hyperloom.specialist.autonomous_session import (
     AGENT_DIR,
     MANIFEST_FILE,
     START_TABLES_DIR,
     WATCH_FILE,
     AutonomousSession,
-    KeepWatch,
     AutonomousSetup,
     collection_margin,
     without_file,
 )
+from hyperloom.specialist.keep_watch import KeepWatch
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.specialist.agent_spend import AgentSpend, transcript_dir
 from hyperloom.specialist.judging import NOTICE
@@ -96,9 +97,11 @@ from hyperloom.tests.agent_rig import (
     LocalSandbox,
     Toolbox,
     _aiter,
+    _committed,
     _replayed,
     _stand_in_repo,
     _until,
+    _write,
     install_stand_in,
 )
 
@@ -1575,6 +1578,375 @@ async def test_an_agent_in_component_mode_runs_to_the_deadline_on_the_commit_mb_
     assert root == json.loads((tmp_path / BRANCH / "session" / "agent-watch.json").read_text())["root"]
 
 
+async def test_an_agent_on_shared_cards_runs_for_the_shared_slot_not_to_the_branch_deadline(tmp_path: Path) -> None:
+    now = time.time()
+    rig = await _rig(
+        tmp_path, Component(keeps=(), tail=30.0), clock=lambda: now, deadline=now + 24 * 3600.0, start_seconds=0.2
+    )
+    rig.toolbox.remaining_cards = 0
+
+    await rig.session.preflight()
+    await rig.session.stop()
+
+    config = json.loads((tmp_path / BRANCH / "session" / AGENT_DIR / "src" / "campaign.json").read_text())
+    until = now + autonomous_session.SHARED_RUN_SECONDS
+    assert config["component"]["deadline"] == int(until - 0.5), "the agent plans for the slot it shares"
+    assert json.loads((tmp_path / BRANCH / "session" / WATCH_FILE).read_text())["until"] == until
+    assert any("shares the measurement cards" in note for note in await rig.notices())
+
+
+@pytest.mark.parametrize("finished", [True, False], ids=["exited", "own-test-queued"])
+async def test_an_agent_on_shared_cards_gives_them_back_before_its_keeps_are_measured(
+    tmp_path: Path, finished: bool
+) -> None:
+    rig = await _rig(tmp_path, Component(keeps=(256,), gap=0.1, tail=0.1 if finished else 60.0), start_seconds=0.2)
+    rig.toolbox.remaining_cards = 0
+    submit = rig.toolbox.submit_test
+
+    async def submit_while_held(request: TestRequest) -> str:
+        request_id = await submit(request)
+        await _until(lambda: rig.toolbox.released, "handback even if the import has not returned")
+        return request_id
+
+    await rig.session.preflight()
+    if finished:
+        await _until(lambda: rig.sandbox.processes[0].returncode == 0, "the agent to exit")
+    else:
+        rig.toolbox.submit_test = submit_while_held
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.requests, "the import")
+    await _until(lambda: rig.toolbox.released == ["L1"], "the shared cards back while the import waits for them")
+    assert not running.done()
+    await rig.toolbox_blackboard.write_result(result("r1"))
+    with pytest.raises(SessionFinished):
+        await asyncio.wait_for(running, 10)
+    assert any("a measurement is queued" in note for note in await rig.notices()) == (not finished)
+
+
+async def test_a_measurement_can_reclaim_a_shared_card_during_onboarding(tmp_path: Path) -> None:
+    rig = await _rig(tmp_path, Component(keeps=(), tail=60.0), start_seconds=60.0)
+    rig.toolbox.remaining_cards = 0
+    onboarding = asyncio.create_task(rig.session.preflight())
+    await _until(lambda: rig.sandbox.started, "the agent to start")
+    rig.toolbox.queued_elsewhere = 1
+    with pytest.raises(PreflightFailed, match="measurement is queued during onboarding"):
+        await asyncio.wait_for(onboarding, 10)
+    assert rig.toolbox.released == ["L1"] and rig.sandbox.stops == 1
+
+
+async def test_cancelling_a_shared_run_returns_its_card_before_the_runtime_drains_tests(tmp_path: Path) -> None:
+    rig = await _rig(tmp_path, Agent(keeps=(), tail=60.0))
+    rig.toolbox.remaining_cards = 0
+    await rig.session.preflight()
+    checks = rig.toolbox.queue_checks
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.queue_checks > checks, "the running agent's poll")
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    await rig.session.stop()
+    assert rig.toolbox.released == ["L1"] and rig.sandbox.stops == 1
+    await rig.session.release()
+    assert rig.toolbox.released == ["L1"]
+
+
+async def test_a_shared_agent_is_not_restarted_after_the_original_slot_expires(tmp_path: Path) -> None:
+    now = time.time()
+    rig = await _rig(tmp_path, Agent(keeps=(), exit=3, resume="sleep 60"), clock=lambda: now)
+    rig.toolbox.remaining_cards = 0
+    await rig.session.preflight()
+    with pytest.raises(SessionCrashed):
+        await asyncio.wait_for(rig.session.run(), 10)
+    await rig.session.stop()
+    now += autonomous_session.SHARED_RUN_SECONDS
+    with pytest.raises(SessionFinished):
+        await asyncio.wait_for(rig.restart().run(), 10)
+    assert len(rig.sandbox.started) == 1 and rig.toolbox.released == ["L1"]
+
+
+@pytest.mark.parametrize(("left", "grace"), [(600, 60), (7, 7)])
+async def test_the_local_stop_grace_is_bounded_by_one_minute_and_the_time_left_on_the_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, left: int, grace: int
+) -> None:
+    now = time.time()
+    rig = await _rig(tmp_path, Agent(keeps=(), tail=60.0), clock=lambda: now, deadline=now + 600)
+    rig.toolbox.remaining_cards = 0
+    monkeypatch.setattr(autonomous_session, "LocalAgentSandbox", LocalSandbox)
+    rig.sandbox.grace_seconds = 120.0
+    await rig.session.preflight()
+    now += 600 - left
+    rig.toolbox.queued_elsewhere = 1
+    with pytest.raises(SessionFinished):
+        await asyncio.wait_for(rig.session.run(), 10)
+    assert rig.sandbox.grace_seconds == grace and rig.toolbox.released == ["L1"]
+
+
+@pytest.mark.parametrize("declaration", ["", "SEARCH_CHECKPOINT_VERSION = 1"], ids=["older", "no-pause"])
+async def test_a_queued_measurement_reclaims_the_card_and_imports_the_result_geak_flushes_on_sigterm(
+    tmp_path: Path, declaration: str
+) -> None:
+    runner = (
+        """
+import json, pathlib, signal, sys
+SCHEMA_VERSION = 2
+def flush(*_):
+    accepted = {"flags": "--max-num-seqs 256", "env_map": {}, "env_unparsed": []}
+    pathlib.Path(sys.argv[2]).write_text(json.dumps({"result_source": "workflow_return", "accepted_config": accepted}))
+    sys.exit(0)
+signal.signal(signal.SIGTERM, flush)
+pathlib.Path("ready").touch()
+signal.pause()
+"""
+        + declaration
+    )
+    source = _committed(_write(tmp_path / "geak", {RUNNER: runner}))
+    rig = await _rig(tmp_path, source=source, start_seconds=0.2)
+    rig.toolbox.remaining_cards = 0
+    await rig.session.preflight()
+    assert rig.sandbox.started[0].endswith(" --checkpoint-search") == bool(declaration)
+    await _until((tmp_path / BRANCH / "session" / AGENT_DIR / "src" / "ready").exists, "GEAK's signal handler")
+    rig.toolbox.queued_elsewhere = 1
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.requests, "the result flushed on SIGTERM")
+    assert rig.toolbox.released == ["L1"] and rig.sandbox.stops == 1
+    assert rig.toolbox.requests[0].delta.config.server_args == "--max-num-seqs 256"
+    await rig.toolbox_blackboard.write_result(result("r1"))
+    with pytest.raises(SessionFinished):
+        await asyncio.wait_for(running, 10)
+    assert rig.toolbox.lease_tries == 1
+
+
+_GEAK_SEARCH = """
+import json, pathlib, signal, sys
+SCHEMA_VERSION = 2
+SEARCH_CHECKPOINT_VERSION = 1
+Path = pathlib.Path
+handoff, result = map(Path, sys.argv[1:3])
+marker = Path(str(result) + ".paused.json")
+run = Path(json.loads(handoff.read_text())["exp_root"]) / "run"
+mode = Path("mode").read_text()
+if sys.argv[-1] == "--checkpoint-search":
+    run.mkdir(parents=True)
+    segment = 1
+else:
+    assert sys.argv[-1] == "--resume-search"
+    saved = json.loads(marker.read_text())
+    assert saved["eval_dir"] == str(run)
+    if mode == "refuse":
+        sys.exit(2)
+    segment = int(saved["checkpoint_sha256"], 16) + 1
+    marker.unlink()
+def pause(*_):
+    data = dict(version=1, status="paused", deadline=2000000000.75,
+                eval_dir=str(run), checkpoint_sha256=f"{segment:064x}")
+    if mode != "missing":
+        marker.write_text("{" if mode == "malformed" else json.dumps(data))
+    sys.exit(0)
+signal.signal(signal.SIGTERM, pause)
+if mode == "stale":
+    marker.write_text(json.dumps(dict(version=1, status="paused", deadline=2000000000.75,
+                                     eval_dir=str(run), checkpoint_sha256="1"*64)))
+(run / str(segment)).touch()
+if segment < 3:
+    signal.pause()
+accepted = dict(flags="--max-num-seqs 512", env_map={}, env_unparsed=[])
+result.write_text(json.dumps(dict(result_source="workflow_return", accepted_config=accepted)))
+"""
+
+
+async def _shared_geak(tmp_path: Path, mode: str, clock=lambda: 2_000_000_000.0 - 120) -> Rig:
+    source = _committed(_write(tmp_path / "geak", {RUNNER: _GEAK_SEARCH, "mode": mode}))
+    rig = await _rig(tmp_path, Agent(install=("true",)), source=source, start_seconds=0.2, clock=clock)
+    rig.toolbox.remaining_cards = 0
+    await rig.session.preflight()
+    checkout = tmp_path / BRANCH / "session" / AGENT_DIR / "src"
+    await _until((checkout / "hyperloom-mb/geak/run/1").exists, "GEAK's first segment")
+    rig.toolbox.queued_elsewhere = 1
+    return rig
+
+
+async def _parked_geak(rig: Rig) -> asyncio.Task:
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.released, "GEAK's handback")
+    checks = rig.toolbox.queue_checks
+    await _until(lambda: rig.toolbox.queue_checks > checks, "waiting for the idle card")
+    return running
+
+
+async def test_geak_resumes_twice_only_on_new_idle_grants_and_imports_its_final_keep(tmp_path: Path) -> None:
+    now = 2_000_000_000.0 - 120
+    rig = await _shared_geak(tmp_path, "pause", lambda: now)
+    checkout = tmp_path / BRANCH / "session" / AGENT_DIR / "src"
+    grant, queue = rig.toolbox.lease_branch_sandbox, rig.toolbox.queue_state
+    busy = None
+
+    async def checked_grant(*args, **kwargs):
+        assert kwargs["wait_sec"] == 0 and busy is None
+        assert all(p.returncode is not None for p in rig.sandbox.processes)
+        return await grant(*args, **kwargs)
+
+    async def state():
+        current = await queue()
+        return busy or current
+
+    rig.toolbox.lease_branch_sandbox = checked_grant
+    rig.toolbox.queue_state = state
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.released == ["L1"], "the first return")
+    for busy in (QueueState(running_by_branch={"b": 1}), QueueState(pending_build_by_branch={"b": 1})):
+        checks = rig.toolbox.queue_checks
+        await _until(lambda: rig.toolbox.queue_checks > checks + 1, "a busy queue check while parked")
+        assert not (checkout.parents[1] / autonomous_session.LEASE_FILE).exists()
+        assert rig.toolbox.lease_tries == 1 and not rig.toolbox.requests
+    rig.toolbox.lease_refusals.append(SandboxUnavailable("the card is draining"))
+    now += 20
+    busy, rig.toolbox.queued_elsewhere = None, 0
+    await _until((checkout / "hyperloom-mb/geak/run/2").exists, "the first resume")
+    rig.toolbox.queued_elsewhere = 1
+    await _until(lambda: rig.toolbox.released == ["L1", "L2"], "the second return")
+    assert not rig.toolbox.requests
+    now += 30
+    rig.toolbox.queued_elsewhere = 0
+    await _until(lambda: rig.toolbox.requests, "the final import")
+    assert rig.toolbox.released == ["L1", "L2", "L3"]
+    await rig.toolbox_blackboard.write_result(result("r1"))
+    with pytest.raises(SessionFinished):
+        await asyncio.wait_for(running, 10)
+    first, second, third = rig.sandbox.started
+    assert first.endswith(" --checkpoint-search")
+    assert second == third == first.replace("--checkpoint-search", "--resume-search")
+    assert rig.toolbox.lifetimes[1:] == [100.75, 70.75]
+    assert rig.toolbox.charges == [LeaseCharge(LeaseKind.AUTONOMOUS, BRANCH, interruptible=True)] * 3
+    assert rig.sandbox.ran == ["true"] and len(rig.sandbox.prompts) == 1
+    assert [r.delta.config.server_args for r in rig.toolbox.requests] == ["--max-num-seqs 512"]
+
+
+@pytest.mark.parametrize("mode", ["malformed", "missing", "stale"])
+async def test_a_handback_requires_a_new_valid_geak_pause(tmp_path: Path, mode: str) -> None:
+    rig = await _shared_geak(tmp_path, mode)
+    with pytest.raises(SessionFinished):
+        await asyncio.wait_for(rig.session.run(), 5)
+    assert rig.toolbox.released == ["L1"] and rig.toolbox.lease_tries == 1
+    assert not rig.toolbox.requests
+
+
+@pytest.mark.parametrize("end", ["cancel", "stop", "marker-deadline", "slot-deadline"])
+async def test_a_parked_geak_search_ends_without_reacquiring_the_gpu(tmp_path: Path, end: str) -> None:
+    now = 2_000_000_000.0 - (86400 if end == "slot-deadline" else 10)
+    rig = await _shared_geak(tmp_path, "pause", lambda: now)
+    running = await _parked_geak(rig)
+    if end == "cancel":
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    else:
+        if end == "stop":
+            await rig.session.stop()
+        else:
+            now += autonomous_session.SHARED_RUN_SECONDS if end == "slot-deadline" else 10.75
+        rig.toolbox.queued_elsewhere = 0
+        with pytest.raises(SessionFinished):
+            await asyncio.wait_for(running, 5)
+    await rig.session.release()
+    assert rig.toolbox.released == ["L1"] and rig.toolbox.lease_tries == 1
+
+
+@pytest.mark.parametrize("mode", ["refuse", "changed", "gone"])
+async def test_geak_never_replays_a_fresh_launch_after_a_failed_resume(tmp_path: Path, mode: str) -> None:
+    rig = await _shared_geak(tmp_path, mode)
+    running = await _parked_geak(rig)
+    if mode == "changed":
+        (tmp_path / BRANCH / "session" / AGENT_DIR / "src" / PAUSE_FILE).unlink()
+    if mode == "gone":
+        rig.sandbox.gone.add("L2")
+    rig.toolbox.queued_elsewhere = 0
+    with pytest.raises(SessionFinished):
+        await asyncio.wait_for(running, 5)
+    assert rig.toolbox.released == (["L1"] if mode == "changed" else ["L1", "L2"])
+    assert len(rig.sandbox.started) == (2 if mode == "refuse" else 1)
+    assert sum(command.endswith("--checkpoint-search") for command in rig.sandbox.started) == 1
+    assert not rig.toolbox.requests
+
+
+async def test_geak_returns_a_grant_raced_by_a_test_and_an_interrupted_resume(tmp_path: Path) -> None:
+    rig = await _shared_geak(tmp_path, "pause")
+    running = await _parked_geak(rig)
+    grant = rig.toolbox.lease_branch_sandbox
+    starting = asyncio.Event()
+
+    async def raced(*args, **kwargs):
+        lease = await grant(*args, **kwargs)
+        if lease.lease_id == "L2":
+            rig.toolbox.queued_elsewhere = 1
+        return lease
+
+    async def blocked(*args):
+        starting.set()
+        await asyncio.Future()
+
+    rig.toolbox.lease_branch_sandbox = raced
+    rig.sandbox.start = blocked
+    rig.toolbox.queued_elsewhere = 0
+    await _until(lambda: rig.toolbox.released == ["L1", "L2"], "the raced grant returned without a start")
+    assert not starting.is_set()
+    rig.toolbox.queued_elsewhere = 0
+    await asyncio.wait_for(starting.wait(), 5)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    await rig.session.release()
+    assert rig.toolbox.released == ["L1", "L2", "L3"]
+    assert len(rig.sandbox.started) == 1
+
+
+async def test_an_operator_stop_is_not_a_scheduled_geak_pause_on_restart(tmp_path: Path) -> None:
+    rig = await _shared_geak(tmp_path, "pause")
+    rig.toolbox.queued_elsewhere = 0
+    await rig.session.stop()
+    assert (tmp_path / BRANCH / "session" / AGENT_DIR / "src" / PAUSE_FILE).exists()
+    with pytest.raises(SessionFinished):
+        await asyncio.wait_for(rig.restart().run(), 5)
+    assert rig.toolbox.released == ["L1"] and len(rig.sandbox.started) == 1
+
+
+async def test_an_agent_on_its_own_card_never_polls_or_yields_to_the_measurement_queue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HYPERLOOM_SHARED_AGENT_HOURS", "invalid")
+    rig = await _rig(tmp_path, Agent(keeps=(256,), tail=60.0))
+    # Losing capacity during a private grant must not opt the agent into sharing.
+    rig.toolbox.remaining_cards = 0
+    monkeypatch.setattr(rig.toolbox, "lease_shares", lambda: False)
+    rig.toolbox.queued_elsewhere = 1
+    await rig.session.preflight()
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.requests, "the agent's own import")
+    assert not rig.toolbox.queue_checks and not rig.toolbox.released and not rig.sandbox.stops
+    await rig.session.stop()
+    await asyncio.wait_for(running, 10)
+
+
+async def test_an_agent_that_outruns_its_shared_slot_is_stopped_and_its_keep_measured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = time.time()
+    monkeypatch.setenv("HYPERLOOM_SHARED_AGENT_HOURS", "0.5")
+    rig = await _rig(tmp_path, Component(keeps=(256,), gap=0.1, tail=60.0), start_seconds=0.2, clock=lambda: now)
+    rig.toolbox.remaining_cards = 0
+
+    await rig.session.preflight()
+    await _until((tmp_path / BRANCH / "session" / AGENT_DIR / "src/run/snaps/LATEST").exists, "the first keep")
+    now += 1800
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.released == ["L1"], "the cards back at the slot's end", seconds=10.0)
+    assert rig.sandbox.stops >= 1, "the agent was stopped before its cards went back"
+    await _until(lambda: rig.toolbox.requests, "the keep's import")
+    assert any("reached its end" in note for note in await rig.notices())
+    await rig.toolbox_blackboard.write_result(result("r1"))
+    with pytest.raises(SessionFinished, match="the run on shared cards ended"):
+        await asyncio.wait_for(running, 10)
+
+
 async def test_an_agent_in_component_mode_reads_the_root_profile_s_op_shares_from_a_file_mb_writes(
     tmp_path: Path,
 ) -> None:
@@ -2533,7 +2905,9 @@ def test_the_keeps_waiting_at_a_crash_are_read_back_by_the_run_after_it(tmp_path
 
     watch.save(tmp_path / "watch.json")
 
+    assert "until" not in json.loads((tmp_path / "watch.json").read_text())
     loaded = KeepWatch.load(tmp_path / "watch.json")
+    assert loaded.until == 0
     assert loaded.pending is not None and (loaded.pending.seq, loaded.pending.retracts) == (2, retraction)
     assert [kept.seq for kept in loaded.waiting] == [3]
 

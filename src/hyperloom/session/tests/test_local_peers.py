@@ -1470,6 +1470,7 @@ def test_the_local_cards_hand_their_toolbox_the_time_every_test_must_end_by(
 
     [options] = built
     assert options.tests_end_by == tests_end_by  # type: ignore[attr-defined]
+    assert options.share_cards is (None if tests_end_by is None else False)  # type: ignore[attr-defined]
 
 
 async def test_a_local_session_whose_staging_cannot_be_published_is_refused(
