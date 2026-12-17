@@ -1050,6 +1050,12 @@ esac
   `outcome.status` `handed_over` in `MB-reports/session_breakdown.json`. The session has not ended: a report and no
   process no longer mean an ended session when the status is `handed_over`. No concurrency sweep follows a
   hand-over; the sweep runs after the leg that ends the session.
+- **A leg a stop signal ends** (a scheduler that takes the job back, a person's Ctrl-C) ends as any session a signal
+  stopped: `stop_reason` `signal`, `outcome.status` `aborted`, exit 1. In a leg that is told its time, once PRELUDE
+  recorded the baseline, its CLOSE runs none of the knowledge steps and reports each `skipped` with the reason
+  `a signal stopped the session in a leg: the close that ends the session archives`: the leg that takes the session
+  up and ends it, or a `final-only`, archives what every leg found. Such a session that nobody takes up is never
+  archived; `final-only SESSION_DIR` ends it and archives.
 - **The sweep goes on across legs too.** In a session that is to be swept, the concurrency sweep is the last block
   of the session's flow, after `final`. In a leg that is told its time it starts no point that would end later
   than one CLOSE grace before that time. With points left for want of time the command exits 75 when the session

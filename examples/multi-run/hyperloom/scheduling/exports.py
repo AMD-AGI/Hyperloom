@@ -16,6 +16,11 @@ conflicting patch from the integrator's merge log, and the knowledge steps' rece
 The CLOSE of a session its leg handed over runs none of the knowledge steps either, and reports each as
 :data:`NOT_ENDED`: the session goes on in its next leg, and the leg that ends it archives what the whole session
 found. The archive keeps what one session wrote once, so a first leg that archived would leave the rest unwritten.
+
+The CLOSE of a leg a stop signal stopped, where a later leg can take the session up, runs none of them for the same
+reason, and reports each as :data:`STOPPED_IN_A_LEG`: in a chain of jobs a signal is one more way a leg ends, and the
+close that ends the session, a later leg's or a ``final-only``'s, archives what every leg found. Such a session that
+nobody takes up is never archived.
 """
 
 from __future__ import annotations
@@ -70,6 +75,8 @@ KB_FAILED = "failed"
 ARCHIVED_BEFORE = "an earlier CLOSE of this session archived its search tree"
 #: Why the CLOSE of a session its leg handed over writes no knowledge step: the session has not ended.
 NOT_ENDED = "the session has not ended: its leg handed it over, and the leg that ends it archives"
+#: Why the CLOSE of a leg a stop signal stopped writes no knowledge step, where a later leg can take the session up.
+STOPPED_IN_A_LEG = "a signal stopped the session in a leg: the close that ends the session archives"
 #: The merge-log fields that name the patches a merge recovered a conflict with, by their key in
 #: ``close.merges.conflicts``.
 _RECOVERED_CONFLICTS = {"rebased": "rebased_patches", "replaced": "replaced_patches", "resolved": "resolved_patches"}
@@ -181,13 +188,16 @@ class CloseAuthoring:
 class ExportSources:
     """What CLOSE exports from: the scheduler's blackboard handle, the repository and the blob store that hold the
     chosen commit's recipe and its files, PRELUDE's warm-start leads, none for a session that stopped before them, and
-    an AgentX session's checkpoint (``None`` in an InferenceX session)."""
+    an AgentX session's checkpoint (``None`` in an InferenceX session). ``stopped_in_leg`` says that a stop signal
+    stopped the leg this run is and that a later leg can take the session up: the CLOSE of such a leg writes no
+    knowledge step (:data:`STOPPED_IN_A_LEG`)."""
 
     blackboard: Blackboard
     repo: ExperimentRepo
     blobs: BlobStore
     warm_leads: tuple[WarmLead, ...]
     checkpoint: CheckpointScope | None = None
+    stopped_in_leg: bool = False
 
 
 @dataclass(frozen=True)
@@ -225,6 +235,7 @@ class SessionExports:
         self._blobs = sources.blobs
         self._warm_leads = sources.warm_leads
         self._checkpoint = sources.checkpoint
+        self._stopped_in_leg = sources.stopped_in_leg
         self._metric = metric
         self._budget_seconds = budget_seconds
 
@@ -236,9 +247,7 @@ class SessionExports:
         snapshot = await self._blackboard.snapshot()
         chosen = await self._final_recipe(final)
         kb_write_back = await self._publish(snapshot, chosen)
-        skip = NOT_ENDED if status is SessionStatus.HANDED_OVER else None
-        if skip is None and await asyncio.to_thread(archived_before, snapshot):
-            skip = ARCHIVED_BEFORE
+        skip = await self._unwritten(snapshot, status)
         if skip is not None:
             skipped = CloseStep(STEP_SKIPPED, skip)
             knowledge = KnowledgeClose(**{step.name: skipped for step in fields(KnowledgeClose)})
@@ -282,6 +291,16 @@ class SessionExports:
         breakdown = write_breakdown(self._layout.reports, document)
         checkpoint = None if self._checkpoint is None else checkpoint_tally(snapshot, self._checkpoint)
         return CloseExports(kb_write_back, knowledge, playbook, breakdown, curation, checkpoint)
+
+    async def _unwritten(self, snapshot: BlackboardSnapshot, status: SessionStatus) -> str | None:
+        """Why this CLOSE writes no knowledge step, ``None`` for one that writes them: the session was handed over,
+        an earlier CLOSE archived its tree, or a stop signal stopped the leg and a later leg can take the session up."""
+
+        if status is SessionStatus.HANDED_OVER:
+            return NOT_ENDED
+        if await asyncio.to_thread(archived_before, snapshot):
+            return ARCHIVED_BEFORE
+        return STOPPED_IN_A_LEG if self._stopped_in_leg else None
 
     def _ending(
         self, final: FinalChoice | None, stop_reason: SessionStopReason, status: SessionStatus
@@ -342,6 +361,7 @@ __all__ = [
     "KB_FAILED",
     "ARCHIVED_BEFORE",
     "NOT_ENDED",
+    "STOPPED_IN_A_LEG",
     "CloseExports",
     "ExportServices",
     "CloseAuthoring",
