@@ -341,7 +341,13 @@ def test_the_upgrade_page_puts_each_refused_flag_with_the_others_of_its_reason()
 def test_the_upgrade_page_names_every_command_2_0_leaves_out_and_the_way_to_1_x():
     section = _section(UPGRADE.read_text(encoding="utf-8"), "## Commands 2.0 does not have")
     named = _first_cells(section)
-    assert sorted(named) == sorted([*(f"hyperloom {command}" for command in cli._NOT_CARRIED), "hyperloom-multibranch"])
+    assert sorted(named) == sorted(
+        [
+            *(f"hyperloom {command}" for command in cli._NOT_CARRIED),
+            *(f"hyperloom session {command}" for command in cli._SESSION_NOT_CARRIED),
+            "hyperloom-multibranch",
+        ]
+    )
     assert not_carried.ONE_X in section, "the line a command answers with names this install; the page gives it too"
 
 

@@ -75,13 +75,13 @@ def test_help_lists_the_commands_and_exits_0(capsys):
 
 
 def test_no_command_and_an_unknown_command_print_the_usage_and_exit_2(capsys):
-    for argv in ([], ["multi-node"], ["no-such-command"]):
+    for argv in ([], ["no-such-command"], ["session", "no-such-command"]):
         assert cli.main(argv) == 2
         out = capsys.readouterr()
         assert out.out == "" and out.err.startswith("usage: hyperloom <command>")
 
 
-@pytest.mark.parametrize("command", ["final-only", "review", "hosted"])
+@pytest.mark.parametrize("command", ["final-only", "review", "hosted", "multi-node"])
 def test_a_command_2_0_leaves_out_says_so_and_exits_2(command, capsys):
     assert cli.main([command, "--session-dir", "/x"]) == 2
     err = capsys.readouterr().err
@@ -96,6 +96,7 @@ def test_a_command_2_0_leaves_out_says_so_and_exits_2(command, capsys):
         ("final-only", "hyperloom-multibranch final-only"),
         ("review", "hyperloom-multibranch review"),
         ("hosted", None),
+        ("multi-node", None),
     ],
 )
 def test_the_answer_gives_1_x_s_own_name_for_a_command_it_has_under_another(command, one_x, capsys):
@@ -119,7 +120,8 @@ def test_every_other_name_is_for_a_command_the_table_answers_for_and_the_usage_g
     assert all(one_x.startswith("hyperloom-multibranch ") for one_x in not_carried.IN_ONE_X.values())
     left_out = cli._usage().split("Commands of Hyperloom 1.x that 2.0 does not have: ")[1]
     assert left_out == (
-        "final-only (1.x: hyperloom-multibranch final-only), review (1.x: hyperloom-multibranch review), hosted."
+        "final-only (1.x: hyperloom-multibranch final-only), review (1.x: hyperloom-multibranch review), hosted, "
+        "multi-node, session backfill."
     )
 
 
@@ -191,12 +193,15 @@ def test_check_setup_and_recover_are_commands_of_2_0(capsys):
         assert f"usage: hyperloom {command}" in capsys.readouterr().out
 
 
-def test_a_session_command_2_0_leaves_out_says_so_and_exits_2(monkeypatch, capsys):
-    """2.0 has each of 1.x's three now; the answer is kept for one that it would leave out."""
-    assert cli._SESSION_NOT_CARRIED == () and list(cli._SESSION_COMMANDS) == ["breakdown", "state", "events"]
-    monkeypatch.setattr(cli, "_SESSION_NOT_CARRIED", ("ledger",))
-    assert cli.main(["session", "ledger"]) == 2
-    assert capsys.readouterr().err == not_carried.line("hyperloom session ledger") + "\n"
+def test_a_session_command_2_0_leaves_out_says_so_and_exits_2(capsys):
+    """Hyperloom 1.x has four commands under ``session``. 2.0 has three of them, and the fourth answers by its
+    name, as a command 2.0 leaves out does."""
+    assert list(cli._SESSION_COMMANDS) == ["breakdown", "state", "events"]
+    assert cli._SESSION_NOT_CARRIED == ("backfill",)
+    assert cli.main(["session", "backfill", "--session-dir", "/x"]) == 2
+    err = capsys.readouterr().err
+    assert err == not_carried.line("hyperloom session backfill") + "\n"
+    assert "yet" not in err and "Hyperloom 1.x does:" in err
 
 
 def test_session_without_a_command_is_the_usage(capsys):

@@ -147,6 +147,8 @@ the Hyperloom that has the command: `pip install "hyperloom-inference-optimizer<
 | `hyperloom final-only` | the last step of a run of several branches: `hyperloom-multibranch final-only` |
 | `hyperloom review` | the review between a run's map and its branches: `hyperloom-multibranch review` |
 | `hyperloom hosted` | the hosted entry |
+| `hyperloom multi-node` | the commands that operate the cluster of a session on several nodes |
+| `hyperloom session backfill` | a session's trace replayed into a tracing service |
 | `hyperloom-multibranch` | the console script of the runs with several branches |
 
 ## A command 2.0 adds

@@ -33,8 +33,9 @@ _COMMANDS: dict[str, tuple[str, str]] = {
 _LATER: dict[str, str] = {"run": "Run several branches of work at once, as a flow of the workflow"}
 
 # Commands of 1.x that 2.0 leaves out. `final-only` and `review` are `hyperloom-multibranch`'s in 1.x; the answer
-# of each gives 1.x's name for it (``not_carried.IN_ONE_X``).
-_NOT_CARRIED: tuple[str, ...] = ("final-only", "review", "hosted")
+# of each gives 1.x's name for it (``not_carried.IN_ONE_X``). `multi-node` operates the cluster of a session that
+# runs on several nodes, which 2.0 has no form of.
+_NOT_CARRIED: tuple[str, ...] = ("final-only", "review", "hosted", "multi-node")
 
 # ``hyperloom session <command>``: the same three cases.
 _SESSION_COMMANDS: dict[str, tuple[str, str]] = {
@@ -42,8 +43,9 @@ _SESSION_COMMANDS: dict[str, tuple[str, str]] = {
     "state": ("hyperloom.frontdoor.state", "Summarize where a session stands, from the engine's records"),
     "events": ("hyperloom.frontdoor.events", "Count what a session's journal holds, as one JSON object"),
 }
-# None is left out: 2.0 has each of 1.x's three.
-_SESSION_NOT_CARRIED: tuple[str, ...] = ()
+# Hyperloom 1.x has four. One is left out: `backfill` replays a session's trace into a tracing service, and 2.0
+# writes to none.
+_SESSION_NOT_CARRIED: tuple[str, ...] = ("backfill",)
 
 
 def _usage() -> str:
@@ -56,6 +58,7 @@ def _usage() -> str:
         f"{name} (1.x: {one_x})" if (one_x := not_carried.IN_ONE_X.get(f"hyperloom {name}")) else name
         for name in _NOT_CARRIED
     ]
+    left_out += [f"session {name}" for name in _SESSION_NOT_CARRIED]
     lines += ["", f"Commands of Hyperloom 1.x that 2.0 does not have: {', '.join(left_out)}."]
     return "\n".join(lines)
 
