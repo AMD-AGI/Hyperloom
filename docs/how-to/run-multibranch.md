@@ -406,8 +406,10 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   recognises is onboarded by a model, and the map, pack, launch and dossier options act on component agents only.
   `--max-rounds N` (default 1) gives the component agents N map rounds. One map round is one map, split into a share
   for each agent, each share a branch that runs until its agent ends. A further round opens once every agent's
-  branch of the round before has ended: a mapping branch maps again from the integration head, where the merges of
-  the earlier rounds are, and its shares open as branches the way the first round's did. Every round is inside the
+  branch of the round before has ended: a mapping branch maps again from the integration head as it stands then,
+  and its shares open from the same commit, as branches the way the first round's did. That head may not yet hold
+  the keeps of the round before: a keep is merged after tests of the merged head, and the round does not wait for
+  them, so a keep still in those tests is not in what the round maps and works from. Every round is inside the
   one EXPLORE. A further round opens only while EXPLORE has time left for a dossier pass
   (`--agent-dossier-minutes`), a share (`--agent-share-minutes`) and one test of the workload; with less left, the
   session ends EXPLORE as a session of one round does. While a further round is still to come, a slot an agent's

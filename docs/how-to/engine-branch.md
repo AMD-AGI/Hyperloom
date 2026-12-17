@@ -91,7 +91,8 @@ see [Run a Hyperloom session](run-multibranch.md).
    then free, and the session may open a branch for a specialist in it: one session can hold the engine's branch
    and specialists' branches, and merge the keeps of each.
 7. **Further map rounds,** with `--max-rounds N`: once every engine branch of a round has ended, the engine maps
-   again from the integration head and new shares open, while EXPLORE has time for it.
+   again from the integration head as it stands then, and new shares open, while EXPLORE has time for it. That
+   head may not yet hold the round's last keeps (see [Options of `run`](run-multibranch.md#options-of-run)).
 8. **FINAL and CLOSE** are the session's, as in any session: FINAL reproduces the integration head and the best
    branch head alike, whoever's keeps they hold.
 

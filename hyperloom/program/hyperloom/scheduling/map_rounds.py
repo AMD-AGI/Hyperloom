@@ -5,11 +5,13 @@
 
 A session's component agents work the directions of one map: the map is made, split into a share an agent, and each
 share runs on a branch of its own until its agent ends. That is one map round, and a session runs one unless it is
-given more (:class:`MapRounds`). A further round opens a mapping branch from the integration head, where the merges of
-the rounds before it are; that branch maps there, and its shares are asked of the fork desk and open as branches, all
-by the code that opens the first round's. So the map of a further round is reviewed when the session reviews its maps,
-and a split that comes too late for the shares to run opens none. Every round is inside the one EXPLORE: the
-specialists' branches and the integrator run across it.
+given more (:class:`MapRounds`). A further round opens a mapping branch from the integration head as it stands once
+the agents' branches of the round before have all ended. That head may not yet hold that round's keeps: a keep is
+merged after tests of the merged head, and the round does not wait for them, so one still in those tests is not on
+the head the round opens from. That branch maps there, and its shares are asked of the fork desk and open as
+branches where it opened, all by the code that opens the first round's. So the map of a further round is reviewed
+when the session reviews its maps, and a split that comes too late for the shares to run opens none. Every round is
+inside the one EXPLORE: the specialists' branches and the integrator run across it.
 
 :class:`RoundKeeper` is the explore loop's part of it, asked every tick. While a further round is still to come it
 keeps the slots of the agents' branches for that round (:meth:`~hyperloom.scheduling.roster.Roster.hold_round`): a
