@@ -230,7 +230,7 @@ package.
 
 | Class | What happens | Examples |
 | --- | --- | --- |
-| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy`, `--max-rounds`, `--no-source-changes`, the machine's settings (below), `--max-power-w`, `--max-per-gpu-power-w` |
+| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--start-from`, `--benchmark-config`, `--no-agentx-accuracy`, `--max-rounds`, `--no-source-changes`, the machine's settings (below), `--max-power-w`, `--max-per-gpu-power-w` |
 | Recorded | kept in the manifest, with no effect yet | `--gpu-type`, `--precision`, `--ep`, `--framework-version`, `--docker-image` |
 | Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay` |
 | Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, the power and latency budgets, 1.x's loop tuning |
@@ -732,6 +732,52 @@ The arguments are `hyperloom optimize`'s. A refused run is a result, never an ex
 same call with `--resume-from <session>`; `api.has_session(directory)` says whether a directory holds a session to
 resume. `--session-dir` is taken only below `$USER_DATA_PATH`. The files inside a session are the front door's own and may change; the
 call's result is the edge to build on.
+
+## What a campaign kept, for another campaign
+
+A flow may merge what two campaigns kept, and may start a campaign from what another left. Three things serve
+it. Each rests on a command of the engine's (`export`, `lay`, `merge`): with an engine that lacks one, an export
+is said not to be written, and a start or a merge ends with the engine's refusal.
+
+- **The export at a campaign's close** (`export.py`). Straight after the engine's end, a campaign that finished
+  with a result is asked for the export of what it kept: its kept tree and its kept launch, as something that
+  travels to another container. The front door reads nothing of it.
+  - The manifest's `export` keeps whether it was written, the engine's exit code, the time, and the commit the
+    campaign had kept then.
+  - An export that is not written takes nothing from the campaign: one line says so, and the command exits as
+    it would have.
+  - A resume that starts the engine again takes the mark away, and the campaign's next finished end asks again.
+- **`--start-from DIR`** begins a new campaign on what the session in `DIR` kept (`begin.py`). The engine lays
+  that session's kept tree into the served tree before the campaign's first start, and the launch it kept is
+  the launch the campaign begins with, with `--server-args` and `--extra-env` after it. **`--start-from
+  installed`** begins it on the tree as it was installed, whatever an earlier campaign in the same place left
+  of it. A campaign that is given no start begins on the tree as it stands.
+  - The manifest keeps the start under `started_from`, and the tree the campaign began on by its commit
+    (`tree_commit`) and by its hash (`tree`), which is the same wherever the same files are.
+  - Refused before anything is made: a session with no current export; one of another model, framework,
+    workload or tensor-parallel size; the flag with `--resume-from`; a session given with `--reference-script`.
+  - A lay the engine refuses, or one that fails with the tree put back, leaves no session. One that could not
+    put the tree back leaves the session, marked, and nothing is begun or resumed there.
+- **`api.merge(onto, add, session_dir=...)`** merges what the campaign of the session `add` kept onto what the
+  campaign of `onto` kept, in a session of its own (`merge.py`):
+
+  ```python
+  got = api.merge("/sessions/c8", "/sessions/c64", session_dir="/sessions/merge-1")
+  got.exit_code      # 0 done, whatever became of the addition; 1 failed; 2 refused; 3 held; 4 unsafe; 75 cut
+  got.outcome        # what became of the addition, as the engine booked it, with the comparison's figures
+  got.session_dir    # the merge's session, which reads as a campaign's at its end
+  ```
+
+  - The engine lays the base, adds the other campaign's kept work, measures the result against the base on this
+    machine, and keeps it or puts the base back. The addition is measured at the point its own campaign ran at
+    unless `conc`, `isl` or `osl` is given. `start` names the session both campaigns started from.
+  - The merge's session begins with the launch the base kept, and its kept launch is the merged one. A reading,
+    a sweep and an accuracy check read it, a campaign starts from it, and a later merge takes it as its base.
+  - Refused before anything is made: a session with no current export; the base and the addition the same; two
+    campaigns that differ in the model, the framework or its path, the tensor-parallel size, the precision, the
+    workload, the bench or the served tree's place; two campaigns that began on different trees.
+  - `4` is the merge's own code: the served tree could not be put back, and nothing may be served from that
+    container (`Merge.unsafe`). A merge cut at its job's hand-off time exits 75, and the same call takes it up.
 
 ## The concurrency sweep
 
