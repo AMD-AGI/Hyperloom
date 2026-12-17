@@ -42,6 +42,7 @@ from kernelforge.evaluation.gpu_choice import DEVICE_ENV, GpuChoice, free_card
 from kernelforge.loop.direction_ledger import DirectionLedger
 from kernelforge.loop.early_stop import EarlyStopPolicy, EarlyStopStanding, early_stop_standing
 from kernelforge.loop.experience import ExperienceLedger
+from kernelforge.loop.gate_settings import DEFAULT_BENCH_TIMEOUT_SEC
 from kernelforge.loop.operator_inbox import OperatorInbox
 from kernelforge.orchestrator.direction_claims import parse_direction_line
 from kernelforge.loop.lessons import (
@@ -511,12 +512,11 @@ class IterationConfig:
     # Held back for finalization: the loop will not START another Agent session once what remains falls below it
     # (``_is_budget_exhausted``).
     budget_reserve_sec: int = 1800
-    # Per-step timeouts (seconds): FIXED, sensible ceilings — like bench's 300s — and independent of the campaign
-    # budget.
+    # Per-step timeouts (seconds): FIXED, sensible ceilings, independent of the campaign budget.
     build_timeout_sec: int = 900  # 15 min compile ceiling
     # Ceiling for the driver-owned complete correctness suite.
     validate_stage_timeout_sec: int = 1800
-    bench_timeout_sec: int = 300
+    bench_timeout_sec: int = DEFAULT_BENCH_TIMEOUT_SEC
 
     # Git settings
     git_branch: str = "kernel-agent-optimize"

@@ -155,11 +155,11 @@ def test_gate_forwards_measurement_settings():
     assert gate.bench_repeat == 3
 
 
-def test_gate_measurement_defaults_are_legacy():
-    """Single-GPU tasks must see byte-identical behavior."""
+def test_gate_measurement_defaults():
+    """Single-GPU tasks keep one bench repeat under the default bench timeout."""
     gate = _gate()
     assert gate.bench_repeat == 1
-    assert gate.bench_timeout_sec == 300
+    assert gate.bench_timeout_sec == 1800
 
 
 def test_warmstart_baseline_uses_the_same_repeat_as_the_loop(tmp_path):

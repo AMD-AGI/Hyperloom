@@ -1614,7 +1614,7 @@ def test_fresh_campaign_contains_no_shape_metadata(tmp_path, monkeypatch):
     assert "workload_key" not in campaign.to_dict()
     assert captured["loops"]
     assert captured["agent_fn_setup"].measurement.stage_timeout_sec == 1800
-    assert captured["agent_fn_setup"].measurement.bench_timeout_sec == 300
+    assert captured["agent_fn_setup"].measurement.bench_timeout_sec == 1800
 
 
 def test_a_retired_iteration_cap_is_rejected(tmp_path, monkeypatch):

@@ -132,9 +132,9 @@ def test_make_agent_hooks_shape(tmp_path):
     # The Stop hook runs correctness AND bench, so its ceiling has to cover both stages plus slack -- under a
     # multi-rank driver each is a full launch, and a timeout sized for one of them loses the verdict mid-bench.
     assert gate.stage_timeout_sec == 1800
-    assert gate.bench_timeout_sec == 300
-    assert gate.hook_timeout_sec == 2820
-    assert hooks.stop[0].timeout_sec == 2820
+    assert gate.bench_timeout_sec == 1800
+    assert gate.hook_timeout_sec == 7320
+    assert hooks.stop[0].timeout_sec == 7320
     assert gate.hook_timeout_sec == (gate.stage_timeout_sec + 3 * gate.bench_timeout_sec + 120)
 
 
@@ -314,7 +314,7 @@ def test_stop_gate_invokes_driver_without_shape_selectors(tmp_path, monkeypatch)
     assert _run(gate._on_stop({}, None, None)) == {}
     assert calls == [
         ("correctness", [], 1800),
-        ("benchmark", [], 300, 3),
+        ("benchmark", [], 1800, 3),
     ]
 
 
