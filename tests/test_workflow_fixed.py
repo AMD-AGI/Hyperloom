@@ -214,6 +214,27 @@ def test_a_step_whose_need_ended_well_runs_as_any_other(tmp_path, session_dir):
     assert "not_run" not in json.loads((tmp_path / "flow" / "run" / "run" / "s1-second" / "result.json").read_text())
 
 
+def test_a_step_that_needs_several_runs_when_all_ended_well_and_not_when_one_of_them_did_not(tmp_path, session_dir):
+    good = {"session_dir": str(session_dir), "limit": 100}
+    refused = {"session_dir": str(session_dir), "concs": [0]}  # a concurrency that is none: the sweep is refused
+    listed = [
+        {"id": "a", "kind": "accuracy", "config": good},
+        {"id": "b", "kind": "sweep", "config": refused},
+        {"id": "both", "kind": "sweep", "config": {"session_dir": str(session_dir), "concs": [4]}, "needs": ["a", "b"]},
+        {"id": "one", "kind": "sweep", "config": {"session_dir": str(session_dir), "concs": [4]}, "needs": ["a"]},
+    ]
+    flow = steps.load(_spec(tmp_path, listed), fixed)
+    assert driver.run(flow, 0.01, spawn_fn=fixed.inline) == 0
+    state = steps.latest_state(flow)[1]["steps"]
+    assert [state[name]["rc"] for name in ("a", "b", "both", "one")] == [0, 2, 2, 0]
+    run = tmp_path / "flow" / "run" / "run"
+    # the config names every needed step's folder, and the job left the result of the one that did not end well
+    assert json.loads((run / "s2-both" / "config.json").read_text())["_needs"] == [str(run / "s0-a"), str(run / "s1-b")]
+    left = json.loads((run / "s2-both" / "result.json").read_text())
+    assert left["not_run"] == "the step it needs (s1-b) ended with 2"
+    assert state["one"]["status"] == "succeeded"
+
+
 @pytest.mark.parametrize("listed,words", [
     ([], "lists them"),
     ([{"id": "a", "kind": "sweep", "config": {}}, {"id": "a", "kind": "sweep", "config": {}}], "an `id` of its own"),
@@ -221,6 +242,10 @@ def test_a_step_whose_need_ended_well_runs_as_any_other(tmp_path, session_dir):
     ([{"id": "a", "kind": "sweep"}], "has no `config`"),
     ([{"id": "a", "kind": "sweep", "config": {}, "needs": "b"}, {"id": "b", "kind": "sweep", "config": {}}],
      "needs 'b', which is no step before it"),
+    ([{"id": "a", "kind": "sweep", "config": {}}, {"id": "b", "kind": "sweep", "config": {}, "needs": ["a", "c"]}],
+     "needs 'c', which is no step before it"),
+    ([{"id": "a", "kind": "sweep", "config": {}, "needs": []}], "a step's `id` or a list of them"),
+    ([{"id": "a", "kind": "sweep", "config": {}, "needs": 1}], "a step's `id` or a list of them"),
 ])  # fmt: skip
 def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, listed, words):
     with pytest.raises(SystemExit, match=words):

@@ -19,9 +19,10 @@ The spec is a JSON file:
   campaign, a reading, a sweep, an accuracy check), and its ``config`` is that job's config.
 - **The steps run in their order,** one after the other, each a block of one job. A step that failed does not
   stop the ones after it: each stands for itself, and the run's state says how each ended (``steps``).
-- **A step may need an earlier one** (``needs``, that step's ``id``): when that one did not end with 0, the step
-  does not run. Its job leaves the needed step's result as its own, and ends with that step's exit code. So
-  the parts of one piece of work, listed as steps, end together when the first of them is refused.
+- **A step may need earlier ones** (``needs``, a step's ``id`` or a list of them): when one of them did not end
+  with 0, the step does not run. Its job leaves the result of the first such step as its own, and ends with
+  that step's exit code. So the parts of one piece of work, listed as steps, end together when the first of
+  them is refused.
 - **A step that was started is not changed:** the runner refuses a spec whose started step has another kind or
   config. Start a new workdir for another request.
 - **A step may hand itself over** (exit 75), as any job of the runner may: it is launched again and goes on.
@@ -47,6 +48,14 @@ JOB_HOURS = {"campaign": 26.0, "reading": 2.0, "sweep": 26.0, "accuracy": 6.0}
 MODULE = "hyperloom.workflow.job"
 
 
+def needed(step: dict) -> list[str]:
+    """The ids of the steps a step needs, in the order it names them: ``needs`` is one id or a list of them."""
+    needs = step.get("needs")
+    if needs is None:
+        return []
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
 def load_spec(path) -> dict:
     path = Path(path)
     spec = json.loads(path.read_text(encoding="utf-8"))
@@ -63,8 +72,12 @@ def load_spec(path) -> dict:
             )
         if not isinstance(step.get("config"), dict):
             raise SystemExit(f"{path}: step {step['id']} has no `config`, the config of its job")
-        if "needs" in step and step["needs"] not in ids[: ids.index(step["id"])]:
-            raise SystemExit(f"{path}: step {step['id']} needs {step['needs']!r}, which is no step before it")
+        needs = step.get("needs")
+        if not (needs is None or isinstance(needs, str) or (isinstance(needs, list) and needs)):
+            raise SystemExit(f"{path}: step {step['id']} names what it needs as a step's `id` or a list of them")
+        for one in needed(step):
+            if one not in ids[: ids.index(step["id"])]:
+                raise SystemExit(f"{path}: step {step['id']} needs {one!r}, which is no step before it")
     spec["_workdir"] = str((path.parent / spec.get("workdir", "run")).resolve())
     spec["_flow"] = [
         {
@@ -100,14 +113,16 @@ def job_dir(spec: dict, job: dict) -> Path:
 
 def note_file(spec: dict, job: dict) -> None:
     """What a step is handed before it starts: its job's config, as a file in its folder. For a step that needs
-    another, the config also names that one's folder (``_needs``), where its job finds how it ended."""
+    another, the config also names that one's folder (``_needs``), where its job finds how it ended; for a step
+    that names a list, the folders as a list."""
     out = job_dir(spec, job)
     out.mkdir(parents=True, exist_ok=True)
     ids = [block["id"] for block in spec["_flow"]]
     block = spec["_flow"][ids.index(job["point"])]
     config = dict(block["config"])
-    if "needs" in block:
-        config["_needs"] = str(Path(spec["_workdir"]) / "run" / f"s{ids.index(block['needs'])}-{block['needs']}")
+    folders = [str(Path(spec["_workdir"]) / "run" / f"s{ids.index(one)}-{one}") for one in needed(block)]
+    if folders:
+        config["_needs"] = folders[0] if isinstance(block["needs"], str) else folders
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
 

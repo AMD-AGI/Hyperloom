@@ -294,8 +294,8 @@ def main(argv=None) -> int:
     config, out = _read(a.config), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     needs = config.pop("_needs", None)
-    if needs is not None:
-        code = unmet(Path(str(needs)), out)
+    for folder in [needs] if isinstance(needs, str) else needs or []:
+        code = unmet(Path(str(folder)), out)
         if code is not None:
             return code
     if a.kind == "campaign":
