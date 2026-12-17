@@ -1,16 +1,19 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The default table's platform switches reach a point whose base launch came from a recipe that left them out."""
+"""The default table's platform switches reach a point whose base launch came from a recipe that left them out, and
+not one whose base is the operator's own file."""
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
 import yaml
 
-from hyperloom.launch.frozen_base import ServerBase
+from hyperloom.launch.frozen_base import ServerBase, server_base
+from hyperloom.launch.tests._frozen_base import session_base
 from hyperloom.rounds.tests._baseline_fakes import write_benchmark_yaml
 from hyperloom.rounds.workload import workload_envs
 from hyperloom.rounds.workload.workload_envs import (
@@ -22,11 +25,21 @@ from hyperloom.rounds.workload.workload_envs import (
 )
 from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD, publish_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
+from inference_suite.contracts import ImageFacts, LaunchSource, SourceKind, VersionBasis
 
 _VLLM_AITER = "VLLM_ROCM_USE_AITER"
 _SGLANG_AITER = "SGLANG_USE_AITER"
 _SGLANG_MLA_PERSIST = "SGLANG_AITER_MLA_PERSIST"
 _W7900_CARD = GpuCard("AMD Radeon PRO W7900", "7448", "gfx1100", 96, 49136, 864.0, 2495)
+_OPERATORS_FILE = LaunchSource(kind=SourceKind.USER_FILE, path="launch.sh", files={"launch.sh": "c" * 64})
+_NO_IMAGE = ImageFacts(run=None, recipe=None, framework_version=None, version_basis=VersionBasis.NOT_APPLICABLE)
+_COOKBOOK = LaunchSource(kind=SourceKind.SGLANG_COOKBOOK)
+_COOKBOOK_IMAGE = ImageFacts(
+    run=None,
+    recipe="lmsysorg/sglang:v0.5.23-rocm700-mi35x",
+    framework_version="0.5.23",
+    version_basis=VersionBasis.TAG,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -74,6 +87,11 @@ def _envs(
     return yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
 
 
+def _sglang_base_from(source: LaunchSource, image: ImageFacts) -> ServerBase:
+    """The server half of an SGLang base with no env, resolved from ``source``."""
+    return server_base(dataclasses.replace(session_base(), source=source, image=image))
+
+
 def test_a_vllm_point_on_gfx950_runs_with_aiter_when_its_recipe_names_no_switch(tmp_path: Path) -> None:
     assert _envs(tmp_path)[_VLLM_AITER] == "1"
 
@@ -84,6 +102,18 @@ def test_a_switch_the_caller_sets_is_kept(tmp_path: Path) -> None:
 
 def test_a_switch_the_base_launch_sets_is_kept(tmp_path: Path) -> None:
     assert _envs(tmp_path, server_base=ServerBase(env={_VLLM_AITER: "0"}))[_VLLM_AITER] == "0"
+
+
+def test_a_base_from_the_operators_own_file_runs_as_written(tmp_path: Path) -> None:
+    envs = _envs(tmp_path, framework="sglang", server_base=_sglang_base_from(_OPERATORS_FILE, _NO_IMAGE))
+
+    assert _SGLANG_AITER not in envs
+
+
+def test_a_base_from_a_recipe_source_gets_the_switch_it_leaves_out(tmp_path: Path) -> None:
+    envs = _envs(tmp_path, framework="sglang", server_base=_sglang_base_from(_COOKBOOK, _COOKBOOK_IMAGE))
+
+    assert envs[_SGLANG_AITER] == "1"
 
 
 def test_a_switch_the_server_inherits_from_the_launch_environment_is_left_to_it(

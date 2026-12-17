@@ -713,21 +713,25 @@ def _pin_runtime_build_envs(bench: dict[str, Any], model_path: str | None, flyds
         and fp8_is_per_channel_per_token(str(model_path or os.environ.get("MODEL_PATH", "")))
     ):
         envs.setdefault("SGLANG_USE_AITER_FP8_PER_TOKEN", "1")
-    _fill_platform_envs(envs, str(bench.get("framework") or ""), card)
 
 
-def _fill_platform_envs(envs: dict[str, Any], framework: str, card: gpu_card.GpuCard | None) -> None:
-    """Fill in the platform switches the default table gives ``framework`` on ``card``'s architecture that neither
-    ``envs`` nor the environment the server inherits names.
+def _fill_platform_envs(bench: dict[str, Any], base: ServerBase) -> None:
+    """Fill in the platform switches the default table gives the point's framework on the session card's architecture
+    that neither its envs nor the environment the server inherits names, unless ``base`` is the operator's own file,
+    which runs as written.
 
     A recipe that serves the query replaces the table outright, so a recipe whose env omits a switch runs the
     framework's default: vLLM on gfx950 without ``VLLM_ROCM_USE_AITER`` runs with aiter off. A value the base, the YAML
-    or the caller set is in ``envs`` already and wins. The points are rendered in the session process, and a runner
+    or the caller set is in the envs already and wins. The points are rendered in the session process, and a runner
     starts from the environment that process was launched with, not from its ``os.environ``, which holds what the
     command line loaded from ``.env``. A switch that turns aiter on is filled only when aiter is importable here, in
     the image the servers run from: the table names it for a stack that ships aiter.
     """
-    row = default_table().row(framework.strip().lower(), card.gfx if card else None)
+    if base.from_operator_file:
+        return
+    envs = bench["envs"]
+    card = gpu_card.session_card()
+    row = default_table().row(str(bench.get("framework") or "").strip().lower(), card.gfx if card else None)
     missing = {name: value for name, value in (row.env if row else {}).items() if name not in envs}
     if not missing:
         return
@@ -981,9 +985,8 @@ def materialize_config_with_envs(
     _refuse_framework_script_mismatch(bench)
     framework_env = server_args_env_name(bench.get("framework"))
     window = _shape_request_window(bench, shape.profile_osl)
-    _seed_base_launch(
-        bench, framework_env, session_server_base() if options.server_base is None else options.server_base
-    )
+    base = session_server_base() if options.server_base is None else options.server_base
+    _seed_base_launch(bench, framework_env, base)
     _merge_caller_overrides(bench, framework_env, server_args, replace_args, launch.extra_envs)
     _settle_merged_server_args(bench, framework_env)
     _publish_scriptable_wiring(bench, window, options)
@@ -992,6 +995,7 @@ def materialize_config_with_envs(
     _pin_client_model_access(bench, target.model_path, model_basename)
     _pin_accuracy_eval_envs(envs)
     _pin_runtime_build_envs(bench, target.model_path, options.flydsl_source_dirs)
+    _fill_platform_envs(bench, base)
     _apply_caller_removals(envs, framework_env, launch.remove_args, launch.unset_envs)
     _restate_profile_capture(envs, framework_env, window, replace_args)
     _apply_vllm_source_runtime(bench, envs)
