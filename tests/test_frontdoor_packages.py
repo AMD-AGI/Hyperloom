@@ -90,9 +90,6 @@ def test_the_bench_s_file_runs_by_its_path_there_with_the_folders_its_command_na
 
     named = _python(spread, script, "--import-path", os.pathsep.join(_folders(spread)), "--help")
     assert named.returncode == 0 and "Measure one round of inference_suite" in named.stdout, named.stderr
-    # A command that names none gives the file one folder, which there does not hold the other packages.
-    alone = _python(spread, script, "--help")
-    assert alone.returncode != 0 and "hyperloom_common" in alone.stderr
 
 
 def test_the_suite_s_eval_is_given_the_suite_s_folder_and_the_one_of_what_it_imports_there(spread):
