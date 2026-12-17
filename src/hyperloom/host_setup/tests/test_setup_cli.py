@@ -1535,6 +1535,69 @@ def test_isolated_vllm_wheel_install_proceeds_on_an_atom_host(tmp_path: Path):
     assert "would create/update isolated vLLM venv" in res.stdout
 
 
+# vllm/vllm-openai-rocm:v0.35.0-rocm101 ships vLLM on a ROCm 10.1 / torch HIP 7.16 stack no install route covers.
+_UNROUTABLE_VLLM_STACK = 'detect_vllm_stack() { echo "10.1|7.16.0"; }\n'
+_MAIN_ONLY_INSTALLS = "base_preflight() { :; }\napply_rocm_profiler_hotfix() { :; }\nresolve_credentials() { :; }\n"
+
+
+def test_vllm_install_keeps_the_image_vllm_and_records_a_shared_env(tmp_path: Path, monkeypatch):
+    """No isolated venv is made for a vLLM the image already ships, so .env must not point at one."""
+    monkeypatch.setenv("REPO_ROOT", tmp_path.as_posix())
+    monkeypatch.delenv("FRAMEWORKS", raising=False)
+    dotenv = tmp_path / ".env"
+
+    res = _drive_installer(
+        tmp_path,
+        importable={"vllm"},
+        dotenv=dotenv,
+        install_framework="vllm",
+        body=f"FRAMEWORK_ENV=isolated\n{_UNROUTABLE_VLLM_STACK}{_MAIN_ONLY_INSTALLS}main",
+    )
+
+    assert res.returncode == 0, res.stderr
+    assert "vllm already importable; skipping vLLM install" in res.stdout
+    assert "vLLM install route" not in res.stdout
+    lines = _dotenv_lines(dotenv)
+    assert "FRAMEWORK=vllm" in lines
+    assert "HYPERLOOM_FRAMEWORK_ENV=shared" in lines
+    assert "VLLM_ROCM_USE_AITER=1" in lines
+    assert [line for line in lines if line.startswith(("VLLM_VENV_ROOT=", "VLLM_PYTHON=", "VLLM_ROOT="))] == []
+
+
+@pytest.mark.parametrize(("mode", "expected"), [("DRY_RUN", "skipping vLLM install"), ("CHECK_ONLY", "vllm import OK")])
+def test_vllm_non_mutating_modes_keep_the_image_vllm(tmp_path: Path, monkeypatch, mode: str, expected: str):
+    monkeypatch.setenv("REPO_ROOT", tmp_path.as_posix())
+
+    res = _drive_installer(
+        tmp_path,
+        importable={"vllm"},
+        dotenv=tmp_path / ".env",
+        install_framework="vllm",
+        body=f"{mode}=1\nFRAMEWORK_ENV=isolated\n{_UNROUTABLE_VLLM_STACK}{_MAIN_ONLY_INSTALLS}main",
+    )
+
+    assert res.returncode == 0, res.stderr
+    assert expected in res.stdout
+    assert "vLLM install route" not in res.stdout
+
+
+@pytest.mark.parametrize("importable", [set(), {"vllm", "atom"}], ids=["no-vllm", "vllm-beside-atom"])
+def test_vllm_install_still_refuses_a_stack_it_cannot_route(tmp_path: Path, importable: set[str]):
+    """Only a plain importable vLLM is kept; one that would load ATOM's plugins goes through the routes as before."""
+    res = _drive_installer(
+        tmp_path,
+        importable=importable,
+        dotenv=tmp_path / ".env",
+        install_framework="vllm",
+        body=f"FRAMEWORK_ENV=isolated\n{_UNROUTABLE_VLLM_STACK}install_vllm_framework",
+    )
+
+    assert res.returncode != 0
+    assert "unsupported or conflicting ROCm stack (release=10.1, torch HIP=7.16.0)" in res.stderr
+    assert "cannot route vLLM install safely" in res.stderr
+    assert "already importable" not in res.stdout
+
+
 def test_baremetal_clears_stale_framework_when_none_importable(tmp_path: Path):
     """A re-imaged host must not keep pointing at an engine that is gone."""
     dotenv = tmp_path / ".env"

@@ -1428,6 +1428,23 @@ install_vllm_from_source() {
 install_vllm_framework() {
   local py base_py py_mm constraint_file package_spec rocm_torch_ver
   base_py="$(resolve_python)" || die "no usable Python found for vLLM install"
+  # Keep a vLLM the image already ships, as an importable SGLang or ATOM is kept;
+  # its ROCm stack need not be one the routes below install for. It serves from
+  # the base Python, so no isolated venv is made. One that also imports ATOM is
+  # left to the routes below, which keep vLLM away from ATOM's plugins.
+  if _py_has "$base_py" vllm && ! _py_has "$base_py" atom; then
+    log "vllm already importable; skipping vLLM install"
+    if [ "$FRAMEWORK_ENV" = isolated ]; then
+      log "framework env: shared (vLLM is already installed in ${base_py}; the requested isolated venv is not used)"
+      FRAMEWORK_ENV=shared
+    fi
+    if [ "$CHECK_ONLY" -eq 1 ]; then
+      verify_vllm_rocm "$base_py" && log "vllm import OK (ROCm platform)"
+    elif [ "$DRY_RUN" -eq 0 ]; then
+      verify_vllm_rocm "$base_py" || die "vLLM in ${base_py} did not verify as a ROCm build"
+    fi
+    return 0
+  fi
   route_vllm_install_method "$base_py" || return $?
   # The source overlay imports the base site-packages; only the wheel venv is self-contained.
   if [ "$FRAMEWORK_ENV" = shared ] || [ "$VLLM_INSTALL_METHOD" = source ]; then
