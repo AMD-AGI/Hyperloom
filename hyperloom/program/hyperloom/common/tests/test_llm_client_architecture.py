@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -221,6 +222,8 @@ def _scan_tree() -> list[_Violation]:
     """Scan every first-party source file outside the allowlist."""
     assert _REPO_ROOT is not None
     found: list[_Violation] = []
+    # A root may lie below another one: a file is scanned once, under the first root that reaches it.
+    scanned: set[Path] = set()
     for root_name in _SCAN_ROOTS:
         root = _REPO_ROOT / root_name
         # Passed over, a root that moved would leave the guard green on what is left of the scan.
@@ -232,6 +235,9 @@ def _scan_tree() -> list[_Violation]:
             # than fail the architecture guard.
             continue
         for path in paths:
+            if path in scanned:
+                continue
+            scanned.add(path)
             relative = path.relative_to(_REPO_ROOT)
             posix = relative.as_posix()
             if _is_pruned(relative) or _is_test_file(relative) or posix in _ALLOWLISTED_OWNERS:
@@ -284,15 +290,34 @@ def test_scan_reaches_the_source_tree() -> None:
     # os.walk ignores a directory that vanished, on every version, and reaches
     # the same files. :func:`_scan_tree` guards the same race by skipping the
     # root, which is not available here: this test counts what it reached.
-    count = sum(
-        1
+    # Files, each once: a root that lies below another one adds nothing, so its files cannot stand in for the
+    # files of a root that is gone.
+    reached = {
+        os.path.join(dirpath, name)
         for root in roots
         if root.is_dir()
-        for _dirpath, _dirnames, filenames in os.walk(root)
+        for dirpath, _dirnames, filenames in os.walk(root)
         for name in filenames
         if name.endswith(".py")
-    )
+    }
+    count = len(reached)
     assert count >= 900, f"_SCAN_ROOTS reached only {count} files; an entry is missing or misspelled"
+
+
+def test_a_file_below_two_scan_roots_is_scanned_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scan root may lie below another one. What the scan finds there is listed once, so a pin of one
+    occurrence still matches one."""
+    inner = tmp_path / "outer" / "inner"
+    inner.mkdir(parents=True)
+    (inner / "probe.py").write_text("c = OpenAI(api_key='k')\n", encoding="utf-8")
+    (tmp_path / "outer" / "beside.py").write_text("import openai\n", encoding="utf-8")
+    guard = sys.modules[__name__]
+    monkeypatch.setattr(guard, "_REPO_ROOT", tmp_path)
+    monkeypatch.setattr(guard, "_SCAN_ROOTS", ("outer/inner", "outer"))
+
+    found = [(violation.path, violation.code) for violation in _scan_tree()]
+
+    assert found == [("outer/inner/probe.py", "LLM002"), ("outer/beside.py", "LLM001")]
 
 
 def test_no_unsanctioned_llm_provider_access() -> None:
