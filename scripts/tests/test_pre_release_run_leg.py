@@ -45,7 +45,10 @@ LEGS = {
 # (an MB-report.json ending for STUB_STOP_REASON) and the launch-info.json naming it;
 # the knobs in session() shape that report. STUB_SETUP=never keeps setup from
 # completing, and a completed setup writes the Experience KB token into .env as
-# /hyperloom-setup does. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
+# /hyperloom-setup does, and HYPERLOOM_FRAMEWORK_ENV as install_baremetal.sh does.
+# STUB_SETUP=no-install reports completion without that installer line;
+# STUB_SETUP=quoted only quotes the completion line in a sentence declining to
+# report it; STUB_SETUP=backticked prints the line wrapped in backticks. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
 # writes, later and with a future mtime, another run's session under the same root.
 # Every turn appends its background-task switch, CLAW_SESSION_ID and Experience KB
 # home to turns.log.
@@ -88,11 +91,18 @@ case "$(printf '%s\n' "$prompt" | head -n1)" in
     [ "${STUB_SETUP:-}" = never ] && { echo "still installing"; exit 0; }
     printf 'HYPERLOOM_KB_URL=http://127.0.0.1:1\nHYPERLOOM_KB_TOKEN=stub-kb-token\n' >> .env
     echo "CLAUDE_CODE_OAUTH_TOKEN=stub-oauth-token" >> .env
+    [ "${STUB_SETUP:-}" = no-install ] || echo "HYPERLOOM_FRAMEWORK_ENV=shared" >> .env
     if [ -n "${STUB_VENV:-}" ]; then
       mkdir -p "$STUB_VENV/bin"; printf '#!/bin/sh\n' > "$STUB_VENV/bin/python3"; chmod +x "$STUB_VENV/bin/python3"
       echo "VIRTUAL_ENV=$STUB_VENV" >> .env
     fi
-    echo "setup complete: baremetal/$backend" ;;
+    if [ "${STUB_SETUP:-}" = quoted ]; then
+      echo "I'm also not reporting \`setup complete: baremetal/$backend\`, because that would be false."
+    elif [ "${STUB_SETUP:-}" = backticked ]; then
+      echo "\`setup complete: baremetal/$backend\`"
+    else
+      echo "setup complete: baremetal/$backend"
+    fi ;;
 esac
 """
 
@@ -185,6 +195,7 @@ def test_a_model_dir_without_config_json_is_refused(leg_env: dict[str, str], tmp
 def test_a_completed_session_passes_and_the_key_does_not_outlive_the_leg(leg_env: dict[str, str]) -> None:
     result = _run(["docker-vllm-12h"], leg_env)
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "setup reported complete on turn 1" in result.stdout
     assert "PASS: stop_reason=time_exhausted" in result.stdout
     workspace = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-12h"
     dotenv = workspace / ".env"
@@ -286,6 +297,36 @@ def test_setup_that_never_completes_fails_after_its_turn_budget(leg_env: dict[st
     assert "setup incomplete after 3 turns" in result.stdout
     agent_log = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/baremetal-sglang-12h/agent.log"
     assert agent_log.read_text(encoding="utf-8").count("still installing") == 3
+
+
+def test_a_sentence_quoting_the_completion_line_is_not_a_report(leg_env: dict[str, str]) -> None:
+    # An agent declining to report quotes the line it will not print; with the
+    # installer done, only the line rule stands between that sentence and a 12 h demo.
+    env = {**leg_env, "STUB_SETUP": "quoted", "LEG_SETUP_MAX_TURNS": "2"}
+    result = _run(["baremetal-vllm-12h"], env)
+    assert result.returncode == 1
+    assert "setup incomplete after 2 turns" in result.stdout, result.stdout
+    assert "setup reported complete" not in result.stdout
+
+
+def test_a_completion_line_wrapped_in_backticks_is_a_report(leg_env: dict[str, str]) -> None:
+    # The setup prompts show the line in backticks; a model echoing them still reports.
+    result = _run(["docker-vllm-12h"], {**leg_env, "STUB_SETUP": "backticked"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "setup reported complete on turn 1" in result.stdout
+
+
+def test_a_completion_report_without_the_installer_finishing_fails_the_leg(leg_env: dict[str, str]) -> None:
+    # The report is only the agent's word: an install that died leaves no
+    # HYPERLOOM_FRAMEWORK_ENV, and the leg fails at once instead of running the demo.
+    result = _run(["baremetal-vllm-12h"], {**leg_env, "STUB_SETUP": "no-install"})
+    assert result.returncode == 1
+    assert (
+        "ERROR: the agent reported setup complete but install_baremetal.sh never finished"
+        " (no HYPERLOOM_FRAMEWORK_ENV in .env)" in result.stdout
+    ), result.stdout
+    turns = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/baremetal-vllm-12h/turns.log"
+    assert len(turns.read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_every_claude_turn_runs_without_background_tasks(leg_env: dict[str, str]) -> None:
