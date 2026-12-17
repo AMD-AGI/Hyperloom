@@ -380,7 +380,7 @@ async def test_without_the_opt_in_a_pool_of_one_test_shares_nothing_and_refuses_
     local: Make, monkeypatch: pytest.MonkeyPatch, cards: int, tp: int
 ) -> None:
     monkeypatch.delenv(local_hosted.SHARE_CARDS_ENV, raising=False)
-    box = await local(cards=cards, tp=tp)
+    box = await local(cards=cards, tp=tp, share=None)
     assert not box.lease_shares()
     with pytest.raises(RequestRejected) as refused:
         await box.lease_branch_sandbox("b02", 1, charge=LeaseCharge(LeaseKind.DEV, "b02", interruptible=True))

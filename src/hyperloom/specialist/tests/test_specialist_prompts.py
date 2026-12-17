@@ -184,8 +184,11 @@ def test_only_a_shared_dev_lease_warns_that_forge_can_be_interrupted():
     normal = role_prompt(WORKLOAD, dev_leases=1)
     shared = role_prompt(WORKLOAD, dev_leases=1, server=RoleServer(shared_card=True))
     assert "up to 6 h, kept while its process runs" in normal
+    assert "While it runs, go on with other work." in normal
     assert "interruptible: the only GPU" not in normal
     assert "interruptible: the only GPU" in shared
+    assert "any queued test, even your own, interrupts Forge" in shared
+    assert "go on with other work" not in shared
     assert "kept while its process runs" not in shared
 
 

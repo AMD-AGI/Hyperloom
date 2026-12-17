@@ -607,7 +607,7 @@ class DevLeases:
                 if error.code in TOO_MANY:
                     return  # A test won the race or driver cleanup has not finished.
                 reason = str(error)
-            except (OSError, FrameworksUnguarded, SandboxUnavailable) as error:
+            except (asyncio.TimeoutError, OSError, FrameworksUnguarded, SandboxUnavailable) as error:
                 reason = str(error) or "sandbox startup timed out"
             else:
                 await self._note(branch, "Forge resumed in the same workspace on an idle measurement card")
@@ -815,7 +815,15 @@ class DevLeases:
             if self._limits.shared and self._held:
                 delay = min(delay, min(map(self._stop_at, self._held.values())) - self._clock())
             await asyncio.sleep(delay)
-            await self.sweep()
+            try:
+                await self.sweep()
+            except Exception:
+                if self._limits.shared:
+                    # A new grant during cleanup needs its own watch. This one can no longer enforce handback.
+                    self._watch = None
+                    for branch in list(self._held):
+                        await self._end(branch, "the dev sandbox watch failed")
+                raise
 
     async def _note(self, branch: str, content: str) -> None:
         entry = BranchLogEntry(branch, BranchLogType.RESULT, f"{NOTICE} {content}")
@@ -840,9 +848,11 @@ FORGE_LANE_PREFIX = "forge-lanes-"
 def forge_spend(root: Path) -> dict[Path, Spend]:
     """What each Forge ledger under ``root`` says its runs spent on LLM calls, by ledger path."""
     spent = {}
-    for path in sorted(root.rglob(FORGE_LEDGER)):
-        if any(part.startswith(FORGE_LANE_PREFIX) for part in path.relative_to(root).parts):
+    for directory, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if not name.startswith(FORGE_LANE_PREFIX)]
+        if FORGE_LEDGER not in files:
             continue
+        path = Path(directory) / FORGE_LEDGER
         try:
             ledger = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -868,7 +878,7 @@ def _fell(now: Spend, before: Spend) -> bool:
 
 def _report_failure(task: asyncio.Task[None]) -> None:
     if not task.cancelled() and task.exception() is not None:
-        logger.error("the dev sandbox watch failed; leases end with their branch", exc_info=task.exception())
+        logger.error("the dev sandbox watch failed", exc_info=task.exception())
 
 
 def _cwd(held: _Lease, cwd: str | None) -> Path:

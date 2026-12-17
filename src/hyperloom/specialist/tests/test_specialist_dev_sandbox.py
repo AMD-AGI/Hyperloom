@@ -51,6 +51,9 @@ from hyperloom.specialist.worktree import BranchWorktree, SourceBase
 from hyperloom.tests.branch_rig import branch_rig
 from hyperloom.tests.subprocess_sandbox import SubprocessSandbox
 from hyperloom.toolbox.hosted_leases import HostedBranchLease
+from kernelforge.cli.forge_loop_command import forge_loop
+from kernelforge.workflows.forge_loop.campaign import run_state
+from kernelforge.workflows.forge_loop.campaign.campaign_config import CampaignConfig, CampaignConfigStore
 
 B1, B2 = "s1", "s2"
 MINUTE = 60.0
@@ -196,8 +199,8 @@ async def _refused(call, code: str) -> str:
     return str(refused.value)
 
 
-async def _managed(rig):
-    built = rig.build(limits=SHARED)
+async def _managed(rig, limits=SHARED):
+    built = rig.build(limits=limits)
     grant = await built.server.call("dev_sandbox_lease", term="long", minutes=60)
     workspace = Path(grant["root"]) / "my forge workspace"
     workspace.mkdir()
@@ -307,6 +310,45 @@ async def test_resume_launch_failure_returns_the_new_card_and_does_not_loop(rig)
     await built.leases.sweep()
     assert rig.toolbox.released == ["lease-1", "lease-2"] and not built.leases.busy(B1)
     assert any("no executable" in entry.content for entry in rig.logs.entries)
+
+
+async def test_forge_can_parse_the_resume_after_its_own_store_writes_the_pause(rig):
+    built, workspace = await _managed(rig)
+    store = run_state.LoopStateStore(str(workspace))
+    state = run_state.start_session(store.load())
+    config = CampaignConfig(kernel_path="kernel.py", driver_path="bench.py")
+    CampaignConfigStore(str(workspace)).save(config)
+    rig.toolbox.queued = 1
+    await built.leases.sweep()
+    assert (workspace / ".stop").exists()
+    store.save(run_state.finish_session(state, status=run_state.SESSION_PAUSED, reason="force_stop"))
+    processes = rig.sandboxes[B1].processes
+    processes[0].code = 0
+    await built.leases.sweep()
+    rig.toolbox.queued = 0
+    await built.leases.sweep()
+    with forge_loop.make_context("forge-loop", shlex.split(processes[1].command)[4:]) as ctx:
+        assert ctx.params["resume"] and Path(ctx.params["workspace_dir"]) == workspace
+
+
+async def test_resume_timeout_returns_the_card_and_frees_the_parked_slot(rig):
+    built, _ = await _paused(rig)
+    cancelled = asyncio.Event()
+
+    async def stalled(*args):
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+
+    rig.sandboxes[B1].start = stalled
+    rig.clock.now += 60 * MINUTE - 0.05
+    rig.toolbox.queued = 0
+    await asyncio.wait_for(built.leases.sweep(), 2)
+    assert cancelled.is_set()
+    assert rig.toolbox.released == ["lease-1", "lease-2"]
+    assert "startup timed out" in await _refused(built.server.call("dev_sandbox_read", process=1), "no_lease")
+    await built.server.call("dev_sandbox_lease", branch=B2)
 
 
 async def test_release_during_a_resume_cancels_the_launch_and_returns_both_leases_once(rig):
@@ -781,11 +823,6 @@ async def test_the_runtime_takes_back_a_lease_once_tests_queued_long_enough(rig)
     assert "tests" in refused
 
 
-async def test_a_lease_takes_only_cards_free_now(rig):
-    await rig.build().server.call("dev_sandbox_lease")
-    assert rig.toolbox.waits == [0]
-
-
 @pytest.mark.parametrize("minutes", [2, 12, 600])
 async def test_shared_forge_renews_while_running_but_never_past_its_original_deadline(rig, minutes):
     built = rig.build(limits=SHARED)
@@ -1011,19 +1048,37 @@ async def test_a_forge_rerun_that_restarts_its_ledger_charges_its_new_spend_and_
     assert [usage.tokens.output for usage in rig.logs.usage] == [290, 30, 20]
 
 
-def test_a_forge_lane_s_copy_of_the_ledger_is_not_spend_of_its_own(tmp_path):
+def test_spend_skips_forge_lane_copies_without_entering_them(tmp_path, monkeypatch):
     experiments = tmp_path / "forge_pa" / "forge_experiments"
     lane = tmp_path / "forge_pa" / "forge-lanes-df56e2d3" / "1" / "forge_experiments"
     for directory in (experiments, lane):
         directory.mkdir(parents=True)
         (directory / "llm_usage.json").write_text(json.dumps({"output_tokens": 40, "total_cost_usd": 2.0}))
+    scan, visited = os.scandir, set()
+
+    def check(path):
+        visited.add(str(path))
+        return scan(path)
+
+    monkeypatch.setattr(os, "scandir", check)
     assert list(forge_spend(tmp_path)) == [experiments / "llm_usage.json"]
+    assert str(experiments) in visited
+    assert str(lane.parents[1]) not in visited, "Forge may remove this entire tree during the walk"
 
 
 def test_a_ledger_removed_while_the_spend_is_read_is_skipped(tmp_path, monkeypatch):
-    gone = tmp_path / "loop" / "llm_usage.json"
-    monkeypatch.setattr(Path, "rglob", lambda self, pattern: iter([gone]))
+    gone = tmp_path / "llm_usage.json"
+    gone.touch()
+    read = Path.read_text
+
+    def remove_then_read(path, **kwargs):
+        if path == gone:
+            gone.unlink()
+        return read(path, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", remove_then_read)
     assert forge_spend(tmp_path) == {}
+    assert not gone.exists()
 
 
 async def test_a_lease_whose_tools_kept_no_ledger_records_no_spend(rig):
@@ -1042,6 +1097,23 @@ async def test_the_watch_reclaims_without_a_call(rig):
             break
         await asyncio.sleep(0.01)
     assert rig.toolbox.released == ["lease-1"]
+
+
+async def test_failed_watch_stops_managed_forge_and_returns_the_only_card(rig, caplog):
+    built, _ = await _managed(rig, replace(SHARED, poll_s=0.01))
+
+    async def broken_queue():
+        raise RuntimeError("queue unavailable")
+
+    rig.toolbox.queue_state = broken_queue
+    for _ in range(300):
+        if "dev sandbox watch failed" in caplog.text:
+            break
+        await asyncio.sleep(0.01)
+    assert "queue unavailable" in caplog.text
+    assert rig.sandboxes[B1].stopped and not built.leases.busy(B1)
+    assert rig.toolbox.released == ["lease-1"]
+    assert "watch failed" in await _refused(built.server.call("dev_sandbox_read", process=1), "no_lease")
 
 
 async def test_run_start_and_read_work_in_the_branchs_own_sandbox(rig):

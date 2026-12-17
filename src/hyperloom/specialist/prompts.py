@@ -533,7 +533,7 @@ _DEV_SANDBOX = (
     "with --kernel-backend) and forge-rewrite-by-flydsl ports one to FlyDSL. Run them as `python -m kernelforge.cli "
     "<command>` (--help lists the options) with dev_sandbox_start, on a copy of your worktree under the lease's root "
     "(git worktree add there; Forge commits and switches branches in its workspace, so never point it at your own "
-    "worktree), with a deadline before the lease ends. While it runs, go on with other work. When it ends, apply its "
+    "worktree), with a deadline before the lease ends. While it runs, {work}. When it ends, apply its "
     "patch to your worktree (git apply), add the environment flag that enables the result to your test's envs, and "
     "submit_test: Forge's own timings never enter the gate. Run it again on top of a result to go further."
 )
@@ -773,8 +773,8 @@ def role_prompt(
     named = " ".join(workload.named.split())
     if not named:
         raise ValueError("a specialist's role names the workload its session optimizes")
-    term = SHARED_LEASE if server.shared_card else LONG_LEASE
-    gpu_rule = _DEV_SANDBOX.format(term=term) if dev_leases > 0 else _NO_GPU
+    term, work = SHARED_LEASE if server.shared_card else LONG_LEASE
+    gpu_rule = _DEV_SANDBOX.format(term=term, work=work) if dev_leases > 0 else _NO_GPU
     checkouts = _laid_over(server.components, CHECKOUT_BASE)
     role = _ROLE.format(
         workload=named,
@@ -1133,7 +1133,7 @@ def prompt_versions() -> dict[str, str]:
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
-    settings = (_DEV_SANDBOX, LONG_LEASE, SHARED_LEASE, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, _PINS)
+    settings = (_DEV_SANDBOX, *LONG_LEASE, *SHARED_LEASE, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, _PINS)
     settings += (*_HOLDS.values(), *agentx)
     settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _SCRIPTABLE_LEVERS, _POWER_BAR, _POWER_BLOCKED)
     settings += astuple(_operator_script_grading(0.0))
