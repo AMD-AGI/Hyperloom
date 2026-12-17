@@ -368,7 +368,8 @@ setup choice. These checks establish local importability, not validation of ever
 ATOM/ROCm/Python version combination.
 
 For `vllm` (installs into an isolated venv; `--install-framework vllm` already
-defaults to isolated, the flag below is explicit):
+defaults to isolated, the flag below is explicit; a vLLM the image already ships
+is kept instead, served from the base Python with no venv):
 
 ```bash
 export REPO_ROOT="$(pwd -P)"
