@@ -29,13 +29,10 @@ end (it was killed, or its host went down). So the records that decide are files
 
 The job itself runs in a session of its own (``spawn``), so it outlives a killed driver too.
 
-**The spec's key ``reattach`` is the runner's own** (a planner does not read it). With ``reattach: true`` the
-spec's launch line finds its job by the job's id, so running it again starts nothing new (a queue's client, for
-example). Then a launch line that ends with an error before its job left an ``rc`` is run again by the driver
-that started it, on the same node and as the same launch, ``MAX_REATTACH`` times at most. Without the key such a
-job is pending again and is launched anew, ``LAUNCH_TRIES`` times at most (:func:`launch_failed`). A driver
-started later runs no launch line again, with the key or without: it looks for the job's ``rc`` until the job's
-bound, so a job that died with its launch line is booked only then, unless a person writes its ``rc``.
+**A launch line that ends with an error before its job left an ``rc``** started nothing: under the driver that
+ran the line the job is pending again and is launched anew, ``LAUNCH_TRIES`` times at most
+(:func:`launch_failed`). A driver started later runs no launch line again: it looks for the job's ``rc`` until
+the job's bound, so a job that died with its launch line is booked only then, unless a person writes its ``rc``.
 
 **A job may hand itself over.** Where a node is held for a few hours only, a long job ends its part at the hand-off
 time and leaves ``rc`` 75 (``HANDED_OVER``): it has not ended, and its command run again carries it on. The runner
@@ -88,8 +85,6 @@ HANDED_OVER_TOO_OFTEN = 76
 #: A launch record without a pid and without a log this long after it was written: the launch itself was lost
 #: (the step died between the record and the launch). The job is booked failed (rc 125), not waited for.
 LAUNCH_GRACE_S = 120.0
-#: How often a launch line that finds its job by id (``reattach: true``) is run again for one job.
-MAX_REATTACH = 5
 #: The bound of a job whose kind the planner gives none for, in hours: above a scheduler's usual limit of a day,
 #: so that a job which fills such a limit is ended by it, and not by this bound.
 DEFAULT_JOB_HOURS = 26.0
@@ -675,11 +670,11 @@ def good_launch(flow: Flow, node: str) -> None:
             write(nodes_dir(flow) / FAILURES, {**failures(flow), node: 0})
 
 
-def look(flow: Flow, job: dict, rec: dict, handle, spawn_fn=None) -> Looked:
+def look(flow: Flow, job: dict, rec: dict, handle) -> Looked:
     """One look at a started job. What it left when it has ended (its ``rc`` is there, or this look ended it: a
     launch that failed for the last time, a launch that was lost, a job past its bound); ``AGAIN`` when its launch
-    failed or it handed itself over, and it is pending again; else ``None``. With the launch record and the
-    launch's handle, which a launch line run again (``reattach``) changes."""
+    failed or it handed itself over, and it is pending again; else ``None``. With the launch record as this look
+    left it (a job stopped at its bound is marked there) and the launch's handle, none for a job pending again."""
     spec, p = flow.spec, flow.planner
     jdir = p.job_dir(spec, job)
     if (jdir / "rc").is_file():
@@ -696,28 +691,20 @@ def look(flow: Flow, job: dict, rec: dict, handle, spawn_fn=None) -> Looked:
             return Looked(None, rec, handle)
         # its launch line failed, and the job itself had ended: no retry
         return Looked(p.collect(spec, job), rec, handle)
-    return _without_rc(flow, job, Launch(rec, handle, code), spawn_fn)
+    return _without_rc(flow, job, Launch(rec, handle, code))
 
 
-def _without_rc(flow: Flow, job: dict, launch: Launch, spawn_fn=None) -> Looked:
-    """The rest of a look, for a job that has left no ``rc``: its launch line is run again, or its launch failed,
-    or was lost, or the job is past its bound; else it runs."""
+def _without_rc(flow: Flow, job: dict, launch: Launch) -> Looked:
+    """The rest of a look, for a job that has left no ``rc``: its launch failed, or was lost, or the job is past
+    its bound; else it runs."""
     spec = flow.spec
     rec, handle, code = launch
     jdir = flow.planner.job_dir(spec, job)
-    started = jdir / STARTED
     age = time.time() - rec["started_s"]
     hours = {**flow.constant("JOB_HOURS"), **((spec.get("measure") or {}).get("job_hours") or {})}
     bound = hours.get(job["kind"], DEFAULT_JOB_HOURS)
     if rec.get("stopping"):  # it was stopped at its bound, and its processes had not ended at the last look
         return past_bound(flow, job, rec, handle, bound)
-    if code not in (None, 0) and spec.get("reattach") and int(rec.get("reattached", 0)) < MAX_REATTACH:
-        # The spec says its launch line finds its job by the job's id: the line is run again on the same node,
-        # and the job itself was not touched.
-        handle = (spawn_fn or spawn)(spec, rec["node"], rec["command"])
-        rec = {**rec, "pid": pid_of(handle), "reattached": int(rec.get("reattached", 0)) + 1}
-        write(started, rec)
-        return Looked(None, rec, handle)
     if code not in (None, 0):
         return Looked(launch_failed(flow, job, rec, code), rec, None)
     # A job this look ends itself has no result of its own: `book` then counts nothing of it, and the planner

@@ -12,8 +12,7 @@ A planner is a module with the functions in ``REQUIRED``. Each takes the spec, a
 plain dictionaries the planner itself defines. The runner reads these keys of them, and no others:
 
 - **of the spec:** ``_workdir``, ``_flow`` (each block's ``id`` and ``block``), ``nodes``, ``launch``,
-  ``launch_by_node``, ``measure.job_hours``, ``until``, ``name``; and the runner's own two, ``reattach`` and
-  ``handover``;
+  ``launch_by_node``, ``measure.job_hours``, ``until``, ``name``; and the runner's own, ``handover``;
 - **of a job:** ``id`` (it starts with ``s<block number>-``) and ``kind``. A job that names a ``node``, or
   another job by ``of`` or ``after``, is refused: the runner places no job and chains none;
 - **of the state:** ``step``, ``log``, ``jobs``, ``ended_early``;

@@ -278,28 +278,21 @@ def test_a_job_that_does_not_end_on_sigterm_keeps_its_node_until_its_processes_a
                     os.killpg(pid, signal.SIGKILL)
 
 
-@pytest.mark.parametrize("reattach", [True, False])
-def test_a_launch_line_that_dies_before_its_job_ran_is_run_again(tmp_path, reattach):
+def test_a_launch_line_that_dies_before_its_job_ran_is_run_again(tmp_path):
     """A launch line that dies the first time it runs, before the job's command. Nothing ran, so the job is
-    launched again: as a new launch, with the failed one's record set aside; or, when the spec says its launch
-    line finds its job (``reattach``), as the same launch, on the same record."""
+    launched again, as a new launch, with the failed one's record set aside."""
     flag = tmp_path / "died-once"
     launch = f"export FAKE_NODE={{node}}; if [ ! -e {flag} ]; then touch {flag}; exit 7; fi; {{command}}"
-    spec = _spec(tmp_path, WORK, launch=launch, reattach=reattach, nodes=["n0"])
+    spec = _spec(tmp_path, WORK, launch=launch, nodes=["n0"])
     assert _run(spec) == 0
     state = _state(spec)
     assert all(j["state"] == "ended" for j in state["jobs"]) and len(state["readings"]) == 4
     assert len(_launches(tmp_path)) == 4  # the job's own command ran once for each job
     run = tmp_path / "runs" / "run"
-    records = [json.loads(p.read_text()) for p in run.glob("s0-*/started.json")]
     again = [x for x in state["log"] if "the launch on n0 failed (exit 7); the job is pending again" in x]
-    if reattach:
-        assert sum(int(r.get("reattached", 0)) for r in records) == 1 and not again
-        assert not list(run.glob("s0-*/launch-1.json"))
-    else:
-        assert sum(int(r.get("reattached", 0)) for r in records) == 0 and len(again) == 1
-        assert [j.get("launches_failed") for j in state["jobs"]] == [1, None, None, None]
-        assert len(list(run.glob("s0-*/launch-1.json"))) == 1  # the failed launch's record
+    assert len(again) == 1
+    assert [j.get("launches_failed") for j in state["jobs"]] == [1, None, None, None]
+    assert len(list(run.glob("s0-*/launch-1.json"))) == 1  # the failed launch's record
 
 
 @pytest.mark.parametrize("key", steps.PLACED)

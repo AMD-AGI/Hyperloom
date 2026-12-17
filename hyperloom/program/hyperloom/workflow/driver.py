@@ -68,7 +68,7 @@ def one_pass(flow: Flow, k: int, state: dict, handles: dict, spawn_fn=None) -> b
             continue
         job = dict(planned)
         handed = int(steps.tries(flow, job).get("handed_over", 0))
-        got, rec, handle = steps.look(flow, job, steps.read(started), handles.get(jid), spawn_fn)
+        got, rec, handle = steps.look(flow, job, steps.read(started), handles.get(jid))
         if got is steps.AGAIN:  # its launch failed, or it handed itself over: pending again, and this pass may start it
             handles.pop(jid, None)
             if spec.get("handover") == "stop" and int(steps.tries(flow, job).get("handed_over", 0)) > handed:
