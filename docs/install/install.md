@@ -235,7 +235,7 @@ InferenceX into `INFERENCEX_PATH`; an InferenceX checkout of your own exported
 there in the shell reaches the runtime through the kernel-agent env file, not
 `.env`.
 The installer also stages the InferenceX client at the commit
-`hyperloom/workload/agentx/inference_suite/pins.py` pins, the GSM8K task and the AgentX harness into
+`examples/agentx/inference_suite/pins.py` pins, the GSM8K task and the AgentX harness into
 `INFERENCE_SUITE_TOOL_CACHE`, which every benchmark round reads without fetching
 anything; see [Staging and pins](../reference/inference-suite.md#staging-and-pins).
 After a code update that moves a pin, `install.sh --check-only` exits non-zero
@@ -497,5 +497,5 @@ the Claude CLI.
 
 Then run all Hyperloom commands inside that container with
 `docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" ...`,
-using `PYTHONPATH="$REPO_ROOT/hyperloom/program:$REPO_ROOT/hyperloom/libs:$REPO_ROOT/hyperloom/workload/agentx"` so the source checkout is importable. Use the
+using `PYTHONPATH="$REPO_ROOT/hyperloom/program:$REPO_ROOT/hyperloom/libs:$REPO_ROOT/examples/agentx"` so the source checkout is importable. Use the
 same launch prompt as bare metal above.

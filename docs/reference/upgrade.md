@@ -494,7 +494,7 @@ The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. Install the checkout again after updating it (`pip install -e .`, or
 the installer): an editable install made from the earlier tree does not find the
 package. A checkout that is used without an install names the new folder on its
-import path: `PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/workload/agentx`.
+import path: `PYTHONPATH=hyperloom/program:hyperloom/libs:examples/agentx`.
 
 ### Required: the multi-branch modules moved into `hyperloom`
 
@@ -719,14 +719,14 @@ run that round again. `Launch.forced_acceptance` stays.
 | `inference_suite.contracts.GoldenUse` | removed |
 | `ServerConfig.golden`, `Launch.golden_use`, `Launch.golden` | removed; `Launch.base.golden_al` is the golden layer |
 
-### Required: the sealed runner's lock is `hyperloom/workload/agentx/inference_suite/runner.lock`
+### Required: the sealed runner's lock is `examples/agentx/inference_suite/runner.lock`
 
 `requirements/runner.lock` and `requirements/runner-cp314.lock` are deleted.
 The sealed measurement runner installs the suite's own lock,
-`hyperloom/workload/agentx/inference_suite/runner.lock` (`runner-cpXY.lock` for a
+`examples/agentx/inference_suite/runner.lock` (`runner-cpXY.lock` for a
 Python version that has its own), which lm-eval already installed from. A script
 or image build that installed from a `requirements/` copy names the
-`hyperloom/workload/agentx/inference_suite/` file. The lock's path is part of
+`examples/agentx/inference_suite/` file. The lock's path is part of
 what a runner cache entry is built from, so
 each existing runner cache entry is rebuilt once, on the first session that
 uses it after the upgrade; that first start is slower.

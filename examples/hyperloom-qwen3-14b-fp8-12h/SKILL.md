@@ -143,7 +143,7 @@ fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber
 export FRAMEWORK=atom
-export PYTHONPATH="${REPO_ROOT}:${REPO_ROOT}/hyperloom/program:${REPO_ROOT}/hyperloom/libs:${REPO_ROOT}/hyperloom/workload/agentx:${PYTHONPATH:-}"
+export PYTHONPATH="${REPO_ROOT}:${REPO_ROOT}/hyperloom/program:${REPO_ROOT}/hyperloom/libs:${REPO_ROOT}/examples/agentx:${PYTHONPATH:-}"
 ```
 
 ### ATOM baremetal

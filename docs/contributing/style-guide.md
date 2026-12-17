@@ -218,12 +218,12 @@ Run it locally without installing the project:
 
 ```bash
 pip install "import-linter==2.15"
-PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/workload/agentx lint-imports --no-cache
+PYTHONPATH=hyperloom/program:hyperloom/libs:examples/agentx lint-imports --no-cache
 ```
 
 ### Type checking (mypy)
 
-mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom` and `hyperloom/workload/agentx/inference_suite`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
+mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom` and `examples/agentx/inference_suite`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
 
 ```bash
 pip install mypy
@@ -238,7 +238,7 @@ Guidelines:
 
 ### Security (Bandit)
 
-Bandit scans production code (`hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/workload/agentx/inference_suite` and `scripts/`) with `-c pyproject.toml`. Tests are excluded. The CI job is advisory (`continue-on-error`).
+Bandit scans production code (`hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `examples/agentx/inference_suite` and `scripts/`) with `-c pyproject.toml`. Tests are excluded. The CI job is advisory (`continue-on-error`).
 
 - `B101` (assert) is skipped repo-wide — asserts are allowed in tests and invariants.
 - Fix medium-and-higher findings before merge; do not add new `nosec` comments without a security review comment in the PR.
