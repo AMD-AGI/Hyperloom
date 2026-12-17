@@ -82,6 +82,8 @@ _MODULE_NAME = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
 def load_spec(path) -> dict:
     path = Path(path)
     spec = json.loads(path.read_text(encoding=UTF8))
+    if not isinstance(spec, dict):
+        raise SystemExit(f"{path}: a flow of fixed steps is a JSON object, with its steps under `steps`")
     job = spec.setdefault("job", DEFAULT_JOB)
     if not isinstance(job, str) or not _MODULE_NAME.fullmatch(job):
         raise SystemExit(f"{path}: a flow of fixed steps names the module that runs its steps (`job`)")

@@ -258,6 +258,15 @@ def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, cha
     assert why in str(refused.value)
 
 
+@pytest.mark.parametrize("text", ["[]", '[{"id": "a", "kind": "say", "config": {}}]', '"flow"', "5", "null"])
+def test_a_flow_file_that_is_json_and_no_object_is_refused_with_why(tmp_path, text):
+    path = tmp_path / "flow.json"
+    path.write_text(text)
+    with pytest.raises(SystemExit) as refused:
+        fixed.load_spec(path)
+    assert "is a JSON object" in str(refused.value) and str(path) in str(refused.value)
+
+
 def test_a_flow_file_that_names_no_nodes_is_refused_at_the_load_and_nothing_is_written_beside_it(tmp_path):
     path = tmp_path / "flow.json"
     path.write_text(json.dumps({"job": JOB, "steps": [_say("a")]}))
