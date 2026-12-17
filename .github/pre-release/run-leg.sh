@@ -240,8 +240,13 @@ install_hyperloom() {
     || { log "ERROR: wheel install failed (see $ROOT/pip-install.log)"; return 1; }
 }
 
+# Writes the runner's keys with this start's values (a passthrough key unset this
+# time is dropped) and keeps every other line of an existing .env: a rerun of the
+# attempt reuses the workspace and its agent.log, and finds setup's lines here.
+# Read first and written in place, so only .env ever holds the key the EXIT trap scrubs.
 write_dotenv() {
-  local k
+  local k old=""
+  [ -f "$ENV_FILE" ] && old="$(cat "$ENV_FILE")"
   ( umask 077
     {
       echo "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"
@@ -256,7 +261,10 @@ write_dotenv() {
       echo "HYPERLOOM_RUN_MODE=baremetal"
       echo "FRAMEWORK=${BACKEND}"
       echo "MODEL_PATH=${MODEL_PATH}"
-    } > "$ENV_FILE"
+    } | awk -F= -v passthrough="$PASSTHROUGH_KEYS" '
+      BEGIN { split(passthrough, keys, " "); for (i in keys) owned[keys[i]] = 1 }
+      NR == FNR { owned[$1] = 1; print; next }
+      !($1 in owned)' - <(printf '%s' "$old") > "$ENV_FILE"
   )
 }
 
@@ -281,8 +289,22 @@ agent_turn() {
 SETUP_RESUME_NUDGE='Your previous turn ended before setup finished. Do NOT restart anything that is already running. Check on the install you launched: if it is still in progress, keep monitoring it and only answer once it has finished. Once it has finished successfully, complete any remaining setup steps and then reply with exactly the completion line the setup instructions asked for. If it has failed, report the failure.'
 DEMO_RESUME_NUDGE='Your previous turn ended without leaving a running hyperloom run session behind, and nothing has been written under the workspace since, so the work is not progressing. Do NOT fabricate a result. First, if "$REPO_ROOT/run_env.sh" exists, run the hyperloom-run Health check with RUN_ENV set to that file: if it prints starting=true, the session is still starting, so do NOT launch again; wait and run the Health check again until it names the pid. Otherwise finish the launch in THIS turn: complete the install if it is still needed, start hyperloom run detached with setsid nohup, RUN_ENV="$REPO_ROOT/run_env.sh" and --launch-info-file "$REPO_ROOT/launch-info.json" so it survives the end of this turn, then confirm that file exists, the session_dir it names exists and its pid is alive, and report them.'
 
-# Setup: resume one session until it prints the completion line, bounded by an
-# overall deadline, a no-progress window and a turn count.
+# "complete" once the agent has printed the completion line as a line of its own
+# and the installer has finished; "unfinished" when it printed the line but the
+# installer did not finish; nothing until it prints the line, which may come
+# wrapped in backticks or asterisks. A sentence quoting the line ("not reporting
+# `setup complete: ...`") is not a report. The installer
+# has finished when .env holds HYPERLOOM_FRAMEWORK_ENV: only write_runtime_dotenv
+# in install_baremetal.sh writes that key, as the last step of a successful
+# install (--install-framework none included), and write_dotenv only keeps it from
+# an earlier start, so its FRAMEWORK line cannot stand in for a setup that failed.
+setup_state() {
+  grep -qiE "^[[:space:]]*[\`*]*setup complete: (baremetal|docker)/${BACKEND}[\`*]*[[:space:]]*\$" "$AGENT_LOG" || return 0
+  if grep -q '^HYPERLOOM_FRAMEWORK_ENV=' "$ENV_FILE"; then echo complete; else echo unfinished; fi
+}
+
+# Setup: resume one session until setup_state is complete, bounded by an overall
+# deadline, a no-progress window and a turn count.
 run_setup() {
   local deadline="${LEG_SETUP_DEADLINE_S:-2700}" stall="${LEG_SETUP_STALL_S:-600}"
   local max_turns="${LEG_SETUP_MAX_TURNS:-30}" turn=0 now idle
@@ -299,9 +321,12 @@ run_setup() {
         agent_turn < "$SETUP_PROMPT" || true
       fi
     fi
-    if grep -qiE "setup complete: (baremetal|docker)/${BACKEND}" "$AGENT_LOG"; then
-      log "setup reported complete on turn $turn"; return 0
-    fi
+    case "$(setup_state)" in
+      complete) log "setup reported complete on turn $turn"; return 0 ;;
+      unfinished)
+        log "ERROR: the agent reported setup complete but install_baremetal.sh never finished (no HYPERLOOM_FRAMEWORK_ENV in .env)"
+        return 1 ;;
+    esac
     now="$(date +%s)"; idle="$(leg_idle_s "$LEG_T0" "$now")"
     if [ "$idle" -ge "$stall" ]; then log "ERROR: setup stalled, nothing written for ${idle}s"; return 1; fi
     if [ $(( now - LEG_T0 )) -ge "$deadline" ]; then log "ERROR: setup incomplete after ${deadline}s ($turn turns)"; return 1; fi
