@@ -1,0 +1,7 @@
+{"workdir": "run",
+ "nodes": ["here"],
+ "launch": "{command}",
+ "steps": [
+   {"id": "campaign", "kind": "campaign",
+    "config": {"argv": ["--model", "/models/m", "--max-hours", "4"],
+               "session_dir": "/data/hyperloom-workspace/one-campaign"}}]}

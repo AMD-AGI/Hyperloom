@@ -24,6 +24,8 @@ path = [
     # The runner's locks, which inference_suite ships copies of, and its operator reference.
     "requirements/**",
     "docs/**",
+    # The example flows: a JSON file takes no comment.
+    "examples/workflow-defs/*.json",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."

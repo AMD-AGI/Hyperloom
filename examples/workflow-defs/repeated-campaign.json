@@ -1,0 +1,13 @@
+{"workdir": "run",
+ "nodes": ["here"],
+ "launch": "{command}",
+ "steps": [
+   {"id": "round-1", "kind": "campaign",
+    "config": {"argv": ["--model", "/models/m", "--max-hours", "12", "--max-rounds", "1"],
+               "session_dir": "/data/hyperloom-workspace/repeated-campaign"}},
+   {"id": "round-2", "kind": "campaign", "needs": "round-1",
+    "config": {"session_dir": "/data/hyperloom-workspace/repeated-campaign",
+               "resume_argv": ["--max-rounds", "2"]}},
+   {"id": "round-3", "kind": "campaign", "needs": "round-2",
+    "config": {"session_dir": "/data/hyperloom-workspace/repeated-campaign",
+               "resume_argv": ["--max-rounds", "3"]}}]}
