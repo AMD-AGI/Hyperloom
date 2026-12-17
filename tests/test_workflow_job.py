@@ -153,6 +153,17 @@ def test_a_campaign_that_says_what_it_starts_from_is_given_it_on_its_first_start
     assert carried_on == ["--resume-from", str(session)]
 
 
+def test_the_job_says_the_line_it_gives_the_front_door_for_a_campaign_that_begins_and_one_carried_on():
+    config = {"argv": ["--conc", 8], "session_dir": "/s/c8", "start": "installed", "resume_argv": ["--max-rounds", 2]}
+    assert job.campaign_line(config, carried_on=False) == [
+        "--conc", "8", "--start-from", "installed", "--session-dir", "/s/c8",
+    ]  # fmt: skip
+    assert job.campaign_line(config, carried_on=True) == ["--resume-from", "/s/c8", "--max-rounds", "2"]
+    # a campaign with no session of its own is given its words as they are, and one that begins on the tree as it
+    # stands is given no start
+    assert job.campaign_line({"argv": ["--model", "m"]}, carried_on=False) == ["--model", "m"]
+
+
 class _Merged:
     """What the front door's merge returns, as the job reads it."""
 

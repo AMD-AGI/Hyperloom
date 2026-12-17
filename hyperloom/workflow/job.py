@@ -126,16 +126,20 @@ def learned(run, where: Path) -> None:
     _write(where / "directions.json", {"directions": run.directions()})
 
 
+def campaign_line(config: dict[str, Any], carried_on: bool) -> list[str]:
+    """The arguments of ``hyperloom optimize`` a campaign's job gives the front door: those that begin its
+    campaign, or with ``carried_on`` those that carry on the campaign its session holds."""
+    session = [str(config["session_dir"])] if config.get("session_dir") else []
+    if carried_on:
+        return ["--resume-from", *session, *(str(x) for x in config.get("resume_argv") or [])]
+    started = ["--start-from", str(config["start"])] if config.get("start") else []
+    return [*(str(x) for x in config.get("argv") or []), *started, *(["--session-dir", *session] if session else [])]
+
+
 def campaign(config: dict[str, Any], out: Path, objective: str | None = None, environ=None) -> int:
     """Run the config's campaign, or carry it on when its session is there; leave its result and what it learned."""
-    argv = [str(x) for x in config.get("argv") or []]
-    session_dir = Path(config["session_dir"]) if config.get("session_dir") else None
-    if session_dir is not None and api.has_session(session_dir):
-        argv = ["--resume-from", str(session_dir), *(str(x) for x in config.get("resume_argv") or [])]
-    else:
-        started = ["--start-from", str(config["start"])] if config.get("start") else []
-        argv = [*argv, *started, *(["--session-dir", str(session_dir)] if session_dir is not None else [])]
-    run = api.campaign(argv, environ)
+    there = bool(config.get("session_dir")) and api.has_session(Path(config["session_dir"]))
+    run = api.campaign(campaign_line(config, carried_on=there), environ)
     if config.get("session_root"):
         learned(run, Path(config["session_root"]))
     _write(out / "result.json", {
