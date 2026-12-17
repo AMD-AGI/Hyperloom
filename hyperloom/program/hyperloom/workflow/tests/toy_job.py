@@ -8,7 +8,8 @@ Each run adds a line to the file its config names (``log``): the step's folder, 
 kinds:
 
 - ``say`` leaves the config's ``say`` as its ``status``, the config's ``more`` as further keys and the folder of
-  the step it needs, and ends with the config's ``code`` (0 without one);
+  the step it needs, and ends with the config's ``code`` (0 without one). With the config's ``raw`` it leaves that
+  text as its result file instead, as it stands;
 - ``hand`` ends with 75 its first runs (the config's ``times``), as a job that hands itself over at its hand-off
   time, and with 0 after them;
 - ``wait`` leaves ``ready`` in its folder and waits for the file the config names (``until``). A SIGTERM ends it
@@ -74,7 +75,10 @@ def main(argv=None) -> int:
         return _hand(config, out)
     if a.kind == "wait":
         return _wait(config, out)
-    _leave(out, {"status": config.get("say", ""), **config.get("more", {}), "needed": config.get("_needs")})
+    if "raw" in config:  # the result's text as it stands: JSON that is no object, or no JSON at all
+        (out / "result.json").write_text(str(config["raw"]), encoding="utf-8")
+    else:
+        _leave(out, {"status": config.get("say", ""), **config.get("more", {}), "needed": config.get("_needs")})
     return int(config.get("code", 0))
 
 

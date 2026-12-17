@@ -18,8 +18,11 @@ The spec is a JSON file:
 
 - **The job** is a module the spec names (``job``), importable where a step runs. Its ``main(argv)`` takes
   ``<kind> --config FILE --out DIR``, does the step's work, may leave a ``result.json`` in ``DIR``, and returns
-  the step's exit code. This planner has no job of its own: a spec that names none runs the tree's own kinds
-  (``hyperloom.workflow.kinds``).
+  the step's exit code. The result is a JSON object: a file that is none adds nothing to what the step left, and
+  the step is booked by its exit code. This planner has no job of its own: a spec that names none runs the tree's
+  own kinds (``hyperloom.workflow.kinds``).
+- **The nodes** (``nodes``) are a list of names, one at least: a spec that gives none, or something else, is
+  refused when it is loaded.
 - **A step** is one call of that job: its ``kind`` is a word the job knows, and its ``config`` is what the job is
   handed, as the file.
 - **The steps run in their order,** one after the other, each a block of one job. A step that failed does not
@@ -85,6 +88,9 @@ def load_spec(path) -> dict:
     keep = spec.get("keep", list(KEEP))
     if not isinstance(keep, list) or not all(isinstance(key, str) for key in keep):
         raise SystemExit(f"{path}: `keep` lists the keys of a step's result that the run's state keeps")
+    nodes = spec.get("nodes")
+    if not isinstance(nodes, list) or not nodes or not all(isinstance(node, str) and node for node in nodes):
+        raise SystemExit(f"{path}: a flow names the nodes its steps may run on (`nodes`), a list of names")
     spec.setdefault("handover", "stop")  # a run ends where a step hands itself over, unless the spec says otherwise
     spec["_workdir"] = str((path.parent / spec.get("workdir", "run")).resolve())
     spec["_flow"] = [
@@ -212,9 +218,11 @@ def collect(spec: dict, job: dict) -> dict:
     got = {"rc": int((out / "rc").read_text().strip() or 1)}
     if (out / RESULT).is_file():
         try:
-            got.update(json.loads((out / RESULT).read_text(encoding=UTF8)))
+            left = json.loads((out / RESULT).read_text(encoding=UTF8))
         except ValueError:
-            pass  # a result that does not read as JSON adds nothing: the step is booked by its exit code alone
+            left = None  # a result that does not read as JSON adds nothing: the step is booked by its exit code
+        if isinstance(left, dict):  # and so does one that is JSON and no object
+            got.update(left)
     return got
 
 

@@ -38,7 +38,7 @@ session:
 |---|---|
 | `steps` | The steps, in the order they run. Each has an `id` of its own, a `kind`, a `config`, and may name one earlier step it `needs` |
 | `workdir` | The folder of the run's record, relative to the flow file; `run` when not named |
-| `nodes` | The names of the places a step may run on. One name is enough for a flow on one machine |
+| `nodes` | The names of the places a step may run on, one at least: a flow file that names none is refused. One name is enough for a flow on one machine |
 | `launch` | The line that starts a step on a node; see [Where a step runs](#where-a-step-runs) |
 | `keep` | The keys of a step's result that `status` shows and the run's state keeps; `["status"]` when not named |
 | `measure.job_hours` | The longest a step of a kind may run, in hours, as `{"session": 30}`; 26 for a kind not named. A step past it is stopped and ends with 124 |

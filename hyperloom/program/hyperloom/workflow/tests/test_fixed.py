@@ -243,6 +243,10 @@ def test_a_started_step_that_the_spec_changed_is_refused_and_one_not_started_may
         ({"job": None}, "names the module"),
         ({"job": "not a module"}, "names the module"),
         ({"keep": "status"}, "`keep` lists"),
+        ({"nodes": []}, "names the nodes"),
+        ({"nodes": "here"}, "names the nodes"),  # a word is no list: its letters would each be taken for a node
+        ({"nodes": ["here", ""]}, "names the nodes"),
+        ({"nodes": [1]}, "names the nodes"),
     ],
 )
 def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, change, why):
@@ -254,9 +258,33 @@ def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, cha
     assert why in str(refused.value)
 
 
+def test_a_flow_file_that_names_no_nodes_is_refused_at_the_load_and_nothing_is_written_beside_it(tmp_path):
+    path = tmp_path / "flow.json"
+    path.write_text(json.dumps({"job": JOB, "steps": [_say("a")]}))
+    with pytest.raises(SystemExit) as refused:
+        steps.load(path, fixed)
+    assert "names the nodes" in str(refused.value) and str(path) in str(refused.value)
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["flow.json"]
+
+
+def test_a_result_that_is_json_and_no_object_adds_nothing_and_its_step_is_booked_by_its_exit_code(tmp_path):
+    """A step's job may leave anything as its ``result.json``. What is no object adds nothing to what the step
+    left, as a file that is no JSON adds nothing: a list of pairs is not taken for keys, and nothing ends the run."""
+    left = ["[1, 2]", "5", "null", '"text"', '[["status", "a word"]]', "not json"]
+    spec = _spec(
+        tmp_path, [{"id": f"r{n}", "kind": "say", "config": {"raw": raw, "code": n}} for n, raw in enumerate(left)]
+    )
+    assert _run(spec) == 0
+    run, booked = tmp_path / "run" / "run", _booked(spec)
+    for n in range(len(left)):
+        assert booked[f"r{n}"] == {"rc": n, "out": str(run / f"s{n}-r{n}")}
+    flow = _flow(spec)
+    assert fixed.code_of(flow.spec, steps.latest_state(flow)[1]) == 1  # the flow's own code: the first that is not 0
+
+
 def test_a_spec_that_names_no_job_runs_the_tree_s_own_kinds(tmp_path):
     path = tmp_path / "flow.json"
-    path.write_text(json.dumps({"steps": [{"id": "a", "kind": "enablement", "config": {}}]}))
+    path.write_text(json.dumps({"nodes": ["here"], "steps": [{"id": "a", "kind": "enablement", "config": {}}]}))
     spec = fixed.load_spec(path)
     assert spec["job"] == fixed.DEFAULT_JOB == "hyperloom.workflow.kinds"
     job = fixed.plan_block(spec, {}, 0)[0]

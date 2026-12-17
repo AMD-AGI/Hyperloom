@@ -80,10 +80,8 @@ def test_a_file_is_a_flow_of_hyperloom_commands_that_the_command_loads(name):
     assert sorted(path.name for path in FOLDER.iterdir()) == held
     assert flow.planner is fixed and "job" not in document and flow.spec["job"] == kinds.__name__
     assert all(step["kind"] in kinds.KINDS for step in document["steps"])
-    # The loader does not look at the nodes: a file without them would fail at its first step.
-    nodes = document["nodes"]
-    assert isinstance(nodes, list) and nodes and all(isinstance(node, str) and node for node in nodes)
-    assert all("the step" in steps.launch_line(flow.spec, node, "the step") for node in nodes)
+    # The load refused a file whose nodes are no list of names: here each node's launch line holds a step's command.
+    assert all("the step" in steps.launch_line(flow.spec, node, "the step") for node in document["nodes"])
     # Every key a file uses is one the how-to describes.
     how_to = HOW_TO.read_text(encoding=_UTF8)
     assert [key for key in document if not re.search(rf"`{re.escape(key)}[`.]", how_to)] == []
