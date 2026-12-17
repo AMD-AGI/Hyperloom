@@ -29,6 +29,16 @@ def _is_hf_repo_id(raw: str) -> bool:
     return all(p and not p.startswith(".") for p in parts)
 
 
+def hf_cache_repo_id(model: str | Path | None) -> str | None:
+    """The ``org/repo`` (or bare ``repo``) a path inside the Hugging Face hub cache names; ``None`` for any other value.
+
+    Read from the path alone -- its ``models--org--repo`` segment, the parent of ``snapshots/<commit>`` -- so the path
+    need not exist on this host and nothing under it is opened.
+    """
+    raw = ("" if model is None else str(model)).strip()
+    return next((_identity_leaf(part) for part in Path(raw).parts if part.startswith(_HF_CACHE_PREFIX)), None)
+
+
 def _config_repo_id(model_dir: Path) -> str | None:
     try:
         config = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
@@ -50,7 +60,7 @@ def hf_repo_id(model: str | Path | None) -> str | None:
     path = Path(raw).expanduser()
     if not path.is_dir():
         return raw if _is_hf_repo_id(raw) and not raw.startswith("~") else None
-    cached = next((_identity_leaf(part) for part in path.parts if part.startswith(_HF_CACHE_PREFIX)), None)
+    cached = hf_cache_repo_id(path)
     if cached is not None:
         return cached if _is_hf_repo_id(cached) else None
     return _config_repo_id(path)

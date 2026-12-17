@@ -10,6 +10,7 @@ import os
 from dataclasses import dataclass
 from typing import Final
 
+from hyperloom.common.model_paths import hf_cache_repo_id
 from hyperloom.common.provenance import framework_distribution_version, pinned_framework_version
 
 log = logging.getLogger(__name__)
@@ -39,6 +40,12 @@ def _slug(value: str, default: str) -> str:
     return cleaned if cleaned.strip(".") else default
 
 
+def _model_slug(model: str) -> str:
+    """``_slug`` of ``model``, named by its repo when it is a Hugging Face hub cache path: the basename of
+    ``models--org--repo/snapshots/<commit>`` is a commit hash, not the model's name."""
+    return _slug(hf_cache_repo_id(model) or model, DEFAULT_MODEL_SLUG)
+
+
 def architectures_slug(value: "str | list[str]") -> str:
     """Serialize an architectures value into a stable slug for canonical_id."""
     if isinstance(value, list):
@@ -66,7 +73,7 @@ def recipe_canonical_id(identity: RecipeIdentity, scheme: str = "inference") -> 
         raise ValueError(f"unsupported recipe identity scheme: {scheme!r}")
     return (
         f"{scheme}:"
-        f"{_slug(identity.model, DEFAULT_MODEL_SLUG)}:"
+        f"{_model_slug(identity.model)}:"
         f"{_slug(identity.hardware, DEFAULT_HARDWARE_SLUG)}:"
         f"{_slug(identity.framework_name, DEFAULT_FRAMEWORK_SLUG)}:"
         f"{_slug(identity.model_type, DEFAULT_MODEL_TYPE_SLUG)}:"
