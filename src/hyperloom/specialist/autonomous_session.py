@@ -1189,7 +1189,6 @@ __all__ = [
     "WATCH_FILE",
     "AutonomousSession",
     "AutonomousSetup",
-    "KeepWatch",
     "run_seconds",
     "without_file",
 ]

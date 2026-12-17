@@ -93,25 +93,27 @@ Sharing is off by default. A queued test reclaims the GPU even when the
 agent submitted the test itself. The test waits outside its execution
 timeout until the sandbox stops and the driver confirms the card is free.
 
-A GEAK checkout declaring `SCHEMA_VERSION = 2` and
-`SEARCH_CHECKPOINT_VERSION = 1` runs with `--checkpoint-search` on the
-shared card. To use GEAK's standalone Node runtime, select the backend in
-the launch environment (for example, `GEAK_AGENT_BACKEND=claude`).
-Hyperloom does not switch backends. A serial search can continue from
-the last completed phase, head or kernel milestone; work interrupted
-within that unit may repeat.
+By default, the agent yields the GPU and its run ends at the first queued
+test. The current public GEAK runner does not support pause and resume.
+Hyperloom reads any final result GEAK writes but does not restart it. If a
+test queues during onboarding, the branch fails preflight and returns the GPU.
 
-Only a new, valid `hyperloom-mb/geak-result.json.paused.json` from this
-handback lets Hyperloom request another idle grant. It waits without a GPU
-and uses `--resume-search` in the same checkout and workspace each time.
-Waiting counts against `HYPERLOOM_SHARED_AGENT_HOURS` (default three hours)
-and the original branch and search deadlines. GEAK verifies the checkpoint
-and handoff before continuing.
+Even if no test waits, the agent's run ends three hours after the first
+GPU grant or at the branch deadline, whichever comes first. Set
+`HYPERLOOM_SHARED_AGENT_HOURS` to a positive number of hours to change that
+limit. Onboarding and time spent waiting between grants count toward it.
 
-An operator stop or a failed resume ends the search without a fresh launch.
-Older checkouts, the native runtime and searches without a checkpoint end
-on handback. Hyperloom still reads any final result GEAK flushes; a timeout
-result is not a checkpoint.
+Resume requires a GEAK runner declaring both `SCHEMA_VERSION = 2` and
+`SEARCH_CHECKPOINT_VERSION = 1`. Only then does Hyperloom pass
+`--checkpoint-search`. To use GEAK's standalone Node runtime, select the
+backend in the launch environment (for example, `GEAK_AGENT_BACKEND=claude`).
+Hyperloom does not switch backends.
+
+Only a new, valid `hyperloom-mb/geak-result.json.paused.json` written when
+yielding to a test lets Hyperloom wait for another idle grant and pass
+`--resume-search` in the same checkout and workspace. The original deadlines
+still apply. A timeout result is not a checkpoint. An operator stop or a
+failed resume ends the search without a fresh launch.
 
 ### How a candidate is judged
 

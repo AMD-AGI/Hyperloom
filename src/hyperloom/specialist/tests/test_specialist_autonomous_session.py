@@ -1809,7 +1809,7 @@ async def test_geak_resumes_twice_only_on_new_idle_grants_and_imports_its_final_
     now += 30
     rig.toolbox.queued_elsewhere = 0
     await _until(lambda: rig.toolbox.requests, "the final import")
-    assert rig.toolbox.released == ["L1", "L2", "L3"]
+    await _until(lambda: rig.toolbox.released == ["L1", "L2", "L3"], "the final return")
     await rig.toolbox_blackboard.write_result(result("r1"))
     with pytest.raises(SessionFinished):
         await asyncio.wait_for(running, 10)
