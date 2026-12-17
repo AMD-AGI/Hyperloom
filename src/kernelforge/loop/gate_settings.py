@@ -13,6 +13,7 @@ from kernelforge.evaluation.scoring import DEFAULT_SNR_THRESHOLD_DB
 # Max times the Stop hook will BLOCK a stop for an unrestored protected-harness change before it gives up, allows the
 # stop, and hands off to the outer loop's force-REVERT.
 MAX_STOP_BLOCKS = 3
+DEFAULT_BENCH_TIMEOUT_SEC = 1800
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class GateMeasurement:
     snr_threshold: float = DEFAULT_SNR_THRESHOLD_DB
     max_blocks: int = 10
     stage_timeout_sec: int = 1800
-    bench_timeout_sec: int = 300
+    bench_timeout_sec: int = DEFAULT_BENCH_TIMEOUT_SEC
     bench_repeat: int = 1
     correctness_only: bool = False
     interposed_driver_path: str | None = None

@@ -39,7 +39,7 @@ def test_only_what_the_change_adds_is_judged(tmp_path: Path) -> None:
         "\n\ndef new():\n"
         '    """Split K four ways.\n\n    Measured 1.31x on m=7.\n    """\n'
         "    # a\n    # b\n    # c\n    # d: was 2048 before round 12\n"
-        "    tmp = 1\n    print(tmp)\n    # 拆分\n    return tmp\n"
+        "    tmp = 1\n    print(tmp)\n    # \u62c6\u5206\n    return tmp\n"
     )
     workspace, base = _repo(tmp_path, BASE + added)
     found = {(finding.rule, finding.detail.split(" ")[0]) for finding in style_findings(workspace, base, ["kernel.py"])}
