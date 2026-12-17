@@ -12,7 +12,9 @@ The order of a new run. Everything that can refuse comes before anything is made
 4. the engine's config (``config``), and the launch line (``launch_info``);
 5. the engine, as a child process, until it ends;
 6. the deliverables (``deliver``), from what the engine left, also when it ended badly;
-7. for a campaign that finished, what the session asks to follow it: an AgentX campaign's accuracy check,
+7. for a campaign that finished, the engine's export of what it kept (``export``): the kept tree and launch as
+   something a merge of campaigns, and a campaign that starts from this one, can take;
+8. for a campaign that finished, what the session asks to follow it: an AgentX campaign's accuracy check,
    then the concurrency sweep, as a flow of the workflow (``hyperloom.workflow.after``). Each is apart
    from the campaign's hours.
 
@@ -37,6 +39,7 @@ from hyperloom.frontdoor import (
     config,
     deliver,
     engine,
+    export,
     flags,
     forge,
     hostenv,
@@ -657,6 +660,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         if not cut:
             for key, _, _ in AFTER:  # the engine runs again: what followed the campaign follows it again
                 document[key].pop("state", None)
+            document.pop(export.KEY, None)  # and what it keeps by its next end is exported again
         session.write_manifest(session_dir, document)
         if hostenv.unused(environ):
             _say(hostenv.unused(environ))
@@ -720,6 +724,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         result, why = engine.FAILED, _no_result(session_dir)
         _say(f"{why}: the campaign has no result to deliver; the engine's own words are in {log}")
     elif result == engine.COMPLETED:
+        export.ask(session_dir, document, env, _say)
         result, what = _followed(session_dir, document, environ), "what follows the campaign"
         if result == engine.FAILED:
             why = _no_result(session_dir)

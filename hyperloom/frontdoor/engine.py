@@ -101,6 +101,14 @@ def restore_command(config: Path) -> list[str]:
     return [sys.executable, "-m", "arbor", "restore", "--config", str(config), "--dossier", "checkpoint"]
 
 
+def export_command(config: Path, *, image: str = "") -> list[str]:
+    """The engine's command that writes what ``config``'s campaign kept as something that travels: the kept tree
+    and the kept launch, for a merge and for a campaign that starts from this one. Asked again at the same kept
+    point it answers with the same. ``image`` is the serving image's name when the session was told one; the
+    engine records it and holds nothing to it."""
+    return [sys.executable, "-m", "arbor", "export", "--config", str(config), *(["--image", image] if image else [])]
+
+
 def _write_out_headers(env: dict[str, str]) -> None:
     """Resolve the references to a credential in the ``*_CUSTOM_HEADERS`` settings of ``env``, in place. Only the
     credentials Hyperloom 1.x resolved there are; any other reference is left as written."""
