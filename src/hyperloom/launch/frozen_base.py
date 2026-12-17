@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -120,10 +120,13 @@ class ServerBase:
 
     A redacted value is a credential the runner fills from its host and stays in ``base_launch.json``; every other
     setting is served as the base holds it, which the freeze already held to what a launch may take from a source.
+    ``from_operator_file`` holds for a base the operator wrote (``--reference-script``, source ``user_file``), which
+    runs as written: a point on it gets no default-table env the file leaves out.
     """
 
     args: str = ""
     env: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    from_operator_file: bool = False
 
 
 def server_argv(base: BaseLaunch) -> tuple[str, ...]:
@@ -161,7 +164,7 @@ def launch_change(base: BaseLaunch, args: str, env: Mapping[str, str], removes: 
     own = server_base(base)
     changed_env = MappingProxyType({name: value for name, value in env.items() if own.env.get(name) != value})
     if args.split() and not args.split()[0].startswith("-"):
-        return ServerBase(args, changed_env)
+        return replace(own, args=args, env=changed_env)
     had = server_arg_groups(own.args)
     removed = {canonical_flag_name(spec.split()[0].partition("=")[0]) for spec in removes if spec.split()}
     kept = [
@@ -169,7 +172,7 @@ def launch_change(base: BaseLaunch, args: str, env: Mapping[str, str], removes: 
         for name, tokens in server_arg_groups(args).items()
         if name in removed or had.get(name) != tokens
     ]
-    return ServerBase(" ".join(kept), changed_env)
+    return replace(own, args=" ".join(kept), env=changed_env)
 
 
 def _seeded(base: BaseLaunch, args: tuple[str, ...], env: Mapping[str, object]) -> ServerBase:
@@ -177,7 +180,11 @@ def _seeded(base: BaseLaunch, args: tuple[str, ...], env: Mapping[str, object]) 
     argv = (*args, *golden.args) if golden is not None else args
     layers = {**env, **golden.env} if golden is not None else env
     kept = {name: value for name, value in layers.items() if isinstance(value, str)}
-    return ServerBase(args=" ".join(argv), env=MappingProxyType(kept))
+    return ServerBase(
+        args=" ".join(argv),
+        env=MappingProxyType(kept),
+        from_operator_file=base.source.kind is SourceKind.USER_FILE,
+    )
 
 
 @dataclass(frozen=True)
