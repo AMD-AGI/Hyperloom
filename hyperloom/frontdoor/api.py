@@ -20,6 +20,9 @@ ladder and leaves the comparison in the session's reports (``hyperloom.frontdoor
 lists a sweep's steps and ``sweep_step`` runs one, for a caller that runs each as a job.
 ``accuracy(session_dir)`` scores those two with the bench's eval and leaves a verdict there
 (``hyperloom.frontdoor.accuracy``); ``accuracy_steps`` and ``accuracy_step`` are its steps, as the sweep's.
+
+``merge(onto, add, session_dir=...)`` merges what one finished campaign kept onto what another kept, in a session
+of its own that reads as a campaign's at its end (``hyperloom.frontdoor.merge``).
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from hyperloom.frontdoor import Refused, deliver, engine, optimize, session
 from hyperloom.frontdoor.accuracy import Accuracy, accuracy
 from hyperloom.frontdoor.accuracy import step as accuracy_step
 from hyperloom.frontdoor.accuracy import steps as accuracy_steps
+from hyperloom.frontdoor.merge import Merge, merge
 from hyperloom.frontdoor.reading import Pair, Reading, pair, reading, readings
 from hyperloom.frontdoor.sweep import Sweep, sweep
 from hyperloom.frontdoor.sweep import step as sweep_step
@@ -139,7 +143,7 @@ def campaign(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> R
 
 
 __all__ = [
-    "Accuracy", "Pair", "Reading", "Run", "Sweep", "accuracy", "accuracy_step", "accuracy_steps", "campaign",
-    "has_session", "pair", "prepare",
+    "Accuracy", "Merge", "Pair", "Reading", "Run", "Sweep", "accuracy", "accuracy_step", "accuracy_steps", "campaign",
+    "has_session", "merge", "pair", "prepare",
     "reading", "readings", "sweep", "sweep_step", "sweep_steps",
 ]  # fmt: skip

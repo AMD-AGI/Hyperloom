@@ -183,6 +183,11 @@ def resume(settings: Settings, argv: Sequence[str]) -> tuple[Path, dict[str, Any
         document = None
     if not isinstance(document, dict) or document.get("schema") != MANIFEST_SCHEMA:
         raise Refused(f"--resume-from {session_dir} is not a Hyperloom 2.0 session; 2.0 resumes only its own")
+    if isinstance(document.get("merge"), dict):
+        raise Refused(
+            f"--resume-from {session_dir} is the session of a merge, which holds no campaign to carry on",
+            "a campaign starts from what a merge left; a merge that was cut is taken up by the step that asked for it",
+        )
     if not (session_dir / ENGINE_CONFIG).is_file():
         raise Refused(f"--resume-from {session_dir} has no {ENGINE_CONFIG}: the session never reached its start")
     lines = differences(settings, document.get("campaign") or {})

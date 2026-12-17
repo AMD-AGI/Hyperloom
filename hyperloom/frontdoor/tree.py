@@ -94,6 +94,13 @@ def head(tree: Path) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def tree_hash(tree: Path, commit: str = "HEAD") -> str:
+    """The hash of the files ``commit`` holds in ``tree``'s repository, or "" with no such commit. A commit's id
+    is new in every repository that is made; this hash is the same wherever the same files are."""
+    done = _git(tree, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}")
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
 def first_commit(tree: Path) -> str:
     """The first commit of the history ``tree`` is at, or "" with none. The engine measures a campaign's changes
     against this commit unless it is told another."""

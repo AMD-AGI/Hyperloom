@@ -31,6 +31,8 @@ ENV_ROOT = "HYPERLOOM_ENGINE_ROOT"
 ENGINE_REFUSED = 2
 ENGINE_LEASE_HELD = 73
 ENGINE_HANDED_OVER = 75
+#: A merge's own: the served tree could not be put back, and is neither the base's nor the merged one.
+ENGINE_TREE_NOT_PUT_BACK = 3
 #: ``hyperloom optimize``'s exit codes.
 COMPLETED, FAILED, INVALID, HELD = 0, 1, 2, 3
 #: The campaign was handed over at this job's hand-off time: not ended, and the next job carries it on.
@@ -107,6 +109,17 @@ def export_command(config: Path, *, image: str = "") -> list[str]:
     point it answers with the same. ``image`` is the serving image's name when the session was told one; the
     engine records it and holds nothing to it."""
     return [sys.executable, "-m", "arbor", "export", "--config", str(config), *(["--image", image] if image else [])]
+
+
+def merge_command(
+    config: Path, *, onto: Path, add: Path, start: Path | None = None, deadline: str = "none"
+) -> list[str]:
+    """The engine's command that merges what one campaign kept onto what another kept, in ``config``'s own session.
+    ``onto``, ``add`` and ``start`` are the engine's sessions of the base, of the addition and of what both started
+    from (none: the tree as installed); the engine finds each one's export itself. A merge is one run with a
+    deadline of its own, a time or ``none``: cut there, it exits as a hand-over and the same command takes it up."""
+    words = ["--onto", str(onto), "--add", str(add), *(["--start", str(start)] if start is not None else [])]
+    return [sys.executable, "-m", "arbor", "merge", "--config", str(config), *words, "--deadline", deadline]
 
 
 def _write_out_headers(env: dict[str, str]) -> None:

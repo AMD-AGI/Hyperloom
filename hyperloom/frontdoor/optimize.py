@@ -192,6 +192,9 @@ def _new(
         tree_commit=tree.head(workspace),
     )
     document[ROOFLINE] = ceiling
+    # The files the campaign begins on, by their hash: a commit's id is new in every repository, and a merge of
+    # two campaigns asks whether both began on the same tree.
+    document["tree"] = tree.tree_hash(workspace)
     document.update(measured_under)
     if budget:
         document[POWER_BUDGET] = {**budget.document(), "cards": list(power_cards)}
