@@ -14,16 +14,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom_common.checkout import import_roots
 from hyperloom_common.jsonio import read_json
 from inference_suite.contracts.base_launch import DIGEST_PREFIX
 from inference_suite.contracts.config import SuiteConfig
 from inference_suite.contracts.launch import EvalInvocation, Launch
 from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import EvalDefinition, FailedStep
-from inference_suite.eval.run import EVAL_ENTRY, EvalRequest
+from inference_suite.eval.run import EVAL_ENTRY, EVAL_ENTRY_FOLDERS, EvalRequest
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.runtime.server import server_url
 
@@ -34,8 +36,9 @@ _NATIVE_CONTEXT_KEYS = ("max_position_embeddings", "max_sequence_length", "seq_l
 #: Where a model ships its chat template, newest convention first.
 _CHAT_TEMPLATE_FILES = ("chat_template.jinja", "chat_template.json")
 _MODEL_CLASS_FILE = Path(__file__).with_name("model.py")
-#: The directory holding the ``inference_suite`` package this module was imported from.
-_SOURCE_ROOT = Path(__file__).resolve().parents[2]
+#: The directory holding the ``inference_suite`` package this module was imported from, then every other directory
+#: its checkout keeps the tree's packages in: the suite imports more than itself.
+_SOURCE_ROOTS = import_roots(Path(__file__).resolve().parents[1])
 _UTF8 = "utf-8"
 
 
@@ -67,8 +70,13 @@ class EvalPlan:
         return definition_digest(self.definition)
 
     def invocation(self, python: str, request_file: Path) -> EvalInvocation:
-        """The eval process run by ``python`` on the request written to ``request_file``."""
-        return EvalInvocation((python, "-I", "-c", EVAL_ENTRY, str(_SOURCE_ROOT), str(request_file)), self.digest)
+        """The eval process run by ``python`` on the request written to ``request_file``: it imports the suite from
+        the directory this process imports it from, and what the suite imports from where this process finds it."""
+        if len(_SOURCE_ROOTS) == 1:
+            program = (EVAL_ENTRY, str(_SOURCE_ROOTS[0]))
+        else:
+            program = (EVAL_ENTRY_FOLDERS, os.pathsep.join(map(str, _SOURCE_ROOTS)))
+        return EvalInvocation((python, "-I", "-c", *program, str(request_file)), self.digest)
 
     def write(self, layout: RunLayout, request_file: Path) -> None:
         """Write the definition into the run_dir's eval directory and the request to ``request_file``."""

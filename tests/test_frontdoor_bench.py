@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.frontdoor import Refused, bench, flags, launch
+from hyperloom.frontdoor import Refused, bench, flags, launch, packages
 from hyperloom.frontdoor.card import Card
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -124,7 +124,9 @@ def test_the_engine_is_given_a_command_and_the_file_to_read(tmp_path):
     given = bench.component(tmp_path / "s" / "suite_round.yaml")
     words = given["bench_command"].split()
     assert words[0] == sys.executable and Path(words[1]).name == "bench.py" and Path(words[1]).is_file()
-    assert words[2:] == ["--config", str(tmp_path / "s" / "suite_round.yaml"), "--port", "{port}", "--out", "{out}"]
+    # The command is run by its path, so it names the folders this tree's packages are imported from.
+    assert words[2:4] == [bench.IMPORT_PATH, packages.joined()]
+    assert words[4:] == ["--config", str(tmp_path / "s" / "suite_round.yaml"), "--port", "{port}", "--out", "{out}"]
     assert given["bench_read"] == {
         "file": "bench.json",
         "keys": {"output_throughput": "output_throughput", "p90_interactivity": "p90_interactivity",

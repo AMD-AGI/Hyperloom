@@ -25,7 +25,7 @@ except ModuleNotFoundError:  # Python 3.10: the same parser, under the name it h
 import pytest
 
 from frontdoor_run import the_engine
-from hyperloom.frontdoor import engine
+from hyperloom.frontdoor import engine, packages
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = (
@@ -183,9 +183,8 @@ def test_the_package_s_data_files_are_files_of_the_tree():
 def test_an_installed_package_finds_the_engine_it_carries(tmp_path, stand_in, monkeypatch):
     """In a tree the engine is beside the package; in an install it is inside it. A variable names another."""
     site = tmp_path / "site"
-    package = site / "hyperloom" / "frontdoor"
-    package.mkdir(parents=True)
-    monkeypatch.setattr(engine, "__file__", str(package / "engine.py"))
+    (site / "hyperloom" / "frontdoor").mkdir(parents=True)
+    monkeypatch.setattr(packages, "PACKAGE", site / "hyperloom")
     with pytest.raises(engine.Refused, match="the engine is not found"):
         engine.root({})
     carried = site / "hyperloom" / engine.CARRIED

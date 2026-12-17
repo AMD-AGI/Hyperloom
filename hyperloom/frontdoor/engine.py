@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused, pathenv
+from hyperloom.frontdoor import Refused, packages, pathenv
 
 ENV_ROOT = "HYPERLOOM_ENGINE_ROOT"
 #: The engine's own exit codes that the front door tells apart.
@@ -56,8 +56,7 @@ def root(environ: Mapping[str, str] | None = None) -> Path:
         if not _is_engine(named):
             raise Refused(f"${ENV_ROOT}={given} is not the engine's checkout")
         return named.resolve()
-    here = Path(__file__).resolve()
-    for place in (here.parents[2] / "arbor", here.parents[1] / CARRIED):
+    for place in (packages.beside() / "arbor", packages.PACKAGE / CARRIED):
         if _is_engine(place):
             return place
     raise Refused(

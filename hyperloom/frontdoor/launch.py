@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused, agentx
+from hyperloom.frontdoor import Refused, agentx, packages
 from hyperloom.frontdoor.card import Card
 from hyperloom.frontdoor.flags import Campaign
 
@@ -177,9 +177,8 @@ def query(campaign: Campaign, recorded: Mapping[str, Any], card: Card) -> dict[s
 
 def run_suite(argv: Sequence[str], environ: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
     """Run ``python -m inference_suite`` with ``argv``, from this tree or from where it is installed."""
-    here = str(Path(__file__).resolve().parents[2])
     env = dict(environ)
-    env["PYTHONPATH"] = os.pathsep.join(part for part in (here, environ.get("PYTHONPATH", "")) if part)
+    env["PYTHONPATH"] = packages.module_path(environ)
     return subprocess.run(
         [sys.executable, "-m", "inference_suite", *argv], env=env, capture_output=True, text=True, check=False
     )

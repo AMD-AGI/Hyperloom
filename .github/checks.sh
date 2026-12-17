@@ -95,11 +95,12 @@ check_imports() {
 }
 
 # The tree's own tests, the carried installer's and the carried quantizer's, the contract tests of the carried
-# suite, and every test of the carried knowledge base: its three commands are part of what a user installs, and
-# its tests need no network.
+# suite, the test of where a checkout keeps its packages, and every test of the carried knowledge base: its
+# three commands are part of what a user installs, and its tests need no network.
 check_tests() {
   "$py" -B -m pytest tests hyperloom/host_setup hyperloom/quantization \
     inference_suite/tests/test_import_contracts.py inference_suite/tests/test_staging.py hyperloom_kb/tests \
+    hyperloom_common/tests/test_checkout.py \
     -n "${CHECKS_WORKERS:-4}" -q -p no:cacheprovider
 }
 

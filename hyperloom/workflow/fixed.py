@@ -37,6 +37,8 @@ import shlex
 import sys
 from pathlib import Path
 
+from hyperloom.frontdoor import packages
+
 ENDED, FAILED = "ended", "failed"
 #: The jobs a step may be: the kinds of ``python -m hyperloom.workflow.job``.
 KINDS = ("campaign", "reading", "sweep", "accuracy")
@@ -124,7 +126,7 @@ def command_of(spec: dict, state: dict, job: dict) -> str:
     code written. A shell with a handler runs it only once its command has ended, and the job is the shell's own
     command, with no shell between them that the signal would end."""
     q = shlex.quote(str(job_dir(spec, job)))
-    root = shlex.quote(str(Path(__file__).resolve().parents[2]))
+    root = shlex.quote(packages.joined())
     words = " ".join(shlex.quote(word) for word in (sys.executable, "-m", MODULE, *argv_of(spec, job)))
     run = f"PYTHONPATH={root}${{PYTHONPATH:+:$PYTHONPATH}} {words}"
     return (

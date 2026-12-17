@@ -17,13 +17,12 @@ module path the engine finds ``kernelforge`` on.
 
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused
+from hyperloom.frontdoor import Refused, packages
 
 ENV_ORDER = "KERNEL_OPT_BACKEND_ORDER"
 ENV_MINUTES = "HYPERLOOM_FORGE_MINUTES"
@@ -71,14 +70,16 @@ def minutes(environ: Mapping[str, str]) -> int:
 
 
 def own_root() -> Path:
-    """The directory this tree's packages are in, ``kernelforge`` among them: a clone's root, or where the package
-    was installed."""
-    return Path(__file__).resolve().parents[2]
+    """The directory ``kernelforge`` is imported from: where this tree keeps it, or where the package was
+    installed."""
+    kept = (folder for folder in packages.folders() if (folder / "kernelforge").is_dir())
+    return next(kept, packages.PACKAGE.parent)
 
 
 def module_path(environ: Mapping[str, str]) -> str:
-    """``PYTHONPATH`` with this tree's root first, so that the engine's work finds ``kernelforge`` there."""
-    return os.pathsep.join(part for part in (str(own_root()), environ.get("PYTHONPATH", "")) if part)
+    """``PYTHONPATH`` with this tree's folders of packages first, so that the engine's work finds
+    ``kernelforge`` there."""
+    return packages.module_path(environ)
 
 
 def probe() -> list[str]:

@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hyperloom import host_setup
-from hyperloom.frontdoor import Refused, bench, check, engine, forge, hostenv, session
+from hyperloom.frontdoor import Refused, bench, check, engine, forge, hostenv, packages, session
 from hyperloom.host_setup import hostfile
 
 READY, FAILED = 0, 1
@@ -242,10 +242,12 @@ def _workspace(setup: Setup, given: str | None) -> Path:
 
 
 def _suite_parent() -> str:
-    """The directory ``inference_suite`` is imported from, for the Python that stages."""
+    """The module path ``inference_suite`` runs from, for the Python that stages: the folder it is imported from,
+    then the other folders its tree keeps packages in."""
     import inference_suite
+    from hyperloom_common.checkout import import_roots
 
-    return str(Path(inference_suite.__file__).resolve().parents[1])
+    return os.pathsep.join(str(folder) for folder in import_roots(Path(inference_suite.__file__).resolve().parent))
 
 
 def stage_python(setup: Setup, workspace: Path) -> str | None:
@@ -470,10 +472,9 @@ def _source_checkout(setup: Setup, args: argparse.Namespace, install: str, works
 
 
 def tree() -> str:
-    """The directory this package is imported from: what another Python needs on its module path to run it."""
-    import hyperloom
-
-    return str(Path(hyperloom.__file__).resolve().parents[1])
+    """The folders this tree's packages are imported from, as one module path: what another Python needs to
+    run this package."""
+    return packages.joined()
 
 
 def own_words(args: argparse.Namespace) -> list[str]:

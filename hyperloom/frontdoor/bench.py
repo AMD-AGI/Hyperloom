@@ -33,9 +33,12 @@ from pathlib import Path
 from typing import Any
 
 if __name__ == "__main__":  # run by its path, from any working directory and any environment
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    # The command the front door wrote names the folders the packages are in, after --import-path. A command
+    # that names none has them all two folders above this file.
+    _named = [word for flag, word in zip(sys.argv, sys.argv[1:]) if flag == "--import-path"]
+    sys.path[:0] = _named[-1].split(os.pathsep) if _named else [str(Path(__file__).resolve().parents[2])]
 
-from hyperloom.frontdoor import Refused, agentx, pathenv
+from hyperloom.frontdoor import Refused, agentx, packages, pathenv
 from hyperloom.frontdoor.flags import Campaign, is_secret
 from hyperloom.frontdoor.launch import GPU_MASKS, Launch, split_words
 from hyperloom.power import watts
@@ -199,6 +202,10 @@ def write_round_config(config: Mapping[str, Any], session_dir: Path) -> Path:
     return path
 
 
+#: Carries the folders this tree's packages are imported from to a run of this file by its path.
+IMPORT_PATH = "--import-path"
+
+
 def component(
     round_config_path: Path, campaign: Campaign | None = None, *, power_keys: Sequence[str] = ()
 ) -> dict[str, Any]:
@@ -209,7 +216,8 @@ def component(
     (``hyperloom.power.budget``); a round that does not report one of them is then no measurement."""
     of_agentx = campaign is not None and campaign.workload == agentx.AGENTX
     command = " ".join(
-        [shlex.quote(sys.executable), shlex.quote(str(Path(__file__).resolve())), "--config",
+        [shlex.quote(sys.executable), shlex.quote(str(Path(__file__).resolve())),
+         IMPORT_PATH, shlex.quote(packages.joined()), "--config",
          shlex.quote(str(round_config_path)), "--port", "{port}", "--out", "{out}"]
     )  # fmt: skip
     keys = (*(agentx.READ_KEYS if of_agentx else READ_KEYS), *power_keys)
@@ -250,9 +258,8 @@ def from_the_hub(config: Mapping[str, Any]) -> bool:
 def run_round(config: Path, run_dir: Path, log: Path, environ: Mapping[str, str]) -> int:
     """Run ``python -m inference_suite run`` from this tree, its output in ``log``; returns its exit code. A round
     that starts its own server finds the server's command beside this Python (``pathenv``)."""
-    here = str(Path(__file__).resolve().parents[2])
     env = dict(environ)
-    env["PYTHONPATH"] = os.pathsep.join(part for part in (here, environ.get("PYTHONPATH", "")) if part)
+    env["PYTHONPATH"] = packages.module_path(environ)
     env["PATH"] = pathenv.with_this_python(environ.get("PATH", ""))
     argv = [sys.executable, "-m", "inference_suite", "run", "--config", str(config), "--run-dir", str(run_dir)]
     with log.open("wb") as record:
@@ -332,6 +339,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--port", required=True, type=int, help="The port the server listens on")
     parser.add_argument(
         "--out", required=True, type=Path, help="Where this measurement goes; bench.json is written there"
+    )
+    parser.add_argument(
+        IMPORT_PATH, help="The folders this tree's packages are imported from, for a run of this file by its path"
     )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     measured = measure(args.config, args.port, args.out, os.environ)

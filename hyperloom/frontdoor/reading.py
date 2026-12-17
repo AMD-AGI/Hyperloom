@@ -59,7 +59,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused, agentx, bench, config, jobs, session
+from hyperloom.frontdoor import Refused, agentx, bench, config, jobs, packages, session
 from hyperloom.frontdoor import launch as launches
 from hyperloom.frontdoor import tree as trees
 
@@ -702,9 +702,8 @@ def accuracy_reading(
 def stop_held(pid_dir: Path, environ: Mapping[str, str]) -> int:
     """Stop the server a series left running, by the suite's own command; nothing to do when it left none.
     Returns the command's exit code: 0 when nothing of the server is left, 1 while a process of it outlives the stop."""
-    here = str(Path(__file__).resolve().parents[2])
     env = dict(environ)
-    env["PYTHONPATH"] = os.pathsep.join(part for part in (here, environ.get("PYTHONPATH", "")) if part)
+    env["PYTHONPATH"] = packages.module_path(environ)
     done = subprocess.run(
         [sys.executable, "-m", "inference_suite", "stop", "--pid-dir", str(pid_dir)],
         env=env, capture_output=True, text=True, check=False,
