@@ -39,6 +39,10 @@ def _workflow(name: str) -> dict:
     [
         ("src/hyperloom/cli/main.py", True),
         ("scripts/pr_hygiene.py", True),
+        ("examples/agentx/inference_suite/recipe/resolve.py", True),
+        ("examples/agentx/inference_suite/tests/test_x.py", False),
+        ("examples/quickstart.py", False),
+        ("examples/workflow-defs/flow.py", False),
         ("src/hyperloom/rounds/tests/test_x.py", False),
         ("scripts/tests/test_pr_hygiene.py", False),
         ("src/kernelforge/test/helpers.py", False),

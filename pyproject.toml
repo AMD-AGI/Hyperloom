@@ -308,11 +308,12 @@ total_shards = 6
 # branch: a raised limit, a new ``exclude`` entry, a dropped root, a raised
 # duplication, dead-code or warning parameter.
 [tool.hyperloom.code_metrics]
-# Production Python: all of ``src`` and ``hyperloom`` (so a new package is in scope by default) and
+# Production Python: all of ``src`` and ``hyperloom`` (so a new package is in scope by default),
+# ``examples/agentx`` (the one folder of ``examples`` that holds a package of the app) and
 # ``scripts``. Plain repository paths only; pathspec magic and globs are refused.
 # Files under a ``tests/`` directory are exempt from every dimension but
 # duplication, as in the style guide's "Size and complexity".
-roots = ["src", "hyperloom", "scripts"]
+roots = ["src", "hyperloom", "examples/agentx", "scripts"]
 exclude = []
 # SonarSource CPD defaults: a clone is at least 100 tokens and 10 lines (jscpd).
 duplication-min-tokens = 100
@@ -329,7 +330,7 @@ module-lines-warning = 800
 import-contracts = ".importlinter"
 # A10 compares against the values of the enums defined here; A12 counts the
 # implementations of a new ABC or Protocol here.
-vocabulary-roots = ["src", "hyperloom"]
+vocabulary-roots = ["src", "hyperloom", "examples/agentx"]
 # A9: a function returning a tuple of more elements than this fails; past two,
 # positions stop naming themselves (the review rule's NamedTuple/dataclass line).
 tuple-return-max-elements = 2

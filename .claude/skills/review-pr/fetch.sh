@@ -139,11 +139,12 @@ python3 "$SKILL_DIR/risk.py" <(cat "$WORK/files.txt"; sed -n 's/^rename from //p
 
 grep -E '(^|/)tests/' "$WORK/files.txt" > "$WORK/testfiles.txt" || : > "$WORK/testfiles.txt"
 
-# E3 turns on one number: production lines added minus deleted, src/ and hyperloom/ outside tests/. Binary rows
-# carry "-" instead of a count and are not arithmetic, so they are excluded and reported separately.
+# E3 turns on one number: production lines added minus deleted, src/, hyperloom/ and examples/agentx/ outside
+# tests/. Binary rows carry "-" instead of a count and are not arithmetic, so they are excluded and reported
+# separately.
 awk -F'\t' '
   $1 == "-" { binary++; next }
-  $3 ~ /^(src|hyperloom)\// && $3 !~ /(^|\/)tests?\// { added += $1; deleted += $2; files++ }
+  $3 ~ /^(src|hyperloom|examples\/agentx)\// && $3 !~ /(^|\/)tests?\// { added += $1; deleted += $2; files++ }
   END {
     printf "production files: %d\nadded: %d\ndeleted: %d\nnet: %+d\nbinary excluded: %d\n",
       files, added, deleted, added - deleted, binary
@@ -152,7 +153,7 @@ awk -F'\t' '
 
 
 # The X family's mechanical input, the counterpart of testfiles.txt for the T family. An empty
-# docfiles.txt beside a changed hyperloom/ file is the shape X3 fires on, so the emptiness is the signal.
+# docfiles.txt beside a changed hyperloom/ or examples/agentx/ file is the shape X3 fires on, so the emptiness is the signal.
 grep -E '(^|/)docs/|(^|/)prompts/|\.md$|\.rst$' "$WORK/files.txt" > "$WORK/docfiles.txt" \
   || : > "$WORK/docfiles.txt"
 

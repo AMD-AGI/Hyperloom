@@ -57,6 +57,7 @@ def test_each_path_takes_the_risk_tiers_md_gives_it(
         "docs/compatibility.rst": "high",
         "hyperloom/program/hyperloom/rounds/grid/grid_runner.py": "medium",
         "hyperloom/program/hyperloom/rounds/suite/config.py": "medium",
+        "examples/agentx/inference_suite/recipe/resolve.py": "medium",
         "hyperloom/skills/hyperloom-run/SKILL.md": "medium",
         "docs/reference/operations.md": "medium",
         "scripts/code_metrics_baseline.txt": "medium",
@@ -64,6 +65,8 @@ def test_each_path_takes_the_risk_tiers_md_gives_it(
         "docs/conceptual/optimization-loop.md": "low",
         "README.md": "low",
         "hyperloom/program/hyperloom/cli/tests/test_main.py": "low",
+        "examples/agentx/inference_suite/tests/test_resolve.py": "low",
+        "examples/custom-workload/benchmark.py": "low",
     }
 
     printed = _printed(risk, capsys, _files(tmp_path, *expected))
