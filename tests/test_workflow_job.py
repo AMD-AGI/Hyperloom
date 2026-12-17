@@ -132,6 +132,89 @@ def test_a_campaign_that_is_carried_on_is_given_what_its_config_adds_to_a_resume
     assert given[-1] == ["--resume-from", str(session)]
 
 
+def test_a_campaign_that_says_what_it_starts_from_is_given_it_on_its_first_start_and_not_when_carried_on(
+    tmp_path, served, environ, monkeypatch
+):
+    session = tmp_path / "workspace" / "sessions" / "c8"
+    config, out, given = _config(tmp_path, served, start="installed"), tmp_path / "job", []
+
+    def campaign(argv, environ=None):
+        given.append(list(argv))
+        session.mkdir(parents=True, exist_ok=True)
+        (session / "manifest.json").write_text(json.dumps({"schema": "hyperloom.session/2"}))
+        return api.Run(exit_code=0, session_dir=session)
+
+    monkeypatch.setattr(api, "campaign", campaign)
+    monkeypatch.setattr(api, "has_session", lambda directory: (session / "manifest.json").is_file())
+    assert job.main(["campaign", "--config", str(config), "--out", str(out)]) == 0
+    assert job.main(["campaign", "--config", str(config), "--out", str(out)]) == 0
+    first, carried_on = given
+    assert first[-4:] == ["--start-from", "installed", "--session-dir", str(session)]
+    assert carried_on == ["--resume-from", str(session)]
+
+
+class _Merged:
+    """What the front door's merge returns, as the job reads it."""
+
+    def __init__(self, exit_code=0, outcome=None, refused=(), session_dir=None):
+        self.exit_code, self.outcome, self.refused, self.session_dir = exit_code, outcome, refused, session_dir
+        self.handed_over, self.unsafe = exit_code == 75, exit_code == 4
+
+
+def _merge(tmp_path, monkeypatch, returns, **more):
+    """Run a merge's job over a front door that answers ``returns``; what the front door was asked, and the job's
+    exit code."""
+    asked = {}
+
+    def merge(onto, add, **named):
+        asked.update(onto=onto, add=add, **named)
+        return returns
+
+    monkeypatch.setattr(api, "merge", merge, raising=False)
+    config = {"onto": "/s/c8", "add": "/s/c64", "session_dir": "/s/m1", "start": "installed", **more}
+    path = tmp_path / "merge.json"
+    path.write_text(json.dumps(config))
+    return asked, job.main(["merge", "--config", str(path), "--out", str(tmp_path / "job")])
+
+
+def test_a_merge_job_asks_the_front_door_once_and_leaves_what_became_of_the_addition(tmp_path, monkeypatch):
+    kept = {"outcome": "kept", "ab": {"gain_pct": 3.1}, "head": "abc"}
+    asked, code = _merge(tmp_path, monkeypatch, _Merged(0, kept, session_dir=tmp_path / "m1"))
+    assert code == 0
+    assert (str(asked["onto"]), str(asked["add"]), str(asked["session_dir"])) == ("/s/c8", "/s/c64", "/s/m1")
+    # the tree as installed is no session, and a point that is not given is the front door's to find
+    assert asked["start"] is None and (asked["conc"], asked["isl"], asked["osl"]) == (None, None, None)
+    result = _result(tmp_path / "job")
+    assert result["exit_code"] == 0 and result["handed_over"] is False and result["refused"] == []
+    assert result["status"] == "kept" and result["outcome"] == kept and result["session_dir"] == str(tmp_path / "m1")
+    asked, _ = _merge(tmp_path, monkeypatch, _Merged(0, kept), start="/s/m0", conc=64, isl=1024, osl=512)
+    assert str(asked["start"]) == "/s/m0" and (asked["conc"], asked["isl"], asked["osl"]) == (64, 1024, 512)
+
+
+@pytest.mark.parametrize("returns,status,handed_over", [
+    (_Merged(0, {"outcome": "conflict", "paths": ["a.py"]}), "conflict", False),
+    (_Merged(0, {"outcome": "nothing_to_add"}), "nothing_to_add", False),
+    (_Merged(75, None), None, True),
+    (_Merged(4, None), None, False),
+    (_Merged(2, None, refused=("the two campaigns began on different trees",)), None, False),
+])  # fmt: skip
+def test_a_merge_job_ends_with_the_front_door_s_code_whatever_became_of_the_addition(
+    tmp_path, monkeypatch, capsys, returns, status, handed_over
+):
+    _, code = _merge(tmp_path, monkeypatch, returns)
+    result = _result(tmp_path / "job")
+    assert code == returns.exit_code == result["exit_code"]
+    assert (result["status"], result["handed_over"], result["unsafe"]) == (status, handed_over, code == 4)
+    assert result["refused"] == list(returns.refused) and capsys.readouterr().err.count("different trees") == len(
+        returns.refused
+    )
+
+
+def test_a_merge_job_whose_config_names_no_base_is_refused_before_the_front_door_is_asked(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="no `onto`"):
+        _merge(tmp_path, monkeypatch, _Merged(0, {}), onto="")
+
+
 def test_a_campaign_handed_over_at_its_job_s_hand_off_time_ends_with_75_and_its_next_run_carries_it_on(
     tmp_path, served, environ, monkeypatch
 ):

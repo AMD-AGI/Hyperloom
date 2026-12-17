@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""One job of a workflow, on its node, through the front door: a campaign, a reading, or what reads a session
-after its campaign (a sweep over concurrencies, an accuracy check).
+"""One job of a workflow, on its node, through the front door: a campaign, a reading, what reads a session
+after its campaign (a sweep over concurrencies, an accuracy check), or a merge of what two campaigns kept.
 
 A workflow's runner starts a job with a command and reads what the job left in its folder (``steps.py``). This
 module is that command for the jobs most workflows are made of. It runs where the served tree is, calls the
@@ -13,6 +13,7 @@ session itself.
     python -m hyperloom.workflow.job reading  --config C --out DIR [--current COMMIT]
     python -m hyperloom.workflow.job sweep    --config C --out DIR
     python -m hyperloom.workflow.job accuracy --config C --out DIR
+    python -m hyperloom.workflow.job merge    --config C --out DIR
 
 **A job's config** is a JSON file:
 
@@ -22,6 +23,10 @@ session itself.
 | ``session_dir`` | both | the campaign's session: where the campaign keeps it (a folder below the front door's workspace), and the one a reading reads |
 | ``session_root`` | a campaign | where the job leaves what the campaign learned, for the workflow's planner |
 | ``resume_argv`` | a campaign | what a run that carries the campaign on adds to ``--resume-from``; nothing when not given |
+| ``start`` | a campaign | what the campaign begins on, given to its first start as ``--start-from``: a session (its kept tree and kept launch) or ``installed``; not given, the tree as it stands |
+| ``onto``, ``add``, ``session_dir`` | a merge | the session whose kept tree is the base, the session whose kept work is added, and the merge's own session |
+| ``start`` | a merge | what both sessions started from: a session, or ``installed``. The planner of fixed steps writes it |
+| ``conc``, ``isl``, ``osl`` | a merge | the point the addition is measured at; not given, the point its own campaign ran at |
 | ``launch``, ``tree``, ``server_args``, ``extra_env``, ``conc``, ``isl``, ``osl`` | a reading | which launch of the session, on which tree, with what added, at which point; all optional |
 | ``metrics`` | a reading | which of the reading's figures are its ``total`` and its ``intvty`` |
 | ``concs`` | a sweep | the concurrencies to sweep beside the campaign's own; none for the recipe's |
@@ -65,12 +70,19 @@ put back) and exits 75, as a job that handed itself over does: its point is not 
 run carried on launches it again. A round that had measured before the signal was seen keeps what it measured,
 and the job exits 1.
 
+**What a merge leaves:** ``result.json`` with how it ended, its session, and the addition's ``outcome`` as the
+front door gives it, whose word is also the result's ``status``: kept, dropped, a conflict, unmeasured, or
+nothing to add. A merge that ended with 0 has a session a later step can read or start from, whatever became of
+the addition: with nothing kept it holds the base's tree. Cut at its job's hand-off time it exits 75, and the
+same job run again takes it up. ``unsafe`` says that the served tree could not be put back (exit 4): nothing may
+be served from that container.
+
 **A job that needs another** (``_needs`` in its config: the other job's folder, which the planner of fixed steps
 writes) does not run when that one did not end with 0. It leaves that job's result as its own, with ``not_run``
 saying why, and exits with that job's code.
 
 **The exit code** is the front door's: 0 finished, measured or settled, 1 failed or not, 2 refused, 3 the
-session is held by another reader, 75 handed over.
+session is held by another reader, 4 a merge whose served tree could not be put back, 75 handed over.
 """
 
 from __future__ import annotations
@@ -120,8 +132,9 @@ def campaign(config: dict[str, Any], out: Path, objective: str | None = None, en
     session_dir = Path(config["session_dir"]) if config.get("session_dir") else None
     if session_dir is not None and api.has_session(session_dir):
         argv = ["--resume-from", str(session_dir), *(str(x) for x in config.get("resume_argv") or [])]
-    elif session_dir is not None:
-        argv = [*argv, "--session-dir", str(session_dir)]
+    else:
+        started = ["--start-from", str(config["start"])] if config.get("start") else []
+        argv = [*argv, *started, *(["--session-dir", str(session_dir)] if session_dir is not None else [])]
     run = api.campaign(argv, environ)
     if config.get("session_root"):
         learned(run, Path(config["session_root"]))
@@ -140,6 +153,38 @@ def campaign(config: dict[str, Any], out: Path, objective: str | None = None, en
     for line in run.refused:
         print(line, file=sys.stderr)
     return run.exit_code
+
+
+def merge(config: dict[str, Any], out: Path, environ=None) -> int:
+    """Add what one campaign kept onto what another kept, in a session of its own; leave how it ended."""
+    for key in ("onto", "add", "session_dir"):
+        if not config.get(key):
+            raise SystemExit(f"a merge's config names its base, what it adds and its own session (no `{key}`)")
+    start = config.get("start")
+    got = api.merge(
+        Path(config["onto"]),
+        Path(config["add"]),
+        session_dir=Path(config["session_dir"]),
+        start=None if start in (None, "installed") else Path(start),
+        conc=config.get("conc"),
+        isl=config.get("isl"),
+        osl=config.get("osl"),
+        environ=environ,
+    )
+    outcome = got.outcome if isinstance(got.outcome, dict) else {}
+    _write(out / "result.json", {
+        "exit_code": got.exit_code,
+        "handed_over": got.handed_over,
+        # The served tree could not be put back (exit 4): nothing may be served from this container.
+        "unsafe": got.unsafe,
+        "session_dir": str(got.session_dir) if got.session_dir is not None else None,
+        "refused": list(got.refused),
+        "status": outcome.get("outcome"),
+        "outcome": outcome,
+    })  # fmt: skip
+    for line in got.refused:
+        print(line, file=sys.stderr)
+    return got.exit_code
 
 
 def reading(config: dict[str, Any], out: Path, current: str | None = None, environ=None) -> int:
@@ -282,7 +327,7 @@ def unmet(needs: Path, out: Path) -> int | None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m hyperloom.workflow.job", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="kind", required=True)
-    for kind in ("campaign", "reading", "sweep", "accuracy"):
+    for kind in ("campaign", "reading", "sweep", "accuracy", "merge"):
         p = sub.add_parser(kind)
         p.add_argument("--config", required=True, help="the job's config, a JSON file")
         p.add_argument("--out", required=True, help="the job's folder")
@@ -304,6 +349,8 @@ def main(argv=None) -> int:
         return sweep(config, out)
     if a.kind == "accuracy":
         return accuracy(config, out)
+    if a.kind == "merge":
+        return merge(config, out)
     return reading(config, out, a.current)
 
 

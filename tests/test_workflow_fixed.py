@@ -235,10 +235,129 @@ def test_a_step_that_needs_several_runs_when_all_ended_well_and_not_when_one_of_
     assert state["one"]["status"] == "succeeded"
 
 
+def _round(**changed):
+    """Two campaigns that begin on the tree as installed and their merge, as a flow file lists them; ``changed``
+    gives a step, by its id, other keys or a config with other keys."""
+    listed = [
+        {"id": "c8", "kind": "campaign", "config": {"argv": ["--conc", "8"], "start": "installed", "session_dir": "/s/c8"}},
+        {"id": "c64", "kind": "campaign", "config": {"argv": ["--conc", "64"], "start": "installed", "session_dir": "/s/c64"}},
+        {"id": "m1", "kind": "merge", "needs": ["c8", "c64"], "config": {"onto": "/s/c8", "add": "/s/c64", "session_dir": "/s/m1"}},
+    ]  # fmt: skip
+    for step in listed:
+        more = dict(changed.get(step["id"], {}))
+        step["config"] = {key: value for key, value in {**step["config"], **more.pop("config", {})}.items() if value}
+        step.update(more)
+    return listed
+
+
+def test_a_merge_is_handed_what_its_base_started_from_and_the_next_round_starts_from_the_merge(tmp_path):
+    listed = [
+        *_round(),
+        {"id": "c32", "kind": "campaign", "config": {"argv": ["--conc", "32"], "start": "installed", "session_dir": "/s/c32"}},
+        {"id": "m1b", "kind": "merge", "needs": ["m1", "c32"], "config": {"onto": "/s/m1", "add": "/s/c32", "session_dir": "/s/m1b", "conc": 32}},
+        {"id": "c8-2", "kind": "campaign", "needs": "m1b", "config": {"argv": ["--conc", "8"], "start": "/s/m1b", "session_dir": "/s/c8-2"}},
+        {"id": "c64-2", "kind": "campaign", "needs": "m1b", "config": {"argv": ["--conc", "64"], "start": "/s/m1b", "session_dir": "/s/c64-2"}},
+        {"id": "m2", "kind": "merge", "needs": ["c8-2", "c64-2"], "config": {"onto": "/s/c8-2", "add": "/s/c64-2", "session_dir": "/s/m2"}},
+    ]  # fmt: skip
+    flow = steps.load(_spec(tmp_path, listed), fixed)
+    config = {block["id"]: block["config"] for block in flow.blocks}
+    # a merge starts where its base started; a merge onto a merge, where the first one's base started
+    assert (config["m1"]["start"], config["m1b"]["start"], config["m2"]["start"]) == (
+        "installed",
+        "installed",
+        "/s/m1b",
+    )
+    assert config["m1b"]["conc"] == 32 and "start" not in listed[2]["config"], "the file's own config is not written to"
+    job = fixed.plan_block(flow.spec, fixed.new_state(flow.spec), 2)[0]
+    fixed.note_file(flow.spec, job)
+    handed = json.loads((fixed.job_dir(flow.spec, job) / "config.json").read_text())
+    assert handed["start"] == "installed" and len(handed["_needs"]) == 2 and job["kind"] == "merge"
+
+
+@pytest.mark.parametrize("changed,words", [
+    ({"m1": {"config": {"add": "/s/c16"}}}, "names /s/c16 as its `add`: no campaign or merge before it"),
+    ({"c64": {"config": {"start": None}}}, "which does not say what it starts from: give step c64 a `start`"),
+    ({"m1": {"config": {"add": "/s/c8"}}}, "names one session twice"),
+    ({"m1": {"config": {"session_dir": "/s/c64"}}}, "names one session twice"),
+    ({"c64": {"config": {"start": "/s/yesterday"}}}, "a merge's two sessions start from the same tree"),
+    ({"m1": {"needs": "c8"}}, "merges what step c64 leaves: name it in `needs`"),
+    ({"m1": {"config": {"start": "installed"}}}, "and no `start`, which is its base's"),
+    ({"m1": {"config": {"onto": None}}}, "is a merge: it names its base"),
+])  # fmt: skip
+def test_a_merge_the_flow_cannot_hold_to_its_campaigns_is_refused_with_why(tmp_path, changed, words):
+    with pytest.raises(SystemExit, match=words):
+        steps.load(_spec(tmp_path, _round(**changed)), fixed)
+
+
+def test_a_campaign_that_is_carried_on_keeps_its_start_and_a_merge_needs_the_last_step_on_its_session(tmp_path):
+    more = {
+        "id": "c64-more",
+        "kind": "campaign",
+        "config": {"session_dir": "/s/c64", "resume_argv": ["--max-rounds", "2"]},
+    }
+    c8, c64, m1 = _round()
+    with pytest.raises(SystemExit, match="merges what step c64-more leaves: name it in `needs`"):
+        steps.load(_spec(tmp_path, [c8, c64, more, m1]), fixed)
+    steps.load(_spec(tmp_path, [c8, c64, more, {**m1, "needs": ["c8", "c64-more"]}]), fixed)
+    other = {**more, "config": {**more["config"], "start": "/s/yesterday"}}
+    with pytest.raises(
+        SystemExit, match="carries on the campaign in /s/c64, which step c64 began: it cannot name another"
+    ):
+        steps.load(_spec(tmp_path, [c8, c64, other, m1]), fixed)
+
+
+def _campaign(name, start="installed", needs=None, session=None):
+    config = {"argv": ["--conc", "8"], "session_dir": session or f"/s/{name}", **({"start": start} if start else {})}
+    return {"id": name, "kind": "campaign", "config": config, **({"needs": needs} if needs else {})}
+
+
+def _merged(name, onto, add, needs, session=None):
+    config = {"onto": f"/s/{onto}", "add": f"/s/{add}", "session_dir": session or f"/s/{name}"}
+    return {"id": name, "kind": "merge", "needs": needs, "config": config}
+
+
+@pytest.mark.parametrize("listed,words", [
+    # two campaigns that say one start and began on two trees: the session was carried on between them
+    ([_campaign("c8"), _campaign("a", "/s/c8", "c8"), _campaign("c8b", None, session="/s/c8"),
+      _campaign("b", "/s/c8", "c8b"), _merged("m", "a", "b", ["a", "b"])],
+     "step c8b carries on the campaign in /s/c8, which step a builds on"),
+    # a session that a merge named is not carried on either
+    ([*_round(), _campaign("c8b", None, session="/s/c8")], "which step m1 builds on: a session that another step"),
+    # a campaign that starts from what a step of the flow leaves needs that step, and the step is before it
+    ([*_round(), _campaign("c8-2", "/s/m1")], "step c8-2 starts from what step m1 leaves: name it in `needs`"),
+    ([_campaign("c8", "/s/c64"), _campaign("c64")], "step c8 starts from /s/c64, which a later step makes"),
+    # a merge's own session is no campaign's
+    ([*_round(), _campaign("more", None, session="/s/m1")], "names /s/m1, a merge's session"),
+    # one directory spelled two ways is one session
+    ([_campaign("c8"), _campaign("c64"), {**_merged("m", "c8", "c8/", ["c8", "c64"])}], "names one session twice"),
+    # what a campaign starts from is the word or a session, and not its own
+    ([{**_campaign("c8"), "config": {"session_dir": "/s/c8", "start": ""}}], "names what it starts from as"),
+    ([{**_campaign("c8"), "config": {"session_dir": "/s/c8", "start": 1}}], "names what it starts from as"),
+    ([_campaign("c8", "/s/c8/")], "step c8 starts from its own session"),
+    # the step to give a start is the one that began the session, not the one that carried it on
+    ([_campaign("c8", None), _campaign("c8b", None, session="/s/c8"), _campaign("c64"),
+      _merged("m", "c8", "c64", ["c8b", "c64"])],
+     "which does not say what it starts from: give step c8 a `start`"),
+    # a campaign that started from the merge holds it already
+    ([*_round(), _campaign("c8-2", "/s/m1", "m1"), _merged("m2", "m1", "c8-2", ["m1", "c8-2"])],
+     "merges /s/c8-2 with /s/m1, which it started from and so holds already: build on /s/c8-2"),
+])  # fmt: skip
+def test_a_flow_whose_steps_do_not_build_on_each_other_as_the_file_says_is_refused_with_why(tmp_path, listed, words):
+    with pytest.raises(SystemExit, match=words):
+        steps.load(_spec(tmp_path, listed), fixed)
+
+
+def test_a_campaign_may_start_from_a_session_no_step_of_the_flow_makes(tmp_path):
+    """A session from outside the flow: an earlier flow's merge, for one. Two campaigns that start from it merge."""
+    listed = [_campaign("a", "/s/yesterday/"), _campaign("b", "/s/yesterday"), _merged("m", "a", "b", ["a", "b"])]
+    flow = steps.load(_spec(tmp_path, listed), fixed)
+    assert flow.blocks[2]["config"]["start"] == "/s/yesterday"
+
+
 @pytest.mark.parametrize("listed,words", [
     ([], "lists them"),
     ([{"id": "a", "kind": "sweep", "config": {}}, {"id": "a", "kind": "sweep", "config": {}}], "an `id` of its own"),
-    ([{"id": "a", "kind": "merge", "config": {}}], "a step is one of campaign, reading, sweep, accuracy"),
+    ([{"id": "a", "kind": "tune", "config": {}}], "a step is one of campaign, reading, sweep, accuracy, merge"),
     ([{"id": "a", "kind": "sweep"}], "has no `config`"),
     ([{"id": "a", "kind": "sweep", "config": {}, "needs": "b"}, {"id": "b", "kind": "sweep", "config": {}}],
      "needs 'b', which is no step before it"),

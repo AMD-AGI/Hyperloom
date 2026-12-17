@@ -16,7 +16,7 @@ The spec is a JSON file:
                {"id": "sweep", "kind": "sweep", "config": {"session_dir": "/sessions/s1", "concs": [16, 128]}}]}
 
 - **A step** is one job of ``python -m hyperloom.workflow.job``: its ``kind`` is one of that command's (a
-  campaign, a reading, a sweep, an accuracy check), and its ``config`` is that job's config.
+  campaign, a reading, a sweep, an accuracy check, a merge), and its ``config`` is that job's config.
 - **The steps run in their order,** one after the other, each a block of one job. A step that failed does not
   stop the ones after it: each stands for itself, and the run's state says how each ended (``steps``).
 - **A step may need earlier ones** (``needs``, a step's ``id`` or a list of them): when one of them did not end
@@ -26,6 +26,20 @@ The spec is a JSON file:
 - **A step that was started is not changed:** the runner refuses a spec whose started step has another kind or
   config. Start a new workdir for another request.
 - **A step may hand itself over** (exit 75), as any job of the runner may: it is launched again and goes on.
+- **A merge** adds what one campaign kept (``add``, its session) onto what another kept (``onto``), in a session
+  of its own (``session_dir``), which later steps name: a campaign as its ``start``, the next merge as its base.
+  The flow is held to these when it is loaded (:func:`merges`), a session's name taken with its spelling made
+  one and no file read:
+
+  - the merge's two sessions are those of campaigns or merges before it, each campaign among them says what it
+    starts from (``start``: ``installed``, or a session), and the merge needs the last step on each;
+  - the two started from the same tree, a merge's session counting as started where its base started, and
+    neither started from the other;
+  - a campaign that starts from a session of this flow needs the last step on it, which is before it;
+  - a session that another step builds on (a campaign that starts from it, a merge that names it) is not carried
+    on by a later campaign step, and a merge's own session is no campaign's.
+
+  The merge's job is handed that start with its config.
 
 ``inline`` runs a step in the caller's own process in place of the spec's launch line.
 """
@@ -34,6 +48,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 import shlex
 import sys
 from pathlib import Path
@@ -42,10 +57,12 @@ from hyperloom.frontdoor import packages
 
 ENDED, FAILED = "ended", "failed"
 #: The jobs a step may be: the kinds of ``python -m hyperloom.workflow.job``.
-KINDS = ("campaign", "reading", "sweep", "accuracy")
+KINDS = ("campaign", "reading", "sweep", "accuracy", "merge")
 #: The bound of each kind of job, in hours; a spec's ``measure.job_hours`` says otherwise.
-JOB_HOURS = {"campaign": 26.0, "reading": 2.0, "sweep": 26.0, "accuracy": 6.0}
+JOB_HOURS = {"campaign": 26.0, "reading": 2.0, "sweep": 26.0, "accuracy": 6.0, "merge": 4.0}
 MODULE = "hyperloom.workflow.job"
+#: What a campaign that begins on the tree as installed says as its ``start``.
+INSTALLED = "installed"
 
 
 def needed(step: dict) -> list[str]:
@@ -54,6 +71,158 @@ def needed(step: dict) -> list[str]:
     if needs is None:
         return []
     return [needs] if isinstance(needs, str) else list(needs)
+
+
+def _where(word: object) -> str | None:
+    """A session as a flow file names it, its spelling made one (``/s/c8/`` is ``/s/c8``); ``None`` for what is no
+    name. No file is read: a flow is held to what it says."""
+    return posixpath.normpath(word) if isinstance(word, str) and word else None
+
+
+class _Built:
+    """What the steps of a flow make and build on, as far as the file says it: the sessions of its campaigns and
+    its merges, taken step by step in the file's order. A refusal is a SystemExit that names the file and the step.
+    """
+
+    def __init__(self, path: Path, listed: list[dict]) -> None:
+        self.path = path
+        made = (_where(step["config"].get("session_dir")) for step in listed if step["kind"] in ("campaign", "merge"))
+        #: Every session a step of the flow makes, wherever the step stands in the file.
+        self.made = {session for session in made if session is not None}
+        #: The first and the last step on each session so far, and what the session started from (``None``: not
+        #: said).
+        self.first: dict[str, str] = {}
+        self.last: dict[str, str] = {}
+        self.start: dict[str, str | None] = {}
+        #: The step that built on a session first: a campaign that starts from it, or a merge that names it.
+        self.used: dict[str, str] = {}
+        self.merged: set[str] = set()
+
+    def no(self, step: dict, why: str) -> SystemExit:
+        return SystemExit(f"{self.path}: step {step['id']} {why}")
+
+    def _said(self, step: dict) -> str | None:
+        """What a campaign step says it starts from: the word for the tree as installed, a session, or ``None``."""
+        if "start" not in step["config"]:
+            return None
+        said = step["config"]["start"]
+        if not isinstance(said, str) or not said:
+            raise self.no(step, f'names what it starts from as "{INSTALLED}" or a session')
+        return said if said == INSTALLED else _where(said)
+
+    def _starts_from(self, step: dict, said: str | None) -> None:
+        """Hold a campaign that begins to the session it starts from, when a step of this flow makes that session:
+        the last step on it is before the campaign and among what it needs. A session no step makes is from
+        outside the flow."""
+        if said in (None, INSTALLED):
+            return
+        if said in self.last:
+            if self.last[said] not in needed(step):
+                raise self.no(step, f"starts from what step {self.last[said]} leaves: name it in `needs`")
+            self.used.setdefault(said, step["id"])
+        elif said in self.made:
+            raise self.no(step, f"starts from {said}, which a later step makes")
+
+    def campaign(self, step: dict) -> None:
+        """A campaign step: it begins a session, or carries on the one an earlier step began."""
+        session, said = _where(step["config"].get("session_dir")), self._said(step)
+        if session is None:
+            return
+        if session in self.merged:
+            raise self.no(step, f"names {session}, a merge's session: a campaign has a session of its own")
+        if said == session:
+            raise self.no(step, "starts from its own session")
+        if session not in self.last:
+            self.first[session], self.start[session] = step["id"], said
+            self._starts_from(step, said)
+        elif session in self.used:
+            raise self.no(
+                step,
+                f"carries on the campaign in {session}, which step {self.used[session]} builds on: "
+                "a session that another step builds on is not carried on",
+            )
+        elif said not in (None, self.start[session]):
+            raise self.no(
+                step,
+                f"carries on the campaign in {session}, which step {self.first[session]} began: "
+                "it cannot name another `start`",
+            )
+        self.last[session] = step["id"]
+
+    def _same_start(self, step: dict, onto: str, add: str) -> None:
+        if self.start[add] == onto or self.start[onto] == add:
+            later, earlier = (add, onto) if self.start[add] == onto else (onto, add)
+            raise self.no(
+                step, f"merges {later} with {earlier}, which it started from and so holds already: build on {later}"
+            )
+        if self.start[onto] != self.start[add]:
+            raise self.no(
+                step,
+                f"adds {add}, which started from {self.start[add]}, onto {onto}, which started from "
+                f"{self.start[onto]}: a merge's two sessions start from the same tree",
+            )
+
+    def merge(self, step: dict) -> str:
+        """A merge step; what it starts from, which is what its base started from."""
+        config = step["config"]
+        onto, add, own = (_where(config.get(key)) for key in ("onto", "add", "session_dir"))
+        if onto is None or add is None or own is None or "start" in config:
+            raise self.no(
+                step,
+                "is a merge: it names its base (`onto`), what it adds (`add`) and its own session (`session_dir`), "
+                "a session each, and no `start`, which is its base's",
+            )
+        for key, session in (("onto", onto), ("add", add)):
+            if session not in self.last:
+                raise self.no(step, f"names {session} as its `{key}`: no campaign or merge before it")
+            if self.start[session] is None:
+                raise self.no(
+                    step,
+                    f"merges the campaign in {session}, which does not say what it starts from: "
+                    f'give step {self.first[session]} a `start`, "{INSTALLED}" or a session',
+                )
+            if self.last[session] not in needed(step):
+                raise self.no(step, f"merges what step {self.last[session]} leaves: name it in `needs`")
+        if onto == add or own in self.last:
+            raise self.no(step, "names one session twice; its base, what it adds and its own differ")
+        self._same_start(step, onto, add)
+        for session in (onto, add):
+            self.used.setdefault(session, step["id"])
+        self.merged.add(own)
+        self.first[own] = self.last[own] = step["id"]
+        self.start[own] = self.start[onto]
+        return str(self.start[onto])
+
+
+def merges(path: Path, listed: list[dict]) -> dict[str, str]:
+    """Hold a flow's campaigns and merges to each other, and return what each merge starts from, by its step's id.
+
+    A session is made by a campaign or by a merge. A campaign's is carried on by a later campaign step on the same
+    ``session_dir``, until another step builds on it. SystemExit with why, as :func:`load_spec` raises."""
+    built, found = _Built(path, listed), {}
+    for step in listed:
+        if step["kind"] == "merge":
+            found[step["id"]] = built.merge(step)
+        elif step["kind"] == "campaign":
+            built.campaign(step)
+    return found
+
+
+def _a_step(path: Path, step: dict, before: list[str]) -> None:
+    """SystemExit with why for a listed step that is none: its kind, its config, and what it needs, which is among
+    ``before``, the ids of the steps before it."""
+    if step.get("kind") not in KINDS:
+        raise SystemExit(
+            f"{path}: step {step['id']} is of kind {step.get('kind')!r}; a step is one of {', '.join(KINDS)}"
+        )
+    if not isinstance(step.get("config"), dict):
+        raise SystemExit(f"{path}: step {step['id']} has no `config`, the config of its job")
+    needs = step.get("needs")
+    if not (needs is None or isinstance(needs, str) or (isinstance(needs, list) and needs)):
+        raise SystemExit(f"{path}: step {step['id']} names what it needs as a step's `id` or a list of them")
+    for one in needed(step):
+        if one not in before:
+            raise SystemExit(f"{path}: step {step['id']} needs {one!r}, which is no step before it")
 
 
 def load_spec(path) -> dict:
@@ -66,25 +235,15 @@ def load_spec(path) -> dict:
     if len(ids) != len(listed) or "" in ids or len(set(ids)) != len(ids):
         raise SystemExit(f"{path}: each step has an `id` of its own")
     for step in listed:
-        if step.get("kind") not in KINDS:
-            raise SystemExit(
-                f"{path}: step {step['id']} is of kind {step.get('kind')!r}; a step is one of {', '.join(KINDS)}"
-            )
-        if not isinstance(step.get("config"), dict):
-            raise SystemExit(f"{path}: step {step['id']} has no `config`, the config of its job")
-        needs = step.get("needs")
-        if not (needs is None or isinstance(needs, str) or (isinstance(needs, list) and needs)):
-            raise SystemExit(f"{path}: step {step['id']} names what it needs as a step's `id` or a list of them")
-        for one in needed(step):
-            if one not in ids[: ids.index(step["id"])]:
-                raise SystemExit(f"{path}: step {step['id']} needs {one!r}, which is no step before it")
+        _a_step(path, step, ids[: ids.index(step["id"])])
+    starts = merges(path, listed)
     spec["_workdir"] = str((path.parent / spec.get("workdir", "run")).resolve())
     spec["_flow"] = [
         {
             "id": step["id"],
             "block": step["kind"],
             "round": 1,
-            "config": step["config"],
+            "config": {**step["config"], "start": starts[step["id"]]} if step["id"] in starts else step["config"],
             **({"needs": step["needs"]} if "needs" in step else {}),
         }
         for step in listed
@@ -169,7 +328,7 @@ def book(spec: dict, state: dict, job: dict, got: dict) -> None:
     job["state"] = ENDED if code == 0 else FAILED
     short = {
         key: got[key] for key in ("status", "passed", "finished", "measured", "report", "session_dir") if key in got
-    }
+    }  # a merge's ``status`` is its addition's outcome
     job["result"] = {"rc": code, **short}
     state["steps"][job["point"]] = {"rc": code, **short, "out": str(job_dir(spec, job))}
 
