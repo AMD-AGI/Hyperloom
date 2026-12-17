@@ -39,7 +39,7 @@ pip install -e .[test]            # test extras
 pip install -e ".[test,dev]"      # plus the dev tools: pre-commit, ruff, mypy, reuse
 pip install -e ".[test,ci]"       # mirror the coverage CI job locally
 
-pytest                            # full suite (testpaths: the tests below hyperloom/, examples/multi-run/ and scripts/)
+pytest                            # full suite (testpaths: hyperloom/**/tests + scripts/tests)
 pytest examples/multi-run/hyperloom/rounds/tests/test_grid_runner.py -k subset
 
 ruff check .                      # lint (E, F, W, BLE, RUF100 and the principle rules: style guide)

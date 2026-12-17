@@ -34,10 +34,10 @@
 /*.toml                                                         @AMD-AGI/SaFE
 
 # Hyperloom Core
-/examples/multi-run/hyperloom/trace_analysis/                   @AMD-AGI/SaFE
+/hyperloom/program/hyperloom/trace_analysis/                    @AMD-AGI/SaFE
 
 # InferenceSuite
 /hyperloom/workload/agentx/inference_suite/                     @AMD-AGI/SaFE
 
 # GEAK interface
-/examples/multi-run/hyperloom/specialist/geak_interface.py      @yueliu14 @chao-xu-spec @AMD-AGI/SaFE
+/hyperloom/program/hyperloom/specialist/geak_interface.py       @yueliu14 @chao-xu-spec @AMD-AGI/SaFE

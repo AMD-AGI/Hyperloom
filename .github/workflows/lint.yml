@@ -75,7 +75,7 @@ jobs:
       # gate above only moves broad swallowing into the form it cannot flag.
       - name: Check for unjustified contextlib.suppress(Exception)
         id: broad_suppress
-        run: python scripts/check_broad_suppress.py examples/multi-run hyperloom scripts
+        run: python scripts/check_broad_suppress.py hyperloom scripts
 
 
   import-linter:
@@ -102,7 +102,7 @@ jobs:
 
       - name: Check architecture contracts
         env:
-          PYTHONPATH: examples/multi-run:hyperloom/libs:hyperloom/workload/agentx
+          PYTHONPATH: hyperloom/program:hyperloom/libs:hyperloom/workload/agentx
         run: lint-imports --no-cache
 
   compile:
@@ -120,7 +120,7 @@ jobs:
           python-version: "3.11"
 
       - name: Byte-compile package sources
-        run: python -m compileall -q hyperloom/libs/hyperloom_common examples/multi-run/hyperloom hyperloom/workload/agentx/inference_suite
+        run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/workload/agentx/inference_suite
 
   bandit:
     name: bandit (medium+, production code)
@@ -155,7 +155,7 @@ jobs:
           # exclude_dirs is inert unless the config is passed. B101 in the
           # same table is already below --severity-level medium, so the
           # config changes nothing for the existing scan.
-          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common examples/multi-run/hyperloom hyperloom/workload/agentx/inference_suite scripts \
+          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/workload/agentx/inference_suite scripts \
             -x "*/tests/*" -q --severity-level medium
 
       - name: Advisory notice when Bandit failed
@@ -211,7 +211,7 @@ jobs:
       - name: Mypy
         id: mypy
         continue-on-error: true
-        run: mypy hyperloom/libs/hyperloom_common examples/multi-run/hyperloom hyperloom/workload/agentx/inference_suite
+        run: mypy hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/workload/agentx/inference_suite
 
       - name: Advisory notice when Mypy failed
         if: always() && steps.mypy.outcome == 'failure'
