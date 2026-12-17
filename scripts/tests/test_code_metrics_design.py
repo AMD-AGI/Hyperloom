@@ -135,8 +135,12 @@ def test_unreadable_contracts_are_an_error_not_an_empty_unit_list() -> None:
         ("hyperloom/work/kind/pkg/top/mod.py", "pkg.top.mod"),
         ("hyperloom/work/kind/pkg/__init__.py", "pkg"),
         ("hyperloom/program/hyperloom/top/mod.py", "hyperloom.top.mod"),
+        ("examples/multi-run/pkg/top/mod.py", "pkg.top.mod"),
+        ("examples/multi-run/hyperloom/__init__.py", "hyperloom"),
         ("scripts/tool.py", "scripts.tool"),
         ("hyperloom/a/b/c/pkg/mod.py", "hyperloom.a.b.c.pkg.mod"),
+        ("examples/other/pkg/mod.py", "examples.other.pkg.mod"),
+        ("docs/examples/multi-run/pkg/mod.py", "docs.examples.multi-run.pkg.mod"),
     ],
     ids=[
         "in_src",
@@ -145,13 +149,37 @@ def test_unreadable_contracts_are_an_error_not_an_empty_unit_list() -> None:
         "two_folders_below_hyperloom",
         "the_package_itself_two_folders_below",
         "a_package_named_as_the_folder_above_it",
+        "in_examples_multi_run",
+        "the_package_itself_in_examples_multi_run",
         "no_package_of_the_tree",
         "three_folders_below_is_not_where_a_package_lies",
+        "another_folder_of_examples_is_not_where_a_package_lies",
+        "a_folder_multi_run_elsewhere_is_not_where_a_package_lies",
     ],
 )
 def test_a_module_is_named_from_the_folder_that_holds_its_package(path: str, module: str) -> None:
     packages = design.Packages(frozenset({"pkg", "hyperloom"}), ())
     assert packages.module_of(path) == module
+
+
+@pytest.mark.parametrize(
+    "place",
+    ["src", "examples/multi-run", "hyperloom/libs", "hyperloom/work/kind"],
+    ids=["src", "examples_multi_run", "one_folder_below_hyperloom", "two_folders_below_hyperloom"],
+)
+def test_a_package_in_each_place_the_folder_rule_finds_one_is_named_as_it_is_imported(
+    tmp_path: Path, place: str
+) -> None:
+    """The agreement the next test holds over this checkout, held for each place the tree's folder rule finds a
+    package in, whether this checkout keeps one there or not: a package that moves to such a place is named by
+    its own name from the commit that moves it."""
+    package = tmp_path / place / "pkg"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    found = package_dir(tmp_path, "pkg")
+    assert found == package
+    packages = design.Packages(frozenset({"pkg"}), ())
+    assert packages.module_of((found / "__init__.py").relative_to(tmp_path).as_posix()) == "pkg"
 
 
 def test_every_package_of_this_checkout_is_named_as_it_is_imported() -> None:
