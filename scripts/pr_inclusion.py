@@ -47,23 +47,16 @@ import os
 import re
 import signal
 import subprocess
-import sys
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+import package_folders
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-# The folders this checkout keeps its packages in: ``src``, and the folders one and two levels below ``hyperloom``
-# that hold a package and are none themselves. Said here because nothing of the app can be imported before it.
-_PACKAGE_FOLDERS = {
-    marker.parents[1]
-    for place in ("src/*", "hyperloom/*/*", "hyperloom/*/*/*")
-    for marker in _REPO_ROOT.glob(f"{place}/__init__.py")
-    if not (marker.parents[1] / "__init__.py").is_file()
-}
-for _folder in sorted(_PACKAGE_FOLDERS, reverse=True):
-    if str(_folder) not in sys.path:
-        sys.path.insert(0, str(_folder))
+# The folders this checkout keeps its packages in, on the import path: nothing of the app can be imported before
+# it. The module that says where they are is beside this file.
+_PACKAGE_FOLDERS = package_folders.put_on_path(_REPO_ROOT)
 
 from hyperloom_common.git_safety import safe_directory_args  # noqa: E402
 

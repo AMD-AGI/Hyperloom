@@ -41,8 +41,14 @@ IN_DEEPER = {
     "hyperloom_common": "src",
     "inference_suite": "hyperloom/workload/agentx",
 }
+#: One package in ``examples/multi-run``, the others below ``hyperloom``.
+IN_EXAMPLE = {
+    "hyperloom": "examples/multi-run",
+    "hyperloom_common": "hyperloom/libs",
+    "inference_suite": "hyperloom/workload/agentx",
+}
 LAYOUTS = pytest.mark.parametrize(
-    "places", [IN_SRC, IN_FRAME, IN_BOTH, IN_DEEPER], ids=["src", "frame", "both", "deeper"]
+    "places", [IN_SRC, IN_FRAME, IN_BOTH, IN_DEEPER, IN_EXAMPLE], ids=["src", "frame", "both", "deeper", "example"]
 )
 
 
@@ -121,6 +127,32 @@ def test_what_is_three_folders_down_or_inside_a_package_is_no_package_of_the_che
     assert package_dir(inside, "hyperloom_common") is None
     assert checkout_of(tree / "hyperloom/program/hyperloom/hyperloom_common") is None
     assert package_roots(tree) == (tree / "hyperloom" / "program",)
+
+
+def test_a_package_in_examples_multi_run_is_asked_after_src_and_before_hyperloom_s_folders(tmp_path: Path) -> None:
+    tree = _checkout(tmp_path / "tree", IN_EXAMPLE)
+    example, frame = tree / "examples" / "multi-run", tree / "hyperloom"
+
+    assert package_dir(tree, "hyperloom") == example / "hyperloom"
+    assert package_roots(tree) == (example, frame / "libs", frame / "workload" / "agentx")
+    # A package of that name one folder below hyperloom is asked after it, and one in src before it.
+    _packages(tree, {"hyperloom": "hyperloom/program"})
+    assert package_dir(tree, "hyperloom") == example / "hyperloom"
+    _packages(tree, {"hyperloom": "src"})
+    assert package_dir(tree, "hyperloom") == tree / "src" / "hyperloom"
+
+
+@pytest.mark.parametrize(
+    "folder", ["examples", "examples/custom-workload", "examples/multi-run/more", "other/multi-run"]
+)
+def test_no_other_folder_of_examples_is_a_folder_of_packages(tmp_path: Path, folder: str) -> None:
+    # examples/multi-run is asked by its name: what else examples holds is no package of the checkout.
+    tree = _checkout(tmp_path / "tree", {"hyperloom_common": "hyperloom/libs"})
+    _packages(tree, {"hyperloom": folder})
+
+    assert package_dir(tree, "hyperloom") is None
+    assert checkout_of(tree / folder / "hyperloom") is None
+    assert package_roots(tree) == (tree / "hyperloom" / "libs",)
 
 
 @LAYOUTS

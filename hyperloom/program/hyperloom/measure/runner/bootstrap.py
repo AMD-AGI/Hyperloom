@@ -217,9 +217,9 @@ import json, os, subprocess, sys, sysconfig
 
 base_python, source = sys.argv[1:3]
 # The directories the unpacked source keeps the app's packages in, each once: the first of the source's
-# @PACKAGES_DIR@ and the directories one and two levels below its @FRAME_DIR@ that holds a package, for each
-# package; and @PACKAGES_DIR@ when none does (the rule of cache_layout.source_packages). A directory that is a
-# package itself holds none.
+# @PACKAGES_DIR@, its @EXAMPLE_DIR@ and the directories one and two levels below its @FRAME_DIR@ that holds a
+# package, for each package; and @PACKAGES_DIR@ when none does (the rule of cache_layout.source_packages). A
+# directory that is a package itself holds none.
 def package(directory):
     return os.path.isfile(os.path.join(directory, "__init__.py"))
 
@@ -230,7 +230,8 @@ def directories(parent):
 
 
 below = directories(os.path.join(source, "@FRAME_DIR@"))
-kept = [os.path.join(source, "@PACKAGES_DIR@"), *below, *(d for parent in below for d in directories(parent))]
+named = [os.path.join(source, "@PACKAGES_DIR@"), os.path.join(source, "@EXAMPLE_DIR@")]
+kept = [*named, *below, *(d for parent in below for d in directories(parent))]
 held = (next((d for d in kept if package(os.path.join(d, name))), "") for name in @PACKAGES@)
 sources = list(dict.fromkeys(filter(None, held))) or kept[:1]
 probe = (
@@ -262,6 +263,7 @@ BOOTSTRAP_SCRIPT = (
     .replace("@LOCAL_SOURCE@", cache_layout.LOCAL_SOURCE_DIR)
     .replace("@LOCAL_WHEELS@", cache_layout.LOCAL_WHEELS_DIR)
     .replace("@PACKAGES_DIR@", cache_layout.PACKAGES_DIR)
+    .replace("@EXAMPLE_DIR@", cache_layout.EXAMPLE_DIR)
     .replace("@FRAME_DIR@", cache_layout.FRAME_DIR)
     .replace("@PACKAGES@", repr(cache_layout.PACKAGES))
     .replace("@CACHE_CHECK@", Path(cache_layout.__file__).read_text(encoding="utf-8").rstrip("\n"))

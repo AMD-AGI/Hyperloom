@@ -3,9 +3,10 @@
 
 """The installer's shell finds the checkout and the shared helpers by where they are, not by a count of folders.
 
-A checkout may keep its packages in ``src/``, in folders of its own folder ``hyperloom/``, or in both at once. These
-tests make such trees, and the trees of an installed copy, and hold ``runtime_env.sh`` to two things on each: the root
-it works from, and the folder it imports the shared helpers from before anything is installed.
+A checkout may keep its packages in ``src/``, in ``examples/multi-run/``, in folders of its own folder ``hyperloom/``,
+or in several of these at once. These tests make such trees, and the trees of an installed copy, and hold
+``runtime_env.sh`` to two things on each: the root it works from, and the folder it imports the shared helpers from
+before anything is installed.
 """
 
 from __future__ import annotations
@@ -62,6 +63,28 @@ def test_the_root_of_a_checkout_that_keeps_its_packages_in_folders_of_its_folder
     assert _asked(assets, "runtime_env_checkout").stdout.strip() == str(root)
 
 
+def test_the_root_of_a_checkout_that_keeps_its_package_in_examples_multi_run(tmp_path: Path) -> None:
+    root = _checkout(tmp_path / "clone")
+    assets = _assets(root / "examples" / "multi-run")
+    assert _root_of(assets) == str(root)
+    assert _asked(assets, "runtime_env_checkout").stdout.strip() == str(root)
+
+
+@pytest.mark.parametrize("holder", ["examples", "examples/custom-workload", "other/multi-run"])
+def test_no_other_folder_of_examples_and_no_multi_run_elsewhere_makes_a_checkout(tmp_path: Path, holder: str) -> None:
+    # examples/multi-run is asked by both its names: what else holds a package there is a workspace at most.
+    root = _checkout(tmp_path / "clone")
+    asked = _asked(_assets(root / holder), "runtime_env_checkout")
+    assert (asked.returncode, asked.stdout) == (1, "")
+
+
+def test_a_workspace_in_a_folder_examples_multi_run_makes_no_checkout_without_its_pyproject(tmp_path: Path) -> None:
+    workspace = tmp_path / "examples" / "multi-run"
+    assets = _assets(workspace)
+    assert _root_of(assets) == str(workspace)
+    assert _asked(assets, "runtime_env_checkout").returncode == 1
+
+
 def test_a_workspace_is_its_own_root_and_no_checkout(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     assets = _assets(workspace)
@@ -111,6 +134,7 @@ LAYOUTS = {
     "both in src": ("src", "src"),
     "the session's package in src, the helpers moved": ("src", "hyperloom/libs"),
     "both in folders of the folder hyperloom": ("hyperloom/program", "hyperloom/libs"),
+    "the session's package in examples/multi-run, the helpers moved": ("examples/multi-run", "hyperloom/libs"),
 }
 
 

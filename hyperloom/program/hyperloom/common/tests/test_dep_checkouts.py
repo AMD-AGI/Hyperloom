@@ -61,7 +61,7 @@ def _module_in(package: Path) -> str:
     return str(module)
 
 
-@pytest.mark.parametrize("folder", ["src", "hyperloom/program"])
+@pytest.mark.parametrize("folder", ["src", "hyperloom/program", "examples/multi-run"])
 def test_the_root_of_a_checkout_is_found_wherever_the_package_sits_in_it(tmp_path, monkeypatch, folder):
     checkout = tmp_path / "checkout"
     monkeypatch.setattr(dep_checkouts, "__file__", _module_in(checkout / folder / "hyperloom"))

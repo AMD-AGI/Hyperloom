@@ -68,9 +68,10 @@ _runtime_env_read_quoted_value() {
 RUNTIME_ENV_WORKSPACE_DERIVED_KEYS="HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV"
 
 # The source checkout these assets are in; status 1 and no output when they are in none (an installed wheel, a
-# pip --target workspace). A checkout holds pyproject.toml at its root, and the hyperloom package in its folder src/ or
-# in one folder of its own folder hyperloom/. Those two places are asked and no other: a walk up to the first
-# pyproject.toml would take the project a virtual environment sits in for the checkout.
+# pip --target workspace). A checkout holds pyproject.toml at its root, and the hyperloom package in its folder src/,
+# in its folder examples/multi-run/, or in one folder of its own folder hyperloom/. Those three places are asked and
+# no other: a walk up to the first pyproject.toml would take the project a virtual environment sits in for the
+# checkout, and examples/multi-run is asked by both its names, as no other folder of examples/ holds a package.
 runtime_env_checkout() {
   local package holder root
   package="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || return 1
@@ -78,6 +79,9 @@ runtime_env_checkout() {
   root="$(dirname "$holder")"
   if [ "$(basename "$holder")" = src ] && [ -f "${root}/pyproject.toml" ]; then
     printf '%s\n' "$root"
+  elif [ "$(basename "$holder")" = multi-run ] && [ "$(basename "$root")" = examples ] \
+    && [ -f "$(dirname "$root")/pyproject.toml" ]; then
+    dirname "$root"
   elif [ "$(basename "$root")" = hyperloom ] && [ -f "$(dirname "$root")/pyproject.toml" ]; then
     dirname "$root"
   else

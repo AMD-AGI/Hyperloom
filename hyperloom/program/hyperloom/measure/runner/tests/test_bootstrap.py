@@ -119,15 +119,30 @@ def _imported_from(work: Path) -> list[str]:
         {"hyperloom": "src", "hyperloom_common": "hyperloom/libs", "inference_suite": "src"},
         # And with the suite, whose directory holds the lock, below hyperloom while the runner's package is in src.
         {"hyperloom": "src", "inference_suite": "hyperloom/tools"},
-        # The suite two directories below hyperloom: with every package moved, and with the suite alone.
+        # The suite two directories below hyperloom: with every package moved, and with the suite alone. Commits
+        # are laid out as the first: a cache entry holds its own commit's source, which the script runs whatever
+        # the layout of the tree that starts it.
         {
             "hyperloom": "hyperloom/program",
             "hyperloom_common": "hyperloom/libs",
             "inference_suite": "hyperloom/workload/agentx",
         },
         {"hyperloom": "src", "inference_suite": "hyperloom/workload/agentx"},
+        # The runner's package in examples/multi-run, the one place of packages that is not below hyperloom or in src.
+        {
+            "hyperloom": "examples/multi-run",
+            "hyperloom_common": "hyperloom/libs",
+            "inference_suite": "hyperloom/workload/agentx",
+        },
     ],
-    ids=["every-package", "one-other-package", "the-suite-alone", "the-suite-deeper", "the-suite-alone-deeper"],
+    ids=[
+        "every-package",
+        "one-other-package",
+        "the-suite-alone",
+        "the-suite-deeper",
+        "the-suite-alone-deeper",
+        "the-runner-in-examples",
+    ],
 )
 def test_a_commit_that_keeps_packages_below_hyperloom_is_run_from_each_of_their_directories(
     rig: Rig, tmp_path: Path, places: dict[str, str]
