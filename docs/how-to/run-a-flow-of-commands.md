@@ -43,6 +43,7 @@ session:
 | `keep` | The keys of a step's result that `status` shows and the run's state keeps; `["status"]` when not named |
 | `measure.job_hours` | The longest a step of a kind may run, in hours, as `{"session": 30}`; 26 for a kind not named. A step past it is stopped and ends with 124 |
 | `handover` | `"again"` has a step that hands itself over launched again in the same run; without it the run ends there with 75 |
+| `job` | The module that runs each step, for a flow whose steps are not Hyperloom commands. `hyperloom.workflow.kinds` when not named: the four kinds below |
 
 - **The order:** the steps run one after the other. A step that `needs` an earlier one does not run when that one
   did not end with 0: it ends with that step's exit code, and its result says `not_run`. When the needed step
@@ -55,8 +56,8 @@ session:
 
 ## The kinds of step
 
-A step's `kind` is one of four. Its `config` is what the command is given, and what the step leaves is a
-`result.json` in its folder.
+In a flow that names no `job`, a step's `kind` is one of four. Its `config` is what the command is given, and
+what the step leaves is a `result.json` in its folder.
 
 ### `enablement`
 
@@ -227,8 +228,8 @@ every step's record:
   as `handover-<n>.json`, `handover-<n>.rc` and `handover-<n>.log`. A flow file that says `"handover": "again"` has
   the step launched again in the same run instead, sixteen times at most.
 - **An enablement or a quantization that was cut starts over:** both commands begin a new run each time.
-- **A started step is not changed.** `run` refuses a flow file whose started step has another kind or config
-  (exit 2). Give another request a new `workdir`.
+- **A started step is not changed.** `run` refuses a flow file whose started step has another kind or config,
+  or another `job` (exit 2). Give another request a new `workdir`.
 - **One `run` at a time:** a second `run` on the same `workdir` is refused (exit 4).
 
 ## Exit codes of `run`
