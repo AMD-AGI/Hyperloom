@@ -31,9 +31,15 @@ MASK = "<redacted>"
 _HYPERLOOM_MASK = "[REDACTED]"
 
 # Matched against the *end* of a dict key, so ``HF_TOKEN`` / ``api_key`` mask
-# while counters such as ``input_tokens`` stay visible.
-_SECRET_NAMES = r"api[_\-]?key|token|secret|password|passwd|credentials?|authorization|custom[_\-]?headers"
-_SECRET_KEY = re.compile(rf"(?:^|[_\-.])(?:{_SECRET_NAMES})$", re.IGNORECASE)
+# while counters such as ``input_tokens`` stay visible. A name starts the key, follows ``_``, ``-`` or ``.``, or
+# starts at a step from a lower-case letter or a digit to an upper-case one, so a camel-case key masks too
+# (``peerToken``, ``clientSecret``, ``dbPassword``) while ``maxTokens`` and ``tokenLimit`` stay visible. Only the
+# names are matched without regard to case: the step is a matter of case.
+_SECRET_NAMES = (
+    r"api[_\-]?key|(?:secret|private|access)[_\-]?key|token|secret|password|passwd|credentials?"
+    r"|authorization|custom[_\-]?headers"
+)
+_SECRET_KEY = re.compile(rf"(?:^|[_\-.]|(?<=[a-z0-9])(?=[A-Z]))(?i:{_SECRET_NAMES})$")
 
 _TEXT_PATTERNS = [
     # Anthropic / OpenAI style keys.
