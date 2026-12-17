@@ -76,10 +76,8 @@ async def _await_each(flow: steps.Flow, fails: str = "") -> int:
 async def test_the_record_of_jobs_the_caller_awaits_is_the_group_s_with_its_locks_and_a_failed_job_s_error(tmp_path):
     with on_shared_storage(tmp_path) as shared:
         flow = steps.load(_spec(shared, [_step("first"), _step("second")]), _awaited_steps())
-        try:
+        with pytest.raises(RuntimeError, match="second was cut"):
             await _await_each(flow, fails="second")
-        except RuntimeError:
-            pass
 
         assert (steps.nodes_dir(flow) / steps.POOL_LOCK).is_file() and steps.lock_file(flow).is_file()
         assert (fixed.job_dir(flow.spec, fixed.plan_block(flow.spec, {}, 1)[0]) / awaited.ERROR).is_file()

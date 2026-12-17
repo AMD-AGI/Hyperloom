@@ -214,7 +214,7 @@ def collect(spec: dict, job: dict) -> dict:
         try:
             got.update(json.loads((out / RESULT).read_text(encoding=UTF8)))
         except ValueError:
-            pass
+            pass  # a result that does not read as JSON adds nothing: the step is booked by its exit code alone
     return got
 
 
