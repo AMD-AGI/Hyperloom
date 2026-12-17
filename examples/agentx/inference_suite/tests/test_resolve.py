@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.checkout import checkout_of
 from inference_suite.argv import argv_flag_occurrences
 from inference_suite.contracts import (
     BaseLaunch,
@@ -38,7 +39,7 @@ from inference_suite.contracts import (
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.golden import golden_owned_settings
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL
-from inference_suite.recipe.defaults import TABLE_PATH, default_table
+from inference_suite.recipe.defaults import TABLE, TABLE_PATH, default_table
 from inference_suite.recipe.golden_curve import GoldenLength, golden_requests
 from inference_suite.recipe.image_version import recipe_image_facts, tag_version
 from inference_suite.recipe.model import (
@@ -687,6 +688,16 @@ def test_the_default_table_leaves_dual_chunk_attention_and_the_moe_runner_to_the
     for row in default_table().rows:
         assert not any("dual" in token or "moe-runner" in token for token in row.args), row
         assert not any("DUAL_CHUNK" in name or "MOE" in name for name in row.env), row
+
+
+def test_the_default_tables_recorded_path_is_the_tables_place_in_the_checkout():
+    # TABLE_PATH is written out, and a default-table base records it as its source. No code looks the table up
+    # by it, so only this holds it to the file when the package's folder moves.
+    package = Path(__file__).resolve().parents[1]
+    table = package / "recipe" / TABLE
+
+    assert table.is_file()
+    assert table.relative_to(checkout_of(package)).as_posix() == TABLE_PATH
 
 
 def test_a_fixed_query_no_recipe_serves_runs_the_default_row_with_its_topology():
