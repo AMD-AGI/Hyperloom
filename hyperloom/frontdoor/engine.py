@@ -122,6 +122,13 @@ def merge_command(
     return [sys.executable, "-m", "arbor", "merge", "--config", str(config), *words, "--deadline", deadline]
 
 
+def lay_command(config: Path, start: str) -> list[str]:
+    """The engine's command that lays what ``config``'s campaign begins on into the served tree, before the campaign's
+    first start. ``start`` is the engine's session of a campaign whose kept tree is laid, or the word for the tree as
+    installed. The engine records where it laid the campaign and starts it from there."""
+    return [sys.executable, "-m", "arbor", "lay", "--config", str(config), "--from", start]
+
+
 def _write_out_headers(env: dict[str, str]) -> None:
     """Resolve the references to a credential in the ``*_CUSTOM_HEADERS`` settings of ``env``, in place. Only the
     credentials Hyperloom 1.x resolved there are; any other reference is left as written."""

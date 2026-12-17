@@ -18,8 +18,9 @@ names, their options and the records they leave are the ones it is to be built t
 - ``export --config C``: the kept tree of a finished campaign as something that travels. It records that it was
   asked and at which commit, leaves its own ``export.json`` in the session, and exits with
   ``STAND_IN_EXPORT_CODE``.
-- ``lay --config C [--from SESSION]``: a start laid before a campaign begins: the tree is put back on its first
-  commit, and with ``--from`` a commit of that session's kept tree is made on it. The session's ``start.json``
+- ``lay --config C --from SESSION``: a start laid before a campaign begins: the tree is put back on its first
+  commit, and a commit of that session's kept tree is made on it; with the word ``installed`` for the session,
+  the tree is left on its first commit. The session's ``start.json``
   names the laid commit and its tree. It exits with ``STAND_IN_LAY_CODE``; a tree that is no repository is
   refused (2).
 - ``merge --config C --onto SESSION --add SESSION [--start SESSION]``: one addition merged onto a base, in the
@@ -83,6 +84,7 @@ if argv[0] == "export":
 if argv[0] == "lay":
     code = int(os.environ.get("STAND_IN_LAY_CODE", "0"))
     tree, start = Path(config["workspace_root"]), named("--from")
+    start = None if start == "installed" else start  # the word, for the tree as installed
     done = {"argv": argv, "repository": (tree / ".git").is_dir(), "from": start,
             "launches": len(list(session.glob("seen-*.json")))}
     code = code or (0 if done["repository"] else 2)

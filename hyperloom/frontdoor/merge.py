@@ -162,7 +162,7 @@ def _campaign(add: Mapping[str, Any], point: Mapping[str, int | None], benchmark
         raise Refused(f"the addition's session records no campaign this version reads ({error})") from error
 
 
-def _kept_launch(onto_dir: Path, tp: int) -> launch.Launch:
+def kept_launch(onto_dir: Path, tp: int) -> launch.Launch:
     """The launch the base kept, as the launch the merge begins with: what its campaign ended on, else what it
     began with. The harness's own variables are left out: the merge's point gives them."""
     started = _read(onto_dir / session.ENGINE_CONFIG)
@@ -203,7 +203,7 @@ def _new(
     onto_dir, add_dir = Path(named["onto"]), Path(named["add"])
     benchmark = add_dir / session.BENCHMARK
     campaign = _campaign(add, named["point"], target / session.BENCHMARK if benchmark.is_file() else None)
-    began = _kept_launch(onto_dir, int((onto.get("campaign") or {}).get("tp") or 1))
+    began = kept_launch(onto_dir, int((onto.get("campaign") or {}).get("tp") or 1))
     workspace = Path(str(onto.get("workspace_root") or ""))
     if not workspace.is_dir():
         raise Refused(f"the sessions' served tree, {workspace}, is not here")

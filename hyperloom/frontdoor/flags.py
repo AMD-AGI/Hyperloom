@@ -36,6 +36,8 @@ DEFAULT_CONC = 64
 DEFAULT_ISL = 1024
 DEFAULT_OSL = 1024
 DEFAULT_MAX_HOURS = 2.0
+#: The word ``--start-from`` takes for the tree as installed.
+INSTALLED = "installed"
 
 ENV_MODEL = "MODEL_PATH"
 ENV_FRAMEWORK = "FRAMEWORK"
@@ -213,6 +215,8 @@ class Settings:
     claude_model: str | None = None
     session_dir: str | None = None
     resume_from: str | None = None
+    #: Where a new campaign begins: a session (what it kept), or ``INSTALLED``; ``None``: the tree as it stands.
+    start_from: str | None = None
     #: Whether a finished campaign is swept over concurrencies (``None``: not said), and over which.
     conc_sweep: bool | None = None
     conc_sweep_concs: tuple[int, ...] | None = None
@@ -424,6 +428,11 @@ def build_parser() -> argparse.ArgumentParser:
     add("--claude-model", default=None, help="The agent's model")
     add("--session-dir", default=None, metavar="DIR", help="Use DIR as the session directory")
     add("--resume-from", default=None, metavar="DIR", help="Carry on the session in DIR")
+    add(
+        "--start-from", default=None, metavar="DIR",
+        help="Begin a new campaign on what the session in DIR kept, its tree and its launch; or, with the word "
+        f"`{INSTALLED}`, on the tree as it was installed, whatever an earlier campaign left of it",
+    )  # fmt: skip
     add("--extend-hours", type=_positive_float, default=None, help="With --resume-from: give the campaign more hours")
     add(
         "--max-rounds", type=_whole, default=None, metavar="N",
@@ -571,6 +580,12 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         )
     if namespace.extend_hours is not None and not namespace.resume_from:
         lines.append("--extend-hours gives a resumed campaign more time: give it with --resume-from")
+    if namespace.start_from and namespace.resume_from:
+        lines.append("--start-from says where a new campaign begins: a session that is resumed has its start")
+    if namespace.start_from not in (None, INSTALLED) and namespace.reference_script:
+        lines.append(
+            "--start-from DIR and --reference-script: the campaign's launch is the one the session in DIR kept"
+        )
     if namespace.session_dir and namespace.resume_from:
         lines.append("--session-dir cannot be combined with --resume-from, which names the directory it resumes")
     asked = power_budget.Budget(total_w=namespace.max_power_w, per_gpu_w=namespace.max_per_gpu_power_w or {})
@@ -604,6 +619,7 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         claude_model=namespace.claude_model,
         session_dir=namespace.session_dir,
         resume_from=namespace.resume_from,
+        start_from=namespace.start_from,
         conc_sweep=namespace.conc_sweep,
         conc_sweep_concs=namespace.conc_sweep_concs,
         no_agentx_accuracy=bool(namespace.no_agentx_accuracy),

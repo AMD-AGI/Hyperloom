@@ -34,6 +34,7 @@ from pathlib import Path
 from hyperloom.frontdoor import (
     Refused,
     agentx,
+    begin,
     bench,
     card,
     config,
@@ -125,7 +126,14 @@ def _new(
         # What the file says and the command line left out is recorded as if a flag had said it.
         of_file = agentx.recorded(agentx.bound(agentx.read(campaign.benchmark_config)))
         settings = dataclasses.replace(settings, recorded={**of_file, **settings.recorded})
-    base = launch.resolve(campaign, environ, recorded=settings.recorded, card=seen)
+    # Where the campaign begins, when the command line says: a session, whose kept launch is then the launch it
+    # begins with, or the tree as installed. Not said, it begins on the tree as it stands.
+    begun = begin.of(settings)
+    started = begin.held(begun, campaign) if isinstance(begun, Path) else None
+    if isinstance(begun, Path) and started is not None:
+        base = begin.launch_of(begun, started, campaign)
+    else:
+        base = launch.resolve(campaign, environ, recorded=settings.recorded, card=seen)
     # The cards the budget is held to: the ones the server runs on, as a round's recorder names them.
     power_cards: tuple[int, ...] = ()
     if budget:
@@ -155,7 +163,8 @@ def _new(
     # The engine measures a campaign's changes against a repository's first commit unless it is told another: a
     # tree with a history of its own (a checkout, or a tree an earlier campaign committed in) begins elsewhere.
     begins = tree.head(workspace)
-    root = begins if begins and begins != tree.first_commit(workspace) else None
+    # A campaign that is given its start is laid there by the engine, which then knows where it began by itself.
+    root = begins if begun is None and begins and begins != tree.first_commit(workspace) else None
     session.create(session_dir, base)
     if campaign.benchmark_config:
         session.keep_benchmark(session_dir, campaign.benchmark_config)
@@ -300,6 +309,10 @@ def _new(
         ),  # fmt: skip
         session_dir,
     )
+    if begun is not None:
+        # The engine lays what the campaign begins on, now that the session has a config for it to read.
+        laying = engine.environment(engine_root, environ, tree.identity(workspace, environ))
+        begin.lay(session_dir, document, begun, laying, _say)
     return session_dir, document
 
 
