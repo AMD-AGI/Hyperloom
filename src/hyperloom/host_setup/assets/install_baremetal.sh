@@ -111,7 +111,6 @@ CHECK_ONLY=0
 VERIFY_HOTFIX_ONLY=0
 ASSUME_YES=0
 USER_DATA_PATH_ARG=""
-DEPS_ROOT_ARG=""
 
 usage() {
   cat <<'EOF'
@@ -123,7 +122,6 @@ combined runtime env. Stops BEFORE launching.
 
 Options:
   --user-data-path PATH  Writable artifact root (default: /workspace/hyperloom)
-  --deps-root PATH       Directory for auto-cloned dependency checkouts
   --frameworks LIST      Comma list to verify in Phase 1 (default:
                          sglang,vllm,atom). Phase 1 passes when at least one
                          entry imports.
@@ -151,7 +149,7 @@ subscription token (CLAUDE_CODE_OAUTH_TOKEN, from "claude setup-token"),
 matching runtime credential rules. A dual-protocol gateway such as DeepSeek
 additionally sets OPENAI_BASE_URL+OPENAI_API_KEY on the same host.
 Env overrides honored: REPO_ROOT,
-USER_DATA_PATH, HYPERLOOM_CACHE_DIR,
+USER_DATA_PATH,
 PYTHON, HYPERLOOM_FORCE_PYTHON,
 SGLANG_REPO, SGLANG_REF, SGLANG_ROOT, SGLANG_ROCM_PYPI_VERSION,
 SGLANG_ROCM_EXTRA, SGLANG_BUILD_RUST_EXTS, AITER_REPO, AITER_REF, AITER_ROOT, ROCM_PATH, HIP_PATH,
@@ -164,7 +162,6 @@ EOF
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --user-data-path)   [ "$#" -ge 2 ] || { echo "[install-baremetal] ERROR: --user-data-path requires a value" >&2; exit 2; }; shift; USER_DATA_PATH_ARG="${1:-}" ;;
-    --deps-root)        [ "$#" -ge 2 ] || { echo "[install-baremetal] ERROR: --deps-root requires a value" >&2; exit 2; }; shift; DEPS_ROOT_ARG="${1:-}" ;;
     --frameworks)       [ "$#" -ge 2 ] || { echo "[install-baremetal] ERROR: --frameworks requires a value" >&2; exit 2; }; shift; FRAMEWORKS="${1:-}" ;;
     --install-framework)
       [ "$#" -ge 2 ] || { echo "[install-baremetal] ERROR: --install-framework requires a value" >&2; exit 2; }
@@ -2716,10 +2713,6 @@ main() {
     # The file install.sh writes for this workspace (runtime_env_derive_runtime_paths), derived in a subshell so
     # nothing else here changes.
     KERNEL_AGENT_ENV_FILE="$(runtime_env_derive_runtime_paths && printf '%s' "$KERNEL_AGENT_ENV")"
-  fi
-
-  if [ -n "$DEPS_ROOT_ARG" ]; then
-    export HYPERLOOM_CACHE_DIR="$DEPS_ROOT_ARG"
   fi
 
   log "REPO_ROOT=${REPO_ROOT}"

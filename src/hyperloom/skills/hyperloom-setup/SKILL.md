@@ -403,8 +403,12 @@ export REPO_ROOT="$(pwd -P)"
 PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework sglang --yes
 ```
 
-For `atom` (installs AITER, then ATOM at `ATOM_REF` as an editable checkout under
-the dependency root, and verifies that `atom` and its server module import):
+For `atom` (installs AITER, then ATOM at `ATOM_REF` as an editable checkout, and
+verifies that `atom` and its server module import). Source builds of SGLang, AITER
+and ATOM go to `SGLANG_ROOT`, `AITER_ROOT` and `ATOM_ROOT` (default
+`/opt/hyperloom/sglang`, `/opt/hyperloom/aiter`, `/opt/hyperloom/atom`); keep an
+override under `/opt`, `/app`, `/usr` or `/sgl-workspace`, the only roots a
+multi-branch session patches a framework in:
 
 ```bash
 export REPO_ROOT="$(pwd -P)"
