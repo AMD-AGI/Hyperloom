@@ -89,7 +89,7 @@ def _first_block(heading: str) -> str:
 
 def _health_check(workspace: Path, run_env: Path) -> str:
     """The execution shell, then the health check without its wait, as an agent runs them in one shell."""
-    assets = workspace / "examples" / "multi-run" / "hyperloom" / "host_setup" / "assets"
+    assets = workspace / "hyperloom" / "program" / "hyperloom" / "host_setup" / "assets"
     assets.mkdir(parents=True, exist_ok=True)
     (assets / "install.sh").touch()
     (assets / "runtime_env.sh").write_bytes((REPO_ROOT / assets.relative_to(workspace) / "runtime_env.sh").read_bytes())
@@ -166,7 +166,7 @@ def test_gpu_probe_finds_every_session_the_host_check_finds_and_not_itself(tmp_p
     for name in ("hyperloom", "hyperloom-multibranch"):
         (bin_dir / name).write_text(sleep, encoding="utf-8")
     runs.mkdir(parents=True)
-    assets = tmp_path / "examples" / "multi-run" / "hyperloom" / "host_setup" / "assets"
+    assets = tmp_path / "hyperloom" / "program" / "hyperloom" / "host_setup" / "assets"
     assets.mkdir(parents=True)
     (assets / "install.sh").touch()
     (assets / "runtime_env.sh").write_bytes((REPO_ROOT / assets.relative_to(tmp_path) / "runtime_env.sh").read_bytes())
@@ -212,7 +212,7 @@ def test_later_shells_take_the_session_and_interpreter_of_the_launch(tmp_path: P
     apart: the later ones find the session directory and the interpreter the session was launched with through the
     ``RUN_ENV`` the launch named, with nothing carried over, a final-only that was refused once included."""
     workspace, session, calls = tmp_path / "workspace", tmp_path / "data" / "m" / "MB-t", tmp_path / "calls.jsonl"
-    assets = workspace / "examples" / "multi-run" / "hyperloom" / "host_setup" / "assets"
+    assets = workspace / "hyperloom" / "program" / "hyperloom" / "host_setup" / "assets"
     assets.mkdir(parents=True)
     (assets / "install.sh").touch()
     (assets / "runtime_env.sh").write_bytes((REPO_ROOT / assets.relative_to(workspace) / "runtime_env.sh").read_bytes())

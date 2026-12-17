@@ -97,7 +97,7 @@ _STALE_KEYS=()
 
 usage() {
   cat <<'EOF'
-Usage: examples/multi-run/hyperloom/host_setup/assets/install.sh [options]
+Usage: hyperloom/program/hyperloom/host_setup/assets/install.sh [options]
 
 Installs:
   - inference_optimizer Python package (with claude_agent_sdk via [test])

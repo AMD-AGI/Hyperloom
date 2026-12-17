@@ -109,7 +109,7 @@ The `multibranch` block of the campaign spec carries the options of `run` that s
   scriptable` (an xDiT session) and refused with any other.
 
 The scalar fields of `multibranch` are typed by the campaign spec's schema
-(`examples/multi-run/hyperloom/contracts/campaign_spec.v1.schema.json`): a value of the wrong type is refused at the entry, before
+(`hyperloom/program/hyperloom/contracts/campaign_spec.v1.schema.json`): a value of the wrong type is refused at the entry, before
 the installer runs, together with every other problem of the spec and in the validator's words
 (`multibranch.agentx_duration_sec must be an integer >= 1, got ...`). A whole number may be written `8.0`, and
 `multibranch.conc_sweep_concs` is passed on sorted and de-duplicated. The two AgentX fields are taken with
@@ -332,7 +332,7 @@ For a measurement image on CPython 3.14 (the current `rocm/vllm` tags), set
 entry by hand, for example to check an image before a session, run from a checkout with egress (pip 22.3 or newer):
 
 ```shell
-PYTHONPATH=examples/multi-run:hyperloom/libs:hyperloom/workload/agentx python -m hyperloom.measure.runner.cache_build --sha <commit> --repo <checkout> \
+PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/workload/agentx python -m hyperloom.measure.runner.cache_build --sha <commit> --repo <checkout> \
     --out /mnt/shared/hyperloom/runner-cache-cp314 --wheel-target cp314-manylinux_2_28_x86_64
 ```
 
@@ -393,7 +393,7 @@ needs it. To stage it ahead, run its command where the cache is written, on a ho
 with the context the session's launch serves:
 
 ```shell
-PYTHONPATH=examples/multi-run:hyperloom/libs:hyperloom/workload/agentx python -m hyperloom.measure.long_context.build --model /mnt/shared/models/<model> \
+PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/workload/agentx python -m hyperloom.measure.long_context.build --model /mnt/shared/models/<model> \
     --cache /mnt/shared/hyperloom/runner-cache --served-context <tokens>
 ```
 

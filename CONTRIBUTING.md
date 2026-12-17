@@ -95,8 +95,8 @@ pre-commit run --all-files   # optional baseline after clone
 - Run the full test suite from the repo root:  
   `pytest`
 - To target a directory or file:  
-  `pytest examples/multi-run/hyperloom/rounds/tests`  
-  `pytest examples/multi-run/hyperloom/rounds/tests/test_grid_runner.py -k subset`
+  `pytest hyperloom/program/hyperloom/rounds/tests`  
+  `pytest hyperloom/program/hyperloom/rounds/tests/test_grid_runner.py -k subset`
 
 ### Coverage (source of truth)
 
@@ -110,7 +110,7 @@ Do not treat ad hoc local `pytest --cov=...` invocations or any other workflow a
 - Ruff:  
   `ruff check .`
 - Type checks (mypy):  
-  `mypy examples/multi-run/hyperloom`  
+  `mypy hyperloom/program/hyperloom`  
   Configuration lives in `[tool.mypy]` in `pyproject.toml`. CI runs mypy as an **advisory** job until the type-check backlog is reduced.
 - CI runs **Pylint** with **`--errors-only`** (fatal/error severity only, not style) on several first-party packages from [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (advisory `continue-on-error` today). Root **`[tool.pylint.main]`** in `pyproject.toml` holds minimal defaults (e.g. `jobs`); tighten or add message disables there as the backlog shrinks.
 

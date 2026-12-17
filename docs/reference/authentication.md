@@ -14,7 +14,7 @@ page, this page wins. Open an issue against the contradicting file.
 
 ```{note}
 Shell paths on this page follow the recommended `pip install --target .` layout.
-In a source checkout, replace the `hyperloom/` prefix with `examples/multi-run/hyperloom/`.
+In a source checkout, replace the `hyperloom/` prefix with `hyperloom/program/hyperloom/`.
 The command blocks assume `REPO_ROOT` points at that workspace. No installer
 exports it for you, so run `export REPO_ROOT="$(pwd -P)"` from the workspace
 first — it does not survive a new shell.
@@ -55,7 +55,7 @@ checkout another account can write:
 Shell environment variables always win over `.env`.
 Every `hyperloom` session command but `hosted run` and `review` (`run`,
 `final-only`, `conc-sweep` and `enablement`), and
-`examples/multi-run/hyperloom/host_setup/assets/install.sh` honor this rule. A
+`hyperloom/program/hyperloom/host_setup/assets/install.sh` honor this rule. A
 session reads the `$KERNEL_AGENT_ENV` file `install.sh` writes when it is there
 and runs without it when it is not. It reads `$REPO_ROOT/.env`, else the `.env`
 of the checkout or `pip install --target` workspace it runs from. Do *not*

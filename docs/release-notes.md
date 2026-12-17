@@ -1315,10 +1315,10 @@ it.
   own with `--benchmark-config`. The build runtime is `hyperloom.build_runtime`
   (was `hyperloom.orchestrator.enablement.runtime`). See
   [Upgrade](reference/upgrade.md).
-- **In a source checkout the `hyperloom` package is in `examples/multi-run/`.**
+- **In a source checkout the `hyperloom` package is in `hyperloom/program/`.**
   **Breaking** for a script, image, prompt or document that names a file of the
   package by its path in a checkout: `src/hyperloom/...` is now
-  `examples/multi-run/hyperloom/...`, the install scripts
+  `hyperloom/program/hyperloom/...`, the install scripts
   (`host_setup/assets/install.sh`) among them; the pages of the `hyperloom-setup`
   and `hyperloom-run` skills are in `hyperloom/skills/`; and a checkout is
   installed again after it is updated. The import name, the commands and a wheel

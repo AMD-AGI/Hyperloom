@@ -110,7 +110,7 @@ DEPS_ROOT_ARG=""
 
 usage() {
   cat <<'EOF'
-Usage: examples/multi-run/hyperloom/host_setup/assets/install_baremetal.sh [options]
+Usage: hyperloom/program/hyperloom/host_setup/assets/install_baremetal.sh [options]
 
 Set up a bare-metal host with ROCm + ROCm torch for Hyperloom. Verifies the base,
 optionally installs SGLang/vLLM/ATOM, resolves credentials, and writes the
