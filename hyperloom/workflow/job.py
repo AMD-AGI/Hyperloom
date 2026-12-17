@@ -21,6 +21,7 @@ session itself.
 | ``argv`` | a campaign, and a reading before any campaign | the arguments of ``hyperloom optimize`` |
 | ``session_dir`` | both | the campaign's session: where the campaign keeps it (a folder below the front door's workspace), and the one a reading reads |
 | ``session_root`` | a campaign | where the job leaves what the campaign learned, for the workflow's planner |
+| ``resume_argv`` | a campaign | what a run that carries the campaign on adds to ``--resume-from``; nothing when not given |
 | ``launch``, ``tree``, ``server_args``, ``extra_env``, ``conc``, ``isl``, ``osl`` | a reading | which launch of the session, on which tree, with what added, at which point; all optional |
 | ``metrics`` | a reading | which of the reading's figures are its ``total`` and its ``intvty`` |
 | ``concs`` | a sweep | the concurrencies to sweep beside the campaign's own; none for the recipe's |
@@ -37,7 +38,9 @@ same session later carries on from it.
 **What a campaign leaves:** ``result.json`` (how it ended, its session, its result in short), and under
 ``session_root`` two files a planner can learn from: ``session.json`` with ``lessons`` (each iteration's
 ``decision``, ``change``, ``reason`` and ``metric``) and ``directions.json`` with ``directions`` (the campaign's
-map at its end). A campaign whose session is already there is carried on, not begun again.
+map at its end). A campaign whose session is already there is carried on, not begun again: the front door is
+given ``--resume-from`` with the session and what ``resume_argv`` adds, and nothing of ``argv``. So a later step
+of a flow on the same session says in ``resume_argv`` what its own run is for.
 
 **A campaign over several jobs.** With a hand-off time in the job's environment (``HYPERLOOM_JOB_MINUTES`` or
 ``HYPERLOOM_JOB_UNTIL``; ``hyperloom.frontdoor.jobs``) the campaign ends its part there, and this command exits
@@ -116,7 +119,7 @@ def campaign(config: dict[str, Any], out: Path, objective: str | None = None, en
     argv = [str(x) for x in config.get("argv") or []]
     session_dir = Path(config["session_dir"]) if config.get("session_dir") else None
     if session_dir is not None and api.has_session(session_dir):
-        argv = ["--resume-from", str(session_dir)]
+        argv = ["--resume-from", str(session_dir), *(str(x) for x in config.get("resume_argv") or [])]
     elif session_dir is not None:
         argv = [*argv, "--session-dir", str(session_dir)]
     run = api.campaign(argv, environ)

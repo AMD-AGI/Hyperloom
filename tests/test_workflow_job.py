@@ -109,6 +109,29 @@ def test_a_campaign_whose_session_is_there_is_carried_on_and_what_it_learned_is_
     assert (direction["id"], direction["status"], direction["why"]) == ("m-z", "killed", "no gain in two tries")
 
 
+def test_a_campaign_that_is_carried_on_is_given_what_its_config_adds_to_a_resume_and_a_first_start_is_not(
+    tmp_path, served, environ, monkeypatch
+):
+    session = tmp_path / "workspace" / "sessions" / "c8"
+    config, out = _config(tmp_path, served, resume_argv=["--max-rounds", 2]), tmp_path / "job"
+    given, front_door = [], api.campaign
+
+    def campaign(argv, environ=None):
+        given.append(list(argv))
+        return front_door(argv, environ) if len(given) == 1 else api.Run(exit_code=0, session_dir=session)
+
+    monkeypatch.setattr(api, "campaign", campaign)
+    assert job.main(["campaign", "--config", str(config), "--out", str(out)]) == 0
+    assert job.main(["campaign", "--config", str(config), "--out", str(out)]) == 0
+    first, carried_on = given
+    assert first[-2:] == ["--session-dir", str(session)] and "--max-rounds" not in first
+    assert carried_on == ["--resume-from", str(session), "--max-rounds", "2"]
+    # Without the key a campaign is carried on with the session alone, as before.
+    plain = _config(tmp_path, served, name="plain.json")
+    assert job.main(["campaign", "--config", str(plain), "--out", str(out)]) == 0
+    assert given[-1] == ["--resume-from", str(session)]
+
+
 def test_a_campaign_handed_over_at_its_job_s_hand_off_time_ends_with_75_and_its_next_run_carries_it_on(
     tmp_path, served, environ, monkeypatch
 ):
