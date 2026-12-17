@@ -5,8 +5,8 @@ name: PR Hygiene
 
 # Always-run PR checks with no paths filter, so the ``pr-hygiene`` job can be a
 # required status check without leaving unrelated PRs pending forever:
-#   - diff budget (AGENTS.md): production Python lines changed, src/ + hyperloom/ + scripts/
-#     minus tests. Warn above 400, fail above 1000 unless the PR carries the
+#   - diff budget (AGENTS.md): production Python lines changed, src/ + hyperloom/ +
+#     examples/multi-run/ + scripts/ minus tests. Warn above 400, fail above 1000 unless the PR carries the
 #     ``size-exception`` label added by someone with write access (verified via
 #     the timeline + collaborator-permission API; unverifiable = not exempt);
 #   - agent-doc CLI references (scripts/check_cli_references.py), moved here

@@ -48,6 +48,10 @@ def _workflow(name: str) -> dict:
         ("docs/conf.py", False),
         ("src/hyperloom/README.md", False),
         ("tests/src/x.py", False),
+        ("examples/multi-run/hyperloom/cli/main.py", True),
+        ("examples/multi-run/hyperloom/rounds/tests/test_x.py", False),
+        ("examples/quickstart.py", False),
+        ("examples/workflow-defs/flow.py", False),
     ],
 )
 def test_production_python_predicate(path, expected):
