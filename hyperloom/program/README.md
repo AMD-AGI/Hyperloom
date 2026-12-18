@@ -12,8 +12,8 @@ runs the tests, the record of every result, and the flow that carries a session 
 | `hyperloom/` | The package `hyperloom`: the twelve commands of `hyperloom` (`setup`, `check`, `run`, `final-only`, `review`, `inspect`, `enablement`, `conc-sweep`, `quantize`, `hosted`, `engine`, `workflow`), the session, scheduling, the specialist, the toolbox, the blackboard, measuring, the workflow |
 
 What it builds on is beside it, below [`hyperloom/`](../README.md): the shared helpers in `libs/`. The two skills
-that tell an agent how to use it are there too, in `skills/`. The bench it measures on is in
-[`examples/agentx/`](../../examples/agentx/README.md).
+that tell an agent how to use it are there too, in `skills/`, and so is the bench it measures on, in
+[`tools/bench-config-mgr/`](../tools/bench-config-mgr/README.md).
 
 The package is built and installed as it was: the wheel carries it under the name a program imports, so an
 install sees no difference. A source checkout finds it here by one rule, in `hyperloom_common.checkout`, which
