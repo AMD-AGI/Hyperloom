@@ -10,6 +10,8 @@ A host resolves a session's base in two steps: :func:`fetch_sources` reads every
 reaches the network or runs a source's own code, and :func:`resolve_base` reads that :class:`SourceSnapshot` alone.
 InferenceX is read at the head of its ``main`` unless :func:`fetch_sources` is given a commit, which
 :func:`parse_inferencex_commit` checks and :class:`InferencexCommitRefused` refuses.
+:func:`default_table` is the launch a framework gets on an architecture when no recipe serves the query, and the
+platform switches a host fills in when one does but leaves them out.
 The operator's own launch file enters both as the :class:`UserFile` :func:`parse_user_file` reads from its bytes;
 :func:`fetch_response` reads one at a URL. A scriptable session's base is its script, which :func:`scriptable_base`
 freezes with its content.
@@ -70,6 +72,7 @@ from inference_suite.load.fixed import (
     result_key,
     warmup_pass,
 )
+from inference_suite.recipe.defaults import default_table
 from inference_suite.recipe.inferencex import AGENTX_TRACE_ENV, INFERENCEX_REPO
 from inference_suite.recipe.model import SourceGolden
 from inference_suite.recipe.resolve import Miss, SourceSnapshot, resolve_base
@@ -131,6 +134,7 @@ __all__ = [
     "WARMUP_ERROR_PREFIX",
     "candidate_golden",
     "client_argv",
+    "default_table",
     "fixed_client_env",
     "fetch_response",
     "fetch_sources",

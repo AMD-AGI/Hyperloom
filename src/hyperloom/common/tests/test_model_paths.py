@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from hyperloom.common.model_paths import hf_repo_id
+from hyperloom.common.model_paths import hf_cache_repo_id, hf_repo_id
 
 
 @pytest.mark.parametrize(
@@ -52,3 +52,21 @@ def test_a_relative_directory_shaped_like_a_repo_id_is_no_repo_id(tmp_path, monk
     (tmp_path / "org" / "repo").mkdir(parents=True)
 
     assert hf_repo_id("org/repo") is None
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("/mnt/hf_cache/models--Qwen--Qwen3-14B-FP8/snapshots/9a283b4a", "Qwen/Qwen3-14B-FP8"),
+        ("/mnt/hf_cache/models--Qwen--Qwen3-14B-FP8", "Qwen/Qwen3-14B-FP8"),
+        ("hub/models--gpt2/snapshots/abc/", "gpt2"),
+        ("Qwen/Qwen3-14B-FP8", None),
+        ("/shared_nfs/hyperloom/models/Qwen3-14B-FP8", None),
+        ("Qwen3-14B-FP8", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_hf_cache_repo_id_reads_the_cache_layout_from_the_path_alone(model, expected):
+    """No such path exists here: the repo comes from the ``models--org--repo`` segment, not from the filesystem."""
+    assert hf_cache_repo_id(model) == expected
