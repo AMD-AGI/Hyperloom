@@ -43,7 +43,7 @@ Before installing Hyperloom, ensure the following requirements are met.
 From the agent terminal in that workspace, install the published release wheel:
 
 ```bash
-pip install hyperloom-inference-optimizer==1.2.1 --target .
+pip install hyperloom-inference-optimizer==1.3.0 --target .
 ```
 
 It is normal for the current directory to contain many Python package directories
@@ -413,7 +413,7 @@ Hyperloom never picks the harness automatically, and the setup skill does not
 configure it. To run on it:
 
 1. Install the `deepseek` extra:
-   `pip install 'hyperloom-inference-optimizer[deepseek]==1.2.1' --target .`
+   `pip install 'hyperloom-inference-optimizer[deepseek]==1.3.0' --target .`
    in the workspace, or `pip install -e '.[deepseek]'` from the root of a
    source checkout.
 2. Set `OPENAI_BASE_URL` and `OPENAI_API_KEY` to the gateway that serves the

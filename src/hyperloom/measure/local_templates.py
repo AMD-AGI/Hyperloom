@@ -18,10 +18,9 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Final
 
-from hyperloom_common.child_env import without_credentials
+from hyperloom_common.child_env import LAUNCH_ENVIRON, launch_environ, without_credentials
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
@@ -59,9 +58,8 @@ RUNNER_SCRIPT: Final = (
     ' --spec-wait-sec "$1"'
 )
 _SPEC_WAIT_SEC = 600
-#: The environment block ``exec`` gave this process: what Hyperloom sets or removes in ``os.environ`` later never
-#: shows here.
-_LAUNCH_ENVIRON = Path("/proc/self/environ")
+#: The block :func:`launch_env` reads.
+_LAUNCH_ENVIRON = LAUNCH_ENVIRON
 
 
 def launch_env() -> dict[str, str]:
@@ -73,8 +71,7 @@ def launch_env() -> dict[str, str]:
     more cards than the sandbox leased; and the host-only inputs a hosted run removes once read (:data:`HOST_ONLY_VARS`).
     The job topology a Pod may carry is the runner's to remove, as a hosted runner does.
     """
-    pairs = (entry.partition("=") for entry in os.fsdecode(_LAUNCH_ENVIRON.read_bytes()).split("\0") if "=" in entry)
-    launched = without_credentials({name: value for name, _, value in pairs})
+    launched = without_credentials(launch_environ(_LAUNCH_ENVIRON))
     dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | set(GPU_MASK_ENV_NAMES) | set(HOST_ONLY_VARS)
     return {name: value for name, value in launched.items() if name not in dropped}
 

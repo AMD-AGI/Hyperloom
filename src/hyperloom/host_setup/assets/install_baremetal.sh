@@ -35,7 +35,7 @@ DOTENV_CREDENTIALS_ELSEWHERE=""
 KERNEL_AGENT_ENV_FILE=""
 
 HYPERLOOM_WHEEL_REPO="${HYPERLOOM_WHEEL_REPO:-AMD-AGI/Hyperloom}"
-HYPERLOOM_WHEEL_TAG="${HYPERLOOM_WHEEL_TAG:-v1.2.1}"
+HYPERLOOM_WHEEL_TAG="${HYPERLOOM_WHEEL_TAG:-v1.3.0}"
 ROCM_PROFILER_HOTFIX_TARGET_LIB_DIR="${ROCM_PROFILER_HOTFIX_TARGET_LIB_DIR:-/opt/rocm/lib}"
 ROCM_PROFILER_HOTFIX_ASSET="${ROCM_PROFILER_HOTFIX_ASSET:-rocm-profiler-hotfix-libs.tar.gz}"
 # Installed name must outrank the vendor library in ldconfig's ordering.
@@ -94,6 +94,11 @@ VLLM_PRETEND_VERSION="${VLLM_PRETEND_VERSION:-${VLLM_VERSION}}"
 ATOM_REPO="${ATOM_REPO:-https://github.com/ROCm/ATOM.git}"
 ATOM_REF="${ATOM_REF:-fe1099b15ddc52e6873e1932935f722864cdeee0}"
 VLLM_ROOT="${VLLM_ROOT:-/opt/hyperloom/vllm}"
+# Source builds sit beside VLLM_ROOT, inside the image: a multi-branch session lays its patches over a framework
+# only where the image holds it (IMAGE_SOURCE_ROOTS in hyperloom/measure/compile.py), never over the workspace cache.
+SGLANG_ROOT="${SGLANG_ROOT:-/opt/hyperloom/sglang}"
+AITER_ROOT="${AITER_ROOT:-/opt/hyperloom/aiter}"
+ATOM_ROOT="${ATOM_ROOT:-/opt/hyperloom/atom}"
 # Index publishing the TheRock ROCm SDK wheels these images are built from;
 # rocm-sdk-devel is pulled from here to supply source-build headers.
 ROCM_SDK_INDEX_URL="${ROCM_SDK_INDEX_URL:-https://stable.repo.amd.com/rocm/whl-next}"
@@ -106,7 +111,6 @@ CHECK_ONLY=0
 VERIFY_HOTFIX_ONLY=0
 ASSUME_YES=0
 USER_DATA_PATH_ARG=""
-DEPS_ROOT_ARG=""
 
 usage() {
   cat <<'EOF'
@@ -118,7 +122,6 @@ combined runtime env. Stops BEFORE launching.
 
 Options:
   --user-data-path PATH  Writable artifact root (default: /workspace/hyperloom)
-  --deps-root PATH       Directory for auto-cloned dependency checkouts
   --frameworks LIST      Comma list to verify in Phase 1 (default:
                          sglang,vllm,atom). Phase 1 passes when at least one
                          entry imports.
@@ -146,7 +149,7 @@ subscription token (CLAUDE_CODE_OAUTH_TOKEN, from "claude setup-token"),
 matching runtime credential rules. A dual-protocol gateway such as DeepSeek
 additionally sets OPENAI_BASE_URL+OPENAI_API_KEY on the same host.
 Env overrides honored: REPO_ROOT,
-USER_DATA_PATH, HYPERLOOM_CACHE_DIR,
+USER_DATA_PATH,
 PYTHON, HYPERLOOM_FORCE_PYTHON,
 SGLANG_REPO, SGLANG_REF, SGLANG_ROOT, SGLANG_ROCM_PYPI_VERSION,
 SGLANG_ROCM_EXTRA, SGLANG_BUILD_RUST_EXTS, AITER_REPO, AITER_REF, AITER_ROOT, ROCM_PATH, HIP_PATH,
@@ -159,7 +162,6 @@ EOF
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --user-data-path)   [ "$#" -ge 2 ] || { echo "[install-baremetal] ERROR: --user-data-path requires a value" >&2; exit 2; }; shift; USER_DATA_PATH_ARG="${1:-}" ;;
-    --deps-root)        [ "$#" -ge 2 ] || { echo "[install-baremetal] ERROR: --deps-root requires a value" >&2; exit 2; }; shift; DEPS_ROOT_ARG="${1:-}" ;;
     --frameworks)       [ "$#" -ge 2 ] || { echo "[install-baremetal] ERROR: --frameworks requires a value" >&2; exit 2; }; shift; FRAMEWORKS="${1:-}" ;;
     --install-framework)
       [ "$#" -ge 2 ] || { echo "[install-baremetal] ERROR: --install-framework requires a value" >&2; exit 2; }
@@ -707,8 +709,8 @@ install_sglang_kernel_rocm() {
 
 # Install SGLang from source for Python versions not supported by AMD wheels.
 install_sglang_from_source() {
-  local py="$1" deps_root="$2" sglang_root arch constraint_file
-  sglang_root="${SGLANG_ROOT:-${deps_root}/sglang}"
+  local py="$1" sglang_root arch constraint_file
+  sglang_root="$SGLANG_ROOT"
   arch="${PYTORCH_ROCM_ARCH:-$(detect_rocm_gfx_arch)}"
   [ -n "$arch" ] || arch="gfx942"
 
@@ -870,11 +872,10 @@ install_sglang_from_wheel() {
 
 # Install the AMD SGLang ROCm wheel and its source-only AITER dependency.
 install_sglang_framework() {
-  local py deps_root aiter_root py_mm
+  local py aiter_root py_mm
   py="$(resolve_python)" || die "no usable Python found for SGLang install"
   refuse_atom_beside_vllm_or_sglang "$py" sglang
-  deps_root="$(runtime_env_deps_root)"
-  aiter_root="${AITER_ROOT:-${deps_root}/aiter}"
+  aiter_root="$AITER_ROOT"
   py_mm="$("$py" - <<'PY'
 import sys
 print(f"{sys.version_info.major}.{sys.version_info.minor}")
@@ -924,7 +925,7 @@ PY
     if [ "$py_mm" = "3.10" ] && [ -n "$SGLANG_ROCM_EXTRA" ]; then
       log "would run: ${py} -m pip install 'amd-sglang[all-hip,${SGLANG_ROCM_EXTRA}]' -i https://pypi.amd.com/rocm-${SGLANG_ROCM_PYPI_VERSION}/simple --extra-index-url https://pypi.org/simple"
     else
-      local sglang_root="${SGLANG_ROOT:-${deps_root}/sglang}" kernel_dir=""
+      local sglang_root="$SGLANG_ROOT" kernel_dir=""
       rocm_devel_headers_present "$py" \
         || log "would install rocm-sdk-devel from ${ROCM_SDK_INDEX_URL} and run rocm-sdk init for source-build headers"
       log "would clone/build SGLang source ${SGLANG_REPO}@${SGLANG_REF} under ${sglang_root}"
@@ -954,7 +955,7 @@ PY
         warn "amd-sglang ROCm wheels currently pull cp310 torch; Python ${py_mm} uses source install instead"
       fi
       ensure_rocm_devel_headers "$py"
-      install_sglang_from_source "$py" "$deps_root"
+      install_sglang_from_source "$py"
     fi
   else
     log "sglang + sgl_kernel already importable; skipping amd-sglang install"
@@ -973,8 +974,8 @@ PY
 # the tree the server imports. The Rust atomesh build stays off (ATOM_MESH_BUILD
 # unset): a session launches atom.entrypoints.openai_server, not atomesh.
 install_atom_from_source() {
-  local py="$1" deps_root="$2" atom_root constraint_file
-  atom_root="${ATOM_ROOT:-${deps_root}/atom}"
+  local py="$1" atom_root constraint_file
+  atom_root="$ATOM_ROOT"
 
   log "installing ATOM from source at ${atom_root} (ref=${ATOM_REF})"
   if [ ! -d "${atom_root}/.git" ]; then
@@ -997,10 +998,9 @@ install_atom_from_source() {
 # ATOM runs its kernels through AITER, so AITER goes in first, selected the same
 # way as for SGLang: the newest tag compatible with the installed torch/triton.
 install_atom_framework() {
-  local py deps_root aiter_root
+  local py aiter_root
   py="$(resolve_python)" || die "no usable Python found for ATOM install"
-  deps_root="$(runtime_env_deps_root)"
-  aiter_root="${AITER_ROOT:-${deps_root}/aiter}"
+  aiter_root="$AITER_ROOT"
   refuse_atom_beside_vllm_or_sglang "$py" atom
   if vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
     refuse_atom_beside_vllm_or_sglang "${VLLM_VENV_ROOT}/bin/python" atom
@@ -1026,7 +1026,7 @@ install_atom_framework() {
 
   if [ "$DRY_RUN" -eq 1 ]; then
     log "would install AITER ${AITER_REF:-(newest compatible tag)} from ${AITER_REPO} at ${aiter_root} with current torch/triton constraints"
-    log "would clone ${ATOM_REPO}@${ATOM_REF} at ${ATOM_ROOT:-${deps_root}/atom} and install it editable with current torch/triton constraints"
+    log "would clone ${ATOM_REPO}@${ATOM_REF} at ${ATOM_ROOT} and install it editable with current torch/triton constraints"
     return 0
   fi
 
@@ -1034,7 +1034,7 @@ install_atom_framework() {
   if _py_has "$py" atom; then
     log "atom already importable; skipping ATOM source install"
   else
-    install_atom_from_source "$py" "$deps_root"
+    install_atom_from_source "$py"
   fi
 
   "$py" -c "import aiter" >/dev/null || die "aiter not importable after install"
@@ -1378,7 +1378,7 @@ install_vllm_from_source() {
   if [ -e "$VLLM_VENV_ROOT" ] && ! vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
     die "existing VLLM_VENV_ROOT is not a system-site-packages venv: ${VLLM_VENV_ROOT}"
   fi
-  aiter_root="${AITER_ROOT:-$(runtime_env_deps_root)/aiter}"
+  aiter_root="$AITER_ROOT"
   state="$(ensure_vllm_checkout "$VLLM_ROOT")" || return $?
   if vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
     inherit_vllm_base_site_packages "$base_py" "$py"
@@ -1425,6 +1425,23 @@ install_vllm_from_source() {
 install_vllm_framework() {
   local py base_py py_mm constraint_file package_spec rocm_torch_ver
   base_py="$(resolve_python)" || die "no usable Python found for vLLM install"
+  # Keep a vLLM the image already ships, as an importable SGLang or ATOM is kept;
+  # its ROCm stack need not be one the routes below install for. It serves from
+  # the base Python, so no isolated venv is made. One that also imports ATOM is
+  # left to the routes below, which keep vLLM away from ATOM's plugins.
+  if _py_has "$base_py" vllm && ! _py_has "$base_py" atom; then
+    log "vllm already importable; skipping vLLM install"
+    if [ "$FRAMEWORK_ENV" = isolated ]; then
+      log "framework env: shared (vLLM is already installed in ${base_py}; the requested isolated venv is not used)"
+      FRAMEWORK_ENV=shared
+    fi
+    if [ "$CHECK_ONLY" -eq 1 ]; then
+      verify_vllm_rocm "$base_py" && log "vllm import OK (ROCm platform)"
+    elif [ "$DRY_RUN" -eq 0 ]; then
+      verify_vllm_rocm "$base_py" || die "vLLM in ${base_py} did not verify as a ROCm build"
+    fi
+    return 0
+  fi
   route_vllm_install_method "$base_py" || return $?
   # The source overlay imports the base site-packages; only the wheel venv is self-contained.
   if [ "$FRAMEWORK_ENV" = shared ] || [ "$VLLM_INSTALL_METHOD" = source ]; then
@@ -2696,10 +2713,6 @@ main() {
     # The file install.sh writes for this workspace (runtime_env_derive_runtime_paths), derived in a subshell so
     # nothing else here changes.
     KERNEL_AGENT_ENV_FILE="$(runtime_env_derive_runtime_paths && printf '%s' "$KERNEL_AGENT_ENV")"
-  fi
-
-  if [ -n "$DEPS_ROOT_ARG" ]; then
-    export HYPERLOOM_CACHE_DIR="$DEPS_ROOT_ARG"
   fi
 
   log "REPO_ROOT=${REPO_ROOT}"

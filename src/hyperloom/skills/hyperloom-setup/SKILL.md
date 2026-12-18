@@ -68,7 +68,7 @@ directory. Tell the user to open the intended dedicated workspace in the agent
 and install Hyperloom into that current directory:
 
 ```bash
-pip install hyperloom-inference-optimizer==1.2.1 --target .
+pip install hyperloom-inference-optimizer==1.3.0 --target .
 ```
 
 Then stop and ask the user to rerun `/hyperloom-setup` from that workspace.
@@ -368,7 +368,8 @@ setup choice. These checks establish local importability, not validation of ever
 ATOM/ROCm/Python version combination.
 
 For `vllm` (installs into an isolated venv; `--install-framework vllm` already
-defaults to isolated, the flag below is explicit):
+defaults to isolated, the flag below is explicit; a vLLM the image already ships
+is kept instead, served from the base Python with no venv):
 
 ```bash
 export REPO_ROOT="$(pwd -P)"
@@ -402,8 +403,12 @@ export REPO_ROOT="$(pwd -P)"
 PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework sglang --yes
 ```
 
-For `atom` (installs AITER, then ATOM at `ATOM_REF` as an editable checkout under
-the dependency root, and verifies that `atom` and its server module import):
+For `atom` (installs AITER, then ATOM at `ATOM_REF` as an editable checkout, and
+verifies that `atom` and its server module import). Source builds of SGLang, AITER
+and ATOM go to `SGLANG_ROOT`, `AITER_ROOT` and `ATOM_ROOT` (default
+`/opt/hyperloom/sglang`, `/opt/hyperloom/aiter`, `/opt/hyperloom/atom`); keep an
+override under `/opt`, `/app`, `/usr` or `/sgl-workspace`, the only roots a
+multi-branch session patches a framework in:
 
 ```bash
 export REPO_ROOT="$(pwd -P)"
