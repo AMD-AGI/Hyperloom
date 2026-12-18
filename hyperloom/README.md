@@ -22,7 +22,7 @@ Beside this directory, in `examples/`:
 
 | Folder | What it holds |
 | --- | --- |
-| [`examples/agentx/`](../examples/agentx/README.md) | The data the bench is used with: the recorded answers its tests read |
+| [`examples/agentx/`](../examples/agentx/README.md) | The data and the launch files the bench is used with: the recorded answers its tests read, and an example of an operator's launch file |
 | [`examples/workflow-defs/`](../examples/workflow-defs/README.md) | Workflow definitions: flow files for `hyperloom workflow run` |
 
 ## What does not change
