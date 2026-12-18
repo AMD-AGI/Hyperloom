@@ -81,6 +81,21 @@ describe("InspectorStore", () => {
     expect(h.store.connection).toBe("connected");
   });
 
+  it("holds only the latest view while no frame runs, as in a hidden tab", async () => {
+    const h = harness();
+    await h.store.start();
+    const es = h.sources[0];
+    es.emit("hello", { released: { decision: 0 } });
+    for (let version = 2; version < 500; version++) es.emit("view", view({ version }));
+    es.emit("items", { items: { decision: items(1) } });
+    es.emit("view", view({ version: 500, summary: { phase: "final" } }));
+    expect(h.store.pending).toBe(3);
+    h.flush();
+    expect(h.store.view?.version).toBe(500);
+    expect(h.store.view?.summary.phase).toBe("final");
+    expect(h.store.streams.decision.map((i) => i._t)).toEqual([1]);
+  });
+
   it("applies a burst of messages in one frame, last view wins", async () => {
     const h = harness();
     await h.store.start();

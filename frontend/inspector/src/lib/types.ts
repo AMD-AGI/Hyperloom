@@ -30,7 +30,6 @@ export interface MemoryReading {
 export interface GpuReading {
   gpu: number;
   gfx_pct: number | null;
-  umc_pct: number | null;
   vram_used_mb: number | null;
   vram_total_mb: number | null;
 }

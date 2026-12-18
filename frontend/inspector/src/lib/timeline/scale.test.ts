@@ -45,7 +45,12 @@ describe("fitRange", () => {
   it("ends a run that has ended at its end, not now", () => {
     const t = tl({ bars: [bar(500)], bands: [{ phase: "prelude", start: 400, end: null }] });
     expect(fitRange(live, t, 2000, 400 + 22 * 86400)).toEqual({ t0: 400, t1: 2000 });
-    expect(fitRange(live, t, 420, 5000)).toEqual({ t0: 400, t1: 460 });
+    expect(fitRange(live, tl({ bands: t.bands }), 420, 5000)).toEqual({ t0: 400, t1: 460 });
+  });
+
+  it("runs past the run's end to a bar that ends later, such as a test requested after it", () => {
+    const t = tl({ bars: [bar(500), bar(2500, 3000, { health: "in_flight" })] });
+    expect(fitRange(live, t, 2000, 3001)).toEqual({ t0: 500, t1: 3000 });
   });
 });
 

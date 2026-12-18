@@ -8,8 +8,9 @@ myst:
 
 The Inspector is a read-only web view of one `hyperloom run` session directory, live or finished. It answers "what is
 the run doing now, and what went wrong?" in one place, which otherwise takes `kubectl exec`, `tail` and `jq` on the
-pod. It only reads files, so it is safe to run next to a live session. Without `--narrate` it writes nothing and calls
-no LLM; with it, an LLM [narrates the session and explains its items](#narrator).
+pod. It writes nothing to the session, so it is safe to run next to a live session; live, it also samples its own
+container's memory and runs `amd-smi metric` every few seconds (the host metrics strip below). Without `--narrate` it
+writes nothing and calls no LLM; with it, an LLM [narrates the session and explains its items](#narrator).
 
 The server is the Python package
 [`src/hyperloom/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/src/hyperloom/inspector).
@@ -87,10 +88,12 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     another environment (another container or host), this machine cannot tell which environment it is in, or the pid
     file is damaged. An unknown state is never shown as ended. A session that records no scheduler shows
     `none recorded`.
-  - **Run end**: the time the run ended (the newest scheduler's stop decision or report); when that scheduler exited
-    without either, `ended, time not recorded (last activity <time>)`: the session's latest decision, judge call or
-    blackboard entry, or the scheduler's start if that is later; `still running`; or `cannot tell` while the
-    scheduler's state is unknown. The timeline marks only a recorded end.
+  - **Run end**: the time the run ended (the newest scheduler's stop decision or report, or, once every test requested
+    after it has a result or was withdrawn, the last of those); when that scheduler exited without either,
+    `ended, time not recorded (last activity <time>)`: the session's latest decision, judge call or blackboard entry,
+    or the scheduler's start if that is later; `still running`, also while the scheduler runs and a test requested
+    after its stop or report (the concurrency sweep after CLOSE) is in flight; or `cannot tell` while the scheduler's
+    state is unknown. The timeline marks only a recorded end.
   - **Agent resources**: what the agent runner sampled: a row per specialist run (backend, GPUs, wall time, peak
     memory, CPU seconds, how it ended), and the container's last reading (memory peak and limit, OOM kills, the most
     specialists that ran at once).
@@ -108,12 +111,15 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     wait from its request drawn lighter before it; a test whose result does not say, or that was withdrawn, runs from
     its request to its measurement or withdrawal. A test in flight is hatched from its request and grows with the
     clock: the session does not record when a test leaves the queue, so it may be queued or running. Once the run has
-    ended, a test still without a result stops growing at the run's end.
+    ended, a test requested by then and still without a result stops growing at the run's end. A test requested after
+    the run's end (the concurrency sweep after CLOSE, a `final-only` leg) stays in flight, and the timeline runs on to
+    the clock. A leg started from a second process records no scheduler, so the Inspector cannot tell whether it still
+    runs.
   - **Test health**: `in_flight` ("in flight": requested and not measured yet, queued or running), `unfinished`
     ("unfinished: run ended": the run ended, live by its end and in a replay by its report's close, before the test was
-    measured, as when its scheduler was killed), `ok` (measured), `withdrawn`, `candidate_failed` (the candidate
-    failed), `infra_failed` (the measurement's infrastructure failed) or `unclear` (failed for a reason the toolbox
-    could not tell).
+    measured, as when its scheduler was killed; a test requested after the run's end stays `in_flight`), `ok`
+    (measured), `withdrawn`, `candidate_failed` (the candidate failed), `infra_failed` (the measurement's
+    infrastructure failed) or `unclear` (failed for a reason the toolbox could not tell).
   - **Host metrics strip**, live only: memory (from the container's cgroup) and per-GPU use and VRAM (from
     `amd-smi`) of the machine the Inspector runs on, sampled every few seconds. They are the run's figures only when
     the run uses the same machine; while the scheduler runs in another environment none are sampled and the strip
@@ -139,8 +145,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   and the report once CLOSE has written it. While a decision or judge call is later than the report's `closed_at`, the
   report is that of an earlier leg of a session resumed since, and `run.report` is `null` until the resumed leg closes.
   Live, `run.end` is `{at, recorded}` once the run ended: `recorded` is `false` when its scheduler exited without a
-  stop decision or report, and `at` is then its last activity; `run.end` is `null` while the run runs, when that
-  cannot be told, and in replay.
+  stop decision or report, and `at` is then its last activity; `run.end` is `null` while the run runs (its scheduler
+  included, while a test requested after its stop or report is in flight), when that cannot be told, and in replay.
 - **Tests**: one entry per test on the blackboard, with its branch, kind, purpose, parent commit and state:
   `in_flight` (requested, not yet measured), `measured`, `judged` (with the gate's conclusion and the commit it made)
   or `withdrawn`; its health, as the timeline shows it; the times it was requested, measured, judged or withdrawn, and

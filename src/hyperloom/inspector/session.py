@@ -195,10 +195,16 @@ class TestEntry:
             commit_id=record.commit_id,
         )
 
+    @property
+    def done_at(self) -> float | None:
+        """When its result or its withdrawal was recorded; ``None`` while it has neither."""
+        return self.measured_at if self.measured_at is not None else self.withdrawn_at
+
     def ended_by(self, run_ended_at: float | None) -> TestEntry:
-        """This test once the run has ended at *run_ended_at* (``None`` while it runs): one still in flight then is
-        unfinished, as no result will come for it."""
-        if run_ended_at is None or self.health is not TestHealth.IN_FLIGHT:
+        """This test once the run has ended at *run_ended_at* (``None`` while it runs): one requested by then and still
+        in flight is unfinished, as no result will come for it. One requested later, by the concurrency sweep after the
+        close or a leg started from a second process, stays in flight."""
+        if run_ended_at is None or self.health is not TestHealth.IN_FLIGHT or self.requested_at > run_ended_at:
             return self
         return replace(self, health=TestHealth.UNFINISHED)
 
@@ -418,9 +424,8 @@ class TestBar:
 
     @classmethod
     def at(cls, test: TestEntry, until: float) -> TestBar:
-        """*until* is the clock while the run runs, and the run's end once it has ended."""
-        done = test.measured_at if test.measured_at is not None else test.withdrawn_at
-        end = test.finished_at if test.finished_at is not None else done
+        """*until* is the clock for a test in flight, and the run's end for one it left unfinished."""
+        end = test.finished_at if test.finished_at is not None else test.done_at
         start = test.started_at if test.started_at is not None else test.requested_at
         return cls(test.request_id, test.branch, test.requested_at, start, until if end is None else end, test.health)
 
@@ -467,7 +472,11 @@ class RunEnd:
 
 
 def run_end(
-    scheduler: SchedulerStatus | None, decisions: Sequence[Mapping], report: dict | None, last_activity: float | None
+    scheduler: SchedulerStatus | None,
+    decisions: Sequence[Mapping],
+    report: dict | None,
+    last_activity: float | None,
+    tests: Sequence[TestEntry],
 ) -> RunEnd | None:
     """How the run ended, live, or ``None`` while it runs or nobody can tell; *last_activity* is when the session
     last recorded anything.
@@ -475,20 +484,38 @@ def run_end(
     A stop or a report of an earlier leg stays on disk while a resumed leg runs, so only those after the newest
     scheduler's start end the run, as that scheduler's end does; a scheduler that cannot be answered from here ends
     nothing. A session that records no scheduler has ended once its report is written.
+
+    *tests* requested after the stop or the report, by the concurrency sweep after the close or a leg started from a
+    second process (which records no scheduler), still belong to the run: while the scheduler runs, one of them in
+    flight keeps the run going, and the run ends at the latest of the stop or report and their results or withdrawals
+    (:func:`_recorded_end`).
     """
     closed = float(report["closed_at"]) if report is not None else None
     if scheduler is None:
-        return RunEnd(closed, recorded=True) if closed is not None else None
+        return None if closed is None else _recorded_end(closed, tests)
     if scheduler.state not in (SchedulerState.RUNNING, SchedulerState.ENDED):
         return None
     started = scheduler.started_at
     assert started is not None  # nosec B101 - only a damaged pid file gives no start, and its state is unknown
     after = [t for t in (stopped_at(decisions), closed) if t is not None and t > started]
     if after:
-        return RunEnd(max(after), recorded=True)
+        recorded = max(after)
+        running = scheduler.state is SchedulerState.RUNNING
+        if running and any(t.requested_at > recorded and t.health is TestHealth.IN_FLIGHT for t in tests):
+            return None
+        return _recorded_end(recorded, tests)
     if scheduler.state is SchedulerState.ENDED:
         return RunEnd(started if last_activity is None else max(started, last_activity), recorded=False)
     return None
+
+
+def _recorded_end(recorded: float, tests: Sequence[TestEntry]) -> RunEnd:
+    """The end of a run whose stop or report was recorded at *recorded*: then, or, once every one of *tests* requested
+    after it has been measured or withdrawn, when the last of them was. While one is in flight its end stays at
+    *recorded*, so the others requested after it stay in flight too."""
+    later = [test.done_at for test in tests if test.requested_at > recorded]
+    done = [at for at in later if at is not None]
+    return RunEnd(recorded if len(done) < len(later) else max([recorded, *done]), recorded=True)
 
 
 class RunSession:

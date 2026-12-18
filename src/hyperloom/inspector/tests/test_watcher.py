@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -14,7 +15,10 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.blackboard.tests.factories import FakeClock, intent, request, result
+from hyperloom.blackboard.tests.sessions import Writers
 from hyperloom.common.owner_scope import local_owner_scope
+from hyperloom.contracts.blackboard import Role
 from hyperloom.contracts.blackboard.records import RESOURCES_RELATIVE_PATH
 from hyperloom.inspector import artifacts, host
 from hyperloom.inspector import server as server_mod
@@ -376,6 +380,74 @@ def test_a_scheduler_that_exited_without_a_stop_or_report_ended_the_run_at_no_re
     assert run["end"] == {"at": started + 8, "recorded": False}, (
         "a judge call after its last decision is its last activity"
     )
+
+
+LATE = "late"
+
+
+def _close_then_request_late(session: Path, scheduler_pid: int) -> Writers:
+    """Record a scheduler of *scheduler_pid* started now, close the report just after, and request :data:`LATE` just
+    after the close, as the concurrency sweep after the close or a leg started from a second process does. The writers
+    returned write on from there."""
+    started = time.time()
+    record_scheduler(session, scheduler_pid, started)
+    layout = SessionLayout(session)
+    report = json.loads(layout.report.read_text(encoding="utf-8"))
+    layout.report.write_text(json.dumps({**report, "closed_at": started + 0.01}), encoding="utf-8")
+    writers = Writers(layout.blackboard, FakeClock(started + 0.02))
+    asyncio.run(writers.as_role(Role.TOOLBOX).write_request(request(LATE, intent("b01", "c1"))))
+    return writers
+
+
+def _late(snap: dict) -> tuple[dict, dict]:
+    [test] = [t for t in snap["tests"] if t["request_id"] == LATE]
+    [bar] = [b for b in snap["timeline"]["bars"] if b["request_id"] == LATE]
+    return test, bar
+
+
+def test_a_test_requested_after_the_close_keeps_a_running_scheduler_s_run_going_and_its_result_ends_it(
+    ran_session, tmp_path
+):
+    session = copy_of(ran_session, tmp_path)
+    scheduler = subprocess.Popen(["sleep", "600"])
+    try:
+        writers = _close_then_request_late(session, scheduler.pid)
+        watcher = _live(session)
+        snap = watcher.snapshot()
+        assert snap["run"]["scheduler"]["state"] == "running" and snap["run"]["end"] is None
+        assert _late(snap)[0]["health"] == "in_flight"
+
+        writers.clock.advance(60)
+        asyncio.run(writers.as_role(Role.TOOLBOX).write_result(result(LATE)))
+    finally:
+        scheduler.kill()
+        scheduler.wait()
+    watcher.poll()
+    snap = watcher.snapshot()
+
+    test, _ = _late(snap)
+    assert test["health"] == "ok"
+    assert snap["run"]["end"] == {"at": test["measured_at"], "recorded": True}, "the run ends once its last test did"
+
+
+def test_a_test_requested_after_the_run_ended_stays_in_flight_and_its_bar_runs_to_the_clock(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    exited = subprocess.Popen(["true"])
+    exited.wait()
+    _close_then_request_late(session, exited.pid)
+    closed_at = json.loads(SessionLayout(session).report.read_text(encoding="utf-8"))["closed_at"]
+
+    watcher = _live(session)
+    before = time.time()
+    snap = watcher.snapshot()
+
+    assert snap["run"]["end"] == {"at": closed_at, "recorded": True}
+    test, bar = _late(snap)
+    assert test["health"] == "in_flight" and before <= bar["end"] <= time.time()
+    replay = _replay_at(session, float("inf")).snapshot()
+    test, bar = _late(replay)
+    assert replay["run"]["report"] is not None and test["health"] == "in_flight"
+    assert bar["end"] == replay["clock"]["now"]
 
 
 def test_a_scheduler_of_another_environment_ends_nothing_and_this_machine_is_not_sampled(
