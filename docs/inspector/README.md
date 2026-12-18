@@ -8,7 +8,8 @@ myst:
 
 The Inspector is a read-only web view of one `hyperloom run` session directory, live or finished. It answers "what is
 the run doing now, and what went wrong?" in one place, which otherwise takes `kubectl exec`, `tail` and `jq` on the
-pod. It only reads files, so it is safe to run next to a live session.
+pod. It writes nothing to the session, so it is safe to run next to a live session; live, it also samples its own
+container's memory and runs `amd-smi metric` every few seconds (the host metrics strip below).
 
 The server is the Python package
 [`src/hyperloom/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/src/hyperloom/inspector).
