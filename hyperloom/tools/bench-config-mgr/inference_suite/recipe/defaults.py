@@ -23,7 +23,7 @@ from inference_suite.recipe.model import RecipeSourceError
 
 TABLE = "defaults/table.yaml"
 #: Where the table lives in the repository, as a default-table base names its source.
-TABLE_PATH = f"examples/agentx/inference_suite/recipe/{TABLE}"
+TABLE_PATH = f"hyperloom/tools/bench-config-mgr/inference_suite/recipe/{TABLE}"
 
 _FIELDS = ContractFields(RecipeSourceError)
 
