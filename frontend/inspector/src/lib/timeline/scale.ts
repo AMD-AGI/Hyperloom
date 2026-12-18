@@ -34,15 +34,19 @@ export interface Scale {
 }
 
 /**
- * The whole run, at least a minute: the recording in replay; live, the first bar or phase to now, or to the run's end
- * once it has ended (*endedAt*). While it runs, the end leaves 1% headroom (at least 2 s), so the now line and running
- * bars stay inside while *now* is a second behind; at most 5 minutes, for a long run.
+ * The whole run, at least a minute: the recording in replay; live, the first bar or phase to now, or, once the run has
+ * ended (*endedAt*), to its end or the last bar's end if later (a test requested after the end). While it runs, the
+ * end leaves 1% headroom (at least 2 s), so the now line and running bars stay inside while *now* is a second behind;
+ * at most 5 minutes, for a long run.
  */
 export function fitRange(clock: Clock, tl: Timeline, endedAt: number | null, now: number): Range {
   const ts = [...tl.bars.map((b) => b.queued), ...tl.bands.map((p) => p.start)];
   const replay = clock.mode === "replay";
   const start = replay && clock.start != null ? clock.start : ts.length ? Math.min(...ts) : now - 3600;
-  const live = endedAt ?? now + Math.min(300, Math.max(2, (now - start) * 0.01));
+  const live =
+    endedAt != null
+      ? Math.max(endedAt, ...tl.bars.map((b) => b.end))
+      : now + Math.min(300, Math.max(2, (now - start) * 0.01));
   const end = replay && clock.end != null ? clock.end : live;
   return { t0: start, t1: Math.max(end, start + 60) };
 }
