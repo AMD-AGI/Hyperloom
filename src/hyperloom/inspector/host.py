@@ -34,7 +34,6 @@ class MemoryReading:
 class GpuReading:
     gpu: int
     gfx_pct: float | None
-    umc_pct: float | None
     vram_used_mb: float | None
     vram_total_mb: float | None
 
@@ -73,7 +72,6 @@ def gpu_metrics() -> tuple[GpuReading, ...]:
         GpuReading(
             row["gpu"],
             metric_value((row.get("usage") or {}).get("gfx_activity")),
-            metric_value((row.get("usage") or {}).get("umc_activity")),
             metric_value((row.get("mem_usage") or {}).get("used_vram")),
             metric_value((row.get("mem_usage") or {}).get("total_vram")),
         )
