@@ -29,6 +29,7 @@ from typing import Any, ClassVar, Mapping, NamedTuple
 import yaml
 
 from hyperloom.common.benchmark_config import DATASET_PATH_ENV, BenchmarkPoint, is_agentx_mode
+from hyperloom.common.model_paths import model_name
 from hyperloom.common.outside_facts import (
     ENV_CONC,
     ENV_EP,
@@ -130,7 +131,7 @@ def _model_requires_remote_code(model_path: str | None) -> bool:
     if not model:
         return False
     data = load_model_config_dict(model)
-    basename = Path(model).name.lower()
+    basename = model_name(model).lower()
     if data is None:
         # Fallback for mounted model dirs whose config is unreadable.
         return "kimi-k2" in basename or "kimi_k2" in basename
@@ -581,7 +582,7 @@ def _pin_model_launch_workarounds(bench: dict[str, Any], model_path: str | None)
     # gfx942. Inject the verified per-model work-around unless the caller
     # already pinned it (setdefault/merge, never overwrite). Matched on the
     # model basename.
-    _model_basename = Path(str(model_path or os.environ.get("MODEL_PATH", ""))).name.lower()
+    _model_basename = model_name(str(model_path or os.environ.get("MODEL_PATH", ""))).lower()
     if "kimi-k2" in _model_basename:
         # Kimi K2.x at tp8 takes sglang's ROCm fused-decode-MLA path, whose RoPE
         # kernel aborts during CUDA-graph capture. Disabling the fused decode

@@ -25,6 +25,7 @@ from pathlib import Path
 import yaml
 
 from hyperloom.blackboard.knowledge.workload import session_workload
+from hyperloom.common.model_paths import model_name
 from hyperloom.contracts.blackboard.records import SessionProfile
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.frameworks.traits import framework_traits
@@ -93,7 +94,7 @@ def _distance(lead: ReferenceLead) -> tuple[int, ...]:
 
 
 def _name(model: str) -> str:
-    return model.rstrip("/").rsplit("/", 1)[-1].lower()
+    return model_name(model).lower()
 
 
 def _entries(checkout: Path) -> Iterable[tuple[str, Mapping[str, object]]]:

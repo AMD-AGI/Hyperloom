@@ -13,7 +13,7 @@ from typing import Any
 
 from hyperloom_common.checkpoint_quant import QUARK_LAYER_CONFIG_KEYS, checkpoint_format
 from hyperloom_common.coerce import to_int
-from hyperloom.common.model_paths import resolve_local_model_dir
+from hyperloom.common.model_paths import model_name, resolve_local_model_dir
 
 
 log = logging.getLogger(__name__)
@@ -370,7 +370,7 @@ _COLLAPSED_FAMILY_PREFIXES = ("mixtral", "mistral", "minimax", "nemotron", "inte
 def _derive_model_family(model_type: str, model_path: str) -> str:
     """Infer the base model family with generation (e.g. qwen3, deepseek_v3)."""
     mt = str(model_type or "").strip().lower()
-    name = Path(model_path or "").name.lower()
+    name = model_name(model_path).lower()
     for prefix, resolve in _FAMILY_RESOLVERS:
         if mt.startswith(prefix):
             family = resolve(mt, name)

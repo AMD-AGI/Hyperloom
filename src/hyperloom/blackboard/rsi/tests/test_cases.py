@@ -173,3 +173,29 @@ def test_a_pooled_case_this_account_cannot_open_is_named_with_its_owner_and_mode
     info = unopenable.stat()
     assert entry.session_id == "sess-1"
     assert f"{unopenable} (owner {info.st_uid}:{info.st_gid} 0700)" in caplog.text
+
+
+def test_a_session_on_another_snapshot_of_the_same_repo_is_offered_the_cases_pooled_under_the_first(
+    snapshot: BlackboardSnapshot, tmp_path: Path
+) -> None:
+    blobs, pool = LocalBlobStore(tmp_path / "blobs"), CasePool(tmp_path / "cases")
+    assert snapshot.profile is not None
+    on_first = dataclasses.replace(
+        snapshot,
+        profile=dataclasses.replace(
+            snapshot.profile,
+            model="/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3",
+        ),
+    )
+
+    pool_cases(_registered(on_first, blobs, "p1"), blobs, pool, IMAGE)
+    again = pool_cases(_registered(on_first, blobs, "p1"), blobs, pool, IMAGE)
+
+    (offered,) = pool.cases_for(
+        IMAGE,
+        "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/99aa00bb11cc22dd33ee44ff55aa66bb77cc88dd",
+    )
+    assert (offered.model, again.written) == (
+        "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3",
+        0,
+    )

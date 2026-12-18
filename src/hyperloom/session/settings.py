@@ -10,7 +10,6 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
 
 from hyperloom.common.agentx_early_stop import EarlyStopMode, early_stop_mode
 from hyperloom.common.perf_metric import GRADED_OUTPUT
@@ -20,6 +19,7 @@ from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom_common.fs_utils import lies_within
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.model_paths import model_name
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.session.reference import ReferenceSource
 from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
@@ -169,7 +169,7 @@ class Workload:
 
     @property
     def model_basename(self) -> str:
-        return Path(self.model.rstrip("/")).name
+        return model_name(self.model)
 
     @property
     def kind(self) -> WorkloadKind:

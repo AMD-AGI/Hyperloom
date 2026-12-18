@@ -40,6 +40,7 @@ from hyperloom.blackboard.knowledge.breakdown import (
     SessionPlace,
     build_breakdown,
     carry_conc_sweep,
+    task_metadata,
     workload_signature,
     write_breakdown,
 )
@@ -358,3 +359,17 @@ def test_a_breakdown_that_is_not_an_object_is_refused_and_left_alone(tmp_path: P
         carry_conc_sweep(tmp_path, SWEEP)
 
     assert (tmp_path / FILENAME).read_text(encoding="utf-8") == "[]"
+
+
+def test_the_breakdown_names_a_model_served_from_a_cache_snapshot_by_its_repo_and_keeps_the_path(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    assert snapshot.profile is not None
+    served = dataclasses.replace(
+        snapshot.profile,
+        model="/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3",
+    )
+
+    task_config = task_metadata(served, "output_tps", "inferencex")["task_config"]
+
+    assert (task_config["model_name"], task_config["model_path"]) == ("DeepSeek-V4.1-Flash", served.model)
