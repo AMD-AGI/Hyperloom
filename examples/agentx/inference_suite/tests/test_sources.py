@@ -65,8 +65,9 @@ from inference_suite.recipe.sources import (
     latest_release,
     parse_inferencex_commit,
 )
+from inference_suite.tests.recorded import RECORDED
 
-_FIXTURE = Path(__file__).parent / "fixtures" / "inferencex" / "ce35bc935.json.gz"
+_FIXTURE = RECORDED / "inferencex" / "ce35bc935.json.gz"
 _GIT = ("git", "-c", "user.name=suite", "-c", "user.email=suite@example.com", "-c", "init.defaultBranch=trunk")
 
 

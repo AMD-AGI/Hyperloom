@@ -16,7 +16,7 @@ SPDX-License-Identifier = "MIT"
 # Snapshots recorded from InferenceX (configs, recipes and golden curves, and what its code answered for them), which
 # the InferenceX recipe source is tested against.
 [[annotations]]
-path = "examples/agentx/inference_suite/tests/fixtures/inferencex/**"
+path = "examples/agentx/recorded/inferencex/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2025 SemiAnalysis LLC, Advanced Micro Devices, NVIDIA CORPORATION"
 SPDX-License-Identifier = "Apache-2.0"
@@ -24,35 +24,35 @@ SPDX-License-Identifier = "Apache-2.0"
 # A snapshot of the sglang cookbook (deployment configs, AgentX launches and pages), which the sglang cookbook recipe
 # source is tested against.
 [[annotations]]
-path = "examples/agentx/inference_suite/tests/fixtures/sglang/**"
+path = "examples/agentx/recorded/sglang/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2023-2026 SGLang Team"
 SPDX-License-Identifier = "Apache-2.0"
 
 # Responses of the vLLM recipes site (recipes.vllm.ai), which the vLLM recipes source is tested against.
 [[annotations]]
-path = "examples/agentx/inference_suite/tests/fixtures/vllm_recipes/**"
+path = "examples/agentx/recorded/vllm_recipes/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2025-2026 vLLM Team"
 SPDX-License-Identifier = "Apache-2.0"
 
 # A snapshot of ATOM (benchmark catalogs and recipe pages), which the ATOM recipe source is tested against.
 [[annotations]]
-path = "examples/agentx/inference_suite/tests/fixtures/atom/**"
+path = "examples/agentx/recorded/atom/**"
 precedence = "override"
 SPDX-FileCopyrightText = "Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "MIT"
 
 # The --help text of llama-server 1.0.0-dev (build 12439), which the native server flag check is tested against.
 [[annotations]]
-path = "examples/agentx/inference_suite/tests/fixtures/llamacpp/**"
+path = "examples/agentx/recorded/llamacpp/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2023-2026 The ggml authors"
 SPDX-License-Identifier = "MIT"
 
 # The --help=all text of loom-serve 0.3.0 (hrx-system e2c41a72), which the native server flag check is tested against.
 [[annotations]]
-path = "examples/agentx/inference_suite/tests/fixtures/loom/**"
+path = "examples/agentx/recorded/loom/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

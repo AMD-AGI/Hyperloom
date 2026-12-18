@@ -27,6 +27,9 @@ _UNPACKAGED_ASSETS = (
     # The page of a folder of packages itself (hyperloom/libs/README.md): it says what the folder holds and is in
     # no package. The pattern matches a path of one part only, so no file inside a package is exempt by it.
     "README.md",
+    # The recorded answers the bench's tests read (examples/agentx/recorded): read from a checkout alone, and in no
+    # package. The folder is beside the package, in the same folder of packages.
+    "recorded/*",
 )
 
 try:  # tomllib is stdlib from 3.11; the ``ci`` extra pins tomli for 3.10.

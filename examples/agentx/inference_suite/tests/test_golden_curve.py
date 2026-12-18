@@ -14,7 +14,6 @@ import dataclasses
 import gzip
 import json
 from functools import cache
-from pathlib import Path
 
 import pytest
 import yaml
@@ -26,8 +25,9 @@ from inference_suite.recipe.inferencex import GOLDEN_DIR
 from inference_suite.recipe.model import RecipeSourceError, RepoBundle, SourceLaunch, adaptive_verification_reason
 from inference_suite.recipe.sglang_cookbook import sglang_cookbook_launches
 from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot, vllm_recipes_launches
+from inference_suite.tests.recorded import RECORDED
 
-_FIXTURES = Path(__file__).parent / "fixtures"
+_FIXTURES = RECORDED
 _GLM53_MXFP4 = "amd/GLM-5.3-Quark-MXFP4-AttnFP8"
 _GLM53_CURVE = "glm-5.3-nvfp4__mtp__native__default-default"
 _GLM53_REQUEST = GoldenRequest(

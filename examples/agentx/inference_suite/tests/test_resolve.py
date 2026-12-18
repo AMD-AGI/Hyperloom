@@ -54,8 +54,9 @@ from inference_suite.recipe.resolve import Miss, SourceSnapshot, UnreadSource, r
 from inference_suite.recipe.sglang_cookbook import sglang_cookbook_launches
 from inference_suite.recipe.user_file import UserFileError, parse_user_file
 from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot, rendering_url
+from inference_suite.tests.recorded import RECORDED
 
-_FIXTURES = Path(__file__).parent / "fixtures"
+_FIXTURES = RECORDED
 _FETCHED = 1_793_000_000
 _RELEASES = {"sglang": "v0.5.23", "vllm": "v0.32.1", "atom": "v0.1.3"}
 _DSR1 = "deepseek-ai/DeepSeek-R1-0528"

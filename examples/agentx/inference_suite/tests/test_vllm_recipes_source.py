@@ -16,7 +16,6 @@ import gzip
 import hashlib
 import json
 from functools import cache
-from pathlib import Path
 
 import pytest
 
@@ -29,8 +28,9 @@ from inference_suite.recipe.vllm_recipes import (
     vllm_recipes_launches,
     vllm_recipes_requests,
 )
+from inference_suite.tests.recorded import RECORDED
 
-_FIXTURE = Path(__file__).parent / "fixtures" / "vllm_recipes" / "20261106.json.gz"
+_FIXTURE = RECORDED / "vllm_recipes" / "20261106.json.gz"
 _R1 = "deepseek-ai/DeepSeek-R1-0528"
 _KIMI = "moonshotai/Kimi-K3"
 

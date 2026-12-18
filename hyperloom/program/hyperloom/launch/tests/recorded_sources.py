@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The recipe sources as ``inference_suite``'s fixtures recorded them, for a test that resolves a base offline."""
+"""The recipe sources as the suite's recorded answers hold them, for a test that resolves a base offline."""
 
 from __future__ import annotations
 
@@ -9,18 +9,16 @@ import dataclasses
 import gzip
 import json
 from functools import cache
-from pathlib import Path
 
 import inference_suite
 from hyperloom.launch import resolve
 from inference_suite.recipe.model import InferencexSnapshot, RepoBundle
 from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot
-
-_FIXTURES = Path(inference_suite.__file__).parent / "tests" / "fixtures"
+from inference_suite.tests.recorded import RECORDED
 
 
 def _load(*parts: str) -> dict:
-    return json.loads(gzip.decompress(_FIXTURES.joinpath(*parts).read_bytes()))
+    return json.loads(gzip.decompress(RECORDED.joinpath(*parts).read_bytes()))
 
 
 @cache

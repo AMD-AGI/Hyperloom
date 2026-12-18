@@ -12,14 +12,15 @@ them.
 from __future__ import annotations
 
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 import inference_suite
 from hyperloom.common.outside_facts import kernel_knobs
+from inference_suite.tests.recorded import RECORDED
 
 __all__ = ["identifiers_named", "knob_words_named", "pull_requests_named", "server_options_named"]
 
-_HELP = Path(inference_suite.__file__).parent / "tests" / "fixtures" / "llamacpp" / "llama-server-help.txt"
+_HELP = RECORDED / "llamacpp" / "llama-server-help.txt"
 #: A flag as a text writes it. A one-letter flag is what any command takes, so it names no option of this server.
 _FLAG = re.compile(r"(?<![\w-])(?:--[A-Za-z][\w-]*|-[A-Za-z][\w-]+)")
 _IDENTIFIER = re.compile(r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b")

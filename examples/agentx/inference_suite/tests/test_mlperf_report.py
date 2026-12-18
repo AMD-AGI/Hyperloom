@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 
 import pytest
 
 from inference_suite.load.mlperf_report import MlperfReportError, map_mlperf
+from inference_suite.tests.recorded import RECORDED
 
-_FIXTURES = Path(__file__).parent / "fixtures" / "mlperf_agentic_smoke"
+_FIXTURES = RECORDED / "mlperf_agentic_smoke"
 
 
 def _report() -> dict:

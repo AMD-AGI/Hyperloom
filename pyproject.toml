@@ -153,6 +153,12 @@ exclude = [
     "*.testing.*",
     "testing",
     "testing.*",
+    # The recorded answers the bench's tests read (examples/agentx/recorded) are
+    # no package. The folder holds no Python and is in a folder of packages, so
+    # unnamed here it is taken for a namespace package and its name is written
+    # into the wheel's top_level.txt.
+    "recorded",
+    "recorded.*",
 ]
 
 [tool.setuptools.data-files]
