@@ -381,6 +381,29 @@ def test_the_script_takes_a_source_whose_export_is_of_another_form(tmp_path):
     assert STRAYED in said
 
 
+def test_the_script_says_which_files_of_a_copy_the_tree_s_ignore_rules_hide(source, tmp_path):
+    """A plain ``git add`` leaves an ignored file out without a word, and what is committed is then not the
+    source's tree: where the tree is a repository, the script ends in an error that names such a file."""
+    root = tmp_path / "tree"
+    pin = root / "hyperloom" / "VENDOR.md"
+    pin.parent.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+    (root / ".gitignore").write_text("# a rule written for another folder of the tree\ndeep/\n")
+    pin.write_text(RULES + "\n" + _section(source))
+    done = _vendor(SECTION, source, root, EXPORTS)
+    assert done.returncode == 1 and "hides these files" in done.stderr and "git add -f" in done.stderr
+    assert done.stderr.count(f"  {FOLDER}/") == 1 and f"  {FOLDER}/pkg/deep/data.txt\n" in done.stderr
+    # The copy itself is made and whole on the disk: it is the commit that would lack the file.
+    assert vendored.strayed(root, pin) == {}
+    _git(root, "add", FOLDER)
+    assert f"{FOLDER}/pkg/deep/data.txt" not in _git(root, "ls-files").splitlines()
+    # Added by force, the file is the tree's, and the script has nothing left to say.
+    _git(root, "add", "-f", FOLDER)
+    assert f"{FOLDER}/pkg/deep/data.txt" in _git(root, "ls-files").splitlines()
+    done = _vendor(SECTION, source, root, EXPORTS)
+    assert done.returncode == 0, done.stderr
+
+
 def test_the_script_refuses_a_place_that_is_no_copy_s_and_removes_nothing(source, tmp_path):
     """The folder a section names is replaced whole, so one wrong word in a section must not cost a tree."""
     root, outside = tmp_path / "tree", tmp_path / "outside"

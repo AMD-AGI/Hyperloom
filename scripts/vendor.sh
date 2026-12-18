@@ -28,6 +28,9 @@
 # has, or only another remote of it, or only a branch that may be deleted, is refused, and so is a tree that is
 # no export. A tag goes into the section when the source has it on that commit.
 #
+# Where this tree is a repository, the script ends in an error when an ignore rule of the tree would hide a file
+# of the copy from a plain git add: what is committed must be the copy, whole.
+#
 # VENDOR_ROOT names another tree to work in than the one this script is in (the tests use it).
 set -euo pipefail
 
@@ -169,4 +172,17 @@ if [ -n "$executable" ]; then
     echo "executable in the source; a checkout that keeps no file modes needs, before the commit,"
     echo "  git update-index --chmod=+x on each:"
     echo "$executable" | sed "s|^|  $path/|"
+fi
+
+# A plain `git add` leaves out, without a word, a file that an ignore rule of this tree names, and what is
+# committed would then not be the source's tree. So where this tree is a repository, git is asked, and a copy
+# with such a file ends in an error that names it.
+hidden=""
+if git -C "$root" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+    hidden=$(cd "$root" && find "$path" -type f | git check-ignore --stdin || true)
+fi
+if [ -n "$hidden" ]; then
+    echo "the copy is made, and an ignore rule of this tree hides these files of it from a plain git add:" >&2
+    echo "$hidden" | sed 's|^|  |' >&2
+    fail "add each with git add -f, or mend the rule: a copy committed without them is not its source's tree"
 fi
