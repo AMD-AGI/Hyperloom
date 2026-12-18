@@ -56,6 +56,11 @@ export class InspectorStore {
   #artifactsFor: number | null = null;
   #artifactsFetch: Promise<void> | null = null;
 
+  /** How many messages wait for the next frame. */
+  get pending(): number {
+    return this.#queue.length;
+  }
+
   constructor(deps: StoreDeps = {}) {
     this.#fetch = deps.fetcher ?? ((...a) => fetch(...a));
     this.#open = deps.openStream ?? ((url) => new EventSource(url));
@@ -165,6 +170,8 @@ export class InspectorStore {
   }
 
   #push(m: Message): void {
+    // A hidden tab runs no frame until it shows again, and a flush applies only the last view: keep just that one.
+    if (m.kind === "view") this.#queue = this.#queue.filter((q) => q.kind !== "view");
     this.#queue.push(m);
     this.#schedule();
   }
