@@ -33,8 +33,8 @@ IMPROVED = "### Improved by this change (informational)"
 INVENTORY = "### Over the limit in this tree"
 #: The gate's two lists as the real ``pyproject.toml`` writes them. A test that rewrites one holds first that the
 #: line is in the file: a quote the file no longer has would rewrite nothing, and the test would hold nothing.
-ROOTS_LINE = 'roots = ["src", "hyperloom", "examples/agentx", "scripts"]'
-VOCABULARY_LINE = 'vocabulary-roots = ["src", "hyperloom", "examples/agentx"]\n'
+ROOTS_LINE = 'roots = ["src", "hyperloom", "scripts"]'
+VOCABULARY_LINE = 'vocabulary-roots = ["src", "hyperloom"]\n'
 
 
 class Repo:
@@ -1235,7 +1235,7 @@ def test_the_base_is_the_tree_at_the_merge_base_measured_with_this_trees_config(
     (tmp_path / "src/a.py").write_text("head = 1\n", encoding="utf-8")
     (tmp_path / "src/new.py").write_text("x = 1\n", encoding="utf-8")
     config = code_metrics.parse_config((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert config is not None and config.roots == ("src", "hyperloom", "examples/agentx", "scripts")
+    assert config is not None and config.roots == ("src", "hyperloom", "scripts")
     seen = {}
 
     def measure(root: Path, config, units) -> dict:
