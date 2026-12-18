@@ -427,19 +427,29 @@ async def test_only_a_confirmed_forge_pause_can_resume(rig, mode):
         assert not stop.exists()
 
 
-async def test_managed_forge_accepts_only_a_workspace_below_its_own_shared_lease(rig, tmp_path):
+async def test_managed_forge_accepts_only_a_workspace_below_its_own_shared_lease(rig, tmp_path, monkeypatch):
     regular = rig.build()
     assert "forge_loop_args" not in regular.server.schemas["dev_sandbox_start"]["properties"]
     built = rig.build(limits=SHARED)
     grant = await built.server.call("dev_sandbox_lease", term="long")
-    link = Path(grant["root"]) / "escape"
+    root = Path(grant["root"])
+    workspace = root / "workspace"
+    workspace.mkdir()
+    monkeypatch.chdir(root)
+    link = root / "escape"
     link.symlink_to(tmp_path, target_is_directory=True)
-    for path in [tmp_path, link, "relative", grant["root"]]:
-        with pytest.raises(InvalidParamsError):
-            await built.server.call("dev_sandbox_start", forge_loop_args=["--workspace", str(path)])
-    with pytest.raises(InvalidParamsError):
-        await built.server.call("dev_sandbox_start", forge_loop_args=[], command="echo unexpected")
+
+    def forge_args(path):
+        return ["--workspace", str(path), "--kernel", "kernel.py", "--driver", "bench.py"]
+
+    for path in [tmp_path, link, workspace.name, root]:
+        with pytest.raises(InvalidParamsError, match="below the lease root"):
+            await built.server.call("dev_sandbox_start", forge_loop_args=forge_args(path))
+    for extra in [{"command": "echo unexpected"}, {"cwd": str(root)}]:
+        with pytest.raises(InvalidParamsError, match="replaces command and cwd"):
+            await built.server.call("dev_sandbox_start", forge_loop_args=forge_args(workspace), **extra)
     assert not rig.sandboxes[B1].alive()
+    assert await built.server.call("dev_sandbox_start", forge_loop_args=forge_args(workspace)) == {"process": 1}
     await built.server.call("dev_sandbox_release")
 
 
