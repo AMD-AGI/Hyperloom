@@ -404,6 +404,62 @@ def test_the_script_says_which_files_of_a_copy_the_tree_s_ignore_rules_hide(sour
     assert done.returncode == 0, done.stderr
 
 
+def test_the_script_adds_a_licence_text_the_copy_brings_and_the_tree_lacks(source, tmp_path):
+    """The licence lint reads the tree's own ``LICENSES``, not a copy's: a text that only the copy has would
+    fail it."""
+    root = tmp_path / "tree"
+    pin = root / "hyperloom" / "VENDOR.md"
+    pin.parent.mkdir(parents=True)
+    pin.write_text(RULES + "\n" + _section(source))
+    (root / "LICENSES").mkdir()
+    (root / "LICENSES" / "MIT.txt").write_text("MIT, as the tree words it\n")
+    (source / "LICENSES").mkdir()
+    (source / "LICENSES" / "Their-1.0.txt").write_text("their licence's text\n")
+    (source / "LICENSES" / "MIT.txt").write_text("MIT, as the source words it\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-q", "-m", "licence texts")
+    _export(source)
+    _git(source, "push", "-q", "origin", "main", EXPORTS)
+    done = _vendor(SECTION, source, root, EXPORTS)
+    assert done.returncode == 0, done.stderr
+    assert "added to this tree, from the copy's own licence texts: LICENSES/Their-1.0.txt\n" in done.stdout
+    assert (root / "LICENSES" / "Their-1.0.txt").read_text() == "their licence's text\n"
+    # A text the tree has stays the tree's, and the copy is still its source's tree.
+    assert (root / "LICENSES" / "MIT.txt").read_text() == "MIT, as the tree words it\n"
+    assert vendored.strayed(root, pin) == {}
+    # A second run has nothing to add, and says nothing of it.
+    done = _vendor(SECTION, source, root, EXPORTS)
+    assert done.returncode == 0 and "added to this tree" not in done.stdout
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_the_script_ends_with_the_licence_lint_where_the_tree_has_a_licence_file(source, tmp_path, monkeypatch, passes):
+    """What a copy asks of the tree's licence file and texts is found by the script, before a commit. The lint
+    is a stand-in here, first on the path: it is asked to lint in the tree, and its answer is the script's."""
+    root, tools = tmp_path / "tree", tmp_path / "tools"
+    pin = root / "hyperloom" / "VENDOR.md"
+    pin.parent.mkdir(parents=True)
+    pin.write_text(RULES + "\n" + _section(source))
+    tools.mkdir()
+    answer = "exit 0\n" if passes else "echo '* Missing licenses: Their-1.0'\necho 'a line of its report'\nexit 1\n"
+    (tools / "reuse").write_text('#!/bin/sh\n[ "$1" = lint ] && [ -f REUSE.toml ] || exit 3\n' + answer)
+    (tools / "reuse").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    # A tree with no licence file of its own has nothing to lint.
+    done = _vendor(SECTION, source, root, EXPORTS)
+    assert done.returncode == 0 and "reuse lint" not in done.stdout + done.stderr
+    (root / "REUSE.toml").write_text("version = 1\n")
+    done = _vendor(SECTION, source, root, EXPORTS)
+    if passes:
+        assert done.returncode == 0, done.stderr
+        assert "reuse lint passes on the tree with the copy" in done.stdout
+        return
+    assert done.returncode == 1 and "the licence lint does not pass on the tree with it" in done.stderr
+    assert "  * Missing licenses: Their-1.0\n" in done.stderr and "a line of its report" not in done.stderr
+    # The copy itself is made and whole: it is the tree around it that is not ready for a commit.
+    assert vendored.strayed(root, pin) == {}
+
+
 def test_the_script_refuses_a_place_that_is_no_copy_s_and_removes_nothing(source, tmp_path):
     """The folder a section names is replaced whole, so one wrong word in a section must not cost a tree."""
     root, outside = tmp_path / "tree", tmp_path / "outside"

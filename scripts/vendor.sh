@@ -31,6 +31,12 @@
 # Where this tree is a repository, the script ends in an error when an ignore rule of the tree would hide a file
 # of the copy from a plain git add: what is committed must be the copy, whole.
 #
+# The licence lint reads the licence texts in this tree's own LICENSES folder, not a copy's. So a text the copy
+# brings in its LICENSES folder and this tree lacks is added to the tree's, as the copy has it, and the script
+# says which; a text the tree has stays as it is. Where the tree has a REUSE.toml, the script ends by running
+# the lint (reuse lint) on the tree with the copy in it, and a lint that does not pass is its error: what a copy
+# asks of the tree's licence file and texts is found here, before a commit.
+#
 # VENDOR_ROOT names another tree to work in than the one this script is in (the tests use it).
 set -euo pipefail
 
@@ -164,9 +170,21 @@ mkdir -p "$dest"
 (cd "$tmp/tree" && tar -cf - .) | tar -x -C "$dest"
 write_record
 
+# The copy's licence texts that this tree lacks, added to the tree's own folder of them.
+added=""
+for text in "$dest"/LICENSES/*; do
+    [ -f "$text" ] || continue
+    if [ ! -e "$root/LICENSES/$(basename "$text")" ]; then
+        mkdir -p "$root/LICENSES"
+        cp "$text" "$root/LICENSES/"
+        added="$added LICENSES/$(basename "$text")"
+    fi
+done
+
 echo "vendored $name $commit${tag:+ ($tag)}, tree $tree, of $date"
 echo "an export of $from, on $exports of $source"
 echo "its section: $pin"
+[ -z "$added" ] || echo "added to this tree, from the copy's own licence texts:$added"
 executable=$(git -C "$src" ls-tree -r "$commit" | awk '$1 == "100755" { print $4 }')
 if [ -n "$executable" ]; then
     echo "executable in the source; a checkout that keeps no file modes needs, before the commit,"
@@ -185,4 +203,17 @@ if [ -n "$hidden" ]; then
     echo "the copy is made, and an ignore rule of this tree hides these files of it from a plain git add:" >&2
     echo "$hidden" | sed 's|^|  |' >&2
     fail "add each with git add -f, or mend the rule: a copy committed without them is not its source's tree"
+fi
+
+# The licence lint, on the tree with the copy in it. A tree with no REUSE.toml has nothing to lint.
+if [ -f "$root/REUSE.toml" ]; then
+    if ! command -v reuse > /dev/null 2>&1; then
+        echo "reuse is not installed here: run \`reuse lint\` in the tree before the commit"
+    elif (cd "$root" && reuse lint > "$tmp/lint" 2>&1); then
+        echo "reuse lint passes on the tree with the copy"
+    else
+        echo "the copy is made, and the licence lint does not pass on the tree with it:" >&2
+        { grep -E '^\* ' "$tmp/lint" || tail -n 20 "$tmp/lint"; } | sed 's|^|  |' >&2
+        fail "mend the tree's REUSE.toml or its LICENSES (scripts/tests/test_vendored.py says what a copy asks)"
+    fi
 fi
