@@ -260,6 +260,8 @@ class LocalCards:
             boot_budget_sec=setup.workload.boot_budget_sec,
             framework_configs=str(image_configs()),
             tests_end_by=self.tests_end_by,
+            # A hosted grant can place its measurements on local cards too.
+            share_cards=False if self.tests_end_by is not None else None,
             operator_reads=None if operator is None else operator.host_reads(),
             operator_checkout=None if operator is None else operator.framework_path,
         )

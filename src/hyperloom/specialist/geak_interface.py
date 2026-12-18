@@ -22,10 +22,13 @@ A checkout with GEAK's runner that declares another result schema is onboarded a
 
 from __future__ import annotations
 
+import json
 import logging
+import math
 import re
 import shlex
-from dataclasses import replace
+import stat
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hyperloom.specialist.agent_manifest import CHECKOUT, AgentManifest, ConfigSource, KeepSignal
@@ -39,6 +42,11 @@ RUNNER = "interface/run_e2e.py"
 RESULT_SCHEMA = 2
 HANDOFF_FILE = f"{MB_DIR}/geak-handoff.json"
 RESULT_FILE = f"{MB_DIR}/geak-result.json"
+PAUSE_FILE = f"{RESULT_FILE}.paused.json"
+_CHECKPOINT = " --checkpoint-search"
+_RESUME = " --resume-search"
+_SEARCH_VERSION = 1
+_ENCODING = "utf-8"
 #: Where GEAK's runs go, below the checkout, where the agent's own files are read from; GEAK wants it named ``geak``.
 RUN_DIR = f"{MB_DIR}/geak"
 #: Where a keep's launch is read: the result's ``accepted_config``, whole over the seed MB gives, of the workflow's own
@@ -66,7 +74,7 @@ def runs_geak_interface(checkout: Path) -> bool:
     runner = checkout / RUNNER
     if not runner.is_file():
         return False
-    declared = _DECLARED.search(runner.read_text(encoding="utf-8", errors="replace"))
+    declared = _DECLARED.search(runner.read_text(encoding=_ENCODING, errors="replace"))
     if declared is not None and int(declared[1]) == RESULT_SCHEMA:
         return True
     said = f"result schema {declared[1]}" if declared else "no SCHEMA_VERSION"
@@ -82,7 +90,9 @@ def runs_geak_interface(checkout: Path) -> bool:
 def geak_prompt(spec: AgentSpec, checkout: Path) -> str:
     """What the onboarding model is told of the GEAK ``checkout`` for ``spec``."""
 
-    return GEAK_PROMPT.format(runner=RUNNER, handoff=HANDOFF_FILE, runs=checkout / RUN_DIR, launch=_launch(spec))
+    return GEAK_PROMPT.format(
+        runner=RUNNER, handoff=HANDOFF_FILE, runs=checkout / RUN_DIR, launch=_launch(spec, checkout)
+    )
 
 
 def with_geak_interface(manifest: AgentManifest, spec: AgentSpec, checkout: Path) -> AgentManifest:
@@ -95,7 +105,7 @@ def with_geak_interface(manifest: AgentManifest, spec: AgentSpec, checkout: Path
         manifest,
         config_file=HANDOFF_FILE,
         config={**given, **seeded},
-        launch=_launch(spec),
+        launch=_launch(spec, checkout),
         resume="",
         keep=KeepSignal(RESULT_FILE, "accepted_config"),
         config_source=RESULT_CONFIG,
@@ -104,14 +114,61 @@ def with_geak_interface(manifest: AgentManifest, spec: AgentSpec, checkout: Path
     )
 
 
-def _launch(spec: AgentSpec) -> str:
+def _launch(spec: AgentSpec, checkout: Path) -> str:
     """GEAK's command, its budget the time left to ``spec``'s deadline each time it starts, a restart after a crash
     included, at most :data:`MAX_BUDGET_SECONDS` and at least a second: GEAK reads a budget below 1 as none and runs
     its own default."""
 
     left = f"(left = {int(spec.deadline)} - $(date +%s))"
     budget = f"$(( {left} > {MAX_BUDGET_SECONDS} ? {MAX_BUDGET_SECONDS} : left > 1 ? left : 1 ))"
-    return f"{shlex.join(['python3', RUNNER, HANDOFF_FILE, RESULT_FILE])} --timeout-s {budget}"
+    command = f"{shlex.join(['python3', RUNNER, HANDOFF_FILE, RESULT_FILE])} --timeout-s {budget}"
+    if spec.shared:
+        lines = (checkout / RUNNER).read_text(encoding=_ENCODING, errors="replace").splitlines()
+        if f"SEARCH_CHECKPOINT_VERSION = {_SEARCH_VERSION}" in lines:
+            return command + _CHECKPOINT
+    return command
+
+
+def checkpointed(manifest: AgentManifest) -> bool:
+    """Only the shared GEAK command has a handback protocol, separate from crash recovery."""
+    return manifest.config_source == RESULT_CONFIG and manifest.launch.endswith(_CHECKPOINT)
+
+
+def resume_search(manifest: AgentManifest) -> str:
+    """Keep the original command's absolute timeout calculation."""
+    return manifest.launch.removesuffix(_CHECKPOINT) + _RESUME
+
+
+@dataclass(frozen=True)
+class GeakPause:
+    """A scheduler pause, not a keep. GEAK verifies the checkpoint and handoff before consuming the marker."""
+
+    deadline: float
+    eval_dir: Path
+    digest: str
+
+    @classmethod
+    def read(cls, checkout: Path) -> GeakPause | None:
+        marker = checkout / PAUSE_FILE
+        try:
+            if (checkout / RESULT_FILE).exists() or not stat.S_ISREG(marker.lstat().st_mode):
+                return None
+            data = json.loads(marker.read_text(encoding=_ENCODING))
+            if not isinstance(data, dict) or data.get("status") != "paused":
+                return None
+            if type(data["version"]) is not int or data["version"] != _SEARCH_VERSION:
+                return None
+            digest, deadline = data["checkpoint_sha256"], data["deadline"]
+            if not re.fullmatch("[0-9a-f]{64}", digest):
+                return None
+            if type(deadline) not in (int, float) or not math.isfinite(deadline) or deadline <= 0:
+                return None
+            run = Path(data["eval_dir"])
+            if not run.is_absolute() or not run.is_dir() or (checkout / RUN_DIR).resolve() not in run.resolve().parents:
+                return None
+            return cls(deadline, run, digest)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, RuntimeError):
+            return None
 
 
 GEAK_PROMPT = """
@@ -126,14 +183,18 @@ and "snapshots". Make "install" ready everything that command needs.
 
 __all__ = [
     "GEAK_PROMPT",
+    "GeakPause",
     "HANDOFF_FILE",
     "MAX_BUDGET_SECONDS",
+    "PAUSE_FILE",
     "RESULT_CONFIG",
     "RESULT_FILE",
     "RESULT_SCHEMA",
     "RUN_DIR",
     "RUNNER",
+    "checkpointed",
     "geak_prompt",
+    "resume_search",
     "runs_geak_interface",
     "with_geak_interface",
 ]
