@@ -26,8 +26,9 @@ venv/
 trace_rank*.json
 .rocprofv3/
 
-# Optimization run artifacts (runtime per-session output; ignored).
-benchmarks/
+# Optimization run artifacts (runtime per-session output; ignored). The folder is ignored at the root alone: a
+# folder of that name below it may be a tracked one (the engine's own, in hyperloom/campaign).
+/benchmarks/
 optimization_report.md
 /bench.py
 
