@@ -3,11 +3,10 @@
 
 """Where a checkout of the repository holds this app's packages, and where a process imports them from.
 
-The app is three import packages (:data:`PACKAGES`). A checkout holds each in a folder of packages: ``src``,
-``examples/agentx``, or a folder one or two levels below ``hyperloom`` at the checkout's root
-(``hyperloom/<folder>/<package>``, ``hyperloom/<folder>/<folder>/<package>``). ``examples/agentx`` is asked by
-its name: no other folder of ``examples`` is a folder of packages. An installed copy holds the three side by side
-in one folder, and so does a checkout that keeps them all in ``src``.
+The app is three import packages (:data:`PACKAGES`). A checkout holds each in a folder of packages: ``src``, or a
+folder one or two levels below ``hyperloom`` at the checkout's root (``hyperloom/<folder>/<package>``,
+``hyperloom/<folder>/<folder>/<package>``). An installed copy holds the three side by side in one folder, and so
+does a checkout that keeps them all in ``src``.
 
 Code that starts a process which must import the app from the tree this process runs gives it
 :func:`import_roots`, not the one folder its own package is in: that folder need not hold the others.
@@ -26,17 +25,15 @@ PACKAGES = ("hyperloom", "hyperloom_common", "inference_suite")
 #: The file a checkout has at its root.
 ROOT_FILE = "pyproject.toml"
 _SOURCE = "src"
-#: The one folder of ``examples`` that holds packages, as the folders from the checkout's root down.
-_EXAMPLE = ("examples", "agentx")
 _FRAME = "hyperloom"
 _PACKAGE_FILE = "__init__.py"
 
 
 def package_dir(tree: Path, name: str) -> Path | None:
-    """The folder of the package ``name`` in the checkout ``tree``: ``src/<name>``, else
-    ``examples/agentx/<name>``, else the first ``hyperloom/<folder>/<name>``, else the first
-    ``hyperloom/<folder>/<folder>/<name>``; ``None`` when the checkout holds no such package. Only a folder with
-    an ``__init__.py`` is a package, so the folder ``hyperloom`` at a checkout's root is none."""
+    """The folder of the package ``name`` in the checkout ``tree``: ``src/<name>``, else the first
+    ``hyperloom/<folder>/<name>``, else the first ``hyperloom/<folder>/<folder>/<name>``; ``None`` when the
+    checkout holds no such package. Only a folder with an ``__init__.py`` is a package, so the folder
+    ``hyperloom`` at a checkout's root is none."""
     for folder in _places(Path(tree)):
         if (folder / name / _PACKAGE_FILE).is_file():
             return folder / name
@@ -44,10 +41,9 @@ def package_dir(tree: Path, name: str) -> Path | None:
 
 
 def _places(tree: Path) -> Iterator[Path]:
-    """Where the checkout ``tree`` may keep a package, in the order they are asked: ``src``,
-    ``examples/agentx``, each folder of ``hyperloom``, then each folder of those."""
+    """Where the checkout ``tree`` may keep a package, in the order they are asked: ``src``, each folder of
+    ``hyperloom``, then each folder of those."""
     yield tree / _SOURCE
-    yield tree.joinpath(*_EXAMPLE)
     below = _folders(tree / _FRAME)
     yield from below
     for folder in below:

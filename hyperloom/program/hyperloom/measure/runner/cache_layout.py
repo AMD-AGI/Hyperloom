@@ -47,12 +47,11 @@ for 3.14); every other version uses ``runner.lock`` there. The entry's lock is t
 ``source.tar``), which the manifest pins, so the builder and the sandbox always pick the same file. The sandbox also
 refuses an entry whose wheels are for another Python than its own interpreter.
 
-Where a source keeps its packages is read from that source. A commit's tree keeps each package in ``src``, in
-``examples/agentx`` or in a directory one or two levels below ``hyperloom``, and the locks are in the suite's own
-directory wherever that is (:func:`lock_file`); the paths above are those of a tree that keeps the suite in ``src``.
-The directories the runner imports the app from are the ones the unpacked source keeps packages in
-(:func:`source_packages`), so an entry is read by the layout of its own commit, whatever the layout of the commit that
-reads it.
+Where a source keeps its packages is read from that source. A commit's tree keeps each package in ``src`` or in a
+directory one or two levels below ``hyperloom``, and the locks are in the suite's own directory wherever that is
+(:func:`lock_file`); the paths above are those of a tree that keeps the suite in ``src``. The directories the runner
+imports the app from are the ones the unpacked source keeps packages in (:func:`source_packages`), so an entry is read
+by the layout of its own commit, whatever the layout of the commit that reads it.
 
 This module is the script's checker as well: the start-up script embeds this file's text and runs it with the sandbox's
 own interpreter before it does anything else, so it uses nothing but the standard library and runs on every Python a
@@ -80,7 +79,6 @@ __all__ = [
     "BOOTSTRAP_NAME",
     "CACHE_ENV",
     "DEFAULT_CACHE_DIR",
-    "EXAMPLE_DIR",
     "FRAME_DIR",
     "LOCAL_SOURCE_DIR",
     "LOCAL_WHEELS_DIR",
@@ -140,13 +138,11 @@ SDISTS_DIR = "sdists"
 LOCK_FILE = "src/inference_suite/runner.lock"
 _RUNNER_LOCK = "runner.lock"
 _VERSION_LOCK = "runner-cp{digits}.lock"
-#: The app's packages, and where a source tree keeps a package: in :data:`PACKAGES_DIR`, in :data:`EXAMPLE_DIR`, or
-#: one or two directories below :data:`FRAME_DIR`. :data:`EXAMPLE_DIR` is asked by its name: no other directory of
-#: ``examples`` holds packages. The rule of ``hyperloom_common.checkout``, which this file cannot import: it is run
-#: alone. The start-up script follows the same rule for the source it unpacked, and takes the four from here.
+#: The app's packages, and where a source tree keeps a package: in :data:`PACKAGES_DIR`, or one or two directories
+#: below :data:`FRAME_DIR`. The rule of ``hyperloom_common.checkout``, which this file cannot import: it is run alone.
+#: The start-up script follows the same rule for the source it unpacked, and takes the three from here.
 PACKAGES = ("hyperloom", "hyperloom_common", "inference_suite")
 PACKAGES_DIR = "src"
-EXAMPLE_DIR = "examples/agentx"
 FRAME_DIR = "hyperloom"
 _SUITE = "inference_suite"
 #: The file that makes a directory a package.
@@ -271,13 +267,13 @@ def _directories(parent: Path) -> list[Path]:
 
 
 def _package_dir(source: Path, name: str) -> Path | None:
-    """The directory of the package ``name`` in the source tree ``source``: ``src/<name>``, else
-    ``examples/agentx/<name>``, else the first ``hyperloom/<directory>/<name>``, else the first
-    ``hyperloom/<directory>/<directory>/<name>``; ``None`` when the tree has no such package. Only a directory with an
-    ``__init__.py`` is a package, so the directory ``hyperloom`` at a tree's root is none."""
+    """The directory of the package ``name`` in the source tree ``source``: ``src/<name>``, else the first
+    ``hyperloom/<directory>/<name>``, else the first ``hyperloom/<directory>/<directory>/<name>``; ``None`` when the
+    tree has no such package. Only a directory with an ``__init__.py`` is a package, so the directory ``hyperloom`` at
+    a tree's root is none."""
     below = _directories(source / FRAME_DIR)
     deeper = (directory for parent in below for directory in _directories(parent))
-    for directory in (source / PACKAGES_DIR, source / EXAMPLE_DIR, *below, *deeper):
+    for directory in (source / PACKAGES_DIR, *below, *deeper):
         if (directory / name / _PACKAGE_FILE).is_file():
             return directory / name
     return None

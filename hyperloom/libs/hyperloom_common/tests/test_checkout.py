@@ -41,14 +41,8 @@ IN_DEEPER = {
     "hyperloom_common": "src",
     "inference_suite": "hyperloom/workload/agentx",
 }
-#: One package in ``examples/agentx``, the others below ``hyperloom``.
-IN_EXAMPLE = {
-    "hyperloom": "hyperloom/program",
-    "hyperloom_common": "hyperloom/libs",
-    "inference_suite": "examples/agentx",
-}
 LAYOUTS = pytest.mark.parametrize(
-    "places", [IN_SRC, IN_FRAME, IN_BOTH, IN_DEEPER, IN_EXAMPLE], ids=["src", "frame", "both", "deeper", "example"]
+    "places", [IN_SRC, IN_FRAME, IN_BOTH, IN_DEEPER], ids=["src", "frame", "both", "deeper"]
 )
 
 
@@ -129,22 +123,9 @@ def test_what_is_three_folders_down_or_inside_a_package_is_no_package_of_the_che
     assert package_roots(tree) == (tree / "hyperloom" / "program",)
 
 
-def test_a_package_in_examples_agentx_is_asked_after_src_and_before_hyperloom_s_folders(tmp_path: Path) -> None:
-    tree = _checkout(tmp_path / "tree", IN_EXAMPLE)
-    example, frame = tree / "examples" / "agentx", tree / "hyperloom"
-
-    assert package_dir(tree, "inference_suite") == example / "inference_suite"
-    assert package_roots(tree) == (frame / "program", frame / "libs", example)
-    # A package of that name below hyperloom is asked after it, and one in src before it.
-    _packages(tree, {"inference_suite": "hyperloom/workload/agentx"})
-    assert package_dir(tree, "inference_suite") == example / "inference_suite"
-    _packages(tree, {"inference_suite": "src"})
-    assert package_dir(tree, "inference_suite") == tree / "src" / "inference_suite"
-
-
-@pytest.mark.parametrize("folder", ["examples", "examples/custom-workload", "examples/agentx/more", "other/agentx"])
-def test_no_other_folder_of_examples_is_a_folder_of_packages(tmp_path: Path, folder: str) -> None:
-    # examples/agentx is asked by its name: what else examples holds is no package of the checkout.
+@pytest.mark.parametrize("folder", ["examples", "examples/agentx", "examples/custom-workload", "examples/agentx/more"])
+def test_no_folder_of_examples_is_a_folder_of_packages(tmp_path: Path, folder: str) -> None:
+    # The rule names no folder of examples: what examples holds is no package of the checkout.
     tree = _checkout(tmp_path / "tree", {"hyperloom_common": "hyperloom/libs"})
     _packages(tree, {"hyperloom": folder})
 

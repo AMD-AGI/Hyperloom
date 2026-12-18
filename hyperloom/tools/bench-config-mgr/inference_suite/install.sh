@@ -16,13 +16,12 @@ fi
 package_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 import_path="$package_root"
 
-# The directories the checkout $1 may keep a package in, in the order they are asked: src/, examples/agentx/, each
-# directory of hyperloom/, then each directory of those. examples/agentx/ is asked by its name: no other directory
-# of examples/ holds a package. A directory that is a package itself is none, and nothing inside a package is one.
+# The directories the checkout $1 may keep a package in, in the order they are asked: src/, each directory of
+# hyperloom/, then each directory of those. A directory that is a package itself is none, and nothing inside a
+# package is one.
 places() {
     local below deeper
     printf '%s\n' "$1/src"
-    printf '%s\n' "$1/examples/agentx"
     [ ! -f "$1/hyperloom/__init__.py" ] || return 0
     for below in "$1"/hyperloom/*; do
         [ -d "$below" ] && [ ! -f "$below/__init__.py" ] || continue

@@ -74,9 +74,6 @@ _CONTRACT = "importlinter:contract:"
 _UNIT_KEYS = ("layers", "modules")
 _MODULE_NAME = re.compile(r"[A-Za-z_][\w.]*")
 _SRC = "src"
-#: The one folder of ``examples`` that holds packages, as its folders from the root down. It is asked by its
-#: name, as the tree's folder rule asks it.
-_EXAMPLE = ("examples", "agentx")
 #: The folder the tree keeps its other packages below, and how many folders deep one may lie there: the tree's
 #: folder rule (``hyperloom_common.checkout``), which a test holds this reading of it to.
 _FRAME = "hyperloom"
@@ -158,9 +155,9 @@ class Packages:
         return next((u for u in self.units if module == u or module.startswith(u + ".")), None)
 
     def module_of(self, path: str) -> str:
-        """The dotted module a repository path imports as. A root package lies in ``src``, in
-        ``examples/agentx``, or one or two folders below ``hyperloom``, and the folders above it are no part of
-        its modules' names. A path that lies in none of those places is named as it lies."""
+        """The dotted module a repository path imports as. A root package lies in ``src``, or one or two folders
+        below ``hyperloom``, and the folders above it are no part of its modules' names. A path that lies in neither
+        place is named as it lies."""
         parts = list(Path(path).with_suffix("").parts)
         parts = parts[self._folders_above(parts) :]
         if len(parts) > 1 and parts[-1] == _INIT:
@@ -171,8 +168,6 @@ class Packages:
         """How many leading folders of a path's ``parts`` stand above the root package the file belongs to."""
         if parts[:1] == [_SRC]:
             return 1
-        if tuple(parts[: len(_EXAMPLE)]) == _EXAMPLE:
-            return len(_EXAMPLE)
         if parts[:1] == [_FRAME]:
             for depth in _FRAME_DEPTHS:
                 if len(parts) > depth + 1 and parts[depth + 1] in self.roots:

@@ -135,12 +135,9 @@ def test_unreadable_contracts_are_an_error_not_an_empty_unit_list() -> None:
         ("hyperloom/work/kind/pkg/top/mod.py", "pkg.top.mod"),
         ("hyperloom/work/kind/pkg/__init__.py", "pkg"),
         ("hyperloom/program/hyperloom/top/mod.py", "hyperloom.top.mod"),
-        ("examples/agentx/pkg/top/mod.py", "pkg.top.mod"),
-        ("examples/agentx/inference_suite/__init__.py", "inference_suite"),
         ("scripts/tool.py", "scripts.tool"),
         ("hyperloom/a/b/c/pkg/mod.py", "hyperloom.a.b.c.pkg.mod"),
-        ("examples/other/pkg/mod.py", "examples.other.pkg.mod"),
-        ("docs/examples/agentx/pkg/mod.py", "docs.examples.agentx.pkg.mod"),
+        ("examples/agentx/pkg/mod.py", "examples.agentx.pkg.mod"),
     ],
     ids=[
         "in_src",
@@ -149,12 +146,9 @@ def test_unreadable_contracts_are_an_error_not_an_empty_unit_list() -> None:
         "two_folders_below_hyperloom",
         "the_package_itself_two_folders_below",
         "a_package_named_as_the_folder_above_it",
-        "in_examples_agentx",
-        "the_package_itself_in_examples_agentx",
         "no_package_of_the_tree",
         "three_folders_below_is_not_where_a_package_lies",
-        "another_folder_of_examples_is_not_where_a_package_lies",
-        "a_folder_agentx_elsewhere_is_not_where_a_package_lies",
+        "a_folder_of_examples_is_not_where_a_package_lies",
     ],
 )
 def test_a_module_is_named_from_the_folder_that_holds_its_package(path: str, module: str) -> None:
@@ -164,8 +158,8 @@ def test_a_module_is_named_from_the_folder_that_holds_its_package(path: str, mod
 
 @pytest.mark.parametrize(
     "place",
-    ["src", "examples/agentx", "hyperloom/libs", "hyperloom/work/kind"],
-    ids=["src", "examples_agentx", "one_folder_below_hyperloom", "two_folders_below_hyperloom"],
+    ["src", "hyperloom/libs", "hyperloom/work/kind"],
+    ids=["src", "one_folder_below_hyperloom", "two_folders_below_hyperloom"],
 )
 def test_a_package_in_each_place_the_folder_rule_finds_one_is_named_as_it_is_imported(
     tmp_path: Path, place: str
