@@ -12,7 +12,7 @@ for _path in (
     _repo_root,
     os.path.join(_repo_root, "hyperloom", "program"),
     os.path.join(_repo_root, "hyperloom", "libs"),
-    os.path.join(_repo_root, "examples", "agentx"),
+    os.path.join(_repo_root, "hyperloom", "tools", "bench-config-mgr"),
 ):
     if os.path.isdir(_path):
         sys.path.insert(0, _path)

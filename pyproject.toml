@@ -58,7 +58,7 @@ hosted = [
     "e2b>=2.53.1,<3",
 ]
 # The measurement runner inside a sealed sandbox: it reads the YAML config and signs its result manifest. The sealed
-# runner installs ``examples/agentx/inference_suite/runner.lock``, this list compiled with hashes, and never resolves this list
+# runner installs ``hyperloom/tools/bench-config-mgr/inference_suite/runner.lock``, this list compiled with hashes, and never resolves this list
 # itself.
 # The framework stack (torch, triton, sglang, aiter) is the framework image's and must not be listed here.
 #
@@ -136,7 +136,7 @@ arbor = "hyperloom.specialist.arbor_adapter:ADAPTER"
 include-package-data = false
 
 [tool.setuptools.packages.find]
-where = ["hyperloom/program", "hyperloom/libs", "examples/agentx"]
+where = ["hyperloom/program", "hyperloom/libs", "hyperloom/tools/bench-config-mgr"]
 # Test trees are not part of the distribution: their fixture data is not
 # package-data, so a shipped copy could never run. Singular/gerund spellings
 # are covered too; test_packaging_lint.py fails if a new one escapes.
@@ -153,12 +153,6 @@ exclude = [
     "*.testing.*",
     "testing",
     "testing.*",
-    # The recorded answers the bench's tests read (examples/agentx/recorded) are
-    # no package. The folder holds no Python and is in a folder of packages, so
-    # unnamed here it is taken for a namespace package and its name is written
-    # into the wheel's top_level.txt.
-    "recorded",
-    "recorded.*",
 ]
 
 [tool.setuptools.data-files]
@@ -223,21 +217,16 @@ inference_suite = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 # One recursive glob covers every package's tests/ directory under hyperloom/ --
-# every package alike. The inference_suite package is in examples/agentx, which
-# has an entry of its own.
-# The order of the entries is the order the suite runs in: that package's tests
-# run after the others' and before the scripts'. Do not sort or merge the
-# entries.
+# every package alike.
 # ``scripts/tests`` is listed separately because the operator scripts sit
 # outside the package on purpose -- they have to run on hosts with no Hyperloom
-# install -- so the globs above cannot reach them, and without this line their
+# install -- so the glob above cannot reach them, and without this line their
 # tests are collected by nobody and fail in silence.
 testpaths = [
     "hyperloom/**/tests",
-    "examples/agentx/**/tests",
     "scripts/tests",
 ]
-pythonpath = ["hyperloom/program", "hyperloom/libs", "examples/agentx", ".", "scripts"]
+pythonpath = ["hyperloom/program", "hyperloom/libs", "hyperloom/tools/bench-config-mgr", ".", "scripts"]
 markers = [
     "targeted_build_e2e: end-to-end tests that run a real AITER compile on a ROCm host; skip with '-m \"not targeted_build_e2e\"' in CI.",
     "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"' in CI.",
@@ -253,7 +242,7 @@ relative_files = true
 source = [
     "hyperloom/libs/hyperloom_common",
     "hyperloom/program/hyperloom",
-    "examples/agentx/inference_suite",
+    "hyperloom/tools/bench-config-mgr/inference_suite",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
 # live-serving plumbing that is covered end-to-end rather than by unit tests.
@@ -272,7 +261,7 @@ omit = [
     # quantization_agent CLI driver (argparse entrypoint).
     "hyperloom/program/hyperloom/agents/quantization/cli.py",
     # lm-eval model class, imported only inside the eval process; CI does not install lm-eval.
-    "examples/agentx/inference_suite/eval/model.py",
+    "hyperloom/tools/bench-config-mgr/inference_suite/eval/model.py",
     # Operator CLIs, not library code.
     "hyperloom/program/hyperloom/host_setup/check.py",
 ]
@@ -471,7 +460,7 @@ exclude = ["**/*.md", "**/*.rst"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["hyperloom/libs/hyperloom_common", "hyperloom/program/hyperloom", "examples/agentx/inference_suite"]
+files = ["hyperloom/libs/hyperloom_common", "hyperloom/program/hyperloom", "hyperloom/tools/bench-config-mgr/inference_suite"]
 exclude = [
     ".*/tests/.*",
     "build",
