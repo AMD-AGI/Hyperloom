@@ -35,15 +35,16 @@ package becomes part of `hyperloom`. A combo whose baseline does not serve is re
 record for `--reference-script`. Multi-branch sessions gain a GPU power budget, declared GPU settings every test is
 held to (with `--apply-gpu-power-settings` to set the power cap and performance level), `--extend-hours` on resume, a
 local start without a named image, specialists on the DeepSeek Harness or on Codex with a kept conversation, and the
-compiled-code cache on hosted runners. New session targets are AMD Loom (`--framework loom`), xDiT and an operator's
-own checkout and script (`--framework custom`), and `hyperloom inspect` serves a read-only view of a session; GEAK
-runs only on an autonomous branch, and bare-metal source builds go under `/opt/hyperloom`. TraceLens, the global
-Experience KB, the short-prompt consistency check and the session dashboard are removed, as are multi-node
-optimization and Slurm support; the `INFERENCE_OPTIMIZER_*` variables are renamed `HYPERLOOM_*`, about 125 unread
-variables are dropped, and boolean switches, credentials and GPU masks each follow one rule everywhere. The validated
-stacks move to SGLang 1.0.0 and vLLM 0.35.0 (ROCm 10.1). A session is resumed only by the release that wrote it, a
-session directory `hyperloom optimize` wrote is read by nothing, and many options, environment variables, module paths
-and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-from-121) for migration steps.
+compiled-code cache on hosted runners. New session targets are xDiT and an operator's own checkout and script
+(`--framework custom`), a round can serve an AMD Loom model package (`--framework loom`), and `hyperloom inspect`
+serves a read-only view of a session; GEAK runs only on an autonomous branch, and bare-metal source builds go under
+`/opt/hyperloom`. TraceLens, the global Experience KB, the short-prompt consistency check and the session dashboard
+are removed, as are multi-node optimization and Slurm support; the `INFERENCE_OPTIMIZER_*` variables are renamed
+`HYPERLOOM_*`, about 125 unread variables are dropped, and boolean switches, credentials and GPU masks each follow one
+rule everywhere. The validated stacks move to SGLang 1.0.0 and vLLM 0.35.0 (ROCm 10.1). A session is resumed only by
+the release that wrote it, a session directory `hyperloom optimize` wrote is read by nothing, and many options,
+environment variables, module paths and report fields move; see the [upgrade
+guide](reference/upgrade.md#upgrading-from-121) for migration steps.
 
 ### Added
 
@@ -115,10 +116,10 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
   relative to its component's upstream repository and numbered in the order they apply; it exits 0 only when the combo
   is enabled. A record written after patches, installed files or setup commands were left in place lists them under
   `unexpressed`; a multi-branch session that starts from it marks its recipes incomplete and writes none back to the
-  Recipe KB (`incomplete_recipe`). A credential-named variable of the launch is written as its sha256 only. Before, a
-  combo could be repaired only inside a `hyperloom optimize` session, and a multi-branch session whose baseline failed
-  ended in PRELUDE with nothing to repair it. The command opens no session breakdown and resumes nothing. See
-  [Repairing a combo first](how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement).
+  Recipe KB (`incomplete_recipe`). `HF_TOKEN` in the launch is written as its sha256 only. Before, a combo could be
+  repaired only inside a `hyperloom optimize` session, and a multi-branch session whose baseline failed ended in
+  PRELUDE with nothing to repair it. The command opens no session breakdown and resumes nothing. See [Repairing a
+  combo first](how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement).
 
 - **`hyperloom enablement` installs another framework or dependency version, or a compiled build, and hands the combo
   over with what rebuilds its environment.** A round may ask for a version (`needs_runtime`) or for a build of aiter,
@@ -375,8 +376,9 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
   `hyperloom_multibranch` package is gone and its modules are `hyperloom`'s (`hyperloom_multibranch.scheduling` is
   `hyperloom.scheduling`, but the modules a session is built from are `hyperloom.session`'s,
   `hyperloom_multibranch.cli` is `hyperloom.cli.session`, the former `hyperloom.cli` module is `hyperloom.cli.main`,
-  and `hyperloom.launch.session_base` is `hyperloom.launch.frozen_base`); `hyperloom.inference_optimizer`,
-  `hyperloom.orchestrator` and `hyperloom.multibranch_entry` are deleted, and the bubblewrap probe is `python -I -m
+  and `hyperloom_multibranch.scheduling.session_base` is `hyperloom.session.base`, with the frozen base launch in
+  `hyperloom.launch.frozen_base`); `hyperloom.inference_optimizer`, `hyperloom.orchestrator` and
+  `hyperloom.multibranch_entry` are deleted, and the bubblewrap probe is `python -I -m
   hyperloom.common.isolation.bwrap probe`. No old module path is forwarded: `python -m hyperloom_multibranch` prints
   `No module named hyperloom_multibranch`, and a `rebuild.sh` an earlier `hyperloom enablement` wrote fails at its
   last line. The `hyperloom` and `hyperloom-multibranch` commands, their options and output, the files a session
@@ -458,12 +460,13 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
   names, else `inferencex` (`agentx` when `HYPERLOOM_AGENTX` is on) on the framework whose package this machine holds;
   the TP and EP the session's base launch resolves to on this machine's cards; ISL/OSL 1024 and CONC 64 (an AgentX
   workload still requires `--conc`); the precision the checkpoint's `config.json` names; the GPU type of this
-  machine's cards. A value that cannot be told exits 2 naming the option to give. Every command but `hosted run` and
-  `review` now fills what its shell leaves unset from the checkout's `.env` and the kernel-agent env file, so
-  `HYPERLOOM_KB_*`, `KB_STORE_*` and `GITHUB_TOKEN` there take effect. **Breaking:** before it creates the session
-  directory, a session (but `conc-sweep`) exits 1 when its LLM credentials pair one provider's key with the other's
-  endpoint or leave no usable endpoint and key, and, when its roles run on Claude, when the gateway's model catalog
-  cannot be read or does not list `CLAUDE_MODEL`. See
+  machine's cards (for a card its driver names by its family alone, such as `AMD Radeon Graphics`, the label its gfx
+  target is filed under, with a warning). A value that cannot be told exits 2 naming the option to give. Every command
+  but `hosted run` and `review` now fills what its shell leaves unset from the checkout's `.env` and the kernel-agent
+  env file, so `HYPERLOOM_KB_*`, `KB_STORE_*` and `GITHUB_TOKEN` there take effect. **Breaking:** before it creates
+  the session directory, a session (but `conc-sweep`) exits 1 when its LLM credentials pair one provider's key with
+  the other's endpoint or leave no usable endpoint and key, and, when its roles run on Claude, when the gateway's
+  model catalog cannot be read or does not list `CLAUDE_MODEL`. See
   [Upgrade](reference/upgrade.md#required-hyperloom-multibranch-reads-env-and-checks-the-llm-credentials-and-model).
 
 - **One rule decides which variables are credentials, and children inherit none but `HF_TOKEN`.** **Breaking:**
@@ -556,11 +559,11 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
   everywhere (KB identity, enablement builds, quantization; it reached only provenance and native builds) and
   `GFX_ARCH` is not read; a session module reads `FRAMEWORK` through `framework_registry.session_framework()`, which
   refuses it unset instead of assuming SGLang. `--framework-path` (and `--benchmark-scripts-dir`, `--xdit-model-name`)
-  beats a stale `<FW>_REPO_PATH` / `<FW>_DIR` on a fresh launch, and a resume keeps the recorded root; a
-  `LLAMACPP_REPO_PATH` / `LLAMACPP_DIR` checkout now builds. `FRAMEWORK_VERSION` reaches the provenance fingerprint
-  and `SGLANG_VERSION` / `VLLM_VERSION` reach `framework_version`, so they agree. Forge and the targeted vLLM build
-  take the ROCm root as native recipes do: first non-blank of `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH`, `HIP_PATH`, else
-  `/opt/rocm`. `AITER_ROOT_DIR` keeps aiter's meaning (its build root) in the Forge GEMM tuner. See
+  beats a stale `<FW>_REPO_PATH` / `<FW>_DIR` on a fresh launch, and a resume keeps the recorded root.
+  `FRAMEWORK_VERSION` reaches the provenance fingerprint and `SGLANG_VERSION` / `VLLM_VERSION` reach
+  `framework_version`, so they agree. Forge and the targeted vLLM build take the ROCm root as native recipes do: first
+  non-blank of `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH`, `HIP_PATH`, else `/opt/rocm`. `AITER_ROOT_DIR` keeps aiter's
+  meaning (its build root) in the Forge GEMM tuner. See
   [Upgrade](reference/upgrade.md#required-framework-version-and-gfx-target-settings).
 
 - **A hosted grant states all four totals or `max_runtime_sec` alone.** **Breaking:** `HYPERLOOM_GRANT_LIMITS` states
@@ -752,9 +755,9 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
   protocols and the test-only `to_dict`/`from_dict` methods are removed, and a malformed schema ref is refused. See
   [Upgrade](reference/upgrade.md#required-the-experience-kb-sdk-publishes-a-complete-experience-in-one-call).
 
-- **The agent runtime is part of `hyperloom.specialist`.** **Breaking** for out-of-tree Python:
-  `hyperloom.agent_runtime` is gone; its launch modules are `hyperloom.specialist.launch` and each backend's launch
-  code is its own module under `hyperloom.specialist.backends` (`base`, `cli_config`, `claude`, `codex`, `dsh`).
+- **The agent runtime is part of `hyperloom.specialist`.** **Breaking** for out-of-tree Python: the launch modules of
+  `hyperloom.orchestrator.specialists` are `hyperloom.specialist.launch`'s, and each backend's launch code is its own
+  module under `hyperloom.specialist.backends` (`base`, `cli_config`, `claude`, `codex`, `dsh`).
   `hyperloom.agents.framework` is removed (`hyperloom.build_runtime.isolation`,
   `hyperloom.toolbox.tools.github_search`), and `hyperloom.sandbox` no longer re-exports `hyperloom.sandbox.socket`.
   Persisted names are unchanged. See
@@ -767,9 +770,9 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
   `hyperloom.rounds`, `.launch_credentials` to `hyperloom.launch` and `.bringup` to
   `hyperloom.enablement.bringup.boot_observation`; the roofline ceiling is `decode_ceiling_tok_per_sec`;
   `AnthropicCompletionRequest` and `aanthropic_completion` are in `hyperloom_common.llm.claude_oneshot`;
-  `hyperloom.rounds.stop_attribution` is `round_stops`; the rejection codes are `RejectionCode` members; the `MB_`
-  code constants drop the prefix (the `"MB_*"` policy keys stay); and many internal names moved or went. See
-  [Upgrade](reference/upgrade.md#required-hyperloom_common-names-moved-or-removed),
+  `hyperloom.orchestrator.actions.stop_attribution` is `hyperloom.rounds.round_stops`; the rejection codes are
+  `RejectionCode` members; the `MB_` code constants drop the prefix (the `"MB_*"` policy keys stay); and many internal
+  names moved or went. See [Upgrade](reference/upgrade.md#required-hyperloom_common-names-moved-or-removed),
   [Upgrade](reference/upgrade.md#required-hyperloomcommon-enablement-and-roofline-names-moved-or-removed),
   [Upgrade](reference/upgrade.md#required-inference_suite-measure-and-round-names-moved-or-removed) and
   [Upgrade](reference/upgrade.md#required-session-scheduling-toolbox-sandbox-and-blackboard-names-moved-or-removed).
@@ -783,10 +786,6 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
 - **The round library is `hyperloom.rounds`.** Its log lines name the logger `hyperloom.rounds.<module>` instead of
   `hyperloom.orchestrator.actions.executors._<module>`, and out-of-tree Python must import its modules from
   `hyperloom.rounds`. See [Upgrade](reference/upgrade.md).
-
-- **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
-  (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets
-  the same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
 
 - **A hosted campaign spec's `multibranch` fields are checked with the rest of the spec.** The scalar fields of
   `multibranch` are typed by the spec validator and `contracts/campaign_spec.v1.schema.json`: a malformed one is
@@ -844,10 +843,10 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
   `hyperloom-setup`. See [Upgrade](reference/upgrade.md#optional-documentation-pages-that-moved).
 
 - **The workspace's Experience KB service runs as `python -m hyperloom.experience_kb_service`.** `python -m
-  hyperloom.inference_optimizer.experience_kb_service` fails with `No module named ...`; the subcommands, flags,
-  output and default schema are unchanged, and the setup skill generates the new command, so replace the old module
-  path in a script or tooling of your own. The Recipe KB client is the `hyperloom.recipe_kb` package, and both log
-  under their new module names. See
+  hyperloom.inference_optimizer.experience_kb_service` fails with `No module named ...`; its subcommands but `push`
+  and `pull`, which are removed, keep their flags, output and default schema, and the setup skill generates the new
+  command, so replace the old module path in a script or tooling of your own. The Recipe KB client is the
+  `hyperloom.recipe_kb` package, and both log under their new module names. See
   [Upgrade](reference/upgrade.md#required-the-recipe-kb-client-and-the-workspaces-experience-kb-service-moved-out-of-the-optimizer).
 
 - **The trace analysis package is `hyperloom.trace_analysis`.** Its log lines name the logger
@@ -1067,9 +1066,9 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
 
 - **Dead helpers in `hyperloom.common` are removed.** `hyperloom.common.subprocess_bridge` and
   `.agent_runtime_requirements` are deleted, with about fifty names nothing but their tests called;
-  `HYPERLOOM_CLAUDE_CLI_PATH`, which nothing read, is no longer documented; an unconfined agent sandbox logs the same
-  one WARNING an unconfined specialist launch does. See
-  [Upgrade](reference/upgrade.md#required-the-modules-only-hyperloom-optimize-ran-are-removed).
+  `HYPERLOOM_CLAUDE_CLI_PATH`, which pinned the Claude CLI `hyperloom optimize` ran in 1.2.1, is no longer read, so
+  the Claude CLI must be on `PATH`; an unconfined agent sandbox logs the same one WARNING an unconfined specialist
+  launch does. See [Upgrade](reference/upgrade.md#required-the-modules-only-hyperloom-optimize-ran-are-removed).
 
 - **Python names nothing in Hyperloom called are removed.** No command, flag, setting or session file changes;
   out-of-tree Python that imports one of them fails. Among them: the one-shot `dsh` headless launch of `dsh_launch`
@@ -1232,11 +1231,6 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
   device-ordinal name (`<name>0.csv` … `<name>7.csv`); publishing used to drop it, so a replay served untuned. A
   variant naming a `PYTORCH_TUNABLEOP_FILENAME` not on disk is refused like an `AITER_CONFIG_*` one.
 
-- **A multi-branch harness specialist keeps no tail when it compacts.** It kept a tail of about 16% of the window; a
-  cut never falls between a tool call and its result, and a background job's result arrives many steps after its call,
-  so each compaction summarized only the previous summary and rewrote the cached conversation on every step. A
-  compaction, still at 25% of the model's window, now summarizes everything after the system prompt.
-
 - **A restarted hosted session no longer warns that its runners never found the compiled-code cache warm when earlier
   results did.** The closing warning `jit cache: ... none of the session's N archived test result(s) found the cache
   warm` now judges every result the session's journal accepted, read from the archived manifests' `jit_cache` block,
@@ -1261,13 +1255,6 @@ and report fields move; see the [upgrade guide](reference/upgrade.md#upgrading-f
   an escape TOML refuses). Attribution inherited from `*_CUSTOM_HEADERS` reads no header map from a JSON list and
   skips an empty-named key. See
   [Upgrade](reference/upgrade.md#optional-codex-overrides-and-inherited-attribution-headers).
-
-- **A local `hyperloom run` without `--gpu-type` starts on a card the driver names by its family alone.** Where the
-  driver names the card only `AMD Radeon Graphics` (as in an ATOM image on an MI355X), the session stopped with `the
-  query's board must be a non-empty string`; it now takes the label the card's gfx target is filed under (`mi355x` for
-  gfx950) and logs a warning naming it, since boards that share a gfx target share the label (an unnamed MI350X is
-  taken as `mi355x`). `--gpu-type` overrides it. A gfx target with no label stops at once with `this machine's GPU
-  type cannot be told from its card, ...; pass --gpu-type`.
 
 - **A llama.cpp session builds and serves on an image that installs ROCm as Python packages.** On such an image
   (`vllm/vllm-openai-rocm:v0.34.0-rocm100`, say) there is no `/opt/rocm`: the base build stopped with

@@ -287,7 +287,7 @@ modules fails with `ModuleNotFoundError`.
   lands in the same Repeat Group.
 * `workload_signature` moved from
   `hyperloom.inference_optimizer.breakdown.session_facts` to
-  `hyperloom_multibranch.blackboard.knowledge.breakdown`.
+  `hyperloom.blackboard.knowledge.breakdown`.
 * The wheel no longer ships the breakdown skill
   (`hyperloom/inference_optimizer/breakdown/SKILL.md`) and its JSON contracts,
   the Coordinator's prompt fragments (`hyperloom/orchestrator/prompts/`), or the
@@ -339,9 +339,9 @@ modules fails with `ModuleNotFoundError`.
   `DeclaredPowerSettings.as_record`; and the session-report half of
   `hyperloom.common.isolation.agent_isolation` (`IsolationReport`,
   `agent_isolation_report`, `announce_agent_isolation`,
-  `session_isolation_lines`). `HYPERLOOM_CLAUDE_CLI_PATH` was documented but
-  read only by the removed resolver, so it never chose the Claude CLI; drop it
-  from `.env`. An agent sandbox that runs unconfined now logs the same one
+  `session_isolation_lines`). `HYPERLOOM_CLAUDE_CLI_PATH` pinned the Claude CLI
+  `hyperloom optimize` ran in 1.2.1 and is no longer read: put the Claude CLI on
+  `PATH` and drop the variable from `.env`. An agent sandbox that runs unconfined now logs the same one
   WARNING per process an unconfined specialist launch does (`agents run
   unconfined on this host, as before: ... (<reasons>)`), in place of a line
   naming specialists and sandboxes apart; the session's own start-up WARNING
@@ -480,8 +480,7 @@ specialist children of a session a previous release started, whose command lines
 | `python -I -m hyperloom_common.bwrap probe` | `python -I -m hyperloom.common.isolation.bwrap probe` |
 | `hyperloom_multibranch.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` | `hyperloom.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` |
 | `hyperloom_multibranch.scheduling.settings`, `.reference`, `.layout`, `.clock`, `.manifest`, `.processes`, `.launch_isolation`, `.specialist_reach`, `.peers`, `.local_peers`, `.llm`, `.experience_kb`, `.prelude_reader`, `.requests` | `hyperloom.session.settings` and the same module names under `hyperloom.session` |
-| `hyperloom_multibranch.scheduling.session_base`, `.session_image`, `.session_environment` | `hyperloom.session.base`, `.image`, `.environment` |
-| `hyperloom.launch.session_base` | `hyperloom.launch.frozen_base`: it owns the frozen `base_launch.json`, and `hyperloom.session.base` freezes it |
+| `hyperloom_multibranch.scheduling.session_base`, `.session_image`, `.session_environment` | `hyperloom.session.base`, `.image`, `.environment`; the frozen `base_launch.json` is owned by `hyperloom.launch.frozen_base`, and `hyperloom.session.base` freezes it |
 | `hyperloom_multibranch.scheduling.roster.RosterCaps`, `.BranchKind` | `hyperloom.session.settings.RosterCaps`, `.BranchKind` |
 | `hyperloom_multibranch.cli` | `hyperloom.cli.session` |
 | `hyperloom_multibranch.cli_options`, `.cli_pin_options`, `.cli_power_options` | `hyperloom.cli.options`, `.pin_options`, `.power_options` |
@@ -765,10 +764,10 @@ no longer refuses a credential flag or a signature with no value (`--api-key=`,
 `--api-key` at a line end or before another flag, `?sig=`), a special-token
 flag's value (`--eos-token </s>`) or an empty `*_CUSTOM_HEADERS=""`.
 
-The credential refusal at start-up does not use these new shapes: an `--extra-env`
-pin, a base launch's env and arguments and a launch file's exports holding a
-token id (`GEN_ARGS='--pad-token-id 0 --image-token 32000'`), `--stop-token 2`
-or a signed URL are still accepted. One shape is new to all three: a Hugging
+The credential refusal at start-up does not use these new shapes: in an
+`--extra-env` pin, a base launch's env and a launch file's exports, an env value
+holding a token id (`GEN_ARGS='--pad-token-id 0 --image-token 32000'`),
+`--stop-token 2` or a signed URL is still accepted. One shape is new to all three: a Hugging
 Face token (`hf_` and 30 or more letters and digits) is masked, refused by
 collection and refused as a declared value. What that refusal does refuse is in
 [a launch's declared environment is recorded as written](#required-a-launchs-declared-environment-is-recorded-as-written).
@@ -869,7 +868,7 @@ an old name fails with `ImportError`, `AttributeError` or `TypeError`:
 | `hyperloom.measure.boot_watch.building_module`; `hyperloom.measure.jit.modules.MODULE_BUILD_LIMIT_SEC`, `CKTILE_MODULE_BUILD_LIMIT_SEC`, `module_build_limit_sec`, `is_cktile_module` | `inference_suite.server_log.aiter_build_module` and the same names in `inference_suite.server_log` |
 | `inference_suite.load.inherited_env` | `inference_suite.runtime.server.inherited_env` |
 | `hyperloom.measure.docs.canonical_json` | `hyperloom_common.jsonio.canonical_json` (same bytes) |
-| `hyperloom.rounds.stop_attribution` | `hyperloom.rounds.round_stops`, which also holds `SESSION_TIME_EXHAUSTED_RETURNCODE`, `AGENTX_EARLY_STOP_RETURNCODE` and `AGENTX_EARLY_STOP_ERROR_CLASS` (were in `hyperloom.rounds.subprocess_kill`) |
+| `hyperloom.orchestrator.actions.stop_attribution` | `hyperloom.rounds.round_stops`, which also holds `SESSION_TIME_EXHAUSTED_RETURNCODE`, `AGENTX_EARLY_STOP_RETURNCODE` and `AGENTX_EARLY_STOP_ERROR_CLASS` (were in `hyperloom.orchestrator.actions.executors._subprocess_kill`) |
 | `ORCHESTRATOR_CANCELLED_CLASS`, `ORCHESTRATOR_CANCELLED_RETURNCODE` | `round_stops.RUN_CANCELLED_CLASS`, `RUN_CANCELLED_RETURNCODE` (values `orchestrator_cancelled` and -917 unchanged) |
 | `hyperloom.measure.hosted.STOPPED_RETURNCODE` | `round_stops.RUN_CANCELLED_RETURNCODE` |
 | `hyperloom.measure.failures.AGENTX_EARLY_STOP`, `HOST_GPUS_UNAVAILABLE_REASON` | `round_stops.AGENTX_EARLY_STOP_ERROR_CLASS`, `hyperloom.common.failure_signature.HOST_GPUS_UNAVAILABLE` |
@@ -1120,7 +1119,7 @@ launches and reads through GEAK's `interface/run_e2e.py` (see
   longer writes it. A `GEAK@<sha>` or `InferenceX@<sha>` checkout an earlier
   install left under `HYPERLOOM_CACHE_DIR` is no longer pruned; delete it by
   hand.
-- `HYPERLOOM_CLAUDE_CLI_PATH` is not read: drop it.
+- `HYPERLOOM_CLAUDE_CLI_PATH` is not read: put the Claude CLI on `PATH` and drop it.
 - No command takes `--kernel-optimizer`; passing it is a usage error.
   `KERNEL_OPT_BACKEND_ORDER` is neither exported nor lent from `.env`: drop it.
 - The Recipe KB scope is `tp`, `conc`, `isl` and `osl`; `kernel_optimizer` is
