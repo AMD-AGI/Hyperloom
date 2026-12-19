@@ -14,7 +14,8 @@ as it opens them, in a file of its own under its agent plans (:data:`OPENINGS`):
   those agents', up to the next record: a branch the roster refused is the last of its batch, since EXPLORE
   stops opening at the first refusal;
 - **a mapping branch's shares,** which the fork desk admits by name: the record says the branch and its place
-  (:func:`note_share`).
+  (:func:`note_share`), and the plan the split wrote for that place, which the run that takes the session up
+  gives to an agent whose share never started (:func:`first_shares`).
 
 A place is a component agent's position among the session's component agents, in the agents' order. Which of the
 session's agents are component agents is not asked when a branch opens, which would fetch their sources: the run
@@ -25,7 +26,7 @@ the order of branches alone, so two agents never go on from one branch's work.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
@@ -38,6 +39,7 @@ WARM_DIR = "warm"
 OPENINGS = "openings.jsonl"
 _UTF8 = "utf-8"
 _BEFORE, _AGENTS, _BRANCH, _PLACE = "before", "agents", "branch", "place"
+_PLAN = "plan"
 
 
 def agents_before(entries: Sequence[BranchEntry]) -> int:
@@ -54,12 +56,45 @@ def note_agents(directory: Path, before: int, agents: Sequence[int]) -> None:
         _append(directory, {_BEFORE: before, _AGENTS: list(agents)})
 
 
-def note_share(directory: Path, branch: str, place: int) -> None:
-    """Record that the share branch ``branch`` is the component agent ``place``'s. Nothing is recorded for a share
-    the fork desk refused, which has no branch (``""``)."""
+def note_share(directory: Path, branch: str, place: int, plan: str = "") -> None:
+    """Record that the share branch ``branch`` is the component agent ``place``'s, and the ``plan`` the split
+    wrote for that place when it wrote one. A share the fork desk refused has no branch (``""``): its plan is
+    recorded all the same, and nothing is when it has none. A plan inside the session's agent plans, which hold
+    ``directory``, is recorded by its path from there, so the record holds for a session read at another path."""
 
-    if branch:
-        _append(directory, {_BRANCH: branch, _PLACE: place})
+    row: dict[str, object] = {_BRANCH: branch} if branch else {}
+    if plan:
+        row[_PLAN] = _from(directory.parent, plan)
+    if row:
+        _append(directory, {**row, _PLACE: place})
+
+
+def first_shares(plans_dir: Path, agents: Sequence[str], component: Iterable[int]) -> tuple[str, ...]:
+    """Each of ``agents``' plan, for a run that takes up a session whose map a mapping branch made and opens an
+    agent as at the session's start. A component agent (``component``: their indexes among the agents) gets the
+    plan the last split recorded for its place (:func:`note_share`) when that file is still there, so it opens on
+    its own share of the map that was reviewed and maps nothing again. ``""`` for any other agent, for a place
+    with no plan recorded, and for a plan that is gone: such an agent maps for itself, as with no record."""
+
+    recorded: dict[int, str] = {}
+    for row in _read(plans_dir / WARM_DIR):
+        place, plan = row.get(_PLACE), row.get(_PLAN)
+        if isinstance(place, int) and isinstance(plan, str):
+            recorded[place] = plan
+    shares = [""] * len(agents)
+    for place, agent in enumerate(sorted(component)):
+        if place in recorded and agent < len(shares) and (plans_dir / recorded[place]).is_file():
+            shares[agent] = str(plans_dir / recorded[place])
+    return tuple(shares)
+
+
+def _from(home: Path, plan: str) -> str:
+    """``plan`` as the record keeps it: by its path from ``home`` when it lies inside, else as it is."""
+
+    try:
+        return Path(plan).relative_to(home).as_posix()
+    except ValueError:
+        return plan
 
 
 def lines(directory: Path, entries: Sequence[BranchEntry], component: Sequence[int]) -> list[list[str]]:
@@ -116,4 +151,4 @@ def _append(directory: Path, row: dict) -> None:
     write_shared_text(directory / OPENINGS, "".join(json.dumps(each) + "\n" for each in rows))
 
 
-__all__ = ["OPENINGS", "WARM_DIR", "agents_before", "lines", "note_agents", "note_share"]
+__all__ = ["OPENINGS", "WARM_DIR", "agents_before", "first_shares", "lines", "note_agents", "note_share"]

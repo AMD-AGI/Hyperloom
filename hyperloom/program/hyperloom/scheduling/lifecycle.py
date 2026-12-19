@@ -783,20 +783,20 @@ class Session(SessionPhases):
         for place, (agent, plan) in enumerate(zip(map_for, plans)):
             admission = await self._desk.admit_share(ShareRequest(branch, start_commit, agent, plan))
             answers.append(f"{admission.branch or admission.reason} ({admission.status.value})")
-            # whose share it is, for the run that takes the session up (agent_lines)
-            agent_lines.note_share(work / agent_lines.WARM_DIR, admission.branch, place)
+            # whose share it is and its plan, for the run that takes the session up (agent_lines)
+            agent_lines.note_share(work / agent_lines.WARM_DIR, admission.branch, place, plan)
         split = "split" if any(plans) else "not split, each component agent maps its own"
         return f"{len(map_for)} share branches asked, the map {split}: {', '.join(answers)}"
 
     async def _first_shares(self) -> tuple[str, ...]:
-        """Each agent's share of the directions the session was given, as its first run split them, for an agent
-        that a run taking the session up opens as at the session's start; no plan for any agent of a session that
-        was given no directions."""
+        """Each agent's share of the session's directions as its first run split them, for an agent that a run
+        taking the session up opens as at the session's start: the directions the session was given are split
+        again; of a map a mapping branch made, each agent gets its recorded plan (:func:`agent_lines.first_shares`)."""
 
         settings = self._settings
-        if not settings.agent_directions:
-            return ("",) * len(settings.agents)
-        return await agent_plans(settings.agents, settings.agent_directions, self._layout.agent_plans)
+        if settings.agent_directions:
+            return await agent_plans(settings.agents, settings.agent_directions, self._layout.agent_plans)
+        return agent_lines.first_shares(self._layout.agent_plans, settings.agents, await self._component_agents())
 
     async def _hand_map(self, map_file: str, plans: tuple[str, ...]) -> None:
         """Keep the map ``plans`` were split from on the blackboard (:mod:`agent_map`), for the open areas, the briefs,

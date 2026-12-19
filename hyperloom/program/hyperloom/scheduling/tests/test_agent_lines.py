@@ -86,3 +86,39 @@ def test_with_no_record_every_line_is_empty_and_a_half_written_line_says_nothing
         record.write('{"before": 1, "age')
 
     assert agent_lines.lines(tmp_path, _agents("b01"), (0,)) == [["b01"]]
+
+
+def test_a_share_s_plan_is_read_back_for_its_agent_and_the_lines_are_as_they_were(tmp_path: Path) -> None:
+    plans, warm = tmp_path / "plans", tmp_path / "plans" / agent_lines.WARM_DIR
+    shares = [plans / "shares" / name for name in ("share-1.json", "share-2.json")]
+    for share in shares:
+        share.parent.mkdir(parents=True, exist_ok=True)
+        share.write_text("{}", encoding="utf-8")
+    agents = ("/agents/component", "/agents/other", "/agents/component")
+    assert agent_lines.first_shares(plans, agents, FIRST_AND_THIRD) == ("", "", ""), "no split recorded any"
+
+    agent_lines.note_share(warm, "b02", 0, str(shares[0]))
+    agent_lines.note_share(warm, "", 1, str(shares[1]))  # the fork desk refused it: no branch, and its plan is kept
+
+    assert agent_lines.first_shares(plans, agents, FIRST_AND_THIRD) == (str(shares[0]), "", str(shares[1]))
+    assert '"shares/share-1.json"' in (warm / agent_lines.OPENINGS).read_text(encoding="utf-8"), (
+        "a plan inside the agent plans is kept by its path from there"
+    )
+    entries = [_entry("b01", BranchOrigin.AGENT, 0.0), _entry("b02", BranchOrigin.SHARE, 10.0)]
+    assert agent_lines.lines(warm, entries, BOTH) == [["b02"], []], "a refused share's row is nobody's line"
+
+    shares[0].unlink()
+    assert agent_lines.first_shares(plans, agents, FIRST_AND_THIRD) == ("", "", str(shares[1])), "a plan that is gone"
+
+
+def test_a_later_split_s_plan_is_the_one_read_and_a_plan_kept_elsewhere_is_recorded_as_it_is(tmp_path: Path) -> None:
+    plans, elsewhere = tmp_path / "plans", tmp_path / "elsewhere.json"
+    warm = plans / agent_lines.WARM_DIR
+    elsewhere.write_text("{}", encoding="utf-8")
+    agent_lines.note_share(warm, "b02", 0, str(plans / "gone.json"))
+    agent_lines.note_share(warm, "b03", 1)  # a split that gave no plan: the row is as it always was
+
+    agent_lines.note_share(warm, "b05", 0, str(elsewhere))
+
+    assert agent_lines.first_shares(plans, ("/agents/component",) * 2, BOTH) == (str(elsewhere), "")
+    assert '{"branch": "b03", "place": 1}' in (warm / agent_lines.OPENINGS).read_text(encoding="utf-8")
