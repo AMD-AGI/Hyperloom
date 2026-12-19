@@ -144,9 +144,6 @@ It stages the InferenceSuite tool cache every test runs and the `claude` CLI the
 specialists run, and writes the kernel-agent env file the session loads; do not source
 that file. `install.sh --check-only` is a diagnostic, not a substitute.
 
-The workspace's Experience KB service needs nothing here: setup started it, and the
-session starts it again when nothing serves `HYPERLOOM_KB_URL`.
-
 ### 2. The GPUs are free
 
 A server left over from an earlier run shares VRAM with the baseline and makes every

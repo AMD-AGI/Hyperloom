@@ -84,18 +84,12 @@ def test_data_files_sources_exist():
     assert not missing, f"data-files entries point at missing sources: {missing}"
 
 
-def test_the_experience_kb_runtime_ships_inside_this_distribution() -> None:
-    pyproject = _pyproject()
-    project = pyproject["project"]
+def test_no_requirement_names_the_package_hyperloom_kb() -> None:
+    """The tree holds no ``hyperloom_kb``: a requirement of ``pyproject.toml`` left behind for it is told here."""
+    project = _pyproject()["project"]
     assert project["dependencies"] == []
     for name, requirements in project["optional-dependencies"].items():
         assert not any(requirement.startswith("hyperloom-kb") for requirement in requirements), name
-    assert project["scripts"]["hyperloom-kb"] == "hyperloom_kb.cli:main"
-    assert project["scripts"]["hyperloom-kb-serve"] == "hyperloom_kb.http_service:main"
-    assert project["scripts"]["hyperloom-kb-collect"] == "hyperloom_kb.collect.cli:main"
-    shipped = pyproject["tool"]["setuptools"]["package-data"]["hyperloom_kb"]
-    for resource in ("declarations/inference-recipe-v1.yaml", "mappings/kernelforge-v1.yaml"):
-        assert any(fnmatchcase(resource, pattern) for pattern in shipped), resource
 
 
 def _module_path(dotted: str) -> Path | None:

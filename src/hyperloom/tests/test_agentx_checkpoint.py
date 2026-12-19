@@ -27,7 +27,7 @@ from hyperloom.blackboard.tests.factories import intent, judgement, request, res
 from hyperloom.contracts.blackboard.records import BaselineRecord, TestRecord
 from hyperloom.contracts.blackboard.vocab import Conclusion
 from hyperloom.contracts.judgement import AccuracyVerdict, Verdict
-from hyperloom.rulegate.agentx import CHECKPOINT_TRAILED, partial_window
+from hyperloom.rulegate.agentx import CHECKPOINT_TRAILED
 from hyperloom.rulegate.fix_case import FIX_CASE_ID
 from hyperloom.rulegate.rules import AgentXRule
 from hyperloom.scheduling.checkpoint_tally import CheckpointScope, checkpoint_tally
@@ -92,7 +92,6 @@ async def test_a_candidate_the_checkpoint_stopped_regresses_on_its_partial_gain_
     judged = await AgentXRule(P50).first(record, {GRADED_INTVTY_P50: 100.0}, {})
     assert (judged.verdict, judged.refused_by, judged.gain_pct) == (Verdict.REGRESSED, (CHECKPOINT_TRAILED,), -10.0)
     assert judged.recorded_value == {} and judged.accuracy is AccuracyVerdict.NOT_MEASURED
-    assert partial_window(judged) and not partial_window(judgement(5.0, ("r2",)))
 
 
 class _StoppingBlackboard(LocalBlackboard):

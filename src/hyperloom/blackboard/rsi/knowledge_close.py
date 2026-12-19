@@ -3,11 +3,10 @@
 
 """What CLOSE calls on the blackboard's knowledge.
 
-:func:`close_knowledge` is CLOSE's one call after the Recipe KB write-back: the session's Experiences and the
-  specialists' learnings go to the Experience KB, and the session's search tree to the archive. The Experiences the
-  shared declaration cannot hold, kernel changes and an AgentX session's, are a step of their own. The learnings go
-  to the RSI lesson pool beside the archive too, revising and retiring the past sessions' lessons they name, and the
-  pooled lessons the session showed get their standing from what its branches did next (:mod:`rsi.lesson_close`).
+:func:`close_knowledge` is CLOSE's one call after the Recipe KB write-back: the session's search tree goes to the
+  archive. The specialists' learnings go to the RSI lesson pool beside the archive, revising and retiring the past
+  sessions' lessons they name, and the pooled lessons the session showed get their standing from what its branches
+  did next (:mod:`rsi.lesson_close`).
   Beside the receipts goes the stop audit of this session's stops and probations against the stall odds the judge
   read (:mod:`rsi.stops`). A session that
   played a scheduling playbook is kept as its trial beside the playbook pool, which may crown or retire a playbook
@@ -19,29 +18,25 @@
   (:mod:`rsi.cases`). A step that cannot be done says why and never stops CLOSE; :meth:`KnowledgeClose.steps` are
   what the breakdown records (``CloseOutcome.knowledge`` of ``build_breakdown``).
 
-Passed no KB or archive, each step uses the environment's: the Experience KB ``HYPERLOOM_KB_URL`` names, and the
-archive ``HYPERLOOM_RSI_ARCHIVE`` names.
+The archive is the one ``HYPERLOOM_RSI_ARCHIVE`` names. The steps ``experiences``, ``learnings`` and
+``multibranch_experiences`` write nothing: the report keeps their names, and each says ``disabled``, or ``skipped``
+for a session without a profile.
 """
 
 from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 
-from hyperloom_kb import NoOpExperienceKB
-from hyperloom_kb.collect import CollectionTarget, CollectReport
 from hyperloom_common.io import WriteOptions, atomic_write_text
 from hyperloom_common.jsonio import read_jsonl
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.contracts.blackboard import NotRecorded
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.blackboard.codec import encode
-from hyperloom.blackboard.knowledge.experience import publish_experiences, publish_multibranch_experiences
-from hyperloom.blackboard.knowledge.learnings import publish_learnings
 from hyperloom.blackboard.learning_search import LEARNINGS_LOG
 from hyperloom.blackboard.rsi.archive import (
     archived_history,
@@ -83,9 +78,6 @@ WRITTEN = "written"
 DISABLED = "disabled"
 FAILED = "failed"
 NO_KB = "no_experience_kb_configured"
-EXPERIENCE_RECEIPT = "experience_kb_experiences.json"
-MULTIBRANCH_RECEIPT = "experience_kb_multibranch_experiences.json"
-LEARNING_RECEIPT = "experience_kb_learnings.json"
 #: The stop audit, written beside the receipts at every CLOSE.
 STOP_AUDIT_REPORT = "stop-audit.md"
 #: The scheduling replay rerun over the archive, written beside the receipts at every CLOSE.
@@ -110,17 +102,16 @@ _BESIDE_THE_ARCHIVE = (
     "judge_decisions",
     "regression_cases",
 )
+#: The steps of :class:`KnowledgeClose` that write nothing, which the report keeps by name.
+_UNWRITTEN = ("experiences", "learnings", "multibranch_experiences")
 #: What a step raises when its target or its input lets it down; CLOSE records it and goes on.
 STEP_ERRORS = (LookupError, OSError, RuntimeError, ValueError)
 
 
 @dataclass(frozen=True)
 class CloseStep:
-    """What one knowledge step of CLOSE did: ``status``, why when it wrote nothing or not all, and how many by status.
-
-    ``counts`` holds, for a KB step, the Experiences by write status (``created``, ``unchanged``, ...) and the units
-    skipped and failed.
-    """
+    """What one knowledge step of CLOSE did: ``status``, why when it wrote nothing or not all, and how many by status
+    (``counts``)."""
 
     status: str
     reason: str = ""
@@ -129,11 +120,11 @@ class CloseStep:
 
 @dataclass(frozen=True)
 class KnowledgeClose:
-    """CLOSE's knowledge steps: the Experiences, the learnings, the archived search tree, the Experiences only the
-    blackboard's own declaration holds (``multibranch_experiences``), the learnings into the RSI lesson pool
+    """CLOSE's knowledge steps: the archived search tree, the learnings into the RSI lesson pool
     (``lessons``), the standing of the pooled lessons the session showed, the stop audit,
     whose counts are the stops and probations by what came of them, the playbook trial, the scheduling replay rerun,
-    the specialists' outcomes, the judge's decisions, and the regression cases into the case pool."""
+    the specialists' outcomes, the judge's decisions, and the regression cases into the case pool. ``experiences``,
+    ``learnings`` and ``multibranch_experiences`` are names the report keeps for steps that write nothing."""
 
     experiences: CloseStep
     learnings: CloseStep
@@ -170,26 +161,6 @@ class KnowledgeClose:
 def _failed(what: str, exc: Exception) -> CloseStep:
     log.warning("CLOSE could not %s: %s", what, exc)
     return CloseStep(FAILED, f"{type(exc).__name__}: {exc}")
-
-
-def _published(what: str, publish: Callable[[], CollectReport]) -> CloseStep:
-    try:
-        report = publish()
-    except NotRecorded:
-        return CloseStep(SKIPPED, NO_PROFILE)
-    except STEP_ERRORS as exc:
-        return _failed(what, exc)
-    if not report.enabled:
-        return CloseStep(DISABLED, NO_KB)
-    if report.blocked_reason:
-        return CloseStep(SKIPPED, report.blocked_reason)
-    counts = {
-        **Counter(item.status for item in report.collected),
-        "skipped": len(report.skipped),
-        "errors": len(report.errors),
-    }
-    reason = report.errors[0].error if report.errors else ""
-    return CloseStep(FAILED if report.errors and not report.collected else WRITTEN, reason, counts)
 
 
 def _archived(
@@ -352,31 +323,17 @@ def _replayed(snapshot: BlackboardSnapshot, archive: TreeArchive | None, path: P
 
 @dataclass(frozen=True)
 class CloseTargets:
-    """Where CLOSE's knowledge goes besides the archive the environment names: ``experience_kb`` takes the
-    Experiences and ``learning_kb`` the learnings, each the environment's when ``None``, and ``multibranch_kb`` the
-    Experiences under the blackboard's own declaration (:meth:`multibranch`); ``receipts`` is the folder
-    for the collection receipts, none without it, where the session's retrieval log lies too. ``judge_transcript`` is
-    the judge's transcript of the session, whose exchanges go beside the archive (:mod:`rsi.decisions`), none without
-    it. ``blobs`` is the session's blob store, which holds the cases of its regression set, none without it."""
+    """Where CLOSE's knowledge goes besides the archive the environment names: ``receipts`` is the folder
+    for the reports its steps write, none without it, where the session's retrieval log lies too. ``judge_transcript``
+    is the judge's transcript of the session, whose exchanges go beside the archive (:mod:`rsi.decisions`), none
+    without it. ``blobs`` is the session's blob store, which holds the cases of its regression set, none without it."""
 
-    experience_kb: CollectionTarget | None = None
-    learning_kb: CollectionTarget | None = None
     receipts: Path | None = None
     judge_transcript: Path | None = None
     blobs: Path | None = None
-    multibranch_kb: CollectionTarget | None = None
 
     def receipt(self, name: str) -> Path | None:
         return self.receipts / name if self.receipts is not None else None
-
-    def multibranch(self) -> CollectionTarget | None:
-        """Where the Experiences under the blackboard's own declaration go: ``multibranch_kb`` when given, else the
-        environment's KB beside the environment's ``experience_kb``, and nowhere beside an ``experience_kb`` the
-        caller chose, so a caller who chose where Experiences go is never written behind."""
-
-        if self.multibranch_kb is not None:
-            return self.multibranch_kb
-        return None if self.experience_kb is None else NoOpExperienceKB(NO_KB)
 
 
 def close_knowledge(
@@ -391,26 +348,28 @@ def close_knowledge(
 
     ``metric`` is the recorded-value throughput metric. ``budget_seconds`` is the session's configured budget, which
     later sessions compare the archived tree at shares of; without it the archive uses the time the blackboard spans.
-    ``targets`` says where the KB steps write, the environment's KB by default; the archive steps write to the
-    archive the environment names, the lessons to the pool beside it, which CLOSE writes to even when the session
-    read nothing from it. ``cross_image`` names, by canonical id, the Recipe KB champions PRELUDE prepared from
+    ``targets`` names the folder of the steps' reports, the judge's transcript and the blob store; the archive steps
+    write to the archive the environment names, the lessons to the pool beside it, which CLOSE writes to even when the
+    session read nothing from it. ``cross_image`` names, by canonical id, the Recipe KB champions PRELUDE prepared from
     another image than the session's, whose replays the archived tree marks. The scheduling replay runs before the
     playbook trial is settled, so a CLOSE settles its trials on the standing it wrote itself, not on an earlier one.
     A session the configured archive holds no search tree of, one stopped before its baseline among them, writes nothing
-    beside the archive: each of those steps is skipped for the archive step's reason.
+    beside the archive: each of those steps is skipped for the archive step's reason. The steps that write nothing
+    (:data:`_UNWRITTEN`) say ``disabled``, and ``skipped`` for a session without a profile.
     """
 
     archive = TreeArchive.from_env()
-    published = _kb_steps(snapshot, metric, targets)
+    profile = snapshot.profile
+    nothing = CloseStep(SKIPPED, NO_PROFILE) if profile is None else CloseStep(DISABLED, NO_KB)
+    unwritten = dict.fromkeys(_UNWRITTEN, nothing)
     archived = _archived(snapshot, metric, archive, budget_seconds=budget_seconds, cross_image=cross_image)
     stop_audit = _audited(snapshot, metric, targets.receipt(STOP_AUDIT_REPORT))
-    profile = snapshot.profile
     if archive is not None and profile is not None and not archive.holds(profile.session_id):
         beside = dict.fromkeys(_BESIDE_THE_ARCHIVE, CloseStep(SKIPPED, archived.reason))
-        return KnowledgeClose(**published, archive=archived, stop_audit=stop_audit, **beside)
+        return KnowledgeClose(**unwritten, archive=archived, stop_audit=stop_audit, **beside)
     lesson_pool = LessonPool.beside(archive) if archive is not None else None
     return KnowledgeClose(
-        **published,
+        **unwritten,
         archive=archived,
         lessons=_lessons(snapshot, lesson_pool),
         lesson_standings=_standings(snapshot, lesson_pool, targets.receipt(LEARNINGS_LOG)),
@@ -421,37 +380,6 @@ def close_knowledge(
         judge_decisions=_decided(snapshot, archive, targets.judge_transcript),
         regression_cases=_pooled_cases(snapshot, archive, targets.blobs),
     )
-
-
-def _kb_steps(snapshot: BlackboardSnapshot, metric: str, targets: CloseTargets) -> dict[str, CloseStep]:
-    """The Experience KB steps, by their fields of :class:`KnowledgeClose`."""
-
-    return {
-        "experiences": _published(
-            "publish the Experiences",
-            partial(
-                publish_experiences,
-                snapshot,
-                metric,
-                kb=targets.experience_kb,
-                receipt=targets.receipt(EXPERIENCE_RECEIPT),
-            ),
-        ),
-        "learnings": _published(
-            "publish the learnings",
-            partial(publish_learnings, snapshot, kb=targets.learning_kb, receipt=targets.receipt(LEARNING_RECEIPT)),
-        ),
-        "multibranch_experiences": _published(
-            "publish the Experiences under the blackboard's own declaration",
-            partial(
-                publish_multibranch_experiences,
-                snapshot,
-                metric,
-                kb=targets.multibranch(),
-                receipt=targets.receipt(MULTIBRANCH_RECEIPT),
-            ),
-        ),
-    }
 
 
 def _lessons(snapshot: BlackboardSnapshot, pool: LessonPool | None) -> CloseStep:
@@ -497,9 +425,7 @@ def _standings(snapshot: BlackboardSnapshot, pool: LessonPool | None, log_path: 
 
 __all__ = [
     "DISABLED",
-    "EXPERIENCE_RECEIPT",
     "FAILED",
-    "LEARNING_RECEIPT",
     "NO_KB",
     "ALREADY_RECORDED",
     "NO_BLOBS",

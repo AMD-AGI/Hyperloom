@@ -28,7 +28,6 @@
 root_packages =
     hyperloom
     hyperloom_common
-    hyperloom_kb
     kernelforge
     inference_suite
 include_external_packages = False
@@ -54,7 +53,7 @@ layers =
     hyperloom.rounds
     hyperloom.agents
     hyperloom.contracts
-    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service
+    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
@@ -86,7 +85,6 @@ type = forbidden
 source_modules = hyperloom_common
 forbidden_modules =
     hyperloom
-    hyperloom_kb
     kernelforge
     inference_suite
 ignore_imports =
@@ -227,7 +225,6 @@ source_modules =
     hyperloom.roofline
     hyperloom.trace_analysis
     hyperloom.recipe_kb
-    hyperloom.experience_kb_service
     hyperloom.launch
     hyperloom.frameworks
     hyperloom.model_facts
@@ -276,7 +273,6 @@ type = forbidden
 source_modules = inference_suite
 forbidden_modules =
     hyperloom
-    hyperloom_kb
     kernelforge
 ignore_imports =
     inference_suite.tests.** -> **

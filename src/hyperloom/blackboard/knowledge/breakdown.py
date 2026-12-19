@@ -36,7 +36,7 @@ RSI.
 * ``agent_manifests``: by autonomous branch, the manifest of the third-party agent that drove it, credentials dropped.
 * ``close``: the commit final selection chose and its recipe, how the scheduler chose it, and the Recipe KB
   write-back; when the scheduler passes them, what CLOSE's knowledge steps
-  did (``knowledge``: the Experiences, the learnings and the archived search tree) and how the session's merges went
+  did (``knowledge``: the learnings and the archived search tree) and how the session's merges went
   (``merges``: the integrator's conflict statistics); given the session's metric, each branch whose lead over
   integration was stranded, for how many minutes and at what peak (``stranded``).
 * ``conc_sweep_summary``: the concurrency sweep's ``MB-reports/conc_sweep_summary.json``, verbatim. Not built here:

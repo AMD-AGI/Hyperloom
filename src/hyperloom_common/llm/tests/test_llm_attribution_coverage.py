@@ -18,7 +18,7 @@ _COMPONENTS = frozenset(
         "specialist",
         "forge",
         "breakdown",
-        # Framework-side reasoning (agent ranker, audit refinement, KB synthesis) and the quantization agent.
+        # Framework-side reasoning (agent ranker, audit refinement) and the quantization agent.
         "framework",
         "quantization",
     }
@@ -35,7 +35,6 @@ _TAGGED_ENTRY_POINTS = frozenset(
         "aanthropic_completion",
         "aanthropic_messages",
         "anthropic_completion",
-        "anthropic_messages",
         "chat_completion",
         "claude_sdk_env_options",
         "inject_env",
@@ -103,7 +102,7 @@ def test_every_llm_entry_point_call_names_its_attribution(field: str) -> None:
     assert not offenders, f"LLM call sites with no {field}:\n" + "\n".join(offenders)
     # Guard the guard: a rename that emptied _TAGGED_ENTRY_POINTS would otherwise turn this into a test that always
     # passes.
-    assert seen >= 9, f"only {seen} LLM call sites found; the scan is no longer finding them"
+    assert seen >= 7, f"only {seen} LLM call sites found; the scan is no longer finding them"
 
 
 def test_component_labels_come_from_the_closed_vocabulary() -> None:

@@ -881,7 +881,7 @@ class SpecialistToolOptions:
     the running loop of the caller, so registering from the coroutine that started the toolbox is enough; without a
     running loop the toolbox is called on the loop of each request, which suits a toolbox that keeps no tasks.
     ``learnings`` is the session's one finder of the specialists' learnings (the blackboard's ``LessonRecall``, which
-    adds past sessions' lessons and learnings); without it ``blackboard_learnings`` finds this session's only.
+    adds past sessions' lessons); without it ``blackboard_learnings`` finds this session's only.
     ``briefing_for`` gives the provider of the brief of a branch (the blackboard's ``SessionBriefs.for_branch``), called
     with the caller's branch from the token at every ``blackboard_brief``; without it the blackboard's own brief is returned.
     ``analysis`` starts ``start_analysis`` jobs (the real toolbox is one); without it that tool refuses by name.

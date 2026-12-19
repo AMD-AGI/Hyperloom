@@ -827,7 +827,7 @@ def blackboard_tools(
     """The tools of the specialist on ``branch``; ``briefing`` gives the brief, the blackboard's own by default.
 
     ``learnings`` finds the learnings for the learnings tool: the session's one ``LessonRecall`` adds past sessions'
-    lessons and learnings; without it the tool finds this session's only.
+    lessons; without it the tool finds this session's only.
     """
 
     bound = _SpecialistTools(blackboard, briefing or blackboard, learnings or SessionLearnings(), branch, ttl_seconds)

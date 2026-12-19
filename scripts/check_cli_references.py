@@ -5,7 +5,7 @@
 
 SKILL.md files are read by LLM agents, which run the commands in them verbatim. A renamed module there fails
 only at runtime, inside an agent turn.
-Every ``<python> -m <module>`` must be a hyperloom/kernelforge/hyperloom_kb module in the source tree
+Every ``<python> -m <module>`` must be a hyperloom/kernelforge module in the source tree
 with a ``__main__`` entry (``hyperloom`` itself with a known command) or an allowed external/framework module
 prefix, and every ``src/<package>/...py`` script path must exist. General ``docs/`` pages and ``*.sh`` comments are out
 of scope; see ``docs/reference/upgrade.md`` for launchers and second-tier entry points.
@@ -35,7 +35,7 @@ _MAIN_GUARD_RE = re.compile(r"^if __name__ == ['\"]__main__['\"]:", re.MULTILINE
 _EXTERNAL_MODULES = frozenset({"pip"})
 # Framework entrypoints installed outside the Hyperloom tree (e.g. ATOM in setup).
 _EXTERNAL_MODULE_PREFIXES = ("atom.entrypoints.",)
-_RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "kernelforge", "hyperloom_kb"})
+_RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "kernelforge"})
 _SKIPPED_TOP_DIRS = frozenset({".git", ".venv", "build", "node_modules"})
 
 
