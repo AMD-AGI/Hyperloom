@@ -30,10 +30,8 @@ the session did at its start.
 Whatever an agent goes on with, the dossier is that same branch's, its own or the copy it was given.
 
 An agent's line is the caller's to keep: nothing here guesses from the order of branches which one stood in whose
-place. A branch opened on a plan of a warm start says in its own session directory which branch it went on from
-(:func:`note_line`, :func:`went_on_from`), so the line of a new branch is that branch's with the new one before it.
-A branch that held a dossier pass's session and no branch run's is passed over; a workspace may hold both, and the
-run's is what is read.
+place, and nothing here records it. A branch that held a dossier pass's session and no branch run's is passed over;
+a workspace may hold both, and the run's is what is read.
 
 Two agents' plans are disjoint because each one's map began as its own share, and a run that is given its directions
 works those alone. An agent that opens with no plan maps the whole workload, as it did at the session's start.
@@ -48,7 +46,6 @@ When no agent has anything to go on from, the session opens its agents as it doe
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -57,13 +54,10 @@ from pathlib import Path
 from hyperloom.specialist.agent_onboarding import SOURCE_DIR
 from hyperloom.specialist.autonomous_session import AGENT_DIR
 from hyperloom.specialist.component_agent import BRANCH_RUN, ComponentAgent, SplitFailed, adapter_for
-from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
+from hyperloom_common.shared_storage import make_shared_dirs
 
 logger = logging.getLogger(__name__)
 
-#: In a branch's session directory: which branch it went on from, and the plan it was opened on.
-LINE_FILE = "agent-line.json"
-ENCODING = "utf-8"
 #: The plan of an agent that opens as at the session's start, with none.
 NO_PLAN = ""
 
@@ -83,8 +77,8 @@ class WarmStart:
     branches: tuple[str, ...]
 
 
-#: What a session's peers give it to ask with, by :func:`warm_start`'s arguments; they keep each plan's dossier and
-#: its line for the branch that is opened on it.
+#: What a session's peers give it to ask with, by :func:`warm_start`'s arguments; they keep each plan's dossier for
+#: the branch that is opened on it.
 WarmStartCall = Callable[[Sequence[Sequence[Path]], Path], Awaitable[WarmStart | None]]
 
 
@@ -107,7 +101,7 @@ async def warm_start(lines: Sequence[Sequence[Path]], out: Path) -> WarmStart | 
     the agents' order: the session directories of the branches that agent's work went through, the newest first, each
     as ``<the branch's directory>/<its session directory>``. The plans are written under ``out``, which must lie in
     the session's directory: a branch on another node reads its plan by that path, and the caller hands each plan on
-    unchanged, since its dossier and its line are kept by it.
+    unchanged, since its dossier is kept by it.
 
     ``None`` when no agent has a branch to go on from: the agents open as at the session's start. It raises nothing
     for what an earlier leg left unreadable; the log says what was passed over and why."""
@@ -126,26 +120,6 @@ async def warm_start(lines: Sequence[Sequence[Path]], out: Path) -> WarmStart | 
     going = [branch for branch, plan in zip(branches, plans) if plan is not None]
     logger.info("warm start: %d of %d component agent(s) go on, from %s", len(going), len(lefts), ", ".join(going))
     return WarmStart(tuple(plans), tuple(dossiers), branches)
-
-
-def note_line(workspace: Path, after: str, plan: str) -> None:
-    """Say in the branch's session directory ``workspace`` that the branch was opened on ``plan``, a warm start's,
-    and so goes on from the branch ``after``."""
-
-    make_shared_dirs(workspace)
-    write_shared_text(workspace / LINE_FILE, json.dumps({"after": after, "plan": plan}))
-
-
-def went_on_from(workspace: Path) -> str:
-    """The branch that the branch whose session directory is ``workspace`` went on from (:func:`note_line`); ``""``
-    for a branch opened any other way, or whose note cannot be read."""
-
-    try:
-        document = json.loads((workspace / LINE_FILE).read_text(encoding=ENCODING))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return ""
-    after = document.get("after") if isinstance(document, dict) else None
-    return after if isinstance(after, str) else ""
 
 
 async def _goes_on_with(left: _Left, out: Path) -> str | None:
@@ -226,4 +200,4 @@ def _dossier(left: _Left) -> Path | None:
         return None
 
 
-__all__ = ["LINE_FILE", "NO_PLAN", "WarmStart", "WarmStartCall", "note_line", "warm_start", "went_on_from"]
+__all__ = ["NO_PLAN", "WarmStart", "WarmStartCall", "warm_start"]

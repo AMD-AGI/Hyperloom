@@ -35,7 +35,7 @@ from hyperloom.specialist.model_sessions import ModelSessions, model_sessions
 from hyperloom.specialist.prompts import RoleWorkload, role_prompt
 from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.specialist.runtime import SessionStart
-from hyperloom.specialist.warm_start import WarmStart, went_on_from
+from hyperloom.specialist.warm_start import WarmStart
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.worktree import BranchWorktree, SourceBase
 from hyperloom.toolbox.hosted_leases import HostedBranchLease
@@ -239,8 +239,8 @@ async def test_a_branch_opened_on_a_warm_start_s_plan_is_given_the_dossier_that_
     # Its own branch's dossier with the first plan; the session's with a plan whose branch held none, and with any
     # plan that is no warm start's.
     assert dossiers == [str(tmp_path / "b01" / "dossier" / "qwen3-8b"), *["/reviewed/dossier/qwen3-8b"] * 3]
-    # A branch opened on a warm start's plan says which branch it went on from; another says nothing.
-    assert [went_on_from(tmp_path / branch / "session") for branch, _ in opened] == ["b01", "b03", "", ""]
+    # Building a branch's run leaves no note of the branch it goes on from: the session keeps each agent's line itself.
+    assert not [branch for branch, _ in opened if list((tmp_path / branch).rglob("agent-line.json"))]
 
 
 def test_an_agent_that_opens_again_with_no_plan_starts_from_the_dossier_its_branch_wrote(tmp_path):
@@ -255,9 +255,9 @@ def test_an_agent_that_opens_again_with_no_plan_starts_from_the_dossier_its_bran
         for agents in (without, given)
     ]
 
-    # The session's own dossier stays where it has one; the branch opens with no plan and no line either way.
+    # The session's own dossier stays where it has one; the branch opens with no plan either way.
     assert [spec.dossier for spec in specs] == [str(written), "/reviewed/dossier/qwen3-8b"]
-    assert [spec.plan for spec in specs] == [None, None] and went_on_from(tmp_path / "a1" / "session") == ""
+    assert [spec.plan for spec in specs] == [None, None]
 
 
 def test_a_run_given_a_reviewed_dossier_gives_it_to_every_agent_branch(tmp_path):

@@ -16,7 +16,7 @@ from hyperloom.specialist.agent_manifest import EXIT_FILE
 from hyperloom.specialist.agent_onboarding import SOURCE_DIR
 from hyperloom.specialist.autonomous_session import AGENT_DIR
 from hyperloom.specialist.component_agent import BRANCH_RUN, DOSSIER_PASS
-from hyperloom.specialist.warm_start import LINE_FILE, NO_PLAN, WarmStart, note_line, warm_start, went_on_from
+from hyperloom.specialist.warm_start import NO_PLAN, WarmStart, warm_start
 from hyperloom.tests.agent_rig import (
     CHECKOUT_FILES,
     DONE_FILE,
@@ -235,14 +235,3 @@ async def test_the_agents_open_as_at_the_start_when_no_branch_left_a_map_or_a_pl
     assert await warm_start([[unset, mapping], []], out) is None  # a pass's map, and no branch run's
     gone = tmp_path / "MB-branches" / "gone" / "session"
     assert await warm_start([[gone]], out) is None  # a branch whose directory is not there
-
-
-def test_a_branch_opened_on_a_warm_start_s_plan_says_which_branch_it_went_on_from(tmp_path: Path) -> None:
-    workspace = tmp_path / "MB-branches" / "b03" / "session"
-
-    assert went_on_from(workspace) == ""  # a branch opened any other way says nothing
-    note_line(workspace, "b01", "/session/MB-agent-plans/warm/b01/share-1.json")
-
-    assert went_on_from(workspace) == "b01"
-    (workspace / LINE_FILE).write_text("not json", encoding="utf-8")
-    assert went_on_from(workspace) == ""
