@@ -14,10 +14,12 @@ requires-python = ">=3.10"
 # by setuptools and slated to become a hard error on 2027-Feb-18.
 license = "MIT"
 license-files = ["LICENSE"]
-# The one third-party runtime dep of the bare wheel: Ed25519 signing of the measurement results
-# (``hyperloom.measure.signing``), which every session verifies. The other runtime deps come from the ``llm`` and
-# ``forge`` extras, installed by the packaged install.sh.
-dependencies = ["cryptography>=42"]
+# The third-party runtime deps of the bare wheel: ``cryptography`` for Ed25519 signing of the measurement results
+# (``hyperloom.measure.signing``), which every session verifies, and ``PyYAML`` for the rule pack
+# (``hyperloom.common.outside_facts.rule_pack``), which loads on import of every command, ``hyperloom setup`` and
+# ``hyperloom check`` among them. The other runtime deps come from the ``llm`` and ``forge`` extras, installed by the
+# packaged install.sh.
+dependencies = ["cryptography>=42", "PyYAML>=6.0"]
 
 [project.urls]
 Homepage = "https://github.com/AMD-AGI/Hyperloom"
@@ -54,7 +56,6 @@ deepseek = [
 # campaign.
 forge = [
     "click>=8.0",
-    "PyYAML>=6.0",
     # The answer shapes agent sessions are held to are pydantic v2 models.
     "pydantic>=2.0",
     "hyperloom-inference_optimizer[llm]",
