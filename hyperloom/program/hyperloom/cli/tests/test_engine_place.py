@@ -1,98 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom engine``: the engine's own command line through Hyperloom's one entry point."""
+"""Where a session looks for the engine, and the page that says which engine it works with."""
 
 from __future__ import annotations
 
-import json
-import os
-import sys
 from pathlib import Path
 
 import pytest
 
-from hyperloom.cli import engine
-from hyperloom.cli import main as cli
 from hyperloom.common import engine_location
 from hyperloom.specialist.arbor_adapter import CONTRACT_KEYS
 from hyperloom_common.checkout import checkout_of
-
-ECHO = """
-import json, os, sys
-print(json.dumps({"argv": sys.argv[1:], "ARBOR_ROOT": os.environ.get("ARBOR_ROOT"),
-                  "path_first": os.environ.get("PATH", "").split(os.pathsep)[0],
-                  "module_path": os.environ.get("PYTHONPATH", "").split(os.pathsep)}))
-sys.exit(int(os.environ.get("ECHO_CODE", "0")))
-"""
-
-
-def _an_engine(tmp_path: Path) -> Path:
-    """A stand-in for the engine whose every command prints what it was given and exits as the test asks."""
-    root = tmp_path / "engine"
-    (root / "arbor").mkdir(parents=True)
-    (root / "arbor" / "__init__.py").write_text("", encoding="utf-8")
-    (root / "arbor" / "__main__.py").write_text(ECHO, encoding="utf-8")
-    return root
-
-
-def test_the_arguments_go_to_the_engine_as_they_are_and_its_exit_code_comes_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    root = _an_engine(tmp_path)
-    monkeypatch.setenv(engine_location.ENV_ENGINE_ROOT, str(root))
-    monkeypatch.setenv("PYTHONPATH", "/the/caller's/own")
-    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
-    monkeypatch.setenv("ECHO_CODE", "75")
-    given = ["status", "--session", "/a session/engine", "--json", "--", "-x"]
-
-    assert cli.main(["engine", *given]) == 75
-
-    seen = json.loads(capfd.readouterr().out)
-    assert seen["argv"] == given
-    # The engine is run from its checkout with this interpreter: its root first on the module path, the caller's
-    # own kept behind it, and this Python's commands first on the command path.
-    assert seen["ARBOR_ROOT"] == str(root)
-    assert seen["module_path"] == [str(root), "/the/caller's/own"]
-    assert seen["path_first"] == str(Path(sys.executable).parent)
-
-
-def test_with_no_arguments_the_engine_answers_for_itself(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv(engine_location.ENV_ENGINE_ROOT, str(_an_engine(tmp_path)))
-    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
-
-    assert engine.main([]) == 0
-
-    assert json.loads(capfd.readouterr().out)["argv"] == []
-
-
-def test_help_says_what_the_command_is_and_then_the_engine_s_own(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv(engine_location.ENV_ENGINE_ROOT, str(_an_engine(tmp_path)))
-    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
-
-    assert cli.main(["engine", "--help"]) == 0
-
-    out = capfd.readouterr().out
-    assert out.startswith("usage: hyperloom engine")
-    assert json.loads(out.strip().splitlines()[-1])["argv"] == ["--help"]
-
-
-def test_with_no_engine_help_still_exits_0_and_a_command_is_refused_with_where_one_is_looked_for(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv(engine_location.ENV_ENGINE_ROOT, str(tmp_path / "nothing"))
-
-    assert cli.main(["engine", "--help"]) == 0
-    out = capfd.readouterr()
-    assert "usage: hyperloom engine" in out.out and "is not the engine's checkout" in out.out and out.err == ""
-
-    assert cli.main(["engine", "status", "--session", "x"]) == 2
-    out = capfd.readouterr()
-    assert out.out == "" and out.err.startswith("hyperloom engine: ") and "is not the engine's checkout" in out.err
 
 
 @pytest.fixture(autouse=True)

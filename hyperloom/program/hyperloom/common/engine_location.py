@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Where the engine is: the checkout ``hyperloom engine`` runs and an engine branch of a session is started from.
+"""Where the engine is: the checkout an engine branch of a session is started from.
 
 The engine is a directory that holds the package ``arbor``. It is the one ``$HYPERLOOM_ENGINE_ROOT`` names, else a
 checkout of the engine in the folder ``arbor`` at the root of a clone of Hyperloom. The tree carries no engine, and

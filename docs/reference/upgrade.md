@@ -2621,8 +2621,7 @@ tests of the workload, or set `--agent-share-minutes 0` to open the branches wha
 A session that uses none of these runs as before. Two of them every session now writes, and they say so:
 `MB-toolbox/baseline-environment.json` and the key `node` in `MB-report.json`.
 
-* **Commands:** `hyperloom engine ARGS...` (one of the engine's own commands) and
-  `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
+* **A command:** `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
 * **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
 * **Variables:** `HYPERLOOM_ENGINE_ROOT` (the engine's checkout), `HYPERLOOM_NODES` (a file of a leg's other
   nodes), `HYPERLOOM_LEG_UNTIL`, `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`.

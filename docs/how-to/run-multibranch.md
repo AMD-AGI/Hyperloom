@@ -63,8 +63,7 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   each ended, and carries the flow on when it is started again; see
   [Run several Hyperloom commands as one flow](run-a-flow-of-commands.md).
 - **A branch for the engine:** `--autonomous-agent engine` gives a branch to the engine, an optimizer with a loop
-  of its own, which is a checkout of its own, and `hyperloom engine ARGS...` runs one of the engine's commands;
-  see [Run a session with an engine branch](engine-branch.md).
+  of its own, which is a checkout of its own; see [Run a session with an engine branch](engine-branch.md).
 
 ## Environment
 

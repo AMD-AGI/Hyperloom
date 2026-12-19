@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "Run a Hyperloom session with a branch the engine runs: how to ask for it with --autonomous-agent engine, where the engine is found, what the session does and what the engine does, how many engine branches fit, and the hyperloom engine command."
-        "keywords": "Hyperloom, engine, Arbor, autonomous agent, component agent, multi-branch, map rounds, dossier, hyperloom engine, HYPERLOOM_ENGINE_ROOT"
+        "description": "Run a Hyperloom session with a branch the engine runs: how to ask for it with --autonomous-agent engine, where the engine is found, what the session does and what the engine does, and how many engine branches fit."
+        "keywords": "Hyperloom, engine, Arbor, autonomous agent, component agent, multi-branch, map rounds, dossier, HYPERLOOM_ENGINE_ROOT"
 ---
 # Run a session with an engine branch
 
@@ -37,9 +37,9 @@ see [Run a Hyperloom session](run-multibranch.md).
   the branch's start and names the release that has it; an input the engine can run without is left out, with a
   note in the branch's log.
 - **Which engine:** one that serves the host contract 2.31 or later, which is the contract the adapter speaks;
-  `hyperloom engine interface --json` prints the contract a checkout serves, under `interface`. An engine that
-  serves an older one warns at its start and is not refused for that; a setting it lacks that changes what it runs
-  still refuses the branch's start, as above.
+  run from a checkout of the engine, `python -m arbor interface --json` prints the contract that checkout serves,
+  under `interface`. An engine that serves an older one warns at its start and is not refused for that; a setting
+  it lacks that changes what it runs still refuses the branch's start, as above.
 - **For a developer of Hyperloom:** the adapter's tests run against a stand-in for the engine. Those that also
   hold it to a real engine run where a checkout is found (the variable, or the folder `arbor/`), and are skipped
   otherwise.
@@ -132,14 +132,3 @@ to seven, within `--max-branches`. Sessions that share a machine each need their
 More cards come with more nodes: a session given other nodes (`HYPERLOOM_NODES`) places an engine branch on one of
 them first, on that node's cards, while the tests the session runs itself stay at home; see
 [A session on several nodes](run-multibranch.md#a-session-on-several-nodes).
-
-## The engine's own commands
-
-`hyperloom engine ARGS...` runs a command of the engine's own in the checkout the session would use
-(`python -m arbor ARGS...` there, on this interpreter):
-
-```bash
-hyperloom engine --help
-```
-
-It exits with the engine's exit code, and with 2 when no engine is found.

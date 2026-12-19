@@ -70,8 +70,7 @@ it.
   its digest, never its value; tells the engine the session's rules (the variables a change may not set, that the
   prefix cache's switch is not a keep's to change, the form a server flag must have, where the dossier the session
   carried is); and refuses a checkout that lacks a setting the session needs, naming the release that has it.
-  `hyperloom engine ARGS...` runs one of the engine's own commands in that checkout. See
-  [Run a session with an engine branch](how-to/engine-branch.md).
+  See [Run a session with an engine branch](how-to/engine-branch.md).
 
 - **Component agents can map more than once: `--max-rounds N`.** One map round is one map, split into a share for
   each agent. With `--max-rounds N` (default 1, which is a session as before) a further round opens once every
