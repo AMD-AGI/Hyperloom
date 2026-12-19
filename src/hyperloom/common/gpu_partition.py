@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from dataclasses import dataclass
 from typing import Sequence
 
 
@@ -21,56 +20,11 @@ MODE_PARTITION_COUNTS: dict[str, int] = {
     "CPX": 8,
 }
 
-#: The observed shape, published once at launch for the benchmark entrypoint to
-#: fan out across and for the provenance record to quote.
-PARTITION_MODE_ENV = "HYPERLOOM_PARTITION_MODE"
-PARTITION_COUNT_ENV = "HYPERLOOM_PARTITION_COUNT"
-PARTITION_CU_ENV = "HYPERLOOM_PARTITION_CU"
-PARTITION_STREAMS_ENV = "HYPERLOOM_PARTITION_STREAMS_PER_PARTITION"
-PARTITION_TOTAL_STREAMS_ENV = "HYPERLOOM_PARTITION_TOTAL_STREAMS"
-
 _READ_TIMEOUT_S = 30.0
 
 
 class PartitionError(RuntimeError):
-    """Raised when a partition mode cannot be read or interpreted."""
-
-
-@dataclass(frozen=True)
-class PartitionLayout:
-    """What one compute-partition mode means for one card."""
-
-    mode: str
-    partitions: int
-    cu_per_partition: int
-    gib_per_partition: float | None = None
-
-    @property
-    def partitioned(self) -> bool:
-        """Whether this mode splits the card at all."""
-        return self.partitions > 1
-
-    @property
-    def capacity_known(self) -> bool:
-        """Whether :attr:`gib_per_partition` is a figure worth checking against."""
-        return self.gib_per_partition is not None and self.gib_per_partition > 0
-
-    def describe(self) -> str:
-        """Return a one-line summary for logs and reports."""
-        mem = f", {self.gib_per_partition:.0f} GiB" if self.gib_per_partition else ""
-        return f"{self.mode} ({self.partitions} x {self.cu_per_partition} CU{mem})"
-
-
-def parse_mode(raw: str | None) -> str:
-    """Parse an operator-supplied mode name into its canonical form."""
-    name = str(raw or "").strip().upper()
-    if not name:
-        return ""
-    if name not in MODE_PARTITION_COUNTS:
-        raise PartitionError(
-            f"unknown compute-partition mode {raw!r}; expected one of {', '.join(MODE_PARTITION_COUNTS)}"
-        )
-    return name
+    """Raised when the compute-partition modes cannot be read."""
 
 
 def _amd_smi_json(args: Sequence[str]) -> object:
@@ -118,54 +72,8 @@ def read_partition_modes() -> dict[int, str]:
     return modes
 
 
-def layout_for(mode: str, *, cu_per_partition: int, gib_per_partition: float | None = None) -> PartitionLayout:
-    """Describe what ``mode`` means; a partitioned card's device is one partition."""
-    canonical = parse_mode(mode)
-    if not canonical:
-        raise PartitionError("no compute-partition mode given")
-    return PartitionLayout(
-        mode=canonical,
-        partitions=MODE_PARTITION_COUNTS[canonical],
-        cu_per_partition=int(cu_per_partition),
-        gib_per_partition=gib_per_partition,
-    )
-
-
-def partition_device_predicate(cu_per_partition: int):
-    """Return the partition CU predicate; No caller in this repository uses it directly."""
-
-    def _is_partition(device_cu: int) -> bool:
-        return int(device_cu) == int(cu_per_partition)
-
-    return _is_partition
-
-
-def fits_in_partition(
-    required_gib: float,
-    layout: PartitionLayout,
-    streams_per_partition: int = 1,
-) -> bool:
-    """Report whether the streams sharing one partition fit in its memory."""
-    if not layout.capacity_known or required_gib <= 0:
-        return True
-    # ``capacity_known`` has already established this is a positive float; the coercion is only so the shared
-    # predicate can carry the decision without the arithmetic having to re-assert the type.
-    capacity_gib = float(layout.gib_per_partition or 0.0)
-    return required_gib * max(1, int(streams_per_partition)) <= capacity_gib
-
-
 __all__ = [
     "MODE_PARTITION_COUNTS",
-    "PARTITION_COUNT_ENV",
-    "PARTITION_CU_ENV",
-    "PARTITION_MODE_ENV",
-    "PARTITION_STREAMS_ENV",
-    "PARTITION_TOTAL_STREAMS_ENV",
     "PartitionError",
-    "PartitionLayout",
-    "fits_in_partition",
-    "layout_for",
-    "parse_mode",
-    "partition_device_predicate",
     "read_partition_modes",
 ]
