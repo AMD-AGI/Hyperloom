@@ -21,7 +21,6 @@ from hyperloom.blackboard.rsi.open_areas import CRASHED_OUT_FACTOR, FAILED_OP_LI
 from hyperloom.scheduling.budget import EXPLORE_SHARE, FINAL_SHARE
 from hyperloom.scheduling.events import BIG_GAIN_BARS, BOTTLENECK_SHIFT_PP
 from hyperloom.scheduling.final import SWEEP_DEGRADATION_PCT
-from hyperloom.scheduling.similarity import SIMILARITY_THRESHOLD
 from hyperloom.scheduling.widening import MIN_USEFUL_COLD_STARTS
 from hyperloom.specialist.prompts import text_version
 
@@ -37,7 +36,6 @@ SCHEDULING_POLICY: Mapping[str, float] = MappingProxyType(
         "MB_MIN_USEFUL_COLD_STARTS": MIN_USEFUL_COLD_STARTS,
         "MB_PROBATION_SHARE": PROBATION_SHARE,
         "MB_PROBATION_TESTS": PROBATION_TESTS,
-        "MB_SIMILARITY_THRESHOLD": SIMILARITY_THRESHOLD,
         "MB_SWEEP_DEGRADATION_PCT": SWEEP_DEGRADATION_PCT,
         "STALL_TESTS": STALL_TESTS,
     }
