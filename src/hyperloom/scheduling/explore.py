@@ -12,7 +12,7 @@ The loop wakes every :data:`EXPLORE_TICK_SECONDS`: it hands the toolbox the quot
 out once the tests it was left to finish have ended, stops the repair branches that used up their time and the branches
 whose specialist gave up, once no candidate of theirs waits for its confirm, moves the forks and repairs queued on the
 fork desk onto the free slots, has the rule gate land each admitted fork and starts the admitted forks and repairs, and
-every judge interval asks the judge and applies what it decided. A slot the judge's stops free
+every :data:`JUDGE_INTERVAL_SECONDS` asks the judge and applies what it decided. A slot the judge's stops free
 goes to the queued requests first and only then to the branches the judge opens. The judge is asked at once, not at its
 next interval, when the scheduler itself frees a slot: a repair branch stopped at its time limit, a branch whose
 specialist gave up, a fork the gate did not land, or an admitted fork or repair that failed to start; and when an event
@@ -104,6 +104,8 @@ logger = logging.getLogger(__name__)
 
 #: How often the loop starts admitted forks and repairs and checks the deadline; the judge runs on its own, longer interval.
 EXPLORE_TICK_SECONDS = 5.0
+#: How often EXPLORE asks the judge when nothing has it asked at once.
+JUDGE_INTERVAL_SECONDS = 600.0
 OPEN_CUT_REASON = "branch slots taken"
 FORK_NOT_LANDED = "the rule gate did not land the fork"
 RULES_OPEN_CUT_REASON = "the scheduling rules open no more branches now"
@@ -161,7 +163,7 @@ class ExploreWindow:
 
 @dataclass(frozen=True)
 class Steering:
-    """How the judge steers EXPLORE: the judge, how often it is asked, the frontier-scored progress it reads, against
+    """How the judge steers EXPLORE: the judge, the frontier-scored progress it reads, against
     the archived sessions that progress holds, the signals of whether a branch opened now would still pay off, what
     each running branch changed on its own, the events that have the judge asked at once, the specialist
     lifecycle, which reports each running branch's specialist, the toolbox the native builds each branch's tests wait
@@ -169,7 +171,6 @@ class Steering:
     and the session's workload, which the judge's view carries."""
 
     judge: Judge
-    interval_seconds: float
     progress: FrontierScoring
     widening: Widening
     own_changes: OwnChanges
@@ -227,7 +228,6 @@ class Explorer:
         self._metric = steering.progress.policy.metric
         self._blackboard = context.blackboard
         self._decisions = context.decisions
-        self._interval = steering.interval_seconds
         self._clock = context.clock
         self._widening = steering.widening
         self._own_changes = steering.own_changes
@@ -323,7 +323,7 @@ class Explorer:
                 await self._branches.open_map_branch(window.map_for, window.start_commit, window.explore_end)
 
     async def _steer(self, window: ExploreWindow, merging: asyncio.Future[None]) -> SessionStopReason:
-        next_judge = self._clock.now() + self._interval
+        next_judge = self._clock.now() + JUDGE_INTERVAL_SECONDS
         while (now := self._clock.now()) < window.explore_end:
             if merging.done():
                 merging.result()
@@ -339,7 +339,7 @@ class Explorer:
             if await self._events.detect() or freed:
                 next_judge = now
             if now >= next_judge and window.explore_end - now >= SPECIALIST_START_SECONDS:
-                next_judge = now + self._interval
+                next_judge = now + JUDGE_INTERVAL_SECONDS
                 decision = await self._ask(window, opening=False)
                 if decision is not None and await self._apply(decision, await self._refill(window)):
                     return SessionStopReason.JUDGE_STOPPED
@@ -602,6 +602,7 @@ def _hours_or_none(seconds: float) -> float | None:
 __all__ = [
     "EXPLORE_TICK_SECONDS",
     "FORK_NOT_LANDED",
+    "JUDGE_INTERVAL_SECONDS",
     "OPEN_CUT_REASON",
     "RULES_OPEN_CUT_REASON",
     "ExploreWindow",

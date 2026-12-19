@@ -53,7 +53,6 @@ def _settings(
         0.0,
         0.0,
         caps,
-        60.0,
         conc_sweep=True,
         conc_sweep_concs=concs,
         conc_sweep_parallel=sweep_parallel,

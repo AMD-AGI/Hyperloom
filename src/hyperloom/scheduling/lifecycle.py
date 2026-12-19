@@ -909,7 +909,6 @@ class Session:
         scoring = self._scoring()
         steering = Steering(
             self._judge,
-            self._settings.judge_interval_seconds,
             scoring,
             Widening(self._toolbox, scoring.policy),
             self._own_changes,

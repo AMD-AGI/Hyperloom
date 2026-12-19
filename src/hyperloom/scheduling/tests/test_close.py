@@ -124,7 +124,6 @@ SETTINGS = RunSettings(
     max_gpu_hours=0.0,
     max_llm_usd=0.0,
     caps=RosterCaps(3, 2, 8),
-    judge_interval_seconds=600.0,
 )
 
 

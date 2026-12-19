@@ -20,6 +20,7 @@ from hyperloom.blackboard.rsi.frontier import PROBATION_SHARE, PROBATION_TESTS, 
 from hyperloom.blackboard.rsi.open_areas import CRASHED_OUT_FACTOR, FAILED_OP_LIMIT
 from hyperloom.scheduling.budget import EXPLORE_SHARE, FINAL_SHARE
 from hyperloom.scheduling.events import BIG_GAIN_BARS, BOTTLENECK_SHIFT_PP
+from hyperloom.scheduling.explore import JUDGE_INTERVAL_SECONDS
 from hyperloom.scheduling.final import SWEEP_DEGRADATION_PCT
 from hyperloom.scheduling.widening import MIN_USEFUL_COLD_STARTS
 from hyperloom.specialist.prompts import text_version
@@ -33,6 +34,7 @@ SCHEDULING_POLICY: Mapping[str, float] = MappingProxyType(
         "MB_EXPLORE_SHARE": EXPLORE_SHARE,
         "MB_FAILED_OP_LIMIT": FAILED_OP_LIMIT,
         "MB_FINAL_SHARE": FINAL_SHARE,
+        "MB_JUDGE_INTERVAL_SECONDS": JUDGE_INTERVAL_SECONDS,
         "MB_MIN_USEFUL_COLD_STARTS": MIN_USEFUL_COLD_STARTS,
         "MB_PROBATION_SHARE": PROBATION_SHARE,
         "MB_PROBATION_TESTS": PROBATION_TESTS,

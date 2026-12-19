@@ -321,7 +321,6 @@ class RunSettings:
     max_gpu_hours: float
     max_llm_usd: float
     caps: RosterCaps
-    judge_interval_seconds: float
     user_directions: tuple[str, ...] = ()
     agents: tuple[str, ...] = ()
     references: tuple[ReferenceSource, ...] = ()
