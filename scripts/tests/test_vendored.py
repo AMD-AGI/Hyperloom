@@ -4,12 +4,13 @@
 """A vendored tree is held to the tree its section of the pin file names (``scripts/tests/vendored.py``), and
 ``scripts/vendor.sh`` makes such a copy.
 
-No source is vendored in this tree yet, so all of it is shown on a small made source: a branch ``main``, and a
-branch of exports whose commit is an export of ``main``'s (the same tree less one folder, with the file that
-names the commit it was made from). The folder's id is held to what git itself gives, and each way a copy can
-stray from its source is caught. The last two tests are the tree's own: once ``hyperloom/VENDOR.md`` names a
-copy, its folder is held to its section, with no git and no network, what it holds of other owners is held to
-the tree's own licence file, and this tree's pytest is shown to collect nothing below a copy.
+The script and the check are shown on a small made source: a branch ``main``, and a branch of exports whose
+commit is an export of ``main``'s (the same tree less one folder, with the file that names the commit it was
+made from). The folder's id is held to what git itself gives, and each way a copy can stray from its source is
+caught. The last two tests are the tree's own: each copy ``hyperloom/VENDOR.md`` names has its folder held to
+its section, with no git and no network, and what it holds of other owners held to the tree's own licence
+file; and this tree's pytest is shown to collect a copy's tests with its own, since no setting of this tree
+passes a copy by.
 """
 
 from __future__ import annotations
@@ -563,16 +564,20 @@ def test_the_tree_s_own_copies_are_their_sources_trees():
     assert vendored.strayed(ROOT, PIN) == {}
 
 
-def test_this_tree_s_pytest_collects_nothing_below_its_own_copies():
-    """A copy's tests are its source's. One source's are scripts its own runner starts one by one, and some end
-    their process as they are imported, so one of them collected here would end this tree's whole collection."""
+def test_this_tree_s_pytest_collects_a_copy_s_tests_with_its_own():
+    """A copy is read by this tree's checks as the rest of the tree is, and its tests run in this tree's runs.
+    So no setting keeps pytest out of a copy's folder: the tests it brings are collected from this tree's root,
+    with this tree's settings, and the collection ends with no error."""
     named = vendored.sources(PIN) if PIN.is_file() else {}
     if not named:
         pytest.skip("no source is vendored in this tree yet")
     for name, lines in named.items():
         assert "path" in lines, f"the section {name} names no `path:`"
+        folder = ROOT / lines["path"]
+        brings = [*folder.rglob("test_*.py"), *folder.rglob("*_test.py")]
         done = subprocess.run(
-            [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", str(ROOT / lines["path"])],
+            [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", str(folder)],
             cwd=ROOT, capture_output=True, text=True, check=False,
         )  # fmt: skip
-        assert done.returncode == pytest.ExitCode.NO_TESTS_COLLECTED, name + done.stdout[-2000:] + done.stderr[-2000:]
+        wanted = pytest.ExitCode.OK if brings else pytest.ExitCode.NO_TESTS_COLLECTED
+        assert done.returncode == wanted, name + done.stdout[-2000:] + done.stderr[-2000:]
