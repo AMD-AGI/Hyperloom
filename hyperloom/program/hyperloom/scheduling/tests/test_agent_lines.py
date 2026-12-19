@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from hyperloom.scheduling import agent_lines
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin
 from hyperloom.session.settings import BranchKind
@@ -122,3 +124,33 @@ def test_a_later_split_s_plan_is_the_one_read_and_a_plan_kept_elsewhere_is_recor
 
     assert agent_lines.first_shares(plans, ("/agents/component",) * 2, BOTH) == (str(elsewhere), "")
     assert '{"branch": "b03", "place": 1}' in (warm / agent_lines.OPENINGS).read_text(encoding="utf-8")
+
+
+def test_a_later_split_that_wrote_no_plan_for_a_place_clears_the_earlier_one(tmp_path: Path) -> None:
+    plans, warm = tmp_path / "plans", tmp_path / "plans" / agent_lines.WARM_DIR
+    share = plans / "shares" / "share-1.json"
+    share.parent.mkdir(parents=True)
+    share.write_text("{}", encoding="utf-8")
+    agent_lines.note_share(warm, "b02", 0, str(share))
+    assert agent_lines.first_shares(plans, ("/agents/component",), (0,)) == (str(share),)
+
+    agent_lines.note_share(warm, "b07", 0)  # a second mapping branch's map could not be split: each maps its own
+
+    assert agent_lines.first_shares(plans, ("/agents/component",), (0,)) == ("",), "the first split's share is stale"
+
+
+def test_a_plan_is_kept_by_its_path_from_the_agent_plans_however_the_session_s_folder_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    share = tmp_path / "plans" / "shares" / "share-1.json"
+    share.parent.mkdir(parents=True)
+    share.write_text("{}", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    plans = Path("plans")  # the session's folder given as a relative path; the split's plans are absolute
+
+    agent_lines.note_share(plans / agent_lines.WARM_DIR, "b02", 0, str(share))
+
+    record = (plans / agent_lines.WARM_DIR / agent_lines.OPENINGS).read_text(encoding="utf-8")
+    assert '"plan": "shares/share-1.json"' in record
+    [given] = agent_lines.first_shares(plans, ("/agents/component",), (0,))
+    assert Path(given).is_absolute() and Path(given) == share, "given as a split gives a plan: an absolute path"
