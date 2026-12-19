@@ -11,9 +11,7 @@
   read (:mod:`rsi.stops`). A session that
   played a scheduling playbook is kept as its trial beside the playbook pool, which may crown or retire a playbook
   (:mod:`rsi.ladder`); then the scheduling replay reruns over the archive with this session's tree in it, against the
-  champion, and says which of its readings moved since the last CLOSE. Then the specialists' outcomes, the menu's
-  branches beside its control, go beside the receipts and the archive (:mod:`rsi.outcomes`), and, given the judge's
-  transcript, its exchanges beside the archive for R2 to ask again (:mod:`rsi.decisions`). The regression cases the
+  champion, and says which of its readings moved since the last CLOSE. The regression cases the
   session registered go to the case pool beside the archive, for the sessions after it on the same image and model
   (:mod:`rsi.cases`). A step that cannot be done says why and never stops CLOSE; :meth:`KnowledgeClose.steps` are
   what the breakdown records (``CloseOutcome.knowledge`` of ``build_breakdown``).
@@ -47,11 +45,9 @@ from hyperloom.blackboard.rsi.archive import (
     tree_from_snapshot,
 )
 from hyperloom.blackboard.rsi.cases import NO_PROFILE, CasePool, image_digest_from_env, pool_cases
-from hyperloom.blackboard.rsi.decisions import archive_decisions
 from hyperloom.blackboard.rsi.history import stall_odds
 from hyperloom.blackboard.rsi.lesson_close import publish_lessons, session_standings
 from hyperloom.blackboard.rsi.lessons import LessonPool
-from hyperloom.blackboard.rsi.menu import MENU_LOG, MenuLog
 from hyperloom.blackboard.rsi.ladder import (
     moved,
     record_standing,
@@ -62,7 +58,6 @@ from hyperloom.blackboard.rsi.ladder import (
     standings,
     trial_of,
 )
-from hyperloom.blackboard.rsi.outcomes import OUTCOMES_REPORT, OutcomePool, specialist_outcomes
 from hyperloom.blackboard.rsi.playbook import (
     CHAMPION_KEY,
     FALLBACK_KEY,
@@ -88,7 +83,6 @@ NO_LESSON_SHOWN = "no_pooled_lesson_shown"
 ALREADY_RECORDED = "already_recorded"
 NO_PLAYBOOK_PLAYED = "no_playbook_played"
 NO_TREES = "no_archived_tree"
-NO_TRANSCRIPT = "no_judge_transcript"
 NO_CASE = "no_case_registered"
 NO_BLOBS = "no_blob_store"
 #: The steps of :class:`KnowledgeClose` that write beside the archive, which a session the archive holds no search tree
@@ -98,8 +92,6 @@ _BESIDE_THE_ARCHIVE = (
     "lesson_standings",
     "playbook_trial",
     "scheduling_replay",
-    "specialist_outcomes",
-    "judge_decisions",
     "regression_cases",
 )
 #: The steps of :class:`KnowledgeClose` that write nothing, which the report keeps by name.
@@ -123,7 +115,7 @@ class KnowledgeClose:
     """CLOSE's knowledge steps: the archived search tree, the learnings into the RSI lesson pool
     (``lessons``), the standing of the pooled lessons the session showed, the stop audit,
     whose counts are the stops and probations by what came of them, the playbook trial, the scheduling replay rerun,
-    the specialists' outcomes, the judge's decisions, and the regression cases into the case pool. ``experiences``,
+    and the regression cases into the case pool. ``experiences``,
     ``learnings`` and ``multibranch_experiences`` are names the report keeps for steps that write nothing."""
 
     experiences: CloseStep
@@ -135,8 +127,6 @@ class KnowledgeClose:
     stop_audit: CloseStep = CloseStep(SKIPPED, NO_REPORTS)
     playbook_trial: CloseStep = CloseStep(SKIPPED, NO_PLAYBOOK_PLAYED)
     scheduling_replay: CloseStep = CloseStep(SKIPPED, NO_REPORTS)
-    specialist_outcomes: CloseStep = CloseStep(SKIPPED, NO_REPORTS)
-    judge_decisions: CloseStep = CloseStep(SKIPPED, NO_TRANSCRIPT)
     regression_cases: CloseStep = CloseStep(SKIPPED, NO_CASE)
 
     def steps(self) -> dict[str, CloseStep]:
@@ -152,8 +142,6 @@ class KnowledgeClose:
             "stop_audit": self.stop_audit,
             "playbook_trial": self.playbook_trial,
             "scheduling_replay": self.scheduling_replay,
-            "specialist_outcomes": self.specialist_outcomes,
-            "judge_decisions": self.judge_decisions,
             "regression_cases": self.regression_cases,
         }
 
@@ -230,25 +218,6 @@ def _audited(snapshot: BlackboardSnapshot, metric: str, path: Path | None) -> Cl
     return CloseStep(WRITTEN, audit.note(), audit.counts())
 
 
-def _decided(snapshot: BlackboardSnapshot, archive: TreeArchive | None, transcript: Path | None) -> CloseStep:
-    """The judge's exchanges of the session's ``transcript``, kept beside the archive for R2 and the offline
-    generations (:mod:`rsi.decisions`)."""
-
-    if transcript is None or not transcript.is_file():
-        return CloseStep(SKIPPED, NO_TRANSCRIPT)
-    if archive is None:
-        return CloseStep(SKIPPED, NO_ARCHIVE)
-    if snapshot.profile is None:
-        return CloseStep(SKIPPED, NO_PROFILE)
-    try:
-        kept = archive_decisions(transcript, archive, snapshot.profile.session_id)
-    except STEP_ERRORS as exc:
-        return _failed("keep the judge's decisions", exc)
-    if kept is None:
-        return CloseStep(SKIPPED, ALREADY_RECORDED)
-    return CloseStep(WRITTEN, counts={"calls": kept})
-
-
 def _pooled_cases(snapshot: BlackboardSnapshot, archive: TreeArchive | None, blobs: Path | None) -> CloseStep:
     """The regression cases the session registered, read from its blob store, into the case pool beside the archive
     as cases of the image the environment names (:mod:`rsi.cases`)."""
@@ -269,25 +238,6 @@ def _pooled_cases(snapshot: BlackboardSnapshot, archive: TreeArchive | None, blo
     if pooled.written:
         return CloseStep(WRITTEN, reason, counts)
     return CloseStep(FAILED if pooled.skipped else SKIPPED, reason or ALREADY_RECORDED, counts)
-
-
-def _outcomes(snapshot: BlackboardSnapshot, archive: TreeArchive | None, receipts: Path | None) -> CloseStep:
-    """The specialists' outcomes, the menu's branches beside its control, read against the menus the session's log
-    kept beside the receipts; written there, and kept beside the archive for the studies to add up."""
-
-    if receipts is None:
-        return CloseStep(SKIPPED, NO_REPORTS)
-    if snapshot.profile is None:
-        return CloseStep(SKIPPED, NO_PROFILE)
-    try:
-        found = specialist_outcomes(snapshot, MenuLog(receipts / MENU_LOG).menus(), archived_history(archive))
-        report = receipts / OUTCOMES_REPORT
-        atomic_write_text(report, found.render() + "\n", options=WriteOptions(make_parents=True))
-        kept = OutcomePool.beside(archive).record(found) if archive is not None else False
-    except STEP_ERRORS as exc:
-        return _failed("count the specialists' outcomes", exc)
-    tests = {f"{name}_tests": group.tests for name, group in found.groups.items()}
-    return CloseStep(WRITTEN, found.note(), {"kept": int(kept), **tests})
 
 
 def _replayed(snapshot: BlackboardSnapshot, archive: TreeArchive | None, path: Path | None) -> CloseStep:
@@ -324,12 +274,10 @@ def _replayed(snapshot: BlackboardSnapshot, archive: TreeArchive | None, path: P
 @dataclass(frozen=True)
 class CloseTargets:
     """Where CLOSE's knowledge goes besides the archive the environment names: ``receipts`` is the folder
-    for the reports its steps write, none without it, where the session's retrieval log lies too. ``judge_transcript``
-    is the judge's transcript of the session, whose exchanges go beside the archive (:mod:`rsi.decisions`), none
-    without it. ``blobs`` is the session's blob store, which holds the cases of its regression set, none without it."""
+    for the reports its steps write, none without it, where the session's retrieval log lies too. ``blobs`` is the
+    session's blob store, which holds the cases of its regression set, none without it."""
 
     receipts: Path | None = None
-    judge_transcript: Path | None = None
     blobs: Path | None = None
 
     def receipt(self, name: str) -> Path | None:
@@ -348,7 +296,7 @@ def close_knowledge(
 
     ``metric`` is the recorded-value throughput metric. ``budget_seconds`` is the session's configured budget, which
     later sessions compare the archived tree at shares of; without it the archive uses the time the blackboard spans.
-    ``targets`` names the folder of the steps' reports, the judge's transcript and the blob store; the archive steps
+    ``targets`` names the folder of the steps' reports and the blob store; the archive steps
     write to the archive the environment names, the lessons to the pool beside it, which CLOSE writes to even when the
     session read nothing from it. ``cross_image`` names, by canonical id, the Recipe KB champions PRELUDE prepared from
     another image than the session's, whose replays the archived tree marks. The scheduling replay runs before the
@@ -376,8 +324,6 @@ def close_knowledge(
         stop_audit=stop_audit,
         scheduling_replay=_replayed(snapshot, archive, targets.receipt(SCHEDULING_REPLAY_REPORT)),
         playbook_trial=_trialled(snapshot, metric, archive, budget_seconds=budget_seconds),
-        specialist_outcomes=_outcomes(snapshot, archive, targets.receipts),
-        judge_decisions=_decided(snapshot, archive, targets.judge_transcript),
         regression_cases=_pooled_cases(snapshot, archive, targets.blobs),
     )
 
@@ -435,7 +381,6 @@ __all__ = [
     "NO_PROFILE",
     "NO_REPORTS",
     "NO_RETRIEVAL_LOG",
-    "NO_TRANSCRIPT",
     "NO_TREES",
     "SCHEDULING_REPLAY_REPORT",
     "STEP_ERRORS",

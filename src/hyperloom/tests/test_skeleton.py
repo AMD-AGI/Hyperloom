@@ -86,9 +86,8 @@ from hyperloom.contracts.blackboard.vocab import (
 from hyperloom.contracts.toolbox import CancelOutcome, MeasurementCapacity
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
-from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED, TreeArchive
+from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED
 from hyperloom.blackboard.rsi.briefing import SessionBriefs
-from hyperloom.blackboard.rsi.decisions import decision_calls
 from hyperloom.blackboard.rsi.playbook import (
     FALLBACK_KEY,
     H0,
@@ -964,7 +963,7 @@ async def test_close_asks_no_llm_for_a_playbook_change_without_an_archive_and_re
     assert (playbook["status"], playbook["reason"]) == (SKIPPED, NO_ARCHIVE)
 
 
-async def test_a_session_with_an_rsi_archive_plays_the_champion_playbook_and_close_keeps_the_judges_calls(
+async def test_a_session_with_an_rsi_archive_plays_the_champion_playbook(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     archive = tmp_path / "rsi"
@@ -981,7 +980,6 @@ async def test_a_session_with_an_rsi_archive_plays_the_champion_playbook_and_clo
     assert chosen["detail"] == {"playbook": H0.label, "champion": H0.label, "challenger": False}
     prompts = _judge_prompts(stage)
     assert prompts and all("Scheduling playbook h0:" in prompt for prompt in prompts)
-    assert len(decision_calls(TreeArchive(archive), stage.layout.session_id)) == len(prompts)
 
 
 async def test_the_manifest_names_the_lesson_pool_as_the_specialists_recall_read_it(tmp_path: Path) -> None:

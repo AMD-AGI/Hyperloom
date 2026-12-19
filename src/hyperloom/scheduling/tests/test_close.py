@@ -649,8 +649,8 @@ async def test_close_marks_the_replays_of_the_champions_prelude_prepared_from_an
     await _closer(layout, blackboard, _clean(), final, None, warm_leads=leads).close(REASON, CHOICE, "", HARD_STOP)
 
     assert closed == [frozenset({"inference:other"})]
-    # CLOSE names the session's reports, its judge's transcript and its blob store, and nothing else.
-    assert targeted == [CloseTargets(receipts=layout.reports, judge_transcript=layout.judge, blobs=layout.blobs)]
+    # CLOSE names the session's reports and its blob store, and nothing else.
+    assert targeted == [CloseTargets(receipts=layout.reports, blobs=layout.blobs)]
 
 
 async def test_an_unreachable_kb_is_recorded_and_close_carries_on(

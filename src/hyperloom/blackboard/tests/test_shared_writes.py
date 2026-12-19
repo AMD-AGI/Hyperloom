@@ -25,8 +25,6 @@ from hyperloom.blackboard.learning_search import Retrieval, RetrievalLog, Retrie
 from hyperloom.blackboard.local.files import publish_once
 from hyperloom.blackboard.local.segments import Entry, EntryKind, SegmentWriter
 from hyperloom.blackboard.rsi.ladder import Trial, record_trial
-from hyperloom.blackboard.rsi.menu import DirectionMenu, MenuLog
-from hyperloom.blackboard.rsi.outcomes import OutcomePool, SpecialistOutcomes
 from hyperloom.blackboard.rsi.playbook import PlaybookPool, Retired
 from hyperloom_common.tests.fs_modes import setgid_dir
 
@@ -63,7 +61,6 @@ def _segment(directory: Path) -> Path:
 #: What stays owner-only outside shared storage (relative to the writers' root): the published files and a segment.
 _OWNER_ONLY_ELSEWHERE = (
     Path("claims") / "a.json",
-    Path("outcomes") / "s1.json",
     Path("playbooks") / "retired" / "p1.json",
     Path("playbooks") / "trials" / "s1.json",
     Path("segments") / f"{WRITER}.jsonl",
@@ -78,8 +75,6 @@ def _every_writer(root: Path, snapshot: BlackboardSnapshot) -> dict[Path, int]:
     RetrievalLog(root / "reports" / "learnings.jsonl").record(
         snapshot, Retrieval("s1", RetrievalSource.TOOL, "fp8"), ()
     )
-    MenuLog(root / "menus" / "menus.jsonl").record(DirectionMenu("s1", "c1", 0.0, control=False))
-    OutcomePool(root / "outcomes").record(SpecialistOutcomes("s1"))
     playbooks = PlaybookPool(root)
     playbooks.retire(Retired("p1", 1.0, "e"))
     record_trial(playbooks, Trial("s1", "p1", "h0"))
@@ -90,10 +85,6 @@ def _every_writer(root: Path, snapshot: BlackboardSnapshot) -> dict[Path, int]:
         root / "claims" / "a.json": 0o644,
         root / "reports": 0o2775,
         root / "reports" / "learnings.jsonl": 0o664,
-        root / "menus": 0o2775,
-        root / "menus" / "menus.jsonl": 0o664,
-        root / "outcomes": 0o2775,
-        root / "outcomes" / "s1.json": 0o644,
         root / "playbooks": 0o2775,
         root / "playbooks" / "retired": 0o2775,
         root / "playbooks" / "retired" / "p1.json": 0o644,

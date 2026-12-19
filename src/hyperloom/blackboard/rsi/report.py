@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Markdown for the RSI study reports: a table, and numbers that may be missing."""
+"""Markdown for the RSI reports CLOSE writes: a table, and numbers that may be missing."""
 
 from __future__ import annotations
 
@@ -25,10 +25,4 @@ def number(value: float | None, digits: int = 2) -> str:
     return NOT_AVAILABLE if value is None else f"{value:.{digits}f}"
 
 
-def share(part: int, whole: int) -> str:
-    """``part`` of ``whole`` as a percentage with both counts; :data:`NOT_AVAILABLE` of nothing."""
-
-    return NOT_AVAILABLE if whole == 0 else f"{part / whole:.0%} ({part}/{whole})"
-
-
-__all__ = ["NOT_AVAILABLE", "number", "share", "table"]
+__all__ = ["NOT_AVAILABLE", "number", "table"]

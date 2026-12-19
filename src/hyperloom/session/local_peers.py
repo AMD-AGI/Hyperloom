@@ -646,7 +646,7 @@ def _specialist_briefs(setup: PeerSetup, repo: GitExperimentRepo) -> SessionBrie
         learnings=specialist_recall(setup.layout.reports),
         repo=repo,
         stack_slot=repo.stack_kernel_slot,
-        menus=session_menus(setup.workload.metric, setup.layout.reports, setup.source_changes),
+        menus=session_menus(setup.workload.metric, setup.source_changes),
         cases=CasePool.from_env(),
     )
 

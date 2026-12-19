@@ -933,8 +933,8 @@ class Session:
     async def _adopt_playbook(self) -> None:
         """Play the scheduling playbook ``--playbook`` asks for from the pool beside the RSI archive, read off the event
         loop, and record it as a scheduler decision: the champion, or in a challenger session the oldest playbook on
-        trial; under ``auto`` a session is a challenger session when its id draws it. Without an archive, or under
-        ``HYPERLOOM_RSI_WRITE_ONLY=1``, the session plays none, and runs and is judged as one without the RSI."""
+        trial; under ``auto`` a session is a challenger session when its id draws it. Without an archive the session
+        plays none, and runs and is judged as one without the RSI."""
 
         mode = self._settings.playbook
         challenger = mode is PlaybookMode.CHALLENGER or (

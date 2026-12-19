@@ -32,9 +32,7 @@ would record tokens only.
 none is, or ``auto`` (the default), a challenger session when the session's id draws it, half of them, so the
 playbooks on trial are played without anyone asking; the manifest fingerprint and the session's manifest record the
 label under ``playbook`` in
-``policy_versions``, and a challenger's fallback to the champion under ``playbook_fallback``. Under
-``HYPERLOOM_RSI_WRITE_ONLY=1`` the session plays none and is judged as before the RSI: no stall evidence, safety
-envelope or probation.
+``policy_versions``, and a challenger's fallback to the champion under ``playbook_fallback``.
 Each ``--autonomous-agent SOURCE`` opens one branch where EXPLORE starts, after the user's directions and within
 ``--max-branches``, whose specialist runs that third-party agent end to end in a sandbox of its own; a source that
 carries credentials in its URL is a usage error. ``--agent-directions FILE`` names a directions map that is split, after

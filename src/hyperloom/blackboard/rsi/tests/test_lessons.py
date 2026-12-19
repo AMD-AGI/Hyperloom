@@ -15,7 +15,7 @@ import pytest
 from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import LESSON_ID
 from hyperloom.contracts.blackboard.vocab import LearningKind
-from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, WRITE_ONLY_ENV, TreeArchive
+from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom.blackboard.rsi.lessons import (
     REVISION_ID,
     LessonEvidence,
@@ -72,10 +72,10 @@ def test_a_revision_is_written_once_reads_back_whole_and_a_later_one_takes_its_p
 
     wrote, wrote_again = pool.write(first), pool.write(first)
     assert wrote and not wrote_again
-    assert pool.revisions() == (first,) and pool.live() == (first,) and first.measured
+    assert pool.revisions() == (first,) and pool.lessons()[LESSON].heads == (first,) and first.measured
     wrote_second = pool.write(second)
     assert wrote_second
-    assert pool.live() == (second,)
+    assert pool.lessons()[LESSON].heads == (second,)
     assert pool.lessons()[LESSON].revisions == (first, second)
 
 
@@ -88,11 +88,11 @@ def test_two_revisions_of_one_head_fork_the_lesson_until_one_supersedes_both(tmp
     for item in (first, left, right):
         pool.write(item)
 
-    forked = pool.live()
+    forked = pool.lessons()[LESSON].heads
     pool.write(merged)
 
     assert forked == (left, right)
-    assert pool.live() == (merged,)
+    assert pool.lessons()[LESSON].heads == (merged,)
 
 
 def test_the_pool_refuses_a_malformed_revision_and_one_superseding_another_lessons(tmp_path: Path) -> None:
@@ -114,14 +114,14 @@ def test_the_pool_refuses_a_malformed_revision_and_one_superseding_another_lesso
     assert pool.revisions() == (other,)
 
 
-def test_a_retired_lesson_is_live_no_more_keeps_its_revisions_and_retires_once(tmp_path: Path) -> None:
+def test_a_retired_lesson_keeps_its_revisions_and_retires_once(tmp_path: Path) -> None:
     pool = LessonPool(tmp_path)
     first = revision("first", START)
     pool.write(first)
     retirement = LessonRetirement(LESSON, human_author("curator"), START + 5, "true only before the flag split")
 
     assert pool.retire(retirement) and not pool.retire(retirement)
-    assert pool.live() == () and pool.retirements() == (retirement,)
+    assert pool.retirements() == (retirement,)
     assert pool.lessons()[LESSON].retired == retirement and pool.lessons()[LESSON].revisions == (first,)
 
 
@@ -163,7 +163,6 @@ def test_a_session_uses_the_pool_beside_the_archive_the_environment_names_by_def
     assert found is not None and found.root == LessonPool.beside(TreeArchive(tmp_path / "archive")).root
     assert found.root == tmp_path / "archive" / "lessons"
     assert LessonPool.from_env({}) is None
-    assert LessonPool.from_env({ARCHIVE_ENV: str(tmp_path / "archive"), WRITE_ONLY_ENV: "1"}) is None
 
 
 def test_an_unreadable_record_is_skipped_with_a_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

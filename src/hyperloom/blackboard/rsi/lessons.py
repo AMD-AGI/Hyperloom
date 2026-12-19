@@ -49,7 +49,7 @@ from hyperloom.blackboard.learning_search import words
 from hyperloom_common.shared_storage import ownership
 from hyperloom.blackboard.local.files import encode_json, publish_once
 from hyperloom.blackboard.local.blackboard import LEARNING_MAX_CHARS, LEARNING_MIN_CHARS
-from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, LOCAL_ARCHIVE_DIR, SESSION_FILE, TreeArchive, written_by
+from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, LOCAL_ARCHIVE_DIR, SESSION_FILE, TreeArchive
 from hyperloom.blackboard.rsi.similarity import TaskConditions
 
 log = logging.getLogger(__name__)
@@ -271,34 +271,30 @@ def _lesson(lesson_id: str, revisions: Sequence[LessonRevision], retired: Lesson
 
 
 class LessonPool:
-    """The lesson pool: ``<root>/lessons``, beside an archive's trees under ``<root>/trees``; with ``as_of``, read as
-    it stood then, the revisions, retirements and standings written by then."""
+    """The lesson pool: ``<root>/lessons``, beside an archive's trees under ``<root>/trees``."""
 
-    def __init__(self, root: Path, as_of: float | None = None) -> None:
+    def __init__(self, root: Path) -> None:
         self.root = root / LESSONS
-        self.as_of = as_of
 
     @classmethod
     def beside(cls, archive: TreeArchive) -> LessonPool:
-        """The pool beside ``archive``, read as of the time it is."""
+        """The pool beside ``archive``."""
 
-        return cls(archive.base, archive.as_of)
+        return cls(archive.base)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> LessonPool | None:
         """The pool a running session recalls past lessons from unless it is given one: beside the archive
-        :data:`~hyperloom.blackboard.rsi.archive.ARCHIVE_ENV` names, ``None`` when it names none or the
-        session reads nothing from it (:meth:`TreeArchive.read_from_env`)."""
+        :data:`~hyperloom.blackboard.rsi.archive.ARCHIVE_ENV` names, ``None`` when it names none."""
 
-        archive = TreeArchive.read_from_env(env)
+        archive = TreeArchive.from_env(env)
         return None if archive is None else cls.beside(archive)
 
     def revisions(self) -> tuple[LessonRevision, ...]:
         """Every readable revision, the earliest written first."""
 
         found = published_records(self.root / _REVISIONS, LessonRevision, REVISION_FORMAT, _LESSON_RECORD)
-        held = (item for item in found if written_by(self.as_of, item.written_at))
-        return tuple(sorted(held, key=lambda item: (item.written_at, item.revision_id)))
+        return tuple(sorted(found, key=lambda item: (item.written_at, item.revision_id)))
 
     def revision(self, revision_id: str) -> LessonRevision | None:
         path = self.root / _REVISIONS / f"{revision_id}{_SUFFIX}"
@@ -306,8 +302,7 @@ class LessonPool:
 
     def retirements(self) -> tuple[LessonRetirement, ...]:
         found = published_records(self.root / _RETIRED, LessonRetirement, RETIREMENT_FORMAT, _LESSON_RECORD)
-        held = (item for item in found if written_by(self.as_of, item.retired_at))
-        return tuple(sorted(held, key=lambda item: item.retired_at))
+        return tuple(sorted(found, key=lambda item: item.retired_at))
 
     def purges(self) -> tuple[LessonPurge, ...]:
         found = published_records(self.root / _PURGED, LessonPurge, PURGE_FORMAT, _LESSON_RECORD)
@@ -323,12 +318,6 @@ class LessonPool:
             if revision.lesson_id not in purged:
                 grouped[revision.lesson_id].append(revision)
         return {lesson_id: _lesson(lesson_id, found, retired.get(lesson_id)) for lesson_id, found in grouped.items()}
-
-    def live(self) -> tuple[LessonRevision, ...]:
-        """The heads of every lesson neither retired nor purged, the earliest written first."""
-
-        heads = [head for lesson in self.lessons().values() if lesson.retired is None for head in lesson.heads]
-        return tuple(sorted(heads, key=lambda item: (item.written_at, item.revision_id)))
 
     def write(self, revision: LessonRevision) -> bool:
         """``revision``, written once; ``False`` when it is there already. Raises ``ValueError`` for a malformed id, a
@@ -379,8 +368,7 @@ class LessonPool:
         """Every session's standings, the earliest written first."""
 
         found = published_records(self.root / _STANDINGS, SessionStandings, STANDINGS_FORMAT, _LESSON_RECORD)
-        held = (item for item in found if written_by(self.as_of, item.written_at))
-        return tuple(sorted(held, key=lambda item: item.written_at))
+        return tuple(sorted(found, key=lambda item: item.written_at))
 
     def digest(self) -> str:
         """A digest of every record the pool holds: each is written once under its own name and only a purge deletes,

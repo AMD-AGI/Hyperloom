@@ -25,12 +25,8 @@ Every statistic a session is replayed with is read off the other sessions (:func
 on its own outcome. Beyond what they recorded, ``h(k)`` and ``g(i)`` hold their last readable value
 (:data:`OPTIMISTIC`) or fall to 0 (:data:`PESSIMISTIC`); a conclusion has to hold both ways. Each draw is keyed by the
 session, the run and the branch, test by test, so every playbook meets the same draws, and :func:`compare` reads
-paired differences against the archive, with an interval bootstrapped over sessions.
-
-A playbook's rules only a judge reads, so given ``decide``, a judge's answer to a prompt, the replay asks it every
-:data:`ROUND_SECONDS` which running branches to stop, as a session asks its judge, instead of stopping them at the
-stall bar; it refuses the stop of a branch on probation, as the scheduler does. Opening follows the numbers either
-way, as the scheduler enforces them.
+paired differences against the archive, with an interval bootstrapped over sessions. A playbook's rules only a judge
+reads: the replay plays its numbers, as the scheduler enforces them.
 """
 
 from __future__ import annotations
@@ -43,10 +39,9 @@ import math
 import random
 import statistics
 from collections import deque
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from hyperloom_common.jsonio import extract_last_json_with_key
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom_common.kb_store import MODEL_TYPE_LABEL
 from hyperloom.contracts.blackboard.vocab import StopCause, split_stop_reason
@@ -91,31 +86,17 @@ CAPS = (2, 4, 6)
 #: their last commit over the archived sessions (the stop audit), and kept no probation.
 OLD_RULE = "old-rule"
 OLD_RULE_STALL = 3
-#: How often a judged replay asks its judge, as a session's judge is asked.
-ROUND_SECONDS = 600.0
-#: How a judge's reply names the branches to stop.
-STOP_REPLY = (
-    'Reply with one JSON object {"stop": [{"branch": "<name>", "reason": "<why>"}]}, its list empty to stop none.'
-)
-ON_PROBATION = "on probation"
-_STOP_KEY = "stop"
-#: The key of a branch's opening among a replay's events, before its name.
-_OPENS = "opens:"
-#: The key of a judge's round among a judged replay's events.
-_ROUND = "round"
 _SECONDS_PER_MINUTE = 60.0
 _INTERVAL_PERCENT = 95.0
 
 
 @dataclass(frozen=True)
 class Draws:
-    """How a replay draws: ``runs`` runs a session, ``h(k)`` and ``g(i)`` ``beyond`` the data; with ``decide``, the
-    judge each playbook's replay asks every round which branches to stop. Each draw is keyed by the session, the run
-    and the branch, and a comparison's intervals are bootstrapped :data:`BOOTSTRAP_DRAWS` times."""
+    """How a replay draws: ``runs`` runs a session, ``h(k)`` and ``g(i)`` ``beyond`` the data. Each draw is keyed by
+    the session, the run and the branch, and a comparison's intervals are bootstrapped :data:`BOOTSTRAP_DRAWS` times."""
 
     runs: int = REPLAY_RUNS
     beyond: str = OPTIMISTIC
-    decide: Callable[[str], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -270,17 +251,6 @@ def _gpu_per_test(branch: TreeBranch) -> float:
 def _seeded(*parts: object) -> random.Random:
     digest = hashlib.sha256("\x1f".join(map(str, parts)).encode()).digest()
     return random.Random(int.from_bytes(digest[:8], "big"))
-
-
-def stops_in(reply: str) -> tuple[str, ...]:
-    """The branches a judge's reply stops, as :data:`STOP_REPLY` asks: those the stop list of its last JSON object with
-    a stop names; none when it holds no such object, or its stop is no list."""
-
-    document = extract_last_json_with_key(reply, _STOP_KEY)
-    orders = document[_STOP_KEY] if document is not None else None
-    if not isinstance(orders, list):
-        return ()
-    return tuple(str(item.get("branch")) for item in orders if isinstance(item, Mapping))
 
 
 @dataclass(frozen=True)
@@ -444,9 +414,6 @@ class _PlaybookRun(_Run):
             pass
         while self.events:
             at, _, key = heapq.heappop(self.events)
-            if key == _ROUND:
-                self.round(at)
-                continue
             branch = self.running.get(key)
             if branch is None:
                 continue
@@ -456,9 +423,6 @@ class _PlaybookRun(_Run):
                 self.running.pop(key)
                 self.stops += 1
                 self.refill(at)
-
-    def round(self, at: float) -> None:
-        """A judge's round at ``at``; the numbers need none."""
 
     def ended(self, at: float) -> None:
         self.refill(at)
@@ -539,232 +503,12 @@ class _PlaybookRun(_Run):
         return not self.on_probation(branch)
 
 
-@dataclass
-class _JudgedRun(_PlaybookRun):
-    """The playbook's replay with ``decide`` asked every :data:`ROUND_SECONDS` which running branches to stop, and the
-    stall bar stopping none: what a judge makes of the playbook's rules. A stop of a branch on probation is
-    refused."""
+def simulate(tree: SearchTree, playbook: Playbook | None, pace: Pace, *, run: int = 0) -> RunOutcome:
+    """One replay of ``tree`` under ``playbook``, ``None`` to follow the archive, with the draws of ``run``."""
 
-    decide: Callable[[str], str] | None = None
-
-    def play(self) -> None:
-        for index in range(1, int(self.tree.budget_seconds // ROUND_SECONDS) + 1):
-            self.order += 1
-            heapq.heappush(self.events, (index * ROUND_SECONDS, self.order, _ROUND))
-        super().play()
-
-    def stopped(self, branch: _Branch) -> bool:
-        return False
-
-    def standing(self, branch: _Branch) -> str:
-        if branch.judged < self.numbers.grace_tests:
-            return "in its grace"
-        if branch.position < self.bar:
-            return "below the stop bar"
-        return ON_PROBATION if self.on_probation(branch) else "a stop candidate"
-
-    def view(self, at: float) -> str:
-        """What the judge reads in the round at ``at``: the clock, each running branch's stall evidence, the
-        playbook."""
-
-        if self.playbook is None:
-            raise ValueError("a judged replay needs a playbook")
-        return "\n".join(
-            [
-                f"Session clock {at / _SECONDS_PER_MINUTE:.0f} of {self.tree.budget_seconds / _SECONDS_PER_MINUTE:.0f}"
-                f" minutes; the best gain so far {self.best:+.2f}%.",
-                "Running branches:",
-                *(
-                    f"- {branch.key}: {branch.position} judged tests since its last commit (stop bar {self.bar}), "
-                    f"{branch.commits} commits, at {branch.gain:+.2f}%; {self.standing(branch)}"
-                    for branch in self.running.values()
-                ),
-                "",
-                self.playbook.render(),
-                "",
-                STOP_REPLY,
-            ]
-        )
-
-    def round(self, at: float) -> None:
-        if not self.running or self.decide is None:
-            return
-        for key in stops_in(self.decide(self.view(at))):
-            branch = self.running.get(key)
-            if branch is not None and self.standing(branch) != ON_PROBATION:
-                self.running.pop(key)
-                self.stops += 1
-        self.refill(at)
-
-
-@dataclass
-class _CutRun(_Run):
-    """The archive's decisions and test times, its outcomes sampled after ``cut``: what the replay's model of a
-    test's outcome makes of a future the archive knows."""
-
-    cut: float = 0.0
-    sources: dict[str, TreeBranch] = field(default_factory=dict)
-
-    def play(self) -> None:
-        for source in _steered(self.tree):
-            self.sources[source.name] = source
-            self.order += 1
-            heapq.heappush(self.events, (source.opened_s, self.order, f"{_OPENS}{source.name}"))
-        while self.events:
-            at, _, key = heapq.heappop(self.events)
-            if key.startswith(_OPENS):
-                self.open(self.sources[key.removeprefix(_OPENS)], at)
-                continue
-            branch = self.running[key]
-            self.gpu_seconds += branch.gpu_per_test
-            branch.judged += 1
-            if branch.next_test.gain is not None:
-                branch.gain, branch.position = branch.next_test.gain, 0
-                branch.commits += 1
-                self.best = max(self.best, branch.next_test.gain)
-            else:
-                branch.position += 1
-            self.schedule(branch)
-
-    def open(self, source: TreeBranch, at: float) -> None:
-        """Open ``source`` when it opened; after the cut, from the replay's integration gain rather than the
-        archive's."""
-
-        base = source.fork_gain_pct + (self.best - self.archive_gain_at(at) if at > self.cut else 0.0)
-        opening = at <= self.opening_end
-        branch = _Branch(source.name, iter(()), _gpu_per_test(source), math.inf, gain=base, opening=opening)
-        branch.tests = self.outcomes(branch, source, base)
-        self.start(branch)
-
-    def outcomes(self, branch: _Branch, source: TreeBranch, base: float) -> Iterator[_Test]:
-        draws, gains = self.draws(branch.key), self.pace.gains
-        for at, gain in _recorded(source, offset=0.0, base=base, until=_last_test(source)):
-            committed, picked = draws.random(), draws.random()
-            if at <= self.cut:
-                yield _Test(at, gain)
-                continue
-            added = gains.drawn(branch.gain, picked) if committed < self.commit_odds(branch) else None
-            yield _Test(at) if added is None else _Test(at, branch.gain + added)
-
-
-@dataclass(frozen=True)
-class CutCheck:
-    """One session cut at ``cut_minutes``: its real best gain, the replays' median, and the share of replays below
-    the real one, ties counting half (its probability integral transform)."""
-
-    session_id: str
-    cut_minutes: float
-    real_gain_pct: float
-    median_gain_pct: float
-    rank: float
-
-
-@dataclass(frozen=True)
-class ReplayCheck:
-    """The replay's checks: whether following the archive reproduced each session, where each real outcome fell in
-    the replays cut at a random time, and whether the playbooks' differences from H0 keep their sign whether
-    ``h(k)`` holds or falls beyond the data."""
-
-    reproduced: tuple[str, ...]
-    not_reproduced: tuple[str, ...]
-    cuts: tuple[CutCheck, ...]
-    agreeing: tuple[str, ...]
-    disagreeing: tuple[str, ...]
-
-    @property
-    def mean_rank(self) -> float | None:
-        return statistics.fmean(item.rank for item in self.cuts) if self.cuts else None
-
-    def render(self) -> str:
-        rows = [
-            (
-                item.session_id,
-                f"{item.cut_minutes:.0f}",
-                number(item.real_gain_pct),
-                number(item.median_gain_pct),
-                number(item.rank),
-            )
-            for item in self.cuts
-        ]
-        lines = [
-            f"Following the archive reproduces {len(self.reproduced)} of "
-            f"{len(self.reproduced) + len(self.not_reproduced)} sessions"
-            + (f"; not {', '.join(self.not_reproduced)}." if self.not_reproduced else "."),
-            "",
-            f"Cut at a random time, the real best gain's rank among the replays averages {number(self.mean_rank)} "
-            "(0.5 when the replay is neither optimistic nor pessimistic):",
-            "",
-            *table(("session", "cut at (min)", "real best %", "replays' median %", "rank"), rows),
-            "",
-            f"The sign of each playbook's difference from H0 holds both ways beyond the data for "
-            f"{len(self.agreeing)} of {len(self.agreeing) + len(self.disagreeing)}"
-            + (f"; not for {', '.join(self.disagreeing)}." if self.disagreeing else "."),
-        ]
-        return "\n".join(lines)
-
-
-def _reproduced(tree: SearchTree) -> bool:
-    steered = _steered(tree)
-    best = max((gain for branch in steered for _, gain in _own(branch)), default=0.0)
-    gpu = sum(branch.gpu_seconds for branch in steered if judged_tests(branch)) / SECONDS_PER_HOUR
-    kept = simulate(tree, None, pace_for(tree, (tree,)))
-    return math.isclose(kept.best_gain_pct, best) and math.isclose(kept.gpu_hours, gpu, rel_tol=1e-9, abs_tol=1e-9)
-
-
-def cut_check(tree: SearchTree, pace: Pace, cut: float, *, runs: int = REPLAY_RUNS) -> CutCheck:
-    """Where ``tree``'s real best gain falls among ``runs`` replays that keep its decisions and test times and sample
-    every outcome after ``cut``."""
-
-    real = simulate(tree, None, pace).best_gain_pct
-    replays = []
-    for run in range(runs):
-        replay = _CutRun(tree, pace, None, run, cut=cut)
-        replay.play()
-        replays.append(replay.best)
-    below = sum(1 for gain in replays if gain < real) + 0.5 * sum(1 for gain in replays if gain == real)
-    return CutCheck(tree.session_id, cut / _SECONDS_PER_MINUTE, real, statistics.median(replays), below / runs)
-
-
-def check(trees: Sequence[SearchTree], *, runs: int = REPLAY_RUNS) -> ReplayCheck:
-    """The replay's checks over ``trees``: each cut at a time drawn between a fifth and four fifths of its span."""
-
-    reproduced = [tree.session_id for tree in trees if _reproduced(tree)]
-    cuts = []
-    for tree in trees:
-        steered = _steered(tree)
-        if not steered:
-            continue
-        start, end = steered[0].opened_s, tree.budget_seconds
-        cut = start + (end - start) * (0.2 + 0.6 * _seeded("", tree.session_id, "cut").random())
-        cuts.append(cut_check(tree, pace_for(tree, trees), cut, runs=runs))
-    held, dropped = ({row.label: row for row in found.rows} for found in compare_both_ways(trees, variants(), runs))
-    signs = {
-        label: (held[label].gain_difference > 0) == (dropped[label].gain_difference > 0)
-        for label in held
-        if label not in (ARCHIVE, H0.label)
-    }
-    return ReplayCheck(
-        reproduced=tuple(reproduced),
-        not_reproduced=tuple(tree.session_id for tree in trees if tree.session_id not in reproduced),
-        cuts=tuple(cuts),
-        agreeing=tuple(label for label, same in signs.items() if same),
-        disagreeing=tuple(label for label, same in signs.items() if not same),
+    replay: _Run = (
+        _ArchiveRun(tree, pace, playbook, run) if playbook is None else _PlaybookRun(tree, pace, playbook, run)
     )
-
-
-def simulate(
-    tree: SearchTree, playbook: Playbook | None, pace: Pace, *, run: int = 0, drawn: Draws = Draws()
-) -> RunOutcome:
-    """One replay of ``tree`` under ``playbook``, ``None`` to follow the archive, with the draws of ``run``; with
-    ``drawn``'s ``decide``, the judge it asks every round which branches to stop."""
-
-    replay: _Run
-    if playbook is None:
-        replay = _ArchiveRun(tree, pace, playbook, run)
-    elif drawn.decide is None:
-        replay = _PlaybookRun(tree, pace, playbook, run)
-    else:
-        replay = _JudgedRun(tree, pace, playbook, run, decide=drawn.decide)
     replay.play()
     return RunOutcome(replay.best, replay.gpu_seconds / SECONDS_PER_HOUR, replay.stops, replay.opened)
 
@@ -869,7 +613,7 @@ def _session_means(
     pace = pace_for(tree, trees, drawn.beyond)
     played = {ARCHIVE: [simulate(tree, None, pace)] * drawn.runs}
     played.update(
-        (label, [simulate(tree, playbook, pace, run=run, drawn=drawn) for run in range(drawn.runs)])
+        (label, [simulate(tree, playbook, pace, run=run) for run in range(drawn.runs)])
         for label, playbook in playbooks.items()
     )
     return {label: _SessionMeans.of(results, played[against]) for label, results in played.items()}
@@ -935,29 +679,21 @@ __all__ = [
     "MIN_GAINS",
     "OLD_RULE",
     "OLD_RULE_STALL",
-    "ON_PROBATION",
     "OPTIMISTIC",
     "PESSIMISTIC",
     "PROBATION_SHARES",
     "REPLAYED_NUMBERS",
     "REPLAY_RUNS",
-    "ROUND_SECONDS",
-    "STOP_REPLY",
-    "CutCheck",
     "Draws",
     "Gains",
     "Pace",
     "PolicyRow",
-    "ReplayCheck",
     "RunOutcome",
     "SchedulingComparison",
     "archive_cap",
-    "check",
     "compare",
     "compare_both_ways",
-    "cut_check",
     "pace_for",
     "simulate",
-    "stops_in",
     "variants",
 ]

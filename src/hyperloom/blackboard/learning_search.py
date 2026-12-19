@@ -364,12 +364,12 @@ def note_lines(rendered: Sequence[str]) -> list[str]:
     return [NOTES_HEADING, *rendered] if rendered else []
 
 
-def first_shown(log: Sequence[Mapping[str, Any]], ids: str = HERE) -> dict[tuple[str, str], float]:
-    """When each branch was first shown each id of the log lines' ``ids`` field, by (branch, id)."""
+def first_shown(log: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], float]:
+    """When each branch was first shown each id of the log lines' :data:`PAST` field, by (branch, id)."""
 
     shown: dict[tuple[str, str], float] = {}
     for line in sorted(log, key=lambda item: float(item["at"])):
-        for entry_id in line.get(ids, ()):
+        for entry_id in line.get(PAST, ()):
             shown.setdefault((str(line["branch"]), str(entry_id)), float(line["at"]))
     return shown
 
