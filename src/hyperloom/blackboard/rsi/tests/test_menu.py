@@ -25,7 +25,7 @@ from hyperloom.contracts.blackboard.records import (
 from hyperloom.contracts.blackboard.vocab import ClaimStatus, Conclusion, LearningKind
 from hyperloom.blackboard.families import Component, Family, Mechanism
 from hyperloom.blackboard.learning_search import LEARNINGS_LOG, RetrievalLog
-from hyperloom.blackboard.rsi.briefing import MENU_NOTE, CrossSessionBriefing, RecallCache
+from hyperloom.blackboard.rsi.briefing import MENU_NOTE, CrossSessionBriefing
 from hyperloom.blackboard.rsi.family_stats import BARREN_TRIALS, PRIOR_TRIALS, FamilyStat, base_rate
 from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.lessons import LessonPool, LessonRevision, lesson_id_for, revision_id_for
@@ -467,10 +467,8 @@ async def test_a_code_line_carries_its_familys_best_note_at_either_layer_and_the
     menus = DirectionMenus(metric=METRIC)
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
-        metric=METRIC,
         branch=_shown(snapshot),
         menus=menus,
         learnings=recall,
@@ -491,10 +489,8 @@ async def test_a_brief_shows_its_branchs_two_lists_and_a_claims_note_comes_from_
     branch = _shown(await blackboard.snapshot())
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
-        metric=METRIC,
         branch=branch,
         menus=DirectionMenus(metric=METRIC),
     )
@@ -505,11 +501,9 @@ async def test_a_brief_shows_its_branchs_two_lists_and_a_claims_note_comes_from_
     assert (len(brief.settings_menu), len(brief.code_menu)) == (MENU_ITEMS, 1)
     assert f"{SETTINGS_TITLE}\n- {brief.settings_menu[0]}" in rendered and f"{CODE_TITLE}\n- " in rendered
     assert (await briefing.direction_note(KV_INTENT, KV_CHANGE)).startswith("your direction is KV cache")
-    no_menus = CrossSessionBriefing(blackboard, recalls=RecallCache(), champions={}, refused={})
+    no_menus = CrossSessionBriefing(blackboard, champions={}, refused={})
     assert await no_menus.direction_note(KV_INTENT, KV_CHANGE) == ""
-    plain = await CrossSessionBriefing(
-        blackboard, recalls=RecallCache(), champions={}, refused={}, branch=branch
-    ).startup_brief("c1")
+    plain = await CrossSessionBriefing(blackboard, champions={}, refused={}, branch=branch).startup_brief("c1")
     assert plain.settings_menu == () == plain.code_menu
     control = next(name for name in (f"b{n}" for n in range(400)) if in_control("sess-1", name))
     held_back = await dataclasses.replace(briefing, branch=control).startup_brief("c1")

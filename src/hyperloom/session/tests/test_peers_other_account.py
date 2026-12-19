@@ -69,7 +69,6 @@ def build_peers(workspace: str, root: str | None, agentx: bool) -> dict[str, str
         BENCHMARK_CONFIG_ENV,
         ENV_CURRENT_SESSION_DIR,
         "GPU_TYPE",
-        "HYPERLOOM_KB_URL",
     ):
         os.environ.pop(name, None)
     os.environ["HL_MODEL_BASE"] = str(Path(workspace) / "models")

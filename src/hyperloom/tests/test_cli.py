@@ -1431,7 +1431,7 @@ def test_a_benchmark_yaml_the_operator_names_exits_two(
 
 @pytest.fixture
 def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """No Experience KB, no KB Store, so a local Recipe KB outside the test's workspace, the launcher's image named, the
+    """No unread KB URL, no KB Store, so a local Recipe KB outside the test's workspace, the launcher's image named, the
     InferenceX client staged in the application's tool cache, a model the price sheet lists, a writable RSI archive
     and runner cache outside the test's workspace, the framework's package installed in the image, the workloads'
     checkpoints under ``HL_MODEL_BASE``, and eight MI355Xs on this machine, whose card the session publishes and
@@ -1440,7 +1440,7 @@ def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.
     monkeypatch.setattr(gpu_card, "read_cards", lambda: [MI355X_CARD] * 8)
     monkeypatch.setattr(runner_hardware, "check_settings", lambda declared, environ: runner_hardware.SettingsCheck())
     monkeypatch.setenv(SESSION_CARD_ENV, "")
-    for name in ("HYPERLOOM_KB_URL", "HYPERLOOM_KB_TOKEN", AGENT_BACKEND_ENV):
+    for name in ("HYPERLOOM_KB_URL", AGENT_BACKEND_ENV):
         monkeypatch.delenv(name, raising=False)
     for name, value in zip(IMAGE_VARS, IMAGE):
         monkeypatch.setenv(name, value)
@@ -1534,7 +1534,7 @@ EXTENDED_SECONDS: list[float] = []
 
 
 @pytest.mark.usefixtures("ready_environment")
-def test_a_ready_environment_without_an_experience_kb_runs_the_session_on_the_model_backed_specialists(
+def test_a_ready_environment_runs_the_session_on_the_model_backed_specialists(
     agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
@@ -1707,20 +1707,26 @@ def test_a_claude_session_on_a_subscription_token_asks_no_other_sides_catalog(
     assert len(agent_cli) == 1
 
 
+@pytest.mark.parametrize("url", ["http://127.0.0.1:24680", ""])
 @pytest.mark.usefixtures("ready_environment")
-def test_a_ready_environment_with_an_experience_kb_starts_its_service_before_the_session_runs(
-    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_workspace_that_still_sets_the_kb_url_is_warned_once_that_it_is_no_longer_read(
+    url: str,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    monkeypatch.setenv("HYPERLOOM_KB_URL", "http://127.0.0.1:24680")
+    monkeypatch.setenv("HYPERLOOM_KB_URL", url)
     monkeypatch.setenv("HYPERLOOM_KB_TOKEN", "workspace-token")
-    started: list[int] = []
-    monkeypatch.setattr(cli, "start_experience_kb", lambda: started.append(len(agent_cli)))
 
-    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+    with caplog.at_level(logging.WARNING, logger=cli.__name__):
+        assert cli.main(["run", *WORKLOAD_ARGS]) == 0
 
-    # Started once, while no session had run yet.
-    assert started == [0] and agent_cli == [_settings()]
+    told = [(record.levelno, record.getMessage()) for record in caplog.records if "HYPERLOOM_KB" in record.getMessage()]
+    assert told == ([(logging.WARNING, "HYPERLOOM_KB_URL is set and is no longer read")] if url else [])
+    # The session runs all the same.
+    assert agent_cli == [_settings()]
 
 
 @pytest.mark.parametrize(("workload", "switch"), [(AGENTX_ARGS, None), (AGENTX_ARGS, "1"), (WORKLOAD_ARGS, "0")])

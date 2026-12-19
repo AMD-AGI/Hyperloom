@@ -152,9 +152,6 @@ hyperloom = "hyperloom.cli.main:main"
 # Built-in kernel-opt agent. Multi-branch specialists run
 # ``python -m kernelforge.cli`` directly; this is for interactive use.
 kernelforge = "kernelforge.cli:main"
-hyperloom-kb = "hyperloom_kb.cli:main"
-hyperloom-kb-serve = "hyperloom_kb.http_service:main"
-hyperloom-kb-collect = "hyperloom_kb.collect.cli:main"
 hyperloom-multibranch = "hyperloom.cli.session:main"
 
 [tool.setuptools]
@@ -217,10 +214,6 @@ exclude = [
 ".agents/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
 ".claude/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
 ".cursor/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
-# Operates any Experience KB service with the hyperloom-kb CLI: labels, restores, exclusions.
-".agents/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
-".claude/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
-".cursor/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 # Demo run skills chained from /hyperloom-setup.
 ".agents/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
 ".claude/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
@@ -235,8 +228,6 @@ exclude = [
 [tool.setuptools.package-data]
 hyperloom = [
     "contracts/*.json",
-    "blackboard/knowledge/declarations/*.yaml",
-    "blackboard/knowledge/mappings/*.yaml",
     "specialist/backends/*.yml",
     "hosted/*.sh",
     # The baseline and profile point configurations, resolved by hyperloom.rounds.shipped_configs.
@@ -265,11 +256,6 @@ kernelforge = [
 ]
 "kernelforge.roofline_ceiling" = [
     "resources/**/*",
-]
-hyperloom_kb = [
-    "py.typed",
-    "declarations/*.yaml",
-    "mappings/*.yaml",
 ]
 # The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
 # the sealed runner's locks, which lm-eval and the sealed runner both install from.
@@ -313,7 +299,6 @@ source = [
     "src/hyperloom_common",
     "src/hyperloom",
     "src/kernelforge",
-    "src/hyperloom_kb",
     "src/inference_suite",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
@@ -584,11 +569,9 @@ ignorelist = ["aiter"]
 "src/kernelforge/workflows/forge_fusion/llm_failure.py" = ["E402"]
 # Sphinx reads the module-level name ``copyright``.
 "docs/conf.py" = ["A001"]
-# Keyword names that mirror a stdlib signature callers already use:
-# ``subprocess.run(input=...)`` and ``BaseHTTPRequestHandler.log_message(format, ...)``.
-# Renaming them would break keyword callers / the override.
+# A keyword name that mirrors a stdlib signature callers already use:
+# ``subprocess.run(input=...)``. Renaming it would break keyword callers.
 "src/kernelforge/utils/git.py" = ["A002"]
-"src/hyperloom_kb/http_service.py" = ["A002"]
 # Naive local-time timestamps are part of these files' on-disk / directory-name
 # formats (persisted ``isoformat()`` strings, log-clock parsing); making them
 # timezone-aware would change what existing readers parse and compare.

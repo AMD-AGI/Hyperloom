@@ -66,13 +66,6 @@ from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot, JudgementWrite, LineageEvent
 from hyperloom.contracts.blackboard.vocab import Conclusion, InboxKind, LearningKind, LeaseKind, LineageKind
 from hyperloom.blackboard import STALL_TESTS, LocalBlackboard
-from hyperloom.blackboard.knowledge.experience import experience_identity
-from hyperloom.blackboard.knowledge.recall import SchemaReaders
-from hyperloom.blackboard.knowledge.tests.fakes import (
-    FakeExperienceReader,
-    completed_read,
-    experience_summary,
-)
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.lessons import LessonPool, LessonRevision, lesson_id_for, revision_id_for
@@ -101,7 +94,6 @@ from hyperloom.rulegate.service import GateService
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.forks import ForkDesk
-from hyperloom.session.experience_kb import ExperienceReaders
 from hyperloom.scheduling.hosted_peers import HostedSandboxes
 from hyperloom.session.layout import SESSION_PREFIX, SessionLayout, create_session
 from hyperloom.session import launch_isolation as launch_isolation_module, local_peers as local_peers_module
@@ -1041,7 +1033,6 @@ async def _peers(
     reference_script: str = "",
     base: BaseLaunch | None = None,
     agent_launch: str = "/launches/agent.json",
-    kb_url: str = "",
     source_changes: bool = True,
     pin_server_args: tuple[str, ...] = (),
 ) -> AsyncIterator[_Built]:
@@ -1049,17 +1040,11 @@ async def _peers(
     with the wiring their specialist sessions were built on; a branch's worktree, holding no component, is served
     only when the session lends dev sandboxes. The session froze ``base`` (a fixed one by default) unless ``freeze``
     is false, from the operator's ``reference_script`` when one is given, and holds the server flags
-    ``pin_server_args`` names. The Experience KB is ``kb_url``'s, none by default. Every variable the build exports is
-    restored afterwards."""
+    ``pin_server_args`` names. Every variable the build exports is restored afterwards."""
 
     for name in (*workload_environment(workload), BENCHMARK_CONFIG_ENV):
         monkeypatch.setenv(name, "")
     monkeypatch.delenv("GPU_TYPE", raising=False)
-    if kb_url:
-        monkeypatch.setenv("HYPERLOOM_KB_URL", kb_url)
-        monkeypatch.setenv("HYPERLOOM_KB_TOKEN", "workspace-token")
-    else:
-        monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
     clock = Clock()
     layout = create_session(tmp_path, workload.model_basename, clock)
     if freeze:
@@ -1345,11 +1330,7 @@ async def _snapshot(root: Path) -> BlackboardSnapshot:
     return await (await scripted_session(root, FakeClock())).snapshot()
 
 
-def _kb_learning() -> FakeExperienceReader:
-    return FakeExperienceReader(completed_read(experience_summary("exp-kb", experience_identity(profile()))))
-
-
-async def test_the_specialists_recall_no_past_learnings_without_an_experience_kb(
+async def test_the_specialists_recall_no_past_learnings_without_a_lesson_pool(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv(ARCHIVE_ENV, raising=False)
@@ -1358,48 +1339,6 @@ async def test_the_specialists_recall_no_past_learnings_without_an_experience_kb
     found = specialist_recall(tmp_path / "reports").notes(snapshot, "kv cache", limit=5)
 
     assert found.past == ()
-
-
-async def test_the_specialists_recall_past_learnings_from_the_experience_kb_they_are_given(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv(ARCHIVE_ENV, raising=False)
-    snapshot = await _snapshot(tmp_path / "blackboard")
-    reader = _kb_learning()
-
-    found = specialist_recall(tmp_path / "reports", reader).notes(snapshot, "kv cache", limit=5)
-
-    assert [item.experience_id for item in found.past] == ["exp-kb"] and len(reader.calls) == 1
-
-
-async def test_the_briefs_of_an_inferencex_session_recall_tests_under_both_schemas_from_the_environments_kb(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async with _peers(tmp_path / "run", monkeypatch, WORKLOAD, kb_url="http://127.0.0.1:9") as built:
-        briefs = built.peers.briefs
-
-    assert isinstance(briefs.experiences, SchemaReaders) and len(briefs.experiences.readers) == 2
-
-
-async def test_the_briefs_and_the_learnings_tool_read_the_readers_of_the_sessions_kind(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    tests, learnings = FakeExperienceReader(completed_read()), _kb_learning()
-    snapshot = await _snapshot(tmp_path / "blackboard")
-    kinds: list[WorkloadKind] = []
-
-    def readers(kind: WorkloadKind) -> ExperienceReaders:
-        kinds.append(kind)
-        return ExperienceReaders(tests, learnings)
-
-    monkeypatch.setattr(local_peers_module, "experience_readers", readers)
-
-    async with _peers(tmp_path / "run", monkeypatch, WORKLOAD) as built:
-        briefs = built.peers.briefs
-
-    assert kinds == [WorkloadKind.INFERENCEX] and briefs.experiences is tests and briefs.learnings is not None
-    assert any(line.endswith("[exp-kb]") for line in await briefs.learnings.lines(snapshot, "kv cache", limit=5))
-    assert len(learnings.calls) == 1 and tests.calls == []
 
 
 def test_the_specialists_recall_past_sessions_lessons_from_the_pool_beside_the_archive(

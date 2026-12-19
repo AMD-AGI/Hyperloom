@@ -32,7 +32,7 @@ Each call then carries, on headers that gateway understands:
 |-------|-------|
 | `application` | Always `hyperloom`, to separate this product's spend on a shared gateway. |
 | `session` | `CLAW_SESSION_ID`, the same id `session_breakdown.json` records — this is what joins the two accounts. |
-| `component` | The producer, e.g. `hyperloom` (the session's judge and authoring calls), `quantization`, `notebook-studies`, `experience_kb`. |
+| `component` | The producer, e.g. `hyperloom` (the session's judge and authoring calls), `quantization`, `notebook-studies`. |
 | `operation` | What the individual call was for, e.g. `judge`, `rsi_authoring`, `quantize_attempt`. |
 
 For LiteLLM these arrive as `x-litellm-tags` (a comma-separated list landing in

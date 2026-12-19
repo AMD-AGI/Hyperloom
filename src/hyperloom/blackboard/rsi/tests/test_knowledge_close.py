@@ -11,9 +11,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from hyperloom_kb import RemoteExperienceKB
-from hyperloom_kb.collect import collect, load_mapping
-from hyperloom_kb.collect.engine import CollectReport, FailedUnit
 
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
@@ -21,9 +18,7 @@ from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot
 from hyperloom.contracts.blackboard.vocab import LearningKind
 from hyperloom.blackboard.codec import encode
-from hyperloom.blackboard.knowledge import experience, learnings
 from hyperloom.blackboard.knowledge.breakdown import CloseOutcome, build_breakdown
-from hyperloom.blackboard.knowledge.tests.kb_service import TOKEN, experience_service
 from hyperloom.blackboard.rsi import archive, history, knowledge_close
 from hyperloom.blackboard.rsi.archive import (
     ARCHIVE_ENV,
@@ -66,10 +61,7 @@ from hyperloom.blackboard.rsi.menu import session_menus
 from hyperloom.blackboard.rsi.knowledge_close import (
     ALREADY_RECORDED,
     DISABLED,
-    EXPERIENCE_RECEIPT,
     FAILED,
-    LEARNING_RECEIPT,
-    MULTIBRANCH_RECEIPT,
     NO_CASE,
     NO_KB,
     NO_PROFILE,
@@ -91,8 +83,11 @@ from hyperloom.blackboard.rsi.tests.trees import HOUR, branch, tree
 from hyperloom.blackboard.tests.factories import START, FakeClock, profile
 from hyperloom.blackboard.tests.sessions import METRIC, scripted_session
 
+#: The variables of a workspace set up for an Experience KB, which CLOSE no longer reads.
 KB_URL = "HYPERLOOM_KB_URL"
 KB_TOKEN = "HYPERLOOM_KB_TOKEN"
+#: The steps CLOSE's report keeps by name and that write nothing.
+UNWRITTEN = ("experiences", "learnings", "multibranch_experiences")
 BUDGET = 2 * 3600.0
 PAST = tree("past", branch("s1", [(1800.0, 3.0)], test_times=(0.0, 900.0, 1800.0)), task=task_conditions(profile()))
 LEARNT = (
@@ -109,7 +104,6 @@ LEARNT = (
 
 @pytest.fixture
 def unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(KB_URL, raising=False)
     monkeypatch.delenv(ARCHIVE_ENV, raising=False)
 
 
@@ -125,7 +119,7 @@ def archived(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path], TreeArchive]:
 
 
 @pytest.mark.usefixtures("unconfigured")
-def test_without_a_kb_or_an_archive_each_step_says_why_and_close_goes_on(snapshot: BlackboardSnapshot) -> None:
+def test_without_an_archive_each_step_says_why_and_close_goes_on(snapshot: BlackboardSnapshot) -> None:
     done = close_knowledge(snapshot, METRIC)
 
     assert done == KnowledgeClose(
@@ -136,34 +130,33 @@ def test_without_a_kb_or_an_archive_each_step_says_why_and_close_goes_on(snapsho
     )
 
 
-def test_a_live_kb_and_an_archive_take_the_experiences_the_learnings_and_the_tree(
+def test_an_archive_takes_the_tree_with_the_sessions_budget(
     snapshot: BlackboardSnapshot, tmp_path: Path, archived: Callable[[Path], TreeArchive]
 ) -> None:
     learnt = dataclasses.replace(snapshot, learnings=LEARNT)
-    recipes = load_mapping(experience.MAPPING_PATH).declaration
-    schema = load_mapping(learnings.MAPPING_PATH).declaration
     reports, archive = tmp_path / "reports", archived(tmp_path / "archive")
-    with experience_service(tmp_path, recipes) as client:
-        done = close_knowledge(
-            learnt,
-            METRIC,
-            budget_seconds=BUDGET,
-            targets=CloseTargets(
-                experience_kb=RemoteExperienceKB(client, recipes),
-                learning_kb=RemoteExperienceKB(client, schema),
-                receipts=reports,
-            ),
-        )
 
-    dry = collect(experience.MAPPING_PATH, experience.export_document(learnt, METRIC), dry_run=True)
-    assert done.experiences == CloseStep(
-        WRITTEN, counts={"created": len(dry.collected), "skipped": len(dry.skipped), "errors": 0}
-    )
-    assert done.learnings == CloseStep(WRITTEN, counts={"created": 2, "skipped": 0, "errors": 0})
+    done = close_knowledge(learnt, METRIC, budget_seconds=BUDGET, targets=CloseTargets(receipts=reports))
+
     assert done.archive == CloseStep(ARCHIVED)
     assert [(item.session_id, item.budget_seconds) for item in archive.load()] == [("sess-1", BUDGET)]
-    assert (reports / EXPERIENCE_RECEIPT).is_file() and (reports / LEARNING_RECEIPT).is_file()
     assert done.multibranch_experiences == CloseStep(DISABLED, NO_KB)
+
+
+@pytest.mark.usefixtures("unconfigured")
+def test_the_report_keeps_the_three_steps_that_write_nothing_whatever_the_workspace_still_sets(
+    snapshot: BlackboardSnapshot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(KB_URL, "http://127.0.0.1:24680")
+    monkeypatch.setenv(KB_TOKEN, "workspace-token")
+    reports = tmp_path / "reports"
+
+    done = close_knowledge(snapshot, METRIC, targets=CloseTargets(receipts=reports)).steps()
+    unprofiled = close_knowledge(dataclasses.replace(snapshot, profile=None), METRIC).steps()
+
+    assert [done[name] for name in UNWRITTEN] == [CloseStep(DISABLED, NO_KB)] * 3
+    assert [unprofiled[name] for name in UNWRITTEN] == [CloseStep(SKIPPED, NO_PROFILE)] * 3
+    assert reports.is_dir() and not list(reports.glob("experience_kb_*"))
 
 
 @pytest.mark.usefixtures("unconfigured")
@@ -487,28 +480,6 @@ def test_close_writes_the_registered_cases_beside_the_archive(
 
 
 @pytest.mark.usefixtures("unconfigured")
-def test_an_agentx_sessions_experiences_go_to_the_blackboards_own_declaration(
-    snapshot: BlackboardSnapshot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    agentx = dataclasses.replace(snapshot, profile=profile(isl=None, osl=None), learnings=())
-    own = load_mapping(experience.MULTIBRANCH_MAPPING_PATH).declaration
-    reports = tmp_path / "reports"
-    for home in ("HOME", "USERPROFILE"):
-        monkeypatch.setenv(home, str(tmp_path / "home"))
-    with experience_service(tmp_path, own) as client:
-        monkeypatch.setenv(KB_URL, client.config.base_url)
-        monkeypatch.setenv(KB_TOKEN, TOKEN)
-        done = close_knowledge(agentx, METRIC, targets=CloseTargets(receipts=reports))
-
-    dry = collect(experience.MULTIBRANCH_MAPPING_PATH, experience.export_document(agentx, METRIC), dry_run=True)
-    assert done.multibranch_experiences == CloseStep(
-        WRITTEN, counts={"created": len(dry.collected), "skipped": len(dry.skipped), "errors": 0}
-    )
-    assert dry.collected and (reports / MULTIBRANCH_RECEIPT).is_file()
-    assert done.experiences == CloseStep(SKIPPED, "session_not_measured_on_output_throughput")
-
-
-@pytest.mark.usefixtures("unconfigured")
 def test_close_pools_the_learnings_beside_the_archive_and_records_the_shown_lessons_standing_once(
     snapshot: BlackboardSnapshot, tmp_path: Path, archived: Callable[[Path], TreeArchive]
 ) -> None:
@@ -551,16 +522,20 @@ def test_a_step_that_raises_is_recorded_and_the_steps_after_it_still_run(
     monkeypatch: pytest.MonkeyPatch,
     archived: Callable[[Path], TreeArchive],
 ) -> None:
-    def broken(*_args: object, **_kwargs: object) -> CollectReport:
-        raise ValueError("the mapping does not load")
+    def broken(*_args: object, **_kwargs: object) -> object:
+        raise ValueError("the pool does not load")
 
-    monkeypatch.setattr(knowledge_close, "publish_experiences", broken)
+    monkeypatch.setattr(knowledge_close, "publish_lessons", broken)
 
-    archived(tmp_path)
-    done = close_knowledge(snapshot, METRIC)
+    archived(tmp_path / "archive")
+    done = close_knowledge(snapshot, METRIC, targets=CloseTargets(receipts=tmp_path / "reports"))
 
-    assert done.experiences == CloseStep(FAILED, "ValueError: the mapping does not load")
-    assert (done.learnings.status, done.archive.status) == (DISABLED, ARCHIVED)
+    assert done.lessons == CloseStep(FAILED, "ValueError: the pool does not load")
+    assert (done.archive.status, done.scheduling_replay.status, done.specialist_outcomes.status) == (
+        ARCHIVED,
+        WRITTEN,
+        WRITTEN,
+    )
 
 
 def test_without_a_profile_nothing_is_published_or_archived(
@@ -577,25 +552,6 @@ def test_without_a_profile_nothing_is_published_or_archived(
         lessons=CloseStep(SKIPPED, NO_PROFILE),
         lesson_standings=CloseStep(SKIPPED, NO_RETRIEVAL_LOG),
     )
-
-
-@pytest.mark.parametrize(
-    ("report", "step"),
-    [
-        (CollectReport("m", "s", "<memory>", False, True, blocked_reason="no tests"), CloseStep(SKIPPED, "no tests")),
-        (
-            CollectReport("m", "s", "<memory>", False, True, errors=(FailedUnit("u1", "OSError: down"),)),
-            CloseStep(FAILED, "OSError: down", {"skipped": 0, "errors": 1}),
-        ),
-    ],
-)
-@pytest.mark.usefixtures("unconfigured")
-def test_a_kb_report_becomes_the_steps_status(
-    snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch, report: CollectReport, step: CloseStep
-) -> None:
-    monkeypatch.setattr(knowledge_close, "publish_learnings", lambda *_args, **_kwargs: report)
-
-    assert close_knowledge(snapshot, METRIC).learnings == step
 
 
 def test_the_breakdown_records_the_knowledge_steps_only_when_given(snapshot: BlackboardSnapshot) -> None:

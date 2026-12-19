@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Kernel Forge's run logs as one document, ``{"runs": [...]}``, for the ``kernelforge-v1`` mapping.
+"""Kernel Forge's run logs as one document, ``{"runs": [...]}``.
 
 A log root may hold any number of plain ``kernelforge forge-loop`` runs (``forge_loop``). Each run yields one unit
 per candidate it archived, in iteration order: seq N for the candidate iteration N measured, which is the one
 candidate of that round whatever the round's width. A run, or a candidate, whose logs cannot be read yields one unit
-holding ``read_error``, which the mapping skips with that reason.
+holding ``read_error``.
 """
 
 from __future__ import annotations
