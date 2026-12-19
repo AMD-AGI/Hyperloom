@@ -347,6 +347,10 @@ class RealToolbox:
 
         return MeasurementCapacity.unknown()
 
+    def lease_shares(self) -> bool:
+        """Only an opted-in local toolbox can lend its sole measurement card."""
+        return False
+
     async def lease_branch_sandbox(
         self,
         branch_id: str,

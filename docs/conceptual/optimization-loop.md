@@ -85,6 +85,26 @@ sweep of a compile-time kernel parameter), search the pull requests of its
 component's upstream repository, and, with `--dev-leases`, borrow cards for a
 while to check that a kernel runs.
 
+On a local session with one GPU and TP=1, the toolbox normally reserves the
+card for tests. Set `HYPERLOOM_SHARE_MEASUREMENT_CARDS=1` on the host to lend
+it **between** tests. A running, queued or submitting test takes priority over
+a new lease. A test submitted during a lease waits outside its execution
+timeout until the sandbox stops and the driver confirms the card is free.
+If the driver cannot confirm that, the toolbox keeps checking without a
+timeout. A failed lease watch ends the shared lease and returns the card
+through the same cleanup path.
+
+- A dev sandbox gets up to five minutes. A long lease renews in
+  five-minute intervals only while a process runs and no test waits, up to
+  the requested duration or six hours, whichever comes first. A waiting test
+  stops renewals. An idle sandbox yields at the next check; an active one
+  gets a yield notice and a bounded shutdown period. Once a lease ends,
+  that branch waits ten minutes before it can borrow again.
+
+This does not enable `knob_tune` on the only GPU, and it changes nothing for
+multi-GPU sessions, for tests that run in a grant's sandboxes or for a
+`hosted run` whose host states grant limits.
+
 A specialist that crashes is restarted on its branch; one that ends idle again and
 again, or gives up, is stopped and its slot freed. The commits it made stay on
 the blackboard, so the integrator may still merge them.

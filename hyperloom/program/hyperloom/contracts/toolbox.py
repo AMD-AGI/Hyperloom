@@ -85,7 +85,9 @@ class RejectionCode(str, Enum):
         "kernel_variable_taken"  # ``put_kernel_artifact``: the variable already loads the table of another target
     )
     TARGET_REQUIRED = "target_required"  # ``put_kernel_artifact``: no target given and the variable is bound to none yet in this session
-    LEASE_LEAVES_NO_MEASUREMENT = "lease_leaves_no_measurement"  # ``lease_branch_sandbox``, ``start_analysis knob_tune``: leasing would leave fewer cards than one test needs
+    LEASE_LEAVES_NO_MEASUREMENT = (
+        "lease_leaves_no_measurement"  # leasing would leave too few cards for a test without sharing
+    )
     LEASE_EXISTS = "lease_exists"  # ``lease_branch_sandbox``: the branch already holds a lease
     BUILD_AFTER_DEADLINE = "build_after_deadline"  # the native builds the stack still needs and one test of its kind would end past the branch's deadline
     TEST_AFTER_DEADLINE = "test_after_deadline"  # a test that needs no new build: one test of its kind would end past the branch's deadline
@@ -319,11 +321,12 @@ class MeasurementCapacity:
 class LeaseCharge:
     """What a lease's cards are for and who pays for them: the blackboard records every lease with its ``kind``, a tool
     job's ``tool``, and the ``branch`` its card time is charged to (the holder's own branch, or the branch that submitted
-    a tool's job)."""
+    a tool's job). ``interruptible`` means the holder can give the card back when a measurement queues."""
 
     kind: LeaseKind
     branch: str
     tool: str = ""
+    interruptible: bool = False
 
 
 @dataclass(frozen=True)

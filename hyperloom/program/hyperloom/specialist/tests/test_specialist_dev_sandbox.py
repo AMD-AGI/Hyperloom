@@ -30,6 +30,7 @@ from hyperloom.specialist.agent_onboarding import CommandResult
 from hyperloom.specialist.agent_session import AgentCommand, AgentSession, AgentSetup, BranchPlace
 from hyperloom.specialist import dev_sandbox
 from hyperloom.specialist.agent_sandbox import UNCONFINED, FrameworkProtection
+from hyperloom.specialist.agent_watch import GRACE_SECONDS
 from hyperloom.specialist.dev_sandbox import (
     CACHE_DIRS,
     DevLeases,
@@ -52,6 +53,8 @@ from hyperloom.toolbox.hosted_leases import HostedBranchLease
 B1, B2 = "s1", "s2"
 MINUTE = 60.0
 LIMITS = DevLimits(read_poll_s=0.01)
+#: The limits of a session whose only cards are the ones a test needs.
+SHARED = replace(LIMITS, shared=True)
 WORKLOAD = RoleWorkload("qwen3-8b on sglang, TP 1, ISL 1024, OSL 1024, concurrency 64")
 
 
@@ -68,13 +71,15 @@ class _Toolbox:
 
     def __init__(self, root: Path) -> None:
         self.root, self.queued, self.refusal = root, 0, None
+        self.state = QueueState(idle_test_slots=1)
         self.leased: list[tuple[str, int]] = []
         self.charges: list[LeaseCharge | None] = []
         self.lifetimes: list[float | None] = []
+        self.waits: list[float | None] = []
         self.released: list[str] = []
 
     async def queue_state(self) -> QueueState:
-        return QueueState(queued_by_priority={2: self.queued})
+        return replace(self.state, queued_by_priority={2: self.queued})
 
     async def lease_branch_sandbox(
         self,
@@ -89,6 +94,7 @@ class _Toolbox:
             raise self.refusal
         self.leased.append((branch_id, cards))
         self.lifetimes.append(lifetime_sec)
+        self.waits.append(wait_sec)
         self.charges.append(charge)
         lease_id = f"lease-{len(self.leased)}"
         root = self.root / lease_id
@@ -151,9 +157,11 @@ class _Logs:
 class _Server:
     def __init__(self) -> None:
         self.handlers = {}
+        self.schemas = {}
 
     def register(self, name, *, description, schema, handler):
         self.handlers[name] = handler
+        self.schemas[name] = schema
 
     async def call(self, name: str, branch: str = B1, **arguments):
         return await self.handlers[name](arguments, SimpleNamespace(principal=SimpleNamespace(branch=branch)))
@@ -200,11 +208,72 @@ async def test_a_session_without_dev_leases_refuses_every_lease(rig):
     assert rig.toolbox.leased == []
 
 
-async def test_a_lease_is_refused_while_tests_wait_for_cards(rig):
-    server = rig.build().server
+@pytest.mark.parametrize("limits", [LIMITS, SHARED])
+async def test_a_lease_is_refused_while_tests_wait_for_cards(rig, limits):
+    server = rig.build(limits=limits).server
     rig.toolbox.queued = 1
     await _refused(server.call("dev_sandbox_lease"), "tests_waiting")
     assert rig.toolbox.leased == []
+
+
+async def test_shared_waiter_gets_one_offer_after_integration_without_polling_the_tool(rig):
+    built = rig.build(limits=replace(SHARED, poll_s=0.01))
+    rig.toolbox.state = QueueState(running_by_branch={"integration": 1})
+    rig.toolbox.refusal = SandboxUnavailable("integration owns the card")
+    for _ in range(3):
+        await _refused(built.server.call("dev_sandbox_lease"), "cards_busy")
+    assert built.leases.waiting() == {B1}
+    rig.clock.now += SHARED.hold_s + 1
+    await built.leases.sweep()
+    assert not rig.logs.entries
+
+    rig.toolbox.state = QueueState(idle_test_slots=1)
+    for _ in range(200):
+        if rig.logs.entries:
+            break
+        await asyncio.sleep(0.01)
+    assert len(rig.logs.entries) == 1 and "held for you" in rig.logs.entries[0].content
+    # A race with the actual grant must not restart the notification loop.
+    await _refused(built.server.call("dev_sandbox_lease"), "cards_busy")
+    await built.leases.sweep()
+    assert len(rig.logs.entries) == 1
+    rig.toolbox.refusal = None
+    await built.server.call("dev_sandbox_lease")
+    assert rig.toolbox.leased == [(B1, 1)]
+
+
+async def test_shared_handoff_keeps_fifo_through_queue_build_and_drain(rig):
+    built = rig.build(cap=2, limits=SHARED)
+    await built.server.call("dev_sandbox_lease")
+    for branch in (B2, B3):
+        await _refused(built.server.call("dev_sandbox_lease", branch=branch), "cap_reached")
+    rig.toolbox.queued = 1
+    await built.leases.sweep()
+    rig.toolbox.queued = 0
+    rig.toolbox.state = QueueState(idle_test_slots=1, pending_build_by_branch={"integration": 1})
+    await built.leases.sweep()
+    rig.toolbox.state = QueueState(idle_test_slots=0)
+    await built.leases.sweep()
+    assert not any("held for you" in entry.content for entry in rig.logs.entries)
+    rig.toolbox.state = QueueState(idle_test_slots=1)
+    await built.leases.sweep()
+    assert [entry.branch for entry in rig.logs.entries if "held for you" in entry.content] == [B2]
+    await built.server.call("dev_sandbox_lease", branch=B2)
+
+
+async def test_measurement_preempts_a_shared_offer_without_costing_the_waiter_its_turn(rig):
+    built = rig.build(limits=SHARED)
+    await built.server.call("dev_sandbox_lease")
+    await _refused(built.server.call("dev_sandbox_lease", branch=B2), "cap_reached")
+    await built.server.call("dev_sandbox_release")
+    rig.toolbox.state = QueueState(running_by_branch={"integration": 1})
+    await built.leases.sweep()
+    rig.clock.now += SHARED.hold_s + 1
+    assert built.leases.waiting() == {B2}
+    rig.toolbox.state = QueueState(idle_test_slots=1)
+    await built.leases.sweep()
+    assert [entry.branch for entry in rig.logs.entries if "held for you" in entry.content] == [B2, B2]
+    await built.server.call("dev_sandbox_lease", branch=B2)
 
 
 async def test_a_lease_is_granted_with_its_cards_ports_and_deadline(rig):
@@ -385,8 +454,9 @@ async def test_the_toolboxs_refusal_reaches_the_specialist_and_frees_the_slot(ri
     assert rig.toolbox.leased == [(B2, 1)]
 
 
-async def test_a_lease_asks_the_toolbox_not_to_wait_and_is_refused_when_no_card_is_free(rig):
-    server = rig.build().server
+@pytest.mark.parametrize("limits", [LIMITS, SHARED])
+async def test_a_lease_asks_the_toolbox_not_to_wait_and_is_refused_when_no_card_is_free(rig, limits):
+    server = rig.build(limits=limits).server
     waits = []
 
     async def busy(branch_id, cards, *, wait_sec=None, charge=None, lifetime_sec=None):
@@ -395,7 +465,7 @@ async def test_a_lease_asks_the_toolbox_not_to_wait_and_is_refused_when_no_card_
 
     rig.toolbox.lease_branch_sandbox = busy
     await _refused(server.call("dev_sandbox_lease"), "cards_busy")
-    assert waits == [0]
+    assert waits == [0] and not rig.toolbox.charges
     rig.toolbox.lease_branch_sandbox = _Toolbox.lease_branch_sandbox.__get__(rig.toolbox)
     await server.call("dev_sandbox_lease")
 
@@ -501,10 +571,149 @@ async def test_the_runtime_takes_back_a_lease_once_tests_queued_long_enough(rig)
     assert "tests" in refused
 
 
+@pytest.mark.parametrize("minutes", [2, 12, 600])
+async def test_a_shared_long_lease_renews_while_running_but_never_past_its_original_deadline(rig, minutes):
+    built = rig.build(limits=SHARED)
+    granted = await built.server.call("dev_sandbox_lease", term="long", minutes=minutes)
+    lifetime = min(minutes * MINUTE, SHARED.long_max_s)
+    assert granted["interruptible"] and "renew automatically" in granted["notice"]
+    assert "interruptible" in built.server.schemas["dev_sandbox_lease"]["properties"]["term"]["description"]
+    assert granted["expires_in_s"] == min(lifetime, 5 * MINUTE)
+    assert granted["max_lifetime_s"] == lifetime
+    assert "(long)" in rig.logs.entries[-1].content
+    await built.server.call("dev_sandbox_start", command="forge-loop")
+    await built.leases.reclaim_unless_busy(B1, "its specialist's run ended")
+    end = rig.clock.now + lifetime
+    while rig.clock.now < end - 1:
+        rig.clock.now = min(end - 1, rig.clock.now + SHARED.shared_slice_s)
+        await built.leases.sweep()
+        assert built.leases.busy(B1) and not rig.toolbox.released
+    rig.clock.now = end
+    await built.leases.sweep()
+    assert rig.toolbox.waits == [0] and rig.toolbox.released == ["lease-1"]
+    assert rig.sandboxes[B1].stopped
+
+
+@pytest.mark.parametrize("term", ["short", "long"])
+async def test_neither_a_running_short_lease_nor_an_idle_long_lease_renews(rig, term):
+    built = rig.build(limits=SHARED)
+    granted = await built.server.call("dev_sandbox_lease", term=term)
+    assert granted["expires_in_s"] == SHARED.shared_slice_s
+    if term == "short":
+        assert granted["max_lifetime_s"] == SHARED.shared_slice_s
+        await built.server.call("dev_sandbox_start", command="bench")
+    rig.clock.now += SHARED.shared_slice_s
+    await built.leases.sweep()
+    assert rig.toolbox.released == ["lease-1"]
+
+
+@pytest.mark.parametrize("term", ["short", "long"])
+async def test_a_queued_test_reclaims_an_idle_shared_card_on_the_first_poll(rig, term):
+    built = rig.build(limits=SHARED)
+    await built.server.call("dev_sandbox_lease", term=term)
+    rig.toolbox.queued = 1
+    await built.leases.sweep()
+    assert rig.toolbox.released == ["lease-1"]
+
+
+async def test_a_queued_test_interrupts_long_work_and_takes_the_card_as_soon_as_it_finishes(rig):
+    built = rig.build(limits=SHARED)
+    await built.server.call("dev_sandbox_lease", term="long")
+    await built.server.call("dev_sandbox_start", command="forge-loop")
+    rig.toolbox.queued = 1
+    await _refused(built.server.call("dev_sandbox_start", command="another"), "tests_waiting")
+    await _refused(built.server.call("dev_sandbox_run", command="bench"), "tests_waiting")
+    await built.leases.sweep()
+    assert len([entry for entry in rig.logs.entries if "yield" in entry.content]) == 1
+    read = await built.server.call("dev_sandbox_read", process=1)
+    assert read["running"] and "dev_sandbox_release" in read["notice"]
+    assert not rig.toolbox.released and not rig.sandboxes[B1].runs
+    (process,) = rig.sandboxes[B1].processes
+    process.code = 0
+    rig.clock.now += SHARED.poll_s
+    await built.leases.sweep()
+    assert rig.toolbox.released == ["lease-1"]
+
+
+@pytest.mark.parametrize("term", ["short", "long"])
+async def test_a_queued_test_forces_shutdown_within_the_grace_including_detection_and_sigterm(rig, term):
+    built = rig.build(limits=SHARED)
+    await built.server.call("dev_sandbox_lease", term=term)
+    await built.server.call("dev_sandbox_start", command="bench")
+    rig.toolbox.queued = 1
+    rig.clock.now += SHARED.poll_s
+    await built.leases.sweep()
+    assert not rig.toolbox.released
+    rig.clock.now += MINUTE - GRACE_SECONDS - SHARED.poll_s
+    await built.leases.sweep()
+    assert rig.toolbox.released == ["lease-1"] and rig.sandboxes[B1].stopped
+    refused = await _refused(built.server.call("dev_sandbox_read", process=1), "no_lease")
+    assert "test was waiting" in refused
+
+
+async def test_waiting_measurement_prevents_renewal_even_before_the_grace_ends(rig):
+    built = rig.build(limits=SHARED)
+    await built.server.call("dev_sandbox_lease", term="long")
+    await built.server.call("dev_sandbox_start", command="forge-loop")
+    rig.clock.now += SHARED.shared_slice_s - 1
+    rig.toolbox.queued = 1
+    await built.leases.sweep()
+    assert not rig.toolbox.released
+    rig.clock.now += 1
+    await built.leases.sweep()
+    assert rig.toolbox.released == ["lease-1"]
+
+
+async def test_a_cancelled_measurement_no_longer_prevents_a_shared_renewal(rig):
+    built = rig.build(limits=SHARED)
+    await built.server.call("dev_sandbox_lease", term="long")
+    await built.server.call("dev_sandbox_start", command="forge-loop")
+    rig.clock.now += SHARED.shared_slice_s - 1
+    rig.toolbox.queued = 1
+    await built.leases.sweep()
+    rig.toolbox.queued = 0
+    rig.clock.now += 1
+    await built.leases.sweep()
+    assert "notice" not in await built.server.call("dev_sandbox_read", process=1)
+    assert built.leases.busy(B1)
+
+
+async def test_a_command_cannot_revive_an_expired_shared_lease_between_polls(rig):
+    built = rig.build(limits=SHARED)
+    await built.server.call("dev_sandbox_lease", term="long", minutes=1)
+    rig.clock.now += MINUTE
+    await _refused(built.server.call("dev_sandbox_start", command="forge-loop"), "no_lease")
+    assert rig.toolbox.released == ["lease-1"] and not rig.sandboxes[B1].processes
+
+
+async def test_a_shared_command_cannot_launch_after_handback(rig):
+    built = rig.build(limits=SHARED)
+    await built.server.call("dev_sandbox_lease", term="long")
+    sandbox = rig.sandboxes[B1]
+    checking, ready = asyncio.Event(), asyncio.Event()
+    start = sandbox.start
+
+    async def slow(*args):
+        checking.set()
+        await ready.wait()
+        return await start(*args)
+
+    sandbox.start = slow
+    launching = asyncio.create_task(built.server.call("dev_sandbox_start", command="forge-loop"))
+    await checking.wait()
+    rig.toolbox.queued = 1
+    await built.leases.sweep()
+    ready.set()
+    await _refused(launching, "no_lease")
+    assert rig.toolbox.released == ["lease-1"] and not sandbox.processes
+
+
 async def test_a_long_lease_lasts_up_to_six_hours(rig):
     server = rig.build().server
     granted = await server.call("dev_sandbox_lease", term="long", minutes=10 * 60)
     assert granted["expires_in_s"] == LIMITS.long_max_s == 6 * 60 * MINUTE
+    assert "interruptible" not in granted and "max_lifetime_s" not in granted
+    assert "interruptible" not in server.schemas["dev_sandbox_lease"]["properties"]["term"]["description"]
 
 
 async def test_a_long_lease_running_a_process_outlasts_queued_tests_and_quiet_calls(rig):
@@ -546,6 +755,25 @@ async def test_the_watch_reclaims_without_a_call(rig):
             break
         await asyncio.sleep(0.01)
     assert rig.toolbox.released == ["lease-1"]
+
+
+async def test_a_failed_watch_ends_the_shared_lease_and_returns_the_only_card(rig, caplog):
+    built = rig.build(limits=replace(SHARED, poll_s=0.01))
+    await built.server.call("dev_sandbox_lease", term="long", minutes=60)
+    await built.server.call("dev_sandbox_start", command="sleep 600")
+
+    async def broken_queue():
+        raise RuntimeError("queue unavailable")
+
+    rig.toolbox.queue_state = broken_queue
+    for _ in range(300):
+        if "dev sandbox watch failed" in caplog.text:
+            break
+        await asyncio.sleep(0.01)
+    assert "queue unavailable" in caplog.text
+    assert rig.sandboxes[B1].stopped and not built.leases.busy(B1)
+    assert rig.toolbox.released == ["lease-1"]
+    assert "watch failed" in await _refused(built.server.call("dev_sandbox_read", process=1), "no_lease")
 
 
 async def test_run_start_and_read_work_in_the_branchs_own_sandbox(rig):
