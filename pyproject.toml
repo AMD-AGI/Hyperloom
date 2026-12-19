@@ -253,7 +253,6 @@ hyperloom = [
 ]
 "hyperloom.agents.quantization" = [
     "SKILL.md",
-    "README.md",
 ]
 # KernelForge's read-only resources live with their owning features and are
 # resolved through ``kernelforge.config.resources.resource_path``. The globs are
