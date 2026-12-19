@@ -58,8 +58,11 @@ def test_a_relative_directory_shaped_like_a_repo_id_is_no_repo_id(tmp_path, monk
     ("model", "expected"),
     [
         ("/mnt/hf_cache/models--Qwen--Qwen3-14B-FP8/snapshots/9a283b4a", "Qwen/Qwen3-14B-FP8"),
-        ("/mnt/hf_cache/models--Qwen--Qwen3-14B-FP8", "Qwen/Qwen3-14B-FP8"),
         ("hub/models--gpt2/snapshots/abc/", "gpt2"),
+        ("/mnt/hf_cache/models--Qwen--Qwen3-14B-FP8", None),
+        ("/data/models--archive/Qwen3-8B", None),
+        ("/data/models--archive/Llama-3.1-8B", None),
+        ("/mnt/hf_cache/models--deepseek-ai--DeepSeek-R1/snapshots/abc/mxfp4/DeepSeek-R1-MXFP4", None),
         ("Qwen/Qwen3-14B-FP8", None),
         ("/shared_nfs/hyperloom/models/Qwen3-14B-FP8", None),
         ("Qwen3-14B-FP8", None),
@@ -83,6 +86,10 @@ SNAPSHOT = "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314
         ("hub/models--gpt2/snapshots/abc", "gpt2"),
         ("/shared_nfs/hyperloom/models/DeepSeek-V4.1-Flash", "DeepSeek-V4.1-Flash"),
         ("/shared_nfs/hyperloom/models/DeepSeek-V4.1-Flash/", "DeepSeek-V4.1-Flash"),
+        ("/shared_nfs/hyperloom/models/DeepSeek-V4.1-Flash/.", "DeepSeek-V4.1-Flash"),
+        ("/data/models--archive/Qwen3-8B", "Qwen3-8B"),
+        ("/data/models--archive/Llama-3.1-8B", "Llama-3.1-8B"),
+        ("/mnt/hf_cache/models--deepseek-ai--DeepSeek-R1/snapshots/abc/mxfp4/DeepSeek-R1-MXFP4", "DeepSeek-R1-MXFP4"),
         ("deepseek-ai/DeepSeek-V4.1-Flash", "DeepSeek-V4.1-Flash"),
         ("DeepSeek-V4.1-Flash", "DeepSeek-V4.1-Flash"),
         ("", ""),
@@ -103,3 +110,10 @@ def test_two_snapshots_of_one_repo_are_one_model_and_any_other_value_is_its_own_
         == "/shared_nfs/hyperloom/models/DeepSeek-V4.1-Flash"
     )
     assert model_key(None) == ""
+
+
+def test_models_below_a_directory_named_like_a_cache_repo_are_not_one_model():
+    assert model_key("/data/models--archive/Qwen3-8B") != model_key("/data/models--archive/Llama-3.1-8B")
+    assert model_key(
+        "/mnt/hf_cache/models--deepseek-ai--DeepSeek-R1/snapshots/abc/mxfp4/DeepSeek-R1-MXFP4"
+    ) != model_key("/mnt/hf_cache/models--deepseek-ai--DeepSeek-R1/snapshots/abc")

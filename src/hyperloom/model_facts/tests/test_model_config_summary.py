@@ -349,6 +349,15 @@ def test_model_family_derived_base(tmp_path: Path, model_type, name, expected_fa
     assert out.get("model_family", "") == expected_family
 
 
+def test_model_family_of_a_cache_snapshot_is_read_from_its_repo_name_not_its_commit(tmp_path: Path) -> None:
+    snapshot = _write_config(
+        tmp_path / "hub" / "models--meta-llama--Llama-3.1-8B" / "snapshots" / "314113f8a7da",
+        {"model_type": "llama", "num_attention_heads": 8, "num_key_value_heads": 8},
+    )
+
+    assert summarize_model_config(str(snapshot)).get("model_family") == "llama3"
+
+
 @pytest.mark.parametrize(
     "model_type,arches,name,expected_family",
     [

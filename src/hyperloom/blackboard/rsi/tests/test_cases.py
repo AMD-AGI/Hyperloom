@@ -179,23 +179,31 @@ def test_a_session_on_another_snapshot_of_the_same_repo_is_offered_the_cases_poo
     snapshot: BlackboardSnapshot, tmp_path: Path
 ) -> None:
     blobs, pool = LocalBlobStore(tmp_path / "blobs"), CasePool(tmp_path / "cases")
+    first = "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3"
+    second = "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/99aa00bb11cc22dd33ee44ff55aa66bb77cc88dd"
     assert snapshot.profile is not None
-    on_first = dataclasses.replace(
-        snapshot,
-        profile=dataclasses.replace(
-            snapshot.profile,
-            model="/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3",
-        ),
+    on_first, on_second = (
+        dataclasses.replace(snapshot, profile=dataclasses.replace(snapshot.profile, model=model))
+        for model in (first, second)
     )
 
     pool_cases(_registered(on_first, blobs, "p1"), blobs, pool, IMAGE)
-    again = pool_cases(_registered(on_first, blobs, "p1"), blobs, pool, IMAGE)
+    again = pool_cases(_registered(on_second, blobs, "p1"), blobs, pool, IMAGE)
 
-    (offered,) = pool.cases_for(
-        IMAGE,
-        "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/99aa00bb11cc22dd33ee44ff55aa66bb77cc88dd",
-    )
-    assert (offered.model, again.written) == (
-        "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3",
-        0,
-    )
+    (offered,) = pool.cases_for(IMAGE, second)
+    assert (offered.model, again.written) == (first, 0)
+
+
+def test_a_case_pooled_under_its_old_file_name_is_offered_once(snapshot: BlackboardSnapshot, tmp_path: Path) -> None:
+    blobs, pool = LocalBlobStore(tmp_path / "blobs"), CasePool(tmp_path / "cases")
+    model = "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3"
+    assert snapshot.profile is not None
+    on_snapshot = dataclasses.replace(snapshot, profile=dataclasses.replace(snapshot.profile, model=model))
+    pool_cases(_registered(on_snapshot, blobs, "p1"), blobs, pool, IMAGE)
+    (entry,) = pool.entries()
+    (current,) = pool.root.glob("*.json")
+    legacy = hashlib.sha256(f"{entry.case_id}:{IMAGE}:{model}".encode()).hexdigest()
+    (pool.root / f"{legacy}.json").write_bytes(current.read_bytes())
+
+    assert len(pool.entries()) == 2
+    assert [offered.case_id for offered in pool.cases_for(IMAGE, model)] == [entry.case_id]

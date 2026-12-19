@@ -121,7 +121,11 @@ class CasePool:
 
     def cases_for(self, image_digest: str, model: str) -> tuple[PoolEntry, ...]:
         wanted = (image_digest, model_key(model))
-        return tuple(entry for entry in self.entries() if (entry.image_digest, model_key(entry.model)) == wanted)
+        found: dict[str, PoolEntry] = {}
+        for entry in self.entries():
+            if (entry.image_digest, model_key(entry.model)) == wanted:
+                found.setdefault(entry.case_id, entry)
+        return tuple(found.values())
 
 
 @dataclass(frozen=True)
