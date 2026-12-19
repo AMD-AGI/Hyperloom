@@ -323,7 +323,7 @@ class SessionExports:
             snapshot,
             self._metric,
             budget_seconds=self._budget_seconds,
-            targets=CloseTargets(receipts=layout.reports, judge_transcript=layout.judge, blobs=layout.blobs),
+            targets=CloseTargets(receipts=layout.reports, blobs=layout.blobs),
             cross_image=_cross_image(self._warm_leads),
         )
 

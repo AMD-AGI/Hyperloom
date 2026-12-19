@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What a session's stops and probations came to: the stop audit CLOSE writes and the studies read.
+"""What a session's stops and probations came to: the stop audit CLOSE writes.
 
 :func:`stop_audit` reads a search tree. For every steered branch that stopped it records how long the branch had
 stalled by then, as the stop rule counts it: its tests judged since its last commit that did not fail to merge, or
@@ -21,20 +21,17 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from hyperloom_common.kb_store import MODEL_TYPE_LABEL
 from hyperloom.contracts.blackboard.vocab import StopCause, split_stop_reason
 from hyperloom.blackboard.rsi.archive import SearchTree, TreeBranch, TreeProbation
 from hyperloom.blackboard.rsi.history import (
     HORIZON_TESTS,
     StallOdds,
     judged_tests,
-    stall_odds,
 )
-from hyperloom.blackboard.rsi.report import NOT_AVAILABLE, number, share, table
-from hyperloom.blackboard.rsi.similarity import TaskConditions, workload_kind
+from hyperloom.blackboard.rsi.report import NOT_AVAILABLE, table
 
 #: How few judged tests past a commit make a stop early.
 EARLY_STOP_TESTS = 2
@@ -277,73 +274,11 @@ def stop_audit(tree: SearchTree, odds: StallOdds | None = None) -> StopAudit:
     )
 
 
-@dataclass(frozen=True)
-class StallStudy:
-    """The stall odds of the archive for each model type and workload it holds, and each archived session's stop
-    audit, read against the odds of the rest of the archive and of the session itself."""
-
-    odds: Mapping[str, StallOdds]
-    audits: tuple[StopAudit, ...]
-
-    def render(self) -> str:
-        """The study as Markdown: the odds of each kind of session, then a row for each session's stops."""
-
-        lines: list[str] = []
-        for kind, odds in self.odds.items():
-            lines.extend([f"## {kind}", "", odds.render(), ""])
-        rows = [
-            (
-                audit.session_id,
-                len(audit.judged),
-                number(audit.median_stall, 1),
-                audit.early_stops,
-                audit.below_bar,
-                share(audit.counts()["probations_committed"], len(audit.probations)),
-                number(audit.stop_value),
-            )
-            for audit in self.audits
-        ]
-        stalls = [stop.stalled_tests for audit in self.audits for stop in audit.judged]
-        early = sum(audit.early_stops for audit in self.audits)
-        below = sum(audit.below_bar for audit in self.audits)
-        total = (
-            f"Over the archive the judge stopped {len(stalls)} branches at a median of "
-            f"{number(statistics.median(stalls) if stalls else None, 1)} judged tests past their last commit, "
-            f"{early} of them at most {EARLY_STOP_TESTS} past one and {below} before their session's stop bar."
-        )
-        headers = (
-            "session",
-            "judge stops",
-            "median stall",
-            "early stops",
-            "before the bar",
-            "probations committed",
-            "worth",
-        )
-        return "\n".join([*lines, "## Stops", "", total, "", *table(headers, rows)])
-
-
-def _kind(task: TaskConditions) -> str:
-    return f"{task.labels.get(MODEL_TYPE_LABEL, 'any model type')}, {workload_kind(task)}"
-
-
-def stall_study(trees: Sequence[SearchTree]) -> StallStudy:
-    """The stall odds and the stop audits of the archived ``trees``."""
-
-    odds: dict[str, StallOdds] = {}
-    for tree in trees:
-        odds.setdefault(_kind(tree.task), stall_odds(trees, tree.task))
-    audits = tuple(stop_audit(tree, stall_odds(trees, tree.task, session=tree)) for tree in trees)
-    return StallStudy(dict(sorted(odds.items())), audits)
-
-
 __all__ = [
     "EARLY_STOP_TESTS",
     "REASON_CHARS",
     "ProbationOutcome",
-    "StallStudy",
     "StopAudit",
     "StopRecord",
-    "stall_study",
     "stop_audit",
 ]

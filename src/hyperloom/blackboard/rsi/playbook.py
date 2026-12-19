@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from hyperloom.blackboard.rsi.archive import TreeArchive, written_by
+from hyperloom.blackboard.rsi.archive import TreeArchive
 from hyperloom.blackboard.rsi.frontier import PROBATION_SHARE, PROBATION_TESTS, SETTLED_TESTS, StopRule
 from hyperloom.blackboard.rsi.history import MAX_STALL_TESTS, MIN_STALL_TESTS
 from hyperloom.blackboard.rsi.lessons import publish_record, published_records, read_record
@@ -251,32 +251,30 @@ class PlaybookConflict(FileExistsError):
 
 class PlaybookPool:
     """The playbooks written for sessions like the archive's: ``<root>/playbooks``, beside its trees under
-    ``<root>/trees``; with ``as_of``, read as it stood then, the playbooks registered, crowned and retired by then."""
+    ``<root>/trees``."""
 
-    def __init__(self, root: Path, as_of: float | None = None) -> None:
+    def __init__(self, root: Path) -> None:
         self.root = root / _PLAYBOOKS
-        self.as_of = as_of
 
     @classmethod
     def beside(cls, archive: TreeArchive) -> PlaybookPool:
-        """The pool beside ``archive``, read as of the time it is."""
+        """The pool beside ``archive``."""
 
-        return cls(archive.base, archive.as_of)
+        return cls(archive.base)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> PlaybookPool | None:
         """The pool a running session plays from, beside the archive the environment names; ``None`` when it names
-        none or the session reads nothing from it (:meth:`TreeArchive.read_from_env`)."""
+        none."""
 
-        archive = TreeArchive.read_from_env(env)
+        archive = TreeArchive.from_env(env)
         return None if archive is None else cls.beside(archive)
 
     def playbooks(self) -> tuple[Playbook, ...]:
         """Every readable playbook, the earliest registered first."""
 
         found = published_records(self.root, Playbook, PLAYBOOK_FORMAT, "playbook")
-        held = (item for item in found if written_by(self.as_of, item.registered_at))
-        return tuple(sorted(held, key=lambda item: item.registered_at))
+        return tuple(sorted(found, key=lambda item: item.registered_at))
 
     def register(self, playbook: Playbook) -> Playbook:
         """``playbook`` written once under its label, or the one already there with the same numbers and rules;
@@ -299,13 +297,11 @@ class PlaybookPool:
 
     def crowned(self) -> tuple[Crowned, ...]:
         found = published_records(self.root / _CROWNED, Crowned, CROWNED_FORMAT, "crowned playbook")
-        held = (item for item in found if written_by(self.as_of, item.crowned_at))
-        return tuple(sorted(held, key=lambda item: item.crowned_at))
+        return tuple(sorted(found, key=lambda item: item.crowned_at))
 
     def retired(self) -> tuple[Retired, ...]:
         found = published_records(self.root / _RETIRED, Retired, RETIRED_FORMAT, "retired playbook")
-        held = (item for item in found if written_by(self.as_of, item.retired_at))
-        return tuple(sorted(held, key=lambda item: item.retired_at))
+        return tuple(sorted(found, key=lambda item: item.retired_at))
 
     def champion(self) -> Playbook:
         """The latest champion crowned whose playbook the pool still reads; :data:`H0` before any."""

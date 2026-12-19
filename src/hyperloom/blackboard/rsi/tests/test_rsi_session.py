@@ -8,8 +8,8 @@ A session with an archive plays its champion: the judge reads the playbook, the 
 evidence, a branch that stalls past the bar is a stop candidate the judge stops, one drawn for probation runs its
 probation tests through a stop the envelope refuses, and CLOSE keeps the session as a trial of the playbook with its
 stop audit. A challenger the command line asks for plays the oldest playbook on trial until its judge orders a stop
-the envelope refuses, then the champion. A session without an archive, or under ``HYPERLOOM_RSI_WRITE_ONLY=1``, plays
-none and runs as one without the RSI. Where the playbook meets the judge's own rules, its grace holds a stalled
+the envelope refuses, then the champion. A session without an archive plays none and runs as one without the
+RSI. Where the playbook meets the judge's own rules, its grace holds a stalled
 branch, a branch behind integration whose commits merge is no stop candidate, and a branch the judge stopped is scored
 no more while its tests run on. With too little of EXPLORE left for a new branch's first commit, every refill the
 judge asks for is cut. A refill the judge names no focus for takes the open areas in turn, and is cut while they leave
@@ -35,10 +35,8 @@ from hyperloom.contracts.blackboard import Role
 from hyperloom.contracts.blackboard.records import ToolResultPointer
 from hyperloom.blackboard.rsi.archive import (
     ARCHIVE_ENV,
-    ARCHIVED,
     NO_ARCHIVE,
     SKIPPED,
-    WRITE_ONLY_ENV,
     TreeArchive,
 )
 from hyperloom.blackboard.rsi import frontier
@@ -133,10 +131,9 @@ STALL_EVIDENCE = frozenset(
 
 @pytest.fixture(autouse=True)
 def no_archive(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No archive unless a test names one, and none read-only."""
+    """No archive unless a test names one."""
 
     monkeypatch.delenv(ARCHIVE_ENV, raising=False)
-    monkeypatch.delenv(WRITE_ONLY_ENV, raising=False)
 
 
 @dataclass
@@ -374,14 +371,7 @@ async def test_a_session_the_command_line_names_no_playbook_for_plays_the_one_on
     assert chosen["detail"]["challenger"] is drawn
 
 
-@pytest.mark.parametrize("write_only", [False, True], ids=["no-archive", "write-only"])
-async def test_a_session_that_plays_no_playbook_runs_as_one_without_the_rsi(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_only: bool
-) -> None:
-    if write_only:
-        archive = _archive(tmp_path, monkeypatch)
-        monkeypatch.setenv(WRITE_ONLY_ENV, "1")
-        _crowned(archive, Playbook("stall-4", replaced(H0, stall_tests=4).numbers, parent=H0.label))
+async def test_a_session_that_plays_no_playbook_runs_as_one_without_the_rsi(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     stage.judge = PlaybookJudge(insist=frozenset({"b02"}))
     stage.scripts = {"b01": (tagged("c1"),), "b02": FLAT[:5]}
@@ -410,11 +400,7 @@ async def test_a_session_that_plays_no_playbook_runs_as_one_without_the_rsi(
         SKIPPED,
         NO_PLAYBOOK_PLAYED,
     )
-    if write_only:
-        assert knowledge["archive"]["status"] == ARCHIVED
-        assert [tree.session_id for tree in TreeArchive(tmp_path / "rsi").load()] == [stage.layout.session_id]
-    else:
-        assert (knowledge["archive"]["status"], knowledge["archive"]["reason"]) == (SKIPPED, NO_ARCHIVE)
+    assert (knowledge["archive"]["status"], knowledge["archive"]["reason"]) == (SKIPPED, NO_ARCHIVE)
 
 
 async def test_the_playbook_s_grace_holds_a_stalled_branch_against_the_judge_s_stop(

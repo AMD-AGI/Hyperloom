@@ -848,8 +848,8 @@ class StartupBrief:
     which bound what speeding each op up can gain; ``None`` while no commit of its recipe was profiled. ``unfinished`` are this session's results worth finishing,
     on any branch. ``focus`` is the bottleneck the scheduler opened the branch on, empty when it named none.
     ``settings_menu`` is the settings this session has not tried and ``code_menu`` the source and kernel changes, each
-    ranked for the branch, a line each, the ops it acts on and its family's note indented under it; none for a branch
-    of the menu's control. ``focus_history`` are the stopped branches opened on the same focus op, newest first.
+    ranked for the branch, a line each, the ops it acts on and its family's note indented under it.
+    ``focus_history`` are the stopped branches opened on the same focus op, newest first.
     ``agent_map`` is what the branch is shown of the agent map, in the map's order: the directions that name its focus
     op, those a running agent branch holds, each with its holder in ``map_holders``, and those the map set aside; none
     in a session without a map. ``patch_settings`` are the tuning values the start commit's patches read from the

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 
 import pytest
 
@@ -18,18 +17,13 @@ from hyperloom.blackboard.rsi.replay import (
     ARCHIVE,
     OPTIMISTIC,
     PESSIMISTIC,
-    STOP_REPLY,
     Draws,
     Gains,
     Pace,
     archive_cap,
-    check,
     compare,
-    cut_check,
     pace_for,
     simulate,
-    stops_in,
-    variants,
 )
 from hyperloom.blackboard.rsi.tests.trees import HOUR, TASK, branch, tree
 
@@ -90,47 +84,6 @@ def test_a_branch_stopped_earlier_loses_what_it_did_after_and_frees_its_gpu() ->
     # Its stall reaches four tests at 60 min: six of its ten tests ran.
     assert (cut.best_gain_pct, cut.stops, cut.opened) == (3.0, 1, 1)
     assert cut.gpu_hours == pytest.approx(6.0)
-
-
-def _past_the_bar(prompt: str) -> str:
-    """A judge that stops every branch its view shows past the stop bar."""
-
-    lines = [line[2:] for line in prompt.splitlines() if line.startswith("- b")]
-    named = [line.split(":")[0] for line in lines if not line.endswith(("grace", "below the stop bar"))]
-    return json.dumps({"stop": [{"branch": name, "reason": "stalled"} for name in named]})
-
-
-def test_a_judged_replay_asks_the_judge_every_round_and_refuses_the_stop_of_a_branch_on_probation() -> None:
-    asked: list[str] = []
-
-    def never(prompt: str) -> str:
-        asked.append(prompt)
-        return "no branch to stop"
-
-    kept = simulate(_tree(STALLED), STRICT, NEVER, drawn=Draws(decide=never))
-    stopped = simulate(_tree(STALLED), STRICT, NEVER, drawn=Draws(decide=_past_the_bar))
-    held = simulate(
-        _tree(STALLED),
-        replaced(STRICT, probation_share=1.0, probation_tests=8),
-        NEVER,
-        drawn=Draws(decide=_past_the_bar),
-    )
-
-    assert kept.stops == 0 and kept.gpu_hours == pytest.approx(24.0)
-    assert asked[0].startswith(
-        "Session clock 10 of 240 minutes; the best gain so far +0.00%.\nRunning branches:\n- b1: "
-    )
-    assert "in its grace" in asked[0] and "Scheduling playbook" in asked[0] and asked[0].endswith(STOP_REPLY)
-    # Its stall reaches the bar of four with its test at 60 min; the round at 70 min stops it before its seventh.
-    assert (stopped.stops, stopped.best_gain_pct, stopped.gpu_hours) == (1, 3.0, pytest.approx(6.0))
-    assert held.stops == 1 and held.gpu_hours > stopped.gpu_hours
-
-
-def test_a_judges_reply_names_the_branches_to_stop_in_its_json_object() -> None:
-    assert stops_in('Stop these: {"stop": [{"branch": "b1", "reason": "stalled"}, "b2"]} done') == ("b1",)
-    assert stops_in('{"stop": [{"branch": "b1", "reason": "stalled"}]}\nThe rest {b2, b3} stand.') == ("b1",)
-    assert stops_in("{not json}") == () == stops_in('["b1"]') == stops_in('{"stop": null}')
-    assert stops_in('{"stop": true}') == () == stops_in('{"stop": 1}') == stops_in('{"stop": "b1"}')
 
 
 def test_a_branch_the_judge_stopped_and_the_playbook_keeps_goes_on_with_sampled_tests() -> None:
@@ -203,32 +156,6 @@ def test_a_commit_draws_its_gain_from_the_commits_that_started_at_least_as_high(
     assert (held.drawn(25.0, 0.0), dropped.drawn(25.0, 0.0)) == (3.0, 4.0)
     assert (held.drawn(115.0, 0.0), dropped.drawn(115.0, 0.0)) == (3.0, None)
     assert Gains().drawn(5.0, 0.5) is None
-
-
-def test_a_cut_ranks_the_real_outcome_among_replays_that_sample_every_outcome_after_it() -> None:
-    session = _tree(STALLED, EARLY)
-
-    after_all = cut_check(session, ALWAYS, 4 * HOUR, runs=5)
-    lucky, unlucky = cut_check(session, ALWAYS, 15 * MINUTE, runs=5), cut_check(session, NEVER, 15 * MINUTE, runs=5)
-
-    assert (after_all.real_gain_pct, after_all.median_gain_pct, after_all.rank) == (3.0, 3.0, 0.5)
-    assert lucky.rank == 0.0 and lucky.median_gain_pct > 3.0
-    # Before 15 min only b2 committed, +1.0: without b1's +3.0 every replay falls short of the real outcome.
-    assert (unlucky.median_gain_pct, unlucky.rank) == (1.0, 1.0)
-
-
-def test_the_checks_say_which_sessions_the_archive_replay_reproduces_and_where_each_cut_falls(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sessions = [_tree(STALLED, EARLY), dataclasses.replace(_tree(STALLED), session_id="t")]
-    monkeypatch.setattr(replay, "BOOTSTRAP_DRAWS", 20)
-
-    found = check(sessions, runs=3)
-
-    assert found.reproduced == ("s", "t") and found.not_reproduced == ()
-    assert [item.session_id for item in found.cuts] == ["s", "t"] and found.mean_rank is not None
-    assert set(found.agreeing) | set(found.disagreeing) == set(variants()) - {"h0"}
-    assert found.render().startswith("Following the archive reproduces 2 of 2 sessions.")
 
 
 def test_a_comparison_reads_each_playbook_beside_the_archive_session_by_session(

@@ -148,19 +148,6 @@ class Family:
         layer = self.layer.value if self.layer is not None else ANY_LAYER
         return _LABEL_SEPARATOR.join((self.target, self.mechanism.value, layer))
 
-    @classmethod
-    def from_label(cls, label: str) -> Family | None:
-        """The family whose :attr:`label` is ``label``; ``None`` for a label no family has."""
-
-        parts = label.split(_LABEL_SEPARATOR)
-        if len(parts) != 3:
-            return None
-        target, mechanism, layer = parts
-        try:
-            return cls(target, Mechanism(mechanism), None if layer == ANY_LAYER else IntentLayer(layer))
-        except ValueError:
-            return None
-
     def covers(self, other: Family) -> bool:
         """Whether ``other`` is of this family where this one says anything: its target, its mechanism unless this
         one's is :attr:`Mechanism.OTHER`, and its layer unless this one names none."""

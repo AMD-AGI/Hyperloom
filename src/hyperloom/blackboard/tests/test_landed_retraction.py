@@ -25,7 +25,6 @@ from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.knowledge.lessons import LessonKind, lesson_of
 from hyperloom.blackboard.rsi.analysis import failures_at
 from hyperloom.blackboard.rsi.frontier import STALLED_COMPONENT, StallBar, StopRule, stall_evidence
-from hyperloom.blackboard.rsi.learning_eval import branch_tests
 from hyperloom.blackboard.tests.factories import intent, judgement, profile, request, result
 
 Open = Callable[..., LocalBlackboard]
@@ -95,13 +94,6 @@ async def test_a_retraction_teaches_a_pitfall_naming_what_it_undid_not_a_worked_
         )
     else:
         assert lesson.kind is LessonKind.WORKED
-
-
-async def test_a_retraction_is_no_committed_test_for_the_learning_evaluation(session) -> None:
-    snapshot, retracting = session
-    committed = [test.committed for test in branch_tests(snapshot)["s1"]]
-
-    assert committed == [True, False, not retracting, False]
 
 
 async def test_a_retraction_redeems_no_failure_on_the_state_it_was_made_on(session) -> None:

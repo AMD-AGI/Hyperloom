@@ -1,31 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The evaluation ladder a new playbook climbs, from what costs nothing to what costs sessions.
+"""How a new playbook is judged: on the scheduling replay of the archive, and on the sessions that played it.
 
-* R0, :func:`r0`: the static check (:func:`~hyperloom.blackboard.rsi.playbook.problems`).
-* R1, :func:`r1`: the scheduling replay of :mod:`rsi.replay`, no LLM and no GPU. A change to a number the replay plays
-  (:data:`~hyperloom.blackboard.rsi.replay.REPLAYED_NUMBERS`) passes when its paired gain over the champion
-  stays above 0 across the archived sessions both ways beyond the data, :data:`MIN_REPLAYED_SESSIONS` of them at
-  least, since the interval is bootstrapped over sessions; a change to a rule cannot be replayed and goes on to R2,
-  and a change to any other number only sessions run under it tell.
-* R2, :func:`r2`: the judge's own decision points (:func:`archived_points`), the prompts the archived sessions' judge
-  was asked, asked again with the candidate's playbook and the champion's. A point counts where its outcome is known:
-  a stop at most :data:`EARLY_STOP_TESTS` judged tests past a commit, which the playbook should have prevented, and a
-  stop at or past the stall bar, which it should keep. The candidate passes when it gets more of them right than the
-  champion. A rule change also replays :data:`JUDGED_SESSIONS` sessions :data:`JUDGED_RUNS` times each under either
-  playbook with the judge asked every round (:func:`r2_sessions`), and passes when its best gain beats the
-  champion's, paired run by run.
-* R3, :func:`r3`: the challenger sessions, each recorded at CLOSE as a :class:`Trial` with its task
-  (:func:`session_task`) and its decision measures (:func:`session_measures`), and paired with the champion's session
-  of its task that started nearest it (:func:`pairs`): the run entry runs the two side by side. A playbook is crowned
-  once at least :data:`MIN_TRIALS` pairs beat the champion's sessions on the measure it named, on average, by more
-  than the noise band, while their gain per GPU hour stays within the band; it is retired once :data:`MAX_TRIALS` of
-  its sessions have not. The noise band of a measure is its spread within a task over the champion's sessions of the
-  pairs' tasks (:func:`noise_band`), the repeats the run entry runs to measure it: until there are :data:`MIN_TRIALS`
-  of one task, nothing is crowned. A challenger session that broke the safety envelope played the champion from then
-  on: it pairs with nothing, and once its playbook is crowned no pair, noise band or measure reads it as a session of
-  the champion.
+Authoring holds a new playbook to the scheduling replay of :mod:`rsi.replay` (:func:`r1_reading`), no LLM and no GPU:
+a change to a number the replay plays (:data:`~hyperloom.blackboard.rsi.replay.REPLAYED_NUMBERS`) is read beside the
+champion across the archived sessions both ways beyond the data, :data:`MIN_REPLAYED_SESSIONS` of them at least,
+since the interval is bootstrapped over sessions.
+
+R3, :func:`r3`, reads the challenger sessions, each recorded at CLOSE as a :class:`Trial` with its task
+(:func:`session_task`) and its decision measures (:func:`session_measures`), and paired with the champion's session of
+its task that started nearest it (:func:`pairs`): the run entry runs the two side by side. A playbook is crowned once
+at least :data:`MIN_TRIALS` pairs beat the champion's sessions on the measure it named, on average, by more than the
+noise band, while their gain per GPU hour stays within the band; it is retired once :data:`MAX_TRIALS` of its sessions
+have not. The noise band of a measure is its spread within a task over the champion's sessions of the pairs' tasks
+(:func:`noise_band`), the repeats the run entry runs to measure it: until there are :data:`MIN_TRIALS` of one task,
+nothing is crowned. A challenger session that broke the safety envelope played the champion from then on: it pairs
+with nothing, and once its playbook is crowned no pair, noise band or measure reads it as a session of the champion.
 
 At every CLOSE the replay reruns over the archive with the session's tree in it, against the champion
 (:func:`replay_standing`), and says which of its conclusions moved since the last CLOSE (:func:`moved`). No session is
@@ -37,7 +28,6 @@ the task never varied in (:func:`measured`), which R3 could never read; authorin
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import math
 import statistics
@@ -48,8 +38,8 @@ from pathlib import Path
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom_common.kb_store import MODEL_LABEL as MODEL
 from hyperloom.contracts.blackboard.vocab import LineageKind
-from hyperloom.blackboard.rsi.archive import SearchTree, session_record_path, written_by
-from hyperloom.blackboard.rsi.history import first_commit_minutes, judged_tests, stall_odds
+from hyperloom.blackboard.rsi.archive import SearchTree, session_record_path
+from hyperloom.blackboard.rsi.history import first_commit_minutes
 from hyperloom.blackboard.rsi.lessons import publish_record, published_records
 from hyperloom.blackboard.rsi.playbook import (
     Crowned,
@@ -59,19 +49,14 @@ from hyperloom.blackboard.rsi.playbook import (
     PlaybookRule,
     Retired,
     changes,
-    problems,
 )
 from hyperloom.blackboard.rsi.replay import (
     OPTIMISTIC,
     PESSIMISTIC,
-    REPLAY_RUNS,
     REPLAYED_NUMBERS,
-    Draws,
     PolicyRow,
     SchedulingComparison,
-    compare,
     compare_both_ways,
-    stops_in,
     variants,
 )
 from hyperloom.blackboard.rsi.similarity import (
@@ -83,7 +68,7 @@ from hyperloom.blackboard.rsi.similarity import (
     prompt_dataset_of,
     workload_kind,
 )
-from hyperloom.blackboard.rsi.stops import EARLY_STOP_TESTS, StopAudit
+from hyperloom.blackboard.rsi.stops import StopAudit
 
 #: Asks the LLM with a system prompt and a prompt, and returns its answer.
 Complete = Callable[[str, str], Awaitable[str]]
@@ -116,22 +101,9 @@ STANDING_FORMAT = "multibranch.scheduling-replay-standing"
 BETTER = "better"
 WORSE = "worse"
 UNCLEAR = "unclear"
-#: How many of the judge's decision points R2 asks again, each once under either playbook.
-R2_POINTS = 15
-#: The judged replay of a rule change: sessions, runs each, the judge asked every round under either playbook; about
-#: 2000 calls in all over twelve-hour sessions.
-JUDGED_SESSIONS = 3
-JUDGED_RUNS = 5
-#: What the judge of a judged replay is told it is.
-JUDGE_SYSTEM_PROMPT = (
-    "You are the scheduling judge of a multi-branch optimization session. Every round you read the running branches' "
-    "stall evidence and the scheduling playbook, and decide which branches to stop. Follow the playbook, its numbers, "
-    "its rules and its safety envelope; stop a branch only where they say to."
-)
 _TRIALS = "trials"
 _REPLAYS = "replays"
 _MINUTE = 60.0
-_CANDIDATE_SECTION = "The scheduling playbook to follow in this round:"
 
 
 @dataclass(frozen=True)
@@ -144,11 +116,6 @@ class Rung:
     skipped: bool = False
 
 
-def r0(candidate: Playbook, parent: Playbook | None) -> Rung:
-    found = problems(candidate, parent)
-    return Rung("R0", not found, "; ".join(found) or "within its bounds, one change of its parent")
-
-
 def _beside(
     candidate: Playbook, champion: Playbook, trees: Sequence[SearchTree], runs: int
 ) -> tuple[PolicyRow, PolicyRow]:
@@ -159,157 +126,6 @@ def _beside(
     found = compare_both_ways(trees, pair, runs, champion.label)
     held, dropped = (next(row for row in comparison.rows if row.label == candidate.label) for comparison in found)
     return held, dropped
-
-
-def r1(candidate: Playbook, champion: Playbook, trees: Sequence[SearchTree], *, runs: int = REPLAY_RUNS) -> Rung:
-    """R1: ``candidate`` beside ``champion`` in the scheduling replay of ``trees``, both ways beyond the data; over
-    fewer than :data:`MIN_REPLAYED_SESSIONS` trees it cannot tell, and does not pass."""
-
-    changed = changes(champion, candidate)
-    if "rules" in changed:
-        return Rung("R1", True, "a rule change: the replay cannot play it", skipped=True)
-    unplayed = [name for name in changed if name not in REPLAYED_NUMBERS]
-    if unplayed:
-        return Rung("R1", True, f"{', '.join(unplayed)}: the replay does not play it", skipped=True)
-    rows = zip((OPTIMISTIC, PESSIMISTIC), _beside(candidate, champion, trees, runs))
-    lows = [(beyond, row.gain_difference, row.difference_low) for beyond, row in rows]
-    passed = all(low > 0 for _, _, low in lows)
-    said = "; ".join(f"{beyond} {gain:+.2f} points (low {low:+.2f})" for beyond, gain, low in lows)
-    if len(trees) < MIN_REPLAYED_SESSIONS:
-        needs = f"{len(trees)} of the {MIN_REPLAYED_SESSIONS} archived sessions its interval needs"
-        return Rung("R1", False, f"best gain against {champion.label}: {said}; {needs}", skipped=True)
-    return Rung("R1", passed, f"best gain against {champion.label}: {said}")
-
-
-@dataclass(frozen=True)
-class DecisionPoint:
-    """One branch the archived judge stopped, at ``at`` on the session clock, ``stalled`` judged tests past its last
-    commit, with the prompt the judge was asked; ``keep`` when the stop should go, a stop right after a commit, and
-    not when it should stay, a stop past the stall bar."""
-
-    session_id: str
-    branch: str
-    at: float
-    stalled: int
-    keep: bool
-    prompt: str
-
-
-def _stall_at(tree: SearchTree, name: str, t_s: float) -> tuple[int, bool] | None:
-    """The judged tests of ``name`` at ``t_s`` since its last commit that did not fail to merge, or since it opened,
-    and whether it had made one; ``None`` for a branch the tree lacks."""
-
-    branch = next((item for item in tree.branches if item.name == name), None)
-    if branch is None:
-        return None
-    own = [commit.t_s for commit in branch.own_commits if commit.t_s <= t_s]
-    since = max(own, default=branch.opened_s)
-    return sum(1 for when in judged_tests(branch) if since < when <= t_s), bool(own)
-
-
-def decision_points(tree: SearchTree, calls: Sequence[Mapping[str, object]], *, bar: int) -> tuple[DecisionPoint, ...]:
-    """The stops of ``tree``'s judge, from its logged ``calls`` (``at``, ``prompt``, ``reply``), whose outcome is
-    known under a stall bar of ``bar``, timed from when its archive says the session began."""
-
-    began = tree.started_at or 0.0
-    points = []
-    for call in calls:
-        at, prompt, reply = call.get("at"), call.get("prompt"), call.get("reply")
-        if not isinstance(at, (int, float)) or not isinstance(prompt, str) or not isinstance(reply, str):
-            continue
-        for name in stops_in(reply):
-            when = float(at) - began
-            found = _stall_at(tree, name, when)
-            if found is None:
-                continue
-            stalled, committed = found
-            early = committed and stalled <= EARLY_STOP_TESTS
-            if early or stalled >= bar:
-                points.append(DecisionPoint(tree.session_id, name, when, stalled, early, prompt))
-    return tuple(points)
-
-
-def archived_points(
-    trees: Sequence[SearchTree], decisions: Mapping[str, Sequence[Mapping[str, object]]]
-) -> tuple[DecisionPoint, ...]:
-    """The decision points of ``trees`` whose judge's calls ``decisions`` keeps by session, each tree's at the stop bar
-    the stall odds of the other trees set, its own branches counted in."""
-
-    found: list[DecisionPoint] = []
-    for tree in trees:
-        calls = decisions.get(tree.session_id, ())
-        if calls:
-            others = [other for other in trees if other.session_id != tree.session_id]
-            found += decision_points(tree, calls, bar=stall_odds(others, tree.task, session=tree).stall_tests)
-    return tuple(found)
-
-
-@dataclass(frozen=True)
-class ReplayJudge:
-    """The judge R2 asks again: ``complete`` with :data:`JUDGE_SYSTEM_PROMPT`."""
-
-    complete: Complete
-
-    async def ask(self, prompt: str) -> str:
-        return await self.complete(JUDGE_SYSTEM_PROMPT, prompt)
-
-
-def _asked(point: DecisionPoint, playbook: Playbook) -> str:
-    return f"{point.prompt}\n\n{_CANDIDATE_SECTION}\n{playbook.render()}"
-
-
-async def r2(
-    candidate: Playbook,
-    champion: Playbook,
-    points: Sequence[DecisionPoint],
-    judge: ReplayJudge,
-) -> Rung:
-    """R2: the decision ``points`` asked again of ``judge`` under ``candidate`` and ``champion``; the first
-    :data:`R2_POINTS` of them, the stops to undo and those to keep in turn."""
-
-    undo = [point for point in points if point.keep]
-    keep = [point for point in points if not point.keep]
-    chosen = [point for pair in zip(undo, keep) for point in pair] + undo[len(keep) :] + keep[len(undo) :]
-    chosen = chosen[:R2_POINTS]
-    if not chosen:
-        return Rung("R2", True, "no archived decision point with a known outcome", skipped=True)
-    right = {candidate.label: 0, champion.label: 0}
-    for point in chosen:
-        for playbook in (candidate, champion):
-            stops = point.branch in stops_in(await judge.ask(_asked(point, playbook)))
-            right[playbook.label] += int(stops != point.keep)
-    passed = right[candidate.label] > right[champion.label]
-    said = f"right on {right[candidate.label]} of {len(chosen)} points, {champion.label} on {right[champion.label]}"
-    return Rung("R2", passed, said)
-
-
-async def r2_sessions(
-    candidate: Playbook,
-    champion: Playbook,
-    trees: Sequence[SearchTree],
-    judge: ReplayJudge,
-) -> Rung:
-    """R2 for a rule change: ``trees`` replayed :data:`JUDGED_RUNS` times each under ``candidate`` and ``champion``,
-    ``judge`` asked every round; it passes when the candidate's best gain beats the champion's, paired run by run. A
-    change of numbers only is R1's to replay."""
-
-    if "rules" not in changes(champion, candidate):
-        return Rung("R2", True, "a change of numbers: R1 replays it", skipped=True)
-    loop = asyncio.get_running_loop()
-
-    def decide(prompt: str) -> str:
-        return asyncio.run_coroutine_threadsafe(judge.ask(prompt), loop).result()
-
-    pair = {champion.label: champion, candidate.label: candidate}
-    judged = Draws(runs=JUDGED_RUNS, decide=decide)
-    found = await asyncio.to_thread(compare, trees, pair, baseline=champion.label, drawn=judged)
-    row = next(item for item in found.rows if item.label == candidate.label)
-    said = (
-        f"judged replay of {len(found.sessions)} sessions, {JUDGED_RUNS} runs each: best gain "
-        f"{row.gain_difference:+.2f} points against {champion.label} ({row.difference_low:+.2f} to "
-        f"{row.difference_high:+.2f})"
-    )
-    return Rung("R2", row.gain_difference > 0, said)
 
 
 @dataclass(frozen=True)
@@ -404,14 +220,12 @@ def _with_objective(task: str) -> str:
 
 
 def trials(pool: PlaybookPool) -> tuple[Trial, ...]:
-    """The trials kept beside ``pool``, of the sessions that started by the time it is read as of. An AgentX trial
-    kept before sessions chose an objective has none in its task and was graded on P50 interactivity, so it is read as
-    one."""
+    """The trials kept beside ``pool``. An AgentX trial kept before sessions chose an objective has none in its task
+    and was graded on P50 interactivity, so it is read as one."""
 
     return tuple(
         dataclasses.replace(item, task=_with_objective(item.task))
         for item in published_records(pool.root / _TRIALS, Trial, TRIAL_FORMAT, "trial")
-        if written_by(pool.as_of, item.started_at)
     )
 
 
@@ -691,13 +505,9 @@ def record_standing(pool: PlaybookPool, standing: ReplayStanding) -> bool:
 
 
 def standings(pool: PlaybookPool) -> tuple[ReplayStanding, ...]:
-    """The standings kept beside ``pool`` by the time it is read as of, the earliest first."""
+    """The standings kept beside ``pool``, the earliest first."""
 
-    kept = (
-        item
-        for item in published_records(pool.root / _REPLAYS, ReplayStanding, STANDING_FORMAT, "replay standing")
-        if written_by(pool.as_of, item.at)
-    )
+    kept = published_records(pool.root / _REPLAYS, ReplayStanding, STANDING_FORMAT, "replay standing")
     return tuple(sorted(kept, key=lambda item: item.at))
 
 
@@ -749,10 +559,6 @@ __all__ = [
     "MIN_REPLAYED_SESSIONS",
     "MIN_TRIALS",
     "PAIR_SECONDS",
-    "JUDGED_RUNS",
-    "JUDGED_SESSIONS",
-    "JUDGE_SYSTEM_PROMPT",
-    "R2_POINTS",
     "STANDING_FORMAT",
     "TASK_LABELS",
     "TASK_SIZES",
@@ -760,25 +566,17 @@ __all__ = [
     "UNCLEAR",
     "WORSE",
     "Complete",
-    "DecisionPoint",
     "Difference",
     "Pair",
-    "ReplayJudge",
     "ReplayStanding",
     "Rung",
     "StandingRow",
     "Trial",
-    "archived_points",
-    "decision_points",
     "measured",
     "moved",
     "noise_band",
     "pairs",
-    "r0",
-    "r1",
-    "r2",
     "r1_reading",
-    "r2_sessions",
     "r3",
     "record_standing",
     "record_trial",

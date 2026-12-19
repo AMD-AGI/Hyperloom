@@ -33,9 +33,7 @@ The cost of a test is the median GPU seconds of this session's tests of the list
 No list offers a family that cannot act on the session's task: parallelism and communication on a server of one GPU,
 or an op family none of whose ops the profile shows, such as moe on a dense model. A line says whether its family was
 tried on the commit, another branch holds a claim in it, or the integration head holds a commit of it. A line stays on
-its list when a direction the agent map set aside names one of the ops it acts on, and says under it which and why. One
-branch in four gets no menu (:func:`in_control`): its tests are the menu's control. Every menu given is logged
-(:class:`MenuLog`), for CLOSE to read what the specialists chose from it.
+its list when a direction the agent map set aside names one of the ops it acts on, and says under it which and why.
 
 A claim's note (:func:`direction_note`) gives the claimed family's commit odds and says when the archive tried it
 :data:`~.family_stats.BARREN_TRIALS` times and never committed it. To a branch shown a menu it says where the family
@@ -46,15 +44,11 @@ setting the session tried since the menu was drawn.
 from __future__ import annotations
 
 import hashlib
-import logging
 import random
 import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 
-from hyperloom_common.io import append_shared_jsonl
-from hyperloom_common.jsonio import read_jsonl
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.intent import Intent, IntentLayer
@@ -68,7 +62,6 @@ from hyperloom.contracts.blackboard.records import (
     amdahl_ceiling_pct,
 )
 from hyperloom.contracts.blackboard.vocab import ClaimStatus
-from hyperloom.blackboard.codec import key_sorted
 from hyperloom.blackboard.families import (
     record_family,
     ANY_LAYER,
@@ -91,12 +84,8 @@ from hyperloom.blackboard.rsi.family_stats import (
 from hyperloom.blackboard.rsi.frontier import headroom_pct
 from hyperloom.blackboard.rsi.similarity import task_conditions
 
-log = logging.getLogger(__name__)
-
 #: How many lines each list holds.
 MENU_ITEMS = 3
-#: The share of branches that get no menu, the menu's control.
-CONTROL_SHARE = 0.25
 #: What a failure on another commit than the menu's counts for.
 ELSEWHERE_FAILURE = 0.5
 #: The gain within reach when no commit's gain is known yet.
@@ -128,19 +117,9 @@ SET_ASIDE_LINE = "  set aside by the agent map "
 SETTINGS = "settings"
 CODE = "code"
 UNTOUCHED = "no test or claim has acted on it yet"
-MENU_LOG = "menus.jsonl"
-MENU_LOG_FORMAT = "multibranch.menu-log.v1"
 TRIED_HERE = "tried on this commit"
 ON_INTEGRATION = "on the integration head"
 _OP_FAMILIES = frozenset(name for name, _ in OP_FAMILIES)
-
-
-def in_control(session_id: str, branch: str) -> bool:
-    """Whether ``branch`` is one of the :data:`CONTROL_SHARE` of the session's branches that get no menu: the same
-    draw at every launch of its specialist."""
-
-    digest = hashlib.sha256(f"{session_id}:{branch}:menu".encode()).hexdigest()
-    return int(digest, 16) < CONTROL_SHARE * 16 ** len(digest)
 
 
 def explored(record: TestRecord) -> bool:
@@ -426,13 +405,11 @@ class MenuItem:
 
 @dataclass(frozen=True)
 class DirectionMenu:
-    """The menu ``branch`` was given on ``commit`` at ``at``: its settings list and its code list; a ``control``
-    branch's is drawn and logged, not shown."""
+    """The menu ``branch`` was given on ``commit`` at ``at``: its settings list and its code list."""
 
     branch: str
     commit: str
     at: float
-    control: bool
     settings: tuple[MenuItem, ...] = ()
     code: tuple[MenuItem, ...] = ()
 
@@ -600,7 +577,7 @@ def direction_menu(
     known = _Known(evidence.archived, seen, _marks(snapshot, branch, commit))
     settings = _set_aside(_settings(scoring, known, snapshot.profile), snapshot.agent_map)
     code = _set_aside(_code(scoring, known, snapshot.profile, snapshot, commit), snapshot.agent_map)
-    return DirectionMenu(branch, commit, snapshot.taken_at, in_control(session, branch), settings, code)
+    return DirectionMenu(branch, commit, snapshot.taken_at, settings, code)
 
 
 def direction_note(
@@ -634,9 +611,9 @@ def direction_note(
 
 def _standing(menu: DirectionMenu | None, family: Family, seen: Mapping[Family, _Seen]) -> list[str]:
     """Where ``family`` stands on ``menu`` in the list of its layer: the line that covers it, or else the lines the
-    list offers, but for a setting this session tried since; nothing to a branch of the menu's control."""
+    list offers, but for a setting this session tried since."""
 
-    if menu is None or menu.control:
+    if menu is None:
         return []
     listed = SETTINGS if family.layer is IntentLayer.CONFIG else CODE
     items = menu.lists[listed]
@@ -649,80 +626,14 @@ def _standing(menu: DirectionMenu | None, family: Family, seen: Mapping[Family, 
     return [f"it is on no line of your menu; your menu's {listed} list:", *(f"- {item.lines()[0]}" for item in offered)]
 
 
-@dataclass(frozen=True)
-class LoggedMenu:
-    """A menu as the log keeps it: who was given it, on which commit and when, whether it was shown, its families'
-    labels in order, a code line's at each layer it stands for, the commit odds it gave each, and the list each is
-    on."""
-
-    at: float
-    branch: str
-    commit: str
-    control: bool
-    families: tuple[str, ...]
-    odds: tuple[float, ...] = ()
-    sections: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class MenuLog:
-    """The session's log of the menus given; a failed append is logged and holds up nobody."""
-
-    path: Path
-
-    def record(self, menu: DirectionMenu) -> None:
-        rows = [
-            (listed, item, family) for listed, items in menu.lists.items() for item in items for family in item.families
-        ]
-        line = {
-            "format": MENU_LOG_FORMAT,
-            "at": menu.at,
-            "branch": menu.branch,
-            "commit": menu.commit,
-            "control": menu.control,
-            "families": [family.label for _, _, family in rows],
-            "sections": [listed for listed, _, _ in rows],
-            "odds": [round(item.odds, 4) for _, item, _ in rows],
-            "draws": [round(item.draw, 4) for _, item, _ in rows],
-        }
-        try:
-            append_shared_jsonl(self.path, key_sorted(line))
-        except OSError as exc:
-            log.warning("could not append the menu to %s: %s", self.path, exc)
-
-    def menus(self) -> tuple[LoggedMenu, ...]:
-        """The menus logged, oldest first; a line of another format, or one that does not parse, is left out."""
-
-        found = []
-        for line in read_jsonl(self.path):
-            if line.get("format") != MENU_LOG_FORMAT:
-                continue
-            try:
-                found.append(
-                    LoggedMenu(
-                        float(line["at"]),
-                        str(line["branch"]),
-                        str(line["commit"]),
-                        bool(line["control"]),
-                        tuple(str(label) for label in line["families"]),
-                        tuple(float(value) for value in line.get("odds") or ()),
-                        tuple(str(listed) for listed in line.get("sections") or ()),
-                    )
-                )
-            except (KeyError, TypeError, ValueError):
-                continue
-        return tuple(sorted(found, key=lambda item: item.at))
-
-
 @dataclass
 class DirectionMenus:
-    """The session's menus: the archived ``trees`` read once for the session's conditions, the ``log`` of the menus
-    given, and the last each branch was given, what a claim's note reads. A session that keeps no ``source_changes``
+    """The session's menus: the archived ``trees`` read once for the session's conditions, and the last each branch
+    was given, what a claim's note reads. A session that keeps no ``source_changes``
     (launch configuration only) gives a menu without the code list, whose every line its toolbox would refuse."""
 
     trees: Sequence[SearchTree] = ()
     metric: str = ""
-    log: MenuLog | None = None
     source_changes: bool = True
     _evidence: MenuEvidence | None = field(default=None, init=False)
     _given: dict[str, DirectionMenu] = field(default_factory=dict, init=False)
@@ -734,30 +645,27 @@ class DirectionMenus:
         return self._evidence
 
     def menu(self, snapshot: BlackboardSnapshot, branch: str, commit: str) -> DirectionMenu:
-        """The menu of ``branch`` on ``commit``, logged."""
+        """The menu of ``branch`` on ``commit``."""
 
         found = direction_menu(snapshot, branch, commit, self.evidence(snapshot), metric=self.metric)
         if not self.source_changes:
             found = replace(found, code=())
         self._given[branch] = found
-        if self.log is not None:
-            self.log.record(found)
         return found
 
     def note(self, snapshot: BlackboardSnapshot, intent: Intent, delta: RecipeDelta) -> str:
         return direction_note(snapshot, intent, delta, self.evidence(snapshot), self._given.get(intent.branch))
 
 
-def session_menus(metric: str, reports: Path | None, source_changes: bool = True) -> DirectionMenus | None:
+def session_menus(metric: str, source_changes: bool = True) -> DirectionMenus | None:
     """The session's direction menus, for ``SessionBriefs(menus=...)``: over the archive a running session reads,
-    read once, each menu logged to ``<reports>/menus.jsonl`` for CLOSE to read, its code list only where the session
-    keeps ``source_changes``; ``None`` without an archive, where a session is briefed as one without the RSI."""
+    read once, its code list only where the session keeps ``source_changes``; ``None`` without an archive, where a
+    session is briefed as one without the RSI."""
 
-    target = TreeArchive.read_from_env()
+    target = TreeArchive.from_env()
     if target is None:
         return None
-    log_to = MenuLog(reports / MENU_LOG) if reports is not None else None
-    return DirectionMenus(archived_history(target), metric, log_to, source_changes)
+    return DirectionMenus(archived_history(target), metric, source_changes)
 
 
 __all__ = [
@@ -765,14 +673,11 @@ __all__ = [
     "CODE",
     "CODE_LAYER",
     "CODE_LAYERS",
-    "CONTROL_SHARE",
     "DEFAULT_GAIN_PCT",
     "DROP_MISSES",
     "ELSEWHERE_FAILURE",
     "HOT_OP_SHARE_PCT",
     "MENU_ITEMS",
-    "MENU_LOG",
-    "MENU_LOG_FORMAT",
     "ON_INTEGRATION",
     "OPS_LINE",
     "SETTINGS",
@@ -783,13 +688,10 @@ __all__ = [
     "DirectionMenu",
     "DirectionMenus",
     "FamilyOdds",
-    "LoggedMenu",
     "MenuEvidence",
     "MenuItem",
-    "MenuLog",
     "direction_menu",
     "direction_note",
     "explored",
-    "in_control",
     "profiled_commit",
 ]

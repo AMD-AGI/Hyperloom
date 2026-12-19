@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The ladder a playbook climbs: the static check, the replay, the judge's decision points, the challenger sessions."""
+"""How a playbook is judged: on the scheduling replay, and on the challenger sessions."""
 
 from __future__ import annotations
 
@@ -20,28 +20,19 @@ from hyperloom.blackboard.rsi.archive import SearchTree
 from hyperloom.blackboard.rsi.ladder import (
     BETTER,
     GAIN_PER_GPU_HOUR,
-    JUDGE_SYSTEM_PROMPT,
     MAX_TRIALS,
     PAIR_SECONDS,
     STANDING_FORMAT,
     UNCLEAR,
-    DecisionPoint,
     Difference,
-    ReplayJudge,
     ReplayStanding,
     StandingRow,
     Trial,
-    archived_points,
-    decision_points,
     measured,
     moved,
     noise_band,
     pairs,
-    r0,
-    r1,
     r1_reading,
-    r2,
-    r2_sessions,
     r3,
     record_standing,
     record_trial,
@@ -97,25 +88,6 @@ SESSION = dataclasses.replace(
 )
 
 
-def test_r0_is_the_static_check() -> None:
-    assert r0(PATIENT, H0).passed
-    found = r0(replaced(H0, stall_tests=20), H0)
-    assert not found.passed and found.reason.startswith("stall_tests 20 is outside")
-
-
-def test_r1_replays_a_number_change_both_ways_and_leaves_the_rest_to_the_rungs_that_can_tell() -> None:
-    ruled = Playbook("ruled", rules=(ALIKE,), parent=H0.label)
-    tolerant = Playbook("tolerant", replaced(H0, failed_op_limit=3).numbers, parent=H0.label)
-
-    replayed = r1(PATIENT, H0, (SESSION,), runs=3)
-    skipped = r1(ruled, H0, (SESSION,), runs=3)
-    unplayed = r1(tolerant, H0, (SESSION,), runs=3)
-
-    assert replayed.rung == "R1" and "optimistic" in replayed.reason and "pessimistic" in replayed.reason
-    assert skipped.skipped and skipped.passed and skipped.reason.startswith("a rule change")
-    assert unplayed.skipped and unplayed.passed and unplayed.reason == "failed_op_limit: the replay does not play it"
-
-
 #: A stop bar of four judged tests once a grace of three has run, with no probation, and a challenger that waits one
 #: test more.
 STRICT = Playbook("strict", replaced(H0, stall_tests=4, grace_tests=3, probation_share=0.0).numbers)
@@ -137,101 +109,26 @@ def _close_call(session_id: str) -> SearchTree:
 
 
 @pytest.mark.parametrize("sessions", [1, 2], ids=["one session", "two sessions"])
-def test_too_few_archived_sessions_neither_pass_r1_nor_read_better_however_alike_their_replays(
+def test_too_few_archived_sessions_do_not_read_better_however_alike_their_replays(
     monkeypatch: pytest.MonkeyPatch, sessions: int
 ) -> None:
     monkeypatch.setattr(ladder, "CLOSE_REPLAY_RUNS", 3)
     trees = [_close_call(f"s{n}") for n in range(sessions)]
 
-    replayed, reading = r1(WAITING, STRICT, trees, runs=3), r1_reading(WAITING, STRICT, trees)
+    reading = r1_reading(WAITING, STRICT, trees)
 
     # Every run of every session gains 0.01 points, and an interval bootstrapped over so few sessions is no wider.
     assert reading is not None and (reading.optimistic.low, reading.pessimistic.low) == (pytest.approx(0.01),) * 2
-    assert not replayed.passed and replayed.reason.endswith(
-        f"; {sessions} of the 3 archived sessions its interval needs"
-    )
     assert reading.reading == UNCLEAR
 
 
-def test_enough_archived_sessions_whose_replays_agree_pass_r1_and_read_better(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_enough_archived_sessions_whose_replays_agree_read_better(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ladder, "CLOSE_REPLAY_RUNS", 3)
     trees = [_close_call(f"s{n}") for n in range(3)]
 
-    replayed, reading = r1(WAITING, STRICT, trees, runs=3), r1_reading(WAITING, STRICT, trees)
+    reading = r1_reading(WAITING, STRICT, trees)
 
-    assert replayed.passed and replayed.reason == (
-        "best gain against strict: optimistic +0.01 points (low +0.01); pessimistic +0.01 points (low +0.01)"
-    )
     assert reading is not None and reading.reading == BETTER
-
-
-def _call(minutes: float, *stopped: str) -> dict[str, object]:
-    reply = json.dumps({"stop": [{"branch": name, "reason": "lowest"} for name in stopped]})
-    return {"at": 1000.0 + minutes * MINUTE, "prompt": f"view at {minutes:g} min", "reply": reply}
-
-
-async def test_r2_replays_a_rule_change_with_the_judge_asked_every_round_and_leaves_numbers_to_r1(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(ladder, "JUDGED_RUNS", 2)
-    ruled = Playbook("ruled", rules=(ALIKE,), parent=H0.label)
-    systems: set[str] = set()
-
-    async def judge(system: str, prompt: str) -> str:
-        systems.add(system)
-        return '{"stop": []}'
-
-    replayed = await r2_sessions(ruled, H0, (SESSION,), ReplayJudge(judge))
-    skipped = await r2_sessions(PATIENT, H0, (SESSION,), ReplayJudge(judge))
-
-    assert replayed.rung == "R2" and not replayed.passed and systems == {JUDGE_SYSTEM_PROMPT}
-    assert replayed.reason.startswith("judged replay of 1 sessions, 2 runs each: best gain +0.00 points against h0")
-    assert skipped.skipped and skipped.reason == "a change of numbers: R1 replays it"
-
-
-def test_the_decision_points_are_the_judges_stops_whose_outcome_is_known() -> None:
-    calls = [_call(35, "b1"), _call(75, "b2"), _call(60, "b3"), {"at": "late", "prompt": 1, "reply": "{}"}]
-
-    points = decision_points(SESSION, calls, bar=6)
-
-    # b1: one test past its commit, a stop to undo; b2: seven tests stalled, a stop to keep; b3: two, too few to say.
-    assert [(point.branch, point.stalled, point.keep) for point in points] == [("b1", 1, True), ("b2", 7, False)]
-    assert points[0].prompt == "view at 35 min" and points[0].at == 35 * MINUTE
-
-
-def test_the_archived_points_are_those_of_each_session_whose_decisions_the_archive_kept() -> None:
-    calls = [_call(35, "b1"), _call(75, "b2"), _call(60, "b3")]
-    other = dataclasses.replace(SESSION, session_id="o")
-
-    points = archived_points((SESSION, other), {"s": calls})
-
-    # Too few other sessions to read the stall odds: the bar is the default six, past which b2's seven count.
-    assert [(point.session_id, point.branch, point.keep) for point in points] == [("s", "b1", True), ("s", "b2", False)]
-    assert archived_points((SESSION, other), {}) == ()
-
-
-async def test_r2_counts_the_points_each_playbook_gets_right_asked_through_the_judge() -> None:
-    undo = DecisionPoint("s", "b1", 60.0, 1, True, "view 1")
-    keep = DecisionPoint("s", "b2", 120.0, 7, False, "view 2")
-    asked: list[str] = []
-
-    async def judge(system: str, prompt: str) -> str:
-        asked.append(prompt)
-        stops = [] if "Scheduling playbook patient" in prompt else [{"branch": "b1"}, {"branch": "b2"}]
-        return json.dumps({"stop": stops})
-
-    asking = ReplayJudge(judge)
-
-    tie = await r2(PATIENT, H0, (undo, keep), asking)
-    ahead = await r2(PATIENT, H0, (undo, undo, keep), asking)
-    nothing = await r2(PATIENT, H0, (), asking)
-
-    assert (tie.passed, tie.reason) == (False, "right on 1 of 2 points, h0 on 1")
-    assert ahead.passed and ahead.reason == "right on 2 of 3 points, h0 on 1"
-    assert nothing.skipped and len(asked) == 10
-    assert asked[0].startswith(
-        "view 1\n\nThe scheduling playbook to follow in this round:\nScheduling playbook patient"
-    )
 
 
 TASK_KEY = "workload=inferencex model=m budget=240m"

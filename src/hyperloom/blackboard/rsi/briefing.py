@@ -12,8 +12,7 @@ Its brief has three parts:
   the pitfalls and failures the warm-start records list;
 * leads: the Recipe KB champions the warm start read, then the reference launches the run was given;
 * the menu: the direction families ranked for the branch on its start commit (:mod:`rsi.menu`), each with its best note
-  under it, none for a branch of the menu's control. A claim's reply says the same of the claimed direction's family
-  (:meth:`direction_note`);
+  under it. A claim's reply says the same of the claimed direction's family (:meth:`direction_note`);
 * the patch settings: the tuning values the start commit's patches read from the environment
   (:mod:`blackboard.patch_settings`), each with its default and the value the recipe sets, so that a branch that did
   not write a patch can test another value of its setting as a config change;
@@ -391,11 +390,10 @@ class CrossSessionBriefing(StartupBriefProvider):
         return Notes(lines, here, (), (True,) * len(here))
 
     async def _menu(self, snapshot: BlackboardSnapshot, start_commit: str) -> tuple[dict[str, tuple[str, ...]], Notes]:
-        """The branch's two lists, each family's best note under its line, and those notes; none without menus or for
-        a branch of the menu's control."""
+        """The branch's two lists, each family's best note under its line, and those notes; none without menus."""
 
         menu = self.menus.menu(snapshot, self.branch, start_commit) if self.menus is not None and self.branch else None
-        if menu is None or menu.control:
+        if menu is None:
             return {}, Notes()
         lists: dict[str, tuple[str, ...]] = {}
         shown = Notes()

@@ -26,7 +26,6 @@ from hyperloom.blackboard.rsi.archive import (
     NO_ARCHIVE,
     SKIPPED,
     STARTED_WITH_NO_SOURCE_CHANGES,
-    WRITE_ONLY_ENV,
     TreeArchive,
     archive_session,
 )
@@ -34,10 +33,7 @@ from hyperloom.blackboard.rsi.cases import CasePool
 from hyperloom.blackboard.rsi.frontier import FrontierPolicy, FrontierScoring
 from hyperloom.blackboard.learning_search import LEARNINGS_LOG, Retrieval, RetrievalLog, RetrievalSource
 from hyperloom.blackboard.rsi.history import MAX_CHARS, session_stall_odds
-from hyperloom.blackboard.rsi.decisions import decision_calls
 from hyperloom.blackboard.rsi.ladder import standings, trials
-from hyperloom.blackboard.rsi.menu import MENU_LOG, MenuLog
-from hyperloom.blackboard.rsi.outcomes import OUTCOMES_REPORT, OutcomePool
 from hyperloom.blackboard.rsi.playbook import (
     FALLBACK_KEY,
     H0,
@@ -68,7 +64,6 @@ from hyperloom.blackboard.rsi.knowledge_close import (
     NO_REPORTS,
     NO_PLAYBOOK_PLAYED,
     NO_RETRIEVAL_LOG,
-    NO_TRANSCRIPT,
     SCHEDULING_REPLAY_REPORT,
     STOP_AUDIT_REPORT,
     WRITTEN,
@@ -305,17 +300,15 @@ def test_a_session_stopped_before_its_baseline_writes_nothing_beside_the_archive
         learnings=LEARNT,
         taken_at=snapshot.taken_at + HOUR,
     )
-    transcript = tmp_path / "MB-judge.jsonl"
-    transcript.write_text(json.dumps({"at": START, "prompt": "view", "reply": "{}", "error": ""}) + "\n")
     before = {path: path.read_bytes() for path in archive.root.rglob("*") if path.is_file()}
 
-    done = close_knowledge(stopped, METRIC, targets=CloseTargets(receipts=reports / "2", judge_transcript=transcript))
+    done = close_knowledge(stopped, METRIC, targets=CloseTargets(receipts=reports / "2"))
 
     assert {path: path.read_bytes() for path in archive.root.rglob("*") if path.is_file()} == before
     unarchived = CloseStep(SKIPPED, "no_profile_or_baseline")
     assert done.archive == unarchived
-    beside = ("lessons", "lesson_standings", "playbook_trial", "scheduling_replay", "specialist_outcomes")
-    assert [done.steps()[name] for name in (*beside, "judge_decisions", "regression_cases")] == [unarchived] * 7
+    beside = ("lessons", "lesson_standings", "playbook_trial", "scheduling_replay", "regression_cases")
+    assert [done.steps()[name] for name in beside] == [unarchived] * 5
 
 
 @pytest.mark.usefixtures("unconfigured")
@@ -332,55 +325,15 @@ def test_a_session_held_to_launch_configuration_leaves_no_tree_trial_or_lesson_i
         fingerprints=(*snapshot.fingerprints[:-1], played),
         learnings=LEARNT,
     )
-    transcript = tmp_path / "MB-judge.jsonl"
-    transcript.write_text(json.dumps({"at": START, "prompt": "view", "reply": "{}", "error": ""}) + "\n")
 
-    done = close_knowledge(
-        held, METRIC, targets=CloseTargets(receipts=tmp_path / "reports", judge_transcript=transcript)
-    )
+    done = close_knowledge(held, METRIC, targets=CloseTargets(receipts=tmp_path / "reports"))
 
     assert not [path for path in archive.root.rglob("*") if path.is_file()]
     unarchived = CloseStep(SKIPPED, STARTED_WITH_NO_SOURCE_CHANGES)
     assert done.archive == unarchived
-    beside = ("lessons", "lesson_standings", "playbook_trial", "scheduling_replay", "specialist_outcomes")
-    assert [done.steps()[name] for name in (*beside, "judge_decisions", "regression_cases")] == [unarchived] * 7
+    beside = ("lessons", "lesson_standings", "playbook_trial", "scheduling_replay", "regression_cases")
+    assert [done.steps()[name] for name in beside] == [unarchived] * 5
     assert done.stop_audit.status == WRITTEN
-
-
-@pytest.mark.usefixtures("unconfigured")
-def test_close_keeps_the_judges_exchanges_beside_the_archive_once(
-    snapshot: BlackboardSnapshot, tmp_path: Path, archived: Callable[[Path], TreeArchive]
-) -> None:
-    transcript = tmp_path / "MB-judge.jsonl"
-    transcript.write_text(json.dumps({"at": START, "prompt": "view", "reply": "{}", "error": ""}) + "\n")
-    archive = archived(tmp_path / "archive")
-    targets = CloseTargets(judge_transcript=transcript)
-    missing = CloseTargets(judge_transcript=tmp_path / "none.jsonl")
-
-    done = close_knowledge(snapshot, METRIC, targets=targets)
-    again = close_knowledge(snapshot, METRIC, targets=targets)
-
-    assert (done.judge_decisions, again.judge_decisions) == (
-        CloseStep(WRITTEN, counts={"calls": 1}),
-        CloseStep(SKIPPED, ALREADY_RECORDED),
-    )
-    assert [call["prompt"] for call in decision_calls(archive, "sess-1")] == ["view"]
-    assert close_knowledge(snapshot, METRIC, targets=missing).judge_decisions == CloseStep(SKIPPED, NO_TRANSCRIPT)
-
-
-@pytest.mark.usefixtures("unconfigured")
-def test_close_counts_the_specialists_outcomes_beside_the_receipts_and_keeps_them_beside_the_archive(
-    snapshot: BlackboardSnapshot, tmp_path: Path, archived: Callable[[Path], TreeArchive]
-) -> None:
-    archive, reports = archived(tmp_path / "archive"), tmp_path / "reports"
-
-    done = close_knowledge(snapshot, METRIC, targets=CloseTargets(receipts=reports))
-
-    assert done.specialist_outcomes.status == WRITTEN and done.specialist_outcomes.counts["kept"] == 1
-    assert done.specialist_outcomes.reason.startswith("commit rate ")
-    assert (reports / OUTCOMES_REPORT).read_text(encoding="utf-8").startswith("# Specialist outcomes of sess-1")
-    assert [item.session_id for item in OutcomePool.beside(archive).sessions()] == ["sess-1"]
-    assert close_knowledge(snapshot, METRIC).specialist_outcomes == CloseStep(SKIPPED, NO_REPORTS)
 
 
 @pytest.mark.usefixtures("unconfigured")
@@ -389,13 +342,11 @@ def test_each_rsi_step_of_close_says_why_it_kept_nothing_and_close_goes_on(
 ) -> None:
     played = dataclasses.replace(snapshot.fingerprints[-1], policy_versions={PLAYBOOK_KEY: H0.label})
     session = dataclasses.replace(snapshot, fingerprints=(*snapshot.fingerprints[:-1], played))
-    transcript = tmp_path / "MB-judge.jsonl"
-    transcript.write_text(json.dumps({"at": START, "prompt": "view", "reply": "{}", "error": ""}) + "\n")
     blocked = tmp_path / "blocked"
     blocked.write_text("a file where a folder should be\n")
 
     def closed(state: BlackboardSnapshot, targets: CloseTargets) -> KnowledgeClose:
-        return close_knowledge(state, METRIC, targets=dataclasses.replace(targets, judge_transcript=transcript))
+        return close_knowledge(state, METRIC, targets=targets)
 
     bare = closed(session, CloseTargets())
     archived(tmp_path / "archive")
@@ -405,38 +356,30 @@ def test_each_rsi_step_of_close_says_why_it_kept_nothing_and_close_goes_on(
     archived(tmp_path / "written")
     no_receipts = closed(session, CloseTargets(receipts=blocked))
 
-    assert (bare.playbook_trial, bare.judge_decisions) == (CloseStep(SKIPPED, NO_ARCHIVE),) * 2
-    assert (unprofiled.playbook_trial, unprofiled.scheduling_replay, unprofiled.judge_decisions) == (
-        CloseStep(SKIPPED, NO_PROFILE),
-    ) * 3
+    assert bare.playbook_trial == CloseStep(SKIPPED, NO_ARCHIVE)
+    assert (unprofiled.playbook_trial, unprofiled.scheduling_replay) == (CloseStep(SKIPPED, NO_PROFILE),) * 2
     unwritable = CloseStep(SKIPPED, "archive_unwritable")
     assert no_archive.archive == unwritable
-    assert (no_archive.scheduling_replay, no_archive.playbook_trial, no_archive.judge_decisions) == (unwritable,) * 3
-    assert no_archive.specialist_outcomes == unwritable
+    assert (no_archive.scheduling_replay, no_archive.playbook_trial) == (unwritable,) * 2
     assert [step.status for step in (no_receipts.stop_audit, no_receipts.scheduling_replay)] == [FAILED] * 2
-    assert no_receipts.specialist_outcomes.status == FAILED and no_receipts.playbook_trial.status == WRITTEN
+    assert no_receipts.playbook_trial.status == WRITTEN
 
 
 @pytest.mark.usefixtures("unconfigured")
-def test_the_sessions_menus_read_the_archive_and_log_each_menu_beside_the_reports(
+def test_the_sessions_menus_read_the_archive(
     snapshot: BlackboardSnapshot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    archive, reports = TreeArchive(tmp_path / "archive"), tmp_path / "reports"
+    archive = TreeArchive(tmp_path / "archive")
     assert archive_session(snapshot, METRIC, archive).status == ARCHIVED
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
 
-    menus = session_menus(METRIC, reports)
-    assert menus is not None
-    menus.menu(snapshot, "s1", "c1")
-    unlogged = session_menus(METRIC, None)
-    held = session_menus(METRIC, None, False)
+    menus = session_menus(METRIC)
+    held = session_menus(METRIC, False)
     monkeypatch.delenv(ARCHIVE_ENV)
 
-    assert [tree.session_id for tree in menus.trees] == ["sess-1"]
-    assert [(logged.branch, logged.commit) for logged in MenuLog(reports / MENU_LOG).menus()] == [("s1", "c1")]
-    assert unlogged is not None and unlogged.log is None
+    assert menus is not None and [tree.session_id for tree in menus.trees] == ["sess-1"]
     assert (menus.source_changes, held is not None and held.source_changes) == (True, False)
-    assert session_menus(METRIC, reports) is None
+    assert session_menus(METRIC) is None
 
 
 @pytest.mark.usefixtures("unconfigured")
@@ -531,11 +474,7 @@ def test_a_step_that_raises_is_recorded_and_the_steps_after_it_still_run(
     done = close_knowledge(snapshot, METRIC, targets=CloseTargets(receipts=tmp_path / "reports"))
 
     assert done.lessons == CloseStep(FAILED, "ValueError: the pool does not load")
-    assert (done.archive.status, done.scheduling_replay.status, done.specialist_outcomes.status) == (
-        ARCHIVED,
-        WRITTEN,
-        WRITTEN,
-    )
+    assert (done.archive.status, done.scheduling_replay.status) == (ARCHIVED, WRITTEN)
 
 
 def test_without_a_profile_nothing_is_published_or_archived(
@@ -572,8 +511,6 @@ def test_the_breakdown_records_the_knowledge_steps_only_when_given(snapshot: Bla
         "stop_audit": {"status": SKIPPED, "reason": NO_REPORTS, "counts": {}},
         "playbook_trial": {"status": SKIPPED, "reason": NO_PLAYBOOK_PLAYED, "counts": {}},
         "scheduling_replay": {"status": SKIPPED, "reason": NO_REPORTS, "counts": {}},
-        "specialist_outcomes": {"status": SKIPPED, "reason": NO_REPORTS, "counts": {}},
-        "judge_decisions": {"status": SKIPPED, "reason": NO_TRANSCRIPT, "counts": {}},
         "regression_cases": {"status": SKIPPED, "reason": NO_CASE, "counts": {}},
     }
     assert json.loads(json.dumps(close["knowledge"])) == close["knowledge"]
@@ -594,22 +531,6 @@ async def test_frontier_scoring_sizes_its_windows_to_the_budget_and_reads_the_ar
 
     assert scoring.policy == policy
     assert [item.session_id for item in scoring.history] == ["past"]
-
-
-@pytest.mark.usefixtures("unconfigured")
-def test_a_write_only_session_reads_no_history_menu_lesson_or_playbook_and_close_still_writes_its_learnings(
-    snapshot: BlackboardSnapshot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    TreeArchive(tmp_path / "archive").put(PAST)
-    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
-    monkeypatch.setenv(WRITE_ONLY_ENV, "1")
-
-    done = close_knowledge(dataclasses.replace(snapshot, learnings=LEARNT), METRIC)
-
-    assert archive.archived_history() == () and session_menus(METRIC, tmp_path / "reports") is None
-    assert LessonPool.from_env() is None and PlaybookPool.from_env() is None
-    assert done.lessons.status == WRITTEN
-    assert LessonPool.beside(TreeArchive(tmp_path / "archive")).lessons()
 
 
 def test_the_judge_reads_the_stall_odds_of_the_archive_and_of_the_session_itself(
