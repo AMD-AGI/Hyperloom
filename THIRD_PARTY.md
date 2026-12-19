@@ -5,26 +5,23 @@ SPDX-License-Identifier: MIT
 
 # Third-party content
 
-Hyperloom is MIT. A handful of files inside it are not AMD's work, and they
-ship in the wheel because forge's knowledge base and its runnable examples are
-packaged data. `REUSE.toml` carries the machine-readable version of this table
-and `reuse lint` enforces it; this file records *why* each entry is there, which
-the annotations cannot.
+Hyperloom is MIT. This file lists the content in it that is not AMD's work:
+first what ships in the wheel, a table with no entry today, then what is in the
+tree and stays out of the wheel. `REUSE.toml` carries the machine-readable
+version of both tables and `reuse lint` enforces it; this file records *why*
+each entry is there, which the annotations cannot. One kind is named in
+`REUSE.toml` alone: the recorded answers of other projects under
+`examples/agentx/recorded`, which are inputs to tests and stay out of the wheel
+too.
 
 | Content | Origin | Licence | Why it ships |
 |---|---|---|---|
-| `src/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/0{1,2,3,4}-*.py` | FlyDSL project | Apache-2.0 | Working reference kernels the agent reads when authoring FlyDSL. Four files. `04-preshuffle_gemm.py` carries no upstream header — see the note in `REUSE.toml`. |
-| `src/kernelforge/examples/flydsl-softmax-forge-loop/softmax_kernel.py` | FlyDSL project | Apache-2.0 | Starting point of a runnable example campaign. |
-| `src/kernelforge/examples/triton2flydsl-mxfp8-grouped-gemm/mxfp8_grouped_gemm.py` | SGLang (`kernels/ops/moe/mxfp8_moe_amd_gfx95.py`) | Apache-2.0 | The protected Triton oracle for a rewrite example. The pipeline reads it and never edits it; the FlyDSL port it produces is AMD's. |
 
-## Named but not vendored
+## In the tree, and not in the wheel
 
-`languages/flydsl/API_docs/cute_layout_algebra_guide.md` describes the CuTe
-layout algebra and cites CUTLASS (BSD-3-Clause) as its origin. The prose is
-AMD's own and the guide embeds no CUTLASS source, so there is no BSD-3-Clause
-file under `LICENSES/` and none is needed. If CUTLASS code is ever quoted into
-that guide, add `LICENSES/BSD-3-Clause.txt` and an override annotation at the
-same time.
+| Content | Origin | Licence | Why it is here |
+|---|---|---|---|
+| `hyperloom/tools/ruppell/runtime/third_party/nccl_profiler/*.h` and `LICENSE.txt` | NCCL `v2.29.2-1`, `ext-profiler/example/nccl/`: the profiler-plugin headers, unchanged, as ruppell carries them | BSD-3-Clause, NVIDIA CORPORATION ([`LICENSES/BSD-3-Clause.txt`](LICENSES/BSD-3-Clause.txt)) | `hyperloom/tools/ruppell/` is a copy of ruppell, AMD's tracer under MIT, at one commit ([`hyperloom/VENDOR.md`](hyperloom/VENDOR.md)); its collectives plugin is built against these headers. The copy's own [`THIRD_PARTY.md`](hyperloom/tools/ruppell/THIRD_PARTY.md) says the same |
 
 ## Third-party tools and agents
 

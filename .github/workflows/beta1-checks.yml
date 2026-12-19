@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+name: Beta 1 checks
+
+# What a push to the branch Hyperloom2.0-beta1 is held to beside the workflows that name the branch in their own
+# triggers (lint, tests with coverage, packaging, REUSE). Two checks those do not run on a push:
+#
+#   docs      the documentation site builds. Built and never published: docs.yml deploys on every event that is
+#             not a pull request, so the branch must not start it.
+#   commands  every command a SKILL.md tells an agent to run exists (scripts/check_cli_references.py), which
+#             pr-hygiene.yml runs on a pull request only.
+#
+# Each push gets its own run: nothing here cancels a run for the one after it, so a commit keeps its verdict.
+#
+# The name is a pattern, here and in the four triggers: a branch cut from this one, named with its name and more
+# after it, is held to the same runs with no line of its own, so nothing is left to take out when it is merged
+# back.
+#
+# This file and the branch's name in the four triggers go when the branch is merged: main has both checks in its
+# own workflows.
+on:
+  push:
+    branches: ["Hyperloom2.0-beta1*"]
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: docs (sphinx html, not published)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install documentation dependencies
+        run: |
+          pip install --upgrade pip
+          # Match Read the Docs: the lockfile pins Sphinx 8.x.
+          pip install -r docs/sphinx/requirements.txt
+
+      - name: Build HTML
+        run: sphinx-build -b html docs docs/_build/html
+
+  commands:
+    name: commands a skill names
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Check CLI references in agent docs
+        run: python scripts/check_cli_references.py

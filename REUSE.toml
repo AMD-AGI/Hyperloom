@@ -1,6 +1,6 @@
 version = 1
 
-# Default for everything Hyperloom and KernelForge wrote.
+# Default for everything Hyperloom wrote.
 #
 # ``aggregate`` means a file's own notice is added to this one rather than
 # replacing it, which is right for AMD-authored files and wrong for anything
@@ -13,35 +13,10 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "MIT"
 
-# Reference kernels copied from the FlyDSL project, carried in forge's
-# knowledge base so the agent can read working examples of the language. They
-# keep their own headers; this stops the blanket entry above from adding an AMD
-# claim on top.
-[[annotations]]
-path = [
-    "src/kernelforge/examples/flydsl-softmax-forge-loop/softmax_kernel.py",
-    "src/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/01-vectorAdd.py",
-    "src/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/02-tiledCopy.py",
-    "src/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/03-tiledMma.py",
-    "src/kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/04-preshuffle_gemm.py",
-]
-precedence = "override"
-SPDX-FileCopyrightText = "FlyDSL Project Contributors"
-SPDX-License-Identifier = "Apache-2.0"
-
-# Triton oracle for the mxfp8 grouped-GEMM rewrite example, extracted from
-# SGLang's ``kernels/ops/moe/mxfp8_moe_amd_gfx95.py``. The rewrite pipeline
-# treats it as read-only input; the FlyDSL port it produces is AMD's.
-[[annotations]]
-path = "src/kernelforge/examples/triton2flydsl-mxfp8-grouped-gemm/mxfp8_grouped_gemm.py"
-precedence = "override"
-SPDX-FileCopyrightText = "SGLang Team and contributors"
-SPDX-License-Identifier = "Apache-2.0"
-
 # Snapshots recorded from InferenceX (configs, recipes and golden curves, and what its code answered for them), which
 # the InferenceX recipe source is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/inferencex/**"
+path = "examples/agentx/recorded/inferencex/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2025 SemiAnalysis LLC, Advanced Micro Devices, NVIDIA CORPORATION"
 SPDX-License-Identifier = "Apache-2.0"
@@ -49,35 +24,49 @@ SPDX-License-Identifier = "Apache-2.0"
 # A snapshot of the sglang cookbook (deployment configs, AgentX launches and pages), which the sglang cookbook recipe
 # source is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/sglang/**"
+path = "examples/agentx/recorded/sglang/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2023-2026 SGLang Team"
 SPDX-License-Identifier = "Apache-2.0"
 
 # Responses of the vLLM recipes site (recipes.vllm.ai), which the vLLM recipes source is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/vllm_recipes/**"
+path = "examples/agentx/recorded/vllm_recipes/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2025-2026 vLLM Team"
 SPDX-License-Identifier = "Apache-2.0"
 
 # A snapshot of ATOM (benchmark catalogs and recipe pages), which the ATOM recipe source is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/atom/**"
+path = "examples/agentx/recorded/atom/**"
 precedence = "override"
 SPDX-FileCopyrightText = "Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "MIT"
 
 # The --help text of llama-server 1.0.0-dev (build 12439), which the native server flag check is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/llamacpp/**"
+path = "examples/agentx/recorded/llamacpp/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2023-2026 The ggml authors"
 SPDX-License-Identifier = "MIT"
 
 # The --help=all text of loom-serve 0.3.0 (hrx-system e2c41a72), which the native server flag check is tested against.
 [[annotations]]
-path = "src/inference_suite/tests/fixtures/loom/**"
+path = "examples/agentx/recorded/loom/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
+
+# NCCL's profiler-plugin headers, in the vendored copy of ruppell (hyperloom/VENDOR.md): copied unchanged from
+# NCCL, under NVIDIA's notice and licence. The copy carries the same entry in a REUSE.toml of its own; it is named
+# here too, so that the entry for everything above never claims these files for AMD. Keep it after any entry that
+# names a folder above these files: the last entry that matches a file is the one applied
+# (scripts/tests/test_vendored.py holds that).
+[[annotations]]
+path = [
+    "hyperloom/tools/ruppell/runtime/third_party/nccl_profiler/*.h",
+    "hyperloom/tools/ruppell/runtime/third_party/nccl_profiler/LICENSE.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "NVIDIA CORPORATION"
+SPDX-License-Identifier = "BSD-3-Clause"

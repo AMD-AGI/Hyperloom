@@ -72,8 +72,8 @@ stage="$(mktemp -d "$OUT/.build.XXXXXX")"
 trap 'rm -rf "$work" "$stage"' EXIT
 install -d -m 0755 "$stage/bin"
 install -m 0755 "$installed" "$stage/bin/claude"
-install -m 0755 "$REPO_ROOT/src/hyperloom/hosted/app_bootstrap.sh" "$stage/app_bootstrap.sh"
-install -m 0755 "$REPO_ROOT/src/hyperloom/hosted/start.sh" "$stage/start.sh"
+install -m 0755 "$REPO_ROOT/hyperloom/program/hyperloom/hosted/app_bootstrap.sh" "$stage/app_bootstrap.sh"
+install -m 0755 "$REPO_ROOT/hyperloom/program/hyperloom/hosted/start.sh" "$stage/start.sh"
 [ -z "$CA_FILE" ] || install -m 0644 "$CA_FILE" "$stage/ca.pem"
 # Whatever the builder's umask, every account (the specialist, uid 2000) reads and runs the layer.
 chmod -R a+rX,go-w "$stage"

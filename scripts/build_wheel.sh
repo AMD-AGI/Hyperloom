@@ -85,7 +85,9 @@ fi
 # --- Build ---
 # pip builds in-tree, and setuptools re-attaches a directory excluded from
 # packages.find as package data of its parent when a stale SOURCES.txt lists it.
-STALE_ARTIFACTS=("${REPO_ROOT}/build" "${REPO_ROOT}"/src/*.egg-info)
+# The egg-info that holds SOURCES.txt is at the root: the build finds packages
+# in more than one folder.
+STALE_ARTIFACTS=("${REPO_ROOT}/build" "${REPO_ROOT}"/*.egg-info)
 if [ "${DRY_RUN}" -eq 1 ]; then
   log "would clean: ${STALE_ARTIFACTS[*]}"
   log "would build: ${PYTHON} -m pip wheel --no-deps --no-build-isolation -w ${OUT_DIR} ${REPO_ROOT}"

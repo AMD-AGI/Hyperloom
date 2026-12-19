@@ -88,8 +88,6 @@ runtime-env/
 
 # Personal per-operator launch/resume scratch scripts (worktree- and
 # framework-specific; not part of the product). Keep them out of the repo.
-run_kernel_forge.sh
-resume_kernel_forge.sh
 sample.script
 vllm_mi355x_kimik3.sh
 
@@ -113,3 +111,6 @@ audit.md
 session-breakdown-change.md
 /core
 /session/
+
+# A checkout of the engine a developer puts at the root of a clone (see docs/how-to/engine-branch.md).
+/arbor/

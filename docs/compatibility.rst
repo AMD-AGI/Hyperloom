@@ -10,10 +10,6 @@ Hyperloom compatibility matrix
 
    <i class="fab fa-github"></i>
 
-.. |kernelforge-github| raw:: html
-
-   <a href="https://github.com/AMD-AGI/Hyperloom/tree/main/src/kernelforge"><i class="fab fa-github"></i></a>
-
 This topic lists the hardware, inference frameworks, and container images that
 Hyperloom is validated against.
 
@@ -65,28 +61,11 @@ The following table lists the minimum requirements for running Hyperloom.
   no default launch row for its architecture, the framework starts from its
   untuned fallback launch.
 
+  MI325X shares the gfx942/CDNA3 family with MI300X. Hyperloom keeps the
+  resolved GPU types distinct.
+
 Component support matrix
 ========================
-
-The following table lists the validated Hyperloom version and component combinations.
-
-.. role:: version-start
-
-.. table::
-   :widths: 6 27 10 10 14 30 3
-   :align: left
-   :class: compat-matrix format-big-table
-
-+-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-| Hyperloom version | Component                 | GPU                    | ROCm version                       | Ubuntu        | Python      | GitHub                      |
-+===================+===========================+========================+====================================+===============+=============+=============================+
-| 1.3.0             | KernelForge 1.3.0         | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |kernelforge-github|        |
-+-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-
-.. note::
-
-   MI325X shares the gfx942/CDNA3 family with MI300X. Hyperloom keeps the
-   resolved GPU types distinct.
 
 Inference frameworks
 --------------------

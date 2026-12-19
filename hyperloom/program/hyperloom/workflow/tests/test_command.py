@@ -1,0 +1,158 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""``hyperloom workflow`` (``hyperloom/workflow/command.py``): a flow of fixed steps run from one command, whose
+exit code is the flow's own; the planner a user need not name; and the runner's own ``status``.
+
+The steps' job is a toy (``toy_job.py``), so these tests hold the command alone; the jobs that are Hyperloom
+commands have their own (``test_kinds.py``).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from hyperloom.workflow import command, fixed, kinds, steps
+from hyperloom.workflow.tests.inline import inline
+
+JOB = "hyperloom.workflow.tests.toy_job"
+POLL = ["--poll", "0.02"]
+
+
+def _flow(tmp_path: Path, listed: list[dict], **over) -> str:
+    """A flow file of fixed steps for the toy job; every step's config names the file the job's runs are noted in."""
+    log = str(tmp_path / "calls.log")
+    spec = {
+        "workdir": "run",
+        "nodes": ["here"],
+        "launch": "{command}",
+        "job": JOB,
+        "steps": [{**step, "config": {"log": log, **step.get("config", {})}} for step in listed],
+        **over,
+    }
+    path = tmp_path / "flow.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    return str(path)
+
+
+def _say(name: str, **config) -> dict:
+    return {"id": name, "kind": "say", "config": {"say": f"{name} said", **config}}
+
+
+def _calls(tmp_path: Path) -> list[str]:
+    noted = tmp_path / "calls.log"
+    return [line.split()[0] for line in noted.read_text().splitlines()] if noted.is_file() else []
+
+
+def test_a_flow_whose_steps_all_ended_well_exits_0_and_says_where_it_stands(tmp_path, capsys):
+    flow = _flow(tmp_path, [_say("a"), {**_say("b"), "needs": "a"}])
+    assert command.main(["run", flow, *POLL]) == 0
+    assert _calls(tmp_path) == ["s0-a", "s1-b"]
+    out = capsys.readouterr().out
+    assert "2 of 2 steps booked" in out and "a: exit 0, a said" in out
+
+
+def test_the_exit_code_is_that_of_the_first_step_that_failed(tmp_path, capsys):
+    """A step's failure does not stop the steps that do not need it, and the flow still says it failed."""
+    flow = _flow(tmp_path, [_say("a"), _say("b", code=3), {**_say("c"), "needs": "b"}, _say("d", code=5)])
+    assert command.main(["run", flow, *POLL]) == 3
+    assert _calls(tmp_path) == ["s0-a", "s1-b", "s3-d"]
+    assert "b: exit 3" in capsys.readouterr().out
+    # Started again, the flow runs nothing a second time and ends the same way.
+    assert command.main(["run", flow, *POLL]) == 3
+    assert _calls(tmp_path) == ["s0-a", "s1-b", "s3-d"]
+
+
+def test_a_flow_ends_with_75_where_a_step_hands_itself_over_and_is_carried_on(tmp_path, capsys):
+    """A flow over several jobs: each job runs the same command on the same flow file, which need not say so."""
+    hand = {"id": "long", "kind": "hand", "config": {"times": 1}}
+    flow = _flow(tmp_path, [_say("a"), hand, {**_say("c"), "needs": "long"}])
+    assert command.main(["run", flow, *POLL]) == steps.HANDED_OVER
+    assert _calls(tmp_path) == ["s0-a", "s1-long"]
+    assert command.main(["status", flow]) == 0
+    out = capsys.readouterr().out
+    assert "a: exit 0, a said" in out and "long: not run yet" in out
+    # Started again, as the next job starts it: what ended is not run again, the step that handed itself over goes
+    # on, and the step that needs it follows.
+    assert command.main(["run", flow, *POLL]) == 0
+    assert _calls(tmp_path) == ["s0-a", "s1-long", "s1-long", "s2-c"]
+    assert "long: exit 0, ended in run 2" in capsys.readouterr().out
+
+
+def test_a_flow_that_says_again_has_a_step_that_hands_itself_over_launched_again_in_the_same_run(tmp_path):
+    hand = {"id": "long", "kind": "hand", "config": {"times": 2}}
+    flow = _flow(tmp_path, [hand, {**_say("c"), "needs": "long"}], handover="again")
+    assert command.main(["run", flow, *POLL]) == 0
+    assert _calls(tmp_path) == ["s0-long", "s0-long", "s0-long", "s1-c"]
+
+
+def test_status_is_the_runner_s_own_with_the_planner_of_fixed_steps(tmp_path, capsys):
+    flow = _flow(tmp_path, [_say("a")])
+    assert command.main(["status", flow]) == 0
+    assert "a: not run yet" in capsys.readouterr().out
+    assert command.main(["run", flow, *POLL]) == 0
+    capsys.readouterr()
+    assert command.main(["status", flow, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["state"]["steps"]["a"]["rc"] == 0
+
+
+def test_a_flow_that_names_no_job_runs_the_jobs_that_are_hyperloom_commands(tmp_path, monkeypatch):
+    """A user's flow file lists steps and need not say what runs them."""
+    assert fixed.DEFAULT_JOB == kinds.__name__
+    ran: list[str] = []
+
+    def stand_in(config, out, **_):
+        ran.append(config["say"])
+        return 0
+
+    monkeypatch.setitem(kinds.KINDS, "session", stand_in)
+    spec = {"workdir": "run", "nodes": ["here"], "launch": "{command}"}
+    spec["steps"] = [{"id": "one", "kind": "session", "config": {"say": "ran"}}]
+    path = tmp_path / "flow.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    flow = command._planned(command.argparse.Namespace(flow=str(path), planner=None))
+    assert flow.planner is fixed and flow.spec["job"] == kinds.__name__
+    assert command.driver.run(flow, 0.02, spawn_fn=inline) == 0
+    assert ran == ["ran"]
+
+
+def test_another_planner_may_be_named_and_a_bad_command_line_is_refused(tmp_path, capsys):
+    flow = _flow(tmp_path, [_say("a")])
+    assert command.main(["run", flow, *POLL, "--planner", fixed.MODULE]) == 0
+    with pytest.raises(SystemExit) as refused:
+        command.main(["run"])
+    assert refused.value.code == 2
+    with pytest.raises(SystemExit) as shown:
+        command.main(["--help"])
+    assert shown.value.code == 0 and "usage: hyperloom workflow" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as unknown:
+        command.main(["run", flow, "--json"])
+    assert unknown.value.code == 2 and "unrecognized arguments: --json" in capsys.readouterr().err
+
+
+PLANNER = "some.planner"
+
+
+@pytest.mark.parametrize(
+    ("words", "passed"),
+    [
+        (["status", "FLOW"], ["status", "FLOW", "--planner", fixed.MODULE]),
+        (["status", "FLOW", "--planner", PLANNER], ["status", "FLOW", "--planner", PLANNER]),
+        (["status", "--planner", PLANNER, "FLOW", "--json"], ["status", "FLOW", "--json", "--planner", PLANNER]),
+        (["status", "FLOW", "--json", f"--planner={PLANNER}"], ["status", "FLOW", "--json", "--planner", PLANNER]),
+    ],
+)
+def test_the_planner_is_taken_wherever_it_stands_and_reaches_the_runner_once(monkeypatch, words, passed):
+    """Before the flow or after it: the runner's own command is given the planner the user named, and no other."""
+    seen: list[list[str]] = []
+
+    def stand_in(argv):
+        seen.append(list(argv))
+        return 0
+
+    monkeypatch.setattr(command.runner, "main", stand_in)
+    assert command.main(words) == 0
+    assert seen == [passed]

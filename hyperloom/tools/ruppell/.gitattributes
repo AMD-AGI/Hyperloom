@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.png binary
+*.gz binary
+# the commit, filled in by `git archive` for a tree built without .git (runtime/build.sh)
+.commit export-subst

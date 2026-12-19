@@ -22,7 +22,7 @@ recurring symptoms see [Troubleshooting Hyperloom](troubleshooting.md).
 
 ```{note}
 Shell paths on this page follow the recommended `pip install --target .` layout.
-In a source checkout, replace the `hyperloom/` prefix with `src/hyperloom/`.
+In a source checkout, replace the `hyperloom/` prefix with `hyperloom/program/hyperloom/`.
 The command blocks assume `REPO_ROOT` points at that workspace. No installer
 exports it for you, so run `export REPO_ROOT="$(pwd -P)"` from the workspace
 first — it does not survive a new shell.
@@ -112,6 +112,7 @@ The following table describes the key lifecycle events for a Hyperloom session.
 | Session start   | API call / Job creation                            | `hyperloom run` creates `$SESSION_DIR`, prints the launch line and writes `MB-manifest.json`. |
 | Progress        | While the session runs                             | The scheduler appends to `MB-logs/MB-scheduler.log` and `MB-scheduling/MB-decisions.jsonl`. |
 | Session end     | `time_exhausted` / `gpu_hours_exhausted` / `llm_budget_exhausted` / `judge_stopped` / a stop signal | CLOSE writes `MB-reports/MB-report.json`, `MB-report.md` and `session_breakdown.json`; exit 0 when the session ran its course, 1 otherwise. |
+| Hand-over       | The leg's time is used up (`HYPERLOOM_LEG_UNTIL`, in a session that runs as a chain of jobs), or such a leg reaches the review of an agent map before EXPLORE | CLOSE writes the same reports with `stop_reason` `leg_time_exhausted`, or `review_awaited` for a review, and `outcome.status` `handed_over`; exit 75. The session has not ended: the next job runs `hyperloom run --resume "$SESSION_DIR"` ([A session across several legs](../how-to/run-multibranch.md#a-session-across-several-legs)). |
 | Crash recovery  | Pod OOM / preemption                               | `hyperloom run --resume "$SESSION_DIR"` continues a session that stopped before FINAL; `hyperloom final-only "$SESSION_DIR"` finishes it ([Scenario A](#scenario-a-pod-was-oom-killed-mid-session)). |
 
 ---
@@ -151,7 +152,7 @@ find "$USER_DATA_PATH" -mindepth 2 -maxdepth 2 -type d -name 'MB-20??????T??????
 
 ## LLM gateway credential checks
 
-The specialists, the judge and KernelForge call the configured upstream
+The specialists and the judge call the configured upstream
 gateway directly with the credentials the session's environment names.
 
 Operational checks:
@@ -197,7 +198,9 @@ under [Artifacts to inspect](../conceptual/optimization-loop.md#artifacts-to-ins
 |--------------------------------|----------------------------------------------------------------------------------|-----------------|
 | Scheduler log                  | `$SESSION_DIR/MB-logs/MB-scheduler.log`                                          | text            |
 | Scheduling decisions           | `$SESSION_DIR/MB-scheduling/MB-decisions.jsonl`                                  | JSONL, append   |
+| Sign of life                   | `$SESSION_DIR/MB-scheduling/MB-alive`, the driver's clock, written each minute while the session is driven | one line, rewritten |
 | Judge calls                    | `$SESSION_DIR/MB-scheduling/MB-judge.jsonl`                                      | JSONL, append   |
+| Phases (the session as a flow) | `$SESSION_DIR/MB-flow/`, read with `hyperloom workflow status --planner hyperloom.scheduling.session_flow "$SESSION_DIR/MB-flow/flow.json"` (`--json` for the state) | JSON, per phase |
 | Merge attempts                 | `$SESSION_DIR/MB-integration/MB-merges.jsonl`                                    | JSONL, append   |
 | Session report (final)         | `$SESSION_DIR/MB-reports/MB-report.json`                                         | JSON, snapshot  |
 | Session breakdown (final)      | `$SESSION_DIR/MB-reports/session_breakdown.json`                                 | JSON, snapshot  |
@@ -239,14 +242,19 @@ How to run it (in a pod too) and what it shows is in the [Inspector](../inspecto
    hyperloom run --resume "$SESSION_DIR" --extend-hours 2
    ```
    Without `--extend-hours` the session has only the time it had left when
-   it stopped. Or finish it now, FINAL and CLOSE alone:
+   it stopped, and past its deadline it ends at once as `time_exhausted`,
+   with no FINAL. A session whose EXPLORE had ended and whose FINAL was cut
+   does not explore again and is not ended that way: its resume runs FINAL
+   alone, which the deadline does not cut. Or finish it now, FINAL and CLOSE
+   alone:
    ```bash
    hyperloom final-only "$SESSION_DIR"
    ```
 
 There is no automatic supervision or resume. Inspect the failure before
 relaunching. A resume is refused (exit 2, nothing changed) when the session
-already chose in FINAL, failed in PRELUDE or was written by another release;
+already chose in FINAL (unless its concurrency sweep is still to run), failed in
+PRELUDE or was written by another release;
 the refusals and what a resume continues are under
 [Resuming a stopped session](../how-to/run-multibranch.md#resuming-a-stopped-session).
 A session whose `MB-reports/MB-report.json` exists has closed: nothing is left

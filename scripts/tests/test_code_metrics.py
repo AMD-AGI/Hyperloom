@@ -22,6 +22,7 @@ import yaml
 import code_metrics
 import code_metrics_collect as collect
 import code_metrics_report
+from hyperloom_common.checkout import PACKAGES, package_dir, package_roots
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSIONS = {"ruff": "0.16.2"}
@@ -30,6 +31,10 @@ NEW = "### New violations (not at the base)"
 WORSE = "### Worse than at the base"
 IMPROVED = "### Improved by this change (informational)"
 INVENTORY = "### Over the limit in this tree"
+#: The gate's two lists as the real ``pyproject.toml`` writes them. A test that rewrites one holds first that the
+#: line is in the file: a quote the file no longer has would rewrite nothing, and the test would hold nothing.
+ROOTS_LINE = 'roots = ["src", "hyperloom", "scripts"]'
+VOCABULARY_LINE = 'vocabulary-roots = ["src", "hyperloom"]\n'
 
 
 class Repo:
@@ -228,23 +233,25 @@ def test_loosening_the_config_relative_to_base_fails(repo: Repo) -> None:
     text = pyproject.read_text(encoding="utf-8")
     text = text.replace("cyclomatic-complexity = 20\n", "cyclomatic-complexity = 25\n")
     metrics_start = text.index("[tool.hyperloom.code_metrics]")
-    exclude_start = text.index("exclude = [\n", metrics_start) + len("exclude = [\n")
-    text = text[:exclude_start] + '    "src/hyperloom/agents",\n' + text[exclude_start:]
+    # The gate's own list, whether it is written on one line (an empty list is) or over several.
+    exclude_start = text.index("exclude = [", metrics_start) + len("exclude = [")
+    assert "\n[" not in text[metrics_start:exclude_start], "the gate's section has no exclude list of its own"
+    text = text[:exclude_start] + '"hyperloom/program/hyperloom/agents", ' + text[exclude_start:]
     pyproject.write_text(text, encoding="utf-8")
     code, report = repo.gate("--base-ref", base)
     assert code == 1
     loosened = section(report, "### Gate configuration loosened")
     assert "threshold `cyclomatic-complexity` loosened from 20 to 25" in loosened
-    assert "`exclude` gained `src/hyperloom/agents`" in loosened
+    assert "`exclude` gained `hyperloom/program/hyperloom/agents`" in loosened
 
 
 def test_raising_the_tuple_limit_or_dropping_a_vocabulary_root_is_loosening(repo: Repo) -> None:
     base = repo.commit()
     pyproject = repo.path / "pyproject.toml"
     text = pyproject.read_text(encoding="utf-8")
-    assert "tuple-return-max-elements = 2\n" in text and 'vocabulary-roots = ["src"]\n' in text
+    assert "tuple-return-max-elements = 2\n" in text and VOCABULARY_LINE in text
     text = text.replace("tuple-return-max-elements = 2\n", "tuple-return-max-elements = 4\n")
-    pyproject.write_text(text.replace('vocabulary-roots = ["src"]\n', "vocabulary-roots = []\n"), encoding="utf-8")
+    pyproject.write_text(text.replace(VOCABULARY_LINE, "vocabulary-roots = []\n"), encoding="utf-8")
     code, report = repo.gate("--base-ref", base)
     assert code == 1
     loosened = section(report, "### Gate configuration loosened")
@@ -560,7 +567,8 @@ def test_a_pending_metric_may_lack_a_threshold_and_is_then_not_measured(monkeypa
 )
 def test_scope_entries_must_be_plain_paths(entry: str) -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    text = text.replace('roots = ["src", "scripts"]', f'roots = ["src", "scripts", {json.dumps(entry)}]')
+    assert ROOTS_LINE in text
+    text = text.replace(ROOTS_LINE, f"{ROOTS_LINE[:-1]}, {json.dumps(entry)}]")
     assert entry in text
     with pytest.raises(collect.ToolError, match="plain repository paths"):
         code_metrics.parse_config(text)
@@ -585,9 +593,10 @@ def test_scope_that_measures_fewer_files_than_the_base_is_loosened(repo: Repo) -
     base = repo.commit()
     pyproject = repo.path / "pyproject.toml"
     text = pyproject.read_text(encoding="utf-8")
+    assert ROOTS_LINE in text
     # Replacing a root by narrower ones loses no root by name that the base listed twice,
     # yet stops measuring src/b; only the file sets show it.
-    pyproject.write_text(text.replace('roots = ["src", "scripts"]', 'roots = ["src/a", "scripts", "src/c"]'))
+    pyproject.write_text(text.replace(ROOTS_LINE, 'roots = ["src/a", "scripts", "src/c"]'))
     code, report = repo.gate("--base-ref", base)
     assert code == 1
     assert "scope no longer measures `src/b/y.py`" in section(report, "### Gate configuration loosened")
@@ -599,7 +608,8 @@ def test_widening_the_scope_is_not_loosening(repo: Repo) -> None:
     (repo.path / "src/a/x.py").write_text("x = 1\n", encoding="utf-8")
     pyproject = repo.path / "pyproject.toml"
     text = pyproject.read_text(encoding="utf-8")
-    pyproject.write_text(text.replace('roots = ["src", "scripts"]', 'roots = ["src/a"]'))
+    assert ROOTS_LINE in text
+    pyproject.write_text(text.replace(ROOTS_LINE, 'roots = ["src/a"]'))
     base = repo.commit()
     pyproject.write_text(text)
     code, report = repo.gate("--base-ref", base)
@@ -843,9 +853,20 @@ def test_every_package_under_src_is_measured() -> None:
     config = code_metrics.parse_config((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert config is not None
     production, _tests = collect.list_files(ROOT, config.roots, config.exclude)
-    packages = {p.parent.name for p in (ROOT / "src").glob("*/__init__.py")}
-    assert {"hyperloom", "kernelforge", "hyperloom_kb"} <= packages
-    assert packages <= {Path(path).parts[1] for path in production if path.startswith("src/")}
+    # A package is where the checkout keeps it (``src``, or a folder one or two levels below ``hyperloom``); the
+    # gate measures it when a file of its folder is among the production files.
+    folders = {name: package_dir(ROOT, name) for name in PACKAGES}
+    assert all(folders.values()), f"this checkout holds no {[name for name, found in folders.items() if not found]}"
+    places = {name: folder.relative_to(ROOT) for name, folder in folders.items()}
+    unmeasured = [name for name, place in places.items() if not any(Path(p).is_relative_to(place) for p in production)]
+    assert unmeasured == []
+    # And no other package stands beside one of them. A package alone in a folder of its own is not seen here.
+    beside = {
+        child.name for root in package_roots(ROOT) for child in root.iterdir() if (child / "__init__.py").is_file()
+    }
+    assert beside <= set(PACKAGES), (
+        f"packages this checkout holds and PACKAGES does not name: {sorted(beside - set(PACKAGES))}"
+    )
 
 
 # --- touched-file scope, the comparison with the base, the override label ----
@@ -1214,7 +1235,7 @@ def test_the_base_is_the_tree_at_the_merge_base_measured_with_this_trees_config(
     (tmp_path / "src/a.py").write_text("head = 1\n", encoding="utf-8")
     (tmp_path / "src/new.py").write_text("x = 1\n", encoding="utf-8")
     config = code_metrics.parse_config((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert config is not None and config.roots == ("src", "scripts")
+    assert config is not None and config.roots == ("src", "hyperloom", "scripts")
     seen = {}
 
     def measure(root: Path, config, units) -> dict:

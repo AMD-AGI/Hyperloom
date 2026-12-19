@@ -58,6 +58,13 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   `hyperloom`. `hyperloom run` adds `--max-branches 1` to the command line it hands over unless that line gives
   `--max-branches` or `--resume`, in any spelling the session command reads as one of them (`--max-b 2`,
   `--res=DIR`); `final-only`, `conc-sweep`, `review` and `enablement` are handed over as given.
+- **Several commands as one flow:** `hyperloom workflow run FLOW` runs the steps a JSON file lists, each one
+  Hyperloom command (an enablement, a quantization, a session, a sweep), in their order, keeps a record of how
+  each ended, and carries the flow on when it is started again; see
+  [Run several Hyperloom commands as one flow](run-a-flow-of-commands.md).
+- **A branch for the engine:** `--autonomous-agent engine` gives a branch to the engine, an optimizer with a loop
+  of its own, which is a checkout of its own, and `hyperloom engine ARGS...` runs one of the engine's commands;
+  see [Run a session with an engine branch](engine-branch.md).
 
 ## Environment
 
@@ -102,7 +109,6 @@ the variables in the shell there.
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in, which every test runs. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the command fails, naming `python -m inference_suite stage --tool-cache <dir>`. |
 | `KB_STORE_URL`, `KB_STORE_TOKEN` | no | The Recipe KB PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to: both set, the KB Store's; neither set, the local Recipe KB under `KNOWLEDGE_LOCAL_ROOT`, or none with `--measurement hosted` or `hosted run`. Only one set is refused. See [Integrate Recipe knowledge base in Hyperloom](../reference/integrate-kb.md). |
 | `KNOWLEDGE_LOCAL_ROOT` | no | The local knowledge root ([knowledge base variables](../reference/environment-variables/env-vars-knowledge-base.md)), whose `multibranch` sub-directory holds the local Recipe KB (see [Local Recipe KB](../reference/integrate-kb.md#local-recipe-kb)). The command makes that directory when it is missing and fails naming the variable when it cannot be made or written. |
-| `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` | no | The Experience KB: the workspace's loopback service, whose URL and token `hyperloom-setup` writes into the workspace `.env`, where the session reads them. Set: the briefs and the learnings tool recall past sessions' tests and learnings from it, and CLOSE writes this session's there; what the service does not take waits in the spool beside its data. A loopback service that is not serving is started before the session and left serving after it; one serving with other settings is not restarted. A service that cannot start, or a URL without its token, logs a warning and the session runs without it. Unset: no Experience KB. |
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
 
@@ -374,9 +380,10 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Concurrency sweep:** `--[no-]enable-conc-sweep` (on by default), `--conc-sweep-concs C1,C2,...` and
   `--conc-sweep-parallel N` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)).
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.
-- **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a URL carrying credentials is refused),
+- **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a git URL, a local path, or the word `engine` for
+  the engine's checkout; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
-  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`; for GEAK see
+  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`, `--max-rounds N`; for GEAK see
   [GEAK on an autonomous branch](#geak-on-an-autonomous-branch).
   An agent's keep imports the server arguments and environment it accepted, the kernel tables that environment loads
   from the agent's own files (`AITER_CONFIG_*`, `PYTORCH_TUNABLEOP_FILENAME`), and any change it left in the branch's
@@ -393,10 +400,23 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   on `agentx`, `report.json` and for example `agentx.throughput.total_tokens_per_second`; on `inferencex`,
   `inferencex_result.json` and `output_throughput`), and on `agentx` the trace window each test replays
   (`workload.duration_s`), which the onboarding hands the agent as its workload's length.
-  A component agent is a source whose checkout an adapter recognises. An adapter is a package of its own, installed
-  beside Hyperloom and declared under the entry-point group `hyperloom_multibranch.component_agents`; Hyperloom ships
-  none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
-  no agent to act on.
+  A component agent is a source whose checkout an adapter recognises. An adapter is declared under the entry-point
+  group `hyperloom_multibranch.component_agents`, by Hyperloom or by a package installed beside it; Hyperloom
+  declares one, for the engine (see [Run a session with an engine branch](engine-branch.md)). A source no adapter
+  recognises is onboarded by a model, and the map, pack, launch and dossier options act on component agents only.
+  `--max-rounds N` (default 1) gives the component agents N map rounds. One map round is one map, split into a share
+  for each agent, each share a branch that runs until its agent ends. A further round opens once every agent's
+  branch of the round before has ended: a mapping branch maps again from the integration head as it stands then,
+  and its shares open from the same commit, as branches the way the first round's did. That head may not yet hold
+  the keeps of the round before: a keep is merged after tests of the merged head, and the round does not wait for
+  them, so a keep still in those tests is not in what the round maps and works from. Every round is inside the
+  one EXPLORE. A further round opens only while EXPLORE has time left for a dossier pass
+  (`--agent-dossier-minutes`), a share (`--agent-share-minutes`) and one test of the workload; with less left, the
+  session ends EXPLORE as a session of one round does. While a further round is still to come, a slot an agent's
+  branch leaves is kept for that round and opens to no other branch. With the review on, each round's map waits
+  for a person (see [Review the agent map](multibranch-review-gate.md)), so an unattended session of several rounds
+  takes `--no-review-gate`. A resumed session carries its count of rounds on. A count below 1 is a usage error, and
+  so is more than one round with no `--autonomous-agent`.
 - **Scheduling playbook:** `--playbook auto|champion|challenger` (default `auto`).
 - **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
   say (see [Running without a Recipe KB](../reference/integrate-kb.md#running-without-a-recipe-kb)); `run --resume`
@@ -622,10 +642,7 @@ A level, a state or a mode is taken in any case. A value the table does not allo
   declared cannot be read, the test runs and its result says so among its warnings, so a machine without `amd-smi`
   runs a session that declares nothing as before.
 - **What the results are filed under:** with DPX, QPX or CPX declared, the session reads and writes the Recipe KB
-  under the GPU type with the mode (`mi355x_cpx`), and its Experiences and learnings
-  carry `compute_partition_mode` and `partitions`. What a session recalls from the Experience KB that was recorded
-  on cards in another mode is marked `compute_partition_mode differ`: such an Experience is a lead to re-verify,
-  never a prior, and such a learning was not learnt under the session's conditions. Whole cards are one mode,
+  under the GPU type with the mode (`mi355x_cpx`). Whole cards are one mode,
   whether a record names SPX or no mode at all. With SPX or no mode declared, everything is filed as before.
 
 ### Letting the command set the cards
@@ -711,8 +728,9 @@ times.
   breaks the budget is regressed. The specialists' role names the ceilings and the three refusals.
 - **Merges and FINAL:** a merge test that breaks the budget keeps its commit off the integration branch, a
   foundation fix included, and a retraction that breaks it does not land. A FINAL reproduction that breaks it does
-  not count as reproduced, the root's included: only the refusals that say a commit is not faster are waived for the
-  root.
+  not count as reproduced, the root's included: only the refusals that say a commit is not faster are waived, for the
+  root, and for a candidate whose value was recorded on another node than FINAL's those of them that compare its
+  cold start with that value.
 - **The baseline:** PRELUDE holds the root to the budget first. Every root test the baseline is read from must
   report its power and keep the budget, one the bar leaves out as far off the others included; otherwise the session
   ends in PRELUDE (`stop_reason` `prelude_baseline_failed`, exit 1), since every candidate is compared with a root
@@ -779,11 +797,100 @@ server arguments and environment variables: one that fits where no patch and no 
   playbook trial, lesson, judge decision or playbook proposal, each step reported `skipped` with the reason
   `started_with_no_source_changes`. The archive's readers pool sessions by workload kind, and such a session's gains,
   stalls and stops are those of settings alone, so sessions that keep source changes would read it as a peer and a
-  playbook on trial would be scored on it. The Experience KB and the Recipe KB are written as for any session.
+  playbook on trial would be scored on it. The Recipe KB is written as for any session.
 - **Not covered:** the file rule asks about this session's directory alone. A setting that names a file anywhere
   else passes as launch configuration: the image's own files are such, and so is a file a specialist wrote elsewhere
   that a test can read (on a host that cannot confine its specialists or its tests, or in a store its tests share),
   and a file of another session's directory that the launch of a replayed Recipe KB champion names.
+
+## A session on several nodes
+
+A session allocates no node. Whoever starts it may start the session's container on other nodes too, with the
+session's directory at the path it has at home, and name those nodes in a file. The branch of an
+`--autonomous-agent` may then run on one of them, on that node's cards, where the agent measures inside its lease.
+Every test the session runs itself (the baseline, every gate and integration test, FINAL) stays on the cards of the
+node the session runs on, and so do a specialist's branch and the mapping branch.
+
+```bash
+export HYPERLOOM_NODES=/runs/nodes.json
+hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-branches 3
+```
+
+```json
+{"nodes": [
+  {"name": "node-b", "cards": [0, 1, 2, 3], "launch": ["ssh", "node-b", "docker", "exec", "-i", "session"]}
+]}
+```
+
+- **`name`** is the name the node answers to: `NODE_NAME` in that container's environment when it is set, else the
+  container's hostname. A container's hostname is its own unless it was started with the host's, so set `NODE_NAME`
+  when you start the container there. The session's records name the node by it, and a node that answers to another
+  name is left out.
+- **`cards`** are numbered as that node numbers them. A node may be given with some of its cards only.
+- **`launch`** is a list of words that runs a command in the session's container on that node. It is run as it is,
+  with `bash -s` added and no shell on this machine reading it, and it must pass its standard input on: a command
+  and its environment reach the node that way, a credential's value excepted.
+- **A credential is never sent to a node.** A variable whose name is a credential's, or whose value is a URL with
+  a password in it (a proxy's address), is named to the node and its value stays at home. The node's container
+  must hold it in its own environment, given by whoever starts the container there; a command that names one the
+  node lacks is refused there, with the missing names. `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` does not
+  withhold a credential on a node: a command there has what the node's container was given.
+- **The line's own program is started without those variables too.** Some programs hand their environment on to
+  what they start on the node (a scheduler's step does, unless it is told otherwise), so the first word of
+  `launch` is started with this machine's environment less every such variable, whatever the line is. One is
+  kept without being named: `SSH_AUTH_SOCK`, the path of the socket an `ssh` asks its agent through. It is what
+  `ssh` itself signs in with and no credential's value, and `ssh` hands it to nothing on the node.
+- **`client_env`**, which a node need not have, names what else that program itself needs of those variables, as
+  a list: `"client_env": ["AWS_PROFILE"]` for a cloud's client that signs in by a named profile. A variable named
+  there is the program's, and goes where the program takes it. A node whose line cannot sign in for want of such
+  a variable fails its proof when the leg starts, with the program's own words, and is left out.
+- **A command on a node finds what a command at home finds.** It is given this machine's `PATH` before the node's
+  container's own, so `python3` in a branch's command there is the session's interpreter, and the session's tools
+  and the agent's CLI are found where a command at home finds them. The node's container must have them at the
+  same paths, which it has when it is what the home's is: the same image and the same install. An agent's install
+  runs `python3 -m pip`, and with the image's own interpreter it would write to the image's packages, which the
+  session's account cannot.
+- **The home node** is not in the file: its cards are the session's own.
+- **Where an agent's branch is placed:** on another node first, while that node has the lease's cards free (a lease
+  is `--tp` cards); then at home, when home's cards can take the lease and still leave one test's cards; else it
+  waits. With the file above, at `--tp 1` both engine branches go to `node-b`; at `--tp 4` the first goes to
+  `node-b`, and the second runs at home when home has eight cards, or waits.
+- **A branch on another node keeps its home and its caches on that node,** in a directory of its own below `/tmp`
+  in that node's container and not in the session's directory: what its commands compile there (a framework's
+  kernels, a compiled model) is thousands of files and no part of the session's record. They go with the
+  container, so a later leg in another container compiles again; and the container's `/tmp` needs room for them,
+  which a small one or one kept in memory has not. The branch's logs and the agent's transcripts stay in the
+  session's directory.
+- **The variable is a leg's:** the file is read each time a session starts or is carried on, so a
+  `hyperloom run --resume` names the nodes it has, which need not be those the session began with. A leg without
+  the variable runs on one node, as before. A branch that ran on a node the next leg is not given is not carried
+  on there.
+- **Each node is proved once,** when the leg starts, before a branch is placed on it, and before that what an
+  earlier leg of the session left running on the node is ended. The proof: the node answers to its name, runs
+  commands as the session's account, runs the session's image, sees the session's directory with what the session
+  just wrote there, has no process on the cards it was given with, and those cards read as the session declares its
+  own. It also holds each credential the session names, and `HF_TOKEN` when this environment holds it for a
+  measured server; it can read the model where that is a path, and what the gate's client reads (the staged tools,
+  a dataset's prompts, an AgentX round's trace corpus, the packages its command runs with); it has the programs a
+  branch's commands run by name, the session's `python3` and the agent's CLI, at the paths this machine's `PATH`
+  finds them, where the session's account can run them; and its clock is within 30 s of the home's. A node with a
+  problem is left out, with the problem in the log and in `MB-toolbox/nodes/nodes.json`, which names the home node
+  too and says what each node was asked (`asked`: the paths, the credentials' names and, under `runs`, those
+  programs) and what none was (`not_asked`: paths the session names that are not there at home). With no node that passes, the log says so once and every branch runs at home.
+- **A node that stops answering** takes no further branch in that leg: one that answers no call for ten minutes,
+  or on which a branch's processes could not be confirmed ended.
+- **What a node needs and the session does not prove:** its own way out to the LLM gateway and, unless the image
+  has them, to the package index; and the ports of a branch's block free, since a branch's ports are the session's
+  numbering (`--agent-port`), used on the node it runs on.
+- **Not after an enablement that installed into the environment:** give no other nodes to a session whose
+  environment `hyperloom enablement` installed into. The proof compares the image as it was built, so what the
+  enablement installed at home afterwards is not on the node, and nothing refuses such a session.
+- **The session's directory must be this account's alone** (mode 700, on it or on a directory above it): a node
+  executes scripts the session writes there.
+- **Three refusals, before any node is asked,** in this order: the file cannot be read as a nodes file; the
+  session's tests run elsewhere than on this machine's cards; another account can reach the session's directory.
+  Each ends the leg at its start, a `--resume` too, before PRELUDE measures anything, with
+  `hyperloom: cannot run a session, <why>` on standard error and exit code 1.
 
 ## Resuming a stopped session
 
@@ -793,7 +900,28 @@ the profile and the root commit are the ones the first PRELUDE recorded.
 
 - **What it continues:** the earlier run's unfinished tests are withdrawn and the branches it left open are stopped.
   The roster and the integration branch open again (a `reopen` lineage event), and EXPLORE opens new branches, new
-  ids and worktrees, on the integration head. Specialist and agent branches alike start fresh.
+  ids and worktrees, on the integration head. A specialist's branch starts fresh; a component agent's goes on
+  warm (below).
+- **Component agents go on warm:** each component agent goes on from the last branch of its own that left a map.
+  Its new branch opens from the integration head on the directions that branch had not closed, with that branch's
+  dossier; no mapping branch and no dossier pass run, and no person reviews again. The agent's own session is not
+  taken up: it is a new branch and a new agent, started warm. One PRELUDE row of `MB-scheduling/MB-decisions.jsonl`
+  records it, `the agents go on from what their last branches left`, with the branch each agent goes on from
+  (`branches`), the plan each opens on (`plans`) and the agents opened as at the session's start
+  (`opened_as_at_the_start`); which agent each branch is for is kept in `warm/openings.jsonl` under the session's
+  agent plans.
+  - **An agent that was given its directions and closed them all** gets no new branch, and its slot is free for
+    another branch. A further map round, when the session was given one (`--max-rounds`), is the session's own to
+    open.
+  - **An agent whose last run was cut, or whose map cannot be read,** goes on with the plan it was given: the
+    directions it had closed are dealt to it again, and none is lost.
+  - **An agent that mapped its own directions and left none open** opens again with no plan and maps again,
+    starting from the dossier its branch wrote. A leg shorter than the time an agent needs to map never gets such
+    an agent to its first iteration: give a session with one self-mapping agent legs longer than that.
+  - **An agent whose branch never got as far as its checkout** is opened as at the session's start; and when no
+    branch of any agent left a map or a plan, all of them are.
+  - **A direction a run closed in its last iteration** may be dealt again at the take-up; the notes every agent's
+    branch is given say what the session has merged.
 - **Claw session:** a session started with `CLAW_SESSION_ID` records it as the top-level `claw_session_id` of
   `MB-manifest.json` (`null` without it), so a collector of running sessions can tell whose a directory is before
   CLOSE writes `session_breakdown.json`. The id follows the leg that runs: a `run --resume` or a `final-only` given
@@ -801,20 +929,28 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   logs the old and the new id when it changes; a leg given none keeps the recorded id. The manifest is the one record
   of the id.
 - **Deadline:** the session's deadline moves by its downtime, the time between the last decision the earlier run
-  recorded and the resume, and by `--extend-hours N` when it is given: N more hours, a positive number. The new
+  recorded and the resume, and by `--extend-hours N` when it is given: N more hours, a positive number. A session
+  that was killed decided nothing as it died, so its downtime is reckoned from the later of its last decision and
+  its driver's last sign of life, which the driver writes each minute to `MB-scheduling/MB-alive`: the session is
+  given back the time it was down, and at most a minute more. The new
   deadline is written to the manifest and recorded as a `resume` phase in `MB-decisions.jsonl` with `ended`,
   `downtime_seconds`, `extended_seconds` (0 without `--extend-hours`) and `deadline`. A later resume starts from the
   deadline the manifest then holds, so the hours of several resumes add up. `settings.max_hours` in the manifest
   stays what the session was started with: the frontier policy and the budget the RSI archive records still follow
   it, and the time the session has is `deadline` less `started_at`. GPU hours and LLM dollars are not given back: the
   session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
-  `--max-gpu-hours` nor `--max-llm-usd`.
+  `--max-gpu-hours` nor `--max-llm-usd`. A session that ended with the GPU hours EXPLORE has all spent is refused
+  a resume that would explore again (exit 2, naming the hours): finish it with `final-only`. It is not refused
+  where the resume runs no EXPLORE, FINAL alone over a session whose EXPLORE had ended, nor where a leg handed the
+  session over (see [A session across several legs](#a-session-across-several-legs)).
 - **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
   new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
   stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
   test and the CLOSE grace) the leg has no EXPLORE and goes straight to FINAL, and once the deadline has passed, as
   for a session that ended `time_exhausted` before FINAL, the leg ends at once as `time_exhausted` again with no
-  FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
+  FINAL. Give `--extend-hours`, or finish the session with `final-only`. A session whose EXPLORE had ended and whose
+  FINAL was cut gets no such WARNING, whatever time it has left: its resume enters at FINAL, which the deadline does
+  not cut, and the log says that the run goes on with FINAL alone. The resumed leg starts on the integration
   head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Hosted:** a session measured in a grant's sandboxes is resumed by a restart of its hosted run, not by
   `run --resume`. Its budget counts from the original start, for `--max-hours` as for `--max-gpu-hours`: the deadline
@@ -847,7 +983,8 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   `HYPERLOOM_RUNNER_CACHE` names, else `runner-cache` in the leg's own `USER_DATA_PATH`.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
-  already chose in FINAL, failed in PRELUDE or recorded no baseline, was
+  already chose in FINAL (unless its concurrency sweep is still to run, which a resume then runs alone; see
+  [A session across several legs](#a-session-across-several-legs)), failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
   `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
@@ -858,7 +995,126 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   [Launcher contract](#launcher-contract).
 
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
-tree that wrote it.
+tree that wrote it. On another node than the one that measured the session's latest baseline, a session on this
+machine's cards measures its root and its integration head again there before FINAL, as a resume there does before
+it explores.
+
+## A session across several legs
+
+Where a machine is held for a few hours at a time, one session runs as a chain of legs, a scheduler job each: the
+first leg is `hyperloom run ...`, every later one `hyperloom run --resume SESSION_DIR`. A leg is told when it is over,
+hands the session over before that time, and says so with exit code 75.
+
+```bash
+export HYPERLOOM_LEG_UNTIL=$(( $(date +%s) + 3*3600 ))   # this job ends in 3 h 10 min; 10 min are the job's own
+export HYPERLOOM_LEG="$JOB_ID"                           # this leg's name
+export HYPERLOOM_LEG_BEFORE="$JOB_ID_BEFORE"             # the name of the leg before it; the first leg sets none
+hyperloom run --resume "$SESSION_DIR"
+case $? in
+  75) echo "handed over: submit the next leg" ;;
+  0)  echo "the session ended" ;;
+  *)  echo "stop the chain and read MB-reports/MB-report.json" ;;
+esac
+```
+
+- **`HYPERLOOM_LEG_UNTIL`** is the Unix seconds at which the leg is over: when the job ends, less what the job itself
+  needs after the session. It is read from the environment and is not an option of `run`. A value that is no time
+  (words, `inf`, `nan`, 0, a negative number) is a usage error, exit 2, before anything runs:
+  `HYPERLOOM_LEG_UNTIL='in an hour' is no time: give the Unix seconds at which the leg is over`. An empty value is
+  no leg. A session told no time runs as one without legs, and a hosted run ignores the variable.
+- **`HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`** name the leg a process runs in and the leg before it. What starts
+  the legs chooses the names (a scheduler's job id is the natural one), and the first leg has no leg before it. A
+  name is letters, digits, dots, dashes and underscores, starting with a letter or a digit; anything else is a usage
+  error, exit 2: `HYPERLOOM_LEG='a leg' is no leg's name: letters, digits, dots, dashes and underscores`. They are
+  for a session run as a chain of jobs on this machine's cards, not for a hosted run, whose host restarts it and
+  removes an earlier start's lock itself.
+- **The lock a killed leg leaves:** a run over a session holds the session's lock file `MB-final-only.lock` while it
+  works, and a named leg writes its name into it. With `HYPERLOOM_LEG` set, a session's first leg holds the lock too
+  while it runs, so a resume started on another node while the first leg still runs is refused. A leg that ends by
+  itself, a hand-over included, leaves no lock. A leg that was killed (the scheduler's kill, a lost node) leaves it,
+  and the next leg, told that leg's name in `HYPERLOOM_LEG_BEFORE`, takes the lock over; the old one is kept beside
+  it as `MB-final-only.lock.left-by-<name>`. Without the names, or with another name, the next leg is refused as any
+  run over a held session: exit 3, with a message that names the leg that holds the lock and says what takes it over.
+- **The hand-over:** one CLOSE grace before that time the session hands itself over. EXPLORE ends for the leg's
+  time, with no merge waited for: a keep whose merge the hand-over cut is merged by the next leg. An EXPLORE that
+  ended sooner of itself (its own time, a stop of the judge) gives a merge the time of one test only where that test
+  ends by that same moment, and gives up a merge still in its regression set five seconds before it: FINAL then
+  reads the integration head without that merge. FINAL starts no
+  step of its validation that it cannot end by that same moment, one CLOSE grace before the leg's time is over. A
+  step is priced in tests as long as the session's longest root test: the reproduction is one, the sweep one for
+  each of its concurrencies, the regression set one for every run it has still to make. With steps left FINAL has
+  chosen nothing, records which are left, and the session is handed over; a step that overruns its price is cut
+  at that moment. CLOSE runs inside the grace, and the process exits 75. A time already past is not refused: the
+  leg hands over at once, where the session has its baseline (for a first leg, see below).
+- **What it leaves:** `MB-reports/MB-report.json` with `stop_reason` `leg_time_exhausted` and `final` null, and
+  `outcome.status` `handed_over` in `MB-reports/session_breakdown.json`. The session has not ended: a report and no
+  process no longer mean an ended session when the status is `handed_over`. No concurrency sweep follows a
+  hand-over; the sweep runs after the leg that ends the session.
+- **A leg a stop signal ends** (a scheduler that takes the job back, a person's Ctrl-C) ends as any session a signal
+  stopped: `stop_reason` `signal`, `outcome.status` `aborted`, exit 1. In a leg that is told its time, once PRELUDE
+  recorded the baseline, its CLOSE runs none of the knowledge steps and reports each `skipped` with the reason
+  `a signal stopped the session in a leg: the close that ends the session archives`: the leg that takes the session
+  up and ends it, or a `final-only`, archives what every leg found. Such a session that nobody takes up is never
+  archived; `final-only SESSION_DIR` ends it and archives.
+- **The sweep goes on across legs too.** In a session that is to be swept, the concurrency sweep is the last block
+  of the session's flow, after `final`. In a leg that is told its time it starts no point that would end later
+  than one CLOSE grace before that time. With points left for want of time the command exits 75 when the session
+  ran its course: the session has ended, with its report and status as FINAL left them, and its sweep has not. A
+  session that failed exits with its own code, 1, though its sweep left points: it is not carried on by legs for
+  its sweep, and the points stay left for a run that is asked for them. The next leg is the same
+  `hyperloom run --resume DIR`: over a session that closed after FINAL and whose sweep is left it is admitted though
+  FINAL chose, runs the sweep alone, which carries on from its own report, and exits with the session's own code
+  as its report gives it: for a session that ran its course, 0 once no point is left for want of time and 75 when
+  points are left again; for one that failed, 1 either way. A session that was killed inside CLOSE left no report:
+  it is not swept alone. Its resume is that of a session a kill ended: it goes on with a round of its own in the
+  time the session has left, and the sweep is then that round's. A sweep a stop signal cut is left too, and the command
+  then exits with the session's own code, not 75. `--extend-hours` on a session whose sweep is left goes on with
+  the session instead, when FINAL chose nothing (a session that chose is refused, as before): the sweep that round
+  left is not run, and the round it then runs ends with a sweep of its own. A point that was measured and failed,
+  or that the toolbox refused, is not left: such a report, whose status may be `partial` or `failed`, hands nothing
+  over, and `hyperloom conc-sweep DIR`, which works as before, is what tries a failed point again.
+- **A review in a leg:** a leg does not wait for a person. A session that reaches the review of its agent map
+  before EXPLORE (a map given with `--agent-directions`, the review on) in a leg that is told its time writes
+  `MB-review/REVIEW.md` and a pending `MB-review/review.json` and hands itself over at once: `stop_reason`
+  `review_awaited`, `outcome.status` `handed_over`, exit 75, with no branch opened in that leg and no card held. Read the page
+  (`hyperloom review --session DIR show`), decide (`approve` or `reject`, see
+  [Review the agent map](multibranch-review-gate.md)), then start the next leg. Approved, that leg opens the
+  agents' branches on the map as it now reads; rejected, it ends the session with `review_rejected` (exit 0). A leg
+  that finds the review still pending hands over again at once, so a chain starts no next leg while the reason is
+  `review_awaited` and `review.json` says `pending`. Neither the wait for the decision nor the time between legs
+  counts against `--max-hours`. The review of a map a mapping branch made inside EXPLORE is not such a stop: only
+  that branch waits.
+- **The next leg** is a `run --resume` with its own `HYPERLOOM_LEG_UNTIL` and names. It goes on where the session stood:
+  EXPLORE again when the hand-over was in EXPLORE, FINAL alone when EXPLORE had ended. That FINAL carries the same
+  validation on from the steps that ended, on the same node; on another node the tests are run again. The
+  deadline moves by the time the session was down, as at any resume, so the wait between two legs is not spent:
+  `--extend-hours` is allowed and is only for giving the session more time than `--max-hours` gave it. A session has
+  as many legs as its time takes. The GPU hours EXPLORE has under `--max-gpu-hours` keep no leg from taking the
+  session up: where they are spent, FINAL alone needs none, and an EXPLORE that goes on ends for them at its first
+  look and FINAL runs. A session that was to stop once its map was made (`--stop-after-map`) and was handed over
+  before that is taken up too: the next leg makes the map and ends the session, where a resume of such a session
+  that ended any other way is refused.
+- **Exit 75 means the next leg and nothing else:** submit the next job, with the same command for every later
+  job, until the command exits with another code (with the reason `review_awaited`, get the decision first). That
+  holds for a chain to the end of its sweep. A leg that
+  failed, or whose stop left a process or a test behind, exits 1: stop the chain.
+- **The first leg must be long enough for PRELUDE.** The next leg takes the session up from the baseline PRELUDE
+  recorded. A leg whose time is over before the baseline is recorded, a time already past included, hands nothing
+  over: the command exits 1 and not 75, with `stop_reason` `leg_time_exhausted`, `outcome.status` `failed`, and a
+  report whose `error` says that the leg's time was over before PRELUDE recorded the baseline. Start a new session
+  with a longer first leg. A resume of this one is refused, exit 2: `recorded no baseline to resume from; start a
+  new session`, or, when the leg was over before PRELUDE had committed the root, `committed no root, so FINAL has
+  nothing to validate`.
+- **With an engine branch, every leg must be long enough for the engine's first iteration:** at least
+  `--agent-share-minutes` plus the session's baseline and three tests of the workload, or the engine's branch is not
+  opened in that leg, and the session says why; see
+  [Run a session with an engine branch](engine-branch.md#the-steps-of-such-a-session).
+- **`final-only` on a handed-over session** runs FINAL and CLOSE as on any session stopped before FINAL, and so ends
+  it. The report keeps `stop_reason` `leg_time_exhausted`. When FINAL chose a commit the exit code is 1 and
+  `outcome.status` is `failed`, as for a session a signal stopped and a `final-only` finished: it did not run its
+  course, and the commit is chosen and reported. When FINAL chose nothing the session stays handed over (exit 75),
+  and a later `run --resume` explores again. A `final-only` in a leg that is told its time starts no step it cannot
+  end either, and hands over with steps left.
 
 ## Concurrency sweep after CLOSE
 
@@ -957,6 +1213,7 @@ two.
 | 1 | The session failed or was stopped, or the environment kept it from starting |
 | 2 | A usage error |
 | 3 | Another process holds the session |
+| 75 | The leg's time was used up, or the leg reached a review, before the work was over: the session handed itself over and has not ended, or it ran its course and its concurrency sweep has points left. The next leg carries it on with `hyperloom run --resume` (see [A session across several legs](#a-session-across-several-legs)) |
 
 Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
 the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a

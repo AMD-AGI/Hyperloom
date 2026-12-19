@@ -29,16 +29,15 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 def _excluded_package_patterns(cfg: dict) -> list[str]:
     """The packages.find exclude patterns that keep a tree out of the wheel.
 
-    Patterns naming a shipped package-data *subtree* are dropped. KernelForge's
-    example and local-wiki trees contain .py reference files that must not
-    become importable modules, but those files still ship as package data.
+    Patterns naming a shipped package-data *subtree* are dropped: a tree of
+    .py reference files that must not become importable modules can still
+    ship as package data.
 
     The skip is keyed on the subtree the globs actually name (for example,
-    ``kernelforge`` + ``examples/**/*`` -> ``kernelforge.examples``), not on
-    the package-data key alone.
-    A bare ``startswith("kernelforge.")`` would also swallow a future
-    ``kernelforge.tests`` exclusion, narrowing this check while the exclude
-    list widened.
+    a package ``pkg`` + ``examples/**/*`` -> ``pkg.examples``), not on the
+    package-data key alone.
+    A bare ``startswith("pkg.")`` would also swallow a ``pkg.tests``
+    exclusion, narrowing this check while the exclude list widened.
     """
     patterns = cfg["tool"]["setuptools"]["packages"]["find"].get("exclude", [])
     shipped = tuple(
@@ -83,12 +82,29 @@ def shipped_by_glob(relative: Path, pattern: str) -> bool:
     return all(not name.startswith(".") or name in literal for name in relative.parts)
 
 
+def package_places(cfg: dict) -> list[Path]:
+    """The folders the build looks for packages in: ``[tool.setuptools.packages.find] where``."""
+    return [_REPO_ROOT / where for where in cfg["tool"]["setuptools"]["packages"]["find"]["where"]]
+
+
+def package_place(cfg: dict, package: str) -> Path | None:
+    """The place that holds ``package`` (a dotted name), or None when no place does."""
+    for place in package_places(cfg):
+        if (place / package.replace(".", "/")).is_dir():
+            return place
+    return None
+
+
 def _check_declared_package_data_is_present(cfg: dict, names: list[str]) -> list[str]:
     """Every file a package-data glob matches on disk, and setuptools ships, must exist in the wheel."""
     present = set(names)
     errors: list[str] = []
     for package, patterns in cfg["tool"]["setuptools"]["package-data"].items():
-        package_dir = _REPO_ROOT / "src" / package.replace(".", "/")
+        place = package_place(cfg, package)
+        if place is None:
+            errors.append(f"{package}: its folder is in none of the places packages are found in (packages.find where)")
+            continue
+        package_dir = place / package.replace(".", "/")
         for pattern in patterns:
             # ``data/**/*`` matches directories too; only files are wheel entries.
             matches = sorted(
@@ -100,7 +116,7 @@ def _check_declared_package_data_is_present(cfg: dict, names: list[str]) -> list
                 errors.append(f"{package}: '{pattern}' matches no file on disk (dead declaration)")
                 continue
             for match in matches:
-                arcname = str(match.relative_to(_REPO_ROOT / "src"))
+                arcname = str(match.relative_to(place))
                 if arcname not in present:
                     errors.append(f"{package}: declared '{arcname}' is missing from the wheel")
     return errors
@@ -115,27 +131,6 @@ def _check_data_files_are_present(cfg: dict, names: list[str]) -> list[str]:
             expected = f"{dest}/{Path(source).name}"
             if expected not in data_entries:
                 errors.append(f"data-files: '{expected}' is missing from the wheel .data/data/ tree")
-    return errors
-
-
-#: Resource trees that must never ship empty. A ``package-data`` glob that
-#: silently matches nothing is caught above as a dead declaration, but a tree
-#: that lost all but one file would still pass -- and forge-loop running against
-#: an empty knowledge base produces no error, just worse kernels. Absorbed from
-#: KernelForge's deleted ``test_wheel_content.py``, which built its own wheel.
-_NON_EMPTY_TREES = {
-    "kernelforge/examples/": 40,
-    "kernelforge/knowledge/local_wiki/resources/": 120,
-    "kernelforge/roofline_ceiling/resources/": 1,
-}
-
-
-def _check_resource_trees_are_populated(names: list[str]) -> list[str]:
-    errors = []
-    for prefix, floor in sorted(_NON_EMPTY_TREES.items()):
-        count = sum(1 for n in names if n.startswith(prefix) and not n.endswith("/"))
-        if count < floor:
-            errors.append(f"{prefix} ships {count} files, below the floor of {floor}")
     return errors
 
 
@@ -161,7 +156,6 @@ def main() -> int:
             *_check_no_excluded_packages(cfg, names),
             *_check_declared_package_data_is_present(cfg, names),
             *_check_data_files_are_present(cfg, names),
-            *_check_resource_trees_are_populated(names),
             *_check_license_metadata(zf, names),
         ]
 

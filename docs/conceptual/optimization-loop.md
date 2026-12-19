@@ -70,6 +70,11 @@ judge call fills the slots left under `--max-branches` with an opening batch.
 They all start from the root, or from the Recipe KB champion when its replay beat
 the baseline. Gains are still measured from the root.
 
+Component agents work the directions of one map, a share each, and a session
+given `--max-rounds N` maps for them again, from the integration head, once the
+branches of the round before have ended; see
+[Options of `run`](../how-to/run-multibranch.md#options-of-run).
+
 ### What a specialist does
 
 A specialist reads its branch's brief, the profile, the warm-start leads and what
@@ -78,7 +83,7 @@ of it. It claims the state it is about to test, so two branches do not measure
 the same one. It can also start analyses (a trace of a candidate, a `knob_tune`
 sweep of a compile-time kernel parameter), search the pull requests of its
 component's upstream repository, and, with `--dev-leases`, borrow cards for a
-while to check that a kernel runs or to run KernelForge.
+while to check that a kernel runs.
 
 On a local session with one GPU and TP=1, the toolbox normally reserves the
 card for tests. Set `HYPERLOOM_SHARE_MEASUREMENT_CARDS=1` on the host to lend
@@ -89,32 +94,12 @@ If the driver cannot confirm that, the toolbox keeps checking without a
 timeout. A failed lease watch ends the shared lease and returns the card
 through the same cleanup path.
 
-- A dev sandbox gets up to five minutes. A long KernelForge lease renews in
+- A dev sandbox gets up to five minutes. A long lease renews in
   five-minute intervals only while a process runs and no test waits, up to
   the requested duration or six hours, whichever comes first. A waiting test
   stops renewals. An idle sandbox yields at the next check; an active one
   gets a yield notice and a bounded shutdown period. Once a lease ends,
   that branch waits ten minutes before it can borrow again.
-- For `forge-loop`, prepare a fresh Git workspace below the long lease's
-  root. Call `dev_sandbox_start` with `forge_loop_args` instead of `command`
-  and `cwd`: an array of CLI arguments starting with `--workspace`, its
-  absolute path, `--kernel`, the kernel path, `--driver`, the driver path,
-  and any session options. Run this job alone. Keep reading the same process
-  number with `dev_sandbox_read` while it yields. `dev_sandbox_release`
-  cancels the job, including a pending resume.
-
-  When any test queues, even one from the branch running Forge, Hyperloom
-  creates the workspace's `.stop` file.
-  Forge checks it between iterations. If Forge records a `force_stop` pause,
-  Hyperloom returns the card and resumes the same campaign with `--resume`
-  when the GPU is idle. A paused job keeps the only dev sandbox slot, not
-  the GPU. Waiting counts against the original deadline.
-  The 60-second shutdown budget allows 5 seconds for detection, 25 for
-  voluntary shutdown and 30 for termination. Driver cleanup can take
-  longer. If a long iteration prevents Forge from reaching a checkpoint in
-  time, unsaved work may be lost. Hyperloom preserves the workspace but
-  does not replay a shell command, start over or override an operator stop.
-  Other Forge workflows do not resume automatically.
 
 This does not enable `knob_tune` on the only GPU, and it changes nothing for
 multi-GPU sessions, for tests that run in a grant's sandboxes or for a
@@ -199,9 +184,9 @@ started is left) and then exports what the session found:
 
 - the chosen commit's recipe to the Recipe KB, when it beats the scope's
   champion;
-- the session's experiences and learnings to the Experience KB, when one is
-  configured, and its search tree to the RSI archive, from which the next
-  sessions' briefs and scheduling playbooks are drawn;
+- its search tree to the RSI archive and its learnings to the lesson pool
+  beside it, from which the next sessions' briefs and scheduling playbooks are
+  drawn;
 - `MB-reports/session_breakdown.json`, `MB-reports/MB-report.json` and
   `MB-reports/MB-report.md`.
 
@@ -226,6 +211,8 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 | `MB-scheduling/MB-decisions.jsonl` | One line per scheduling decision: phases, judge calls, branches opened and stopped. |
 | `MB-scheduling/MB-judge.jsonl` | Every judge call: its prompt, the reply and any error. |
 | `MB-scheduling/MB-roster.json` | The branches, where each started, its K and why it stopped. |
+| `MB-scheduling/MB-alive` | The driver's sign of life, written each minute while the session runs; a resume reckons the time a killed session was down from it. |
+| `MB-flow/` | The session as a flow of its phases: which phase it is in, and how each one ended; in a session that is to be swept, one block more after `final`, `sweep`, pending while the sweep has points left. `hyperloom workflow status --planner hyperloom.scheduling.session_flow MB-flow/flow.json` prints it. A session an earlier version wrote has none. |
 | `MB-integration/MB-merges.jsonl` | One line per merge attempt: the candidate, the head, the outcome and the overridden values. |
 | `MB-branches/<branch>/` | Each branch's worktree, its specialist's session and its dev sandboxes. |
 | `MB-toolbox/` | The frozen base launch (`base_launch.json`) and every test's output. |

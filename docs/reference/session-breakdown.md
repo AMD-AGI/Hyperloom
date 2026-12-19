@@ -171,12 +171,12 @@ acceptance and client), not `source` or `image`.
 
 ## `outcome`
 
-Written once the session has ended; absent before.
+Written once the session has ended, or handed itself over at the end of a leg; absent before.
 
 | Field | Meaning |
 |---|---|
-| `status` | `completed` exactly when the session exits 0; `aborted` when it stopped for `signal`, `killed` or `no_measurement_cards`; `failed` otherwise: an error the session does not handle (stop reason `aborted`), a failed PRELUDE baseline, a FINAL that chose nothing, or a stop that left a process or a test behind. |
-| `stop_reason` | `time_exhausted`, `gpu_hours_exhausted`, `llm_budget_exhausted`, `judge_stopped`, `finished_after_restart`, `mapped`, `review_rejected`, `signal`, `killed`, `no_measurement_cards`, `prelude_baseline_failed` or `aborted`. |
+| `status` | `completed` exactly when the session exits 0; `aborted` when it stopped for `signal`, `killed` or `no_measurement_cards`; `handed_over` when the time of the leg it ran in was used up and nothing is chosen yet, or when a leg reached the review of its agent map before EXPLORE (exit 75): the session has not ended, and its next leg carries it on; `failed` otherwise: an error the session does not handle (stop reason `aborted`), a failed PRELUDE baseline, a FINAL that chose nothing, a handed-over session a `final-only` finished, or a stop that left a process or a test behind. |
+| `stop_reason` | `time_exhausted`, `gpu_hours_exhausted`, `llm_budget_exhausted`, `judge_stopped`, `finished_after_restart`, `mapped`, `review_rejected`, `signal`, `killed`, `no_measurement_cards`, `prelude_baseline_failed`, `leg_time_exhausted`, `review_awaited` or `aborted`. |
 | `stage_reached` | The furthest of `prelude`, `explore` and `final` the session entered, `""` when it entered none; never `close`. |
 | `baseline` | The root's recorded baseline as `output_throughput` and `perf`; no other key. |
 | `final` | `output_throughput`, `perf`, `gain_pct` and `graded_on`: FINAL's reproduced value of the commit it chose, on the session's metric alone. A session graded on the output axis has it under `output_throughput`, every `perf` axis null; any other, an AgentX session included, has a null `output_throughput` and the value under `perf` on the axis `graded_on` names. Every figure is null when FINAL chose nothing. |

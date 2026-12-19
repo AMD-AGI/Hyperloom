@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +16,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+import package_folders
+from hyperloom_common.checkout import package_roots
 from inference_suite.contracts import FixedMetrics, Lifecycle, LifecycleMode, ProfileConfig
 from inference_suite.tests.test_config_contract import _config as _contract_config
 from inference_suite.tests.test_report_contract import _report
@@ -936,3 +940,23 @@ class TestExitCodeContract:
         monkeypatch.setattr(pms, "read_device_gib", lambda gpu_id: (_ for _ in ()).throw(KeyError("vram")))
         assert _sweep(node) == 4
         assert node.sets == []
+
+
+# ------------------------------------------------------------ the import path
+
+
+class TestImportPath:
+    def test_it_puts_on_the_path_the_folders_the_checkout_keeps_its_packages_in(self):
+        """The script can import nothing of the app before its path is set, so it asks the module beside it for
+        the folders. For the script's own checkout that module names the folders ``hyperloom_common.checkout``,
+        which holds the rule, names."""
+        assert sorted(package_folders.package_folders(pms._REPO_ROOT)) == sorted(package_roots(pms._REPO_ROOT))
+
+    def test_it_starts_with_no_import_path_given(self, tmp_path):
+        """Started from another folder with no ``PYTHONPATH``, as an operator starts it. Where the packages are
+        installed this holds without the script's own path; in a checkout that is not installed it is the test."""
+        env = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+        done = subprocess.run(
+            [sys.executable, str(_SCRIPT), "--help"], cwd=tmp_path, env=env, capture_output=True, text=True, check=False
+        )
+        assert done.returncode == 0, done.stderr

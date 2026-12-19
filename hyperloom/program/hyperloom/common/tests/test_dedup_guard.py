@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Architecture guard: no module re-aliases the canonical timestamp helper."""
+
+from __future__ import annotations
+
+import ast
+
+import pytest
+
+from hyperloom_common.checkout import checkout_root, package_roots
+
+_PRUNED_DIR_NAMES = frozenset({"__pycache__", "build", "dist", "tests"})
+
+#: The checkout the packages are imported from; ``None`` when they are installed from a wheel.
+_REPO_ROOT = checkout_root()
+
+pytestmark = pytest.mark.skipif(
+    _REPO_ROOT is None,
+    reason="guard needs the source checkout (pyproject.toml and the packages it builds)",
+)
+
+
+def _bare_now_iso_aliases(text: str, path: str) -> list[str]:
+    """Module-level ``X = now_iso`` bindings, which shadow the canonical name.
+
+    A ``functools.partial(now_iso, ...)`` binding is a distinct precision and is
+    not reported.
+    """
+    try:
+        tree = ast.parse(text, filename=path)
+    except SyntaxError:
+        return []
+    return [
+        f"{path}:{node.lineno}: {target.id} = {node.value.id}"
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id == "now_iso"
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    ]
+
+
+def test_no_module_aliases_now_iso() -> None:
+    assert _REPO_ROOT is not None
+    found: list[str] = []
+    for path in sorted(path for root in package_roots(_REPO_ROOT) for path in root.rglob("*.py")):
+        relative = path.relative_to(_REPO_ROOT)
+        if any(part in _PRUNED_DIR_NAMES for part in relative.parts) or relative.name.startswith("test_"):
+            continue
+        found.extend(_bare_now_iso_aliases(path.read_text(encoding="utf-8"), relative.as_posix()))
+    if found:
+        pytest.fail(
+            "import now_iso from hyperloom_common.timeutil instead of aliasing it:\n  " + "\n  ".join(found),
+            pytrace=False,
+        )

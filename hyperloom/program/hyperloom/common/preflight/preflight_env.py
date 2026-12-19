@@ -1,0 +1,539 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Preflight env loading: the repo ``.env``, the kernel-agent env file, and provider-only mode."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import re
+import shlex
+import stat
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+
+from hyperloom.common.preflight import PreflightRefused
+from hyperloom.common.dep_checkouts import repo_root
+from hyperloom.common.env_safety import (
+    filter_untrusted_env_mapping,
+    is_allowed_dotenv_key,
+    is_allowed_kernel_agent_env_key,
+    is_lent_not_private_dotenv_assignment,
+)
+from hyperloom_common.checkout import package_dir
+from hyperloom_common.env import env_bool
+from hyperloom_common.llm.llm_config import is_anthropic_only, is_openai_only, provider_model_defaults
+
+
+_PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
+    "OPENAI_BASE_URL",
+    "OPENAI_API_KEY",
+    "OPENAI_CUSTOM_HEADERS",
+    # Legacy: nothing reads these, but they are stripped if present.
+    "LLM_GATEWAY_KEY",
+    "SAFE_API_KEY",
+)
+
+_ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_CUSTOM_HEADERS",
+)
+
+
+def _resolve_dotenv_file() -> Path | None:
+    """Resolve the trusted repo ``.env`` file without trusting arbitrary cwd."""
+    candidates = [repo_root()]
+    if not os.environ.get("REPO_ROOT", "").strip():
+        cwd = Path.cwd()
+        # A checkout of the repository: its root file, and the package in ``src`` or wherever a checkout keeps it.
+        if (cwd / "pyproject.toml").is_file() and (
+            (cwd / "src" / "hyperloom").is_dir() or package_dir(cwd, "hyperloom") is not None
+        ):
+            candidates.append(cwd)
+    for root in candidates:
+        env_file = root / ".env"
+        if env_file.is_file():
+            return env_file
+    return None
+
+
+def provider_only_mode() -> str:
+    """Detect explicit single-provider intent from the current environment."""
+    if is_anthropic_only():
+        return "anthropic"
+    if is_openai_only():
+        return "openai"
+    return ""
+
+
+def load_operator_env_files() -> None:
+    """Fill what the process environment leaves unset from the checkout's ``.env`` (:func:`load_dotenv`), then from
+    the kernel-agent env file install.sh wrote (:func:`load_kernel_agent_env_if_written`), the process's own variables
+    winning. A single-provider environment, as ``.env`` left it, takes no other provider's credentials from the
+    kernel-agent env file, and a gateway that serves only its own models supplies the model ids it implies. Raises
+    :class:`PreflightRefused` naming a file that is refused, and ValueError naming a ``.env`` line that cannot be
+    read."""
+    load_dotenv()
+    provider_mode = provider_only_mode()
+    snapshot = {key: os.environ.get(key) for key in (*_PROVIDER_FALLBACK_KEYS, *_ANTHROPIC_FALLBACK_KEYS)}
+    load_kernel_agent_env_if_written()
+    _restore_provider_only_mode(provider_mode, snapshot)
+    _apply_gateway_model_defaults()
+
+
+def _apply_gateway_model_defaults() -> None:
+    """Set the model ids a gateway that serves only its own models implies, where none is configured."""
+    for key, value in provider_model_defaults().items():
+        os.environ[key] = value
+        print(f"Preflight: {key} <unset> -> {value} (implied by the configured gateway)")
+
+
+def _restore_provider_only_mode(provider_mode: str, snapshot: dict[str, str | None]) -> None:
+    """Undo cross-provider credentials injected by the installer env file."""
+    if provider_mode == "anthropic":
+        keys: tuple[str, ...] = _PROVIDER_FALLBACK_KEYS
+    elif provider_mode == "openai":
+        keys = _ANTHROPIC_FALLBACK_KEYS
+    else:
+        return
+    for key in keys:
+        original = snapshot.get(key)
+        if original is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = original
+
+
+_HOST_PYTHON_ENV_KEYS = frozenset({"PYTHON", "VIRTUAL_ENV", "HYPERLOOM_FORCE_PYTHON"})
+
+# Paths install.sh derives from USER_DATA_PATH. The checkout's .env is shared by every session run from it, so when the
+# caller names its own workspace these come from that root, not from whichever workspace last wrote .env (mirrors
+# RUNTIME_ENV_WORKSPACE_DERIVED_KEYS in assets/runtime_env.sh). The kernel-agent.env.sh loaded next carries them.
+_WORKSPACE_DERIVED_ENV_KEYS = frozenset({"HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV"})
+_KERNEL_AGENT_ENV_NAME = "kernel-agent.env.sh"
+# The credentials install_agent_tools.sh write_env_file keeps in a private checkout's .env and, on a checkout another
+# account can write (_dotenv_not_private), in the kernel-agent env file alone (RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS in
+# assets/runtime_env.sh; test_dotenv_credentials_private.py holds the two equal).
+_DOTENV_CREDENTIAL_KEYS: tuple[str, ...] = (
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+)
+# Their retired spellings: a .env that keeps no credentials lends none of these either (load_dotenv).
+# RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS in assets/runtime_env.sh, which load_dotenv_no_clobber skips and
+# write_env_file removes.
+_DOTENV_RETIRED_CREDENTIAL_KEYS: tuple[str, ...] = (
+    "ANTHROPIC_AUTH_TOKEN",
+    "SAFE_API_KEY",
+    "AMD_LLM_API_KEY",
+    "LLM_GATEWAY_KEY",
+)
+# The line write_env_file leaves in a .env it kept them out of (see _dotenv_credentials_elsewhere).
+_DOTENV_CREDENTIALS_MARKER = "HYPERLOOM_DOTENV_CREDENTIALS"
+
+
+def _load_missing_env_vars(file_vars: dict[str, str]) -> list[str]:
+    """Fill gaps without importing host Python choices into an explicit Docker run; return the names set."""
+    mode = (os.environ.get("HYPERLOOM_RUN_MODE") or file_vars.get("HYPERLOOM_RUN_MODE", "")).strip().lower()
+    loaded = []
+    if mode and not os.environ.get("HYPERLOOM_RUN_MODE"):
+        os.environ["HYPERLOOM_RUN_MODE"] = mode
+        loaded.append("HYPERLOOM_RUN_MODE")
+    for key, value in file_vars.items():
+        if key in os.environ or (mode == "docker" and key in _HOST_PYTHON_ENV_KEYS):
+            continue
+        os.environ[key] = value
+        loaded.append(key)
+    return loaded
+
+
+def _read_dotenv_text(env_file: Path) -> str:
+    return _shell_lines(env_file.read_bytes().decode("utf-8", errors="replace"))
+
+
+def _shell_lines(text: str) -> str:
+    """``text`` with its lines split as load_dotenv_no_clobber in assets/runtime_env.sh splits them: at a newline alone,
+    with one carriage return before it dropped. A carriage return anywhere else stays in its line, so a comment line
+    that holds one is still one comment, as the shell reads it; universal newlines would make an assignment of what
+    follows it."""
+    return "\n".join(line.removesuffix("\r") for line in text.split("\n"))
+
+
+def load_dotenv() -> None:
+    """Source missing vars from ``$REPO_ROOT/.env``; env always wins (no-clobber). Raises :class:`PreflightRefused`
+    when the credentials it moved to the kernel-agent env file cannot be read from there."""
+    env_file = _resolve_dotenv_file()
+    if env_file is None:
+        return
+    parsed = _parse_env_assignments(_read_dotenv_text(env_file))
+    # A .env that keeps no credentials lends none: another account may have written them, and a gateway URL or headers
+    # of its own would carry this account's key there. They come from the shell or the kernel-agent env file alone
+    # (_load_moved_dotenv_credentials). The shell's copy of this skip is in load_dotenv_no_clobber.
+    elsewhere = _dotenv_credentials_elsewhere(env_file, parsed)
+    if elsewhere is not None:
+        ignored = [key for key in (*_DOTENV_CREDENTIAL_KEYS, *_DOTENV_RETIRED_CREDENTIAL_KEYS) if key in parsed]
+        for key in ignored:
+            del parsed[key]
+        if ignored:
+            print(
+                f"Preflight: WARNING — ignored {len(ignored)} credential line(s) in {env_file}, which keeps none, "
+                f"as {elsewhere}",
+                file=sys.stderr,
+            )
+    safe_vars = _allowed_dotenv_vars(env_file, parsed)
+    if os.environ.get("USER_DATA_PATH", "").strip():
+        safe_vars = {key: value for key, value in safe_vars.items() if key not in _WORKSPACE_DERIVED_ENV_KEYS}
+    names = _load_missing_env_vars(safe_vars)
+    if names:
+        # The names, never their values, sorted as install.sh's line sorts them (LC_ALL=C), so both loaders agree.
+        print(f"Preflight: loaded {len(names)} missing var(s) from {env_file} (env wins): {', '.join(sorted(names))}")
+    if elsewhere is not None:
+        _load_moved_dotenv_credentials(env_file, elsewhere)
+
+
+def _allowed_dotenv_vars(env_file: Path, parsed: Mapping[str, str]) -> dict[str, str]:
+    """The assignments of ``env_file`` it may lend, each other one named in a warning, never its value.
+
+    A ``.env`` another account can write (``_dotenv_not_private``) lends only the names and values
+    ``is_lent_not_private_dotenv_assignment`` lists: nothing that picks what this account runs or fetches or where its
+    traffic goes. The shell's copy is load_dotenv_no_clobber in assets/runtime_env.sh.
+    """
+    not_private = _dotenv_not_private(env_file)
+    if not_private is None:
+        safe_vars, dropped_vars = filter_untrusted_env_mapping(
+            parsed, allow_predicate=lambda key: key == "PYTHON" or is_allowed_dotenv_key(key)
+        )
+        for key in dropped_vars:
+            print(f"Preflight: WARNING — ignoring unsupported .env key {key} from {env_file}", file=sys.stderr)
+        return safe_vars
+    safe_vars = {}
+    for key, value in parsed.items():
+        if is_lent_not_private_dotenv_assignment(key, value):
+            safe_vars[key] = str(value)
+            continue
+        print(
+            f"Preflight: WARNING — ignoring .env key {key} from {env_file}, which another account can write "
+            f"({not_private})",
+            file=sys.stderr,
+        )
+    return safe_vars
+
+
+def _load_moved_dotenv_credentials(env_file: Path, elsewhere: str) -> None:
+    """Fill the credentials ``env_file`` no longer carries, ``elsewhere`` saying why, from the kernel-agent env file.
+
+    install_agent_tools.sh ``write_env_file`` keeps them out of a ``.env`` another account can write
+    (``_dotenv_credentials_elsewhere``) and writes them into this container's kernel-agent env file alone. They are
+    read from there here, with ``.env``, so the provider intent preflight takes from what ``.env`` supplied
+    (``provider_only_mode``) still counts them, as it did when ``.env`` held them. install.sh's
+    ``preflight_load_dotenv`` does the same in shell (``runtime_env_load_kernel_agent_credentials``).
+    """
+    env_path, credentials = _kernel_agent_env_credentials()
+    loaded = len(_load_missing_env_vars(credentials))
+    if loaded:
+        print(
+            f"Preflight: loaded {loaded} missing credential(s) from {env_path} (env wins): {env_file} keeps none, "
+            f"as {elsewhere}"
+        )
+
+
+_SHELL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _parse_env_assignments(text: str) -> dict[str, str]:
+    """Read assignments as data (first wins), decoding quoted values without expansion."""
+    out: dict[str, str] = {}
+    stream = io.StringIO(text)
+    while True:
+        start = stream.tell()
+        raw = stream.readline()
+        if not raw:
+            break
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].lstrip()
+        key, separator, value = line.partition("=")
+        key = key.strip()
+        if not separator:
+            continue
+        if not _SHELL_NAME_RE.fullmatch(key):
+            if not any(char.isspace() for char in key):
+                out.setdefault(key, value.strip())  # The allowlist reports invalid assignment names.
+            continue
+        value = value.strip()
+        if value.startswith(("'", '"')):
+            value_start = raw.index("=") + 1
+            while value_start < len(raw) and raw[value_start] in " \t":
+                value_start += 1
+            stream.seek(start + value_start)
+            lexer = shlex.shlex(stream, posix=True)
+            lexer.whitespace_split = True
+            lexer.commenters = ""
+            try:
+                value = lexer.get_token()
+                if stream.tell() and text[stream.tell() - 1] != "\n":
+                    stream.readline()
+            except ValueError as exc:
+                raise ValueError(f"Invalid quoted environment assignment for {key}: {exc}") from exc
+        out.setdefault(key, value)
+    return out
+
+
+_AUTHORITATIVE_DOTENV_LINE = re.compile(r"^HYPERLOOM_RUN_MODE=", re.MULTILINE)
+
+
+def dotenv_is_authoritative(env_file: Path) -> bool:
+    """Whether the checkout's ``env_file`` is one ``hyperloom setup`` wrote, whose values win over the shell's: this
+    account's alone (``_dotenv_not_private``), and either ``HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1`` or a line that starts
+    ``HYPERLOOM_RUN_MODE=``. A copy of ``setup_dotenv_is_authoritative`` in assets/runtime_env.sh."""
+    if not env_file.is_file() or _dotenv_not_private(env_file) is not None:
+        return False
+    if env_bool("HYPERLOOM_SETUP_ENV_AUTHORITATIVE"):
+        return True
+    return _AUTHORITATIVE_DOTENV_LINE.search(_read_dotenv_text(env_file)) is not None
+
+
+def _workspace_selection() -> Mapping[str, str]:
+    """The variables that select this run's workspace and so its runtime dir.
+
+    That is the environment, which ``load_dotenv`` has already filled from ``.env``, except where a ``.env``
+    written by ``hyperloom setup`` (:func:`dotenv_is_authoritative`) names the workspace itself and the shell's copies
+    are stale. This mirrors ``runtime_env.sh`` (``runtime_env_forget_stale_workspace``), which install.sh runs;
+    ``test_install_session_paths.py`` holds the two to the same answer.
+    """
+    env_file = _resolve_dotenv_file()
+    if env_file is None or not dotenv_is_authoritative(env_file):
+        return os.environ
+    return _parse_env_assignments(_read_dotenv_text(env_file))
+
+
+def _kernel_agent_env_candidate() -> str | None:
+    """The kernel-agent env file path, derived as ``runtime_env_derive_runtime_paths`` derives it for install.sh.
+
+    ``KERNEL_AGENT_ENV``, unless it names the file's legacy place in the user's directory (``_legacy_kernel_agent_env``);
+    else ``${TMPDIR:-/tmp}/hyperloom-<uid>-<first 16 hex of sha256(runtime dir)>/kernel-agent.env.sh``, the runtime dir
+    being ``HYPERLOOM_RUNTIME_DIR``, else ``USER_DATA_PATH/runtime``, each as ``_workspace_selection`` has it, and
+    hashed as ``_absolute_path`` makes it absolute.
+    """
+    selection = _workspace_selection()
+    user_data = selection.get("USER_DATA_PATH") or ""
+    runtime_dir = selection.get("HYPERLOOM_RUNTIME_DIR") or (f"{user_data}/runtime" if user_data else "")
+    explicit = selection.get("KERNEL_AGENT_ENV")
+    if explicit and explicit not in _legacy_kernel_agent_env(runtime_dir, user_data):
+        return explicit
+    if not runtime_dir:
+        return None
+    key = hashlib.sha256(os.fsencode(_absolute_path(runtime_dir))).hexdigest()[:16]
+    tmp = os.environ.get("TMPDIR") or "/tmp"  # nosec B108 - every reader refuses what another account wrote there
+    return f"{tmp}/hyperloom-{os.getuid()}-{key}/{_KERNEL_AGENT_ENV_NAME}"
+
+
+def _absolute_path(path: str) -> str:
+    """``path`` absolute: a leading ``~`` or ``~name`` expanded, a relative path put under ``os.getcwd()`` (what
+    ``cli.main`` makes ``USER_DATA_PATH`` absolute against), empty and ``.`` components dropped, nothing else resolved.
+
+    A copy of ``runtime_env_absolute_path`` in assets/runtime_env.sh, which keys the file for install.sh and the
+    documented ``source`` line; ``test_install_session_paths.py`` holds the two equal.
+    """
+    path = os.path.expanduser(path)
+    if not path.startswith("/"):
+        path = f"{os.getcwd()}/{path}"
+    return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+
+
+def _legacy_kernel_agent_env(runtime_dir: str, user_data: str) -> set[str]:
+    """Where install.sh wrote the file before it left the user's directory, which every pod of the user can write."""
+    places = {f"{runtime_dir}/{_KERNEL_AGENT_ENV_NAME}"} if runtime_dir else set()
+    if user_data:
+        places.add(f"{user_data}/runtime/{_KERNEL_AGENT_ENV_NAME}")
+    return places
+
+
+def _check_kernel_agent_env_path(env_path: Path) -> None:
+    """Raise :class:`PreflightRefused` when the kernel-agent env file at ``env_path`` or its directory is not private.
+
+    Each is held to ``_kernel_agent_env_problem`` before anything is read.
+    """
+    for entry, is_dir in ((env_path.parent, True), (env_path, False)):
+        try:
+            entry_stat = entry.lstat()
+        except OSError:
+            continue
+        _require_private_kernel_agent_env(env_path, entry, entry_stat, is_dir=is_dir)
+
+
+def _kernel_agent_env_problem(entry_stat: os.stat_result, *, is_dir: bool, also_owner: int | None = None) -> str | None:
+    """Why an entry with this status cannot be, or hold, the kernel-agent env file; None when it can.
+
+    The file carries credentials and is sourced, so it is read only from a directory of this account's, not a link,
+    that its group and others cannot write, as a regular file of this account's, not a link, that they cannot write.
+    The rule's owner is ``runtime_env_private_kernel_agent_env`` in assets/runtime_env.sh (install.sh and the
+    documented ``source`` line); this is its copy for preflight, in the same words, and
+    ``test_install_session_paths.py`` holds every reader to the same refusals. ``_dotenv_not_private`` holds the
+    checkout's ``.env`` to the same rule, with ``also_owner`` one more uid the entry may belong to.
+    """
+    uid = os.geteuid()
+    if stat.S_ISLNK(entry_stat.st_mode):
+        return "is a symbolic link"
+    if not (stat.S_ISDIR if is_dir else stat.S_ISREG)(entry_stat.st_mode):
+        return f"is not a {'directory' if is_dir else 'regular file'}"
+    if entry_stat.st_uid not in (uid, uid if also_owner is None else also_owner):
+        return f"belongs to uid {entry_stat.st_uid}, not to this account (uid {uid})"
+    if entry_stat.st_mode & 0o022:
+        return f"can be written by its group or others (mode {stat.S_IMODE(entry_stat.st_mode):o})"
+    return None
+
+
+def _require_private_kernel_agent_env(env_path: Path, entry: Path, entry_stat: os.stat_result, *, is_dir: bool) -> None:
+    """Raise :class:`PreflightRefused` naming ``entry`` and why when ``_kernel_agent_env_problem`` refuses it, never
+    showing what the file holds."""
+    problem = _kernel_agent_env_problem(entry_stat, is_dir=is_dir)
+    if problem is None:
+        return
+    raise PreflightRefused(
+        f"Preflight: ERROR — refusing the kernel-agent env file {env_path}: {entry} {problem}; it carries credentials "
+        f"and is sourced, so it is only written and read in a directory of this account's that no other account can "
+        f"write. Set KERNEL_AGENT_ENV to a file in such a directory on this container's own disk, or TMPDIR to such "
+        f"a directory, and re-run install.sh."
+    )
+
+
+def _read_kernel_agent_env(env_path: Path) -> str:
+    """The text of ``env_path``, checked again on the descriptors it is read through.
+
+    The directory is opened without following a link and the file opened inside it the same way, so neither can be
+    swapped between ``_check_kernel_agent_env_path`` and this read.
+    """
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    dir_fd = os.open(env_path.parent, flags | os.O_DIRECTORY)
+    try:
+        _require_private_kernel_agent_env(env_path, env_path.parent, os.fstat(dir_fd), is_dir=True)
+        file_fd = os.open(env_path.name, flags, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    with os.fdopen(file_fd, "rb") as handle:
+        _require_private_kernel_agent_env(env_path, env_path, os.fstat(handle.fileno()), is_dir=False)
+        return handle.read().decode("utf-8", errors="replace")
+
+
+def _kernel_agent_env_text(env_path: Path) -> str:
+    """``_read_kernel_agent_env``, raising :class:`PreflightRefused` with why when the file cannot be read."""
+    try:
+        return _read_kernel_agent_env(env_path)
+    except OSError as exc:
+        raise PreflightRefused(f"Preflight: ERROR — failed to read {env_path}: {exc}") from exc
+
+
+def _dotenv_not_private(env_file: Path) -> str | None:
+    """Why another account can write the checkout's ``env_file``, or None when this account alone can.
+
+    The checkout directory and the file, when there is one, are held to ``_kernel_agent_env_problem``'s rule for a
+    directory and for a regular file: a link, another account's, or writable by its group or others. A copy of
+    ``runtime_env_dotenv_not_private`` in assets/runtime_env.sh, which install_agent_tools.sh ``write_env_file`` asks
+    before it writes credentials to ``.env``, in the same words; test_dotenv_credentials_private.py holds the two to the
+    same answer. The checkout is judged where it resolves to, as the shell does (``cd -P``), so one reached through a
+    link gets one answer whether ``REPO_ROOT`` or this file named it; ``.env`` itself is never followed. Root accepts
+    the uid that owns the checkout as its own (a container's root on the user's bind-mounted checkout): root can
+    already write it, and that uid already writes the code root runs from it.
+    """
+    checkout = env_file.parent
+    also_owner = None
+    if checkout.is_dir():
+        checkout = Path(os.path.realpath(checkout))
+        env_file = checkout / env_file.name
+        if os.geteuid() == 0:
+            try:
+                also_owner = checkout.stat().st_uid
+            except OSError:
+                also_owner = None
+    for entry, is_dir in ((checkout, True), (env_file, False)):
+        try:
+            entry_stat = entry.lstat()
+        except FileNotFoundError:
+            if is_dir:
+                return f"{entry} is not a directory"
+            continue
+        except OSError:
+            return f"{entry} cannot be inspected"
+        problem = _kernel_agent_env_problem(entry_stat, is_dir=is_dir, also_owner=also_owner)
+        if problem is not None:
+            return f"{entry} {problem}"
+    return None
+
+
+def _dotenv_credentials_elsewhere(env_file: Path, parsed: Mapping[str, str] | None = None) -> str | None:
+    """Why the checkout's credentials are in the kernel-agent env file rather than in ``env_file``; None when it keeps them.
+
+    Another account can write it (``_dotenv_not_private``), or it carries
+    ``HYPERLOOM_DOTENV_CREDENTIALS=kernel-agent-env``, which ``write_env_file`` leaves in a ``.env`` it kept them out
+    of: its own writes turn a ``.env`` another account could write, in a private directory, into one of this
+    account's. The marker is looked for in the environment and in ``parsed``, the file's assignments, when given, so
+    the answer is known before ``.env`` is loaded (load_dotenv_no_clobber looks in both too). A copy of
+    ``runtime_env_dotenv_credentials_elsewhere`` in assets/runtime_env.sh, in the same words.
+    """
+    not_private = _dotenv_not_private(env_file)
+    if not_private is not None:
+        return f"another account can write it ({not_private})"
+    markers = (os.environ.get(_DOTENV_CREDENTIALS_MARKER), (parsed or {}).get(_DOTENV_CREDENTIALS_MARKER))
+    if "kernel-agent-env" in markers:
+        return f"it carries {_DOTENV_CREDENTIALS_MARKER}=kernel-agent-env"
+    return None
+
+
+def _kernel_agent_env_credentials() -> tuple[Path | None, dict[str, str]]:
+    """The kernel-agent env file install.sh wrote in this container, and its ``_DOTENV_CREDENTIAL_KEYS`` read as data.
+
+    No file and no credentials when install.sh has not written one. A file another account could have written is
+    refused, unread (:class:`PreflightRefused`), as ``load_kernel_agent_env_if_written`` refuses it. A copy of
+    ``runtime_env_load_kernel_agent_credentials`` in assets/runtime_env.sh.
+    """
+    env_path = _written_kernel_agent_env()
+    if env_path is None:
+        return None, {}
+    _check_kernel_agent_env_path(env_path)
+    parsed = _parse_env_assignments(_kernel_agent_env_text(env_path))
+    return env_path, {key: parsed[key] for key in _DOTENV_CREDENTIAL_KEYS if parsed.get(key)}
+
+
+def _written_kernel_agent_env() -> Path | None:
+    """The kernel-agent env file's path (``_kernel_agent_env_candidate``) when there is anything at it, else None."""
+    candidate = _kernel_agent_env_candidate()
+    return Path(candidate) if candidate and os.path.lexists(candidate) else None
+
+
+def load_kernel_agent_env_if_written() -> None:
+    """Auto-source the kernel-agent env file install.sh wrote in this container (see ``_kernel_agent_env_candidate``),
+    skipped when nothing is at its path; raises :class:`PreflightRefused` when the file there is refused or sets no
+    supported variable."""
+    env_path = _written_kernel_agent_env()
+    if env_path is None:
+        return
+    _check_kernel_agent_env_path(env_path)
+    parsed_file_vars = _parse_env_assignments(_kernel_agent_env_text(env_path))
+    file_vars, dropped_file_vars = filter_untrusted_env_mapping(
+        parsed_file_vars,
+        allow_predicate=lambda key: (
+            key in _HOST_PYTHON_ENV_KEYS or key == "HYPERLOOM_RUN_MODE" or is_allowed_kernel_agent_env_key(key)
+        ),
+    )
+    for key in dropped_file_vars:
+        print(
+            f"Preflight: WARNING — ignoring unsupported kernel-agent env key {key} from {env_path}",
+            file=sys.stderr,
+        )
+    if not file_vars:
+        raise PreflightRefused(
+            f"Preflight: ERROR — {env_path} sets no supported kernel-agent "
+            f"variables. The env file is malformed or stale. Re-run "
+            f"hyperloom/program/hyperloom/host_setup/assets/install.sh to regenerate it."
+        )
+    loaded = len(_load_missing_env_vars(file_vars))
+    print(f"Preflight: loaded {loaded} kernel-agent var(s) from {env_path} (env wins)")

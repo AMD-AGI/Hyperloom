@@ -26,7 +26,7 @@ on:
   # PRs run via ``pull_request``; ``push`` is scoped to ``main`` so a same-repo
   # PR does not double-trigger (one run per event class).
   push:
-    branches: [main]
+    branches: [main, "Hyperloom2.0-beta1*"]
   pull_request:
 
 permissions:
@@ -55,8 +55,7 @@ jobs:
         # Pinned exactly, not a floating range. Both `check` and `format --check`
         # below are hard gates, and ruff changes rule behaviour and formatting
         # between minor releases -- with a range, a ruff release reds main with
-        # no code change. Absorbed from KernelForge's pre-merge.yml, which pinned
-        # this for the same reason.
+        # no code change.
         #
         # The version is the one the tree was last formatted with; bumping it
         # means running `ruff format .` in the same commit.
@@ -76,7 +75,7 @@ jobs:
       # gate above only moves broad swallowing into the form it cannot flag.
       - name: Check for unjustified contextlib.suppress(Exception)
         id: broad_suppress
-        run: python scripts/check_broad_suppress.py src scripts
+        run: python scripts/check_broad_suppress.py hyperloom scripts
 
 
   import-linter:
@@ -92,19 +91,18 @@ jobs:
           python-version: "3.11"
 
       - name: Install import-linter
-        # Pinned exactly for the same reason as ruff above: the acyclic
-        # contract's baseline is the set of cycle breakers this version
-        # nominates, and a release that changes the nomination would red main
-        # with no code change. Bump it together with a re-check of
+        # Pinned exactly for the same reason as ruff above: a release that
+        # changes what a contract reports would red main with no code
+        # change. Bump it together with a re-check of
         # ``.importlinter``. The project itself is not installed: the import
-        # graph is built statically from ``src/``.
+        # graph is built statically from the folders of packages.
         run: |
           pip install --upgrade pip
           pip install "import-linter==2.15"
 
       - name: Check architecture contracts
         env:
-          PYTHONPATH: src
+          PYTHONPATH: hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr
         run: lint-imports --no-cache
 
   compile:
@@ -114,10 +112,6 @@ jobs:
     runs-on: ubuntu-latest
     # Seconds long, and it catches the failure mode ruff cannot: ruff parses
     # with its own frontend, so a construct CPython rejects can lint clean.
-    # The vendored `kernelforge` tree arrived via a bulk rename, which is
-    # exactly how syntax casualties get introduced. Ported from KernelForge's
-    # pre-merge.yml, which compiled the two source packages it had back then;
-    # those are one package now, so this compiles it plus hyperloom itself.
     steps:
       - uses: actions/checkout@v7
 
@@ -126,7 +120,9 @@ jobs:
           python-version: "3.11"
 
       - name: Byte-compile package sources
-        run: python -m compileall -q src/hyperloom_common src/kernelforge src/hyperloom src/inference_suite
+        # The tracer's copy is given whole: its package, its adapters, its
+        # examples, its scripts and its tests.
+        run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell
 
   bandit:
     name: bandit (medium+, production code)
@@ -157,18 +153,11 @@ jobs:
           # scripts/ -- and the step stays advisory (continue-on-error), so it
           # reports rather than gates.
           #
-          # src/kernelforge is scanned for the same reason as scripts/: it shells
-          # out to rocprofv3, ninja and git and launches agent CLIs. It reports
-          # ~27 medium-or-higher findings today, all pre-existing in the vendored
-          # tree and untriaged; the step is advisory, so they are visible without
-          # blocking. Triaging them is tracked separately.
-          #
           # -c pyproject.toml is required, not cosmetic: [tool.bandit]
-          # exclude_dirs (which keeps the shipped sample kernels under
-          # kernelforge/data out of the scan) is inert unless the config is
-          # passed. B101 in the same table is already below --severity-level
-          # medium, so the config changes nothing for the existing scan.
-          bandit -c pyproject.toml -r src/hyperloom_common src/hyperloom src/kernelforge src/inference_suite scripts \
+          # exclude_dirs is inert unless the config is passed. B101 in the
+          # same table is already below --severity-level medium, so the
+          # config changes nothing for the existing scan.
+          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell scripts \
             -x "*/tests/*" -q --severity-level medium
 
       - name: Advisory notice when Bandit failed
@@ -197,15 +186,6 @@ jobs:
       - name: Pylint (errors only)
         continue-on-error: true
         run: |
-          # src/kernelforge is deliberately NOT in this list, and the omission
-          # is measured rather than inherited: adding it yields ~58 findings,
-          # essentially all E1120 no-value-for-parameter on click-decorated
-          # commands, whose parameters are injected by the decorators pylint
-          # does not follow. Two findings land in non-click production code and
-          # both are the known __dataclass_fields__ false positive. At that
-          # signal-to-noise ratio the errors-only job stops being readable for
-          # the packages it does cover. Bandit above *does* scan kernelforge --
-          # a security scanner has different economics than a type checker.
           pylint --errors-only \
             hyperloom.rounds \
             hyperloom.build_runtime \
@@ -233,7 +213,7 @@ jobs:
       - name: Mypy
         id: mypy
         continue-on-error: true
-        run: mypy src/hyperloom_common src/hyperloom src/inference_suite
+        run: mypy hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell/python/ruppell
 
       - name: Advisory notice when Mypy failed
         if: always() && steps.mypy.outcome == 'failure'

@@ -94,10 +94,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple, Sequence
 
+import package_folders
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_SRC = _REPO_ROOT / "src"
-if str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
+# The folders this checkout keeps its packages in, on the import path: nothing of the app can be imported before
+# it. The module that says where they are is beside this file.
+package_folders.put_on_path(_REPO_ROOT)
 
 import yaml  # noqa: E402
 

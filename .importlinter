@@ -8,14 +8,12 @@
 #
 # Run locally (no install of the project needed):
 #     pip install "import-linter==2.15"
-#     PYTHONPATH=src lint-imports --no-cache
+#     PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr lint-imports --no-cache
 #
-# One contract carries a baseline of existing violations as exact
-# `importer -> imported` lines under ignore_imports (acyclic). It sets
-# unmatched_ignore_imports_alerting = error: an import that is removed must
-# also be deleted from its list here, or the check fails with "No matches for
-# ignored import".
-# Never add a line to a baseline to get a new import through; fix the
+# The acyclic contract sets unmatched_ignore_imports_alerting = error and
+# carries no baseline of existing violations: its ignore_imports hold the
+# tests globs alone.
+# Never add a line there to get a new import through; fix the
 # direction instead (move the code down a layer, or invert the dependency).
 #
 # Tests are exempt from every contract (the tests globs below): they exercise
@@ -28,8 +26,6 @@
 root_packages =
     hyperloom
     hyperloom_common
-    hyperloom_kb
-    kernelforge
     inference_suite
 include_external_packages = False
 exclude_type_checking_imports = True
@@ -54,30 +50,15 @@ layers =
     hyperloom.rounds
     hyperloom.agents
     hyperloom.contracts
-    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service
+    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
+    hyperloom.workflow
     hyperloom.common
 ignore_imports =
     hyperloom.**.tests.** -> **
     hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = error
-
-
-[importlinter:contract:kf-no-hyperloom]
-name = kernelforge does not depend on hyperloom
-type = forbidden
-# What the two packages share is the `hyperloom_common` package; nothing in hyperloom
-# is KernelForge's to reach for.
-source_modules = kernelforge
-forbidden_modules = hyperloom
-allow_indirect_imports = True
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
-unmatched_ignore_imports_alerting = none
 
 
 [importlinter:contract:common-is-leaf]
@@ -86,82 +67,12 @@ type = forbidden
 source_modules = hyperloom_common
 forbidden_modules =
     hyperloom
-    hyperloom_kb
-    kernelforge
     inference_suite
 ignore_imports =
     hyperloom_common.tests.** -> **
     hyperloom_common.llm.tests.** -> **
     hyperloom.**.tests.** -> **
     hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
-unmatched_ignore_imports_alerting = none
-
-
-[importlinter:contract:kf-evaluation-foundation]
-name = kernelforge evaluation does not depend on product or entry layers
-type = forbidden
-source_modules = kernelforge.evaluation
-forbidden_modules =
-    kernelforge.agent_backends
-    kernelforge.cli
-    kernelforge.kernel_backends
-    kernelforge.knowledge
-    kernelforge.roofline_ceiling
-    kernelforge.workflows
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
-unmatched_ignore_imports_alerting = none
-
-
-[importlinter:contract:kf-tools-foundation]
-name = kernelforge utils do not depend on any other kernelforge package
-type = forbidden
-source_modules = kernelforge.utils
-forbidden_modules =
-    kernelforge.agent_backends
-    kernelforge.cli
-    kernelforge.config
-    kernelforge.evaluation
-    kernelforge.kernel_backends
-    kernelforge.knowledge
-    kernelforge.roofline_ceiling
-    kernelforge.workflows
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
-unmatched_ignore_imports_alerting = none
-
-
-[importlinter:contract:kf-mcp-servers-light]
-name = kernelforge MCP servers start without the agent runtime or the iteration loop
-type = forbidden
-# An agent session waits on each server's startup. A new MCP server module must be added here.
-source_modules =
-    kernelforge.knowledge.pr_knowledge.mcp_server
-forbidden_modules =
-    kernelforge.agent_backends
-    kernelforge.cli
-    kernelforge.workflows.forge_loop.api
-    kernelforge.workflows.forge_loop.bootstrap
-    kernelforge.workflows.forge_loop.campaign
-    kernelforge.workflows.forge_loop.export
-    kernelforge.workflows.forge_loop.gate
-    kernelforge.workflows.forge_loop.iteration
-    kernelforge.workflows.forge_loop.memory
-    kernelforge.workflows.forge_loop.policy
-    kernelforge.workflows.forge_loop.preparation
-    kernelforge.workflows.forge_loop.search
-    kernelforge.workflows.forge_loop.roles.agent_extras
-    kernelforge.workflows.forge_loop.roles.analysis_evidence
-    kernelforge.workflows.forge_loop.roles.prompt_view
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
 unmatched_ignore_imports_alerting = none
 
 
@@ -172,101 +83,10 @@ source_modules = hyperloom.common
 # A wildcard, not a list: a hyperloom package added later is forbidden without an edit here.
 forbidden_modules =
     hyperloom.*
-    kernelforge
     inference_suite
 ignore_imports =
     hyperloom.**.tests.** -> **
     hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
-unmatched_ignore_imports_alerting = none
-
-
-[importlinter:contract:kf-backends-independent]
-name = kernel backends are independent
-type = independence
-# A new package under kernelforge/kernel_backends/ must be added here.
-modules =
-    kernelforge.kernel_backends.aiter
-    kernelforge.kernel_backends.assembly
-    kernelforge.kernel_backends.ave
-    kernelforge.kernel_backends.ck
-    kernelforge.kernel_backends.flydsl
-    kernelforge.kernel_backends.fusion
-    kernelforge.kernel_backends.gluon
-    kernelforge.kernel_backends.hip
-    kernelforge.kernel_backends.hipblaslt
-    kernelforge.kernel_backends.triton
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
-unmatched_ignore_imports_alerting = none
-
-
-[importlinter:contract:kf-entry-protected]
-name = only hyperloom.cli and hyperloom.hosted import kernelforge
-type = forbidden
-# Every other hyperloom package, listed: a new top-level package is added here.
-source_modules =
-    hyperloom.__main__
-    hyperloom.enablement
-    hyperloom.scheduling
-    hyperloom.session
-    hyperloom.specialist
-    hyperloom.repo
-    hyperloom.toolbox
-    hyperloom.blackboard
-    hyperloom.measure
-    hyperloom.rulegate
-    hyperloom.build_runtime
-    hyperloom.host_setup
-    hyperloom.sandbox
-    hyperloom.rounds
-    hyperloom.agents
-    hyperloom.contracts
-    hyperloom.roofline
-    hyperloom.trace_analysis
-    hyperloom.recipe_kb
-    hyperloom.experience_kb_service
-    hyperloom.launch
-    hyperloom.frameworks
-    hyperloom.model_facts
-    hyperloom.common
-forbidden_modules = kernelforge
-allow_indirect_imports = True
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
-unmatched_ignore_imports_alerting = none
-
-
-[importlinter:contract:kf-public-interfaces]
-name = hyperloom uses kernelforge only through its package interfaces
-type = forbidden
-# What a kernelforge package offers the rest of the project is what its
-# __init__ exports (and kernelforge.workflows.forge_loop.api for the loop), so its modules can
-# move without breaking Hyperloom.
-source_modules = hyperloom
-forbidden_modules =
-    kernelforge.agent_backends.**
-    kernelforge.cli.**
-    kernelforge.config.**
-    kernelforge.evaluation.**
-    kernelforge.kernel_backends.**
-    kernelforge.knowledge.**
-    kernelforge.roofline_ceiling.**
-    kernelforge.utils.**
-    kernelforge.workflows.flydsl_rewrite.**
-    kernelforge.workflows.forge_fusion.**
-    kernelforge.workflows.forge_loop.**
-    kernelforge.workflows.gemm_tune.**
-    kernelforge.workflows.rewrite_controller.**
-allow_indirect_imports = True
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom.tests.** -> **
-    hyperloom.** -> kernelforge.workflows.forge_loop.api
 unmatched_ignore_imports_alerting = none
 
 
@@ -276,8 +96,6 @@ type = forbidden
 source_modules = inference_suite
 forbidden_modules =
     hyperloom
-    hyperloom_kb
-    kernelforge
 ignore_imports =
     inference_suite.tests.** -> **
     inference_suite.**.tests.** -> **
@@ -344,15 +162,8 @@ type = acyclic_siblings
 ancestors =
     hyperloom
     hyperloom_common
-    kernelforge
     inference_suite
-# Baseline: the exact imports import-linter nominates as cycle breakers on
-# main today. Removing one of these imports means deleting its line here.
 ignore_imports =
     hyperloom.**.tests.** -> **
     hyperloom.tests.** -> **
-    kernelforge.tests.** -> **
-    kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
-    kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
-    kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate
 unmatched_ignore_imports_alerting = error

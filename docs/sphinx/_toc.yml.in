@@ -21,46 +21,6 @@ subtrees:
 
 - caption: Overview
   entries:
-  - file: components/index.md
-    title: Components
-    subtrees:
-    - entries:
-      - file: components/kernelforge/what-is-kernelforge.md
-        title: KernelForge
-        entries:
-        - file: components/kernelforge/quickstart.md
-          title: Quickstart
-        - file: components/kernelforge/conceptual/architecture.md
-          title: Architecture
-          entries:
-          - file: components/kernelforge/conceptual/optimization-loop.md
-            title: Optimization loop
-        - file: components/kernelforge/how-to/run-a-campaign.md
-          title: Run a campaign
-          entries:
-          - file: components/kernelforge/how-to/autonomous-loop.md
-            title: Autonomous overnight loop
-          - file: components/kernelforge/how-to/kernel-fusion.md
-            title: Fuse a launch-bound decode path
-          - file: components/kernelforge/how-to/assembly.md
-            title: Assembly candidates
-          - file: components/kernelforge/how-to/debug-task-preparation.md
-            title: Debug task preparation
-          - file: components/kernelforge/how-to/radeon-w7900.md
-            title: Run on a Radeon PRO W7900
-          - file: components/kernelforge/how-to/extending.md
-            title: Add a kernel backend, tool, or knowledge
-        - file: components/kernelforge/reference/cli.md
-          title: CLI reference
-          entries:
-          - file: components/kernelforge/reference/experience-store.md
-            title: Experience store
-          - file: components/kernelforge/reference/campaign-state.md
-            title: Campaign state
-          - file: components/kernelforge/reference/measured-results.md
-            title: Measured results
-          - file: components/kernelforge/reference/api-reference.rst
-            title: API reference
   - file: conceptual/optimization-loop.md
     title: Hyperloom optimization loop
 
@@ -72,8 +32,12 @@ subtrees:
     title: Optimize your own workload
   - file: how-to/quantization-quark.md
     title: Quantize a model with AMD Quark before a session
+  - file: how-to/run-a-flow-of-commands.md
+    title: Run several Hyperloom commands as one flow
   - file: how-to/hosted-multibranch-new-cluster.md
     title: Run a hosted session on a new cluster
+  - file: how-to/engine-branch.md
+    title: Run a session with an engine branch
   - file: how-to/multibranch-review-gate.md
     title: Review the agent map before the agent branches open
   - file: how-to/framework-from-checkout.md
@@ -95,8 +59,6 @@ subtrees:
         title: Workload configuration
       - file: reference/environment-variables/env-vars-accuracy-gates.md
         title: Accuracy gates
-      - file: reference/environment-variables/env-vars-experience-kb.md
-        title: Experience KB
       - file: reference/environment-variables/env-vars-rsi-archive.md
         title: RSI archive
       - file: reference/environment-variables/env-vars-prompt-cache-ttl.md
@@ -151,14 +113,6 @@ subtrees:
     title: Session output schema
   - file: reference/integrate-kb.md
     title: Knowledge base integration
-  - file: reference/experience-kb.md
-    title: Experience KB service
-  - file: reference/experience-kb-publication.md
-    title: Experience publication
-  - file: reference/experience-kb-collect.md
-    title: Experience collection
-  - file: reference/experience-kb-schema.md
-    title: Experience schema
   - file: reference/troubleshooting.md
     title: Troubleshooting
 

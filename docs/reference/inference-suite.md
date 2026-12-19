@@ -6,7 +6,7 @@ myst:
 ---
 # Hyperloom InferenceSuite reference
 
-InferenceSuite (`src/inference_suite/`) resolves a session's base launch and runs
+InferenceSuite (`hyperloom/tools/bench-config-mgr/inference_suite/`) resolves a session's base launch and runs
 every benchmark round Hyperloom measures. It builds only on `hyperloom_common` and
 third-party libraries. It records what a round measured; thresholds, judgements
 and validity stay in Hyperloom.
@@ -49,7 +49,7 @@ gives the base:
 3. the framework's cookbook: the SGLang cookbook, the vLLM recipes site, or
    ATOM's catalog (fixed workloads only);
 4. for a fixed workload only, the default table shipped in
-   `src/inference_suite/recipe/defaults/table.yaml`: the framework's row for the
+   `hyperloom/tools/bench-config-mgr/inference_suite/recipe/defaults/table.yaml`: the framework's row for the
    architecture the session's card reports (the query's `gfx`), else the
    framework's fallback row (`--trust-remote-code` alone), with a warning that
    names the architecture no row was tuned for, or that the architecture is
@@ -429,8 +429,8 @@ mark. Nothing is matched by port or command line. `stop` reaps the server a
 ## Staging and pins
 
 A round fetches nothing. The InferenceX client, at the commit
-`src/inference_suite/pins.py` pins, and the AgentX harness, installed with
-`--no-deps` from `src/inference_suite/agentx-client.lock` into the relocatable
+`hyperloom/tools/bench-config-mgr/inference_suite/pins.py` pins, and the AgentX harness, installed with
+`--no-deps` from `hyperloom/tools/bench-config-mgr/inference_suite/agentx-client.lock` into the relocatable
 CPython 3.12 build `pins.py` pins, are staged ahead of time into a tool cache with
 one `staging_manifest.json`. InferenceX's files are read from the pinned commit's tree (`git archive`),
 never from a checkout's working tree: a `--source` checkout's local edits, untracked files and later commits are
@@ -453,7 +453,7 @@ round finds no `lm_eval` installed in the Python that runs it.
 
 `install.sh <tool-cache-dir>` stages the cache at `<tool-cache-dir>` and installs the pinned
 lm-eval into the Python rounds run under (`PYTHON`, default `python3`). lm-eval and its dependency tree come from the hash lock
-the sealed measurement runner installs, `src/inference_suite/runner.lock` (`runner-cpXY.lock` for a
+the sealed measurement runner installs, `hyperloom/tools/bench-config-mgr/inference_suite/runner.lock` (`runner-cpXY.lock` for a
 Python that has its own), which `inference_suite` ships as package data: pip installs only
 distributions that lock pins, each matching a hash it lists, and an install missing the lock
 refuses with `staging_missing`. `check` fails with `staging_missing`

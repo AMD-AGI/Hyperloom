@@ -32,7 +32,7 @@ When this guide and tooling disagree, tooling wins — update the guide if you c
 | Minimum Python | 3.10 | `requires-python` in `pyproject.toml` |
 | Target version | 3.10 (`py310`) | `[tool.ruff] target-version` |
 | Line length | 120 | `[tool.ruff] line-length` |
-| Package layout | `src/hyperloom/...` | setuptools `where = ["src"]` |
+| Package layout | `hyperloom/program/hyperloom/...` | setuptools `where` in `pyproject.toml` |
 
 ### Formatting and lint (Ruff)
 
@@ -86,7 +86,7 @@ Two layers. The gate is the `code-metrics` CI job (`scripts/code_metrics.py`): i
 | Dead code | any finding at >= 80% confidence | vulture's recommended CI setting | vulture |
 | Directory size | > 50 entries | Past 50 a reader can no longer scan the listing for the module they need; group the modules into subpackages by responsibility. The entries are the production modules directly in the directory and its subdirectories that hold one; a directory is judged when the change touches a file under it | the script |
 
-The thresholds, the reason for each and the exact tool versions live in `pyproject.toml` under `[tool.hyperloom.code_metrics]`. The scope is all of `src` and `scripts`, minus the same vendored and shipped-example trees as Ruff's `extend-exclude`; files under a `tests/` directory are exempt from everything but duplication. Suppression comments (`# noqa` for the Ruff-measured dimensions, complexipy's ignore marker, `jscpd:ignore-start`) do not hide a unit from the gate: Ruff and complexipy run with their ignore switches, and jscpd reads copies with its markers defused. Vulture alone honours `# noqa`, because that marker belongs to Ruff: `# noqa: F401` is the sanctioned form for a side-effect import or a re-export, and Ruff's `RUF100` flags one that suppresses nothing.
+The thresholds, the reason for each and the exact tool versions live in `pyproject.toml` under `[tool.hyperloom.code_metrics]`. The scope is all of `src`, `hyperloom` and `scripts`, minus the same vendored and shipped-example trees as Ruff's `extend-exclude`; files under a `tests/` directory are exempt from everything but duplication. Suppression comments (`# noqa` for the Ruff-measured dimensions, complexipy's ignore marker, `jscpd:ignore-start`) do not hide a unit from the gate: Ruff and complexipy run with their ignore switches, and jscpd reads copies with its markers defused. Vulture alone honours `# noqa`, because that marker belongs to Ruff: `# noqa: F401` is the sanctioned form for a side-effect import or a re-export, and Ruff's `RUF100` flags one that suppresses nothing.
 
 Nothing is recorded in the repository: the reference is the base itself. In the same run the gate measures the tree at the merge base (for a push to `main`, the commit it replaced) with the same tools and this tree's config, and compares each unit with it, so the units already over a threshold on `main` are its backlog and a unit a merged PR improved is the next PR's limit.
 
@@ -114,7 +114,7 @@ Editing a unit that was already over is not a demand to repay its debt — the g
 | Broad catch reason | an added `# noqa: BLE001` with no reason after the code on the same line (`except Exception:  # noqa: BLE001 - outermost CLI boundary, logged`, or `- isolation boundary: one sweep point`). A line the PR only moves or re-indents is not added | added lines of `.py` files, tests included |
 | Broad catch records the traceback | an added broad `except` (bare, `Exception`, `BaseException`) that neither re-raises -- directly, through a `raise*` helper, or by keeping the error for a later `raise` -- nor records it with its traceback: a `*.exception(...)` call, a call passing `exc_info=` (not `False`), or a `traceback` function. A message without the traceback (`log.warning("...: %s", exc)`, `print`, `warnings`) does not count. Whether the handler sits at the boundary that owns the failure is review-pr rule S8; a handler that logs with `exc_info` needs no `# noqa: BLE001`, and names its boundary in a plain comment on the `except` line. An `except` whose body the PR does not touch and whose code its own file lost (only its comment changed) is not added; the same line removed in another file exempts nothing | added lines of production `.py` files |
 | English only | a CJK character (CJK ideographs, CJK symbols and punctuation, halfwidth and fullwidth forms) | every tracked text file, and on a PR its title, body and every commit message. Test data that needs a multi-byte character uses a non-CJK one (the euro sign is three bytes in UTF-8) |
-| Production code does not import test code | a module under `src/` or `scripts/` that is not itself a test imports a `tests` package or a `test_*` module (a module merely named `test` is not test code) | the whole tree. Move what both sides need into a non-test module |
+| Production code does not import test code | a module under `src/`, `hyperloom/` or `scripts/` that is not itself a test imports a `tests` package or a `test_*` module (a module merely named `test` is not test code) | the whole tree. Move what both sides need into a non-test module |
 | Repeated literals | the PR takes a string or bytes value (3+ characters) or a number (other than 0, 1, -1 and 2) from fewer than 3 occurrences in a module to 3 or more | the production modules the PR touches, counted before and after (a renamed module against the file it came from; a literal that only moved between touched modules is not added); dict keys, `x["key"]` subscripts, the key of `.get`/`.pop`/`.setdefault` and of an `in` test, keyword names, docstrings, f-string text, annotations and `__all__` do not count. Name the value once as a module-level constant |
 
 The comment, broad-catch and literal checks are diff-only on purpose: the history in a comment is cheap to keep out and expensive to strip later, a whole-tree broad-catch check would fail every PR on catches written before it, and a whole-tree literal count would flag most modules in the tree for values nobody is changing.
@@ -123,15 +123,15 @@ The comment, broad-catch and literal checks are diff-only on purpose: the histor
 
 | Check | Fails when | Exempt |
 |-------|-----------|--------|
-| A1 Private name of another package | an added import, or attribute access through an imported name, of a private name (`_x`, not a dunder) or of a module under a private package, owned by another package unit. The units come from `.importlinter`: the root packages and every module a contract names as a layer or an independent module (`hyperloom.cli`, `hyperloom.scheduling`, `kernelforge.kernel_backends.hip`, ...); a module belongs to the longest unit that prefixes it, and `scripts/` is a unit of its own. The units are read from the merge base's contracts file, so a PR cannot redraw the units it is judged by, and moving `import-contracts` counts as loosening | same-unit use; dunders; third-party packages. Fix: make the name public in its owner, or move the caller there |
+| A1 Private name of another package | an added import, or attribute access through an imported name, of a private name (`_x`, not a dunder) or of a module under a private package, owned by another package unit. The units come from `.importlinter`: the root packages and every module a contract names as a layer or an independent module (`hyperloom.cli`, `hyperloom.scheduling`, ...); a module belongs to the longest unit that prefixes it, and `scripts/` is a unit of its own. The units are read from the merge base's contracts file, so a PR cannot redraw the units it is judged by, and moving `import-contracts` counts as loosening | same-unit use; dunders; third-party packages. Fix: make the name public in its owner, or move the caller there |
 | A8 Flag argument | a new function whose first statement is `if <flag>:` (or `if not <flag>:`, or a comparison of a two-value `Literal` parameter) with a branch ending in `return` or `raise`, where the flag is a `bool` (annotated, or defaulting to `True`/`False`) or two-value `Literal` parameter | `main`, click/typer commands (`@*.command`, `.group`, `.option`, ...), functions taking an `argparse.Namespace`. Fix: one function per value |
 | A9 Tuple return | a new function annotated to return `tuple[...]` (also `typing.Tuple`, and inside `Optional`/`Union`/`\|`) of more than `tuple-return-max-elements` (2) positions, or returning a tuple display that long | `tuple[X, ...]`; dunders (`__reduce__`), whose shape the protocol fixes. Fix: a dataclass or `NamedTuple` |
-| A10 Raw vocabulary comparison | an added `==`/`!=` against, `in` over a tuple/list/set display of, or `case` pattern of, a string that is the value of a member of exactly one `Enum` under `vocabulary-roots` (`src`), in a module that names that enum (imports or defines it), when the other side reads as a member: its `.value`, or a name whose words end like the enum's (`status` or `run_status` for `RunStatus`) | a value two enums share, or one compared in a module that never names its enum: that is another vocabulary using the same word; a comparison with raw input (`raw`, `v`, `str(x)`): that is the conversion to the member. Fix: compare with the member; convert outside input once, where it enters |
+| A10 Raw vocabulary comparison | an added `==`/`!=` against, `in` over a tuple/list/set display of, or `case` pattern of, a string that is the value of a member of exactly one `Enum` under `vocabulary-roots` (`src` and `hyperloom`), in a module that names that enum (imports or defines it), when the other side reads as a member: its `.value`, or a name whose words end like the enum's (`status` or `run_status` for `RunStatus`) | a value two enums share, or one compared in a module that never names its enum: that is another vocabulary using the same word; a comparison with raw input (`raw`, `v`, `str(x)`): that is the conversion to the member. Fix: compare with the member; convert outside input once, where it enters |
 | A11 Hidden global write | an added `global` statement, or store into `globals()` | none (`nonlocal` is a closure, not module state). Fix: pass the value in and return the result, or keep the state on an object the caller owns |
 | A12 Pure forwarder | a new function (not a dunder, no decorator but `staticmethod`/`classmethod`) whose body is one `return` of a call passing exactly its own parameters (receiver aside) through unchanged | a call of a builtin (by its bare name), of a class (a factory), of `.get` (a table lookup) or of a method of a constant (`", ".join`); a call of one of the parameters; a decorated function (the decorator caches, registers or wraps); a method overriding one its base class (under `vocabulary-roots`) defines. Fix: call the target directly |
 | A12 Single-implementation abstraction | a new ABC or `Protocol` with exactly one implementation under `vocabulary-roots` (a subclass; for a protocol also a class defining all its methods), in the same package unit | an interface a lower unit declares for a higher one to implement. Fix: use the implementation until a second one exists |
 
-A10 is limited to the enum's own vocabulary on purpose: matched against every enum value in `src`, almost every hit in the tree was a dict field that uses the same word for another vocabulary (a `status` of `"failed"` or `"unknown"` read from a tool's JSON), not a bypassed enum; and the place that converts outside input to the member has to compare the raw string, so only a subject that already reads as the member is judged.
+A10 is limited to the enum's own vocabulary on purpose: matched against every enum value in those roots, almost every hit in the tree was a dict field that uses the same word for another vocabulary (a `status` of `"failed"` or `"unknown"` read from a tool's JSON), not a bypassed enum; and the place that converts outside input to the member has to compare the raw string, so only a subject that already reads as the member is judged.
 
 **Review triggers.** These are not gated; they are the point at which a reviewer asks for a split or for the reason the shape is right. One of them has a ceiling above it that a reviewer blocks on; see [Complexity ceiling](#complexity-ceiling).
 
@@ -147,7 +147,7 @@ Neither number identifies a problem on its own. A long function can be one promp
 Measure rather than argue:
 
 ```bash
-radon cc -s -n C src/hyperloom src/kernelforge
+radon cc -s -n C hyperloom/program/hyperloom
 ```
 
 Passing a trigger is not a merge blocker — it means the PR description says why, or the change splits. Passing the ceiling below is, and so is the `code-metrics` gate above.
@@ -163,7 +163,7 @@ The ceiling sits at twice the trigger because the trigger asks a question the ce
 Measure both sides — the head tree, and the same file at the merge base, since the verdict is a comparison:
 
 ```bash
-radon cc -s -n D <changed .py files under src/, tests excluded>
+radon cc -s -n D <changed .py files under hyperloom/, tests excluded>
 
 git show "$(git merge-base origin/main HEAD)":<path> > /tmp/base.py
 radon cc -s -n D /tmp/base.py
@@ -171,7 +171,7 @@ radon cc -s -n D /tmp/base.py
 
 The tree carried 124 units above 20 when the ceiling was introduced (2026-10-10). The ceiling is what stops that number growing; it is not a demand to pay the 124 down.
 
-CI now measures the ceiling: the `code-metrics` job (see [Size and complexity](#size-and-complexity)) applies exactly these two cases to every function in the files a PR touches under `src/` and `scripts/`, comparing the head with the merge base, so the units already above 20 there are its backlog. The `baseline-raise` label waives that CI check; review then accepts the override only when the PR description gives the reason the function stays above 20.
+CI now measures the ceiling: the `code-metrics` job (see [Size and complexity](#size-and-complexity)) applies exactly these two cases to every function in the files a PR touches under `src/`, `hyperloom/` and `scripts/`, comparing the head with the merge base, so the units already above 20 there are its backlog. The `baseline-raise` label waives that CI check; review then accepts the override only when the PR description gives the reason the function stays above 20.
 
 ### Module structure
 
@@ -191,7 +191,7 @@ from hyperloom... import local...
 ```
 
 - **`from __future__ import annotations`** — use in new modules for forward references and cleaner hints.
-- **Module docstring** — required for public modules under `src/hyperloom/`.
+- **Module docstring** — required for public modules under `hyperloom/program/hyperloom/`.
 - **Imports** — stdlib, then third party, then `hyperloom.*`, separated by blank lines. Some modules intentionally import after constants (see per-file `E402` ignores); do not reorder those without understanding the cycle.
 - **Constants** — `UPPER_SNAKE_CASE` at module level; prefix private constants with `_`.
 - **Types** — use modern syntax (`str | None`, `list[str]`, `collections.abc` for parameters). Prefer typed public APIs; `Any` only at boundaries (JSON, subprocess, LLM payloads).
@@ -202,35 +202,28 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 
 | Contract | Rule |
 |----------|------|
-| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `hosted` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb`, `experience_kb_service` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
-| `kf-no-hyperloom` | `kernelforge` imports nothing from `hyperloom`; what the two packages share lives in `hyperloom_common` |
-| `kf-evaluation-foundation` | `kernelforge.evaluation` imports no kernelforge product or entry package |
-| `kf-tools-foundation` | `kernelforge.utils` imports no other kernelforge package |
-| `kf-mcp-servers-light` | the stdio MCP server module (`knowledge.pr_knowledge.mcp_server`) does not reach `agent_backends`, `cli` or the forge-loop beyond its roles, so a server starts without the agent runtime or the iteration loop |
-| `common-is-leaf` | `hyperloom_common` imports nothing else from the project: it is the floor both shipped packages stand on |
-| `hl-common-is-leaf` | `hyperloom.common` imports nothing from the project but `hyperloom_common`, `kernelforge` included |
-| `kf-backends-independent` | `kernelforge.kernel_backends.*` packages do not import each other |
-| `kf-entry-protected` | every `hyperloom` package but `hyperloom.cli` and `hyperloom.hosted` does not import `kernelforge` directly; those two are the way in |
-| `kf-public-interfaces` | `hyperloom` imports a kernelforge package only through what its `__init__` exports (or `kernelforge.workflows.forge_loop.api` for the loop), never one of its modules |
+| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `hosted` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
+| `common-is-leaf` | `hyperloom_common` imports nothing else from the project |
+| `hl-common-is-leaf` | `hyperloom.common` imports nothing from the project but `hyperloom_common` |
 | `is-only-common` | `inference_suite` imports nothing from the project but `hyperloom_common` |
 | `is-public-interface` | `hyperloom` imports `inference_suite` only through its public modules: the package root, `contracts`, `argv`, `golden`, `server_log` and `frameworks` |
 | `is-layers` | `inference_suite.__main__` > `cli` > `run` > `load`, `eval`, `profile` > `runtime` > `telemetry` > `compose`, `golden_lookup` > `recipe`, `parser_check`, `framework_version` > `framework_probe`, `staging` > `client_env` > `contracts`, `aiperf_patch` > `golden`, `frameworks`, `pins`, `server_log` > `argv`: a module imports only from layers below it, and not from another module of its own layer |
-| `acyclic` | no import cycle between sibling packages anywhere under `hyperloom`, `hyperloom_common`, `kernelforge` or `inference_suite` |
+| `acyclic` | no import cycle between sibling packages anywhere under `hyperloom`, `hyperloom_common` or `inference_suite` |
 
-Imports inside functions count; imports under `if TYPE_CHECKING:` and test code do not. A new package under `kernelforge/kernel_backends/` is added to its independence list in the same PR, a new stdio MCP server module is added to the `kf-mcp-servers-light` sources, a new top-level kernelforge package or workflow under `kernelforge/workflows/` is added to the `kf-public-interfaces` list, and a new top-level `hyperloom` package is added to its layer of `hl-top-layers` and to the `kf-entry-protected` sources.
+Imports inside functions count; imports under `if TYPE_CHECKING:` and test code do not. A new top-level `hyperloom` package is added to its layer of `hl-top-layers` in the same PR.
 
-One contract carries the violations that existed when the gate landed, as exact `importer -> imported` lines under `ignore_imports`: `acyclic` lists the imports that break today's cycles. The baseline only shrinks. The contract fails on an `ignore_imports` line that no longer matches an import, so a PR that removes one of those imports deletes its line in the same commit. Do not add a line to get a new import through: move the code to the layer it belongs in, or invert the dependency (pass a callable or a protocol down instead of importing up). The baseline is per module pair, so another import between two modules already listed is not caught; do not lean on that.
+`acyclic` carries no baseline of existing violations: its `ignore_imports` hold the tests globs alone. Do not add a line there to get a new import through: move the code to the layer it belongs in, or invert the dependency (pass a callable or a protocol down instead of importing up).
 
 Run it locally without installing the project:
 
 ```bash
 pip install "import-linter==2.15"
-PYTHONPATH=src lint-imports --no-cache
+PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr lint-imports --no-cache
 ```
 
 ### Type checking (mypy)
 
-mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `src/hyperloom_common`, `src/hyperloom` and `src/inference_suite`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
+mypy runs in CI as the advisory `mypy` job in `lint.yml` (`continue-on-error`), over `hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom` and `hyperloom/tools/bench-config-mgr/inference_suite`. Its configuration is `[tool.mypy]` in `pyproject.toml`, which names the same trees, so a bare `mypy` checks what CI checks:
 
 ```bash
 pip install mypy
@@ -245,7 +238,7 @@ Guidelines:
 
 ### Security (Bandit)
 
-Bandit scans production code (`src/hyperloom_common`, `src/hyperloom`, `src/kernelforge`, `src/inference_suite` and `scripts/`) with `-c pyproject.toml`, which keeps the shipped sample kernels out. Tests are excluded. The CI job is advisory (`continue-on-error`).
+Bandit scans production code (`hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/tools/bench-config-mgr/inference_suite` and `scripts/`) with `-c pyproject.toml`. Tests are excluded. The CI job is advisory (`continue-on-error`).
 
 - `B101` (assert) is skipped repo-wide — asserts are allowed in tests and invariants.
 - Fix medium-and-higher findings before merge; do not add new `nosec` comments without a security review comment in the PR.
@@ -280,7 +273,7 @@ When you replace a test, carry its contract and failure-mode assertions across, 
 
 ## Shell scripts
 
-Shell scripts live under `scripts/`, `src/hyperloom/**/assets/`, and agent tool directories.
+Shell scripts live under `scripts/`, `hyperloom/program/hyperloom/**/assets/`, and agent tool directories.
 
 - Target bash unless the shebang says otherwise.
 - **Quote variable expansions** — most ShellCheck findings are `SC2086` (unquoted `$var`).

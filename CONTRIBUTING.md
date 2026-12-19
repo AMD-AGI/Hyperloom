@@ -25,7 +25,7 @@ This repository treats **documentation-only** pushes and pull requests the same 
 | **CodeQL** | [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml) | Does not start on **PR and push** (`paths-ignore`); the **weekly schedule** on the default branch still runs a full analysis |
 | **Ruff** (lint + format check) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`ruff check` / `ruff format --check` / `check_broad_suppress.py`; hard gate) | Runs (required check `ruff`) |
 | **import-linter** (architecture contracts) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`lint-imports` against [`.importlinter`](.importlinter); hard gate) | Skipped (job condition) |
-| **Byte-compile** (syntax check) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`python -m compileall` on the `src` packages) | Skipped (job condition) |
+| **Byte-compile** (syntax check) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`python -m compileall` on the packages) | Skipped (job condition) |
 | **Bandit** (medium+, production code) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (advisory `continue-on-error`) | Skipped (job condition) |
 | **Code metrics** | [`.github/workflows/code-metrics.yml`](.github/workflows/code-metrics.yml) (`scripts/code_metrics.py`; hard gate) | Runs (no `paths-ignore` and no job condition, so the `code-metrics` check always reports) |
 | **Pylint** (errors-only) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`pylint --errors-only` on `hyperloom.rounds`, `hyperloom.build_runtime`, `hyperloom.agents.quantization` and `inference_suite`; advisory `continue-on-error`) | Skipped (job condition) |
@@ -86,7 +86,7 @@ pre-commit run --all-files   # optional baseline after clone
 | **gitleaks** | Secret scan (mirrors `secret-scan.yml`) |
 | **codespell** | Typos in docs and comments |
 | **check-broad-suppress** | Unjustified `contextlib.suppress(Exception)`, which ruff's `BLE001` cannot see (mirrors `lint.yml`) |
-| **check-cli-references** | Commands in `**/SKILL.md`, the only files it reads, that name a module, `hyperloom` subcommand or `src/` script that does not exist |
+| **check-cli-references** | Commands in `**/SKILL.md`, the only files it reads, that name a module, `hyperloom` subcommand or script of a package that does not exist |
 | **import-linter** | Architecture contracts in `.importlinter` (mirrors `lint.yml`) |
 
 **Intentionally not in pre-commit** (too slow or environment-specific): full **pytest**/coverage, **Pylint**, **mypy**, **code-metrics**, **CodeQL**, and E2E pytest markers.
@@ -95,8 +95,8 @@ pre-commit run --all-files   # optional baseline after clone
 - Run the full test suite from the repo root:  
   `pytest`
 - To target a directory or file:  
-  `pytest src/hyperloom/rounds/tests`  
-  `pytest src/hyperloom/rounds/tests/test_grid_runner.py -k subset`
+  `pytest hyperloom/program/hyperloom/rounds/tests`  
+  `pytest hyperloom/program/hyperloom/rounds/tests/test_grid_runner.py -k subset`
 
 ### Coverage (source of truth)
 
@@ -110,7 +110,7 @@ Do not treat ad hoc local `pytest --cov=...` invocations or any other workflow a
 - Ruff:  
   `ruff check .`
 - Type checks (mypy):  
-  `mypy src/hyperloom`  
+  `mypy hyperloom/program/hyperloom`  
   Configuration lives in `[tool.mypy]` in `pyproject.toml`. CI runs mypy as an **advisory** job until the type-check backlog is reduced.
 - CI runs **Pylint** with **`--errors-only`** (fatal/error severity only, not style) on several first-party packages from [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (advisory `continue-on-error` today). Root **`[tool.pylint.main]`** in `pyproject.toml` holds minimal defaults (e.g. `jobs`); tighten or add message disables there as the backlog shrinks.
 
