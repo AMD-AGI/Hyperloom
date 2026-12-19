@@ -3244,6 +3244,35 @@ def test_a_gpu_type_this_machine_cannot_tell_must_be_given_before_anything_is_cr
     assert agent_cli == [] and not any(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize(
+    ("gfx", "label"), [("gfx950", "mi355x"), ("gfx1201", None)], ids=["known-target", "unknown-target"]
+)
+def test_a_card_named_by_its_family_alone_is_told_by_its_gfx_target(
+    gfx: str, label: str | None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    card = gpu_card.GpuCard("AMD Radeon Graphics", "75a3", gfx, 256, 294912, None, None)
+    monkeypatch.setattr(run_defaults, "machine_cards", lambda: (0,))
+    monkeypatch.setattr(gpu_card, "read_cards", lambda: [card])
+
+    if label is None:
+        with pytest.raises(ValueError, match="cannot be told from its card, AMD Radeon Graphics .*pass --gpu-type"):
+            run_defaults.ThisMachine().gpu_type()
+    else:
+        assert run_defaults.ThisMachine().gpu_type() == label
+        assert f"carries no model name; its GPU type is taken as '{label}'" in caplog.text
+
+
+def test_a_card_named_by_its_board_is_told_without_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    card = gpu_card.GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, None, None)
+    monkeypatch.setattr(run_defaults, "machine_cards", lambda: (0,))
+    monkeypatch.setattr(gpu_card, "read_cards", lambda: [card])
+
+    assert run_defaults.ThisMachine().gpu_type() == "mi355x"
+    assert "carries no model name" not in caplog.text
+
+
 @pytest.mark.usefixtures("ready_environment")
 def test_a_hosted_measurement_reads_no_gpu_type_off_this_machine(
     handed: Started, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

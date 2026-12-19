@@ -88,6 +88,44 @@ def test_canonical_id_basenames_path_style_model() -> None:
     assert cid_path == cid_bare
 
 
+_QWEN_SNAPSHOT = "/mnt/hf_cache/models--Qwen--Qwen3-14B-FP8/snapshots/9a283b4a5efbc09ce247e0ae5b02b744739e525a"
+_DEEPSEEK_SNAPSHOT = (
+    "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6"
+)
+
+
+def _model_segment(model: str) -> str:
+    return recipe_canonical_id(
+        RecipeIdentity(model=model, hardware="mi355x", framework_name="vllm", framework_version="v", precision="fp8")
+    ).split(":")[1]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        (_QWEN_SNAPSHOT, "qwen3-14b-fp8"),
+        (f"{_QWEN_SNAPSHOT}/", "qwen3-14b-fp8"),
+        ("Qwen/Qwen3-14B-FP8", "qwen3-14b-fp8"),
+        ("/shared_nfs/hyperloom/models/Qwen3-14B-FP8", "qwen3-14b-fp8"),
+        ("Qwen3-14B-FP8", "qwen3-14b-fp8"),
+        (_DEEPSEEK_SNAPSHOT, "deepseek-v4.1-flash"),
+        ("/scratch/checkpoints/my-finetune", "my-finetune"),
+    ],
+)
+def test_canonical_id_names_a_hugging_face_cache_snapshot_by_its_repo(model: str, expected: str) -> None:
+    """A hub-cache snapshot's basename is a commit hash; the id names the repo, as its hub id or a local copy does."""
+    assert _model_segment(model) == expected
+
+
+def test_canonical_id_names_a_local_checkpoint_by_its_path_not_its_config(tmp_path) -> None:
+    """A checkpoint that keeps its base model's ``_name_or_path`` is still filed under its own directory name."""
+    checkpoint = tmp_path / "my-finetune"
+    checkpoint.mkdir()
+    (checkpoint / "config.json").write_text('{"_name_or_path": "Qwen/Qwen3-14B-FP8"}', encoding="utf-8")
+
+    assert _model_segment(str(checkpoint)) == "my-finetune"
+
+
 def test_canonical_id_is_keyword_only() -> None:
     """Positional args must raise ``TypeError`` — prevents accidental re-ordering."""
     # Splat a runtime-built arg list to keep the positional drift a runtime check.

@@ -32,13 +32,16 @@ def _is_hf_repo_id(raw: str) -> bool:
 def hf_cache_repo_id(model: str | Path | None) -> str | None:
     """The ``org/repo`` (or bare ``repo``) a Hugging Face hub cache snapshot path names; ``None`` for any other value.
 
-    A snapshot path ends at ``models--org--repo/snapshots/<commit>`` (a trailing ``/`` allowed). Read from the path
-    alone, so the path need not exist on this host and nothing under it is opened.
+    The path ends at ``models--org--repo/snapshots/<commit>`` or at ``models--org--repo`` (a trailing ``/`` allowed);
+    a ``models--*`` directory higher up names nothing. Read from the path alone, so the path need not exist on this
+    host and nothing under it is opened.
     """
     raw = ("" if model is None else str(model)).strip()
     parts = Path(raw).parts
     if len(parts) >= 3 and parts[-2] == "snapshots" and parts[-3].startswith(_HF_CACHE_PREFIX):
         return _identity_leaf(parts[-3])
+    if parts and parts[-1].startswith(_HF_CACHE_PREFIX):
+        return _identity_leaf(parts[-1])
     return None
 
 

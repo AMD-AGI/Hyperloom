@@ -58,8 +58,8 @@ def test_a_relative_directory_shaped_like_a_repo_id_is_no_repo_id(tmp_path, monk
     ("model", "expected"),
     [
         ("/mnt/hf_cache/models--Qwen--Qwen3-14B-FP8/snapshots/9a283b4a", "Qwen/Qwen3-14B-FP8"),
+        ("/mnt/hf_cache/models--Qwen--Qwen3-14B-FP8", "Qwen/Qwen3-14B-FP8"),
         ("hub/models--gpt2/snapshots/abc/", "gpt2"),
-        ("/mnt/hf_cache/models--Qwen--Qwen3-14B-FP8", None),
         ("/data/models--archive/Qwen3-8B", None),
         ("/data/models--archive/Llama-3.1-8B", None),
         ("/mnt/hf_cache/models--deepseek-ai--DeepSeek-R1/snapshots/abc/mxfp4/DeepSeek-R1-MXFP4", None),
