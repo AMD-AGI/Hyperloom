@@ -26,6 +26,8 @@ from hyperloom.cli.options import build_parser
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"
 DEMOS = ("hyperloom-qwen3-8b-3h", "hyperloom-qwen3-14b-fp8-12h", "hyperloom-custom-advanced")
+#: Where a checkout keeps the demo skills the package installs.
+DEMO_SKILLS = REPO_ROOT / "examples" / "program"
 #: The multi-branch commands the skill runs: ``hyperloom run``, ``final-only`` and ``review`` hand over to the first three.
 COMMANDS = ("run", "final-only", "review", "conc-sweep")
 #: Options of the other programs the skill runs: ``docker run`` for the container, ``docker ps`` in the GPU probe, and
@@ -62,7 +64,7 @@ def test_every_option_in_the_skill_is_accepted() -> None:
 
 @pytest.mark.parametrize("demo", DEMOS)
 def test_each_demo_preset_parses_as_run_options(demo: str) -> None:
-    (block,) = _RUN_FLAGS_BLOCK.findall((REPO_ROOT / "examples" / demo / "SKILL.md").read_text(encoding="utf-8"))
+    (block,) = _RUN_FLAGS_BLOCK.findall((DEMO_SKILLS / demo / "SKILL.md").read_text(encoding="utf-8"))
     printed = subprocess.run(
         ["bash", "-c", block + '\nprintf "%s\\0" "${RUN_FLAGS[@]}"'],
         env={"PATH": "/usr/bin:/bin", "FRAMEWORK": "vllm"},

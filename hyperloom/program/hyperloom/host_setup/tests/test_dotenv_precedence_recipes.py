@@ -28,11 +28,11 @@ from hyperloom_common.llm.llm_config import DEFAULT_OPENAI_BASE_URL
 PKG_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = checkout_of(Path(__file__).resolve().parents[2])
 # ATOM is a framework option of the 12h demo; its procedure lives in that skill's "## ATOM" section.
-ATOM_DOC = REPO_ROOT / "examples" / "hyperloom-qwen3-14b-fp8-12h" / "SKILL.md"
+ATOM_DOC = REPO_ROOT / "examples" / "program" / "hyperloom-qwen3-14b-fp8-12h" / "SKILL.md"
 SETUP_DOC = REPO_ROOT / "hyperloom" / "skills" / "hyperloom-setup" / "SKILL.md"
 # The launch skill every demo hands its preset to.
 RUN_DOC = REPO_ROOT / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"
-PRESET_DOCS = (REPO_ROOT / "examples" / "hyperloom-qwen3-8b-3h" / "SKILL.md", ATOM_DOC)
+PRESET_DOCS = (REPO_ROOT / "examples" / "program" / "hyperloom-qwen3-8b-3h" / "SKILL.md", ATOM_DOC)
 
 # The wheel installs both skills; examples/ only exists in a source checkout.
 RECIPE_DOCS = (RUN_DOC, ATOM_DOC)

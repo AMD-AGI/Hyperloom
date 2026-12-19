@@ -45,7 +45,7 @@ Always do this before involving Hyperloom. It separates "my benchmark is broken"
 from "my Hyperloom invocation is wrong", and it takes seconds:
 
 ```bash
-cd examples/custom-workload
+cd examples/program/custom-workload
 RESULT_DIR=/tmp/example-run ./custom_mi300x.sh
 cat /tmp/example-run/inferencex_result.json
 ```
@@ -86,7 +86,7 @@ there:
 ```bash
 export HYPERLOOM=/path/to/your/Hyperloom/clone
 
-cp -r "$HYPERLOOM/examples/custom-workload" ~/custom-workload-run
+cp -r "$HYPERLOOM/examples/program/custom-workload" ~/custom-workload-run
 
 python3 -m hyperloom run \
     --workload scriptable \
@@ -101,7 +101,7 @@ python3 -m hyperloom run \
 
 The benchmark lives in the scripts directory, so `--framework-path` only has to
 pass the checkout rules of
-[Optimize a custom workload](../../docs/how-to/optimize-custom-workload.md#the-code-checkout):
+[Optimize a custom workload](../../../docs/how-to/optimize-custom-workload.md#the-code-checkout):
 the top of a clean git checkout with a remote, holding neither the scripts
 directory, the session directory nor the Python environment. The session
 snapshots it at start and never writes to it. No checkpoint names this

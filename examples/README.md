@@ -158,9 +158,9 @@ is written in `docker` mode, the setup skill offers a model demo run
 and hands off to the matching demo skill. Pick a preset or the advanced custom
 run:
 
-- [`3h`](hyperloom-qwen3-8b-3h/SKILL.md) — Qwen3-8B, short run; best for a first
+- [`3h`](program/hyperloom-qwen3-8b-3h/SKILL.md) — Qwen3-8B, short run; best for a first
   end-to-end check.
-- [`12h`](hyperloom-qwen3-14b-fp8-12h/SKILL.md) — Qwen3-14B-FP8, medium-length FP8
+- [`12h`](program/hyperloom-qwen3-14b-fp8-12h/SKILL.md) — Qwen3-14B-FP8, medium-length FP8
   run on SGLang, vLLM or ATOM. For ATOM it follows its ATOM section, using the
   user's selected `docker` or `baremetal` mode from setup; if no mode is selected,
   ask before continuing. `baremetal` uses the development machine's ATOM/ROCm
@@ -168,7 +168,7 @@ run:
   Docker); setup verifies an existing ATOM with `--install-framework none
   --frameworks atom --require-frameworks` or, with approval, installs it with
   `--install-framework atom`.
-- [`custom advanced`](hyperloom-custom-advanced/SKILL.md) — user-selected model,
+- [`custom advanced`](program/hyperloom-custom-advanced/SKILL.md) — user-selected model,
   framework, TP/EP, concurrency, ISL/OSL, precision, budget, and advanced
   `hyperloom run` flags.
 
@@ -199,7 +199,7 @@ The fixed demo skill is still a preset workload. Replacing the model path does n
 automatically retune tensor parallelism, concurrency, input/output lengths,
 precision, or the run budget. If the custom model is much larger, smaller, or
 uses a different architecture than the preset model, use
-[`custom advanced`](hyperloom-custom-advanced/SKILL.md) to choose the model,
+[`custom advanced`](program/hyperloom-custom-advanced/SKILL.md) to choose the model,
 framework, TP/EP, CONC, ISL/OSL, precision, budget, and other `hyperloom run`
 flags explicitly.
 

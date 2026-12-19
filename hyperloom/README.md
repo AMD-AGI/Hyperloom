@@ -24,6 +24,8 @@ Beside this directory, in `examples/`:
 | --- | --- |
 | [`examples/agentx/`](../examples/agentx/README.md) | The data and the launch files the bench is used with: the recorded answers its tests read, and an example of an operator's launch file |
 | [`examples/workflow-defs/`](../examples/workflow-defs/README.md) | Workflow definitions: flow files for `hyperloom workflow run` |
+| [`examples/program/`](../examples/program/README.md) | What a session of the program is started with: the demo skills the package installs, a workload of your own to copy, and a launch file for a component agent |
+| [`examples/skills/`](../examples/skills/hyperloom-workload-optimizer/SKILL.md) | The example skill a catalog reads from this repository |
 
 ## What does not change
 

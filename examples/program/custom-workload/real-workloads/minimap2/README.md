@@ -1,6 +1,6 @@
 # minimap2 — a real workload adapter
 
-The sibling `examples/custom-workload/` teaches the contract with a toy benchmark. This is the same
+The sibling `examples/program/custom-workload/` teaches the contract with a toy benchmark. This is the same
 contract wrapped around a real one: **minimap2**, the long-read genomics aligner, running its GPU
 chaining path on AMD Instinct.
 

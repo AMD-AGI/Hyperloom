@@ -123,7 +123,9 @@ def test_what_is_three_folders_down_or_inside_a_package_is_no_package_of_the_che
     assert package_roots(tree) == (tree / "hyperloom" / "program",)
 
 
-@pytest.mark.parametrize("folder", ["examples", "examples/agentx", "examples/custom-workload", "examples/agentx/more"])
+@pytest.mark.parametrize(
+    "folder", ["examples", "examples/agentx", "examples/program/custom-workload", "examples/agentx/more"]
+)
 def test_no_folder_of_examples_is_a_folder_of_packages(tmp_path: Path, folder: str) -> None:
     # The rule names no folder of examples: what examples holds is no package of the checkout.
     tree = _checkout(tmp_path / "tree", {"hyperloom_common": "hyperloom/libs"})

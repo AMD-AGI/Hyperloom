@@ -393,8 +393,8 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
         help=(
             "The session's base launch, a local file: a shell launch script, or a base launch record"
             " (hyperloom-base-launch/1) frozen by another session, which is frozen without reading any recipe source"
-            " (examples/multibranch-agent-launch). It wins over every recipe source; omitted, the base comes from"
-            " InferenceX, then the framework's cookbook, then the default table. Every component agent is"
+            " (examples/program/multibranch-agent-launch). It wins over every recipe source; omitted, the base comes"
+            " from InferenceX, then the framework's cookbook, then the default table. Every component agent is"
             " served the frozen base. Not the --reference directories the specialists read."
         ),
     )
@@ -619,7 +619,7 @@ def _add_agent_start_options(run: argparse.ArgumentParser) -> None:
         metavar=FILE_METAVAR,
         help=(
             "For a component agent: the launch an AgentX recipe's adds to (server_flags, server_env,"
-            " model_name; examples/multibranch-agent-launch), served instead of the session's frozen base,"
+            " model_name; examples/program/multibranch-agent-launch), served instead of the session's frozen base,"
             " which the component agents are served without it. A base launch record is given as --reference-script."
         ),
     )

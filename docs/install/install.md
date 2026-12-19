@@ -265,10 +265,10 @@ has been written in `docker` mode, the setup skill offers a model demo run
 and hands off to the matching demo skill. Choose a fixed preset or the advanced
 custom run:
 
-- [`3h`](../../examples/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short run; best for a
+- [`3h`](../../examples/program/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short run; best for a
   first end-to-end check.
-- [`12h`](../../examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md): Qwen3-14B-FP8, medium-length FP8 run.
-- [`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md): user-selected
+- [`12h`](../../examples/program/hyperloom-qwen3-14b-fp8-12h/SKILL.md): Qwen3-14B-FP8, medium-length FP8 run.
+- [`custom advanced`](../../examples/program/hyperloom-custom-advanced/SKILL.md): user-selected
   model, framework, TP/EP, concurrency, ISL/OSL, precision, budget, and advanced
   `hyperloom run` flags.
 
@@ -296,7 +296,7 @@ The fixed demo skill is still a preset workload. Replacing the model path does n
 automatically retune tensor parallelism, concurrency, input/output lengths,
 precision, or the run budget. If the custom model is much larger, smaller, or
 uses a different architecture than the preset model, use
-[`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md) to choose
+[`custom advanced`](../../examples/program/hyperloom-custom-advanced/SKILL.md) to choose
 the model, framework, TP/EP, CONC, ISL/OSL, precision, budget, and other
 `hyperloom run` flags explicitly.
 

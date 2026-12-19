@@ -169,7 +169,11 @@ RESOLVED = {
 }
 #: The repository's template of a launch file.
 TEMPLATE = (
-    checkout_of(Path(__file__).resolve().parents[2]) / "examples" / "multibranch-agent-launch" / "launch.template.json"
+    checkout_of(Path(__file__).resolve().parents[2])
+    / "examples"
+    / "program"
+    / "multibranch-agent-launch"
+    / "launch.template.json"
 )
 
 

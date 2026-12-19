@@ -999,6 +999,7 @@ def test_an_unfilled_template_is_a_usage_error(tmp_path: Path) -> None:
     template = (
         checkout_of(Path(__file__).resolve().parents[1])
         / "examples"
+        / "program"
         / "multibranch-agent-launch"
         / "launch.template.json"
     )
