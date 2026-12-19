@@ -260,6 +260,8 @@ class LocalCards:
             boot_budget_sec=setup.workload.boot_budget_sec,
             framework_configs=str(image_configs()),
             tests_end_by=self.tests_end_by,
+            # A hosted grant can place its measurements on local cards too.
+            share_cards=False if self.tests_end_by is not None else None,
             operator_reads=None if operator is None else operator.host_reads(),
             operator_checkout=None if operator is None else operator.framework_path,
         )
@@ -697,7 +699,7 @@ def _lend_dev_sandboxes(
         return None
     from hyperloom.specialist.dev_sandbox import DevLeases, DevLimits, register_dev_sandbox_tools
 
-    limits = DevLimits(cap=setup.dev_leases, cards=sandboxes.dev_cards)
+    limits = DevLimits(cap=setup.dev_leases, cards=sandboxes.dev_cards, shared=toolbox.lease_shares())
     leases = DevLeases(toolbox, sandboxes.dev, blackboards, limits=limits)
     register_dev_sandbox_tools(mcp, leases=leases, home=asyncio.get_running_loop())
     return leases
@@ -849,6 +851,29 @@ def specialist_env(workload: Workload, backend: AgentBackend) -> dict[str, str]:
     return env
 
 
+def _specialist_role(wiring: SessionWiring) -> str:
+    """Describe the actual dev lease policy, including whether a test can interrupt Forge."""
+    from hyperloom.specialist.prompts import RoleServer, role_prompt
+
+    setup = wiring.setup
+    framework = setup.workload.framework
+    limits = wiring.dev_leases.limits if wiring.dev_leases else None
+    return role_prompt(
+        _role_workload(setup.workload, setup.source_changes),
+        references=setup.references,
+        server=RoleServer(
+            wiring.base,
+            (framework,),
+            setup.layout.toolbox,
+            torch_profiled(framework),
+            wiring.measurement.pins,
+            shared_card=limits.shared if limits else False,
+        ),
+        dev_leases=limits.cap if limits else 0,
+        native=wiring.native,
+    )
+
+
 def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
     """Sessions that run ``command`` for every branch's specialist, in a worktree of the workload's framework, and
     each branch's third-party agent in a sandbox leased from the session's toolbox (``wiring.agent_sandboxes``), given
@@ -865,22 +890,12 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         from hyperloom.specialist.agent_sessions import AgentSessions, with_agents
         from hyperloom.specialist.component_agent import served_on
         from hyperloom.specialist.model_sessions import model_sessions
-        from hyperloom.specialist.prompts import RoleServer, role_prompt
         from hyperloom.specialist.worktree import SourceBase, with_optional_aiter
 
         layout, workload = wiring.setup.layout, wiring.setup.workload
-        profiled = torch_profiled(workload.framework)
         agent = AgentSetup(
             command=command,
-            role=role_prompt(
-                _role_workload(workload, wiring.setup.source_changes),
-                references=wiring.setup.references,
-                server=RoleServer(
-                    wiring.base, (workload.framework,), layout.toolbox, profiled, wiring.measurement.pins
-                ),
-                dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
-                native=wiring.native,
-            ),
+            role=_specialist_role(wiring),
             env=specialist_env(workload, command.cli),
             runner=local_runner(layout.logs),
             tokens=wiring.tokens,
@@ -890,7 +905,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
             dev_leases=wiring.dev_leases,
             readable=specialist_readable(wiring.setup.references, workload, wiring.base, layout.root),
             lease_area=_lease_area(wiring),
-            profiled=profiled,
+            profiled=torch_profiled(workload.framework),
         )
         open_sessions = partial(
             model_sessions,

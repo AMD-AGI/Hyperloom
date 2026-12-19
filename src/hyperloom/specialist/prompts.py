@@ -44,7 +44,7 @@ from hyperloom.specialist.native_discovery import (
     gpu_kernel_dirs,
     native_discovery,
 )
-from hyperloom.specialist.prompt_rules import BASH_KILL_SAFETY_PREAMBLE
+from hyperloom.specialist.prompt_rules import BASH_KILL_SAFETY_PREAMBLE, LONG_LEASE, SHARED_LEASE
 from hyperloom.contracts.branch_log import BranchLogType
 from hyperloom.contracts.fork import RepairRequest
 from hyperloom.contracts.blackboard.records import BranchLogRecord, InboxItem
@@ -526,14 +526,14 @@ _DEV_SANDBOX = (
     "only on the ports the lease names, and write under the lease's root, never in your worktree. Release it with "
     "dev_sandbox_release as soon as you are done: the runtime takes it back when it expires, sits idle or tests "
     "queue for cards. When a lease is refused, submit the full test instead of waiting.\n\n"
-    "Forge, a kernel optimizer you may call on a hot kernel, runs for hours: lease it with term=long (up to 6 h, kept "
-    "while its process runs). forge-fuse finds a fusion in the code by itself, or around a kernel you name, from a "
+    "Forge, a kernel optimizer you may call on a hot kernel, runs for hours: lease it with term=long ({term}). "
+    "forge-fuse finds a fusion in the code by itself, or around a kernel you name, from a "
     "decode trace without CUDA graphs; forge-fuse checks its fusion by serving the model at the session's TP: lease "
     "it that many cards. forge-loop rewrites one kernel you name (to FlyDSL, to assembly, or HIP to HIP, "
     "with --kernel-backend) and forge-rewrite-by-flydsl ports one to FlyDSL. Run them as `python -m kernelforge.cli "
     "<command>` (--help lists the options) with dev_sandbox_start, on a copy of your worktree under the lease's root "
     "(git worktree add there; Forge commits and switches branches in its workspace, so never point it at your own "
-    "worktree), with a deadline before the lease ends. While it runs, go on with other work. When it ends, apply its "
+    "worktree), with a deadline before the lease ends. While it runs, {work}. When it ends, apply its "
     "patch to your worktree (git apply), add the environment flag that enables the result to your test's envs, and "
     "submit_test: Forge's own timings never enter the gate. Run it again on top of a result to go further."
 )
@@ -742,13 +742,14 @@ class RoleServer:
     ``test_outputs`` the directory a test result's ``output_dir`` is relative to, which a role with a component built
     from its checkout names, ``profiled`` whether the server runs under a profiler: one that does not is told that its
     profile steps read the step budget instead, ``pins`` the server flags the session holds fixed, which a role is told
-    so that it spends no test on a recipe that changes one."""
+    so that it spends no test on a recipe that changes one. ``shared_card`` makes even long leases interruptible."""
 
     base: ServerBase | None = None
     components: Sequence[str] = ()
     test_outputs: Path | None = None
     profiled: bool = True
     pins: ServerPins = ServerPins()
+    shared_card: bool = False
 
 
 def role_prompt(
@@ -772,7 +773,8 @@ def role_prompt(
     named = " ".join(workload.named.split())
     if not named:
         raise ValueError("a specialist's role names the workload its session optimizes")
-    gpu_rule = _DEV_SANDBOX if dev_leases > 0 else _NO_GPU
+    term, work = SHARED_LEASE if server.shared_card else LONG_LEASE
+    gpu_rule = _DEV_SANDBOX.format(term=term, work=work) if dev_leases > 0 else _NO_GPU
     checkouts = _laid_over(server.components, CHECKOUT_BASE)
     role = _ROLE.format(
         workload=named,
@@ -1131,7 +1133,8 @@ def prompt_versions() -> dict[str, str]:
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
-    settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, _PINS, *_HOLDS.values(), *agentx)
+    settings = (_DEV_SANDBOX, *LONG_LEASE, *SHARED_LEASE, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, _PINS)
+    settings += (*_HOLDS.values(), *agentx)
     settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _SCRIPTABLE_LEVERS, _POWER_BAR, _POWER_BLOCKED)
     settings += astuple(_operator_script_grading(0.0))
     texts = {
