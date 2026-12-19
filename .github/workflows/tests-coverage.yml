@@ -33,7 +33,7 @@ on:
   # PRs run via ``pull_request``; ``push`` is scoped to ``main`` so a same-repo
   # PR does not double-trigger (one run per event class).
   push:
-    branches: [main, "Hyperloom2.0-beta1*"]
+    branches: [main]
   pull_request:
 
 # Cancel superseded runs for the same ref (newest push/PR sync wins).
