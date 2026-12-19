@@ -34,7 +34,8 @@ it.
   contributor skills run to ask whether an upstream pull request is in a tree is `python scripts/pr_inclusion.py`.
   Entries of the 1.3.0 release speak of KernelForge's own commands, files and variables (`kernelforge ...`,
   `forge-loop`, `forge-fuse`, `gemm-tune`, `FORGE_*`, `KERNELFORGE_*`): they describe changes made before it left
-  the tree, and apply to nothing in this release.
+  the tree, and apply to nothing in this release. `KNOWLEDGE_STORE_MODE` is not read: a session's Recipe KB is the
+  KB Store's when `KB_STORE_URL` and `KB_STORE_TOKEN` are both set, and one alone is refused.
 - **The Experience KB is removed.** **Breaking** for a workspace that had one on, and for a script that calls its
   commands. A session reads and writes no Experience KB: a specialist's brief no longer lists other sessions' tests
   (the `prior` leads, and the lessons marked `prior` and `to re-verify`) or past sessions' learnings read from it,

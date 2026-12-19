@@ -49,6 +49,9 @@ LEGS = {
 # STUB_SETUP=no-install reports completion without that installer line;
 # STUB_SETUP=quoted only quotes the completion line in a sentence declining to
 # report it; STUB_SETUP=backticked prints the line wrapped in backticks. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
+# writes, later and with a future mtime, another run's session under the same root.
+# Every turn appends its background-task switch and CLAW_SESSION_ID to turns.log.
+# A --session-id used before is refused, as claude refuses it.
 STUB_CLAUDE = r"""#!/usr/bin/env bash
 # run-leg.sh probes --version before it enters the workspace, so that call must not write .env into the caller's cwd.
 [ "${1:-}" = --version ] && { echo "stub-claude 0.0.0"; exit 0; }
