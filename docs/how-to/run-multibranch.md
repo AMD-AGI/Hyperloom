@@ -687,8 +687,8 @@ server arguments and environment variables: one that fits where no patch and no 
   the entries, since the environment would hold what no recipe of the session carries.
 - **Resume:** the manifest records the setting, so `run --resume` continues the session held to it; `--resume` takes no
   `--no-source-changes` beside it.
-- **RSI archive:** the session reads the archive as any other, and CLOSE leaves nothing of it there: no search tree,
-  lesson or judge decision, each step reported `skipped` with the reason
+- **RSI archive:** the session reads the archive as any other, and CLOSE leaves nothing of it there: no search tree
+  or lesson, each step reported `skipped` with the reason
   `started_with_no_source_changes`. The archive's readers pool sessions by workload kind, and such a session's gains,
   stalls and stops are those of settings alone, so sessions that keep source changes would read it as a peer. The Recipe KB is written as for any session.
 - **Not covered:** the file rule asks about this session's directory alone. A setting that names a file anywhere
@@ -747,8 +747,7 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   `HYPERLOOM_RUNNER_CACHE` names, else `runner-cache` in the leg's own `USER_DATA_PATH`.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
-  already chose in FINAL, failed in PRELUDE or recorded no baseline, was measured in a hosting platform's sandboxes
-  (an `MB-runner-source` directory an earlier release's hosted run left), was to stop once its map was made, or already
+  already chose in FINAL, failed in PRELUDE or recorded no baseline, was to stop once its map was made, or already
   spent the GPU hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
   `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
   positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v`,
