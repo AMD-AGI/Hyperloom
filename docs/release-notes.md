@@ -22,6 +22,18 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+### Resolved Issues
+
+- **`hyperloom setup`, `check` and the session commands start in a clean Python.** In a workspace where the wheel
+  was installed with `pip install ... --target .` into a Python without PyYAML or packaging, `hyperloom setup` and
+  `hyperloom check` exited with `ModuleNotFoundError: No module named 'yaml'` before doing anything: setup imports
+  `preflight_env` and check imports the KFD topology reader, and both reach the rule pack, which imports `yaml`.
+  `hyperloom run`, `final-only`, `review`, `inspect`, `enablement` and `conc-sweep` exited the same way even for
+  `--help`, and with PyYAML present on `No module named 'packaging'`, which they import on load to parse versions and
+  specifiers. 1.3.0 failed the same way; in 1.2.1, setup and check started, but the session commands failed the same
+  way. `PyYAML>=6.0` and `packaging>=23.0` are now base dependencies, so `pip install` brings them along with the
+  wheel. See [Upgrade](reference/upgrade.md#recommended-pyyaml-and-packaging-are-base-dependencies).
+
 ## Hyperloom 1.3.0 release
 
 ### Release notes

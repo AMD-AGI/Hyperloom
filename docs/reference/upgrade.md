@@ -43,6 +43,20 @@ host the CLI defaults to `session/` under the current directory instead. Prefer
 
 ---
 
+## Upgrading from 1.3.0
+
+### Recommended: PyYAML and packaging are base dependencies
+
+`PyYAML>=6.0` and `packaging>=23.0` are now dependencies of the package itself, beside `cryptography>=42`, so `pip
+install hyperloom-inference_optimizer` installs them and a `pip install --target` workspace gains them. The `[forge]`
+extra no longer lists PyYAML. Before, a workspace installed with `pip install ... --target .` into a Python without
+them could not run `hyperloom setup` or `hyperloom check`: both exited with `ModuleNotFoundError: No module named
+'yaml'`, because they import the rule pack, which imports `yaml`, before installing anything. `hyperloom run`,
+`final-only`, `review`, `inspect`, `enablement` and `conc-sweep` exited the same way even for `--help`, and with PyYAML
+present on `No module named 'packaging'`, which they import on load to parse versions and specifiers (1.3.0 failed the
+same way). An install that passes `--no-deps` must now provide PyYAML and packaging itself, as it already provides
+`cryptography`.
+
 ## Upgrading from 1.2.1
 
 ### Required: `hyperloom optimize` is removed; sessions are started with `hyperloom run`
@@ -2338,7 +2352,7 @@ Nothing asks a PrimaTune service for launch proposals.
 Nothing imported what they installed (`libcst`, `patch-ng`; `claude-agent-sdk`, which `[llm]` carries). Drop them from
 `pip install` lines; pip only warns about an extra the package does not provide. `[forge]` no longer installs
 `anthropic`, and `[test]` no longer installs `libcst`, `patch-ng`, `respx` or `requests`. Replace `[runtime]` with
-`[llm,forge]`, what `install.sh` installs; `[forge]` carries the PyYAML `[runtime]` added.
+`[llm,forge]`, what `install.sh` installs; the PyYAML `[runtime]` added comes with the package itself.
 
 ### Optional: the quick-start image build context is removed
 

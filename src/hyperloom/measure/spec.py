@@ -710,12 +710,8 @@ def _replace_paths(value: Any) -> Any:
 
 
 def _load_yaml(text: str) -> Any:
-    try:
-        import yaml
-    except ModuleNotFoundError as exc:
-        raise DocumentError(
-            "the spec fingerprint needs PyYAML: install hyperloom-inference_optimizer[forge] or [runner]"
-        ) from exc
+    import yaml
+
     try:
         value = yaml.safe_load(text)
     except yaml.YAMLError as exc:

@@ -720,19 +720,22 @@ fi
 ensure_inference_optimizer() {
   if [ "$HYPERLOOM_PACKAGED_INSTALL" -eq 1 ]; then
     log "ensuring inference_optimizer runtime deps (packaged install)"
-    # The bare wheel's one base dep is cryptography, so the other runtime deps
-    # are installed here. The parent package imports with no
-    # third-party dep, so this import check runs before the pip install below.
+    # The bare wheel's base deps are PyYAML and packaging, so the other runtime
+    # deps are installed here. The parent package imports with the base deps
+    # alone, so this import check runs before the pip install below.
     "$PYTHON" - <<'PY' || die "hyperloom.host_setup not importable from installed wheel"
 import hyperloom.host_setup  # noqa: F401
 PY
     if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
-      # The bare wheel's one base dep is cryptography, so the runtime set is
-      # installed here: `llm` (the agents' LLM backends; openai-codex is the agent
-      # runtime an OpenAI-only deployment needs to run at all) and `forge` (the
-      # built-in kernel-opt agent, which ships in this wheel and used to be
-      # installed separately from a KernelForge checkout, and which pulls
-      # `llm` itself). PyYAML rides in on `forge`.
+      # The bare wheel's base deps are PyYAML and packaging, so the runtime set
+      # is installed here: `llm` (the agents' LLM backends, openai-codex being
+      # the agent runtime an OpenAI-only deployment needs to run at all, and
+      # cryptography, which signs and checks the measurement results) and
+      # `forge` (the built-in kernel-opt agent, which ships in this wheel and used
+      # to be installed separately from a KernelForge checkout, and which pulls
+      # `llm` itself). $PYTHON installs them into its own environment, not the
+      # `--target` workspace, which another Python may have filled: compiled
+      # packages such as cryptography only load in the Python they were built for.
       #
       # Named by EXTRA, not by a hand-copied pin list. The list this replaces
       # restated seven specifiers from pyproject.toml with no sync mechanism:
