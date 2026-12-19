@@ -33,7 +33,6 @@ import math
 import os
 from collections.abc import Awaitable
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -83,7 +82,7 @@ from hyperloom.scheduling.agent_plans import (
     keep_map,
 )
 from hyperloom.scheduling.branches import BranchControl
-from hyperloom.scheduling.budget import ExploreCap, HardStop, SessionBudget, budget_seconds
+from hyperloom.scheduling.budget import HardStop, SessionBudget, budget_seconds
 from hyperloom.scheduling.budget import explore_gpu_seconds
 from hyperloom.scheduling.checkpoint_tally import CheckpointScope
 from hyperloom.scheduling.close import CloseReport, Closer
@@ -143,7 +142,6 @@ from hyperloom.scheduling.resumption import ResumeDeadline, recorded_baseline
 from hyperloom.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
 from hyperloom.session.settings import PlaybookMode, RunSettings
 from hyperloom.scheduling.stops import (
-    COMPLETED_REASONS,
     TOOLBOX_CLOSE_SECONDS,
     SessionStopper,
     SessionStopReason,
@@ -222,7 +220,6 @@ class Session:
         self._prelude: PreludeResult | None = None
         self._map_shares: tuple[RootShares | None] | None = None
         self._explore_end = math.inf
-        self._explore_cap: ExploreCap | None = None  # given by run or resume
         peers = peer_factory(self._peer_setup(desk, services))
         context = SchedulerContext(
             self._layout,
@@ -256,7 +253,7 @@ class Session:
         self._open_llm_roles(services)
         self._similarity = BranchSimilarity(peers.repo, self._roster)
         self._events = SessionEvents(self._blackboard, self._decisions, profiler, peers.toolbox, settings.workload)
-        self._selector = FinalSelector(checks, settings.workload, final_quota(settings.caps).global_concurrency)
+        self._selector = FinalSelector(checks, settings.workload)
         self._signals = StopSignals()
         self._in_final = False
         self._agent_isolation: LaunchIsolation | None = peers.isolation
@@ -366,9 +363,8 @@ class Session:
         author = recorded(services.author_completion, self._blackboard, UsageSource.AUTHOR)
         self._author = CloseAuthoring(author, services.author_model)
 
-    async def run(self, explore_cap: ExploreCap | None = None) -> SessionOutcome:
-        """Run every phase and CLOSE; an unhandled error propagates once CLOSE has run. EXPLORE ends no later than
-        ``explore_cap`` (a :data:`~.budget.ExploreCap`, a hosted run's grant's) says, when it is given.
+    async def run(self) -> SessionOutcome:
+        """Run every phase and CLOSE; an unhandled error propagates once CLOSE has run.
 
         The scheduler records itself before the first phase, so the directory says the session is running from the
         start and a recovery over it is refused while it is. How the peers isolate the agents and tests
@@ -377,7 +373,6 @@ class Session:
         """
 
         budget = SessionBudget.from_hours(self._settings.max_hours, self._clock.now())
-        self._explore_cap = explore_cap
         self._processes.record_scheduler()
         await asyncio.to_thread(copy_references, self._settings.references, self._layout.reference)
         self._write_manifest(budget, await asyncio.to_thread(code_version))
@@ -385,14 +380,13 @@ class Session:
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
         return await self._run_and_close(self._phases(budget), aborted, budget, hard_stop)
 
-    async def finish(self, ended: SessionStopReason, *, restart: bool = False) -> SessionOutcome:
+    async def finish(self, ended: SessionStopReason) -> SessionOutcome:
         """Run FINAL and CLOSE over the directory a session that ended for ``ended`` before FINAL left behind, and
         report as that session would have; the manifest and the blackboard that session wrote are this one's input, so
         this opens no session of its own and only its report and breakdown are written again, and the manifest,
         which names the Claw session this leg runs under (:meth:`_write_leg_manifest`). It ends for
         ``ended`` however FINAL goes: the session did not run its course, and a FINAL run after the fact does not
-        make it so; except that for the ``restart`` of a hosted run, which its host starts again after a preemption, a
-        FINAL that chose ends it for ``finished_after_restart`` when ``ended`` is not in :data:`COMPLETED_REASONS`.
+        make it so.
 
         The candidates are read before anything else happens, so a session FINAL cannot run over is refused without a
         stop or a report being written. A session that ended before PRELUDE recorded its baseline has no candidate:
@@ -412,7 +406,7 @@ class Session:
         self._in_final = True
         hard_stop = HardStop(budget, self._clock)
         ending = SessionOutcome(ended, None, None, "")
-        work = self._no_final(ended) if candidates is None else self._final_phases(candidates, ended, restart)
+        work = self._no_final(ended) if candidates is None else self._final_phases(candidates, ended)
         return await self._run_and_close(work, ending, budget, hard_stop)
 
     async def conc_sweep(self, plan: SweepPlan, deadline_unix: float | None = None) -> dict[str, Any]:
@@ -442,19 +436,15 @@ class Session:
             self._signals.uninstall()
             await self._stopper.release(TOOLBOX_CLOSE_SECONDS)
 
-    async def resume(
-        self, ended: SessionStopReason, deadline: ResumeDeadline, explore_cap: ExploreCap | None = None
-    ) -> SessionOutcome:
+    async def resume(self, ended: SessionStopReason, deadline: ResumeDeadline) -> SessionOutcome:
         """Continue the session an earlier run left here, which ended for ``ended`` before FINAL, with EXPLORE, FINAL
         and CLOSE and no PRELUDE (:meth:`Prelude.landed`), up to ``deadline``, which the manifest keeps: the caller
         decides whether the time the session was down is given back and ``--extend-hours`` added
-        (:func:`~hyperloom.scheduling.resumption.resume_deadline`) or not, so that its budget counts
-        from the original start (:func:`~hyperloom.scheduling.hosted_run.hosted_resume_deadline`). That run's tests are withdrawn and its
-        open branches stopped, the roster and the integration branch open again, and EXPLORE opens new branches on the
-        integration head. ``explore_cap`` is :meth:`run`'s."""
+        (:func:`~hyperloom.scheduling.resumption.resume_deadline`). That run's tests are withdrawn and its open branches
+        stopped, the roster and the integration branch open again, and EXPLORE opens new branches on the integration
+        head."""
 
         budget = self._resumed_budget(ended, deadline)
-        self._explore_cap = explore_cap
         self._processes.record_scheduler()
         hard_stop = HardStop(budget, self._clock)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
@@ -613,11 +603,9 @@ class Session:
             logger.info("the agent map was rejected at its review: %s", exc)
             return SessionOutcome(SessionStopReason.REVIEW_REJECTED, None, None, "")
         budget = self._budget or budget  # a review's pause moved the deadline
-        final_cap = partial(self._final_cap, prelude.longest_root_test)
-        cap = await final_cap()
         now = self._clock.now()
-        explore_end = self._explore_end = budget.explore_end(now, prelude.longest_root_test, cap)
-        self._phase("explore", explore_end=explore_end, **({"explore_cap": cap} if math.isfinite(cap) else {}))
+        explore_end = self._explore_end = budget.explore_end(now, prelude.longest_root_test)
+        self._phase("explore", explore_end=explore_end)
         window = ExploreWindow(
             prelude.root_commit,
             prelude.start_commit,
@@ -630,7 +618,6 @@ class Session:
             opening.agents,
             opening.plans,
             opening.map_for,
-            final_cap,
             source_changes=self._settings.source_changes,
         )
         reason = await self._explorer().run(window)
@@ -890,26 +877,20 @@ class Session:
         self._decisions.record(Decision(DecisionKind.PRELUDE, DOSSIER_ENDED, INTEGRATION_BRANCH, ended))
         return outcome
 
-    async def _final_phases(
-        self, candidates: FinalCandidates, ended: SessionStopReason, restart: bool
-    ) -> SessionOutcome:
+    async def _final_phases(self, candidates: FinalCandidates, ended: SessionStopReason) -> SessionOutcome:
         """FINAL alone over ``candidates``, inside the phases coroutine, so a failure still goes through CLOSE and
-        leaves a report; for ``restart`` see :meth:`finish`. The dead session's unfinished tests belong to branches that
-        are over: they are withdrawn (:meth:`_take_up`), so the quota admits FINAL's validation alone.
+        leaves a report. The dead session's unfinished tests belong to branches that are over: they are withdrawn
+        (:meth:`_take_up`), so the quota admits FINAL's validation alone.
         """
 
         await self._take_up(ended)
         await self._toolbox.set_policy(final_quota(self._settings.caps))
-        outcome = await self._final(candidates, ended)
-        chose = outcome.final is not None and outcome.final.chosen is not None
-        if restart and chose and ended not in COMPLETED_REASONS:
-            return replace(outcome, stop_reason=SessionStopReason.FINISHED_AFTER_RESTART)
-        return outcome
+        return await self._final(candidates, ended)
 
     async def _no_final(self, ended: SessionStopReason) -> SessionOutcome:
         """No FINAL over a session that recorded no baseline: its unfinished tests, a measurement still running
         included, are withdrawn (:meth:`_take_up`), so CLOSE ends their sandboxes instead of leaving them to hold the
-        grant's slots until they time out."""
+        cards until they time out."""
 
         await self._take_up(ended)
         self._decisions.record(Decision(DecisionKind.FINAL, NO_BASELINE, detail={"chosen": None}))
@@ -1014,13 +995,6 @@ class Session:
         if source is None:
             return ()
         return reference_leads(self._reference_dirs()[source.name], profile, source.revision)
-
-    async def _final_cap(self, test_seconds: float) -> float:
-        """:attr:`_explore_cap` of the FINAL the session would run now, one test taking ``test_seconds``."""
-
-        if self._explore_cap is None:
-            return math.inf
-        return self._explore_cap(await self._selector.planned_work(await self._final_candidates(), test_seconds))
 
     async def _final_candidates(self) -> FinalCandidates:
         return await session_candidates(self._blackboard, self._repo, self._settings.workload.metric)

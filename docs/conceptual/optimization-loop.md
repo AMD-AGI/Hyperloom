@@ -26,7 +26,7 @@ session hands on.
 |---|---|
 | Scheduler | Runs the phases, opens and stops branches within the session's caps, applies the judge's decisions and ends the session. |
 | Specialist | One long-running agent per branch (`claude`, `codex` or the DeepSeek Harness), working in a worktree of its own. It writes changes, submits tests and reads their results. |
-| Toolbox | Measures every test in a fresh sandbox: on this machine's cards, or in a grant's sandboxes with `--measurement hosted`. It queues tests by priority and by each branch's K, the tests that branch may run at once. |
+| Toolbox | Measures every test in a fresh sandbox on this machine's cards. It queues tests by priority and by each branch's K, the tests that branch may run at once. |
 | Rule gate | Judges each measurement against its parent's record, holds it to the accuracy gate and decides what lands: commit it, retest it, fork for its fix, or only record it. It is the one writer of a branch. |
 | Judge | An LLM the scheduler asks every `--judge-interval-sec` (600 s by default) and when an event changes what the branches are worth. Inside the scheduler's caps it decides each branch's K, which branches to stop and what new branches to open. |
 | Integrator | Carries specialist commits onto the integration branch, testing each merge before it lands. |
@@ -117,8 +117,7 @@ through the same cleanup path.
   Other Forge workflows do not resume automatically.
 
 This does not enable `knob_tune` on the only GPU, and it changes nothing for
-multi-GPU sessions, for tests that run in a grant's sandboxes or for a
-`hosted run` whose host states grant limits.
+multi-GPU sessions.
 
 A specialist that crashes is restarted on its branch; one that ends idle again and
 again, or gives up, is stopped and its slot freed. The commits it made stay on

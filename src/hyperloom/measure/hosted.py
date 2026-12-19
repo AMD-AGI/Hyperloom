@@ -24,7 +24,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -54,7 +54,7 @@ from hyperloom.measure.failures import (
     classify_test_failure,
 )
 from hyperloom.measure.hosted_copy import DOWNLOAD_BUDGET_SEC, DownloadIncomplete, copy_listed
-from hyperloom.measure.hosted_live import LiveOutputs, finite_number
+from hyperloom.measure.hosted_live import finite_number
 from hyperloom.measure.hosted_logs import SeenProgress, save_runner_files, write_progress
 from hyperloom.measure.hosted_log import (
     STATE_FINISHED,
@@ -70,7 +70,6 @@ from hyperloom.measure.hosted_log import (
 )
 from hyperloom.measure.hosted_spec import SpecContext, SpecRefused, build_spec
 from hyperloom.measure.jit.prune import note_used
-from hyperloom.measure.jit import serve as jit_serve
 from hyperloom.measure.jit.publish import PublishTally, publish_contributions
 from hyperloom.measure.jit.store import DirJitStore
 from hyperloom.measure.manifest import JitCacheFacts, ResultManifest
@@ -165,11 +164,9 @@ class HostedConfig:
     No result is ever accepted without a signature that verified against the key the platform reported for its
     sandbox. ``rule_pack_digest`` is the digest
     of the rule pack the session reads: a result whose runner did not read a pack with that digest is rejected
-    (``rule_pack_mismatch``); ``None`` accepts any pack. ``create_envs`` is the environment every authoritative sandbox is
-    created with; the service's sealed runner template must accept those names (``accepted_envs``). ``jit_store`` is the
-    compiled-code cache on this host, out of every sandbox's reach: runners are served from it before their server
-    starts (:mod:`~hyperloom.measure.jit.serve`) and the compiled files a signed result says its test added are published
-    to it after the result is accepted; ``None`` for neither.
+    (``rule_pack_mismatch``); ``None`` accepts any pack. ``jit_store`` is the compiled-code cache on this host: the
+    compiled files a signed result says its test added are published to it after the result is accepted; ``None`` for
+    none.
     """
 
     session_dir: Path
@@ -183,7 +180,6 @@ class HostedConfig:
     pre_ready_silence_sec: float = PRE_READY_SILENCE_SEC
     max_parallel_tests: int = DEFAULT_MAX_PARALLEL_TESTS
     rule_pack_digest: str | None = None
-    create_envs: Mapping[str, str] = field(default_factory=dict)
     staging_root: Path | None = None
     jit_store: DirJitStore | None = None
 
@@ -259,7 +255,6 @@ class _Attempt:
     started_unix: float
     stop: threading.Event
     timeline: HostTimeline
-    jit_served: bool = False  # the compiled-code cache was served to the runner (``jit.serve``)
 
 
 def _outcome(
@@ -320,11 +315,9 @@ class HostedMeasurementBackend:
                 timeout_slack_sec=config.timeout_slack_sec,
                 request_timeout_sec=config.runner_start_timeout_sec,
             ),
-            create_envs=config.create_envs,
         )
         self._journal: MeasurementJournal | None = None
         self._stops = _Stops()
-        self._live = LiveOutputs(clock)
         self._seen = SeenProgress()
         self._jit_tally = PublishTally()
 
@@ -335,30 +328,6 @@ class HostedMeasurementBackend:
         if not self._config.runner_templates:
             raise HostedStartError("no runner template list: set the host information or runner_templates")
         self._journal = MeasurementJournal(self._config.hosted_dir)
-
-    def end_leftovers(self) -> list[str]:
-        """Close the run's ``measurement`` sandboxes that no unfinished attempt of the journal names (its newest line
-        ``submitted`` or ``sent``, which its test re-attaches); returns their ids. Call it after :meth:`start` and before
-        any test of a restarted run: a sandbox an earlier process made and never journalled is no test's, and would
-        hold its GPUs and a slot until its own lifetime ends. A journal that cannot be read closes nothing (logged).
-        Blocks: it asks the service."""
-        try:
-            unfinished = self._unfinished_sandboxes()
-        except JournalCorrupt:
-            log.exception("the journal cannot be read: no sandbox of an earlier process is closed")
-            return []
-        return self._pool.sweep(unfinished)
-
-    def _unfinished_sandboxes(self) -> set[str]:
-        """The sandboxes of the attempts whose newest journal line is ``submitted`` or ``sent``."""
-        newest: dict[str, Record] = {}
-        for record in self.journal.records():
-            newest[record.request_id] = record
-        return {
-            str(record.sandbox_id)
-            for record in newest.values()
-            if record.state in (STATE_SUBMITTED, STATE_SENT) and record.sandbox_id
-        }
 
     def close(self) -> None:
         """Stop accepting tests and close every authoritative sandbox still running."""
@@ -403,11 +372,6 @@ class HostedMeasurementBackend:
             raise HostedStartError("the backend was not started")
         return self._journal
 
-    def live_output(self, request_id: str) -> tuple[float, str] | None:
-        """``(seconds since the newest live log was written, its last line)`` of a test that is running, as its runner
-        reported at the latest poll; ``None`` when the test is not running or its runner has reported no log yet."""
-        return self._live.get(request_id)
-
     # -- the entry point ----------------------------------------------------------------------------------------
 
     def run_test(self, call: TestCall) -> TestOutcome:
@@ -426,7 +390,6 @@ class HostedMeasurementBackend:
             raise MeasurementTimeout(str(exc.cmd), exc.timeout, phases=timeline.compose(runner)) from exc
         finally:
             self._stops.end(call.task_id)
-            self._live.forget(call.task_id)
             self._seen.forget(call.task_id)
         return replace(outcome, phases=timeline.compose(outcome.phases))
 
@@ -523,23 +486,13 @@ class HostedMeasurementBackend:
         )
         self._send(attempt)
 
-    def _send(self, attempt: _Attempt, *, resend: bool = False) -> None:
-        """Blobs, the cache offer, the sheet and the marker; each write replaces what is there, so a resend is safe.
-
-        The ``sent`` line says whether the runner was offered the cache (``jit_offered``). A resend that offers none
-        cannot tell: an earlier process may have written the offer before it stopped, and the host cannot read ``/in``
-        back nor remove the file, so it records ``None`` then.
-        """
+    def _send(self, attempt: _Attempt) -> None:
+        """Blobs, the sheet and the marker; each write replaces what is there, so a resend is safe."""
         handle = _handle(attempt.runner)
         self._upload_blobs(handle, attempt.spec)
-        offered: bool | None = self._config.jit_store is not None
-        if offered:
-            handle.write_file(jit_serve.SERVING_PATH, b"")
-        elif resend:
-            offered = None
         handle.write_file(SPEC_PATH, attempt.spec_raw)
         handle.write_file(READY_PATH, b"")
-        self._append(attempt, STATE_SENT, {"submitted_unix": attempt.started_unix, "jit_offered": offered})
+        self._append(attempt, STATE_SENT, {"submitted_unix": attempt.started_unix})
 
     def _upload_blobs(self, handle: Sandbox, spec: MeasurementSpec) -> None:
         """Every attachment and overlay file goes to ``/in/blobs/<sha256>`` before the sheet that refers to it."""
@@ -584,7 +537,7 @@ class HostedMeasurementBackend:
                     call, HOSTED_RESULT_REJECTED_RC, "no_signing_key", "the platform reported no signing key"
                 )
             if previous.state == STATE_SUBMITTED:
-                self._send(attempt, resend=True)
+                self._send(attempt)
             return self._finish(attempt)
         except SandboxError as exc:
             return self._lost(call, runner, f"{type(exc).__name__}: {exc}")
@@ -676,11 +629,7 @@ class HostedMeasurementBackend:
             progress = _read_json(handle, PROGRESS_PATH)
         except (ValueError, KeyError):
             return last_output
-        if (progress or {}).get("phase") == jit_serve.WAIT_PHASE and not at.jit_served:
-            at.jit_served = True  # once per attempt; a re-attached one serves again, its writes replace
-            jit_serve.serve(self._config.jit_store, handle, at.request_id)
         silence.observe(progress, self._clock())
-        self._live.note(at.request_id, progress)
         self._seen.note(at.request_id, progress, self._clock())
         latest = finite_number((progress or {}).get("last_output_unix")) or 0.0
         if latest > last_output and at.call.on_output is not None:

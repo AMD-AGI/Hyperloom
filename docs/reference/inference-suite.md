@@ -77,8 +77,7 @@ of each response it gave. `upstream` is not part of the digest.
 
 To match a run made at an older InferenceX, pin it with `--inferencex-commit
 <sha>` (`resolve` and `hyperloom run` take
-it, and a hosted multibranch run takes it from its campaign spec's
-`multibranch.inferencex_commit`): a full sha, or a prefix of 7 or more hex digits of a commit on one of
+it): a full sha, or a prefix of 7 or more hex digits of a commit on one of
 InferenceX's branches or at the head of one of its refs, a pull request's
 included. The base records the full sha it read. Only InferenceX is pinned; the
 cookbooks, the vLLM recipes site and ATOM's catalog are still read at `main`. A
@@ -453,7 +452,7 @@ round finds no `lm_eval` installed in the Python that runs it.
 
 `install.sh <tool-cache-dir>` stages the cache at `<tool-cache-dir>` and installs the pinned
 lm-eval into the Python rounds run under (`PYTHON`, default `python3`). lm-eval and its dependency tree come from the hash lock
-the sealed measurement runner installs, `src/inference_suite/runner.lock` (`runner-cpXY.lock` for a
+of the `runner` extra, `src/inference_suite/runner.lock` (`runner-cpXY.lock` for a
 Python that has its own), which `inference_suite` ships as package data: pip installs only
 distributions that lock pins, each matching a hash it lists, and an install missing the lock
 refuses with `staging_missing`. `check` fails with `staging_missing`

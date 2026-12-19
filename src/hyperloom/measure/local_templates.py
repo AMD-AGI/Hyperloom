@@ -1,14 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The local sandbox template that starts the measurement runner, for hosted tests run on one machine.
+"""The local sandbox template that starts the measurement runner, for tests run on this machine's cards.
 
 The local sandbox provider maps no paths: a process inside it gets ``HYPERLOOM_SANDBOX_ROOT`` and finds ``in/``,
 ``out/`` and ``work/`` under it. The runner's defaults are global (``/in``, ``/out``, ``/scratch``), so concurrent
 sandboxes would collide; this template names the sandbox's own directories explicitly.
 
-A hosted runner is its sandbox Pod's main process and starts with the Pod's environment. The local sandbox starts from an
-emptied environment, so the local template carries the environment this process was launched with
+The local sandbox starts from an emptied environment, so the template carries the environment this process was launched with
 (:func:`launch_env`): in a container the image's and the platform's variables, on a host the operator's shell's, and
 none that Hyperloom set or removed in this process since.
 """
@@ -22,7 +21,6 @@ from typing import Final
 
 from hyperloom_common.child_env import LAUNCH_ENVIRON, launch_environ, without_credentials
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
-from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
 from hyperloom.sandbox.local_sandbox import BASE_ENV_NAMES
 from hyperloom.sandbox.templates import RESERVED_ENV_NAMES
@@ -32,6 +30,7 @@ from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
 __all__ = [
     "HOST_HF_ENV_NAMES",
     "RUNNER_SCRIPT",
+    "WITHHELD_ENV_NAMES",
     "host_hf_env",
     "host_prefetch_env",
     "launch_env",
@@ -60,6 +59,36 @@ RUNNER_SCRIPT: Final = (
 _SPEC_WAIT_SEC = 600
 #: The block :func:`launch_env` reads.
 _LAUNCH_ENVIRON = LAUNCH_ENVIRON
+#: Names a hosting platform may set in the environment this process was launched from, none of which a runner reads:
+#: run and state inputs, a sandbox service's URLs, keys and metadata, a grant, a source to fetch, and an object store's
+#: endpoint and credentials. A runner starts without them.
+WITHHELD_ENV_NAMES: Final = frozenset(
+    {
+        "HYPERLOOM_INPUT_FILE",
+        "HYPERLOOM_RUN_ID",
+        "HYPERLOOM_RUN_CREATED_AT",
+        "HYPERLOOM_STATE_DIR",
+        "HYPERLOOM_EVENTS_DIR",
+        "HYPERLOOM_MCP_HOST",
+        "HYPERLOOM_MCP_PORT",
+        "HYPERLOOM_MCP_TOKEN",
+        "HYPERLOOM_SANDBOX_TEMPLATES",
+        "E2B_API_URL",
+        "E2B_SANDBOX_URL",
+        "HYPERLOOM_SANDBOX_KEY_MEASUREMENT",
+        "HYPERLOOM_SANDBOX_KEY_SUBRUN",
+        "HYPERLOOM_SANDBOX_KEY_DEV",
+        "HYPERLOOM_SANDBOX_METADATA",
+        "AWS_ENDPOINT_URL_S3",
+        "AWS_REGION",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "HYPERLOOM_GRANT_LIMITS",
+        "HYPERLOOM_SOURCE_REPO",
+        "HYPERLOOM_SOURCE_SHA",
+    }
+)
 
 
 def launch_env() -> dict[str, str]:
@@ -68,11 +97,11 @@ def launch_env() -> dict[str, str]:
     Credentials but ``HF_TOKEN`` stay out, as from every measured child
     (:func:`~hyperloom_common.child_env.without_credentials`). So do the names the sandbox sets itself: its search paths, home and JIT
     cache (:data:`BASE_ENV_NAMES`), the platform's (:data:`RESERVED_ENV_NAMES`) and the GPU masks, which would name
-    more cards than the sandbox leased; and the host-only inputs a hosted run removes once read (:data:`HOST_ONLY_VARS`).
-    The job topology a Pod may carry is the runner's to remove, as a hosted runner does.
+    more cards than the sandbox leased; and what a hosting platform may set (:data:`WITHHELD_ENV_NAMES`).
+    The job topology a Pod may carry is the runner's to remove.
     """
     launched = without_credentials(launch_environ(_LAUNCH_ENVIRON))
-    dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | set(GPU_MASK_ENV_NAMES) | set(HOST_ONLY_VARS)
+    dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | set(GPU_MASK_ENV_NAMES) | WITHHELD_ENV_NAMES
     return {name: value for name, value in launched.items() if name not in dropped}
 
 

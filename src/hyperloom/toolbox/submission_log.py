@@ -84,7 +84,7 @@ def complete_lines(path: Path) -> list[str]:
 class SubmissionLog:
     path: Path
     campaign_id: str
-    #: Set, it keeps the ids apart from those of another log of the campaign: a hosted run's sessions share its run id.
+    #: Set, it keeps the ids apart from those of another log of the same campaign id.
     scope: str = ""
     _entries: dict[str, LogEntry] = field(default_factory=dict)
     _sequences: dict[str, int] = field(default_factory=dict)

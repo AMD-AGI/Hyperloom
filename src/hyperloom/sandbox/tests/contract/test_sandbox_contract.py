@@ -5,9 +5,7 @@
 
 Nothing here looks at processes, directories or any other implementation
 detail, so the suite can be pointed at a different implementation by adding
-a parameter to the ``harness`` fixture. A test marked ``claw_policy`` checks
-what only the Claw sandbox service (and the local provider, which reproduces
-it) enforces; an implementation that cannot, such as the E2B stand-in, skips it.
+a parameter to the ``harness`` fixture.
 """
 
 from __future__ import annotations
@@ -44,7 +42,6 @@ def test_info_carries_caller_metadata(harness) -> None:
     assert info.metadata["hyperloom.request-id"] == "r1"
 
 
-@pytest.mark.claw_policy
 def test_info_carries_platform_metadata(harness) -> None:
     info = _create(harness, harness.sealed_template, "measurement").info()
     assert info.metadata[NODE_NAME_KEY]
@@ -58,7 +55,6 @@ def test_sealed_runner_answers_through_in_and_out(harness) -> None:
     assert "status.json" in [e.name for e in sb.list_entries("/out")]
 
 
-@pytest.mark.claw_policy
 def test_sealed_policy_refuses_commands_and_other_paths(harness) -> None:
     sb = _create(harness, harness.sealed_template, "measurement")
     with pytest.raises(SandboxDenied):
@@ -80,7 +76,6 @@ def test_sealed_template_refuses_caller_environment(harness) -> None:
         _create(harness, harness.sealed_template, "measurement", envs={"X": "1"})
 
 
-@pytest.mark.claw_policy
 def test_signing_identity_is_per_sandbox_and_platform_only(harness) -> None:
     a = _create(harness, harness.sealed_template, "measurement")
     b = _create(harness, harness.sealed_template, "measurement")
@@ -93,7 +88,6 @@ def test_signing_identity_is_per_sandbox_and_platform_only(harness) -> None:
     assert SIGNING_PUBLIC_KEY not in dev.info().metadata
 
 
-@pytest.mark.claw_policy
 def test_platform_metadata_keys_cannot_be_forged(harness) -> None:
     for key in (NODE_NAME_KEY, SAME_NODE_KEY, SIGNING_PUBLIC_KEY):
         with pytest.raises(SandboxDenied):
@@ -218,7 +212,6 @@ def _assert_same_node_marks_where_it_landed(metadata: dict[str, str], avoided: s
         assert SAME_NODE_KEY not in metadata, metadata
 
 
-@pytest.mark.claw_policy
 def test_avoiding_this_node_still_creates_and_marks_same_node(harness) -> None:
     """Avoiding a node never refuses the create: the platform places the sandbox elsewhere when it can, and on the
     avoided node (marked ``same-node``) when it cannot, as a single-node platform must."""

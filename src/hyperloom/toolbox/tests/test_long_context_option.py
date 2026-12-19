@@ -30,7 +30,6 @@ from hyperloom.toolbox.tests.test_long_context_triggers import _model
 from hyperloom.toolbox.tests.option_builders import _built as _built_agentx
 from hyperloom.toolbox.tests.option_builders import (
     _acceptance,
-    _hosted,
     _local,
     _runner_env,
     nothing_may_start,  # noqa: F401 - a fixture of that module
@@ -211,36 +210,6 @@ async def test_off_turns_the_check_off_though_the_models_set_is_staged(
 
     assert toolbox._acceptance._long_context is None
     assert await _planned(toolbox, purpose=Purpose.FINAL) is None
-
-
-async def test_a_hosted_toolbox_takes_the_environments_set_and_off_turns_it_off(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    setup = _models_set(tmp_path, monkeypatch)
-    for name in ("default", "off"):
-        (tmp_path / name).mkdir()
-
-    default = _hosted(tmp_path / "default")._acceptance._long_context
-    assert default.at(None) == setup, "the model's own set, found staged"  # type: ignore[union-attr]
-    monkeypatch.setenv(LONG_CONTEXT_ENV, "off")
-    assert _hosted(tmp_path / "off")._acceptance._long_context is None
-
-
-async def test_a_hosted_toolbox_that_sees_the_runner_cache_stages_the_models_set_when_a_test_first_needs_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, builds: list[int]
-) -> None:
-    cache, model = tmp_path / "cache", _model(tmp_path)
-    cache.mkdir()
-    monkeypatch.setenv(CACHE_ENV, str(cache))
-    monkeypatch.setenv(MODEL_PATH_ENV, str(model))
-    (tmp_path / "hosted").mkdir()
-
-    source = _hosted(tmp_path / "hosted")._acceptance._long_context
-
-    assert not (cache / "evalsets").exists(), "nothing is staged before a test says what context its launch serves"
-    setup = source.at(None)  # type: ignore[union-attr]
-    assert setup is not None and setup.length == LENGTH and (cache / "evalsets" / setup.prompt_set).is_dir()
-    assert source.at(None) == setup and builds == [LENGTH], "staged once, then found"  # type: ignore[union-attr]
 
 
 async def test_the_local_toolbox_stages_the_models_set_when_a_test_first_needs_it(

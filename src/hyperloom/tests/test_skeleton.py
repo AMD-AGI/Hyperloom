@@ -134,17 +134,16 @@ from hyperloom.scheduling.judge import GRACE_KEY, HoldReason
 from hyperloom.scheduling.judge_prompt import JUDGE_PROMPT_VERSION, LAUNCH_CONFIG_ONLY
 from hyperloom.scheduling.integrator import ADOPTING_LEAD, EXPLORATION_ENDED
 from hyperloom.session.launch_isolation import LaunchIsolation
-from hyperloom.scheduling.hosted_run import prelude_landed
 from hyperloom.session.layout import SessionLayout, create_session
 from hyperloom.scheduling import lifecycle
 from hyperloom.scheduling.lifecycle import CUT_SHORT, LESSONS_KEY, NO_BASELINE, NO_CARDS_LEFT, Session
 from hyperloom.session.local_peers import workload_rule
 from hyperloom.session.manifest import read_manifest
 from hyperloom.scheduling.resumption import (
-    PersistedRun,
     ResumeDeadline,
     ResumeRefused,
     persisted_run,
+    recorded_baseline,
     resumable_run,
     resume_deadline,
 )
@@ -276,7 +275,7 @@ llama3-bf16-mi355x-sglang:
     fixed-seq-len:
     - { isl: 1024, osl: 1024, search-space: [{ tp: 1, conc-start: 4, conc-end: 64 }] }
 """
-#: Where the hosted toolbox keeps its submit log inside the session's toolbox directory.
+#: Where the toolbox keeps its submit log inside the session's toolbox directory.
 SUBMISSIONS = "submissions.jsonl"
 STEP_SECONDS = 30.0
 CLAIM_TTL_SECONDS = 1e6
@@ -586,12 +585,11 @@ class Stage:
         with self._polls_on_virtual_time():
             return await self._session().run()
 
-    async def finish(self, ended: SessionStopReason, *, restart: bool = False) -> SessionOutcome:
-        """FINAL and CLOSE alone over the session directory this stage was built on, as ``final-only`` runs them, and
-        with ``restart`` as the restart of a hosted run does."""
+    async def finish(self, ended: SessionStopReason) -> SessionOutcome:
+        """FINAL and CLOSE alone over the session directory this stage was built on, as ``final-only`` runs them."""
 
         with self._polls_on_virtual_time():
-            return await self._session().finish(ended, restart=restart)
+            return await self._session().finish(ended)
 
     async def resume(
         self, ended: SessionStopReason, deadline: float | None = None, extend_hours: float | None = None
@@ -2197,101 +2195,6 @@ async def test_final_only_finishes_a_session_that_was_killed_before_it_could_clo
         persisted_run(stage.layout.root)
 
 
-async def _killed_before_final(tmp_path: Path) -> tuple[Stage, PersistedRun]:
-    """A session whose deadline passed before FINAL and that was then killed with its machine before CLOSE could write
-    its report, as a host's preemption leaves it, read back; and the stage it ran on."""
-    stage = _stage(tmp_path)
-    stage.scripts = SCRIPTS
-    stage.toolbox_type = StuckStopToolbox
-    await stage.run()
-    stage.layout.report.unlink()
-    _as_another_pod(stage.layout.pids)
-    persisted = persisted_run(stage.layout.root)
-    assert persisted.ended is SessionStopReason.KILLED
-    return stage, persisted
-
-
-async def test_a_hosted_restart_whose_final_chooses_finishes_the_preempted_session_after_the_restart(
-    tmp_path: Path,
-) -> None:
-    stage, persisted = await _killed_before_final(tmp_path)
-
-    recovery = _recovery(stage, persisted.settings)
-    outcome = await recovery.finish(persisted.ended, restart=True)
-
-    assert outcome.final is not None and outcome.final.chosen is not None
-    assert outcome.final.chosen.commit == await stage.repo.head(INTEGRATION_BRANCH)
-    assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.FINISHED_AFTER_RESTART, "", 0)
-    report = json.loads(stage.layout.report.read_text())
-    assert report["stop_reason"] == SessionStopReason.FINISHED_AFTER_RESTART.value == "finished_after_restart"
-    assert report["final"]["chosen"]["commit"] == outcome.final.chosen.commit
-    # The tests the earlier start left are withdrawn for how it ended; CLOSE withdraws and records for how this one did.
-    ended = [SessionStopReason.KILLED.value, SessionStopReason.FINISHED_AFTER_RESTART.value]
-    assert recovery.toolbox.withdrawals == ended
-    closes = [row["detail"] for row in _decisions(stage) if (row["kind"], row["reason"]) == ("phase", "close")]
-    assert closes[-1]["stop_reason"] == SessionStopReason.FINISHED_AFTER_RESTART.value
-    with pytest.raises(ValueError, match="already chose"):
-        persisted_run(stage.layout.root)
-
-
-async def test_a_hosted_restart_whose_final_is_stopped_still_fails(tmp_path: Path) -> None:
-    stage, persisted = await _killed_before_final(tmp_path)
-    recovery = _recovery(stage, persisted.settings)
-    recovery.toolbox_type = _slow_final(recovery, interrupt=True)
-
-    outcome = await recovery.finish(persisted.ended, restart=True)
-
-    assert (outcome.stop_reason, outcome.final, outcome.exit_code) == (SessionStopReason.SIGNAL, None, 1)
-    assert json.loads(stage.layout.report.read_text())["stop_reason"] == SessionStopReason.SIGNAL.value
-
-
-class FailingRegressionSet(FakeRegressionCheck):
-    """A regression set every commit fails, so FINAL finds no eligible candidate and chooses nothing."""
-
-    async def check_every_case(self, commit: str) -> RegressionOutcome:
-        self.every_case.append(commit)
-        return RegressionOutcome(False, "every case failed", 1)
-
-
-async def test_a_hosted_restart_whose_final_chooses_nothing_keeps_the_reason_the_session_ended_for(
-    tmp_path: Path,
-) -> None:
-    stage, persisted = await _killed_before_final(tmp_path)
-    recovery = _recovery(stage, persisted.settings)
-    recovery.regression = FailingRegressionSet()
-
-    outcome = await recovery.finish(persisted.ended, restart=True)
-
-    assert recovery.regression.every_case, "FINAL checked the candidates"
-    assert outcome.final is not None and outcome.final.chosen is None
-    assert (outcome.stop_reason, outcome.exit_code) == (SessionStopReason.KILLED, 1)
-    assert json.loads(stage.layout.report.read_text())["stop_reason"] == SessionStopReason.KILLED.value
-
-
-async def test_a_hosted_restart_whose_final_fails_reports_the_reason_the_session_ended_for(tmp_path: Path) -> None:
-    stage, persisted = await _killed_before_final(tmp_path)
-    recovery = _recovery(stage, persisted.settings)
-    recovery.regression = NoRegressionSet()
-
-    with pytest.raises(LookupError, match=REGRESSION_SET_GONE):
-        await recovery.finish(persisted.ended, restart=True)
-
-    report = json.loads(stage.layout.report.read_text())
-    assert (report["stop_reason"], report["final"]) == (SessionStopReason.KILLED.value, None)
-
-
-async def test_a_hosted_restart_keeps_a_reason_a_session_that_ran_its_course_ends_for(tmp_path: Path) -> None:
-    stage = _stage(tmp_path)
-    stage.scripts = SCRIPTS
-    stage.toolbox_type = StuckStopToolbox
-    await stage.run()
-    persisted = persisted_run(stage.layout.root)
-
-    outcome = await _recovery(stage, persisted.settings).finish(persisted.ended, restart=True)
-
-    assert (outcome.stop_reason, outcome.exit_code) == (SessionStopReason.TIME_EXHAUSTED, 0)
-
-
 class KilledInPreludeToolbox(LeasingToolbox):
     """A toolbox whose process dies, as a machine that is lost kills it, the moment it has accepted the first root
     test: no test it accepted ever measures, so nothing lands and PRELUDE records no baseline. It prints where the
@@ -2365,7 +2268,8 @@ async def test_a_finish_over_a_session_killed_before_its_baseline_ends_with_no_c
     _as_another_pod(layout.pids)
     persisted = persisted_run(root)
     assert persisted.ended is SessionStopReason.KILLED
-    assert not await asyncio.to_thread(prelude_landed, root), "the rule gate wrote no baseline"
+    observer = LocalBlackboard(layout.blackboard, Writer(Role.OBSERVER, Role.OBSERVER.value))
+    assert await recorded_baseline(observer) is None, "the rule gate wrote no baseline"
 
     time = VirtualClock(float(str(left["now"])))
     recovery = Stage(layout, time, HeldRegistry(layout.pids, time), ScriptedCompletion(), [], settings=SETTINGS)

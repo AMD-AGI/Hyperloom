@@ -35,7 +35,6 @@ COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
         "Sweep a closed multi-branch session's root and FINAL's choice over CONC",
     ),
     "quantize": ("hyperloom.agents.quantization.cli", (), "Quantize a model with AMD Quark"),
-    "hosted": ("hyperloom.hosted.entry", (), "Run a campaign that a hosting platform handed over ('hosted run')"),
 }
 
 

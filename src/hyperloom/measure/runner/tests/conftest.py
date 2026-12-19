@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The rig the start-up script and the cache builder are tested against, built once for the session."""
+"""What every runner test runs against: no holder of the cards, no settings and no serving preflight of this machine."""
 
 from __future__ import annotations
 
@@ -18,22 +18,9 @@ from hyperloom.rounds.tests.test_aiter_serving_once import (
 )
 from hyperloom.measure.runner import card_watch, hardware
 from hyperloom.measure.runner import run as run_module
-from hyperloom.measure.runner.tests.bootstrap_rig import CacheRef, Rig, copy_cache, make_rig
 from hyperloom.rounds.aiter_serving_once import ServingPreflight
 from hyperloom.sandbox import card_occupancy
 from hyperloom.sandbox.card_occupancy import CardReading
-
-
-@pytest.fixture(scope="session")
-def rig(tmp_path_factory: pytest.TempPathFactory) -> Rig:
-    """A stand-in for the framework image, a miniature repository and the runner cache built from it."""
-    return make_rig(tmp_path_factory.mktemp("rig") / "rig")
-
-
-@pytest.fixture
-def cache(rig: Rig, tmp_path: Path) -> CacheRef:
-    """A copy of the rig's runner cache that the test may change."""
-    return copy_cache(rig, tmp_path / "cache")
 
 
 @pytest.fixture(autouse=True)

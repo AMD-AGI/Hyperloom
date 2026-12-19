@@ -6,6 +6,7 @@ CPU and installs them into the image, over the stand-in aiter."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -20,7 +21,6 @@ from hyperloom.measure import farm as farm_module
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.jit.prewarmed import unlike_prewarmed
 from hyperloom.measure.jit.session import link_prebuilt
-from hyperloom.measure.runner.cache_layout import file_sha256
 from hyperloom.measure.runner.native import aiter_modules, prewarm
 from hyperloom.measure.runner.native.aiter_modules import MODULES_FILE
 from hyperloom.measure.runner.native.builder import BuildMachine, tree_dir
@@ -151,7 +151,7 @@ def test_prewarm_builds_what_is_missing_installs_it_with_a_manifest_and_a_rerun_
     entries = read_prewarm_manifest(jit)
     assert set(entries) == {standin.MODULE, BLOCKSCALE}
     for name, entry in entries.items():
-        assert entry["sha256"] == file_sha256(jit / f"{name}.so")
+        assert entry["sha256"] == hashlib.sha256((jit / f"{name}.so").read_bytes()).hexdigest()
         assert entry["gfx"] == GFX and entry["built_at"].endswith("Z")
         assert entry["tables_sha256"] == tuned_tables_sha256(package / "configs")
     assert report.manifest == str(jit / AITER_PREWARM_MANIFEST)

@@ -38,7 +38,6 @@ from hyperloom.specialist.dev_sandbox import (
     DevLimits,
     LeaseTerm,
     forge_spend,
-    hosted_dev_sandboxes,
     local_dev_sandboxes,
     register_dev_sandbox_tools,
 )
@@ -49,8 +48,6 @@ from hyperloom.specialist.runtime import SessionCrashed, SessionStart
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.worktree import BranchWorktree, SourceBase
 from hyperloom.tests.branch_rig import branch_rig
-from hyperloom.tests.subprocess_sandbox import SubprocessSandbox
-from hyperloom.toolbox.hosted_leases import HostedBranchLease
 from kernelforge.cli.forge_loop_command import forge_loop
 from kernelforge.workflows.forge_loop.campaign import run_state
 from kernelforge.workflows.forge_loop.campaign.campaign_config import CampaignConfig, CampaignConfigStore
@@ -1466,41 +1463,6 @@ async def test_a_slot_a_start_that_failed_after_it_answered_starting_frees_is_he
     up.set()
     await asyncio.sleep(0.01)
     assert any(entry.branch == B2 and "held for you" in entry.content for entry in rig.logs.entries)
-
-
-class _HostedToolbox(_Toolbox):
-    """Leases the ``dev`` sandbox of the hosted backend, a sandbox whose commands run on this host."""
-
-    async def lease_branch_sandbox(self, branch_id, cards, *, wait_sec=None, charge=None, lifetime_sec=None):
-        self.leased.append((branch_id, cards))
-        return HostedBranchLease(
-            "lease-1", branch_id, (0,), Path("/app/work"), {}, 7, "dev-1", 3600, SubprocessSandbox()
-        )
-
-
-async def test_a_hosted_lease_runs_in_its_sandbox_rooted_below_the_branch_importing_the_worktree(tmp_path, monkeypatch):
-    worktree = _worktree(tmp_path, monkeypatch)
-    before = worktree.diff("vllm")
-    script = tmp_path / "writer.py"
-    script.write_text(CACHE_WRITER)
-    sandboxes = hosted_dev_sandboxes(lambda branch: worktree, lambda branch: tmp_path / "branches" / branch)
-    leases = DevLeases(_HostedToolbox(tmp_path), sandboxes, lambda _branch: _Logs(), limits=replace(LIMITS, cap=1))
-
-    granted = await leases.lease(B1, 1, 5)
-    ran = await leases.run(B1, f"python {script}", None, 30)
-    await leases.release(B1)
-
-    root = tmp_path / "branches" / B1 / "dev" / "lease-1"
-    assert granted.root == str(root) and ran.returncode == 0, ran.output
-    assert f"imported {worktree.path / 'vllm' / '__init__.py'}" in ran.output
-    assert worktree.diff("vllm") == before
-    assert (root / "cache" / "aiter-jit" / "build" / "module.cpp").exists()
-
-
-def test_a_hosted_sandbox_needs_a_hosted_lease(tmp_path):
-    sandboxes = hosted_dev_sandboxes(lambda branch: None, lambda branch: tmp_path)
-    with pytest.raises(TypeError, match="no hosted sandbox"):
-        sandboxes(B1, BranchLease("lease-1", B1, (0,), tmp_path, {}, 7))
 
 
 # -- the specialist's session gives its lease back ---------------------------------------------------------------

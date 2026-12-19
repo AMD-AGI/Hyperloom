@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What a toolbox with a card pool of its own shares between its backends: the leases it counts, and the pump they restart.
+"""What a toolbox with a card pool of its own holds besides the real toolbox: the leases it counts, and the pump they
+restart.
 
-The local toolbox leases cards from its provider's pool, the hosted one counts the cards of its grant; both hand
-branches a :class:`~hyperloom.contracts.toolbox.BranchLease`, report the cards tests can still run on and
-start the tests that cards given back let run. This module holds that, so a backend keeps only what its leases are.
+The local toolbox leases cards from its provider's pool, hands branches a
+:class:`~hyperloom.contracts.toolbox.BranchLease`, reports the cards tests can still run on and starts the tests that
+cards given back let run. This module holds that, so the local toolbox keeps only what its leases are.
 """
 
 from __future__ import annotations

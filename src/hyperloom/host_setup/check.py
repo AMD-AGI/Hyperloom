@@ -31,7 +31,7 @@ from hyperloom.common import kfd_topology
 #: scan's. A multi-branch session is matched on each command line it runs as,
 #: whatever the subcommand: ``hyperloom <session command>`` (the console script
 #: or ``python -m hyperloom``), the ``hyperloom-multibranch`` console script, the
-#: session module a hosted leg runs, and the specialist modules it starts as
+#: session module, and the specialist modules it starts as
 #: children. Its scheduler holds no VRAM, so between two benchmark servers the
 #: VRAM check reads the session's cards as free. ``hyperloom check`` matches none.
 STALE_PROCESS_PATTERNS = (

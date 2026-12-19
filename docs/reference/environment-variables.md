@@ -41,7 +41,6 @@ Each group of variables has its own reference page:
 | [Knowledge base](environment-variables/env-vars-knowledge-base.md) | Recipe backend mode, KB Store endpoint and token |
 | [Session / observability hand-off](environment-variables/env-vars-session-handoff.md) | Gateway attribution and session IDs |
 | [AgentX performance metric](environment-variables/env-vars-agentx-performance.md) | 2-D interactivity grading and MLPerf agentic backend |
-| [Hosted run inputs](environment-variables/env-vars-hosted-inputs.md) | Campaign request file, run ID, state directory, and sandbox variables |
 | [Measurement card guard](environment-variables/env-vars-measurement-guard.md) | GPU card hold policy during measurement |
 | [Merge smoke](environment-variables/env-vars-merge-smoke.md) | Pre-sandbox Python import smoke test for patched files |
 | [Variables intentionally not exposed](environment-variables/env-vars-not-exposed.md) | Internal-only variables that should not be set by hand |

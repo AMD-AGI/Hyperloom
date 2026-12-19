@@ -10,7 +10,7 @@ Layout::
     <root>/builds/<component>/<key>/failed.json, failed.sig      a deterministic compile error, and its log.txt
     <root>/.<key>.lock                                          held while one key is looked up or built
 
-Atomicity is that of the runner cache (:mod:`hyperloom.measure.runner.cache_build`): an entry is made in
+Atomicity: an entry is made in
 ``.<key>.tmp-<pid>-<rand>`` beside its final place, its record is the last file written and one ``rename`` makes it
 visible. The writer (the build service, :mod:`hyperloom.measure.runner.native.service`) holds an exclusive ``flock`` on
 :meth:`BuildStore.lock_path` around reading and publishing, so concurrent requests of one key build it once. An entry is

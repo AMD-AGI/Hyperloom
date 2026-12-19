@@ -70,7 +70,7 @@ the session ran its course, its wall-clock, GPU-hour or LLM budget spent include
 over. Once the session directory is in place, and for a command over an existing session once it holds the session's
 lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line a launcher harvests
 (:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
-the line's keys to PATH as JSON. Every command but ``hosted run``, ``review`` and ``inspect`` first fills what
+the line's keys to PATH as JSON. Every command but ``review`` and ``inspect`` first fills what
 its environment leaves unset from the checkout's ``.env`` and the kernel-agent env file install.sh wrote, if there is
 one (:func:`~hyperloom.session.environment.load_operator_env`). The environment and the peers a
 session needs are checked before the session directory is created (a session on this machine's cards may by then have
@@ -81,47 +81,29 @@ catalog cannot be read or does not list their model, are refused, except by ``co
 Recipe KB that PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to is the KB Store's when
 ``KB_STORE_URL`` and ``KB_STORE_TOKEN`` are both set, one alone being refused, and without them the local one in
 ``multibranch`` under the local knowledge root (``KNOWLEDGE_LOCAL_ROOT``, else ``$USER_DATA_PATH/knowledge``), which
-must be writable, or none for a hosted session; ``--degraded-kb``, which ``run`` and ``final-only`` take, gives the
+must be writable; ``--degraded-kb``, which ``run`` and ``final-only`` take, gives the
 session none and reads none of these, and ``conc-sweep`` reads none at all; the RSI archive ``HYPERLOOM_RSI_ARCHIVE``
-names must be a writable directory, which a session measured on this machine's cards takes, when it is unset, as
-``rsi-archive`` in its workspace, made when missing, and one measured in hosted sandboxes must set (a deployment names
-its shared folder), and a command over an existing session, run with it unset, takes the one that session's manifest
+names must be a writable directory, which a session takes, when it is unset, as
+``rsi-archive`` in its workspace, made when missing, and a command over an existing session, run with it unset, takes the one that session's manifest
 records; a session's runners read the inference_suite staging from ``HYPERLOOM_RUNNER_CACHE``, this host's
-directory of the runner cache, which must be writable, which a session measured in hosted sandboxes must set and one on
-this machine's cards takes as ``runner-cache`` in its workspace when unset, made when missing, and publishes the
+directory of the runner cache, which must be writable, which a session takes as ``runner-cache`` in its workspace
+when unset, made when missing, and publishes the
 staging into once the session directory exists; the image the session runs on is named
 by both ``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``, one of them alone is refused, and a
-session on this machine's cards given neither runs on the identity of its software stack, which must be probed in full
-(:mod:`~hyperloom.session.image`), while a hosted one is refused; the application's
+session given neither runs on the identity of its software stack, which must be probed in full
+(:mod:`~hyperloom.session.image`); the application's
 inference_suite tool cache must hold a staging of the InferenceX client that verifies; the framework's package must be installed in the image;
 and the agent CLI the specialists run must be installed. A canonical measurement that cannot be taken fails the command
 the same way once the session directory exists. ``HYPERLOOM_KB_URL`` is no longer read: a session that finds it set
 says so once, as a warning in its log.
-``run --measurement hosted`` measures every test in the sandboxes of a grant handed to the session in the environment
-(:data:`HANDED_GRANT`, read by :mod:`hyperloom.hosted.host_info`) instead of this machine's cards: as many tests run at
-once as the grant has cards and sandboxes for, and the session stops before the grant ends as ``hosted run`` does. Its
-run id is ``HYPERLOOM_RUN_ID`` when set, the session's id otherwise. A missing or malformed grant variable is a usage
-error naming it. Its ``--dev-leases`` and ``--autonomous-agent`` run in ``dev`` sandboxes of the grant, so they also
-need the ``dev`` key (``HYPERLOOM_SANDBOX_KEY_DEV``), ``USER_DATA_PATH``, the storage the ``dev`` template mounts at
-the same path, a ``dev`` template of the session's TP in ``HYPERLOOM_SANDBOX_TEMPLATES``, and a grant that fits one
-lease beside a test (at least twice the TP in GPUs and two sandboxes); a usage error names what is missing or short.
-``hosted run`` takes no arguments: it runs the session of the campaign spec a host injected, as
-:mod:`~hyperloom.scheduling.hosted_run` maps it onto the options of ``run``, measured in the runner
-sandboxes of the host's sandbox service (:mod:`~hyperloom.scheduling.hosted_peers`) or on this container's
-cards, as the spec says. Started again over a run whose ``session.json`` names a session, it takes it over
-(``hosted_restart_leg``): resumed to its first deadline while its baseline holds, else finished as ``final-only`` does
-(a FINAL that chooses ends it ``finished_after_restart``, exit 0), or, before its baseline, closed and started again.
-It tells the host the run is over -- ``final: true`` in ``exit.json`` -- once CLOSE ran, or when the spec, the
-environment, agents it cannot isolate, a missing ``hosted`` package, the runner cache or an unreadable file keeps a
-session from running (exit 2 for a refused spec or session, else 1); a crash leaves no ``exit.json`` and is restarted.
 
 ``--apply-gpu-power-settings``, which ``run``, ``final-only`` and ``conc-sweep`` take, lets a command that measures
 on this machine's cards set the power cap and the performance level its session declares on the cards of its
 visible-device mask, before it holds them to the declaration
 (:func:`~hyperloom.cli.power_options.establish_declared_power`), and puts back what they were at as it
 leaves, on a refusal or a stop signal too. Cards it may not set fail the command, exit 1, with nothing set, as does a
-session that declares neither setting, or a fractional cap, when a command over it is given the option; ``run`` given
-it with ``--measurement hosted`` is a usage error. No session keeps it: each command over a session takes it again.
+session that declares neither setting, or a fractional cap, when a command over it is given the option. No session
+keeps it: each command over a session takes it again.
 
 ``final-only SESSION_DIR`` is the emergency recovery of a session that ended before FINAL ran, and takes nothing but
 that directory, ``-v``, ``--launch-info-file``, ``--degraded-kb`` and ``--apply-gpu-power-settings``: it runs FINAL
@@ -157,33 +139,26 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import io
 import logging
 import os
 import shutil
 import sys
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import Any, TypedDict
 
-from hyperloom_common.llm.llm_config import expand_custom_header_env_refs
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom_common.shared_storage import open_shared_append
-from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_HOSTED, MEASUREMENT_LOCAL, CampaignSpec
-from hyperloom.hosted.host_info import HostGroup, HostInfo, take_host_info
 from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.pins import PinnedImage
-from hyperloom.measure.runner.cache_build_lock import CacheBuildError
 from hyperloom.recipe_kb.client import RemoteRecipeClient
 from hyperloom.cli.options import (
     CONC_SWEEP_COMMAND,
     ENABLEMENT_COMMAND,
     ENCODING,
     FINAL_ONLY_COMMAND,
-    HOSTED_COMMAND,
     PROG,
     build_parser,
     enablement_settings,
@@ -196,41 +171,7 @@ from hyperloom.scheduling.close import SessionBusy
 from hyperloom.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS, LlmCritic
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.conc_sweep.report import SETTLED
-from hyperloom.scheduling.final import FrozenBaseUnusable, sweep_plan, write_skipped
-from hyperloom.scheduling.hosted_peers import (
-    PinnedToolboxInputs,
-    ToolboxInputsError,
-    load_hosted_peers,
-    local_grant_peers,
-)
-from hyperloom.scheduling.hosted_run import (
-    GrantDeadline,
-    GrantEnd,
-    HostedExit,
-    arm_grant_stop,
-    campaign_spec,
-    close_then_start,
-    grant_deadline,
-    grant_end,
-    grant_tests_end_by,
-    grant_tests_that_fit,
-    hosted_restart_leg,
-    hosted_storage,
-    recorded_session,
-    refuse_unhosted_branches,
-    reported_stop_reason,
-    require_hosted_isolation,
-    require_local_image,
-    require_spec_matches,
-    run_argv,
-    share_with_the_group,
-    started_session,
-    sweep_stop_reason,
-    swept_session,
-    take_over_earlier_session,
-    take_over_swept_session,
-    write_final_exit,
-)
+from hyperloom.scheduling.final import sweep_plan, write_skipped
 from hyperloom.inspector import cli as inspector_cli
 from hyperloom.scheduling import review
 from hyperloom.session.layout import SessionLayout, create_session
@@ -240,10 +181,8 @@ from hyperloom.session.llm import (
     RESOLVER_READ_TIMEOUT_SECONDS,
     completion,
 )
-from hyperloom.session.manifest import read_manifest
 from hyperloom.session.local_peers import (
     load_peers,
-    machine_parallel_tests,
 )
 from hyperloom.session.peers import PeerFactory, PeersUnavailable
 from hyperloom.session.processes import ProcessRegistry, adopting_orphans
@@ -264,10 +203,8 @@ from hyperloom.session.image import (
 )
 from hyperloom.session.environment import (
     EnvironmentIncomplete,
-    hosted_runner_cache,
     load_operator_env,
     name_local_storage,
-    recipe_kb_from_env,
     recipe_kb_or_local,
     require_llm_access,
     require_session_environment,
@@ -290,9 +227,6 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 log = logging.getLogger(__name__)
 #: A variable a workspace may still set, which a session no longer reads.
 UNREAD_KB_URL_ENV = "HYPERLOOM_KB_URL"
-#: What a grant handed to ``run --measurement hosted`` must give: the sandbox service, the measurement key and
-#: templates, the grant's limits and creation time, and the source the runner cache is built from.
-HANDED_GRANT = (HostGroup.SANDBOX, HostGroup.MEASUREMENT_KEY, HostGroup.GRANT, HostGroup.SOURCE)
 
 
 def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
@@ -347,13 +281,10 @@ def run_session(
     peer_factory: PeerFactory,
     services: SessionServices,
     announce: SessionAnnouncer,
-    grant: GrantEnd | None = None,
 ) -> int:
     """Create the session directory, ``announce`` it before anything else is built in it, run the session
-    (:meth:`Session.run`, given ``grant``'s explore cap) and, when the settings ask for one and no signal stopped the
-    session, its conc sweep under the session's lock file
-    (:func:`sweep_closed`, which starts no test that would end past ``grant``'s tests end), and return the session's
-    exit code.
+    (:meth:`Session.run`) and, when the settings ask for one and no signal stopped the session, its conc sweep under
+    the session's lock file (:func:`sweep_closed`), and return the session's exit code.
     A session whose specialists run as an account that cannot reach its directory is refused before it runs
     (:func:`~hyperloom.session.specialist_reach.require_specialist_reach`, raising
     :class:`EnvironmentIncomplete`), unless it stops once its map is made: that session starts no specialist.
@@ -363,7 +294,7 @@ def run_session(
     stop kills it and reports it while it runs."""
 
     with adopting_orphans():
-        return asyncio.run(_run_session(settings, peer_factory, services, announce, grant))
+        return asyncio.run(_run_session(settings, peer_factory, services, announce))
 
 
 async def _run_session(
@@ -371,7 +302,6 @@ async def _run_session(
     peer_factory: PeerFactory,
     services: SessionServices,
     announce: SessionAnnouncer,
-    grant: GrantEnd | None = None,
 ) -> int:
     clock = Clock()
     layout = create_session(workspace_root(), settings.workload.model_basename, clock)
@@ -381,12 +311,11 @@ async def _run_session(
         require_specialist_reach(layout.branches)
     host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock)
     session = Session(settings, peer_factory, host, services)
-    outcome = await session.run(None if grant is None else grant.explore_cap)
+    outcome = await session.run()
     if _sweeps_after(settings, outcome):
         with _lock_file(layout.final_only_lock) as held:
             if held:
-                end = None if grant is None else grant.tests_end_by
-                await sweep_closed(layout, settings, peer_factory, services, end)
+                await sweep_closed(layout, settings, peer_factory, services)
     return outcome.exit_code
 
 
@@ -426,7 +355,6 @@ def conc_sweep(
     layout: SessionLayout,
     settings: RunSettings,
     ready: ReadySession,
-    deadline_unix: float | None = None,
     announce: SessionAnnouncer = announce_session,
 ) -> int:
     """``conc-sweep SESSION_DIR``: :func:`sweep_closed` under the session's lock file, with ``announce`` called once
@@ -437,7 +365,7 @@ def conc_sweep(
             return EXIT_BUSY
         announce(layout, settings.workload)
         with adopting_orphans():
-            payload = asyncio.run(sweep_closed(layout, settings, ready.peer_factory, ready.services, deadline_unix))
+            payload = asyncio.run(sweep_closed(layout, settings, ready.peer_factory, ready.services))
     print(f"{PROG}: conc sweep {payload['status']} {payload.get('skip_reason', '')}".rstrip(), flush=True)
     return 0 if payload["status"] in SETTLED else EXIT_FAILED
 
@@ -446,31 +374,24 @@ def final_only(
     persisted: PersistedRun,
     ready: ReadySession,
     *,
-    restart: bool = False,
-    grant: GrantEnd | None = None,
     announce: SessionAnnouncer = announce_session,
 ) -> int:
     """Run FINAL and CLOSE over the session directory ``persisted`` was read from, ``announce`` it once its lock is
     held and return the session's exit code, :data:`EXIT_BUSY` when another run holds the lock. No session directory
-    is created, which is why this cannot start one. For
-    ``restart``, a hosted run's, see :meth:`Session.finish`; its conc sweep starts no test that would end past ``grant``'s tests end."""
+    is created, which is why this cannot start one."""
 
-    end = None if grant is None else grant.tests_end_by
-    return _over_session(persisted, ready, partial(Session.finish, restart=restart), announce, end)
+    return _over_session(persisted, ready, Session.finish, announce)
 
 
 def resume(
     persisted: PersistedRun,
     ready: ReadySession,
     until: ResumeDeadline,
-    grant: GrantEnd | None,
     announce: SessionAnnouncer = announce_session,
 ) -> int:
-    """:func:`final_only` running :meth:`Session.resume` up to the deadline ``until`` with EXPLORE capped by ``grant``'s
-    explore cap, and its conc sweep starting no test that would end past ``grant``'s tests end."""
+    """:func:`final_only` running :meth:`Session.resume` up to the deadline ``until``."""
 
-    cap, end = (None, None) if grant is None else (grant.explore_cap, grant.tests_end_by)
-    return _over_session(persisted, ready, lambda session, ended: session.resume(ended, until, cap), announce, end)
+    return _over_session(persisted, ready, lambda session, ended: session.resume(ended, until), announce)
 
 
 #: What a run over a session directory runs on the session it builds there, given how that session ended.
@@ -482,7 +403,6 @@ def _over_session(
     ready: ReadySession,
     leg: SessionLeg,
     announce: SessionAnnouncer,
-    deadline_unix: float | None = None,
 ) -> int:
     """Run ``leg`` over the session directory ``persisted`` was read from, holding the session's lock file while it
     works; a second run over the same directory is refused rather than left to write over the first one's report."""
@@ -492,7 +412,7 @@ def _over_session(
             return EXIT_BUSY
         announce(persisted.layout, persisted.settings.workload)
         with adopting_orphans():
-            return asyncio.run(_run_leg(persisted, ready, leg, deadline_unix))
+            return asyncio.run(_run_leg(persisted, ready, leg))
 
 
 @contextlib.contextmanager
@@ -513,19 +433,17 @@ def _lock_file(lock: Path) -> Iterator[bool]:
         lock.unlink()
 
 
-async def _run_leg(
-    persisted: PersistedRun, ready: ReadySession, leg: SessionLeg, deadline_unix: float | None = None
-) -> int:
+async def _run_leg(persisted: PersistedRun, ready: ReadySession, leg: SessionLeg) -> int:
     clock = Clock()
     layout = persisted.layout
     handler = _file_handler(layout.scheduler_log)
     logging.getLogger().addHandler(handler)
-    try:  # a hosted run that closes this session goes on to start another, which logs to its own directory
+    try:
         host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock)
         session = Session(persisted.settings, ready.peer_factory, host, ready.services)
         outcome = await leg(session, persisted.ended)
         if _sweeps_after(persisted.settings, outcome):
-            await sweep_closed(layout, persisted.settings, ready.peer_factory, ready.services, deadline_unix)
+            await sweep_closed(layout, persisted.settings, ready.peer_factory, ready.services)
         return outcome.exit_code
     finally:
         logging.getLogger().removeHandler(handler)
@@ -574,219 +492,25 @@ def _warn_of_unread_kb_url() -> None:
         log.warning("%s is set and is no longer read", UNREAD_KB_URL_ENV)
 
 
-def hosted_ready_session(
-    host: HostInfo, workload: Workload, *, local: bool = False, recipe_kb: RecipeKbSource = recipe_kb_from_env
-) -> ReadySession:
-    """:func:`ready_session` measured in the sandboxes of ``host``'s grant, or this container's cards with ``local``:
-    the one builder of the peers of ``hosted run`` and ``run --measurement hosted``. Either way the tests end by the
-    stop of the grant (:func:`local_grant_peers`)."""
-
-    cache = hosted_runner_cache(os.environ)
-    load = local_grant_peers(host) if local else partial(load_hosted_peers, inputs=PinnedToolboxInputs(host, cache))
-    return ready_session(workload, load, recipe_kb=recipe_kb, **hosted_storage(cache))
-
-
 def ready_session(
     workload: Workload,
     load: Callable[[Workload], PeerFactory],
     *,
     recipe_kb: RecipeKbSource = recipe_kb_or_local,
-    **storage: Path,
 ) -> ReadySession:
-    """The peers ``load`` has for ``workload`` and the services, the Recipe KB ``recipe_kb`` makes (on this machine the
-    KB Store's or the local one; a hosted session has none without the KB Store), the RSI archive and the directories
-    of ``storage`` checked first, and a warning logged when ``HYPERLOOM_KB_URL`` is still set; raises
+    """The peers ``load`` has for ``workload`` and the services, the Recipe KB ``recipe_kb`` makes (the KB Store's or
+    the local one), the RSI archive and the runner cache checked first, and a warning logged when ``HYPERLOOM_KB_URL`` is still set; raises
     :class:`EnvironmentIncomplete` or :class:`PeersUnavailable` naming the problem."""
 
     client = recipe_kb()
-    require_writable_storage(os.environ, storage)
+    require_writable_storage(os.environ)
     _warn_of_unread_kb_url()
     return ReadySession(load(workload), session_services(client))
 
 
-@dataclass(frozen=True)
-class HostedStart:
-    """What ``hosted run`` runs, and the stop reason its ``exit.json`` carries when not the session's own."""
-
-    run: Callable[[], int]
-    stop_reason: Callable[[], str | None] | None = None
-
-
-def hosted_run() -> int:
-    """``hosted run``: the session of the injected campaign spec, or the resume or finish of the one an earlier start
-    of the run began; writes ``exit.json`` with ``final: true`` once CLOSE ran or when the run cannot be served."""
-
-    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
-    # The specialists' agent CLI sends the gateway headers it inherits as written; a local run expands them as it
-    # loads the operator's environment (load_operator_env).
-    expand_custom_header_env_refs()
-    host = take_host_info(os.environ, require=())
-    try:
-        start = _hosted_start(host)
-    except ValueError as exc:
-        return _not_run(host.state_dir, EXIT_USAGE, exc)
-    except (EnvironmentIncomplete, PeersUnavailable, PermissionError) as exc:
-        return _not_run(host.state_dir, EXIT_FAILED, exc)
-    except ImportError as exc:
-        log.exception("hosted run: a module the session needs is not installed")
-        return _not_run(host.state_dir, EXIT_FAILED, exc)
-    _stop_before_grant_ends(host)
-    try:
-        returncode = start.run()
-    except (EnvironmentIncomplete, PeersUnavailable, CacheBuildError, ToolboxInputsError, PermissionError) as exc:
-        return _not_run(host.state_dir, EXIT_FAILED, exc)
-    except FrozenBaseUnusable as exc:  # a frozen base that does not load stays so on a restart
-        return _not_run(host.state_dir, EXIT_USAGE, exc)
-    root = recorded_session(host.state_dir)
-    if start.stop_reason is not None:
-        stop_reason = start.stop_reason()
-    else:
-        stop_reason = None if root is None else reported_stop_reason(root)
-    write_final_exit(host.state_dir, HostedExit(returncode, stop_reason=stop_reason))
-    return returncode
-
-
-def _hosted_start(host: HostInfo) -> HostedStart:
-    """A new session of the spec, or the close, resume or finish of the one ``session.json`` names, which the restart
-    takes over (:func:`take_over_earlier_session`), measured where the spec says; raises ValueError on a refused spec or
-    session, ImportError when a ``hosted`` package is missing, and what :func:`require_hosted_isolation` and
-    :func:`ready_session` raise."""
-
-    deadline = grant_deadline(host, datetime.now(timezone.utc))
-    spec = campaign_spec(host)
-    require_hosted_isolation(spec, os.environ)
-    require_local_image(spec, os.environ)
-    if spec.flow == FLOW_CONC_SWEEP:
-        return _hosted_sweep(host, spec)
-    earlier = take_over_earlier_session(host.state_dir)
-    if earlier.closed is not None:  # it closed with no baseline, which ended the run, and was killed before exit.json
-        return HostedStart(lambda: EXIT_FAILED)
-    if earlier.sweep is not None:  # it closed and was killed during its conc sweep: the exit code is the sweep's
-        settings = read_manifest(earlier.sweep.manifest).settings
-        local = spec.measurement == MEASUREMENT_LOCAL
-        ready = hosted_ready_session(host, settings.workload, local=local, recipe_kb=_swept_recipe_kb)
-        return HostedStart(partial(conc_sweep, earlier.sweep, settings, ready, grant_tests_end_by(host)))
-    persisted = earlier.finish
-    if (taken := persisted or earlier.left) is not None:
-        share_with_the_group(taken.layout.root)
-    settings = _hosted_settings(host, spec, deadline.session_hours) if persisted is None else persisted.settings
-    require_session_environment(settings, os.environ)
-    ready = hosted_ready_session(host, settings.workload, local=spec.measurement == MEASUREMENT_LOCAL)
-    if persisted is not None:
-        grant = grant_end(host)
-        leg = hosted_restart_leg(persisted, partial(final_only, restart=True, grant=grant), resume, grant)
-        return HostedStart(partial(leg, persisted, ready))
-    close = partial(final_only, ready=ready)
-
-    def started(layout: SessionLayout, workload: Workload) -> None:
-        started_session(host.state_dir, layout.root)
-        announce_session(layout, workload)
-
-    start = partial(run_session, settings, ready.peer_factory, ready.services, started, grant_end(host))
-    return HostedStart(partial(close_then_start, earlier.left, close, start))
-
-
-def _hosted_sweep(host: HostInfo, spec: CampaignSpec) -> HostedStart:
-    """The conc sweep of the closed session ``conc_sweep.session_dir`` names, over the spec's points and as many tests
-    at once as it asks, measured where it says and written back into the session, taken over from an earlier start of
-    the run; raises ValueError when the spec does not name a closed multi-branch session it describes
-    (:func:`swept_session`, :func:`require_spec_matches`)."""
-
-    layout = swept_session(spec)
-    settings = _with_sweep_options(read_manifest(layout.manifest).settings, spec.sweep_concs, spec.sweep_parallel)
-    require_spec_matches(spec, settings.workload)
-    local = spec.measurement == MEASUREMENT_LOCAL
-    fit = machine_parallel_tests if local else grant_tests_that_fit(host)
-    tests = min(spec.max_parallel_tests, fit(settings.workload.tp))
-    settings = replace(settings, caps=replace(settings.caps, max_parallel_tests=tests))
-    ready = hosted_ready_session(host, settings.workload, local=local, recipe_kb=_swept_recipe_kb)
-    take_over_swept_session(host.state_dir, layout)
-    sweep = partial(conc_sweep, layout, settings, ready, grant_tests_end_by(host))
-    return HostedStart(sweep, partial(sweep_stop_reason, layout))
-
-
-def _stop_before_grant_ends(host: HostInfo) -> None:
-    """Arm this process's stop one CLOSE grace before ``host``'s grant ends (at once if passed; never untimed). What is
-    left of the grant is read now, as the timer starts, not when the start was prepared: that took time of its own."""
-
-    stop_after_sec = grant_deadline(host, datetime.now(timezone.utc)).stop_after_sec
-    if stop_after_sec is not None:
-        arm_grant_stop(max(0.0, stop_after_sec))
-
-
-def _hosted_settings(host: HostInfo, spec: CampaignSpec, session_hours: Callable[[float], float]) -> RunSettings:
-    local = spec.measurement == MEASUREMENT_LOCAL
-    tests_that_fit = machine_parallel_tests if local else grant_tests_that_fit(host)
-    argv = run_argv(spec, session_hours(spec.max_hours), tests_that_fit(spec.tp))
-    settings = settings_from(_parsed_run(argv), tests_that_fit)
-    if not local:
-        refuse_unhosted_branches(settings, host, os.environ)
-    return settings
-
-
-def _parsed_run(argv: list[str]) -> argparse.Namespace:
-    """``argv`` parsed as the command line it is; raises ValueError with argparse's message where it would exit."""
-
-    errors = io.StringIO()
-    try:
-        with contextlib.redirect_stderr(errors):
-            return build_parser().parse_args(argv)
-    except SystemExit as exc:
-        message = errors.getvalue().strip().splitlines()[-1]
-        raise ValueError(f"the spec does not map onto the options of run: {message}") from exc
-
-
-def _not_run(state_dir: Path, returncode: int, exc: Exception) -> int:
-    """End a run no session ran in for good: a start of it again would meet what kept this one from running."""
-
-    log.error("hosted run: not served", exc_info=exc)
-    print(f"{PROG}: hosted run: {exc}", file=sys.stderr)
-    write_final_exit(state_dir, HostedExit(returncode, error=str(exc)))
-    return returncode
-
-
-@dataclass(frozen=True)
-class HandedGrant:
-    """The grant ``run --measurement hosted`` measures in, how much of it is left, and the session's ``--max-hours``
-    cut to what it leaves."""
-
-    host: HostInfo
-    deadline: GrantDeadline
-    max_hours: float
-
-
-def _handed_grant(args: argparse.Namespace) -> HandedGrant:
-    """The grant handed to ``run --measurement hosted``, taken out of the environment. Raises ValueError naming what
-    is missing or refused, never a value."""
-
-    host = take_host_info(os.environ, require=HANDED_GRANT, require_run=False)
-    deadline = grant_deadline(host, datetime.now(timezone.utc))
-    return HandedGrant(host, deadline, deadline.session_hours(args.max_hours))
-
-
-def _run_settings(args: argparse.Namespace, grant: HandedGrant | None) -> RunSettings:
-    if grant is None:
-        return settings_from(args)
-    fits = grant_tests_that_fit(grant.host)
-    settings = replace(settings_from(args, fits, machine=None), max_hours=grant.max_hours)
-    refuse_unhosted_branches(settings, grant.host, os.environ)
-    return settings
-
-
-def _start(
-    settings: RunSettings,
-    grant: HandedGrant | None,
-    announce: SessionAnnouncer,
-    pinned: PinnedImage | None,
-    kb: _RecipeKbOverride,
-) -> int:
-    if grant is None:
-        ready = ready_session(settings.workload, load_peers, **kb)
-    else:
-        ready = hosted_ready_session(grant.host, settings.workload, **kb)
-        _stop_before_grant_ends(grant.host)
-    end = None if grant is None else grant_end(grant.host)
-    return run_session(settings, ready.peer_factory, ready.services, partial(_announce_new, announce, pinned), end)
+def _start(settings: RunSettings, announce: SessionAnnouncer, pinned: PinnedImage | None, kb: _RecipeKbOverride) -> int:
+    ready = ready_session(settings.workload, load_peers, **kb)
+    return run_session(settings, ready.peer_factory, ready.services, partial(_announce_new, announce, pinned))
 
 
 def _announce_new(
@@ -851,7 +575,6 @@ def _no_enablement(exc: Exception) -> int:
 
 #: The commands that run no session on the options of ``run``, each on the parsed command line and its parser.
 _OTHER_COMMANDS: dict[str, Callable[[argparse.Namespace, argparse.ArgumentParser], int]] = {
-    HOSTED_COMMAND: lambda args, parser: hosted_run(),
     "review": lambda args, parser: review.main(args),
     inspector_cli.COMMAND: lambda args, parser: inspector_cli.main(args),
     ENABLEMENT_COMMAND: _enablement,
@@ -864,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in _OTHER_COMMANDS:
         return _OTHER_COMMANDS[args.command](args, parser)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
-    persisted = grant = swept = pinned = None
+    persisted = swept = pinned = None
     try:
         load_operator_env()
         if args.command == CONC_SWEEP_COMMAND:
@@ -880,8 +603,7 @@ def main(argv: list[str] | None = None) -> int:
             persisted = resumable_run(args.resume, args.extend_hours)
             settings = persisted.settings
         else:
-            grant = _handed_grant(args) if args.measurement == MEASUREMENT_HOSTED else None
-            settings = _run_settings(args, grant)
+            settings = settings_from(args)
         require_session_environment(settings, os.environ)
         if swept is None:
             require_llm_access(os.environ)
@@ -899,10 +621,9 @@ def main(argv: list[str] | None = None) -> int:
     kb: _RecipeKbOverride = {"recipe_kb": _no_recipe_kb} if args.degraded_kb else {}
     try:
         taken_up = swept if persisted is None else persisted.layout
-        if grant is None:
-            pinned = _local_image(settings.workload, taken_up)
-            name_local_storage(os.environ, workspace_root(), taken_up)
-            establish_declared_power(args, settings.workload.declared.power)
+        pinned = _local_image(settings.workload, taken_up)
+        name_local_storage(os.environ, workspace_root(), taken_up)
+        establish_declared_power(args, settings.workload.declared.power)
         if swept is not None:
             ready = ready_session(settings.workload, load_peers, recipe_kb=_swept_recipe_kb)
             return conc_sweep(swept, settings, ready, announce=announce)
@@ -912,9 +633,9 @@ def main(argv: list[str] | None = None) -> int:
                 return final_only(persisted, ready, announce=announce)
             deadline = resume_deadline(persisted.layout, Clock().now(), args.extend_hours)
             require_specialist_reach(persisted.layout.branches)
-            return resume(persisted, ready, deadline, None, announce)
-        return _start(settings, grant, announce, pinned, kb)
-    except (EnvironmentIncomplete, PeersUnavailable, CacheBuildError, ToolboxInputsError) as exc:
+            return resume(persisted, ready, deadline, announce)
+        return _start(settings, announce, pinned, kb)
+    except (EnvironmentIncomplete, PeersUnavailable) as exc:
         print(f"{PROG}: cannot run a session, {exc}", file=sys.stderr)
         return EXIT_FAILED
     finally:
@@ -922,14 +643,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 __all__ = [
-    "HANDED_GRANT",
-    "HandedGrant",
-    "HostedStart",
     "ReadySession",
     "final_only",
-    "grant_tests_that_fit",
-    "hosted_ready_session",
-    "hosted_run",
     "main",
     "ready_session",
     "resume",

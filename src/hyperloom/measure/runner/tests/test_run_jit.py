@@ -31,8 +31,6 @@ from hyperloom.measure import farm as farm_module
 from hyperloom.measure import local, signing
 from hyperloom.measure.jit.publish import STAGING_PATH, publish_contributions
 from hyperloom.measure.jit.store import DirJitStore, Snapshot
-from hyperloom.measure.jit import serve as jit_serve
-from hyperloom.measure.jit_kinds import KINDS
 from hyperloom.sandbox.socket import DirEntry
 from hyperloom.measure.jit.tests.triton_cache import find_kernel, get_group
 from hyperloom.measure.farm import NativeModule
@@ -305,33 +303,6 @@ def test_the_second_test_hits_the_cache_the_first_filled_and_builds_nothing(rig)
     assert status["message"] == ""
     names = [phase.name for phase in second.timing.phases]
     assert "jit_cache" in names and names.index("jit_cache") < names.index("kernel_tables")
-
-
-def test_a_runner_the_host_serves_asks_for_its_keys_and_hits_what_it_was_served_without_reading_the_store(rig) -> None:
-    """No ``HYPERLOOM_JIT_CACHE``: the host offered the cache, the runner asks for the keys it computed before any server
-    starts, and its session reads only what was served into the sandbox (the host answered ahead here)."""
-    first, _, first_run = rig.run("first", _arm(rig))
-    rig.publish(first_run, first)
-    arm = _arm(rig)
-
-    def served_sheet(run: Path) -> dict:
-        inbox = run / "in" / "jit-cache"
-        inbox.mkdir(parents=True)
-        (inbox / "SERVING").write_bytes(b"")
-        for kind in KINDS:
-            packed = jit_serve.pack(rig.store, kind, _keys(first)[kind.name])
-            for name, data in jit_serve.served_files(kind, packed):
-                (inbox / name).write_bytes(data)
-        (inbox / "DONE").write_bytes(b"")
-        return arm(run)
-
-    second, status, second_run = rig.run("second", served_sheet, cache=False)
-
-    wanted = jit_serve.parse_want((second_run / "out" / "jit-want.json").read_bytes())
-    assert {kind.name: key for kind, key in wanted} == _keys(first), "it asked for the keys it computed"
-    assert len(wanted) == len(KINDS), "one key of each kind: a test with no patch has no key of its own"
-    assert _states(second) == dict.fromkeys(STATES, "hit") and second.jit_cache.builds_seen == 0
-    assert not list((second_run / "in" / "jit-cache").glob("*.tar*")), "the served parts are removed once unpacked"
 
 
 def test_a_sandbox_with_a_home_and_a_scratch_directory_of_its_own_finds_the_cache_another_one_filled(rig) -> None:
@@ -707,32 +678,6 @@ def test_a_test_that_only_deletes_an_aiter_file_writes_no_key_the_baseline_reads
     assert not set(added.values()) & set(_keys(baseline).values()), "nothing under a key the baseline reads"
     own = {name for name in STATES if added[name] != _keys(deleting)[name]}
     assert own == {"triton", "flydsl"}, "the aiter kinds add under the aiter key the deletion is part of"
-
-
-def test_a_runner_the_host_serves_asks_for_its_patch_trees_key_before_the_shared_one(rig) -> None:
-    baseline, _, baseline_run = rig.run("baseline", _arm(rig))
-    rig.publish(baseline_run, baseline)
-    arm = _schedule_patch(rig)
-
-    def served_sheet(run: Path) -> dict:
-        inbox = run / "in" / "jit-cache"
-        inbox.mkdir(parents=True)
-        (inbox / "SERVING").write_bytes(b"")
-        for kind in KINDS:
-            packed = jit_serve.pack(rig.store, kind, _keys(baseline)[kind.name])
-            for name, data in jit_serve.served_files(kind, packed):
-                (inbox / name).write_bytes(data)
-        (inbox / "DONE").write_bytes(b"")
-        return arm(run)
-
-    patched, _, patched_run = rig.run("patched", served_sheet, cache=False)
-
-    wanted = jit_serve.parse_want((patched_run / "out" / "jit-want.json").read_bytes())
-    assert len(wanted) == 2 * len(STATES)
-    for kind in KINDS:
-        keys = [key for named, key in wanted if named is kind]
-        assert keys[1] == _keys(baseline)[kind.name] and keys[0] != keys[1], "its own key first, then the shared one"
-    assert _states(patched) == dict.fromkeys(STATES, "hit"), "the shared key's snapshots it was served"
 
 
 def test_an_aiter_patch_is_covered_by_the_aiter_key_so_those_caches_take_it_and_triton_adds_under_the_trees_own_key(

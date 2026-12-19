@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from hyperloom.host_setup import INSTALL_SCRIPT
+from hyperloom.host_setup import ASSETS_DIR
 from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
     _isolate_session_layout_env,
     _kfd_nodes_in_pci_order,
@@ -19,7 +19,7 @@ from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
     _no_readable_cards,
 )
 
-_INSTALL = INSTALL_SCRIPT
+_INSTALL = ASSETS_DIR / "install.sh"
 _FUNCTIONS = (
     "commit_image_baseline",
     "_image_baseline_exclude_runtime_caches",

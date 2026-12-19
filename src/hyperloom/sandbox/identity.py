@@ -48,7 +48,7 @@ def generate_signing_identity(directory: Path) -> SigningIdentity:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     except ImportError as exc:
-        raise RuntimeError("signing identities need the 'cryptography' package; install hyperloom[hosted]") from exc
+        raise RuntimeError("signing identities need the 'cryptography' package, a dependency of hyperloom") from exc
     key = Ed25519PrivateKey.generate()
     private_pem = key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()

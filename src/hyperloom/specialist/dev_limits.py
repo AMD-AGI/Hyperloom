@@ -17,7 +17,7 @@ class DevLimits:
     call may hold the MCP request, which times out at 60 s; and the ports and CPU priority a lease's commands get."""
 
     cap: int = 0
-    #: The cards a lease takes when the specialist names none; the hosted backend leases the session's TP only.
+    #: The cards a lease takes when the specialist names none.
     cards: int = 1
     #: The most cards a lease asking for more than are free is given instead of a refusal.
     partial_cards: int = 4

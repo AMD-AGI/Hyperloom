@@ -129,7 +129,7 @@ def test_stale_scan_skips_the_launcher_ancestry(preflight: ModuleType, monkeypat
         ("/venv/bin/python3 /venv/bin/hyperloom-multibranch run --model /m", True),
         ("/venv/bin/python3 /venv/bin/hyperloom run --model /m", True),
         ("/venv/bin/python3 -m hyperloom run --model /m", True),
-        ("/venv/bin/python3 -m hyperloom.cli.session hosted run", True),
+        ("/venv/bin/python3 -m hyperloom.cli.session run --model /m", True),
         ("/venv/bin/python3 -m hyperloom.specialist.agent_watch", True),
         ("/venv/bin/python3 /venv/bin/hyperloom review --session /sessions/s show", True),
         ("/venv/bin/python3 /venv/bin/hyperloom-multibranch review --session /sessions/s show", True),

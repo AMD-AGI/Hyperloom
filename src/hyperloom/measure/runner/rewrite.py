@@ -42,8 +42,8 @@ class Placement:
     ``quality_reference`` is where a scriptable point that establishes its quality reference writes it.
 
     ``path`` replaces the ``PATH`` a sheet's server variables name. The sheet was rendered on the host, which put its
-    own ``PATH`` there (the render's rule: the machine's ``PATH`` wins over the shipped one); a hosted runner is another
-    machine, whose image may keep its interpreter elsewhere, so the server must start with the sandbox's ``PATH``.
+    own ``PATH`` there (the render's rule: the machine's ``PATH`` wins over the shipped one); the server must start with
+    the sandbox's ``PATH``.
     ``inherited`` (:func:`~hyperloom.measure.farm.inherited_environment`) holds the ``PATH`` the farm's executables go
     ahead of when the server variables name none.
     """

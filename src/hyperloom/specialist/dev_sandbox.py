@@ -15,9 +15,7 @@ keeps its logical slot while paused, not the GPU. Its original deadline, spend l
 all segments. A resume must win a new idle-only grant. A release cancels the job, including a pending resume.
 
 Commands run in a :class:`~hyperloom.specialist.agent_sandbox.LocalAgentSandbox` on the leased cards, at a
-lower CPU priority, in bubblewrap where it can sandbox an agent here, or, on the hosted backend, in the leased ``dev``
-sandbox (:class:`~hyperloom.specialist.remote_sandbox.RemoteAgentSandbox`), whose root is on the shared
-storage below the branch's directory. Either way they import the branch worktree's source, with every JIT and kernel cache in
+lower CPU priority, in bubblewrap where it can sandbox an agent here. They import the branch worktree's source, with every JIT and kernel cache in
 the sandbox's :attr:`DevSandbox.cache_root`: a cache beside the package it compiles for would be in the worktree, and
 its files in the next patch. A lease's sandbox lives as long as the lease asks, unless the toolbox lets it live less, which then bounds the
 lease. A lease whose sandbox is not up within :attr:`DevLimits.lease_wait_s` answers that it is starting, so the MCP
@@ -78,10 +76,9 @@ from hyperloom.specialist.dev_limits import MINUTE, DevLimits, shared_card_idle
 from hyperloom.specialist.forge_pause import ForgeJob
 from hyperloom.specialist.framework_guard import FrameworksUnguarded
 from hyperloom.specialist.judging import NOTICE
-from hyperloom.specialist.remote_sandbox import RemoteAgentSandbox, forwarded_env
+from hyperloom.specialist.remote_sandbox import forwarded_env
 from hyperloom.specialist.tools import WorktreeFor
 from hyperloom.specialist.worktree import BranchWorktree
-from hyperloom.toolbox.hosted_leases import HostedBranchLease
 from hyperloom.toolbox.mcp_tools import on_home_loop
 
 logger = logging.getLogger(__name__)
@@ -90,12 +87,10 @@ logger = logging.getLogger(__name__)
 CACHE_DIRS = {"TRITON_CACHE_DIR": "triton", "AITER_JIT_DIR": "aiter-jit", "TORCH_EXTENSIONS_DIR": "torch-extensions"}
 #: Lines of output a reply carries unless the caller asks for others.
 LINES = 100
-#: Where, in a branch's directory, the roots of its hosted dev sandboxes are, one per lease.
-DEV_DIR = "dev"
 CARDS_BUSY = "cards_busy"
 _NO_LEASE = "no_lease"
 _RESUME_REFUSED = "resume_refused"
-#: The refusals that put a branch in line: every lease lent out, or no card free (the hosted backend's quota included).
+#: The refusals that put a branch in line: every lease lent out, or no card free.
 CAPACITY = frozenset({"cap_reached", CARDS_BUSY})
 #: The refusals fewer cards may not meet: too few free, or too few left for a test.
 TOO_MANY = frozenset({CARDS_BUSY, "lease_leaves_no_measurement"})
@@ -724,7 +719,7 @@ class DevLeases:
 
     async def _leased(self, branch: str, cards: int, lifetime_sec: float) -> BranchLease:
         """``cards`` if they are free now, else as many as are, up to :attr:`DevLimits.partial_cards`; refused as for
-        ``cards`` when not even one is, or when the toolbox takes no other count (the hosted backend's TP)."""
+        ``cards`` when not even one is, or when the toolbox takes no other count."""
         try:
             return await self._lease_now(branch, cards, lifetime_sec)
         except DevRefused as refused:
@@ -905,9 +900,6 @@ def local_dev_sandboxes(
     (:func:`~hyperloom.specialist.launch.launch_env.worktree_git_dirs`) are read-only, as the specialist edits
     its worktree, never a lease's command. Else each runs as before, with the image's installed frameworks protected.
     A worktree that holds the operator's own checkout runs with the checkout's paths moved onto it (:func:`_onto_tree`).
-
-    Raises:
-        IsolationRefused: In a hosted run, where bubblewrap cannot sandbox an agent.
     """
 
     chosen: list[SandboxIsolation] = []
@@ -961,25 +953,6 @@ def _onto_tree(worktree: BranchWorktree) -> Callable[[Mapping[str, str]], dict[s
     named = {**{name: os.environ[name] for name in roots if name in os.environ}, **operator_extra_env()}
     moves = session_tree().moves_to(worktree.path)
     return lambda env: relocate({**env, **named}, moves)
-
-
-def hosted_dev_sandboxes(worktrees: WorktreeFor, branch_dir: Callable[[str], Path]) -> SandboxFor:
-    """The leased ``dev`` sandboxes of the hosted backend, importing what :func:`local_dev_sandboxes` imports, each
-    rooted on the shared storage at ``dev/<lease id>`` below the branch's directory, ``branch_dir`` gives."""
-
-    def sandbox(branch: str, lease: BranchLease) -> RemoteAgentSandbox:
-        if not isinstance(lease, HostedBranchLease):
-            raise TypeError(f"lease {lease.lease_id} holds no hosted sandbox")
-        return RemoteAgentSandbox(
-            lease.sandbox,
-            branch_dir(branch) / DEV_DIR / lease.lease_id,
-            _sources(worktrees(branch)),
-            len(lease.gpu_ids),
-            forwarded_env(os.environ),
-            lifetime_s=lease.lifetime_sec,
-        )
-
-    return sandbox
 
 
 def _sources(worktree: BranchWorktree) -> tuple[Path, ...]:
@@ -1166,7 +1139,6 @@ __all__ = [
     "SandboxFor",
     "Starting",
     "forge_spend",
-    "hosted_dev_sandboxes",
     "local_dev_sandboxes",
     "register_dev_sandbox_tools",
 ]

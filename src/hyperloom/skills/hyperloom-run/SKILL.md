@@ -197,8 +197,8 @@ echo "prior_session=${PRIOR_SESSION:-none}"
 # Worker_TP<n>) so that no entrypoint scan sees them. A server still loading weights
 # holds no VRAM yet, so the host check's GPU lines do not cover for a missed match. The
 # patterns are the host check's STALE_PROCESS_PATTERNS (host_setup/check.py), whose
-# session lines also find a session started through the console script, the hosted
-# session and the specialists. Each pattern brackets a letter so that it does not match
+# session lines also find a session started through the console script, the session
+# module and the specialists. Each pattern brackets a letter so that it does not match
 # this shell's own command line.
 pgrep -af '[h]yperloom-multibranch|[h]yperloom (run|final-only|review|enablement|conc-sweep)|[h]yperloom\.cli\.session|[h]yperloom\.specialist\.' || true
 pgrep -af '[a]tom\.entrypoints|[s]glang\.launch_server|[s]glang::|[v]llm\.entrypoints|[v]llm serve|[V]LLM::' || true
@@ -494,7 +494,6 @@ sed -n '1,/^## Close/p' "$SESSION_DIR/MB-reports/MB-report.md"
 | `no_measurement_cards` | Fewer usable cards than one test needs. | Free the cards (step 2 above), then resume. |
 | `mapped` | `--stop-after-map` stopped it once the agent map was made, for a review offline. | A resume is refused. See [Agent map review](#agent-map-review) for the second run. |
 | `review_rejected` | A person rejected the agent map. | Report. |
-| `finished_after_restart` | A hosted restart finished it. | Report. |
 
 ## Resume or finish a stopped session
 

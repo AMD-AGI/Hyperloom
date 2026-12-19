@@ -303,7 +303,7 @@ class QuarantineEvent:
 class LeaseStart:
     """Cards the toolbox granted outside the tests at ``started_at``, charged to ``branch_id``: the holder's own branch,
     or the branch that submitted a tool's job. ``holder`` is a branch id or ``tool:<job id>``, and a tool's job names
-    its ``tool``. A local lease's cards are its ``gpu_ids``; a hosted lease is one ``sandbox_id`` of ``cards`` cards."""
+    its ``tool``. A local lease's cards are its ``gpu_ids``; a lease of a sandbox elsewhere is one ``sandbox_id`` of ``cards`` cards."""
 
     lease_id: str
     holder: str
@@ -317,7 +317,7 @@ class LeaseStart:
 
     @property
     def card_ids(self) -> tuple[int, ...]:
-        """Its cards: the local GPU ids, or a hosted lease's cards numbered from 0."""
+        """Its cards: the local GPU ids, or a sandbox lease's cards numbered from 0."""
 
         return self.gpu_ids or tuple(range(self.cards))
 

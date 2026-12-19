@@ -165,9 +165,9 @@ def _another_accounts(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _refused_build(tmp_path: Path, **extra: Any) -> str:
-    """Why the store of a toolbox built with ``extra`` options was refused. The toolbox is built all the same, inside a
-    session a hosted run would start again into the same refusal had it raised: it publishes nothing, its runners are
-    not told the store, even where the runner environment names one, and the session logs why, once."""
+    """Why the store of a toolbox built with ``extra`` options was refused. The toolbox is built all the same: it
+    publishes nothing, its runners are not told the store, even where the runner environment names one, and the session
+    logs why, once."""
     runner_envs = {JIT_CACHE_ENV: str(tmp_path / "named-by-the-runner-environment")}
     with _jit_warnings() as warnings:
         toolbox, branch_env = await _closing_build(tmp_path, runner_envs=runner_envs, **extra)

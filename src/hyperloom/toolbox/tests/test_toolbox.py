@@ -278,20 +278,18 @@ async def test_infra_retries_wait_their_backoff_only_when_not_the_node_s_and_nev
 
 
 @pytest.mark.parametrize(
-    "branch, deadline_in, end_in, waits",
+    "branch, deadline_in, waits",
     [
-        (INTEGRATION_BRANCH, None, None, [60.0, 120.0, 240.0]),
-        (INTEGRATION_BRANCH, None, 100.0, [60.0, 40.0]),
-        ("b1", 300.0, 100.0, [60.0, 40.0]),
-        ("b1", 100.0, 300.0, [60.0, 40.0]),
+        (INTEGRATION_BRANCH, None, [60.0, 120.0, 240.0]),
+        ("b1", 100.0, [60.0, 40.0]),
     ],
-    ids=["integration_no_end", "integration_tests_end", "tests_end_first", "branch_deadline_first"],
+    ids=["integration_no_end", "branch_deadline"],
 )
-async def test_infra_retries_never_wait_past_the_time_every_test_must_have_ended(
-    tmp_path: Path, branch: str, deadline_in: float | None, end_in: float | None, waits: list[float]
+async def test_infra_retries_never_wait_past_the_branch_s_exploration_end(
+    tmp_path: Path, branch: str, deadline_in: float | None, waits: list[float]
 ) -> None:
-    """FINAL's validation runs on the integration branch, which has no exploration end: a grant's end (``tests_end_by``)
-    is what keeps its retries from waiting past the time a last attempt can still run."""
+    """A branch's retries never wait past the time a last attempt can still run before its exploration ends; FINAL's
+    validation on the integration branch has no such end."""
     from hyperloom.measure.failures import FOREIGN_PROCESS_ON_CARD
     from hyperloom.blackboard.tests.factories import FakeClock
     from hyperloom.toolbox.attempts import INFRA_BACKOFF_SECONDS
@@ -312,7 +310,6 @@ async def test_infra_retries_never_wait_past_the_time_every_test_must_have_ended
         policy=QueuePolicy(branch_deadline=deadline),
         infra_backoff=INFRA_BACKOFF_SECONDS,
         sleep=sleep,
-        tests_end_by=None if end_in is None else clock.now + end_in,
     )
     await rig.toolbox.submit_test(
         req(branch, purpose=Purpose.FINAL if branch == INTEGRATION_BRANCH else Purpose.EXPLORE)

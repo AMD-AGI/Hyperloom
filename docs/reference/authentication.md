@@ -53,7 +53,7 @@ checkout another account can write:
 | `$KERNEL_AGENT_ENV` (container-local)       | Only for the Anthropic-side credentials missing from the shell, when `.env` keeps none and lends none ([below](#a-checkout-another-account-can-write)). |
 
 Shell environment variables always win over `.env`.
-Every `hyperloom` session command but `hosted run` and `review` (`run`,
+Every `hyperloom` session command but `review` (`run`,
 `final-only`, `conc-sweep` and `enablement`), and
 `src/hyperloom/host_setup/assets/install.sh` honor this rule. A
 session reads the `$KERNEL_AGENT_ENV` file `install.sh` writes when it is there
@@ -168,7 +168,7 @@ gateway"):
 | Anthropic side only | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` unless the key is for `api.anthropic.com` | Claude runs; Codex (OpenAI-protocol) is disabled |
 | Both sides | `OPENAI_BASE_URL` + `OPENAI_API_KEY`, and an Anthropic-side key with its own `ANTHROPIC_BASE_URL` | Everything runs |
 | Claude Max/Pro subscription | `CLAUDE_CODE_OAUTH_TOKEN` alone (see [Anthropic-side credential forms](#anthropic-side-credential-forms)) | Claude runs on the subscription; Codex is disabled unless the OpenAI side is also configured |
-| AWS Bedrock | `CLAUDE_CODE_USE_BEDROCK=1` and the AWS credentials (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or `AWS_SHARED_CREDENTIALS_FILE` / `AWS_CONFIG_FILE`) | Claude runs through Bedrock. Not available on a hosted run, which removes the AWS variables |
+| AWS Bedrock | `CLAUDE_CODE_USE_BEDROCK=1` and the AWS credentials (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or `AWS_SHARED_CREDENTIALS_FILE` / `AWS_CONFIG_FILE`) | Claude runs through Bedrock. |
 
 One gateway serving both providers is the "both sides" shape: point both base
 URLs at it and set both keys, even when the key value is the same.

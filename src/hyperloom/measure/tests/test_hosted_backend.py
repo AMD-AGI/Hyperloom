@@ -10,7 +10,6 @@ import logging
 import subprocess
 import threading
 import time
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -45,18 +44,7 @@ from hyperloom.measure.tests.hosted_fixtures import (
     rigs,
     runner_template,
 )
-from hyperloom.sandbox.e2b import E2BSandboxProvider
-from hyperloom.sandbox.socket import IDEMPOTENCY_KEY, SandboxCreateFailed, SandboxGone, SandboxUnavailable
-from hyperloom.sandbox.tests.test_sandbox_e2b import (
-    FAST,
-    GATEWAY_CUTS,
-    KEY_MEASUREMENT,
-    PENDING_TIMEOUT_MESSAGE,
-    SAFE_CREATE_FAILED_MESSAGE,
-    _Service,
-    key_spent_body,
-    service,  # noqa: F401 (the canned service the platform cases run against)
-)
+from hyperloom.sandbox.socket import SandboxCreateFailed, SandboxGone, SandboxUnavailable
 
 REPORT_DIR = REPORT_PATH.split("/")[0]
 
@@ -154,44 +142,6 @@ def test_the_runner_reports_progress_and_on_output_is_called(tmp_path, r) -> Non
     call = make_call(tmp_path, point=point_yaml(tmp_path, fake_delay=0.3), on_output=lambda: heard.append(1))
     assert r.backend.run_test(call).returncode == 0
     assert heard, "the runner's progress file reached the silence detector"
-
-
-def test_a_running_tests_live_output_is_what_its_runner_reports_and_ends_with_the_test(tmp_path, r) -> None:
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang", fake_log_line="decode batch 8"))
-    assert r.backend.live_output("req-1") is None, "a test that is not running has none"
-    result: list = []
-    worker = threading.Thread(target=lambda: result.append(r.backend.run_test(call)))
-    worker.start()
-    try:
-        deadline = time.monotonic() + 20
-        while r.backend.live_output("req-1") is None and time.monotonic() < deadline:
-            time.sleep(0.02)
-        reported = r.backend.live_output("req-1")
-        assert reported is not None and reported[1] == "decode batch 8" and 0.0 <= reported[0] < 30.0
-        assert r.backend.live_output("req-2") is None, "each test has its own"
-    finally:
-        r.backend.withdraw("req-1")
-        worker.join(30)
-    assert not worker.is_alive() and result[0].returncode == RUN_CANCELLED_RETURNCODE
-    assert r.backend.live_output("req-1") is None, "what a test said is not kept after it ended"
-
-
-def test_a_runner_that_reports_no_log_leaves_the_live_output_empty(tmp_path, r) -> None:
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang"))
-    heard: list[int] = []
-    call = replace(call, on_output=lambda: heard.append(1))
-    worker = threading.Thread(target=lambda: r.backend.run_test(call))
-    worker.start()
-    try:
-        deadline = time.monotonic() + 20
-        while not heard and time.monotonic() < deadline:
-            time.sleep(0.02)
-        assert heard, "the runner's progress was read"
-        time.sleep(0.3)  # several more polls of the same file
-        assert r.backend.live_output("req-1") is None
-    finally:
-        r.backend.withdraw("req-1")
-        worker.join(30)
 
 
 # -- failures the runner reports ----------------------------------------------------------------------------------
@@ -643,54 +593,6 @@ def test_a_sandbox_that_failed_before_it_ran_is_an_infrastructure_failure_with_t
     assert r.backend.journal.next_attempt("req-1") == 2, "the toolbox's one retry is a new attempt with a new key"
 
 
-@pytest.mark.parametrize(
-    ("reason", "returncode", "label"),
-    [(SAFE_CREATE_FAILED_MESSAGE, HOSTED_INFRA_FAILURE_RC, "sandbox_create_failed")],
-    ids=["sandbox_create_failed"],
-)
-def test_a_create_whose_replay_finds_its_key_spent_is_labelled_by_the_reason_the_platform_stored(
-    rig, tmp_path, monkeypatch, service: _Service, reason: str, returncode: int, label: str
-) -> None:
-    """The gateway cuts the create and the replay is told the key is spent, with how its sandbox ended: a failed create
-    is the platform's. (A pending timeout is asked for again under a fresh key, see the next test.)"""
-    r = rig(gpus=1)
-    platform = E2BSandboxProvider(
-        {"measurement": KEY_MEASUREMENT}, api_url=service.url, sandbox_url=service.url, retry=FAST
-    )
-    service.reply("POST", "/v2/sandboxes", GATEWAY_CUTS[0], (410, key_spent_body(reason)))
-    monkeypatch.setattr(r.provider, "create", platform.create)
-    _, outcome = _run(r, tmp_path)
-    assert (outcome.returncode, outcome.failure_class.value, outcome.failure_reason) == (returncode, "infra", label)
-    assert reason in outcome.stderr, "the stored reason reaches the outcome"
-    keys = [call.body["metadata"][IDEMPOTENCY_KEY] for call in service.calls("POST", "/v2/sandboxes")]
-    assert keys == ["run-1:req-1:1", "run-1:req-1:1"], "the cut create is replayed once, its key not replaced"
-    assert r.backend._pool.active == 0
-
-
-def test_a_runner_the_platform_never_ran_within_the_start_timeout_is_unavailable_after_fresh_keys(
-    rig, tmp_path, monkeypatch, service: _Service
-) -> None:
-    """The gateway cuts the create and the replay is told the key is spent at the service's pending limit: the create
-    asks again under fresh keys until the runner's start timeout, then it is a runner that did not start in time."""
-    r = rig(gpus=1, runner_start_timeout_sec=0.5)
-    platform = E2BSandboxProvider(
-        {"measurement": KEY_MEASUREMENT}, api_url=service.url, sandbox_url=service.url, retry=FAST
-    )
-    service.reply("POST", "/v2/sandboxes", GATEWAY_CUTS[0], (410, key_spent_body(PENDING_TIMEOUT_MESSAGE)))
-    monkeypatch.setattr(r.provider, "create", platform.create)
-    _, outcome = _run(r, tmp_path)
-    assert (outcome.returncode, outcome.failure_class.value, outcome.failure_reason) == (
-        HOSTED_RUNNER_UNAVAILABLE_RC,
-        "infra",
-        "runner_start_timeout",
-    )
-    assert PENDING_TIMEOUT_MESSAGE in outcome.stderr, "the stored reason reaches the outcome"
-    keys = [call.body["metadata"][IDEMPOTENCY_KEY] for call in service.calls("POST", "/v2/sandboxes")]
-    fresh = [f"run-1:req-1:1:p{n}" for n in range(1, len(keys) - 1)]
-    assert keys == ["run-1:req-1:1", "run-1:req-1:1", *fresh] and fresh, "the cut create is replayed once, then renewed"
-    assert r.backend._pool.active == 0
-
-
 def test_a_card_count_without_a_runner_template_is_a_refused_sheet(tmp_path, r) -> None:
     call = make_call(tmp_path, point=point_yaml(tmp_path, tp=3))
     outcome = r.backend.run_test(call)
@@ -729,17 +631,6 @@ def test_a_restarted_application_reattaches_instead_of_measuring_twice(tmp_path,
     assert (record.state, record.attempt) == (STATE_FINISHED, 1) and record.extra["verified"] is True
     report = call.output_dir / REPORT_PATH
     assert json.loads(report.read_text())["fixed"]["output_throughput"] == 1234.0
-
-
-def test_a_restart_closes_the_runs_sandboxes_that_no_unfinished_attempt_names(tmp_path, r) -> None:
-    """A dead process left a sandbox it never journalled: the next start closes it, and leaves the one an unfinished
-    attempt (``sent``) names for its test to re-attach."""
-    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang"))
-    _crash_mid_wait(r, call)
-    unfinished = r.backend.journal.latest("req-1").sandbox_id
-    stray = r.provider.create("runner-1", role="measurement", timeout_sec=600, metadata={"hyperloom.run-id": "run-1"})
-    assert r.another_backend().end_leftovers() == [stray.sandbox_id]
-    assert [info.sandbox_id for info in r.provider.find({}, role="measurement")] == [unfinished]
 
 
 def test_a_restarted_application_that_withdraws_the_test_a_dead_one_left_ends_its_sandbox(tmp_path, r) -> None:

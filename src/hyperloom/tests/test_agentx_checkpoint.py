@@ -39,7 +39,9 @@ from hyperloom.cli import options as cli_options
 
 
 def _settings() -> RunSettings:
-    return cli_options.settings_from(cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS]), lambda tp: 4)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cli_options, "machine_parallel_tests", lambda tp: 4)
+        return cli_options.settings_from(cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS]))
 
 
 def _intent():  # type: ignore[no-untyped-def]
