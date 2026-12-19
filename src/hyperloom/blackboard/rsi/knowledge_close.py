@@ -8,11 +8,7 @@
   sessions' lessons they name, and the pooled lessons the session showed get their standing from what its branches
   did next (:mod:`rsi.lesson_close`).
   Beside the receipts goes the stop audit of this session's stops and probations against the stall odds the judge
-  read (:mod:`rsi.stops`). A session that
-  played a scheduling playbook is kept as its trial beside the playbook pool, which may crown or retire a playbook
-  (:mod:`rsi.ladder`); then the scheduling replay reruns over the archive with this session's tree in it, against the
-  champion, and says which of its readings moved since the last CLOSE. The regression cases the
-  session registered go to the case pool beside the archive, for the sessions after it on the same image and model
+  read (:mod:`rsi.stops`). The regression cases the session registered go to the case pool beside the archive, for the sessions after it on the same image and model
   (:mod:`rsi.cases`). A step that cannot be done says why and never stops CLOSE; :meth:`KnowledgeClose.steps` are
   what the breakdown records (``CloseOutcome.knowledge`` of ``build_breakdown``).
 
@@ -48,23 +44,6 @@ from hyperloom.blackboard.rsi.cases import NO_PROFILE, CasePool, image_digest_fr
 from hyperloom.blackboard.rsi.history import stall_odds
 from hyperloom.blackboard.rsi.lesson_close import publish_lessons, session_standings
 from hyperloom.blackboard.rsi.lessons import LessonPool
-from hyperloom.blackboard.rsi.ladder import (
-    moved,
-    record_standing,
-    record_trial,
-    replay_standing,
-    settle,
-    standing_report,
-    standings,
-    trial_of,
-)
-from hyperloom.blackboard.rsi.playbook import (
-    CHAMPION_KEY,
-    FALLBACK_KEY,
-    PLAYBOOK_KEY,
-    PlaybookPool,
-)
-from hyperloom.blackboard.rsi.similarity import task_conditions, workload_kind
 from hyperloom.blackboard.rsi.stops import stop_audit
 
 log = logging.getLogger(__name__)
@@ -75,14 +54,10 @@ FAILED = "failed"
 NO_KB = "no_experience_kb_configured"
 #: The stop audit, written beside the receipts at every CLOSE.
 STOP_AUDIT_REPORT = "stop-audit.md"
-#: The scheduling replay rerun over the archive, written beside the receipts at every CLOSE.
-SCHEDULING_REPLAY_REPORT = "scheduling-replay.md"
 NO_REPORTS = "no_reports_folder"
 NO_RETRIEVAL_LOG = "no_retrieval_log"
 NO_LESSON_SHOWN = "no_pooled_lesson_shown"
 ALREADY_RECORDED = "already_recorded"
-NO_PLAYBOOK_PLAYED = "no_playbook_played"
-NO_TREES = "no_archived_tree"
 NO_CASE = "no_case_registered"
 NO_BLOBS = "no_blob_store"
 #: The steps of :class:`KnowledgeClose` that write beside the archive, which a session the archive holds no search tree
@@ -90,8 +65,6 @@ NO_BLOBS = "no_blob_store"
 _BESIDE_THE_ARCHIVE = (
     "lessons",
     "lesson_standings",
-    "playbook_trial",
-    "scheduling_replay",
     "regression_cases",
 )
 #: The steps of :class:`KnowledgeClose` that write nothing, which the report keeps by name.
@@ -114,8 +87,7 @@ class CloseStep:
 class KnowledgeClose:
     """CLOSE's knowledge steps: the archived search tree, the learnings into the RSI lesson pool
     (``lessons``), the standing of the pooled lessons the session showed, the stop audit,
-    whose counts are the stops and probations by what came of them, the playbook trial, the scheduling replay rerun,
-    and the regression cases into the case pool. ``experiences``,
+    whose counts are the stops and probations by what came of them, and the regression cases into the case pool. ``experiences``,
     ``learnings`` and ``multibranch_experiences`` are names the report keeps for steps that write nothing."""
 
     experiences: CloseStep
@@ -125,8 +97,6 @@ class KnowledgeClose:
     lessons: CloseStep = CloseStep(SKIPPED, NO_ARCHIVE)
     lesson_standings: CloseStep = CloseStep(SKIPPED, NO_ARCHIVE)
     stop_audit: CloseStep = CloseStep(SKIPPED, NO_REPORTS)
-    playbook_trial: CloseStep = CloseStep(SKIPPED, NO_PLAYBOOK_PLAYED)
-    scheduling_replay: CloseStep = CloseStep(SKIPPED, NO_REPORTS)
     regression_cases: CloseStep = CloseStep(SKIPPED, NO_CASE)
 
     def steps(self) -> dict[str, CloseStep]:
@@ -140,8 +110,6 @@ class KnowledgeClose:
             "lessons": self.lessons,
             "lesson_standings": self.lesson_standings,
             "stop_audit": self.stop_audit,
-            "playbook_trial": self.playbook_trial,
-            "scheduling_replay": self.scheduling_replay,
             "regression_cases": self.regression_cases,
         }
 
@@ -164,41 +132,6 @@ def _archived(
     except STEP_ERRORS as exc:
         return _failed("archive the search tree", exc)
     return CloseStep(result.status, result.reason)
-
-
-def _trialled(
-    snapshot: BlackboardSnapshot,
-    metric: str,
-    archive: TreeArchive | None,
-    *,
-    budget_seconds: float | None,
-) -> CloseStep:
-    """The session kept as a trial of the playbook it played, beside the pool, and what that settles: a playbook
-    crowned or retired (:func:`~hyperloom.blackboard.rsi.ladder.settle`). Its task names the configured
-    ``budget_seconds``, as the archived tree does: the time a blackboard spans differs from session to session, and
-    R3 pairs and bands only sessions of one task. Its champion is the one its policy versions name beside the playbook,
-    and the pool's at CLOSE for a session recorded before they named one."""
-
-    versions = snapshot.fingerprints[-1].policy_versions if snapshot.fingerprints else {}
-    played = versions.get(PLAYBOOK_KEY)
-    if not played:
-        return CloseStep(SKIPPED, NO_PLAYBOOK_PLAYED)
-    if archive is None:
-        return CloseStep(SKIPPED, NO_ARCHIVE)
-    try:
-        tree = tree_from_snapshot(snapshot, metric, budget_seconds=budget_seconds)
-        pool = PlaybookPool.beside(archive)
-        champion = versions.get(CHAMPION_KEY) or pool.champion().label
-        audit = stop_audit(tree, stall_odds(archived_history(archive), tree.task, session=tree))
-        trial = trial_of(tree, audit, played, champion, fell_back=bool(versions.get(FALLBACK_KEY)))
-        written = record_trial(pool, trial)
-        settled = settle(pool, snapshot.taken_at, trial.task)
-    except NotRecorded:
-        return CloseStep(SKIPPED, NO_PROFILE)
-    except STEP_ERRORS as exc:
-        return _failed("keep the playbook trial", exc)
-    reason = "; ".join(settled) or ("" if written else ALREADY_RECORDED)
-    return CloseStep(WRITTEN if written else SKIPPED, reason, {"trials": int(written), "settled": len(settled)})
 
 
 def _audited(snapshot: BlackboardSnapshot, metric: str, path: Path | None) -> CloseStep:
@@ -240,37 +173,6 @@ def _pooled_cases(snapshot: BlackboardSnapshot, archive: TreeArchive | None, blo
     return CloseStep(FAILED if pooled.skipped else SKIPPED, reason or ALREADY_RECORDED, counts)
 
 
-def _replayed(snapshot: BlackboardSnapshot, archive: TreeArchive | None, path: Path | None) -> CloseStep:
-    """The scheduling replay rerun over the archived sessions of this session's workload kind, its own tree among
-    them, against the champion, written to ``path``; its standing kept beside the playbook pool for the next CLOSE to
-    read what moved against. A gain in interactivity and one in throughput do not average."""
-
-    if path is None:
-        return CloseStep(SKIPPED, NO_REPORTS)
-    if archive is None:
-        return CloseStep(SKIPPED, NO_ARCHIVE)
-    if snapshot.profile is None:
-        return CloseStep(SKIPPED, NO_PROFILE)
-    kind = workload_kind(task_conditions(snapshot.profile))
-    trees = tuple(tree for tree in archived_history(archive) if workload_kind(tree.task) == kind)
-    if not trees:
-        return CloseStep(SKIPPED, NO_TREES)
-    try:
-        pool = PlaybookPool.beside(archive)
-        previous = next((item for item in reversed(standings(pool)) if item.at < snapshot.taken_at), None)
-        standing, comparisons = replay_standing(
-            trees, pool, session_id=snapshot.profile.session_id, at=snapshot.taken_at
-        )
-        record_standing(pool, standing)
-        atomic_write_text(
-            path, standing_report(standing, comparisons, previous) + "\n", options=WriteOptions(make_parents=True)
-        )
-    except STEP_ERRORS as exc:
-        return _failed("rerun the scheduling replay", exc)
-    shifted = moved(previous, standing)
-    return CloseStep(WRITTEN, "; ".join(shifted), {"sessions": standing.sessions, "moved": len(shifted)})
-
-
 @dataclass(frozen=True)
 class CloseTargets:
     """Where CLOSE's knowledge goes besides the archive the environment names: ``receipts`` is the folder
@@ -299,9 +201,7 @@ def close_knowledge(
     ``targets`` names the folder of the steps' reports and the blob store; the archive steps
     write to the archive the environment names, the lessons to the pool beside it, which CLOSE writes to even when the
     session read nothing from it. ``cross_image`` names, by canonical id, the Recipe KB champions PRELUDE prepared from
-    another image than the session's, whose replays the archived tree marks. The scheduling replay runs before the
-    playbook trial is settled, so a CLOSE settles its trials on the standing it wrote itself, not on an earlier one.
-    A session the configured archive holds no search tree of, one stopped before its baseline among them, writes nothing
+    another image than the session's, whose replays the archived tree marks. A session the configured archive holds no search tree of, one stopped before its baseline among them, writes nothing
     beside the archive: each of those steps is skipped for the archive step's reason. The steps that write nothing
     (:data:`_UNWRITTEN`) say ``disabled``, and ``skipped`` for a session without a profile.
     """
@@ -322,8 +222,6 @@ def close_knowledge(
         lessons=_lessons(snapshot, lesson_pool),
         lesson_standings=_standings(snapshot, lesson_pool, targets.receipt(LEARNINGS_LOG)),
         stop_audit=stop_audit,
-        scheduling_replay=_replayed(snapshot, archive, targets.receipt(SCHEDULING_REPLAY_REPORT)),
-        playbook_trial=_trialled(snapshot, metric, archive, budget_seconds=budget_seconds),
         regression_cases=_pooled_cases(snapshot, archive, targets.blobs),
     )
 
@@ -377,12 +275,9 @@ __all__ = [
     "NO_BLOBS",
     "NO_CASE",
     "NO_LESSON_SHOWN",
-    "NO_PLAYBOOK_PLAYED",
     "NO_PROFILE",
     "NO_REPORTS",
     "NO_RETRIEVAL_LOG",
-    "NO_TREES",
-    "SCHEDULING_REPLAY_REPORT",
     "STEP_ERRORS",
     "STOP_AUDIT_REPORT",
     "WRITTEN",

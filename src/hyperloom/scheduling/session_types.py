@@ -60,16 +60,13 @@ class SessionServices:
     """What the session calls out to besides its peers: the completions the judge and the patch resolver ask, the
     Recipe KB PRELUDE reads the warm-start leads from and CLOSE writes the final recipe back to (``None`` when none is
     configured), what builds the critic the rule gate asks whether a proven correctness fix matters under the
-    workload, on the scheduler's blackboard handle its spend is recorded through, and the completion CLOSE asks to change
-    the scheduling playbook, with ``author_model`` the model it runs on;
-    ``resolver_model`` is the model the patch resolver runs on, which every patch it writes names."""
+    workload, on the scheduler's blackboard handle its spend is recorded through; ``resolver_model`` is the model the
+    patch resolver runs on, which every patch it writes names."""
 
     judge_completion: Completion
     resolver_completion: Completion
     recipe_kb: RemoteRecipeClient | None
     critic: Callable[[UsageSink], FixReviewer]
-    author_completion: Completion
-    author_model: str
     resolver_model: str
 
 

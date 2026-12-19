@@ -373,7 +373,7 @@ A recipe whose launch sets `DATASET_PATH` is refused, a launch that unsets it le
 it in place, and the dataset is part of a point's `surface_sha256` when it sends one.
 A lesson of another session that sent other prompts, a dataset against random prompts
 in either direction, is recalled less alike, with `dataset` among the conditions that
-differ; a playbook trial pairs only sessions on the same prompts; the session's Recipe
+differ; the session's Recipe
 KB warm start and write-back are skipped. Tree statistics (stall odds, pace, menu
 families) pool sessions across prompt sources, as they do across `ISL` and `OSL`.
 Exported in the environment of `hyperloom run`, the name reaches every rendered

@@ -199,7 +199,7 @@ started is left) and then exports what the session found:
 - the chosen commit's recipe to the Recipe KB, when it beats the scope's
   champion;
 - its search tree to the RSI archive and its learnings to the lesson pool
-  beside it, from which the next sessions' briefs and scheduling playbooks are
+  beside it, from which the next sessions' briefs are
   drawn;
 - `MB-reports/session_breakdown.json`, `MB-reports/MB-report.json` and
   `MB-reports/MB-report.md`.

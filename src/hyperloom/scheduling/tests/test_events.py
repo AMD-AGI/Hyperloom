@@ -185,6 +185,10 @@ class _Shares:
         return TestRecord(self.toolbox.requests[request_id])
 
 
+def _largest(shares: OpShares | None, count: int) -> list[str]:
+    return [op for op, _ in shares.largest(count)] if shares is not None else []
+
+
 def _events(
     health: _Health,
     log: Path,
@@ -564,7 +568,7 @@ async def test_a_head_whose_recipe_a_branch_is_profiling_waits_for_that_profile_
         branch_profile,
         "job-1",
     )
-    assert [aim.op for aim in await events.focus_on("c-merged", (), 1)] == ["gemm"]
+    assert _largest(await shares.op_shares("c-merged"), 1) == ["gemm"]
 
 
 @pytest.mark.parametrize("ended", ["failed", "withdrawn"])
@@ -777,7 +781,7 @@ async def test_an_agentx_merge_leaves_the_head_unprofiled_until_branches_open_on
     [shifted] = events.hand_over()
     assert (shifted.kind, shifted.detail["previous_commit"]) == (EventKind.BOTTLENECK_MOVED, "c-root")
     assert [request.parent_commit for request in toolbox.requests.values()] == ["c-merged"]
-    assert [aim.op for aim in await events.focus_on("c-merged", (), 2)] == ["gemm", "attn"]
+    assert _largest(await shares.op_shares("c-merged"), 2) == ["gemm", "attn"]
 
 
 async def test_an_agentx_profile_that_ended_unread_is_reported_before_the_next_head_opened_on_is_profiled(
@@ -832,6 +836,6 @@ async def test_an_agentx_head_whose_recipe_a_branch_profiled_reads_that_profiles
     [shifted] = events.hand_over()
     assert (shifted.kind, shifted.detail["commit"]) == (EventKind.BOTTLENECK_MOVED, "c-b01")
     assert list(toolbox.requests) == [branch_profile] and toolbox.analyses == []
-    assert [aim.op for aim in await events.focus_on("c-merged", ("moe",), 2)] == ["moe", "gemm"]
+    assert _largest(await shares.op_shares("c-merged"), 1) == ["gemm"]
     [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
     assert (profile["reason"], profile["detail"]["request_id"]) == (PROFILE_EXISTS, branch_profile)

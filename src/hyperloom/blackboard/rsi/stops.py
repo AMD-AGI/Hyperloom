@@ -10,7 +10,7 @@ any; and, given the stall odds the judge read, ``p(k)``, its odds of a commit wi
 probation it records what came of it: how many of its tests the branch ran, whether a commit came within them, and
 whether the branch stopped before it ran them.
 
-Over the judge's stops it gives what the scheduling playbook's evaluation reads: the median stall at a stop; the
+Over the judge's stops it gives: the median stall at a stop; the
 early stops, at most :data:`EARLY_STOP_TESTS` judged tests past a commit; the probations that committed; and what the
 stops were worth by the stall odds, ``q - p(k)`` summed over the stops whose ``p(k)`` could be read, ``q`` being a new
 branch's odds of a commit within its first four tests. Above 0, the slots the stops freed were likelier to commit

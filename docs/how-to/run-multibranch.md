@@ -144,7 +144,7 @@ session log its runtime keeps in the branch's `session/.dsh`, with the session's
 spend priced at the harness model's rates. It runs with the harness's own sandbox off, in the sandbox its launch is
 given, and without the harness tools that ask a person, install plugins or schedule reminders. Onboarding reads the
 agent's checkout with file reading and search only: no shell at all, and no instructions or skills taken from the
-checkout. The judge, the patch resolver, the fix critic and the playbook author of a harness session ask the same model
+checkout. The judge, the patch resolver and the fix critic of a harness session ask the same model
 at the same gateway, so the session needs the harness's configuration alone; a session on `claude` asks them on the
 Anthropic line (`CLAUDE_MODEL`), and one on `codex` asks `CODEX_MODEL` over the OpenAI gateway's chat completions, so
 it needs only the OpenAI side's credentials. A harness or `codex` session whose gateway is not configured is refused
@@ -382,7 +382,6 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   beside Hyperloom and declared under the entry-point group `hyperloom_multibranch.component_agents`; Hyperloom ships
   none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
   no agent to act on.
-- **Scheduling playbook:** `--playbook auto|champion|challenger` (default `auto`).
 - **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
   say (see [Running without a Recipe KB](../reference/integrate-kb.md#running-without-a-recipe-kb)); `run --resume`
   and `final-only` take it too, each leg its own, and `conc-sweep` accepts it, reading no Recipe KB either way.
@@ -754,10 +753,9 @@ server arguments and environment variables: one that fits where no patch and no 
 - **Resume:** the manifest records the setting, so `run --resume` continues the session held to it; `--resume` takes no
   `--no-source-changes` beside it.
 - **RSI archive:** the session reads the archive as any other, and CLOSE leaves nothing of it there: no search tree,
-  playbook trial, lesson, judge decision or playbook proposal, each step reported `skipped` with the reason
+  lesson or judge decision, each step reported `skipped` with the reason
   `started_with_no_source_changes`. The archive's readers pool sessions by workload kind, and such a session's gains,
-  stalls and stops are those of settings alone, so sessions that keep source changes would read it as a peer and a
-  playbook on trial would be scored on it. The Recipe KB is written as for any session.
+  stalls and stops are those of settings alone, so sessions that keep source changes would read it as a peer. The Recipe KB is written as for any session.
 - **Not covered:** the file rule asks about this session's directory alone. A setting that names a file anywhere
   else passes as launch configuration: the image's own files are such, and so is a file a specialist wrote elsewhere
   that a test can read (on a host that cannot confine its specialists or its tests, or in a store its tests share),
@@ -795,7 +793,7 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
   head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Knowledge steps:** a CLOSE of a session whose search tree the RSI archive already holds runs none of the knowledge
-  steps: no RSI archive or playbook proposal. Each is reported `skipped` with the reason
+  steps: no RSI archive. Each is reported `skipped` with the reason
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
 - **RSI archive:** a session records the archive it uses as the top-level `rsi_archive` of `MB-manifest.json`, an

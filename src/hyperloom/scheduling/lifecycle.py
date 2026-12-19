@@ -5,9 +5,7 @@
 
 PRELUDE roots the session and measures its baseline (:mod:`.prelude`); EXPLORE then runs until the longest baseline
 test and one CLOSE grace are left before the deadline. EXPLORE and CLOSE score the branches with the frontier's
-defaults for the session's budget. Once the baseline is established, a session with an RSI archive plays the
-scheduling playbook ``--playbook`` asks for, the champion of the pool beside it or a playbook on trial, as the session's id draws under
-``auto``, recorded under ``playbook`` in ``policy_versions``. EXPLORE ends exploration itself, the specialist branches first
+defaults for the session's budget and the stall evidence of the scheduling rules' stop rule. EXPLORE ends exploration itself, the specialist branches first
 (:meth:`Explorer.run <hyperloom.scheduling.explore.Explorer.run>`); the FINAL candidates are read after that and FINAL validates them. With the review on, a session whose component agents are given a map pauses before their branches open until a person approves it (:mod:`.review`); the pause moves the
 deadline, and EXPLORE's end, by its length. A map a mapping branch makes is reviewed in EXPLORE, while the clock runs,
 and its shares open only with ``--agent-share-minutes`` left before their cutoff. A failed PRELUDE, a run asked to stop once its component agents' directions are mapped,
@@ -54,13 +52,6 @@ from hyperloom.blackboard.knowledge.reference_leads import (
     reference_leads,
 )
 from hyperloom.blackboard.rsi.frontier import FrontierPolicy, FrontierScoring
-from hyperloom.blackboard.rsi.playbook import (
-    PlaybookChoice,
-    PlaybookPlay,
-    PlaybookPool,
-    drawn_challenger,
-    session_playbook,
-)
 from hyperloom.blackboard.rsi.archive import longest_root_test_seconds, named_archive
 from hyperloom.blackboard.rsi.archive import archived_history
 from hyperloom.scheduling.agent_map import SharedMap
@@ -91,7 +82,7 @@ from hyperloom.scheduling.decisions import Decision, DecisionKind, DecisionLog, 
 from hyperloom.scheduling.events import IntegrationProfiler, SessionEvents
 from hyperloom.scheduling.explore import Explorer, ExploreWindow, Steering
 from hyperloom.blackboard.knowledge.breakdown import claw_session_id, leg_claw_session_id
-from hyperloom.scheduling.exports import CloseAuthoring, ExportServices, ExportSources, SessionExports
+from hyperloom.scheduling.exports import ExportSources, SessionExports
 from hyperloom.scheduling.final import (
     ConcSweep,
     FinalCandidates,
@@ -102,7 +93,7 @@ from hyperloom.scheduling.final import (
 )
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
-from hyperloom.scheduling.judge import GRACE_KEY, Judge, judge_prompt_version, session_grace
+from hyperloom.scheduling.judge import GRACE_KEY, GRACE_TESTS, Judge, judge_prompt_version
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
 from hyperloom.session.manifest import (
@@ -140,7 +131,7 @@ from hyperloom.scheduling.root_shares import RootShares, ShareSources, root_shar
 from hyperloom.session.requests import SessionChecks, SessionTests
 from hyperloom.scheduling.resumption import ResumeDeadline, recorded_baseline
 from hyperloom.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
-from hyperloom.session.settings import PlaybookMode, RunSettings
+from hyperloom.session.settings import RunSettings
 from hyperloom.scheduling.stops import (
     TOOLBOX_CLOSE_SECONDS,
     SessionStopper,
@@ -305,10 +296,8 @@ class Session:
         return MapCalls(self._map_start, self._map_split)
 
     def _score_with_defaults(self) -> None:
-        """Score with the defaults for the session's budget, against the trees archived by every other session, and
-        play no playbook until PRELUDE adopts one."""
+        """Score with the defaults for the session's budget, against the trees archived by every other session."""
 
-        self._play: PlaybookPlay | None = None
         self._policy = FrontierPolicy.for_budget(self._metric, self._budget_seconds)
         # A session is not evidence about itself: a run over a directory whose CLOSE already archived its tree would
         # otherwise set its stall bar and history against that tree.
@@ -356,12 +345,10 @@ class Session:
         return built
 
     def _open_llm_roles(self, services: SessionServices) -> None:
-        """The judge, and the playbook author CLOSE asks, each recording its spend on the blackboard."""
+        """The judge, recording its spend on the blackboard."""
 
         judge = recorded(services.judge_completion, self._blackboard, UsageSource.JUDGE)
         self._judge = Judge(judge, self._layout.judge, self._clock)
-        author = recorded(services.author_completion, self._blackboard, UsageSource.AUTHOR)
-        self._author = CloseAuthoring(author, services.author_model)
 
     async def run(self) -> SessionOutcome:
         """Run every phase and CLOSE; an unhandled error propagates once CLOSE has run.
@@ -575,7 +562,6 @@ class Session:
             prelude = await self._root_session()
         except PreludeFailed as exc:
             return SessionOutcome(SessionStopReason.PRELUDE_FAILED, None, None, str(exc))
-        await self._adopt_playbook()
         await self._record_versions()
         if self._settings.stop_after_map:
             # Its stop is the review point: the map is kept and reviewed offline, so the session does not pause.
@@ -591,7 +577,6 @@ class Session:
         await self._branches.push_quota()
         prelude = await self._prelude.landed()
         self._briefs.references = await asyncio.to_thread(self._reference_leads, prelude.profile)
-        await self._adopt_playbook()
         await self._record_versions()
         return await self._explore_and_final(prelude, budget)
 
@@ -626,7 +611,7 @@ class Session:
         return await self._final(await self._final_candidates(), reason)
 
     async def _record_versions(self) -> None:
-        """The policy versions the session runs, once PRELUDE settled its playbook: in the manifest, and with the
+        """The policy versions the session runs, once PRELUDE settled its lessons: in the manifest, and with the
         prompts' versions in the session's fingerprint on the blackboard."""
 
         manifest = read_manifest(self._layout.manifest)
@@ -909,36 +894,17 @@ class Session:
         self._decisions.record(Decision(DecisionKind.FINAL, final.reason, detail={"chosen": encode(final.chosen)}))
         return SessionOutcome(reason, final, None, "")
 
-    async def _adopt_playbook(self) -> None:
-        """Play the scheduling playbook ``--playbook`` asks for from the pool beside the RSI archive, read off the event
-        loop, and record it as a scheduler decision: the champion, or in a challenger session the oldest playbook on
-        trial; under ``auto`` a session is a challenger session when its id draws it. Without an archive the session
-        plays none, and runs and is judged as one without the RSI."""
-
-        mode = self._settings.playbook
-        challenger = mode is PlaybookMode.CHALLENGER or (
-            mode is PlaybookMode.AUTO and drawn_challenger(self._layout.session_id)
-        )
-        choice = await asyncio.to_thread(_pooled_choice, challenger)
-        if choice is None:
-            return
-        self._play = PlaybookPlay(choice)
-        detail = {"playbook": choice.playbook.label, "champion": choice.champion.label, "challenger": choice.challenger}
-        self._decisions.record(Decision(DecisionKind.PRELUDE, "scheduling playbook", detail=detail))
-
     def _policy_versions(self) -> dict[str, str]:
-        learnings, play = self._briefs.learnings, self._play
+        learnings = self._briefs.learnings
         return {
             **POLICY_VERSIONS,
-            JUDGE_PROMPT_KEY: judge_prompt_version(self._settings.workload.kind, playbook=play is not None),
-            GRACE_KEY: str(session_grace(play)),
+            JUDGE_PROMPT_KEY: judge_prompt_version(self._settings.workload.kind),
+            GRACE_KEY: str(GRACE_TESTS),
             LESSONS_KEY: learnings.past_revision() if learnings is not None else "",
-            **(play.versions() if play is not None else {}),
         }
 
     def _scoring(self) -> FrontierScoring:
-        rule = self._play.stop_rule if self._play is not None else None
-        return FrontierScoring(self._blackboard, self._policy, self._history, rule)
+        return FrontierScoring(self._blackboard, self._policy, self._history)
 
     def _explorer(self) -> Explorer:
         scoring = self._scoring()
@@ -952,8 +918,6 @@ class Session:
             self._lifecycle,
             self._toolbox,
             self._dev_leases,
-            self._play,
-            self._layout.manifest,
             self._settings.workload,
         )
         return Explorer(self._context, self._branches, self._integrator, steering, self._stopper)
@@ -966,8 +930,7 @@ class Session:
             self._briefs.warm,
             _checkpoint_scope(self._settings),
         )
-        services = ExportServices(self._recipe_kb, self._author)
-        closing = SessionExports(self._layout, sources, self._metric, self._budget_seconds, services)
+        closing = SessionExports(self._layout, sources, self._metric, self._budget_seconds, self._recipe_kb)
         return Closer(self._layout, self._stopper, closing, self._clock, self._agent_isolation)
 
     async def _root_session(self) -> PreludeResult:
@@ -1071,13 +1034,6 @@ class Session:
             claw_session_id=claw_session_id(os.environ),
             rsi_archive=named_archive(os.environ),
         ).write(self._layout.manifest)
-
-
-def _pooled_choice(challenger: bool) -> PlaybookChoice | None:
-    """What a session plays from the pool beside the RSI archive the environment names; ``None`` without one."""
-
-    pool = PlaybookPool.from_env()
-    return session_playbook(pool, challenger=challenger) if pool is not None else None
 
 
 def _checkpoint_scope(settings: RunSettings) -> CheckpointScope | None:

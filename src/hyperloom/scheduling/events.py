@@ -55,13 +55,11 @@ from hyperloom.contracts.blackboard.records import (
 )
 from hyperloom.contracts.blackboard.vocab import MergeOutcome
 from hyperloom.contracts.toolbox import MeasurementCapacity, RequestRejected, TestWithdrawn, Toolbox
-from hyperloom.scheduling.branches import BranchFocus
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.decisions import Decision, DecisionKind, DecisionLog
 from hyperloom.scheduling.integrator import MergeReport
 from hyperloom.session.requests import SessionTests, integration_test_request
 from hyperloom.session.settings import Workload
-from hyperloom.scheduling.widening import refill_focus
 
 if TYPE_CHECKING:
     from hyperloom.toolbox.toolbox import RealToolbox
@@ -282,11 +280,6 @@ class IntegrationProfiler:
             self.start(*waiting)
         return outcome
 
-    async def shares_of(self, commit: str) -> OpShares | None:
-        """The op shares of ``commit``: its own, else those of a profiled commit of its recipe."""
-
-        return await self._records.op_shares(commit)
-
     async def stop(self) -> None:
         """Cancel the running profile, which takes its PROFILE test back; its analysis goes with the integration
         branch's withdrawal."""
@@ -496,14 +489,6 @@ class SessionEvents:
         """Have ``commit``, which branches just opened on, profiled when a large merge left the head unprofiled."""
 
         self._profile_move(commit)
-
-    async def focus_on(self, commit: str, asked: tuple[str, ...], count: int) -> tuple[BranchFocus, ...]:
-        """The focus of each of ``count`` branches opening on ``commit`` (:func:`refill_focus`), the ops the judge
-        ``asked`` for taken over the op shares of ``commit`` or of the profile of its recipe."""
-
-        shares = await self._profiler.shares_of(commit)
-        largest = [op for op, _ in shares.largest(count)] if shares is not None else []
-        return refill_focus(asked, count, shares, largest)
 
     def _profile_move(self, head: str) -> None:
         if self._unprofiled_move is not None:

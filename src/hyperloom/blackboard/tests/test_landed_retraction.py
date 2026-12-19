@@ -24,7 +24,7 @@ from hyperloom.contracts.blackboard.vocab import Conclusion, LineageKind
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.knowledge.lessons import LessonKind, lesson_of
 from hyperloom.blackboard.rsi.analysis import failures_at
-from hyperloom.blackboard.rsi.frontier import STALLED_COMPONENT, StallBar, StopRule, stall_evidence
+from hyperloom.blackboard.rsi.frontier import STALLED_COMPONENT, stall_evidence
 from hyperloom.blackboard.tests.factories import intent, judgement, profile, request, result
 
 Open = Callable[..., LocalBlackboard]
@@ -107,7 +107,7 @@ async def test_a_retraction_redeems_no_failure_on_the_state_it_was_made_on(sessi
 async def test_a_retraction_does_not_restart_the_stall_count(session) -> None:
     snapshot, retracting = session
     row = next(row for row in snapshot.progress if row.branch == "s1")
-    stalled = stall_evidence(snapshot, row, METRIC, StallBar(StopRule(), 10), young=False)[STALLED_COMPONENT]
+    stalled = stall_evidence(snapshot, row, METRIC, 10, young=False)[STALLED_COMPONENT]
 
     assert (row.judged_since_commit, stalled) == ((3, 3.0) if retracting else (1, 1.0))
 

@@ -35,6 +35,7 @@ from hyperloom.contracts.blackboard.vocab import (
 )
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.rsi.archive import longest_root_test_seconds
+from hyperloom.blackboard.rsi import frontier
 from hyperloom.blackboard.rsi.frontier import (
     CANDIDATE_COMPONENT,
     FRONTIER_V1_LABEL,
@@ -55,8 +56,6 @@ from hyperloom.blackboard.rsi.frontier import (
     FrontierPolicy,
     FrontierScoring,
     Readings,
-    StallBar,
-    StopRule,
     drawn_for_probation,
     envelope_hold,
     enveloped,
@@ -82,10 +81,8 @@ PAYS_LATE = tree(
 PAYS_SOON = tree("soon", branch("s1", [(1800.0, 3.0)], test_times=(0.0, 900.0, 1800.0)), task=TASK)
 
 
-def _scores(
-    snapshot: BlackboardSnapshot, *history: object, policy: FrontierPolicy = POLICY, rule: StopRule | None = None
-) -> dict[str, object]:
-    return {row.branch: row.frontier for row in score_progress(snapshot, tuple(history), policy, rule)}
+def _scores(snapshot: BlackboardSnapshot, *history: object, policy: FrontierPolicy = POLICY) -> dict[str, object]:
+    return {row.branch: row.frontier for row in score_progress(snapshot, tuple(history), policy)}
 
 
 def test_a_running_specialist_branch_is_scored_and_the_others_are_not(snapshot: BlackboardSnapshot) -> None:
@@ -215,33 +212,30 @@ def _row(snapshot: BlackboardSnapshot, name: str = "s1") -> BranchProgress:
     return next(row for row in snapshot.progress if row.branch == name)
 
 
-def test_each_scored_branch_carries_its_stall_evidence_under_a_stop_rule_and_none_without(
-    snapshot: BlackboardSnapshot,
-) -> None:
-    s1, plain = _scores(snapshot, rule=StopRule())["s1"], _scores(snapshot)["s1"]
+def test_each_scored_branch_carries_its_stall_evidence_under_the_stop_rule(snapshot: BlackboardSnapshot) -> None:
+    s1 = _scores(snapshot)["s1"]
 
-    assert s1 is not None and plain is not None
+    assert s1 is not None
     components = s1.components
     assert (components[STALLED_COMPONENT], components[STALL_BAR_COMPONENT]) == (1.0, float(DEFAULT_STALL_TESTS))
     assert (components[MERGED_COMPONENT], components[MERGED_GAIN_COMPONENT]) == (1.0, pytest.approx(4.0))
     assert components[CANDIDATE_COMPONENT] == 0.0
     assert PROBATION_COMPONENT not in components and STRANDED_COMPONENT not in components
-    assert set(components) - set(plain.components) == {
-        STALLED_COMPONENT,
-        STALL_BAR_COMPONENT,
-        MERGED_COMPONENT,
-        MERGED_GAIN_COMPONENT,
-        CANDIDATE_COMPONENT,
-    }
-    assert plain.expected_gain_pct == s1.expected_gain_pct
 
 
-def test_the_stop_rule_s_grace_ends_the_floor_and_holds_a_stall(snapshot: BlackboardSnapshot) -> None:
-    eager = StopRule(stall_tests=1, probation_share=0.0, grace_tests=0)
-    patient = dataclasses.replace(eager, grace_tests=8)
+def test_the_grace_ends_the_floor_and_holds_a_stall(
+    snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    odds = frontier.stall_odds
+    monkeypatch.setattr(
+        frontier, "stall_odds", lambda *args, **kwargs: dataclasses.replace(odds(*args, **kwargs), stall_tests=1)
+    )
+    monkeypatch.setattr(frontier, "PROBATION_SHARE", 0.0)
+    monkeypatch.setattr(frontier, "SETTLED_TESTS", 0)
+    stalled = _scores(snapshot)["s1"].components[CANDIDATE_COMPONENT]
+    monkeypatch.setattr(frontier, "SETTLED_TESTS", 8)
 
-    assert _scores(snapshot, rule=eager)["s1"].components[CANDIDATE_COMPONENT] == 1.0
-    assert _scores(snapshot, rule=patient)["s1"].components[CANDIDATE_COMPONENT] == 0.0
+    assert (stalled, _scores(snapshot)["s1"].components[CANDIDATE_COMPONENT]) == (1.0, 0.0)
 
 
 def test_the_envelope_holds_a_probation_then_a_stranded_lead() -> None:
@@ -270,48 +264,43 @@ def _stranded(snapshot: BlackboardSnapshot, tried_on: str) -> BlackboardSnapshot
 
 
 def test_a_stranded_lead_holds_its_branch_until_its_head_failed_on_this_head_or_it_stalled_two_bars(
-    snapshot: BlackboardSnapshot,
+    snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(frontier, "PROBATION_SHARE", 0.0)
     older, here = _stranded(snapshot, "i0"), _stranded(snapshot, "c0")
-    bar = StallBar(StopRule(probation_share=0.0), 6)
 
-    held = stall_evidence(older, _row(older), METRIC, bar, young=False)
+    held = stall_evidence(older, _row(older), METRIC, 6, young=False)
     assert held[STRANDED_COMPONENT] == pytest.approx(4.0) and envelope_hold(held) == STRANDED_HOLD
-    assert STRANDED_COMPONENT not in stall_evidence(here, _row(here), METRIC, bar, young=False)
-    stalled = stall_evidence(older, _row(older), METRIC, StallBar(StopRule(probation_share=0.0), 1), young=False)
+    assert STRANDED_COMPONENT not in stall_evidence(here, _row(here), METRIC, 6, young=False)
+    stalled = stall_evidence(older, _row(older), METRIC, 1, young=False)
     assert (stalled[STALLED_COMPONENT], stalled[CANDIDATE_COMPONENT]) == (2.0, 1.0)
     assert STRANDED_COMPONENT not in stalled
 
 
 def test_a_stalled_branch_is_a_stop_candidate_unless_a_candidate_or_its_grace_holds_it(
-    snapshot: BlackboardSnapshot,
+    snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row, never_drawn = _row(snapshot), StallBar(StopRule(probation_share=0.0), 1)
+    monkeypatch.setattr(frontier, "PROBATION_SHARE", 0.0)
+    row = _row(snapshot)
     waiting = dataclasses.replace(row, pending=(PendingCandidate("r9", "r9c", "c1", METRIC, 1100.0, 5.0),))
 
-    assert stall_evidence(snapshot, row, METRIC, never_drawn, young=False)[CANDIDATE_COMPONENT] == 1.0
-    assert stall_evidence(snapshot, row, METRIC, never_drawn, young=True)[CANDIDATE_COMPONENT] == 0.0
-    assert stall_evidence(snapshot, waiting, METRIC, never_drawn, young=False)[CANDIDATE_COMPONENT] == 0.0
-    assert (
-        stall_evidence(snapshot, row, METRIC, StallBar(StopRule(probation_share=0.0), 2), young=False)[
-            CANDIDATE_COMPONENT
-        ]
-        == 0.0
-    )
+    assert stall_evidence(snapshot, row, METRIC, 1, young=False)[CANDIDATE_COMPONENT] == 1.0
+    assert stall_evidence(snapshot, row, METRIC, 1, young=True)[CANDIDATE_COMPONENT] == 0.0
+    assert stall_evidence(snapshot, waiting, METRIC, 1, young=False)[CANDIDATE_COMPONENT] == 0.0
+    assert stall_evidence(snapshot, row, METRIC, 2, young=False)[CANDIDATE_COMPONENT] == 0.0
 
 
 def test_a_stall_drawn_for_probation_runs_its_extra_tests_first_the_same_draw_every_round(
-    snapshot: BlackboardSnapshot,
+    snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     row = _row(snapshot)
-    always, short = (
-        StallBar(StopRule(probation_share=1.0), 1),
-        StallBar(StopRule(probation_share=1.0, probation_tests=0), 1),
-    )
-    drawn = stall_evidence(snapshot, row, METRIC, always, young=False)
+    monkeypatch.setattr(frontier, "PROBATION_SHARE", 1.0)
+    drawn = stall_evidence(snapshot, row, METRIC, 1, young=False)
+    monkeypatch.setattr(frontier, "PROBATION_TESTS", 0)
+    short = stall_evidence(snapshot, row, METRIC, 1, young=False)
 
     assert (drawn[PROBATION_COMPONENT], drawn[CANDIDATE_COMPONENT]) == (1.0, 0.0)
-    assert stall_evidence(snapshot, row, METRIC, short, young=False)[CANDIDATE_COMPONENT] == 1.0
+    assert short[CANDIDATE_COMPONENT] == 1.0
     stalls = [f"s{n}" for n in range(400)]
     draws = [drawn_for_probation(snapshot, name, "c1", PROBATION_SHARE) for name in stalls]
     assert draws == [drawn_for_probation(snapshot, name, "c1", PROBATION_SHARE) for name in stalls]
@@ -320,23 +309,22 @@ def test_a_stall_drawn_for_probation_runs_its_extra_tests_first_the_same_draw_ev
 
 
 def test_a_branch_on_probation_gives_the_scheduler_the_same_event_every_round_of_its_stall(
-    snapshot: BlackboardSnapshot,
+    snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     row = _row(snapshot)
-    drawn = stall_evidence(snapshot, row, METRIC, StallBar(StopRule(probation_share=1.0), 1), young=False)
+    monkeypatch.setattr(frontier, "PROBATION_SHARE", 1.0)
+    drawn = stall_evidence(snapshot, row, METRIC, 1, young=False)
     held = dataclasses.replace(row, frontier=FrontierScore(0.0, drawn, FrontierBasis.TREND, FRONTIER_V1_LABEL))
-    longer = StopRule(probation_tests=6)
 
-    assert probation_event(snapshot, held, longer) == LineageEvent(
+    assert probation_event(snapshot, held) == LineageEvent(
         LineageKind.PROBATION,
         "s1",
         commit_id="c1",
         reason="stalled past the stop bar since c1, drawn for probation",
-        tests=6,
+        tests=PROBATION_TESTS,
     )
-    assert probation_event(snapshot, held, StopRule()) == probation_event(snapshot, held, StopRule())
-    assert probation_event(snapshot, held, StopRule()).tests == PROBATION_TESTS
-    assert probation_event(snapshot, dataclasses.replace(held, frontier=None), StopRule()) is None
+    assert probation_event(snapshot, held) == probation_event(snapshot, held)
+    assert probation_event(snapshot, dataclasses.replace(held, frontier=None)) is None
 
 
 def test_a_commit_that_failed_to_merge_does_not_end_the_stall(snapshot: BlackboardSnapshot) -> None:
@@ -345,13 +333,13 @@ def test_a_commit_that_failed_to_merge_does_not_end_the_stall(snapshot: Blackboa
         for item in snapshot.committed
     )
     unmerged = dataclasses.replace(snapshot, committed=failed)
-    evidence = stall_evidence(unmerged, _row(unmerged), METRIC, StallBar(StopRule(), 6), young=False)
+    evidence = stall_evidence(unmerged, _row(unmerged), METRIC, 6, young=False)
 
     assert (evidence[STALLED_COMPONENT], evidence[MERGED_COMPONENT]) == (2.0, 0.0)
 
 
 def test_a_stalled_branch_whose_last_test_fell_just_short_of_the_bar_is_a_stop_candidate_unless_drawn_or_stranded(
-    snapshot: BlackboardSnapshot,
+    snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     near = judgement(0.8, ("r4",), verdict=Verdict.FLAT, threshold_pct=1.0)
     records = tuple(
@@ -360,11 +348,11 @@ def test_a_stalled_branch_whose_last_test_fell_just_short_of_the_bar_is_a_stop_c
     )
     missed = dataclasses.replace(snapshot, records=records)
     stranded = _stranded(missed, "i0")
-    never_drawn, drawn = (StallBar(StopRule(probation_share=share), 1) for share in (0.0, 1.0))
-
-    evidence = stall_evidence(missed, _row(missed), METRIC, never_drawn, young=False)
-    on_probation = stall_evidence(missed, _row(missed), METRIC, drawn, young=False)
-    leading = stall_evidence(stranded, _row(stranded), METRIC, StallBar(never_drawn.rule, 6), young=False)
+    monkeypatch.setattr(frontier, "PROBATION_SHARE", 0.0)
+    evidence = stall_evidence(missed, _row(missed), METRIC, 1, young=False)
+    leading = stall_evidence(stranded, _row(stranded), METRIC, 6, young=False)
+    monkeypatch.setattr(frontier, "PROBATION_SHARE", 1.0)
+    on_probation = stall_evidence(missed, _row(missed), METRIC, 1, young=False)
 
     assert (evidence[CANDIDATE_COMPONENT], envelope_hold(evidence)) == (1.0, "")
     assert (on_probation[CANDIDATE_COMPONENT], envelope_hold(on_probation)) == (0.0, PROBATION_HOLD)
@@ -504,12 +492,9 @@ async def test_the_scoring_is_the_blackboards_progress_query(tmp_path: Path) -> 
     scoring = FrontierScoring(blackboard, POLICY, (PAYS_LATE, PAYS_SOON))
 
     rows = {row.branch: row for row in await scoring.progress()}
-    ruled = FrontierScoring(blackboard, POLICY, (PAYS_LATE, PAYS_SOON), stop_rule=StopRule)
-    played = {row.branch: row for row in await ruled.progress()}
 
     assert rows["s1"].frontier is not None and rows["s1"].frontier.expected_gain_pct == pytest.approx(4.0)
-    assert STALLED_COMPONENT not in rows["s1"].frontier.components
-    assert played["s1"].frontier is not None and STALLED_COMPONENT in played["s1"].frontier.components
+    assert STALLED_COMPONENT in rows["s1"].frontier.components
 
 
 def test_the_envelope_floors_a_young_branchs_own_trend_lifts_it_to_a_pending_gain_and_caps_it() -> None:

@@ -88,12 +88,6 @@ from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED
 from hyperloom.blackboard.rsi.briefing import SessionBriefs
-from hyperloom.blackboard.rsi.playbook import (
-    FALLBACK_KEY,
-    H0,
-    PLAYBOOK_KEY,
-)
-from hyperloom.blackboard.rsi.authoring import NO_ARCHIVE
 from hyperloom.blackboard.rsi.frontier import (
     SETTLED_TESTS,
     FrontierPolicy,
@@ -131,7 +125,12 @@ from hyperloom.scheduling.exports import ARCHIVED_BEFORE
 from hyperloom.scheduling.final import INTEGRATION_LABEL, PRIMARY_POINT_ONLY
 from hyperloom.scheduling import judge
 from hyperloom.scheduling.judge import GRACE_KEY, HoldReason
-from hyperloom.scheduling.judge_prompt import JUDGE_PROMPT_VERSION, LAUNCH_CONFIG_ONLY
+from hyperloom.scheduling.judge_prompt import (
+    JUDGE_PROMPT_VERSION,
+    JUDGE_SYSTEM_PROMPT,
+    LAUNCH_CONFIG_ONLY,
+    SCHEDULING_RULES,
+)
 from hyperloom.scheduling.integrator import ADOPTING_LEAD, EXPLORATION_ENDED
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.layout import SessionLayout, create_session
@@ -326,7 +325,6 @@ def _reply(document: dict[str, object]) -> str:
     return json.dumps(document)
 
 
-AUTHOR_MODEL = "author-model"
 RESOLVER_MODEL = "resolver-model"
 OPENING = _reply({"open": 2, "branches": [{"branch": INTEGRATION_BRANCH, "k": 2}], "stop": []})
 STEER = _reply({"open": 0, "branches": [{"branch": "b01", "k": 7}], "stop": [{"branch": "b02", "reason": STOP_REASON}]})
@@ -353,7 +351,7 @@ def no_branch_grace(monkeypatch: pytest.MonkeyPatch) -> None:
     """The scripted branches end fewer explore tests than a grace lasts, so the judge's grace would refuse the stops
     these sessions script; the test of the grace sets it back."""
 
-    monkeypatch.setattr(judge, "SETTLED_TESTS", 0)
+    monkeypatch.setattr(judge, "GRACE_TESTS", 0)
 
 
 def _measured(repo: Path, explored_curves: Curves, measured_curves: Curves) -> Callable[[TestRequest], float]:
@@ -443,7 +441,6 @@ class Stage:
     settings: RunSettings = SETTINGS
     repo_type: type[HeldGitRepo] = HeldGitRepo
     critic: Callable[[UsageSink], FixReviewer] = lambda _usage: RefusingCritic()
-    author: ScriptedCompletion = field(default_factory=ScriptedCompletion)
     learnings: LessonRecall | None = None
     isolation: LaunchIsolation = ISOLATION
     dossier_pass: DossierPass | None = None
@@ -625,8 +622,6 @@ class Stage:
                 ScriptedCompletion(),
                 self.recipe_kb,
                 self.critic,
-                self.author,
-                AUTHOR_MODEL,
                 RESOLVER_MODEL,
             ),
         )
@@ -702,7 +697,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     [fingerprint] = (await observer.snapshot()).fingerprints
     assert fingerprint.policy_versions["judge_prompt"] == JUDGE_PROMPT_VERSION
     assert fingerprint.policy_versions["scheduling"] == policy_version(SCHEDULING_POLICY)
-    assert fingerprint.policy_versions[GRACE_KEY] == str(judge.session_grace(None))
+    assert fingerprint.policy_versions[GRACE_KEY] == str(SETTLED_TESTS)
     assert fingerprint.policy_versions[LESSONS_KEY] == ""
     [policy] = [row for row in _decisions(stage) if row["kind"] == "prelude" and row["reason"] == "scheduling policy"]
     assert policy["detail"] == {"values": dict(SCHEDULING_POLICY)}
@@ -949,35 +944,17 @@ async def test_the_judge_reads_the_headroom_to_the_ceiling_prelude_modelled_for_
     assert integration["headroom_pct"] == pytest.approx((ceiling[GRADED_OUTPUT] - value) / ceiling[GRADED_OUTPUT] * 100)
 
 
-async def test_close_asks_no_llm_for_a_playbook_change_without_an_archive_and_records_why(tmp_path: Path) -> None:
-    stage = _stage(tmp_path)
-    _script(stage)
-
-    outcome = await stage.run()
-
-    assert outcome.exit_code == 0 and stage.author.calls == []
-    breakdown = json.loads((stage.layout.reports / "session_breakdown.json").read_text())
-    playbook = breakdown["close"]["knowledge"]["playbook"]
-    assert (playbook["status"], playbook["reason"]) == (SKIPPED, NO_ARCHIVE)
-
-
-async def test_a_session_with_an_rsi_archive_plays_the_champion_playbook(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    archive = tmp_path / "rsi"
-    monkeypatch.setenv(ARCHIVE_ENV, str(archive))
+async def test_a_session_s_judge_reads_the_scheduling_rules_and_the_open_areas_every_round(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     _script(stage)
 
     outcome = await stage.run()
 
     assert outcome.exit_code == 0
-    [fingerprint] = (await stage.handle(Role.OBSERVER).snapshot()).fingerprints
-    assert fingerprint.policy_versions[PLAYBOOK_KEY] == H0.label and FALLBACK_KEY not in fingerprint.policy_versions
-    [chosen] = [row for row in _decisions(stage) if row["reason"] == "scheduling playbook"]
-    assert chosen["detail"] == {"playbook": H0.label, "champion": H0.label, "challenger": False}
     prompts = _judge_prompts(stage)
-    assert prompts and all("Scheduling playbook h0:" in prompt for prompt in prompts)
+    assert prompts and all("Open areas for a new branch" in prompt for prompt in prompts)
+    assert {system for system, _user in stage.judge.calls} == {JUDGE_SYSTEM_PROMPT}
+    assert SCHEDULING_RULES in JUDGE_SYSTEM_PROMPT
 
 
 async def test_the_manifest_names_the_lesson_pool_as_the_specialists_recall_read_it(tmp_path: Path) -> None:
@@ -2297,7 +2274,7 @@ def _leave_before_final(workspace: Path) -> dict[str, object]:
 
     framework = framework_checkout(workspace)
     os.environ[GENERIC_FRAMEWORK_ROOT_ENV] = str(framework)
-    judge.SETTLED_TESTS = 0
+    judge.GRACE_TESTS = 0
     stage = _stage(workspace)
     stage.scripts = SCRIPTS
     stage.toolbox_type = StuckStopToolbox
@@ -2310,7 +2287,7 @@ def _finish_as_final_only(left: Mapping[str, object]) -> dict[str, object]:
     the account this process is: how it ended and the commit it chose."""
 
     os.environ[GENERIC_FRAMEWORK_ROOT_ENV] = str(left["framework"])
-    judge.SETTLED_TESTS = 0
+    judge.GRACE_TESTS = 0
     persisted = persisted_run(Path(str(left["root"])))
     time = VirtualClock(float(str(left["now"])))
     registry = HeldRegistry(persisted.layout.pids, time)
@@ -2431,7 +2408,7 @@ async def test_a_resume_after_a_stop_signal_continues_explore_on_new_branches_an
     report = json.loads(stage.layout.report.read_text())
     knowledge = report["exports"]["knowledge"]
     assert {(step["status"], step["reason"]) for step in knowledge.values()} == {(SKIPPED, ARCHIVED_BEFORE)}
-    assert tree.read_bytes() == archived and resumed.author.calls == []
+    assert tree.read_bytes() == archived
 
     with pytest.raises(ValueError, match="already chose"):
         await asyncio.to_thread(resumable_run, stage.layout.root)
@@ -2534,7 +2511,7 @@ async def test_a_second_resume_after_a_stopped_resume_archives_nothing_again_eit
     assert outcome.final is not None and outcome.final.chosen is not None
     knowledge = json.loads(stage.layout.report.read_text())["exports"]["knowledge"]
     assert {(step["status"], step["reason"]) for step in knowledge.values()} == {(SKIPPED, ARCHIVED_BEFORE)}
-    assert tree.read_bytes() == archived and resumed.author.calls == [] and again.author.calls == []
+    assert tree.read_bytes() == archived
 
 
 async def test_a_resume_after_a_close_whose_exports_failed_once_it_archived_archives_nothing_again(
@@ -2557,7 +2534,7 @@ async def test_a_resume_after_a_close_whose_exports_failed_once_it_archived_arch
     assert outcome.final is not None and outcome.final.chosen is not None
     knowledge = json.loads(stage.layout.report.read_text())["exports"]["knowledge"]
     assert {(step["status"], step["reason"]) for step in knowledge.values()} == {(SKIPPED, ARCHIVED_BEFORE)}
-    assert tree.read_bytes() == archived and resumed.author.calls == []
+    assert tree.read_bytes() == archived
 
 
 async def test_a_session_records_the_rsi_archive_it_uses_and_a_resume_the_one_it_is_given(
@@ -2779,8 +2756,7 @@ async def _loses_its_heartbeat(branch: str) -> None:
 def _judged_rows(prompt: str) -> dict[str, dict[str, Any]]:
     """The branch rows of the session state a judge ``prompt`` shows, by branch."""
 
-    state = json.loads(prompt[prompt.index("{") : prompt.index("\n\nReply with")])
-    return {row["branch"]: row for row in state["branches"]}
+    return {row["branch"]: row for row in _judge_state(prompt)["branches"]}
 
 
 async def test_two_agents_each_start_at_the_root_on_the_share_of_the_session_s_directions_split_after_prelude(
@@ -3351,7 +3327,7 @@ USER_DIRECTION = "Fuse the MoE gate into the router kernel."
 async def test_a_user_branch_opens_first_at_the_root_and_the_judge_neither_stops_a_branch_in_its_grace_nor_reopens_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(judge, "SETTLED_TESTS", SETTLED_TESTS)
+    monkeypatch.setattr(judge, "GRACE_TESTS", SETTLED_TESTS)
     stage = _stage(tmp_path)
     stage.settings = replace(SETTINGS, user_directions=(USER_DIRECTION,))
     stops = [{"branch": "b01", "reason": STOP_REASON}, {"branch": "b02", "reason": STOP_REASON}]

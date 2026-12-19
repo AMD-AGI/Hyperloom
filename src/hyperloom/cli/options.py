@@ -52,7 +52,6 @@ from hyperloom.session.settings import (
     MAX_BOOT_BUDGET_SEC,
     SHARE_MINUTES,
     InferenceXShape,
-    PlaybookMode,
     RosterCaps,
     RunSettings,
     ScriptableShape,
@@ -152,7 +151,6 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
-    _add_playbook_option(run)
     run.add_argument(
         "--no-source-changes",
         dest="source_changes",
@@ -468,21 +466,6 @@ def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
     _add_conc_sweep_options(run, concs=(), parallel=DEFAULT_CONC_SWEEP_PARALLEL)
     run.add_argument(
         "--judge-interval-sec", type=float, default=DEFAULT_JUDGE_INTERVAL_SECONDS, help="Seconds between judge calls."
-    )
-
-
-def _add_playbook_option(run: argparse.ArgumentParser) -> None:
-    """Which scheduling playbook the session plays after PRELUDE."""
-
-    run.add_argument(
-        "--playbook",
-        choices=[mode.value for mode in PlaybookMode],
-        default=PlaybookMode.AUTO.value,
-        help=(
-            "The scheduling playbook the session plays from the RSI archive: the champion, or, in a "
-            "challenger session, the oldest playbook on trial; auto (the default) makes half the sessions, drawn by "
-            "their id, challenger sessions."
-        ),
     )
 
 
@@ -1015,7 +998,6 @@ def settings_from(args: argparse.Namespace) -> RunSettings:
         references=_references(args.references or []),
         reference_script=reference_script,
         dev_leases=args.dev_leases,
-        playbook=PlaybookMode(args.playbook),
         agent_directions=_agent_directions(args.agent_directions, agents),
         agent_pack=_agent_pack(args.agent_pack, agents),
         agent_launch=_agent_launch(args.agent_launch, agents, args.reference_script),

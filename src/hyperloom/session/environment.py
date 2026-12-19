@@ -64,8 +64,8 @@ def require_workload_switch(workload: Workload, env: Mapping[str, str]) -> None:
 
 
 def single_call(env: Mapping[str, str]) -> SingleCall:
-    """Where a session of ``env`` sends the questions that take one reply each (the judge's, the patch resolver's, the
-    fix critic's and the playbook author's): the model and the endpoint of the backend its specialists run on, so
+    """Where a session of ``env`` sends the questions that take one reply each (the judge's, the patch resolver's and the
+    fix critic's): the model and the endpoint of the backend its specialists run on, so
     one backend serves every role of a session. Raises ValueError when ``env`` names no backend, and
     :class:`EnvironmentIncomplete` when the backend cannot reach its model."""
 
