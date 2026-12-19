@@ -19,7 +19,6 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, is_agentx
 from hyperloom.common.outside_facts import AITER_LOG_TUNED_CONFIG_ENV
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.io import atomic_write_text
-from hyperloom_common.unified_diff import touched_paths
 from hyperloom.common.failure_signature import ARGV_INVALID
 from hyperloom.launch.frozen_base import ServerBase
 from inference_suite.argv import is_flag, removal_option_names, tokenize_server_args_preserving_json
@@ -190,8 +189,7 @@ def _refuse_unrunnable_speculative_launch(benchmark: Mapping[str, Any], *, model
     check the env-composed launches get.
 
     Raises:
-        SpeculativeCapabilityUnsupportedError: When the launch drafts with a kernel the stack does not ship, or outside
-            the draft bounds the recipe declares.
+        SpeculativeCapabilityUnsupportedError: When the launch drafts with a kernel the stack does not ship.
     """
     from hyperloom.launch.speculative import refuse_unrunnable_speculative_stack
 
@@ -233,34 +231,6 @@ def _log_tuned_config_hits(bench: dict[str, Any]) -> None:
     launch = agentx.setdefault("launch_overrides", {"version": 1})
     if AITER_LOG_TUNED_CONFIG_ENV not in launch.get("unset_env", []):
         launch.setdefault("env", {}).setdefault(AITER_LOG_TUNED_CONFIG_ENV, "1")
-
-
-def bind_source_evidence(config_path: Path, patches: list[dict[str, Any]]) -> None:
-    """Hash applied patch files immediately before a round launches the server."""
-    config = yaml.safe_load(config_path.read_text(encoding=_ENCODING))
-    bench = config["benchmark"]
-    if not is_agentx(bench):
-        return
-    apply_launch_changes(bench, LaunchChanges())
-    launch = bench["agentx"]["launch_overrides"]
-    files = launch.setdefault("source_files", {})
-    absent = set(launch.get("absent_source_files", []))
-    for patch in patches:
-        root = Path(patch["framework_root"]).resolve()
-        text = Path(patch["patch_file"]).read_text(encoding=_ENCODING)
-        for relative in touched_paths(text):
-            path = (root / relative).resolve()
-            if not path.is_relative_to(root):
-                raise ValueError(f"Patch path escapes framework root: {relative}")
-            name = str(path)
-            if path.is_file():
-                files[name] = hashlib.sha256(path.read_bytes()).hexdigest()
-                absent.discard(name)
-            else:
-                files.pop(name, None)
-                absent.add(name)
-    launch["absent_source_files"] = sorted(absent)
-    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding=_ENCODING)
 
 
 #: vLLM's per-step timeout; a profiled step exports its trace inside it, so a profile launch floors it.
@@ -347,57 +317,29 @@ def apply_native_runtime(config_path: Path, runtime: Mapping[str, Any], overlay:
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding=_ENCODING)
 
 
-def materialize_variant(
-    config_path: Path,
-    variant: Any,
-    output: Path,
-    *,
-    model_path: str | None,
-    base: LaunchChanges,
+def materialize_grid_variant(
+    config_path: Path, unset_envs: list[str], output: Path, *, model_path: str | None, base: Any
 ) -> Path:
-    """Compose the accepted launch and candidate, then bind its applied source.
+    """Compose the grid recipe's base layer as the accepted launch and unset ``unset_envs`` over it, then apply the
+    native runtime.
 
     Raises:
         SpeculativeCapabilityUnsupportedError: When the composed launch drafts with a kernel the pinned stack
             does not ship.
-        SpeculativeDecodingPinnedError: When the candidate changes the draft or the simulated acceptance the
-            recipe and the accepted launch pin.
-        HarnessFlagChangeError: When the candidate runs a benchmark-harness flag the accepted launch does not, or
-            drops one it does.
+        SpeculativeDecodingPinnedError: When unsetting ``unset_envs`` changes the draft or the simulated acceptance
+            the recipe and the accepted launch pin.
     """
     config = yaml.safe_load(config_path.read_text(encoding=_ENCODING))
-    apply_launch_changes(config["benchmark"], base, accepted=True)
-    apply_launch_changes(
-        config["benchmark"],
-        LaunchChanges(
-            variant.extra_server_args,
-            variant.extra_envs,
-            variant.remove_args,
-            variant.unset_envs,
-            variant.args_mode == REPLACE,
-        ),
+    accepted = LaunchChanges(
+        base.extra_server_args,
+        base.extra_envs or {},
+        base.remove_args or [],
+        base.unset_envs or [],
+        base.args_mode == "replace",
     )
+    apply_launch_changes(config["benchmark"], accepted, accepted=True)
+    apply_launch_changes(config["benchmark"], LaunchChanges(unset_env=list(unset_envs)))
     _refuse_unrunnable_speculative_launch(config["benchmark"], model_path=model_path)
     path = materialize_agentx(config, output / "config.yaml", model_path=model_path)
-    bind_source_evidence(path, variant.source_patches)
-    apply_native_runtime(path, variant.runtime_override, variant.overlay_pythonpath)
+    apply_native_runtime(path, {})
     return path
-
-
-def materialize_grid_variant(
-    config_path: Path, variant: Any, output: Path, *, model_path: str | None, base: Any
-) -> Path:
-    """Materialize a grid variant whose accepted launch is the grid recipe's base layer."""
-    return materialize_variant(
-        config_path,
-        variant,
-        output,
-        model_path=model_path,
-        base=LaunchChanges(
-            base.extra_server_args,
-            base.extra_envs or {},
-            base.remove_args or [],
-            base.unset_envs or [],
-            base.args_mode == "replace",
-        ),
-    )

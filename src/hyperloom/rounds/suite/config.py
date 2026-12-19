@@ -201,7 +201,6 @@ class RoundSettings:
     telemetry: Telemetry
     silence_sec: float
     env_inherit: tuple[str, ...] = ()
-    deadline_unix: int | None = None
     server_url: str | None = None
     server_cpus: tuple[int, ...] = ()
     boot_budget_sec: float | None = None
@@ -823,7 +822,6 @@ def _deadlines(point: _Point, settings: RoundSettings) -> Deadlines:
         round_sec=point.timeout_sec,
         eval_sec=point.timeout_sec,
         silence_sec=settings.silence_sec,
-        deadline_unix=settings.deadline_unix,
         boot_budget_sec=settings.boot_budget_sec,
     )
 

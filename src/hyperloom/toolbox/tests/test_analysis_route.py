@@ -574,8 +574,8 @@ def _land_rounds(landed: Path, measured: str | None, warmup: str | None, *, list
     """A held test's rounds as ``run_grid`` lays them out below ``landed``: the warm-up round in its own slot, then the
     measured round in the test's slot after a warm-up run nested in it, each run_dir holding ``warmup`` or ``measured``
     as its ``kv_metrics.json``; ``listed``, with the runner's ``rounds.json`` that names each round's phase."""
-    held_warmup = _run_dir(variant_slot(landed, 0, ROLE_WARMUP), warmup)
-    slot = variant_slot(landed, 0, "test")
+    held_warmup = _run_dir(variant_slot(landed, ROLE_WARMUP), warmup)
+    slot = variant_slot(landed, "test")
     nested_warmup = _run_dir(slot / WARMUP_ROUND_DIR, warmup)
     rounds = (
         RoundOutcome(0, "warmup", held_warmup, 0),
@@ -663,15 +663,15 @@ def test_the_measuring_rounds_are_the_ones_the_runner_lists(tmp_path: Path) -> N
     """``rounds.json`` names the measuring rounds: a run_dir it does not list is not one, and a listed directory outside
     the landed test is not read."""
     _land_rounds(tmp_path, _kv_metrics(1000.0, 950.0), None, listed=True)
-    rerun = _run_dir(variant_slot(tmp_path, 0, "test"), None)
-    unlisted = _run_dir(variant_slot(tmp_path, 1, "other"), _kv_metrics(10.0, 0.0))
+    rerun = _run_dir(variant_slot(tmp_path, "test"), None)
+    unlisted = _run_dir(variant_slot(tmp_path, "other"), _kv_metrics(10.0, 0.0))
     listing = json.loads((tmp_path / ROUNDS_FILE).read_text(encoding="utf-8"))
     escaping = {"point": 0, "phase": "measure", "dir": "../elsewhere", "returncode": 0}
     (tmp_path / ROUNDS_FILE).write_text(json.dumps([*listing, escaping]), encoding="utf-8")
 
     found = measuring_run_dirs(tmp_path)
 
-    assert found == [(variant_slot(tmp_path, 0, "test") / "suite_run_0").resolve()]
+    assert found == [(variant_slot(tmp_path, "test") / "suite_run_0").resolve()]
     assert rerun.resolve() not in found and unlisted.resolve() not in found
 
 

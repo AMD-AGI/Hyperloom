@@ -52,7 +52,7 @@ WINDOW = (T0, T0 + 300.0)
 def _run_dir(root: Path, variant: str, *, below: str | None = None) -> Path:
     """The next run_dir a round of the grid's first variant, named ``variant``, runs in, as ``run_grid`` and the round
     make it: in the variant's slot, or in the slot's warmup directory ``below`` names."""
-    slot = variant_slot(root, 0, variant)
+    slot = variant_slot(root, variant)
     run_dir = _next_run_dir(slot if below is None else slot / below)
     run_dir.mkdir(parents=True)
     return run_dir

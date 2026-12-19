@@ -243,17 +243,11 @@ def fp8_is_per_channel_per_token(model_path: str) -> bool:
     return _fp8_weight_scale_is_per_channel(model_path) is True
 
 
-_MLA_KEYS = ("kv_lora_rank", "qk_rope_head_dim", "qk_nope_head_dim", "q_lora_rank")
 _MOE_EXPERT_KEYS = ("num_experts", "n_routed_experts", "num_local_experts")
 # Routed experts activated per token: the canonical spelling first, then the ones Kimi-K3, Gemma-4 and others use.
 _EXPERTS_PER_TOKEN_KEYS = ("num_experts_per_tok", "num_experts_per_token", "top_k_experts", "moe_topk")
-_SHARED_EXPERT_KEYS = ("n_shared_experts", "num_shared_experts", "moe_num_shared_experts")
-# Each family names its multi-token-prediction layer count differently (DeepSeek/GLM, Qwen3.5, MiniMax).
-_MTP_LAYER_KEYS = ("num_nextn_predict_layers", "mtp_num_hidden_layers", "num_mtp_modules")
 # Nested text-tower config keys used by multimodal wrappers (priority order).
 _TEXT_SCOPE_KEYS = ("text_config", "llm_config", "language_config")
-# Base-family tokens for derived/hybrid model_types (longest first).
-_FAMILY_TOKENS = ("qwen3", "qwen2", "deepseek", "llama", "gemma", "mistral", "phi", "glm")
 
 
 def merge_config_scopes(data: dict) -> dict:
@@ -274,21 +268,6 @@ def merge_config_scopes(data: dict) -> dict:
     return merged
 
 
-def _derive_attention_type(cfg: dict) -> str:
-    """Infer attention variant (MLA/MQA/GQA/MHA) from head/lora config fields."""
-    if any(cfg.get(k) for k in _MLA_KEYS):
-        return "MLA"
-    heads = to_int(cfg.get("num_attention_heads")) or 0
-    kv = kv_heads(cfg)
-    if heads <= 0 or kv <= 0:
-        return ""
-    if kv == 1:
-        return "MQA"
-    if kv < heads:
-        return "GQA"
-    return "MHA"
-
-
 def _derive_quantization(cfg: dict) -> str:
     """Return the checkpoint's weight format (e.g. ``fp8``, ``fp4``) or '' when unquantized.
 
@@ -299,94 +278,6 @@ def _derive_quantization(cfg: dict) -> str:
     if isinstance(qc, dict):
         return checkpoint_format(qc) or str(qc.get("quant_method") or "").strip()
     return ""
-
-
-def _deepseek_family(mt: str, name: str) -> str:
-    """DeepSeek keeps its major version; v3 is checked before v2 because deepseek_v32 carries both."""
-    if "v4" in mt:
-        return "deepseek_v4"
-    if "v3" in mt or mt == "deepseek":
-        return "deepseek_v3"
-    if "v2" in mt:
-        return "deepseek_v2"
-    return "deepseek"
-
-
-def _qwen_family(mt: str, name: str) -> str:
-    """Qwen collapses each generation's variants onto the generation."""
-    if mt.startswith("qwen3"):
-        return "qwen3"
-    if mt.startswith("qwen2"):
-        return "qwen2"
-    if mt.startswith("qwen1") or "qwen1.5" in name:
-        return "qwen1.5"
-    return "qwen"
-
-
-def _gemma_family(mt: str, name: str) -> str:
-    """Gemma generations are already in the model_type; a generation with no rule here declines."""
-    for generation in ("gemma4", "gemma3", "gemma2"):
-        if mt.startswith(generation):
-            return generation
-    return "gemma" if mt == "gemma" else ""
-
-
-def _llama_family(mt: str, name: str) -> str:
-    """Llama's model_type is the bare family, so the generation comes from the directory name."""
-    if mt == "llama4" or "llama-4" in name or "llama4" in name:
-        return "llama4"
-    if "llama-3" in name or "llama3" in name or "llama_3" in name:
-        return "llama3"
-    if "llama-2" in name or "llama2" in name or "llama_2" in name:
-        return "llama2"
-    return "llama"
-
-
-def _glm_family(mt: str, name: str) -> str:
-    """GLM4 is the only generation this tree distinguishes."""
-    return "glm4" if "4" in mt else "glm"
-
-
-def _phi_family(mt: str, name: str) -> str:
-    """Phi3 is the only generation this tree distinguishes."""
-    return "phi3" if mt.startswith("phi3") else "phi"
-
-
-# Families whose generation has to be derived, keyed on the model_type prefix that selects the rule.
-# A resolver returns "" to decline, leaving the generic fallbacks below to answer.
-_FAMILY_RESOLVERS = (
-    ("deepseek", _deepseek_family),
-    ("qwen", _qwen_family),
-    ("gemma", _gemma_family),
-    ("llama", _llama_family),
-    ("glm", _glm_family),
-    ("phi", _phi_family),
-)
-
-# Families that collapse every sub-variant onto one name. Mistral and Mixtral are kept distinct.
-_COLLAPSED_FAMILY_PREFIXES = ("mixtral", "mistral", "minimax", "nemotron", "internvl")
-
-
-def _derive_model_family(model_type: str, model_path: str) -> str:
-    """Infer the base model family with generation (e.g. qwen3, deepseek_v3)."""
-    mt = str(model_type or "").strip().lower()
-    name = Path(model_path or "").name.lower()
-    for prefix, resolve in _FAMILY_RESOLVERS:
-        if mt.startswith(prefix):
-            family = resolve(mt, name)
-            if family:
-                return family
-    for prefix in _COLLAPSED_FAMILY_PREFIXES:
-        if mt.startswith(prefix):
-            return prefix
-    if not mt:
-        return ""
-    # Derived/hybrid types: map to the base family token in the model_type.
-    for token in _FAMILY_TOKENS:
-        if token in mt:
-            return token
-    # Generic fallback: family prefix before the first separator.
-    return mt.split("_")[0]
 
 
 def first_config_int(cfg: dict, *keys: str) -> int:
@@ -423,89 +314,30 @@ def head_dim(cfg: dict) -> int:
     return hidden // heads if hidden and heads else 0
 
 
-def _attention_shape(cfg: dict) -> dict:
-    """The attention head counts and head dimension this config states or implies."""
-    heads = to_int(cfg.get("num_attention_heads")) or 0
-    kv = kv_heads(cfg)
-    dim = head_dim(cfg)
-    shape: dict = {}
-    attn = _derive_attention_type(cfg)
-    if attn:
-        shape["attention_type"] = attn
-    if heads:
-        shape["num_attention_heads"] = heads
-    if kv:
-        shape["num_key_value_heads"] = kv
-    if dim:
-        shape["head_dim"] = dim
-    return shape
-
-
-def _moe_shape(cfg: dict) -> dict:
-    """Whether this config describes an MoE model, and the expert counts if it does.
-
-    Shared-expert detection is reported only alongside ``is_moe``, so a dense
-    model carrying a shared-looking key is not read as having one.
-    """
-    num_experts = routed_experts(cfg)
-    experts_per_tok = experts_per_token(cfg)
-    shape: dict = {"is_moe": num_experts > 0}
-    if num_experts > 0:
-        shape["num_experts"] = num_experts
-    if experts_per_tok > 0:
-        shape["num_experts_per_tok"] = experts_per_tok
-    if not shape["is_moe"]:
-        return shape
-    num_shared = first_config_int(cfg, *_SHARED_EXPERT_KEYS)
-    shared_evidence = (
-        num_shared > 0 or bool(cfg.get("shared_expert_intermediate_size")) or bool(cfg.get("shared_experts"))
-    )
-    if shared_evidence:
-        shape["has_shared_expert"] = True
-        if num_shared > 0:
-            shape["num_shared_experts"] = num_shared
-    return shape
-
-
 def summarize_model_config(model_path: str) -> dict:
-    """Best-effort structured summary of a model's ``config.json`` ({} on failure)."""
+    """The fields of a model's ``config.json`` the session reads: ``model_type``, ``architectures``,
+    ``num_attention_heads``, ``quantization`` (the weight format) and ``torch_dtype``, each when it names one; ``{}``
+    when the config cannot be read. A nested text tower's values win over the wrapper's."""
     data = load_model_config_dict(model_path)
     if data is None:
         return {}
     cfg = merge_config_scopes(data)
     out: dict = {}
-
-    # Prefer the merged (nested text-tower wins) model_type so multimodal wrappers report the real decoder rather than
-    # the wrapper shell.
     model_type = str(cfg.get("model_type") or data.get("model_type") or "").strip()
     if model_type:
         out["model_type"] = model_type
     arches = config_architectures(data) or config_architectures(cfg)
     if arches:
         out["architectures"] = arches
-
-    family = _derive_model_family(model_type, model_path)
-    if family:
-        out["model_family"] = family
-
-    out.update(_attention_shape(cfg))
-
-    for key in ("hidden_size", "intermediate_size", "num_hidden_layers", "vocab_size", "max_position_embeddings"):
-        value = to_int(cfg.get(key))
-        if value is not None:
-            out[key] = value
-
-    out.update(_moe_shape(cfg))
-    # Always written, so an absent key marks a summary that predates the field, not a model without MTP.
-    out["mtp_layers"] = first_config_int(cfg, *_MTP_LAYER_KEYS)
-
+    heads = to_int(cfg.get("num_attention_heads"))
+    if heads:
+        out["num_attention_heads"] = heads
     quant = _derive_quantization(cfg)
     if quant:
         out["quantization"] = quant
-    for key in ("torch_dtype", "kv_cache_dtype"):
-        value = str(cfg.get(key) or "").strip()
-        if value:
-            out[key] = value
+    torch_dtype = str(cfg.get("torch_dtype") or "").strip()
+    if torch_dtype:
+        out["torch_dtype"] = torch_dtype
     return out
 
 

@@ -11,17 +11,12 @@ an unrunnable draft rather than spend a measurement on it, and the prompt can na
 A rule refuses only the shape it knows has no kernel: the draft's query heads per rank, read off the model that does
 the drafting -- the drafter's own checkpoint, or the target's when the method drafts with the target's layers. A
 shape no metadata establishes is left to the engine; what this module answers for is the pairing it can name.
-
-SGLang spells its draft as ``--speculative-*`` flags of its own rather than one config. A deployment can also patch
-in kernels whose limits neither the engine nor the checkpoint states; its recipe declares them under
-``speculative_draft_limits`` (:class:`DraftLimits`), and a draft outside them is refused the same way.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from types import MappingProxyType
+from dataclasses import dataclass
 from typing import Any
 
 from inference_suite.argv import flag_occurrences, last_alias_value, speculative_config
@@ -30,21 +25,8 @@ from hyperloom.launch.server_args import SERVED_MODEL_FLAGS, TENSOR_PARALLEL_FLA
 from hyperloom.model_facts.model_config_utils import summarize_model_config
 
 CAPABILITY_UNSUPPORTED = "capability_unsupported"
-DRAFT_LIMITS_KEY = "speculative_draft_limits"
 # The launcher exports the engine's tensor parallel size here; ``launch_server.sh`` turns it into the argv flag.
 _TP_ENV = "TP"
-_SGLANG_ALGORITHM_FLAGS = frozenset({"speculative-algorithm"})
-_SGLANG_STEPS_FLAGS = frozenset({"speculative-num-steps"})
-_SGLANG_DRAFT_TOKENS_FLAGS = frozenset({"speculative-num-draft-tokens"})
-_SGLANG_TOPK_FLAGS = frozenset({"speculative-eagle-topk"})
-_SGLANG_DRAFT_MODEL_FLAGS = frozenset({"speculative-draft-model-path"})
-_SGLANG_DRAFT_FLAGS = _SGLANG_ALGORITHM_FLAGS | _SGLANG_STEPS_FLAGS | _SGLANG_DRAFT_TOKENS_FLAGS | _SGLANG_TOPK_FLAGS
-# The settings a recipe may bound, named as a refusal and the proposal prompt name them.
-_LIMITED_SETTINGS = {
-    "draft_length": "the draft length (`--speculative-num-steps`, vLLM's `num_speculative_tokens`)",
-    "draft_tokens": "the tokens verified per step (`--speculative-num-draft-tokens`)",
-    "topk": "the draft top-k (`--speculative-eagle-topk`)",
-}
 
 
 class SpeculativeCapabilityUnsupportedError(ValueError):
@@ -71,9 +53,6 @@ class SpeculativeDescriptor:
     attention_backend: str
     kv_cache_dtype: str
     tensor_parallel_size: int
-    # SGLang's verify window and tree width; a vLLM config spells neither.
-    draft_tokens: int | None = None
-    topk: int | None = None
 
     def draft_query_heads_per_rank(self) -> int | None:
         """Query heads the draft's attention kernel sees on one rank, or ``None`` when the model does not say.
@@ -106,7 +85,7 @@ def _drafting_model(config: Mapping[str, Any], method: str, occurrences: list[tu
 def speculative_descriptor(
     server_args: str, *, envs: Mapping[str, Any] | None = None, model_path: str = ""
 ) -> SpeculativeDescriptor | None:
-    """The draft a composed launch spells, or ``None`` when it configures none.
+    """The draft a composed launch spells in ``--speculative-config``, or ``None`` when it carries none.
 
     ``envs`` is the environment that launch carries and ``model_path`` the model being served, for the launches that
     settle those two outside the argv.
@@ -114,7 +93,7 @@ def speculative_descriptor(
     occurrences = flag_occurrences(server_args)
     config = speculative_config(occurrences)
     if not config:
-        return _sglang_descriptor(occurrences, envs=envs, model_path=model_path)
+        return None
     method = str(config.get("method") or "").strip().lower()
     return SpeculativeDescriptor(
         model=_drafting_model(config, method, occurrences, model_path),
@@ -123,32 +102,6 @@ def speculative_descriptor(
         attention_backend=str(config.get("attention_backend") or "").strip().upper(),
         kv_cache_dtype=str(config.get("kv_cache_dtype") or "").strip().lower(),
         tensor_parallel_size=_tensor_parallel_size(occurrences, envs, config.get("draft_tensor_parallel_size")),
-    )
-
-
-def _sglang_descriptor(
-    occurrences: list[tuple[str, str]], *, envs: Mapping[str, Any] | None, model_path: str
-) -> SpeculativeDescriptor | None:
-    """The draft an SGLang launch spells as its own ``--speculative-*`` flags, or ``None`` when it spells none.
-
-    A candidate composed onto a recipe spells only the settings it changes, the algorithm staying in the recipe, so any
-    one of the flags is a draft. Each setting is read as spelled: a value SGLang resolves for itself (a chain draft
-    verifies ``num_steps + 1`` tokens whatever ``--speculative-num-draft-tokens`` says) is the engine's to settle.
-    """
-    if not any(name in _SGLANG_DRAFT_FLAGS for name, _ in occurrences):
-        return None
-    drafter = last_alias_value(occurrences, _SGLANG_DRAFT_MODEL_FLAGS) or last_alias_value(
-        occurrences, SERVED_MODEL_FLAGS
-    )
-    return SpeculativeDescriptor(
-        model=str(drafter or model_path or ""),
-        method=str(last_alias_value(occurrences, _SGLANG_ALGORITHM_FLAGS) or "").strip().lower(),
-        draft_length=_as_int(last_alias_value(occurrences, _SGLANG_STEPS_FLAGS)),
-        attention_backend="",
-        kv_cache_dtype="",
-        tensor_parallel_size=_tensor_parallel_size(occurrences, envs, None),
-        draft_tokens=_as_int(last_alias_value(occurrences, _SGLANG_DRAFT_TOKENS_FLAGS)),
-        topk=_as_int(last_alias_value(occurrences, _SGLANG_TOPK_FLAGS)),
     )
 
 
@@ -161,68 +114,6 @@ def _tensor_parallel_size(occurrences: list[tuple[str, str]], envs: Mapping[str,
     """
     ranks = [own, last_alias_value(occurrences, TENSOR_PARALLEL_FLAGS), (envs or {}).get(_TP_ENV)]
     return next((size for size in map(_as_int, ranks) if size and size > 0), 1)
-
-
-@dataclass(frozen=True)
-class DraftLimits:
-    """The draft settings a recipe declares its deployment runs, as inclusive ``(min, max)`` bounds.
-
-    A deployment can patch in kernels whose limits neither the engine nor the checkpoint states, so the recipe that
-    pins the deployment is where they are said. A setting the recipe leaves unbounded, or a launch leaves to the
-    engine, is not judged.
-    """
-
-    bounds: Mapping[str, tuple[int | None, int | None]] = field(default_factory=lambda: MappingProxyType({}))
-
-    @classmethod
-    def declared(cls, benchmark: Mapping[str, Any]) -> DraftLimits:
-        """The limits ``benchmark`` declares under ``speculative_draft_limits``; none when it declares nothing.
-
-        Raises:
-            ValueError: When the declaration is not a mapping of known settings to ``min``/``max`` positive integers,
-                or a ``min`` exceeds its ``max``.
-        """
-        declared = benchmark.get(DRAFT_LIMITS_KEY) or {}
-        if not isinstance(declared, Mapping):
-            raise ValueError(f"benchmark.{DRAFT_LIMITS_KEY} must map draft settings to min/max bounds")
-        bounds: dict[str, tuple[int | None, int | None]] = {}
-        for setting, bound in declared.items():
-            where = f"benchmark.{DRAFT_LIMITS_KEY}.{setting}"
-            if setting not in _LIMITED_SETTINGS:
-                raise ValueError(f"{where}: unknown draft setting; expected one of {', '.join(_LIMITED_SETTINGS)}")
-            if not isinstance(bound, Mapping) or not bound or set(bound) - {"min", "max"}:
-                raise ValueError(f"{where} must set min, max or both")
-            low, high = (_declared_bound(bound.get(end), f"{where}.{end}") for end in ("min", "max"))
-            if low is not None and high is not None and low > high:
-                raise ValueError(f"{where}: min {low} exceeds max {high}")
-            bounds[setting] = (low, high)
-        return cls(MappingProxyType(bounds))
-
-    def unsupported_reason(self, descriptor: SpeculativeDescriptor) -> str | None:
-        """Why the recipe's deployment does not run ``descriptor``, or ``None`` when it is within every bound."""
-        for setting, (low, high) in self.bounds.items():
-            value = getattr(descriptor, setting)
-            if value is None or ((low is None or value >= low) and (high is None or value <= high)):
-                continue
-            return (
-                f"{_LIMITED_SETTINGS[setting]} must be {_within(low, high)}, the bound this recipe declares for "
-                f"its deployment's kernels; this launch spells {value}"
-            )
-        return None
-
-
-def _declared_bound(value: Any, where: str) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ValueError(f"{where} must be a positive integer, got {value!r}")
-    return value
-
-
-def _within(low: int | None, high: int | None) -> str:
-    if low is None:
-        return f"at most {high}"
-    return f"at least {low}" if high is None else f"from {low} to {high}"
 
 
 @dataclass(frozen=True)
@@ -283,34 +174,30 @@ def speculative_capability_reason(
     framework: str,
     envs: Mapping[str, Any] | None = None,
     model_path: str = "",
-    limits: DraftLimits | None = None,
 ) -> str | None:
     """Why the pinned stack cannot launch the draft ``server_args`` composes, or ``None`` when it can.
 
     The judgement is on the launch the engine really gets, so it takes the ``envs`` that launch carries -- the
     tensor parallel size travels there -- and the ``model_path`` it serves, which is the drafter itself when the
-    method drafts with the target's own layers. ``limits`` are the bounds the recipe declares for its deployment.
+    method drafts with the target's own layers.
     """
     descriptor = speculative_descriptor(server_args, envs=envs, model_path=model_path)
     if descriptor is None:
         return None
     reasons = (coverage.unsupported_reason(descriptor, framework=framework) for coverage in PINNED_DRAFT_KERNELS)
-    return next((reason for reason in reasons if reason), None) or (limits or DraftLimits()).unsupported_reason(
-        descriptor
-    )
+    return next((reason for reason in reasons if reason), None)
 
 
 def refuse_unrunnable_speculative_stack(
     server_args: str, benchmark: Mapping[str, Any], *, envs: Mapping[str, Any] | None = None, model_path: str = ""
 ) -> None:
-    """Refuse a launch of ``benchmark``'s recipe whose draft cannot run -- the pinned stack ships no kernel for it, or
-    the recipe declares its deployment does not -- since it is not applicable, not a measurement."""
+    """Refuse a launch of ``benchmark``'s recipe whose draft the pinned stack ships no kernel for, since it is not
+    applicable, not a measurement."""
     reason = speculative_capability_reason(
         server_args,
         framework=str(benchmark.get("framework") or ""),
         envs=envs,
         model_path=model_path,
-        limits=DraftLimits.declared(benchmark),
     )
     if reason:
         raise SpeculativeCapabilityUnsupportedError(reason)

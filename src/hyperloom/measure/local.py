@@ -80,7 +80,7 @@ from hyperloom.sandbox.node import node_name
 from hyperloom.measure.socket import MeasurementTimeout, TestCall, TestOutcome
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds.subprocess_kill import BENCHMARK_SILENCE_TIMEOUT_ENV, BENCHMARK_TIMEOUT_ENV, BOOT_BUDGET_ENV
-from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
+from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, run_grid, teardown_variant_server
 from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run_dirs
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
@@ -401,16 +401,16 @@ async def _grid(run: Run, point: int, name: str, **launch: Any) -> VariantResult
     # The round's server gets a free port where every round's point is read (``suite.rounds._round_point``).
     with _booting(run, point, launch):
         started = time.time()
-        results = await run_grid(
-            grid=[GridVariant(name, unset_envs=run.unset_envs)],
+        result = await run_grid(
+            variant=GridVariant(name, unset_envs=run.unset_envs),
             output_root=Path(call.output_dir),
             recipe=GridRecipe(call.points[point], base=LaunchLayer(extra_envs=envs)),
             launch=GridLaunch(**launch),
-            stop=GridStop(checkpoint=call.checkpoint and call.checkpoint.on(name == _TEST)),
+            checkpoint=call.checkpoint and call.checkpoint.on(name == _TEST),
         )
         ended = time.time()
-    _stamp_round(run, point, _round_shape(run, point, name, launch, results[0]), (started, ended))
-    return results[0]
+    _stamp_round(run, point, _round_shape(run, point, name, launch, result), (started, ended))
+    return result
 
 
 def _round_shape(run: Run, point: int, name: str, kwargs: dict[str, Any], result: VariantResult) -> RoundShape:

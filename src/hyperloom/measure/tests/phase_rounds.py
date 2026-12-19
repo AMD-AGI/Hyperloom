@@ -66,7 +66,7 @@ class RealClock:
 
 
 def result(name: str, slot: Path, **fields: Any) -> VariantResult:
-    defaults: dict[str, Any] = {"extra_server_args": "", "extra_envs": {}, "status": "succeeded", "returncode": 0}
+    defaults: dict[str, Any] = {"status": "succeeded", "returncode": 0}
     return VariantResult(name=name, workspace=str(slot), **{**defaults, **fields})
 
 
@@ -156,7 +156,7 @@ class Rounds:
         self._spend(1000.0)
         slot.mkdir(parents=True, exist_ok=True)
         (slot / "server.log").write_text("[aiter] tuning gemm 17/4096\n", encoding="utf-8")
-        name = kwargs["grid"][0].name
+        name = kwargs["variant"].name
         return result(name, slot, status="failed", returncode=1, error="server died", error_class="x")
 
 
@@ -166,6 +166,6 @@ class StagedGrid:
     def __init__(self, scripts: dict[str, Script]) -> None:
         self.scripts = scripts
 
-    async def __call__(self, **kwargs: Any) -> list[VariantResult]:
-        name = kwargs["grid"][0].name
-        return [self.scripts[name](variant_slot(Path(kwargs["output_root"]), 0, name), kwargs)]
+    async def __call__(self, **kwargs: Any) -> VariantResult:
+        name = kwargs["variant"].name
+        return self.scripts[name](variant_slot(Path(kwargs["output_root"]), name), kwargs)
