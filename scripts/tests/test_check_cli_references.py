@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import check_cli_references
 from check_cli_references import check, main
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -100,6 +101,49 @@ def test_the_engine_s_own_skills_are_not_read(root: Path) -> None:
     (root / "examples" / "one").mkdir(parents=True)
     (root / "examples" / "one" / "SKILL.md").write_text(theirs, encoding="utf-8")
     assert check(root) == ["examples/one/SKILL.md:1: module arbor is not a hyperloom/kernelforge module"]
+
+
+def test_a_vendored_copy_s_program_is_held_to_the_copy_s_files(root: Path, monkeypatch) -> None:
+    """A page may start a program of one of the tree's vendored copies with ``-m``. Where the copy is not in the
+    tree its modules are none of this tree's, as before. Where it is, a module of the program must be in the
+    copy and run: one that is not there, and one that is there and cannot be started, are both reported."""
+    monkeypatch.setattr(check_cli_references, "_COPY_PROGRAMS", {"tool": "hyperloom/tools/tool/python"})
+    _skill(
+        root,
+        "python3 -m tool run --out x\n"
+        "python -m tool.report --out x\n"
+        "python -m tool.absent\n"
+        "python -m tool.helper\n",
+    )
+    assert check(root) == [
+        "SKILL.md:1: module tool is not a hyperloom/kernelforge module",
+        "SKILL.md:2: module tool.report is not a hyperloom/kernelforge module",
+        "SKILL.md:3: module tool.absent is not a hyperloom/kernelforge module",
+        "SKILL.md:4: module tool.helper is not a hyperloom/kernelforge module",
+    ]
+    package = root / "hyperloom" / "tools" / "tool" / "python" / "tool"
+    package.mkdir(parents=True)
+    for name, body in (
+        ("__main__.py", 'if __name__ == "__main__":\n    main()\n'),
+        ("report.py", 'if __name__ == "__main__":\n    main()\n'),
+        ("helper.py", "def main(): ...\n"),
+    ):
+        (package / name).write_text(body, encoding="utf-8")
+    assert check(root) == [
+        "SKILL.md:3: module tool.absent is not runnable with -m",
+        "SKILL.md:4: module tool.helper is not runnable with -m",
+    ]
+
+
+def test_a_copy_s_program_is_not_looked_for_among_the_tree_s_own_packages(root: Path, monkeypatch) -> None:
+    """A module of a copy's program is found in the copy alone: a package of the same name in a folder the build
+    finds packages in does not stand in for it."""
+    monkeypatch.setattr(check_cli_references, "_COPY_PROGRAMS", {"tool": "hyperloom/tools/tool/python"})
+    (root / "hyperloom" / "tools" / "tool" / "python" / "tool").mkdir(parents=True)
+    (root / "src" / "tool").mkdir()
+    (root / "src" / "tool" / "__main__.py").write_text('if __name__ == "__main__":\n    main()\n', encoding="utf-8")
+    _skill(root, "python3 -m tool run\n")
+    assert check(root) == ["SKILL.md:1: module tool is not runnable with -m"]
 
 
 def test_repository_references_resolve() -> None:

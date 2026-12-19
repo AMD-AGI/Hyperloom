@@ -14,6 +14,10 @@ launchers and second-tier entry points.
 A module is looked for in each folder the build finds packages in (``[tool.setuptools.packages.find] where`` of the
 tree's ``pyproject.toml``), so the check follows a package to another folder with no change here.
 
+A page may also start a program of one of the tree's vendored copies (``hyperloom/VENDOR.md``), which the build
+does not carry. Where the copy is in the tree, a module of its program must be in the copy and run with ``-m``;
+where it is not, the module is none of this tree's and is reported as before.
+
 Usage:
     python scripts/check_cli_references.py [REPO_ROOT]
 
@@ -62,6 +66,11 @@ _EXTERNAL_MODULES = frozenset({"pip"})
 # Framework entrypoints installed outside the Hyperloom tree (e.g. ATOM in setup).
 _EXTERNAL_MODULE_PREFIXES = ("atom.entrypoints.",)
 _RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "kernelforge"})
+#: The programs of the tree's vendored copies (``hyperloom/VENDOR.md``) that a page may start with ``-m``: each
+#: one's top-level module, and the folder of this tree it is imported from. Where that folder holds the program,
+#: a module of it is held to the copy's files as a hyperloom module is to the tree's: it must run with ``-m``.
+#: Where it does not, the module is none of this tree's, as before.
+_COPY_PROGRAMS = {"arbor": "hyperloom/campaign", "ruppell": "hyperloom/tools/ruppell/python"}
 # ``arbor`` is where a checkout of the engine may lie, with skills of its own: its commands are not this tree's.
 _SKIPPED_TOP_DIRS = frozenset({".git", ".venv", "arbor", "build", "node_modules"})
 
@@ -73,9 +82,9 @@ def _doc_files(root: Path) -> list[Path]:
     return sorted(found)
 
 
-def _module_runnable(root: Path, module: str) -> bool:
-    """Whether ``module`` runs with ``-m``, in whichever of the tree's places holds it."""
-    for place in _places(root):
+def _runs_from(places: list[Path], module: str) -> bool:
+    """Whether ``module`` runs with ``-m`` from the first of ``places`` that holds it."""
+    for place in places:
         base = place / Path(*module.split("."))
         if (base / "__main__.py").is_file():
             return True
@@ -85,17 +94,33 @@ def _module_runnable(root: Path, module: str) -> bool:
     return False
 
 
+def _copy_place(root: Path, module: str) -> Path | None:
+    """The folder a vendored copy's program is imported from, when ``module`` is of one and this tree holds it."""
+    program = module.split(".")[0]
+    if program not in _COPY_PROGRAMS:
+        return None
+    place = root / _COPY_PROGRAMS[program]
+    return place if (place / program).is_dir() else None
+
+
 def _external_module_ok(module: str) -> bool:
     if module in _EXTERNAL_MODULES:
         return True
     return any(module.startswith(prefix) for prefix in _EXTERNAL_MODULE_PREFIXES)
 
 
+def _runnable(places: list[Path], module: str) -> str | None:
+    return None if _runs_from(places, module) else f"module {module} is not runnable with -m"
+
+
 def _check_module(root: Path, module: str, command: str | None) -> str | None:
+    copy = _copy_place(root, module)
+    if copy is not None:
+        return _runnable([copy], module)
     if module.split(".")[0] not in _RUNNABLE_TOP_LEVEL:
         return None if _external_module_ok(module) else f"module {module} is not a hyperloom/kernelforge module"
     if module != "hyperloom":
-        return None if _module_runnable(root, module) else f"module {module} is not runnable with -m"
+        return _runnable(_places(root), module)
     if command is None or command in hyperloom_cli.COMMANDS:
         return None
     return f"`hyperloom {command}` is not a hyperloom command"
