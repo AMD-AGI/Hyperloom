@@ -113,13 +113,6 @@ class Rounds:
     def _spend(self, seconds: float) -> None:
         self.clock.advance(seconds * self.scale)
 
-    def vllm_log(self) -> str:
-        """What a vLLM server says of its boot: the weights took 40 s, the compile 10 s, the graphs 12 s."""
-        return (
-            f"Loading weights took {40.0 * self.scale:.4f} seconds\ntorch.compile takes {10.0 * self.scale:.4f} s in total\n"
-            f"Graph capturing finished in {12.0 * self.scale:.4f} secs, took 0.5 GiB\n{READY_ONLY_LOG}"
-        )
-
     def graded(self) -> dict[str, Script]:
         """A graded InferenceX test: a warmup round that boots and warms up, a measured round, then a round that only
         evaluates, all on the server the warmup booted."""
@@ -135,7 +128,7 @@ class Rounds:
 
     def _warmup(self, slot: Path, kwargs: dict[str, Any]) -> VariantResult:
         self._spend(8.0)
-        run = Run(self.clock, slot).boot(82.0 * self.scale, log=self.vllm_log()).end(60.0 * self.scale)
+        run = Run(self.clock, slot).boot(82.0 * self.scale).end(60.0 * self.scale)
         self._spend(5.0)
         return result("warmup", run.directory)
 

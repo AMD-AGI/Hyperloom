@@ -41,7 +41,6 @@ from hyperloom.measure.failures import (
     SPEC_REJECTED,
     Disposition,
     FailureClassification,
-    FailureEvidence,
     classify_test_failure,
     is_disk_full,
 )
@@ -435,15 +434,15 @@ def _execute_watched(ctx: _Context, call: TestCall):
 
 
 def _verdict_of(outcome) -> FailureClassification:
-    """The backend's verdict when it gave a failure class, else a classification of the outcome's stderr.
+    """The backend's verdict: the failure class it read off the test's logs, else what the return code says.
 
-    The backend read the server log and the benchmark's stderr of every failed round, which hold the causes the outcome's
-    own stderr lacks and which this process does not know the paths of.
+    The backend classified the test (``measure.local_outcome``) and gives a failure class for every failure; an outcome
+    without one succeeded, stopped or is a program error, which its return code alone decides.
     """
     if outcome.failure_class is not None and outcome.failure_reason:
         failure_class = FailureClass(getattr(outcome.failure_class, "value", outcome.failure_class))
         return FailureClassification(Disposition.FAILED, failure_class, outcome.failure_reason)
-    return classify_test_failure(returncode=outcome.returncode, evidence=FailureEvidence(logs=(outcome.stderr,)))
+    return classify_test_failure(returncode=outcome.returncode)
 
 
 def _outcome_document(outcome, timed_out: bool) -> dict:

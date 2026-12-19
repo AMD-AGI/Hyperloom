@@ -3,8 +3,10 @@
 
 """Split a failed test into infrastructure, candidate and unclear failures.
 
-One function decides for the local backend, the hosted backend and the runner, so the same log lands in the same class
-wherever it is read. The classes drive different follow-ups in the tool layer:
+The local backend reads a failed test's logs and decides here (``measure.local_outcome``); the runner signs that verdict
+and the host takes it as signed, so a log is classified once, where it was written. A reason found in the logs is the
+cause's kind followed by the line that states it (``<kind>: <line>``): a specialist in a sandbox cannot open the test's
+logs, so the reason is where it reads that line. The classes drive different follow-ups in the tool layer:
 
 * ``infra``: nothing about the candidate was learned; retry in a fresh sandbox, write no negative result;
 * ``candidate``: the log carries a known failure signature or an error the candidate's own code raises on every run

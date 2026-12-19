@@ -93,7 +93,6 @@ __all__ = [
     "PY_IMPORT_ERROR",
     "PY_MODULE_NOT_FOUND_ERROR",
     "ROCR_VISIBLE_DEVICES_ENV",
-    "SGLANG_CUDA_GRAPH_CAPTURE_END",
     "SGLANG_IMAGE_AITER_CONFIGS",
     "SGLANG_IMAGE_WORKSPACE",
     "SGLANG_JIT_CACHE_ENV",
@@ -211,7 +210,6 @@ AITER_LOG_TUNED_CONFIG_ENV = _PACK.names("aiter_log_tuned_config", "env")["env"]
 AITER_TUNED_HIT = _PACK.pattern("aiter_tuned_hit")
 AITER_TUNED_HIT_MARKER = _PACK.pattern("aiter_tuned_hit_marker")
 
-SGLANG_CUDA_GRAPH_CAPTURE_END = _PACK.pattern("sglang_cuda_graph_capture_end")
 
 # The entries keep the ids they had while the short-prompt check also read them, so a pack written then still loads.
 LONG_CONTEXT_CHECK = _PACK.names("short_prompt_check", "always_purposes")

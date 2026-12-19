@@ -69,10 +69,7 @@ def test_a_graded_test_goes_through_its_phases_in_order_and_they_add_up_to_the_t
 
     assert _stamped(outcome.phases) == [
         ("round_setup", 8.0, 0),
-        ("server_boot.other", 20.0, 0),
-        ("server_boot.weights_load", 40.0, 0),
-        ("server_boot.compile", 10.0, 0),
-        ("server_boot.graph_capture", 12.0, 0),
+        ("server_boot", 82.0, 0),
         ("warmup", 60.0, 0),
         ("round_collect", 5.0, 0),
         ("round_setup", 4.0, 0),
@@ -162,7 +159,7 @@ def _sweep_scripts(clock: FakeClock) -> dict[str, Script]:
         if not kwargs["launch"].lifecycle_boot_only:
             return measure(slot, kwargs)
         clock.advance(5.0)
-        run = Run(clock, slot).boot(70.0, log=Rounds(clock).vllm_log()).end(2.0)
+        run = Run(clock, slot).boot(70.0).end(2.0)
         clock.advance(1.0)
         return result("c8", run.directory)
 
@@ -176,10 +173,7 @@ def test_a_sweep_arm_boots_once_and_every_level_is_a_measured_round_of_its_own_p
 
     assert _stamped(outcome.phases) == [
         ("round_setup", 5.0, 1),
-        ("server_boot.other", 8.0, 1),
-        ("server_boot.weights_load", 40.0, 1),
-        ("server_boot.compile", 10.0, 1),
-        ("server_boot.graph_capture", 12.0, 1),
+        ("server_boot", 70.0, 1),
         ("warmup", 2.0, 1),
         ("round_collect", 1.0, 1),
         ("round_setup", 1.0, 1),
@@ -202,7 +196,7 @@ def test_a_graded_sweep_arm_benches_every_level_and_its_one_evaluation_is_a_phas
 
     outcome, _ = _run(monkeypatch, clock, _graded_sweep(tmp_path, 2, 8, 4), scripts)
 
-    assert _stamped(outcome.phases)[10:] == [
+    assert _stamped(outcome.phases)[7:] == [
         ("round_setup", 1.0, 2),
         ("measured", 20.0, 2),
         ("round_collect", 2.0, 2),

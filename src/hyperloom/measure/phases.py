@@ -26,10 +26,6 @@ __all__ = [
     "ACCURACY_EVAL",
     "ACQUIRED",
     "BOOTSTRAP",
-    "BOOT_COMPILE",
-    "BOOT_GRAPHS",
-    "BOOT_OTHER",
-    "BOOT_WEIGHTS",
     "CLIENT_START",
     "ENV_REBUILD",
     "JIT_CACHE",
@@ -83,10 +79,6 @@ RESULT_SIGNING = "result_signing"
 # One round.
 ROUND_SETUP = "round_setup"
 SERVER_BOOT = "server_boot"
-BOOT_OTHER = "server_boot.other"
-BOOT_WEIGHTS = "server_boot.weights_load"
-BOOT_COMPILE = "server_boot.compile"
-BOOT_GRAPHS = "server_boot.graph_capture"
 CLIENT_START = "client_start"
 WARMUP = "warmup"
 ACCURACY_EVAL = "accuracy_eval"

@@ -45,8 +45,9 @@ from hyperloom.contracts.recipe import RecipeDelta, RecipeError
 PRIORITY_HIGHEST = 0
 PRIORITY_LOWEST = 4
 
-#: A phase name is lowercase words joined by ``_``; one ``.`` ties a part to the phase it splits
-#: (``server_boot.weights_load``). A runner signs the names, so they stay plain tokens readers can group by.
+#: A phase name is lowercase words joined by ``_``; one ``.`` ties a part to the phase it splits, which records an earlier
+#: release signed still use (``server_boot.weights_load``). A runner signs the names, so they stay plain tokens readers
+#: can group by.
 _PHASE_NAME = re.compile(r"[a-z][a-z0-9_]{0,47}(\.[a-z][a-z0-9_]{0,47})?")
 #: What a phase can say of itself: no phase lasts a year or holds more than a thousand cards for it, and no unix time of
 #: one is past the year 5000. A signed manifest states phases too, and sums of them must stay finite.

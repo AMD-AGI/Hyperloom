@@ -25,7 +25,12 @@ from hyperloom.measure.repro import read_verdict
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.runner.rounds import rounds_document
 from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
-from hyperloom.measure.tests import eval_refusal_logs, test_hf_cache_permission, test_log_causes
+from hyperloom.measure.tests import (
+    eval_refusal_logs,
+    test_hf_cache_permission,
+    test_log_causes,
+    test_returncodes_and_failures,
+)
 from hyperloom.measure.tests._inferencex import CLIENT, CLIENT_PATH, LIBRARY, LIBRARY_PATH, stock_checkout
 from hyperloom.measure.tests.run_dirs import write_run_dir
 from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
@@ -1696,6 +1701,23 @@ def test_a_round_whose_replay_client_the_hub_refused_is_an_infrastructure_failur
     assert (outcome.failure_class, outcome.failure_reason) == ("infra", f"hub_rate_limited: {refusal}")
 
 
+def test_a_round_whose_replay_client_the_server_refused_a_warmup_request_for_its_length_is_the_candidates(
+    grid, tmp_path
+):
+    """The AgentX client's warmup abort quotes the server's refusal of a request longer than the context it serves."""
+    result = _failed_round_with_logs(grid, tmp_path, server_log="INFO server booted\n")
+    client_log = RunLayout(Path(result.workspace)).agentx_client_log
+    client_log.parent.mkdir(parents=True, exist_ok=True)
+    client_log.write_text(f"{test_returncodes_and_failures.WARMUP_OVERFLOW_LINE}\n", encoding="utf-8")
+    grid.answers["test"] = result
+
+    outcome = _run(_call(tmp_path))
+
+    assert outcome.failure_class == "candidate"
+    assert (outcome.failure_reason or "").startswith("agentx_context_overflow: ")
+    assert "maximum context length is 262144" in (outcome.failure_reason or "")
+
+
 def test_a_failed_round_is_classified_from_the_refused_request_in_its_client_stderr(grid, tmp_path):
     refusal = 'API request failed with error message: {"message":"maximum context length is 5120 tokens","code":400}'
     grid.answers["test"] = _failed_round_with_logs(
@@ -1866,8 +1888,14 @@ def _warmup_with_logs(grid: _Grid, tmp_path: Path, server_log: str, *, returncod
             "unclear",
             "python_exception: AssertionError: M must be a multiple of 16, got 63",
         ),
+        (
+            test_log_causes.ENGINE_CAPACITY_LOG,
+            "candidate",
+            "engine_capacity: (EngineCore pid=7) ERROR 01-01 00:00:00 [core.py:700] ValueError: max_num_seqs (256) "
+            "exceeds available Mamba cache blocks (237).",
+        ),
     ],
-    ids=["hip_runtime_error", "import_error", "serve_flag", "python_exception"],
+    ids=["hip_runtime_error", "import_error", "serve_flag", "python_exception", "engine_capacity"],
 )
 def test_a_warmup_whose_server_crashed_or_refused_to_serve_ends_the_test_with_no_measured_round(
     grid, server, tmp_path, log, failure_class, reason
@@ -1887,6 +1915,12 @@ def test_a_warmup_whose_server_crashed_or_refused_to_serve_ends_the_test_with_no
     ("log", "failure_class", "reason"),
     [
         (test_log_causes.PLAIN_LOG, "unclear", "no_known_signature"),
+        (
+            test_log_causes.UNDEFINED_SYMBOL_LOG,
+            "candidate",
+            "hip_kernel_missing: ImportError: /opt/sgl-kernel/common_ops.so: undefined symbol: _ZN4aiter8fmha_fwdEv",
+        ),
+        (test_log_causes.OUT_OF_MEMORY_LOG, "candidate", "resource_constraint"),
         ("OSError: [Errno 98] Address already in use\n", "infra", "port_in_use"),
         (
             'Traceback (most recent call last):\n  File "triton/runtime/cache.py", line 1\n'
@@ -1895,7 +1929,13 @@ def test_a_warmup_whose_server_crashed_or_refused_to_serve_ends_the_test_with_no
             "disk_full: OSError: [Errno 122] Disk quota exceeded: '/work/.cache/triton/x.json'",
         ),
     ],
-    ids=["no_known_signature", "port_in_use", "disk_full_in_the_server_log"],
+    ids=[
+        "no_known_signature",
+        "hip_kernel_missing",
+        "resource_constraint",
+        "port_in_use",
+        "disk_full_in_the_server_log",
+    ],
 )
 def test_a_warmup_that_failed_for_a_cause_no_log_names_keeps_the_measured_round_as_before(
     grid, server, tmp_path, log, failure_class, reason
