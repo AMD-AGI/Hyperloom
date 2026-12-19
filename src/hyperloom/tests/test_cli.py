@@ -214,8 +214,7 @@ def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         max_hours=DEFAULT_MAX_HOURS,
         max_gpu_hours=0.0,
         max_llm_usd=0.0,
-        caps=RosterCaps(max_branches=4, max_k_per_branch=4, max_parallel_tests=4),
-        judge_interval_seconds=600.0,
+        caps=RosterCaps(max_branches=1, max_k_per_branch=4, max_parallel_tests=4),
         conc_sweep=True,
     )
 
@@ -223,12 +222,11 @@ def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_run_options_override_the_defaults() -> None:
     settings = _settings(
         "--gpu-type", "mi355x", "--max-hours", "12", "--max-gpu-hours", "40", "--max-llm-usd", "25.5",
-        "--max-branches", "6", "--max-parallel-tests", "3", "--max-k-per-branch", "3", "--judge-interval-sec", "120",
+        "--max-branches", "6", "--max-parallel-tests", "3", "--max-k-per-branch", "3",
     )  # fmt: skip
     assert settings.workload.gpu_type == "mi355x"
     assert (settings.max_hours, settings.max_gpu_hours, settings.max_llm_usd) == (12.0, 40.0, 25.5)
     assert settings.caps == RosterCaps(6, 3, 3)
-    assert settings.judge_interval_seconds == 120.0
 
 
 def test_a_gpu_type_names_the_same_board_in_any_case() -> None:
@@ -757,11 +755,8 @@ def test_parallel_tests_default_fills_the_machine() -> None:
         ["run", *WORKLOAD_ARGS, "--max-llm-usd", "inf"],
         ["run", *WORKLOAD_ARGS, "--max-branches", "0"],
         ["run", *WORKLOAD_ARGS, "--max-parallel-tests", "0"],
-        ["run", *WORKLOAD_ARGS, "--judge-interval-sec", "0"],
         ["run", *WORKLOAD_ARGS, "--max-hours", "nan"],
         ["run", *WORKLOAD_ARGS, "--max-hours", "inf"],
-        ["run", *WORKLOAD_ARGS, "--judge-interval-sec", "nan"],
-        ["run", *WORKLOAD_ARGS, "--judge-interval-sec", "inf"],
         ["run", *WORKLOAD_ARGS, "--agent-dossier-minutes", "nan"],
         ["run", *WORKLOAD_ARGS, "--agent-dossier-minutes", "inf"],
         ["run", *WORKLOAD_ARGS, "--agent-share-minutes", "nan"],
@@ -796,7 +791,7 @@ def test_each_specialist_prompt_file_is_one_user_direction_in_order(tmp_path: Pa
     first.write_text("  Fuse the MoE gate into the router kernel.\n", encoding="utf-8")
     second.write_text("Tune the attention block size.", encoding="utf-8")
 
-    settings = _settings("--specialist-prompt", str(first), "--specialist-prompt", str(second))
+    settings = _settings("--max-branches", "2", "--specialist-prompt", str(first), "--specialist-prompt", str(second))
 
     assert settings.user_directions == ("Fuse the MoE gate into the router kernel.", "Tune the attention block size.")
     assert _settings().user_directions == ()
@@ -804,8 +799,9 @@ def test_each_specialist_prompt_file_is_one_user_direction_in_order(tmp_path: Pa
 
 def test_each_autonomous_agent_is_one_agent_branch_in_order() -> None:
     settings = _settings(
-        "--autonomous-agent", "https://github.com/acme/agent@v1", "--autonomous-agent", "git@github.com:acme/b.git"
-    )
+        "--max-branches", "2",
+        "--autonomous-agent", "https://github.com/acme/agent@v1", "--autonomous-agent", "git@github.com:acme/b.git",
+    )  # fmt: skip
 
     assert settings.agents == ("https://github.com/acme/agent@v1", "git@github.com:acme/b.git")
     assert _settings().agents == ()
@@ -1308,7 +1304,14 @@ def eight_cards(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPa
 
 @pytest.mark.parametrize(
     ("workload", "switch"),
-    [(WORKLOAD_ARGS, "1"), (WORKLOAD_ARGS, "true"), (AGENTX_ARGS, "0"), (AGENTX_ARGS, ""), (AGENTX_ARGS, "maybe")],
+    [
+        (WORKLOAD_ARGS, "1"),
+        (WORKLOAD_ARGS, "true"),
+        (_without(AGENTX_ARGS, "--workload"), "1"),
+        (AGENTX_ARGS, "0"),
+        (AGENTX_ARGS, ""),
+        (AGENTX_ARGS, "maybe"),
+    ],
 )
 def test_an_agentx_switch_that_contradicts_the_workload_exits_two(
     workload: list[str],
@@ -3059,12 +3062,9 @@ def test_a_run_takes_its_precision_from_the_checkpoint_unless_it_is_given(
     assert ("--precision fp4 is kept, though the checkpoint's config names fp8" in caplog.text) is warned
 
 
-def test_an_agentx_workload_is_the_default_when_the_operator_switches_agentx_on_and_needs_its_conc(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv(AGENTX_ENV, "1")
+def test_an_agentx_workload_needs_its_conc() -> None:
     parse = cli_options.build_parser().parse_args
-    model = ["run", *_without(_without(AGENTX_ARGS, "--workload"), "--conc")]
+    model = ["run", *_without(AGENTX_ARGS, "--conc")]
 
     with pytest.raises(ValueError, match="--conc is required for an agentx workload"):
         cli_options.settings_from(parse(model))

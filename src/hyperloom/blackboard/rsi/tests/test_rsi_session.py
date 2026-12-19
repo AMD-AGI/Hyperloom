@@ -71,7 +71,6 @@ from hyperloom.tests.test_skeleton import (
     CURVES,
     EXPLORED,
     SETTINGS,
-    WORKLOAD,
     ProfilingToolbox,
     Stage,
     _decisions,
@@ -87,16 +86,6 @@ __all__ = ["framework"]
 
 #: Changes that measure the root's value, so a branch testing them commits nothing.
 FLAT = tuple(tagged(f"flat{n}") for n in range(9))
-#: :data:`~hyperloom.tests.test_skeleton.WORKLOAD` as the command line spells it.
-WORKLOAD_ARGS = [
-    "--model", WORKLOAD.model, "--framework", "sglang", "--tp", "1", "--isl", "1024", "--osl", "1024",
-    "--conc", "16", "--precision", "bf16", "--workload", "inferencex", "--gpu-type", "mi355x",
-]  # fmt: skip
-#: The settings :data:`~hyperloom.tests.test_skeleton.SETTINGS` holds, as the command line spells them.
-SESSION_ARGS = [
-    "--max-hours", "0.5", "--max-branches", "3", "--max-k-per-branch", "2", "--max-parallel-tests", "2",
-    "--judge-interval-sec", "600",
-]  # fmt: skip
 STALLED = "stalled past the bar"
 INSISTED = "stop it whatever holds it"
 STALL_EVIDENCE = frozenset(
@@ -245,8 +234,8 @@ async def test_a_branch_drawn_for_probation_runs_its_probation_tests_through_a_s
 ) -> None:
     _archive(tmp_path, monkeypatch)
     _rule(monkeypatch, 4, 1.0)
+    monkeypatch.setattr(explore, "JUDGE_INTERVAL_SECONDS", 300.0)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, judge_interval_seconds=300.0)
     stage.judge = RulesJudge(insist=frozenset({"b02"}))
     stage.scripts = {"b01": (tagged("c1"),), "b02": FLAT[:5]}
     stage.steps = {"b02": _once_on_probation(stage, FLAT[5:9])}
@@ -379,7 +368,8 @@ def _focused_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge: Rules
     _archive(tmp_path, monkeypatch)
     _rule(monkeypatch, 20)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, caps=RosterCaps(4, 2, 1), judge_interval_seconds=200.0)
+    monkeypatch.setattr(explore, "JUDGE_INTERVAL_SECONDS", 200.0)
+    stage.settings = replace(SETTINGS, caps=RosterCaps(4, 2, 1))
     stage.toolbox_type = ProfilingToolbox
     stage.judge = judge
     stage.scripts = dict.fromkeys(("b01", "b02", "b03", "b04"), FLAT)

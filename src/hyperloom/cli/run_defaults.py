@@ -5,8 +5,7 @@
 
 Only ``--model`` must be given. A base launch record ``--reference-script`` names gives the framework and the workload
 kind it was resolved for; a flag that contradicts it is a usage error. Otherwise the workload kind is ``inferencex``,
-or ``agentx`` when ``HYPERLOOM_AGENTX`` is on, and the framework is the one whose package this machine holds, refused
-when it holds none or several. An inferencex workload's ISL, OSL and concurrency are its defaults, a scriptable one's
+and the framework is the one whose package this machine holds, refused when it holds none or several. An inferencex workload's ISL, OSL and concurrency are its defaults, a scriptable one's
 concurrency is the one it takes, and an agentx one's must be given. The precision is the one the checkpoint's
 ``config.json`` names, refused when it cannot be read or names none. The GPU type is the label of this machine's cards.
 The TP, when not given, is the one the session's base launch resolves to on this machine's cards: the operator's launch
@@ -19,16 +18,13 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.common.benchmark_config import agentx_enabled
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL, DEFAULT_TP
 from hyperloom.launch.resolve import BaseLaunchUnresolved, resolve_server_base
 from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 from hyperloom_common import gpu_card
-from hyperloom_common.env import EnvValueError
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.session.local_peers import LocalCards, machine_cards, served_frameworks
 from hyperloom.session.peers import PeersUnavailable
@@ -104,8 +100,7 @@ def fill_run_defaults(args: argparse.Namespace) -> dict[str, str]:
 
     sources = {name: PASSED for name in RESOLVED if getattr(args, name) is not None}
     _adopt_record(args, sources, _base_record(args.reference_script))
-    if args.workload is None:
-        _default(args, sources, WORKLOAD, _workload_kind())
+    _default(args, sources, WORKLOAD, WorkloadKind.INFERENCEX.value)
     if args.framework is None:
         _default(args, sources, FRAMEWORK, THIS_MACHINE.framework(), DETECTED)
     kind = WorkloadKind(args.workload)
@@ -150,14 +145,6 @@ def _default(
     if getattr(args, name) is None:
         setattr(args, name, value)
         sources[name] = source
-
-
-def _workload_kind() -> str:
-    try:
-        agentx = agentx_enabled(os.environ)
-    except EnvValueError as exc:
-        raise ValueError(str(exc)) from exc
-    return (WorkloadKind.AGENTX if agentx else WorkloadKind.INFERENCEX).value
 
 
 def _base_record(path: Path | None) -> BaseLaunch | None:

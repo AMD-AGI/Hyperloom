@@ -28,7 +28,7 @@ session hands on.
 | Specialist | One long-running agent per branch (`claude`, `codex` or the DeepSeek Harness), working in a worktree of its own. It writes changes, submits tests and reads their results. |
 | Toolbox | Measures every test in a fresh sandbox on this machine's cards. It queues tests by priority and by each branch's K, the tests that branch may run at once. |
 | Rule gate | Judges each measurement against its parent's record, holds it to the accuracy gate and decides what lands: commit it, retest it, fork for its fix, or only record it. It is the one writer of a branch. |
-| Judge | An LLM the scheduler asks every `--judge-interval-sec` (600 s by default) and when an event changes what the branches are worth. Inside the scheduler's caps it decides each branch's K, which branches to stop and what new branches to open. |
+| Judge | An LLM the scheduler asks every 600 s and when an event changes what the branches are worth. Inside the scheduler's caps it decides each branch's K, which branches to stop and what new branches to open. |
 | Integrator | Carries specialist commits onto the integration branch, testing each merge before it lands. |
 | Blackboard | The one store the parts coordinate through: test records, claims, branch logs, learnings and each branch's inbox. |
 

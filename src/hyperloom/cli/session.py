@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The session commands of ``hyperloom`` (and ``hyperloom-multibranch``): command-line entry for a session.
+"""The session commands of ``hyperloom``: command-line entry for a session.
 
 ``run`` takes the fixed workload, the wall-clock budget and the hard limits the judge works within. Of the workload only ``--model`` is
 required: the other options take the values :mod:`~hyperloom.cli.run_defaults` gives, logged with where each
@@ -12,8 +12,8 @@ requests; either takes ``--ep``, the expert-parallel size its server runs at; ``
 ``--agentx-objective``, the axis it is graded on (``p50_interactivity`` when not given, or
 ``total_token_throughput``), and ``inferencex`` refuses both. An agentx session serves its
 model in the image the session runs on, and a ``--model`` that is a directory is recorded by its
-resolved path, which its benchmark pins. An operator environment whose ``HYPERLOOM_AGENTX`` says otherwise than
-``--workload``, or that names a benchmark YAML in ``HYPERLOOM_BENCHMARK_CONFIG``, is refused.
+resolved path, which its benchmark pins. ``--workload`` alone chooses the kind: an operator environment whose
+``HYPERLOOM_AGENTX`` says otherwise, or that names a benchmark YAML in ``HYPERLOOM_BENCHMARK_CONFIG``, is refused.
 ``--boot-budget-sec`` (at most 6 h; the round raises the server's own start timeout above it) is how long, at least,
 a test's server may take to be ready: it only lengthens, so a test runs for its trace window, if any, half an hour more
 and that budget when that is longer than its default timeout, and a boot may take the budget when that is longer than

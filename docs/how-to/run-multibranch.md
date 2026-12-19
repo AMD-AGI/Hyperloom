@@ -34,9 +34,6 @@ not inherit the environment sourced during installation.
 session commands are `review` (see [Review the agent map](multibranch-review-gate.md)), `final-only`,
 and `conc-sweep SESSION_DIR` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)).
 
-`hyperloom-multibranch` is the same command with a default of 4 branches: `hyperloom-multibranch run` opens four
-where `hyperloom run` opens one, and either name continues, finishes or sweeps a session the other started.
-
 ```bash
 hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
@@ -52,10 +49,8 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   `hyperloom inspect` and `hyperloom enablement` run the session command (`hyperloom.cli.session`) in their own process,
   with the running interpreter's `bin` directory first on `PATH`, so the process an operator started is the session's
   and no console script needs to be on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). Its
-  help and usage, the prefix of its messages and the `component` tag of its judge and authoring LLM calls all say
-  `hyperloom`. `hyperloom run` adds `--max-branches 1` to the command line it hands over unless that line gives
-  `--max-branches` or `--resume`, in any spelling the session command reads as one of them (`--max-b 2`,
-  `--res=DIR`); `final-only`, `conc-sweep`, `review` and `enablement` are handed over as given.
+  help and usage, the prefix of its messages and the `component` tag of its judge and patch resolver LLM calls all
+  say `hyperloom`. Each command hands its command line over as given.
 
 ## Environment
 
@@ -178,7 +173,7 @@ value but `on`, `off` or empty is refused when the toolbox is built.
 - **Workload:** `--model`, the one option `run` requires; `--framework` (default the one a base launch record given
   as `--reference-script` was resolved for, else the one whose package this machine holds; a machine holding none or
   several is a usage error asking for it), `--gpu-type`, `--workload` (`inferencex`, `agentx` or `scriptable`; default
-  the record's, else `inferencex`, or `agentx` when `HYPERLOOM_AGENTX` is on; a `--framework` or `--workload` that
+  the record's, else `inferencex`; a `--framework` or `--workload` that
   contradicts the record is a usage error), `--tp` (default the TP the session's base launch resolves to on this
   machine's cards: `--reference-script`'s, else the recipe's, else the default table's 1;
   a model no source serves, as an `agentx` one with no recipe, is refused before anything is created; 1 for
@@ -291,11 +286,11 @@ value but `on`, `off` or empty is refused when the toolbox is built.
   base gives, and only where every test serves that value. A name pinned unset that the installed server has no option
   for, such as a misspelt one, refuses the session's first test before its server starts (`pinned_arg_changed`).
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
-  `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
+  `--max-branches` (default 1). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
   `--max-parallel-tests`; the tests a specialist's branch runs at once when it opens, which the judge then lowers and
   raises branch by branch; the integration branch's K is bounded by `--max-parallel-tests`),
-  `--dev-leases`, `--judge-interval-sec` (default 600, must be positive).
+  `--dev-leases`. The judge is asked every 600 s, and at once when an event changes what the branches are worth.
 - **Concurrency sweep:** `--[no-]enable-conc-sweep` (on by default), `--conc-sweep-concs C1,C2,...` and
   `--conc-sweep-parallel N` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)).
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.

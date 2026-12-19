@@ -141,7 +141,6 @@ hyperloom = "hyperloom.cli.main:main"
 # Built-in kernel-opt agent. Multi-branch specialists run
 # ``python -m kernelforge.cli`` directly; this is for interactive use.
 kernelforge = "kernelforge.cli:main"
-hyperloom-multibranch = "hyperloom.cli.session:main"
 
 [tool.setuptools]
 # setuptools defaults this to true for pyproject-based config, which makes

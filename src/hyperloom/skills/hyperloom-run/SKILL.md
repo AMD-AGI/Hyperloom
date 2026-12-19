@@ -12,9 +12,7 @@ chat. Launch the command, check on it when you are invoked, and report what its 
 say.
 
 `hyperloom run` opens one branch unless `--max-branches` says otherwise. It runs the
-session in its own process, so the pid it reports is the session's. The
-`hyperloom-multibranch` console script is the same command with a default of 4
-branches; this skill always runs `hyperloom run`.
+session in its own process, so the pid it reports is the session's.
 
 ## Session layout
 
@@ -200,7 +198,7 @@ echo "prior_session=${PRIOR_SESSION:-none}"
 # session lines also find a session started through the console script, the session
 # module and the specialists. Each pattern brackets a letter so that it does not match
 # this shell's own command line.
-pgrep -af '[h]yperloom-multibranch|[h]yperloom (run|final-only|review|enablement|conc-sweep)|[h]yperloom\.cli\.session|[h]yperloom\.specialist\.' || true
+pgrep -af '[h]yperloom (run|final-only|review|enablement|conc-sweep)|[h]yperloom\.cli\.session|[h]yperloom\.specialist\.' || true
 pgrep -af '[a]tom\.entrypoints|[s]glang\.launch_server|[s]glang::|[v]llm\.entrypoints|[v]llm serve|[V]LLM::' || true
 
 # Other hyperloom-named containers -- exclude the one we will reuse
@@ -265,7 +263,7 @@ or `FRAMEWORK`.
 | Model | `--model` | Required. A local path, or a model id found under `HL_MODEL_BASE` or in the Hugging Face cache. |
 | Framework | `--framework` | The one the user names, else `$FRAMEWORK` from `.env`, where setup writes the framework it found. Without the flag the session takes the one framework package this machine holds, and refuses when it holds none or several. |
 | GPU | `--gpu-type` | Only when the user names it, as a label such as `mi355x`. Default: the label of this machine's cards. |
-| Workload kind | `--workload` | `inferencex`, `agentx`, or `scriptable`. Default `inferencex`, or `agentx` when `HYPERLOOM_AGENTX` is on. |
+| Workload kind | `--workload` | `inferencex`, `agentx`, or `scriptable`. Default `inferencex`. |
 | The user's own benchmark script | `--workload scriptable --framework custom --framework-path DIR --benchmark-scripts-dir DIR` | Both directories are required: the checkout the script runs, and the directory holding its `custom_<gpu-type>.sh`. `--extra-env NAME=VALUE`, repeatable, hands the script a variable. A diffusion model under xDiT is `--workload scriptable --framework xdit --xdit-model-name ID` instead. A scriptable workload takes no `--conc` but its default, 1, and refuses `--isl`, `--osl` and `--reference-script`; `--max-latency-ms` caps its latency. The script's contract: [Optimize a custom workload](https://rocm.docs.amd.com/projects/hyperloom/en/latest/how-to/optimize-custom-workload.html). |
 | TP / EP | `--tp`, `--ep` | Default: what the session's base launch resolves to on this machine's cards. |
 | Concurrency | `--conc` | Default 64 for `inferencex`; required for `agentx`. |
@@ -274,7 +272,7 @@ or `FRAMEWORK`.
 | Time budget | `--max-hours` | Wall clock, baseline included; default 2, `0` for none. |
 | GPU hours | `--max-gpu-hours` | Default none. |
 | LLM spend | `--max-llm-usd` | Dollars; default none. |
-| Branches | `--max-branches` | Default 1 under `hyperloom run`. |
+| Branches | `--max-branches` | Default 1. |
 | Baseline launch script | `--reference-script` | A shell launch script, or a base launch record another session froze. |
 | A result of launch configuration only | `--no-source-changes` | Only when the user asks for a result that holds nothing but server arguments and environment variables: "no patches", or one that goes where no patch and no kernel file can follow. Every test whose recipe holds a patch or a kernel artifact is refused. Not taken with `--autonomous-agent`, `--dev-leases` or `--workload scriptable`. |
 | A direction for the work | `--specialist-prompt` | Write the user's text verbatim to a file and pass its path; repeatable, one branch each, so give `--max-branches` at least as many. |

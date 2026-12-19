@@ -92,7 +92,7 @@ inside them:
 | Role | When it runs | How it keeps the run on-goal |
 |------|----------------|------------------------------|
 | **Specialist** | One per branch, for as long as the branch is open | A long-running agent that writes changes and submits tests; the rule gate, not the specialist, decides from the measurement what lands on its branch |
-| **Judge** | Every judge interval (10 minutes by default), and at once when an event changes what the branches are worth | Reads each branch's measured progress and the budget left, and decides each branch's test concurrency, which branches stop and which open; the scheduler applies the decision within its caps |
+| **Judge** | Every 10 minutes, and at once when an event changes what the branches are worth | Reads each branch's measured progress and the budget left, and decides each branch's test concurrency, which branches stop and which open; the scheduler applies the decision within its caps |
 
 The judge decides where to look; the measurement decides what stays. A
 candidate that carries patches is compiled and imported before it is given cards,

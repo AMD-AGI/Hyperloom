@@ -64,8 +64,7 @@ log = logging.getLogger(__name__)
 
 PROG = "hyperloom"
 MAX_PORT = 65535
-DEFAULT_MAX_BRANCHES = 4
-DEFAULT_JUDGE_INTERVAL_SECONDS = 600.0
+DEFAULT_MAX_BRANCHES = 1
 ENCODING = "utf-8"
 FILE_METAVAR = "FILE"
 DIR_METAVAR = "DIR"
@@ -323,8 +322,7 @@ def _add_workload_shape_options(run: argparse.ArgumentParser) -> None:
     run.add_argument(
         "--workload",
         choices=[kind.value for kind in WorkloadKind],
-        help=f"Workload kind; default the one {record} was resolved for, else inferencex, or agentx when"
-        " HYPERLOOM_AGENTX is on.",
+        help=f"Workload kind; default the one {record} was resolved for, else inferencex.",
     )
     _add_topology_options(run)
     run.add_argument(
@@ -431,7 +429,7 @@ def _add_budget_options(run: argparse.ArgumentParser) -> None:
 
 
 def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
-    """How much runs at once and how often the judge looks: tests, a branch's K, dev sandboxes and judge calls."""
+    """How much runs at once: tests, a branch's K, dev sandboxes and the concurrency sweep after CLOSE."""
 
     run.add_argument(
         "--max-parallel-tests",
@@ -462,9 +460,6 @@ def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
         ),
     )
     _add_conc_sweep_options(run, concs=(), parallel=DEFAULT_CONC_SWEEP_PARALLEL)
-    run.add_argument(
-        "--judge-interval-sec", type=float, default=DEFAULT_JUDGE_INTERVAL_SECONDS, help="Seconds between judge calls."
-    )
 
 
 def _add_specialist_input_options(run: argparse.ArgumentParser) -> None:
@@ -988,7 +983,6 @@ def settings_from(args: argparse.Namespace) -> RunSettings:
         args.max_gpu_hours,
         args.max_llm_usd,
         caps,
-        args.judge_interval_sec,
         user_directions=_user_directions(prompts, caps.max_branches),
         agents=_agents(agents, caps.max_branches - len(prompts)),
         references=_references(args.references or []),
@@ -1051,16 +1045,15 @@ def _positive_hours(value: str) -> float:
 
 
 def _limit_errors(args: argparse.Namespace) -> list[str]:
-    """What is wrong with the session's limits: its hours, GPU hours, LLM dollars, judge interval, agent minutes, dev
-    sandboxes and boot budget."""
+    """What is wrong with the session's limits: its hours, GPU hours, LLM dollars, agent minutes, dev sandboxes and
+    boot budget."""
 
     hours, gpu_hours, usd = args.max_hours, args.max_gpu_hours, args.max_llm_usd
-    judge, dossier, share = args.judge_interval_sec, args.agent_dossier_minutes, args.agent_share_minutes
+    dossier, share = args.agent_dossier_minutes, args.agent_share_minutes
     return [
         *_max_hours_errors(hours),
         *_limit_error("--max-gpu-hours", gpu_hours, gpu_hours >= 0, _HOURS_RULE),
         *_limit_error("--max-llm-usd", usd, usd >= 0, "0 (no limit) or a positive number of dollars"),
-        *_limit_error("--judge-interval-sec", judge, judge > 0, "a positive number of seconds"),
         *_limit_error("--agent-dossier-minutes", dossier, dossier >= 0, "0 (runs no dossier pass) or positive"),
         *_limit_error("--agent-share-minutes", share, share >= 0, "0 (always opens the shares) or positive"),
         *_limit_error("--dev-leases", args.dev_leases, args.dev_leases >= 0, "0 (none) or a positive number"),

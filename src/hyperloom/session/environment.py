@@ -60,7 +60,10 @@ def require_workload_switch(workload: Workload, env: Mapping[str, str]) -> None:
     except EnvValueError as exc:
         raise ValueError(str(exc)) from exc
     if agentx != (workload.kind is WorkloadKind.AGENTX):
-        raise ValueError(f"{AGENTX_ENV}={env[AGENTX_ENV]!r} contradicts --workload {workload.kind.value}")
+        raise ValueError(
+            f"{AGENTX_ENV}={env[AGENTX_ENV]!r} contradicts --workload {workload.kind.value}, which alone chooses the"
+            " workload kind"
+        )
 
 
 def single_call(env: Mapping[str, str]) -> SingleCall:

@@ -112,6 +112,7 @@ from hyperloom.scheduling.events import PROFILE_UNAVAILABLE, PROFILED
 from hyperloom.scheduling.explore import (
     EXPLORE_TICK_SECONDS,
     FORK_NOT_LANDED,
+    JUDGE_INTERVAL_SECONDS,
     OPEN_CUT_REASON,
 )
 from hyperloom.scheduling.exports import ARCHIVED_BEFORE
@@ -247,7 +248,6 @@ SETTINGS = RunSettings(
     max_gpu_hours=0.0,
     max_llm_usd=0.0,
     caps=RosterCaps(3, 2, 2),
-    judge_interval_seconds=600.0,
     review_gate=False,
     agent_share_minutes=0.0,  # these sessions are shorter than the time one iteration of a component agent needs
 )
@@ -1385,17 +1385,19 @@ async def test_a_judge_that_never_answers_gives_up_at_the_explore_deadline_and_o
     ]
 
 
-async def test_no_judge_round_starts_when_too_little_of_explore_is_left_to_start_a_branch(tmp_path: Path) -> None:
+async def test_no_judge_round_starts_when_too_little_of_explore_is_left_to_start_a_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     interval = 500.0
+    monkeypatch.setattr(explore, "JUDGE_INTERVAL_SECONDS", interval)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, judge_interval_seconds=interval)
     stage.judge = SlowModel([OPENING, STEER], clock=stage.time, seconds=100.0)
 
     outcome = await stage.run()
 
     assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
-    [explore] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"]
-    explore_end = float(str(explore["detail"]["explore_end"]))
+    [phase] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"]
+    explore_end = float(str(phase["detail"]["explore_end"]))
     steered = stage.judge.asked[1:]
     assert steered and all(explore_end - at >= branches.SPECIALIST_START_SECONDS for at in steered)
     assert explore_end - branches.SPECIALIST_START_SECONDS < steered[-1] + interval < explore_end
@@ -1442,11 +1444,12 @@ async def test_spent_gpu_hours_end_explore_as_a_completed_session_that_still_run
     assert spend["explore_gpu_hours"] == round(explore_gpu_seconds(TINY_GPU_HOURS) / SECONDS_PER_HOUR, 3)
 
 
-async def test_card_time_a_lease_holds_ends_explore_on_the_gpu_hours_and_final_still_runs(tmp_path: Path) -> None:
+async def test_card_time_a_lease_holds_ends_explore_on_the_gpu_hours_and_final_still_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(explore, "JUDGE_INTERVAL_SECONDS", LEASED_JUDGE_INTERVAL_SECONDS)
     stage = _stage(tmp_path)
-    stage.settings = replace(
-        SETTINGS, max_gpu_hours=LEASED_GPU_HOURS, judge_interval_seconds=LEASED_JUDGE_INTERVAL_SECONDS
-    )
+    stage.settings = replace(SETTINGS, max_gpu_hours=LEASED_GPU_HOURS)
 
     async def hold_cards(branch: str) -> None:
         cards = tuple(range(LEASED_CARDS))
@@ -3535,7 +3538,7 @@ def _judged_within_a_tick_of(stage: Stage, freed_at: float) -> None:
 
     times = _judge_times(stage)
     assert any(freed_at <= at <= freed_at + EXPLORE_TICK_SECONDS for at in times), (freed_at, times)
-    assert freed_at + EXPLORE_TICK_SECONDS < times[0] + SETTINGS.judge_interval_seconds
+    assert freed_at + EXPLORE_TICK_SECONDS < times[0] + JUDGE_INTERVAL_SECONDS
 
 
 async def test_a_repair_stopped_at_its_time_limit_has_the_judge_asked_at_the_next_tick(
@@ -3664,7 +3667,7 @@ async def test_a_dequeued_repair_that_fails_to_start_has_the_judge_asked_at_the_
     freed_at = float(str(stop["at"]))
     steered_at = _judge_times(stage)[1]
     assert any(freed_at <= at <= freed_at + EXPLORE_TICK_SECONDS for at in _judge_times(stage))
-    assert freed_at + EXPLORE_TICK_SECONDS < steered_at + SETTINGS.judge_interval_seconds
+    assert freed_at + EXPLORE_TICK_SECONDS < steered_at + JUDGE_INTERVAL_SECONDS
 
 
 class NoRefillRuntime(RefusingRuntime):
@@ -3693,7 +3696,7 @@ async def test_a_branch_the_judge_opens_that_fails_to_start_does_not_have_the_ju
     assert failed and all(str(row["reason"]).startswith(StopCause.START_FAILED.value) for row in failed)
     times = _judge_times(stage)
     assert len(times) > 2
-    assert all(later - earlier >= SETTINGS.judge_interval_seconds for earlier, later in zip(times, times[1:]))
+    assert all(later - earlier >= JUDGE_INTERVAL_SECONDS for earlier, later in zip(times, times[1:]))
 
 
 async def test_a_repair_admitted_while_a_refill_starts_cuts_the_refill_and_the_session_goes_on(tmp_path: Path) -> None:
@@ -3850,7 +3853,7 @@ async def test_a_large_merge_profiles_the_integration_head_without_holding_the_j
     assert moved["detail"]["event"] == "integration_moved"
     calls = [json.loads(line) for line in stage.layout.judge.read_text().splitlines()]
     running = [call["at"] for call in calls if '"profile_running": true' in call["prompt"]]
-    assert len(running) >= 2 and running[1] - running[0] == SETTINGS.judge_interval_seconds
+    assert len(running) >= 2 and running[1] - running[0] == JUDGE_INTERVAL_SECONDS
     assert request_id in stage.toolbox.taken_back
     assert [row["detail"]["commit"] for row in _decisions(stage) if row["kind"] == "profile"] == [root]
 
@@ -3891,5 +3894,5 @@ async def test_an_agentx_large_merge_leaves_the_head_unprofiled_until_the_judge_
     [moved] = [row for row in _decisions(stage) if row["kind"] == "event"]
     calls = [json.loads(line) for line in stage.layout.judge.read_text().splitlines()]
     running = [(call["at"], '"profile_running": true' in call["prompt"]) for call in calls]
-    after = moved["at"] + SETTINGS.judge_interval_seconds
+    after = moved["at"] + JUDGE_INTERVAL_SECONDS
     assert running[:3] == [(calls[0]["at"], False), (moved["at"], False), (after, True)]
