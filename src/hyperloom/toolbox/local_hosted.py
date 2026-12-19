@@ -39,7 +39,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
-from hyperloom.toolbox.tools.github_search import token_configured
 from hyperloom.common import hf_cache
 from hyperloom_common.env import env_bool
 from hyperloom_common.fs_utils import VENV_MARKER, lies_within, local_path, path_aliases
@@ -116,7 +115,6 @@ from hyperloom.toolbox.native_builds import (
 )
 from hyperloom.toolbox.tools.knob_tune import KNOB_TUNE_TOOL, knob_tune_tool
 from hyperloom.toolbox.tools.base import AsyncTool
-from hyperloom.toolbox.tools.upstream_pr import UpstreamPrSearch
 from hyperloom.toolbox.tools.trace import trace_tool
 from hyperloom.toolbox.toolbox import ToolboxTuning
 from hyperloom.toolbox.acceptance import AcceptanceSetup
@@ -367,8 +365,7 @@ class LocalOptions:
     each one after a failure that is not the node's (:class:`~.attempts.InfraBackoff`) and ``poll_interval_sec`` how
     often the backend polls a runner for its result. ``tools`` are the asynchronous tools ``start_analysis``
     may reach; ``None``
-    is the local set: the digest of a profile test's trace (no model and no card), the
-    upstream PR search (GitHub is asked from this process, never from a sandbox) and ``knob_tune`` where the native builds
+    is the local set: the digest of a profile test's trace (no model and no card) and ``knob_tune`` where the native builds
     pin a component with a kernel knob compiled for the session's GPU architecture and the pool can spare a card for it
     without leaving fewer than one test needs (it leases the card from the pool the branches' sandboxes lease from).
     ``framework_configs`` is the directory of aiter's tuned tables that every test reads private
@@ -768,25 +765,16 @@ def _kept_tools(tools: Sequence[AsyncTool], acceptance: AcceptanceSetup) -> Sequ
 def _local_tools(
     leases: BranchLeases, options: LocalOptions, native: NativeBuilds | None, directory: Path
 ) -> Sequence[AsyncTool]:
-    """What ``options`` serves: its own tools, or the trace digest, the upstream PR search and, where the native builds
-    pin a component with a kernel knob compiled for their GPU architecture, the knob sweep (its builds laid below
-    ``directory``); the last is served only where a card can be spared for it. The first two read a trace that is
-    already there, or ask GitHub from this process."""
+    """What ``options`` serves: its own tools, or the trace digest and, where the native builds pin a component with a
+    kernel knob compiled for their GPU architecture, the knob sweep (its builds laid below ``directory``); the last is
+    served only where a card can be spared for it. The first reads a trace that is already there."""
     if options.tools is not None:
         return options.tools
     tuners: list[AsyncTool] = []
     if leases.can_lease(1) and native is not None:
         sweep = knob_tune_tool(leases, native.session, directory / _KNOB_TUNE)
         tuners.extend([sweep] if sweep is not None else [])
-    if token_configured():
-        logger.info("upstream PR search asks GitHub with this host's token")
-    else:
-        logger.warning(
-            "upstream PR search has no GitHub token: neither GITHUB_TOKEN nor GH_TOKEN is set in this process's "
-            "environment, so it asks GitHub anonymously, which allows this address few requests "
-            '(docs/how-to/run-multibranch.md, "Upstream pull-request search")'
-        )
-    return (trace_tool(), UpstreamPrSearch(), *tuners)
+    return (trace_tool(), *tuners)
 
 
 def _accepting_local_kinds(acceptance: AcceptanceSetup) -> AcceptanceSetup:

@@ -168,8 +168,8 @@ async def test_the_default_options_serve_every_analysis_tool(tmp_path: Path) -> 
     toolbox = _toolbox(tmp_path, blackboard, FakeRepo())
     try:
         assert toolbox._tools is not None
-        assert toolbox._tools.tool_names == ("trace", "upstream_pr_search")
-        assert toolbox.analysis_tools == ("trace", "upstream_pr_search")
+        assert toolbox._tools.tool_names == ("trace",)
+        assert toolbox.analysis_tools == ("trace",)
     finally:
         await toolbox.close()
 

@@ -93,7 +93,7 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "DSH_MODEL",
         "FRAMEWORK",
         "GEAK_CLAUDE_MODEL",
-        # The pull-request search's token, either spelling the GitHub CLI reads.
+        # The GitHub CLI's token, either spelling; kept so a 1.3.0 .env that still sets it loads without a warning.
         "GH_TOKEN",
         "GITHUB_TOKEN",
         "HIP_PATH",

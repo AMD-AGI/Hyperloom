@@ -533,24 +533,6 @@ facts:
     examples:
       - "hyperloom.measure.framework.table_modules: the generators that keep the rows of one libtype key a row by its libtype column and its shape"
 
-  upstream_pr_repos:
-    kind: names
-    project: SGLang, vLLM, aiter, PyTorch, llama.cpp, ATOM
-    reason: >-
-      The GitHub repositories whose pull requests a specialist may search for a change that looks relevant to the
-      measurement in hand (the upstream_pr_search analysis tool). The search runs in the toolbox host process and, when
-      the host holds a GitHub token, with it, so the tool answers only for these repositories and never for one a caller
-      names; a repository that moved or was renamed upstream is changed here, by publishing a pack.
-    names:
-      sglang: sgl-project/sglang
-      vllm: vllm-project/vllm
-      aiter: ROCm/aiter
-      pytorch: pytorch/pytorch
-      llamacpp: ggml-org/llama.cpp
-      atom: ROCm/ATOM
-    examples:
-      - "hyperloom.toolbox.tools.upstream_pr: a search names a repository by its GitHub URL, and is refused unless the owner/name of that URL is one of these"
-
   component_layout_sglang:
     kind: component_layout
     project: sglang

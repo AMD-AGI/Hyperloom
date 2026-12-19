@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hyperloom.contracts.toolbox import RejectionCode
-from hyperloom.common.outside_facts import UPSTREAM_PR_REPO_OF, kernel_knobs
+from hyperloom.common.outside_facts import kernel_knobs
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
@@ -106,7 +106,7 @@ _ENTRY = "- [{entry_id}] {kind}{tests}: {content}"
 _WAKE = """\
 Since your last turn ended, this arrived for your branch:
 {items}
-Read what bears on your work (test_result, blackboard_brief) and carry on from where you stopped."""
+Read what bears on your work (wait_test, blackboard_brief) and carry on from where you stopped."""
 _WAKE_ITEM = "- {kind} {pointer}: {summary}"
 _MOVED = "Since your last turn ended, the integration head moved."
 _LEASE_WAKE = """\
@@ -235,12 +235,11 @@ instead. To profile: \
 submit_test with kind "profile", purpose "profile", your head as the parent commit and no delta. A profile refused \
 as profile_exists names the one already queued, running or measured on that commit, maybe another branch's: \
 wait_test on it rather than profiling again. Once the profile succeeded, start_analysis with tool "trace" and that test's id as profile_request_id reports each operator's share through \
-poll_inbox; its result (analysis_result) carries the digest, which lists each phase's hot kernels with the module, host op and \
+your inbox; its result (analysis_result) carries the digest, which lists each phase's hot kernels with the module, host op and \
 shapes that launched them and how far a GEMM is from the card's compute or memory bound: a kernel far below its bound is one \
 a kernel change can gain on. When the digest warns, the raw trace it names holds what it lacks, where your sandbox shows it. When a second tracer \
 traced the profile, the result also names module_shares_path, a table of decode and prefill GPU time per module with \
-graph-replayed kernels attributed, which you may read. When start_analysis lists upstream_pr_search, search with tool "upstream_pr_search" (params repo_url and \
-keywords) before you write a source or kernel change: an upstream PR that already does it is the patch to start from. \
+graph-replayed kernels attributed, which you may read. \
 When the brief lists "Settings this session has not tried" or "Source and kernel changes", read them before you \
 claim: each line is a family of directions (its target, mechanism and layer) with its odds of a commit and its tests \
 so far, in this session and past ones. A line of the first list is a setting no test of this session tried, with the \
@@ -302,11 +301,9 @@ A candidate that beats its parent lands only while your head is still that paren
 your head, a notice names each other one that improved on the old head, and you submit that one again on the new \
 head. With nothing left to submit, read the analysis and the server logs of finished tests, and read the code on the \
 top operator's path or profile it. End your turn only when nothing is left to read or prepare and every candidate \
-the evidence supports is submitted: every result wakes you. For a short wait, wait_test returns the result as soon as it lands (test_result reads \
-it again later), else within a minute with the test's progress.{{wait_slots}} Never wait with sleep, a background \
-shell or by \
-reading the test's files: such a wait sees no result and leaves your session hanging. poll_inbox lists what else \
-arrived, judgements and briefs. A test in state pending_build waits for a native build its change needs \
+the evidence supports is submitted: every result wakes you. For a short wait, wait_test returns the result as soon as it lands (and at once for \
+a test that is over), else within a minute with the test's progress.{{wait_slots}} Never wait with sleep, a \
+background shell or by reading the test's files: such a wait sees no result and leaves your session hanging. A test in state pending_build waits for a native build its change needs \
 (progress.builds, each with its eta_seconds, often an hour): it is not stuck and holds one of your K. A "build" item \
 says such a build is ready and the test queues for cards, or that it failed on the machine and is retried; neither \
 asks anything of you. A test whose build your change broke ends candidate_failed with a compile_error and the compiler's \
@@ -460,7 +457,7 @@ not spend tests on them.
 
 A blocked candidate held its gain on the retest and was held back on both measurements by the same defect: \
 {{blocked_by}}. It waits for your diagnosis; conclude it before your next \
-candidate. Read both results with test_result and find the cause.
+candidate. Read both results with wait_test and find the cause.
 - A fixable defect is one a concrete change removes while the gain stays: quantization scales computed per tensor \
 where the model needs them per head or per channel, a kernel path with a numerical bug, a setting that makes requests \
 fail at a limit. Call request_repair with the root cause and the repair. A new branch, cut at the candidate's parent, \
@@ -486,7 +483,7 @@ is for, so submit the candidate the evidence favours rather than wait for certai
 the next candidate something.
 - A candidate is one intent, so its result says what that intent is worth. A change that read below the bar is not \
 tested alone again. Changes that each read at least half the bar and touch nothing in common (your branch log, \
-blackboard_search and test_result have their readings) go together as one intent once together they can clear it: \
+blackboard_search and wait_test have their readings) go together as one intent once together they can clear it: \
 name every change in its mechanism and give as target_share_pct the summed share of the operators they speed up.
 - {BASH_KILL_SAFETY_PREAMBLE}
 """
@@ -664,7 +661,7 @@ def _agentx_grading(objective: AgentXObjective) -> _Grading:
 #: power is read, and, to what blocks a gain, the three ways a test breaks the budget.
 _POWER_BAR = (
     " its test must also keep the session's power budget, {ceilings}, as their mean power over its measured rounds"
-    f" ({GPU_POWER_TOTAL_W} and {GPU_POWER_MAX_W} among each round's metrics in test_result), and a test that reports"
+    f" ({GPU_POWER_TOTAL_W} and {GPU_POWER_MAX_W} among each round's metrics in wait_test), and a test that reports"
     " no such power does not keep it;"
 )
 _POWER_BLOCKED = (
@@ -855,7 +852,7 @@ before the test, which waits as pending_build. A build your change breaks ends c
 lines; worktree_check does not apply: the build of a test you submit is the compile \
 check. A change to {refused}, to a cmake/ directory or to any file outside those trees (the other tools, vendored \
 code, scripts, docs) is refused: the build definition stays as the commit has it. A change to these sources is what \
-this session expects of you, not only server settings{kernels}.{knobs}{upstream}{discovery}{review}"""
+this session expects of you, not only server settings{kernels}.{knobs}{discovery}{review}"""
 _CHECKOUT_KERNELS = ": {component}'s GPU kernels are in {dirs}"
 _CHECKOUT_KNOBS = """ When start_analysis lists knob_tune, it sweeps a compile-time launch parameter of those kernels \
 over builds of the commit, and analysis_result with its job id returns the patch forcing the values that won (a \
@@ -864,19 +861,7 @@ kernels that hold the most time of a step: the time its default build gives a we
 weight shape of your model, divided by the copies a case multiplies and multiplied by the weights of that type and \
 shape the step's passes of that column count read, is that kernel's time per step. Measure the alternatives of a \
 launch parameter with it before you write them as a source change."""
-_CHECKOUT_UPSTREAM = """ When start_analysis lists upstream_pr_search, search {component}'s pull requests with it \
-(repo_url https://github.com/{repo}) before you write a change: a PR that already does it is the change to start \
-from, and the search shows you its number and title, not its diff. \
-Search once for each large line of your step budget, in the words of the mechanism (the operation, the model \
-feature, the backend), and for a kernel change also in the words this session's evidence uses for the GPU backend the \
-server runs and for this card's architecture (the server's log, the per-architecture branches of the kernels). When a \
-result says its list is cut, search again with fewer, more specific words. Judge a pull request by its diff, not its \
-title, which can name another architecture than the code gates. For each hit whose change is on a path this launch \
-runs, check that your worktree lacks the change, write it as a source change with any setting that enables it, and \
-test it. Record each pull request's verdict with blackboard_learn (already in the checkout, ported, or not on this \
-launch's path) so no branch reads it twice."""
-_CHECKOUT_CARRIED = """the result of every finished test of your branch carries them as timing_lines (test_result, \
-wait_test), each led by its log's path, and so does the result of every baseline test of the session, which measured \
+_CHECKOUT_CARRIED = """the result of every finished test of your branch carries them as timing_lines (wait_test), each led by its log's path, and so does the result of every baseline test of the session, which measured \
 the session's root and which any branch reads (blackboard_search for baseline lists each as "test <request id> on \
 integration"): a branch with no finished test of its own takes its first budget from those."""
 _CHECKOUT_LOGS = """in directories below the one a test of your branch lands in (find them by name), which its \
@@ -899,12 +884,11 @@ def _checkouts(components: Sequence[str], test_outputs: Path | None) -> str:
 
 def _checkout(component: str, test_outputs: Path, options: OptionList | None) -> str:
     """The section of a component built from its checkout: its trees, and, as the rule pack states them, where its GPU
-    kernels are, that it has knobs, its upstream repository and how the gains of its server are found, from the timing
+    kernels are, that it has knobs, and how the gains of its server are found, from the timing
     lines its tests' results carry, read from the logs of the tests that land under ``test_outputs``, and from the
     ``options`` the session wrote of its server, which the branch then reviews."""
     knobs = any(knob.component == component for knob in kernel_knobs().values())
     dirs = gpu_kernel_dirs(component)
-    repo = UPSTREAM_PR_REPO_OF.get(component)
     discovery = native_discovery(
         component, carried=_CHECKOUT_CARRIED, logs=_CHECKOUT_LOGS.format(test_outputs=test_outputs), options=options
     )
@@ -914,7 +898,6 @@ def _checkout(component: str, test_outputs: Path, options: OptionList | None) ->
         refused=", ".join(NATIVE_BUILD_REFUSE),
         kernels=_CHECKOUT_KERNELS.format(component=component, dirs=", ".join(dirs)) if dirs else "",
         knobs=_CHECKOUT_KNOBS if knobs else "",
-        upstream=_CHECKOUT_UPSTREAM.format(component=component, repo=repo) if repo else "",
         discovery=f"\n{discovery}" if discovery else "",
         review=_CHECKOUT_REVIEW if options is not None else "",
     )
@@ -1127,7 +1110,7 @@ def prompt_versions() -> dict[str, str]:
     )
     agentx = (text for objective in AgentXObjective for text in astuple(_agentx_grading(objective)))
     agentx = (*agentx, _AGENTX_WAIT_SLOTS)
-    checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
+    checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_REVIEW)
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, *LONG_LEASE, *SHARED_LEASE, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, _PINS)

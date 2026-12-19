@@ -78,8 +78,7 @@ of `run` are in [Run a Hyperloom session](run-multibranch.md).
 
 Each specialist works in a worktree of the checkout. Before its first test that changes server arguments, a
 specialist records a verdict on every option the base launch leaves unset; such a test is refused until its branch
-has left none. The specialists can search llama.cpp's pull requests and port one; give the session a GitHub token
-for that, as [Upstream pull-request search](run-multibranch.md#upstream-pull-request-search) describes.
+has left none.
 
 ## Build against an external dependency
 
