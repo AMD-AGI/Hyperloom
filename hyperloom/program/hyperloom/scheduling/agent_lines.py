@@ -74,25 +74,28 @@ def first_shares(plans_dir: Path, agents: Sequence[str], component: Iterable[int
     agent as at the session's start. A component agent (``component``: their indexes among the agents) gets the
     plan the last split recorded for its place (:func:`note_share`) when that file is still there, so it opens on
     its own share of the map that was reviewed and maps nothing again. ``""`` for any other agent, for a place
-    with no plan recorded, and for a plan that is gone: such an agent maps for itself, as with no record."""
+    whose last share was recorded with no plan (a later split that wrote none clears an earlier one's), and for
+    a plan that is gone: such an agent maps for itself, as with no record."""
 
     recorded: dict[int, str] = {}
     for row in _read(plans_dir / WARM_DIR):
         place, plan = row.get(_PLACE), row.get(_PLAN)
-        if isinstance(place, int) and isinstance(plan, str):
-            recorded[place] = plan
+        if isinstance(place, int):  # a share's row: the rows of the agents' own branches name no place
+            recorded[place] = plan if isinstance(plan, str) else ""
     shares = [""] * len(agents)
     for place, agent in enumerate(sorted(component)):
-        if place in recorded and agent < len(shares) and (plans_dir / recorded[place]).is_file():
-            shares[agent] = str(plans_dir / recorded[place])
+        if recorded.get(place) and agent < len(shares) and (plans_dir / recorded[place]).is_file():
+            shares[agent] = str((plans_dir / recorded[place]).absolute())  # absolute, as a split gives a plan
     return tuple(shares)
 
 
 def _from(home: Path, plan: str) -> str:
-    """``plan`` as the record keeps it: by its path from ``home`` when it lies inside, else as it is."""
+    """``plan`` as the record keeps it: by its path from ``home`` when it lies inside, else as it is. The two are
+    set side by side as absolute paths, since a split gives absolute plans whatever way the session's folder was
+    given."""
 
     try:
-        return Path(plan).relative_to(home).as_posix()
+        return Path(plan).absolute().relative_to(home.absolute()).as_posix()
     except ValueError:
         return plan
 
