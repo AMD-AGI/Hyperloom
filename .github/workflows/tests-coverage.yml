@@ -109,6 +109,10 @@ jobs:
       - name: Install dependencies
         run: |
           pip install --upgrade pip
+          # A CPU-only torch, for the test of the tracer's copy that drives its hooks on a model. It is not in
+          # the ``test`` extra: from the default index the same name is a build with accelerator libraries,
+          # several times the size. Pinned to a release that has a wheel for each Python of the matrix.
+          pip install "torch==2.14.1" --index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[test,ci]"
 
       # All shards, including partial reruns, must use the same immutable key.

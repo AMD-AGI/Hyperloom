@@ -89,6 +89,11 @@ test = [
     "pillow>=9",
     # The conc_sweep curve test renders a real PNG.
     "matplotlib",
+    # The tracer's copy (hyperloom/tools/ruppell): 20 of its 53 test scripts read a run database. Without these
+    # two they skip, and the code they run counts as never run. (The floor is 1.1 because DuckDB 2 has no build
+    # for Python 3.10.)
+    "duckdb>=1.1",
+    "pyarrow>=14",
 ]
 # Coverage job deps: ``pip install -e ".[test,ci]"``.
 ci = [
