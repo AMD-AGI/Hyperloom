@@ -222,6 +222,8 @@ every step's record:
   75, and `hyperloom workflow run FLOW` once more launches the step again; a session step goes on with the session
   it began. Any other number books the step as ended with that exit code.
 - **A session step launched again continues its session** (`hyperloom run --resume`) and starts no second one.
+  The session keeps its own settings; the step gives again the three switches of its `argv` that hold for one run
+  of the command and that no session keeps: `--degraded-kb`, `--apply-gpu-power-settings` and `-v`.
 - **A step that hands itself over ends the run:** when a step's command ends with 75, `run` ends there with 75 and
   runs no step after it. The flow has not ended: `hyperloom workflow run FLOW` again, in the next job, launches
   that step again and it goes on, a session with the session it began. The step's folder keeps each earlier launch

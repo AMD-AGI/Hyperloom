@@ -62,7 +62,9 @@ another process holds it, 75 it handed itself over. **A session is carried on:**
 launch record in its folder, and a step launched again continues the session that record names (``hyperloom run
 --resume``) and starts no second one. So a session that hands itself over, because the time of the job it runs
 in is up or because it waits for a person, is one step over several runs of the flow: each run ends there with
-75, and the next launches the step again.
+75, and the next launches the step again. The session keeps its own settings, so a step launched again gives
+none of them; it does give again the switches of its ``argv`` that hold for one run of the command and that no
+session keeps (``--degraded-kb``, ``--apply-gpu-power-settings``, ``-v``), each by its full name.
 
 **A sweep's config:**
 
@@ -107,6 +109,10 @@ REPORT_FILE = "MB-report.json"
 SWEEP_SUMMARY_FILE = "conc_sweep_summary.json"
 #: In a session step's folder: the launch record `hyperloom run` writes, which names the session.
 LAUNCH_INFO = "launch.json"
+#: The switches of `hyperloom run` that hold for one run of the command and that a session does not keep: a step
+#: that carries its session on gives each again as its config gave it. The command's own names; a test holds them
+#: to its parser.
+PER_RUN_SWITCHES = ("--degraded-kb", "--apply-gpu-power-settings", "-v", "--verbose")
 #: The key of a session's directory, in a launch record, in a config and in a result.
 SESSION_DIR = "session_dir"
 #: The key of the folder of the step a step needs, as the planner of fixed steps hands it in a config.
@@ -309,14 +315,15 @@ def _ended(code: int, session_dir: Path | None) -> dict[str, Any]:
 def session(
     config: dict[str, Any], out: Path, *, run: Run | None = None, environ: Mapping[str, str] | None = None
 ) -> int:
-    """Run the config's session, or carry on the one an earlier launch of this step began; leave where it is and
-    how it ended."""
+    """Run the config's session, or carry on the one an earlier launch of this step began, with the switches of the
+    config that hold for one run (:data:`PER_RUN_SWITCHES`); leave where it is and how it ended."""
     out.mkdir(parents=True, exist_ok=True)
     begun = _begun(out)
+    given = [str(word) for word in config.get("argv") or []]
     if begun is not None:
-        argv = ["--resume", str(begun)]
+        argv = ["--resume", str(begun), *(word for word in given if word in PER_RUN_SWITCHES)]
     else:
-        argv = [str(word) for word in config.get("argv") or []]
+        argv = given
         for option in ("--resume", "--launch-info-file"):
             if any(word == option or word.startswith(option + "=") for word in argv):
                 raise SystemExit(f"a session's config does not give {option}: the step gives it")

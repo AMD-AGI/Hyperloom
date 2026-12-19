@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.agents.quantization import cli as quantization_cli
-from hyperloom.cli.options import build_parser
+from hyperloom.cli.options import LEG_OPTIONS, build_parser, refuse_options_beside_resume
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.enablement import handover, rebuild
 from hyperloom.enablement.bringup import launch
@@ -363,6 +363,34 @@ def test_a_session_step_launched_again_carries_its_session_on_and_starts_no_seco
     args = build_parser().parse_args(again)
     assert args.resume == tmp_path / "MB-session" and args.launch_info_file == out / kinds.LAUNCH_INFO
     assert _result(out)["session_dir"] == str(tmp_path / "MB-session") and _result(out)["status"] == "deadline"
+
+
+def test_a_session_step_launched_again_gives_the_switches_that_hold_for_one_run_again(tmp_path):
+    """A session keeps none of them: a step that dropped ``--degraded-kb`` at its second launch ran the rest of its
+    session with the Recipe KB of its environment."""
+    switches = ["--degraded-kb", "--apply-gpu-power-settings", "-v"]
+    config = {"argv": ["--model", "/m", *switches, "--tp", "2"]}
+    ran, out = _Session(tmp_path, 75), tmp_path / "job"
+    assert kinds.session(config, out, run=ran) == 75
+    ran.code = 0
+
+    assert kinds.session(config, out, run=ran) == 0
+
+    again = ran.argv[1][ran.argv[1].index("run") :]
+    assert again[:3] == ["run", "--resume", str(tmp_path / "MB-session")]
+    assert again[3:6] == switches and "--model" not in again and "--tp" not in again
+    args = build_parser().parse_args(again)
+    refuse_options_beside_resume(args)  # the command takes the line: nothing of the session's own is beside --resume
+    assert (args.degraded_kb, args.apply_gpu_power_settings, args.verbose) == (True, True, True)
+
+
+def test_the_switches_a_step_gives_again_are_the_command_s_own_for_one_run():
+    """Each is a switch the command takes beside ``--resume``, and the command has no other: its remaining option
+    for one run names a file, which the step gives itself."""
+    args = build_parser().parse_args(["run", "--resume", "/s", *dict.fromkeys(kinds.PER_RUN_SWITCHES)])
+    refuse_options_beside_resume(args)
+    set_by_them = {name for name in LEG_OPTIONS if getattr(args, name) is True}
+    assert set_by_them == set(LEG_OPTIONS) - {"launch_info_file"}
 
 
 def test_a_session_that_was_refused_leaves_no_directory(tmp_path):
