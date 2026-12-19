@@ -398,7 +398,7 @@ async def test_no_restart_of_a_cancelled_or_replaced_campaign(rig, mode):
         assert (workspace / ".stop").read_text() == "operator"
 
 
-@pytest.mark.parametrize("mode", ["forced", "completed", "replaced", "already_stopped", "broken"])
+@pytest.mark.parametrize("mode", ["forced", "completed", "budget_exhausted", "replaced", "already_stopped", "broken"])
 async def test_only_a_confirmed_forge_pause_can_resume(rig, mode):
     built, workspace = await _managed(rig)
     stop = workspace / ".stop"
@@ -412,6 +412,8 @@ async def test_only_a_confirmed_forge_pause_can_resume(rig, mode):
         _write_pause(workspace)
     elif mode == "completed":
         _write_pause(workspace, session_status="completed", termination_reason="gate_met")
+    elif mode == "budget_exhausted":
+        _write_pause(workspace, termination_reason="budget_exhausted")
     elif mode == "broken":
         _write_pause(workspace)
         (workspace / "forge_experiments" / "run_state.json").write_text("{")

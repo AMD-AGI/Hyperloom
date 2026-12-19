@@ -116,8 +116,9 @@ through the same cleanup path.
   does not replay a shell command, start over or override an operator stop.
   Other Forge workflows do not resume automatically.
 
-This does not enable `knob_tune` on the only GPU or change multi-GPU or
-hosted scheduling.
+This does not enable `knob_tune` on the only GPU, and it changes nothing for
+multi-GPU sessions, for tests that run in a grant's sandboxes or for a
+`hosted run` whose host states grant limits.
 
 A specialist that crashes is restarted on its branch; one that ends idle again and
 again, or gives up, is stopped and its slot freed. The commits it made stay on
