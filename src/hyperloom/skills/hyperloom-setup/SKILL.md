@@ -198,7 +198,7 @@ value.
    recommendation:
    1. `none`: use an already-installed vLLM/SGLang/ATOM stack in the selected
       Python environment. This skips framework installation, not setup's
-      credential/runtime configuration or eligible ROCm hotfixes.
+      credential/runtime configuration.
    2. `sglang`: install SGLang ROCm framework components (shared with the host torch).
    3. `vllm (isolated)`: install vLLM into a dedicated venv, leaving the host
       torch/SGLang stack untouched. On ROCm 10 vLLM is built from source in a
@@ -351,8 +351,7 @@ export HYPERLOOM_FORCE_PYTHON=1
 
 For ATOM, explain any proposed environment changes and obtain approval before
 actual setup in that same shell; `--yes` is an installer option, not consent.
-`none` is not read-only: setup still configures `.env` and can apply eligible
-ROCm hotfixes. Do not repeat completed setup just for the handoff or overwrite
+`none` is not read-only: setup still configures `.env`. Do not repeat completed setup just for the handoff or overwrite
 the already selected `USER_DATA_PATH`.
 
 ```bash

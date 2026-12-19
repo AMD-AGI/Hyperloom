@@ -427,7 +427,6 @@ def test_a_private_dotenv_is_read_as_before(tmp_path):
 _BAREMETAL_STUBS = """
 base_preflight() { :; }
 install_requested_framework() { :; }
-apply_rocm_profiler_hotfix() { :; }
 resolve_python() { return 1; }
 resolve_installed_framework() { :; }
 main --skip-base-check --yes
