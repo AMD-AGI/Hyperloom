@@ -34,8 +34,8 @@ def test_a_knob_is_named_by_its_name_its_file_or_a_name_on_its_axes_in_any_case(
 
 
 def test_an_identifier_and_a_numbered_pull_request_are_named_as_written():
-    assert identifiers_named("call upstream_pr_search, then read calc_rows of the file") == {
-        "upstream_pr_search",
+    assert identifiers_named("call knob_tune, then read calc_rows of the file") == {
+        "knob_tune",
         "calc_rows",
     }
     assert pull_requests_named("see #12345, pull/678 and PR 90; 3 of 261 options") == {"#12345", "pull/678", "PR 90"}

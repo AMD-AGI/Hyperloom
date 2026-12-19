@@ -70,8 +70,6 @@ TOOLS = (
     "worktree_patch",
     "submit_test",
     "wait_test",
-    "poll_inbox",
-    "test_result",
     "blackboard_append_branch_log",
     "blackboard_learn",
     "request_repair",
@@ -326,7 +324,7 @@ def test_a_role_under_a_power_budget_tells_its_ceilings_where_power_is_read_and_
     assert (
         "its test must also keep the session's power budget, at most 2800 W for its serving GPUs together and at most "
         "750.5 W for each of them, as their mean power over its measured rounds (gpu_power_total_w and "
-        "gpu_power_max_w among each round's metrics in test_result), and a test that reports no such power does not "
+        "gpu_power_max_w among each round's metrics in wait_test), and a test that reports no such power does not "
         "keep it; every commit must also pass the accuracy gate."
     ) in judged
     assert (

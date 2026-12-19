@@ -449,7 +449,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     @cache
     def runtime_blackboard(branch: str) -> LocalBlackboard:
         """The branch's one handle for the session: a handle is a writer of its own, and every inbox cursor holds one
-        sequence number per writer, so a handle per MCP call made ``poll_inbox`` answer 91,000 characters after 12 h."""
+        sequence number per writer, so a handle per MCP call made one inbox read answer 91,000 characters after 12 h."""
         return LocalBlackboard(
             layout.blackboard, Writer(Role.SPECIALIST_RUNTIME, branch, branch), briefs=BriefTriggers()
         )

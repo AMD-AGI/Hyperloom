@@ -2274,7 +2274,7 @@ async def test_a_fix_case_a_specialist_declares_is_stored_in_the_session_blob_st
 
 async def test_a_branchs_specialist_handle_is_one_writer_for_the_whole_session(built: _Built) -> None:
     """Every MCP call used to build a handle, hence a writer; an inbox cursor holds a sequence number for each writer, and
-    the 1,258 of a 12 h session made one first ``poll_inbox`` answer 94,039 characters for three items."""
+    the 1,258 of a 12 h session made one first inbox read answer 94,039 characters for three items."""
     blackboards = built.wiring.blackboards
     assert blackboards("b01") is blackboards("b01") and blackboards("b01") is not blackboards("b02")
 

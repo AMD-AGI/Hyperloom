@@ -152,22 +152,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "TUNABLEOP_TABLE_ENV": "PYTORCH_TUNABLEOP_FILENAME",
     "TUNABLEOP_TUNING_ENV": "PYTORCH_TUNABLEOP_TUNING",
     "TUNED_LIBTYPE_COLUMN": "libtype",
-    "UPSTREAM_PR_REPOS": [
-        "sgl-project/sglang",
-        "vllm-project/vllm",
-        "ROCm/aiter",
-        "pytorch/pytorch",
-        "ggml-org/llama.cpp",
-        "ROCm/ATOM",
-    ],
-    "UPSTREAM_PR_REPO_OF": {
-        "sglang": "sgl-project/sglang",
-        "vllm": "vllm-project/vllm",
-        "aiter": "ROCm/aiter",
-        "pytorch": "pytorch/pytorch",
-        "llamacpp": "ggml-org/llama.cpp",
-        "atom": "ROCm/ATOM",
-    },
 }
 
 Facts = dict[str, Any]
@@ -229,7 +213,7 @@ def test_the_reference_pack_loads_and_passes_its_own_examples() -> None:
     pack = load_pack(DEFAULT_PACK_PATH)
     assert pack.version == str(yaml.safe_load(DEFAULT_PACK_PATH.read_text(encoding="utf-8"))["version"])
     assert Counter(entry.kind for entry in pack.entries.values()) == {
-        Kind.NAMES: 18,
+        Kind.NAMES: 17,
         Kind.LOG_REGEX: 16,
         Kind.ENV_DEFAULT: 2,
         Kind.COMPONENT_LAYOUT: 11,

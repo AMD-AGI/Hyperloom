@@ -1,9 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What a specialist may start from the MCP service: ``trace`` on its own branch's commit,
-``knob_tune`` on the pinned commit of a component the toolbox builds,
-and ``upstream_pr_search`` on an upstream repository, those of them the toolbox's tool registry serves
+"""What a specialist may start from the MCP service: ``trace`` on its own branch's commit and ``knob_tune`` on the
+pinned commit of a component the toolbox builds, those of them the toolbox's tool registry serves
 (:attr:`AnalysisStarter.analysis_tools`).
 
 The caller names the tool and its own parameters. The commit the analysis is about is never the caller's: it is the
@@ -15,8 +14,6 @@ prompt and output length (an AgentX replay) has its phase windows weighted by th
 measured (:mod:`~.tools.baseline_lengths`), which the caller names no more than the hints.
 A ``knob_tune`` request is about the pinned commit its builds start from, not the branch's: it names the knob, the
 keys, the values and the shapes, checked when it is asked for.
-An ``upstream_pr_search`` request is about no commit and no test: it names a repository (one the rule pack lists) and what to
-look for.
 """
 
 from __future__ import annotations
@@ -41,10 +38,9 @@ from hyperloom.toolbox.tools.knob_tune import check_params as check_knob_params
 from hyperloom.toolbox.tools.op_shares import COMMIT_PARAM, PROFILE_REQUEST_PARAM
 from hyperloom.trace_analysis.hl_trace.phase_mix import ISL_KEY, MEASURED_LENGTH_KEYS, OSL_KEY
 from hyperloom.toolbox.tools.trace import TRACE_TOOL, WORKLOAD_HINTS, split_hint
-from hyperloom.toolbox.tools.upstream_pr import UPSTREAM_PR_TOOL, build_search
 
 #: The ceiling of what a specialist may start; the toolbox serves those of them its registry holds, never more.
-ANALYSIS_TOOLS = (TRACE_TOOL, KNOB_TUNE_TOOL, UPSTREAM_PR_TOOL)
+ANALYSIS_TOOLS = (TRACE_TOOL, KNOB_TUNE_TOOL)
 TRACE_INPUT_PARAM = "trace_input"
 #: The YAML the grid runner wrote for each point a test ran, in the test's landed directory.
 _POINT_CONFIG_GLOB = "variant_*/config.yaml"
@@ -239,8 +235,6 @@ async def analysis_request(
             "names), not by the caller",
             RejectionCode.SERVER_OWNED_PARAM,
         )
-    if ask.tool == UPSTREAM_PR_TOOL:
-        return _pr_search_request(ask)
     if ask.tool == KNOB_TUNE_TOOL:
         return _knob_request(ask)
     if not ask.profile_request_id:
@@ -264,17 +258,6 @@ def _knob_request(ask: AnalysisAsk) -> ToolRequest:
         raise RequestRejected(f"{KNOB_TUNE_TOOL} reads no profile test: leave profile_request_id out")
     try:
         check_knob_params(ask.params)
-    except InvalidRequest as exc:
-        raise RequestRejected(str(exc)) from None
-    return ToolRequest(ask.tool, ask.branch, dict(ask.params))
-
-
-def _pr_search_request(ask: AnalysisAsk) -> ToolRequest:
-    """The ``upstream_pr_search`` request: the caller's search, checked now so a search that can never run is refused."""
-    if ask.profile_request_id:
-        raise RequestRejected(f"{UPSTREAM_PR_TOOL} reads no profile test: leave profile_request_id out")
-    try:
-        build_search(ask.params)
     except InvalidRequest as exc:
         raise RequestRejected(str(exc)) from None
     return ToolRequest(ask.tool, ask.branch, dict(ask.params))

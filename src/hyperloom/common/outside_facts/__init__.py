@@ -101,8 +101,6 @@ __all__ = [
     "TUNABLEOP_TABLE_ENV",
     "TUNABLEOP_TUNING_ENV",
     "TUNED_LIBTYPE_COLUMN",
-    "UPSTREAM_PR_REPOS",
-    "UPSTREAM_PR_REPO_OF",
     "component_layouts",
     "kernel_knobs",
     "spaced",
@@ -196,13 +194,6 @@ AITER_INSTALL_MODE_FILE = _meta["install_mode_file"]
 AITER_DEVELOP_MODE = _meta["develop_mode"]
 
 TUNED_LIBTYPE_COLUMN = _PACK.names("aiter_tuned_row_columns", "libtype_column")["libtype_column"]
-
-#: The GitHub repository (``owner/name``) whose pull requests upstream_pr_search may search, by the project's key in the
-#: pack, which is the component's name for a component built from its checkout.
-UPSTREAM_PR_REPO_OF: Mapping[str, str] = MappingProxyType(
-    _PACK.names("upstream_pr_repos", "sglang", "vllm", "aiter", "pytorch", "llamacpp", "atom")
-)
-UPSTREAM_PR_REPOS = tuple(UPSTREAM_PR_REPO_OF.values())
 
 AITER_LOG_TUNED_CONFIG_ENV = _PACK.names("aiter_log_tuned_config", "env")["env"]
 AITER_TUNED_HIT = _PACK.pattern("aiter_tuned_hit")

@@ -123,7 +123,7 @@ submitted = call(
 )
 request_id = json.loads(submitted)["request_id"]
 for _ in range(600):
-    if json.loads(call("test_result", request_id=request_id))["state"] == "measured":
+    if json.loads(call("wait_test", request_id=request_id, wait_seconds=1))["state"] == "measured":
         break
     time.sleep(0.1)
 call("blackboard_append_branch_log", kind="result", content=f"max_num_seqs 256 on {head}: measured", request_ids=[request_id])
@@ -253,10 +253,9 @@ def _scripted_step(body: dict) -> tuple[str, dict] | str:
             "intent_fingerprint": found.group(0) if found else None,
         }
     request_id = _json_in(done["submit_test"])["request_id"]
-    if last == "submit_test" or (last == "test_result" and _json_in(done[last])["state"] != "measured"):
-        time.sleep(0.1)
-        return "test_result", {"request_id": request_id}
-    if last == "test_result":
+    if last == "submit_test" or (last == "wait_test" and _json_in(done[last])["state"] != "measured"):
+        return "wait_test", {"request_id": request_id, "wait_seconds": 1}
+    if last == "wait_test":
         content = "max_num_seqs 256: measured"
         return "blackboard_append_branch_log", {"kind": "result", "content": content, "request_ids": [request_id]}
     return "The candidate is measured and logged."
@@ -359,7 +358,7 @@ async def test_the_deepseek_harness_lands_a_source_change_through_the_session_s_
         "worktree_patch",
         "submit_test",
     ]
-    assert called[-1] == "blackboard_append_branch_log" and set(called[6:-1]) == {"test_result"}
+    assert called[-1] == "blackboard_append_branch_log" and set(called[6:-1]) == {"wait_test"}
     rows = [json.loads(line) for line in (workspace / "process.log").read_text().splitlines() if line.startswith("{")]
     init = rows[0]
     assert (init["type"], init["subtype"], init["harness"]) == ("system", "init", "dsh")

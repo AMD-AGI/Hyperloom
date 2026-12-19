@@ -358,8 +358,7 @@ async def test_the_refused_branch_can_wait_for_the_existing_profile_but_not_canc
     await stack.rig.toolbox.drain()
     is_error, over = await stack.tool("b2", "wait_test", request_id=first_id)
     assert not is_error and json.loads(over)["state"] == "measured"
-    is_error, read = await stack.tool("b2", "test_result", request_id=first_id)
-    assert not is_error and json.loads(read)["result"]["request_id"] == first_id
+    assert json.loads(over)["result"]["request_id"] == first_id
 
 
 async def test_another_branchs_other_tests_stay_unreadable(stack: Stack) -> None:
@@ -373,6 +372,5 @@ async def test_another_branchs_other_tests_stay_unreadable(stack: Stack) -> None
     )
     test_id = json.loads(submitted)["request_id"]
 
-    for tool in ("wait_test", "test_result"):
-        is_error, text = await stack.tool("b2", tool, request_id=test_id)
-        assert is_error and "own branch only" in text
+    is_error, text = await stack.tool("b2", "wait_test", request_id=test_id)
+    assert is_error and "own branch only" in text
