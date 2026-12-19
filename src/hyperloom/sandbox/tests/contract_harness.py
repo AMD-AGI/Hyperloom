@@ -33,8 +33,7 @@ from typing import get_args
 
 import pytest
 
-from hyperloom.measure.runner.bootstrap import runner_start_command
-from hyperloom.measure.runner.tests.bootstrap_rig import Rig
+from hyperloom.measure.runner.tests.bootstrap_rig import Rig, start_argv
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate
 from hyperloom.sandbox.socket import CreateOptions, Role, Sandbox, SandboxError, SandboxInfo, SandboxProvider
 from hyperloom.sandbox.tests.e2b_standin import (
@@ -160,7 +159,7 @@ def standin_harness(workdir: Path, rig: Rig) -> Iterator[Harness]:
             "runner",
             "measurement",
             sealed=True,
-            start=without_network(runner_start_command()),
+            start=without_network(start_argv()),
             binds=(*interpreter_binds(), str(rig.root)),
             envs=rig.sandbox_env(),
         ),

@@ -34,6 +34,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom.measure.runner.bootstrap import BOOTSTRAP_SCRIPT
 from hyperloom.measure.runner.cache_build import BuildOptions, WheelSource, ensure_runner_cache
 from hyperloom.measure.runner.cache_layout import CACHE_ENV, LOCK_FILE
 
@@ -54,11 +55,18 @@ __all__ = [
     "read_probe",
     "rewrite_wheel",
     "run_script",
+    "start_argv",
     "stand_in_entry",
     "tripwire",
     "unicode_path_name",
     "wait_for",
 ]
+
+
+def start_argv(*runner_args: str) -> tuple[str, ...]:
+    """The start argv of a template that runs the bootstrap script as ``sh -c``, passing ``runner_args`` to the runner."""
+    return ("/bin/sh", "-c", BOOTSTRAP_SCRIPT, "hyperloom-runner-bootstrap", *runner_args)
+
 
 PROBE_FILE = "probe.json"
 #: A build requirement that the rig's source distribution declares and that no wheelhouse or index serves.

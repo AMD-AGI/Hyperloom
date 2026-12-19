@@ -64,7 +64,7 @@ What that does not cover:
 
 - The check runs inside the script, so it vouches for the entry only when the script and the manifest it reads are the
   builder's. They are, whoever can write the cache, when the template pins the manifest and the script is the
-  template's own (:func:`runner_start_command`) or the entry's copy checked by :func:`runner_start_shell_line` (below);
+  template's own (:data:`BOOTSTRAP_SCRIPT`) or the entry's copy checked by :func:`runner_start_shell_line` (below);
   without the pin, or with the plain ``sh .../bootstrap.sh`` step, only when no one but the builder can write the cache.
 - A wheel the builder built from a source distribution (a pin the index serves only as one) is matched to its pin here
   by the source distribution's hash, which the manifest records and the lock lists; the wheel's own bytes are bound
@@ -79,8 +79,8 @@ What that does not cover:
 ``BOOTSTRAP_SCRIPT`` is POSIX ``sh`` with a ``#!/bin/sh`` line, so it runs the same whether a template hands it over as
 a file or as the argument of ``sh -c``; one text serves the hosted template and the stand-in the contract suite runs.
 
-Starting it from the cache entry. A template whose step cannot carry an argv (:func:`runner_start_command` passes the
-whole script as one argument) runs the copy the builder writes into every entry, ``<entry>/bootstrap.sh``, whose
+Starting it from the cache entry. A template whose step cannot carry the whole script as the argument of ``sh -c``
+runs the copy the builder writes into every entry, ``<entry>/bootstrap.sh``, whose
 SHA-256 the entry's manifest records (:mod:`hyperloom.measure.runner.cache_build`)::
 
     sh $HYPERLOOM_RUNNER_CACHE/$HYPERLOOM_SOURCE_SHA/bootstrap.sh <runner arguments>
@@ -128,7 +128,6 @@ from hyperloom.measure.runner import cache_layout
 __all__ = [
     "BOOTSTRAP_SCRIPT",
     "TEMPLATE_SPEC_WAIT_SEC",
-    "runner_start_command",
     "runner_start_shell_line",
     "runner_template_payload",
     "runner_template_step",
@@ -273,14 +272,6 @@ _VERIFIED_START = (
     'mkdir -p "$o" && printf \'%s\\n\' @STATUS@ >"$o/.status.json.tmp" && mv "$o/.status.json.tmp" "$o/status.json"; '
     "exit 2"
 )
-
-
-def runner_start_command(*runner_args: str) -> tuple[str, ...]:
-    """The start argv of a template that runs the script as ``sh -c``; ``runner_args`` are passed on to the runner.
-
-    A template that hands the script over as a file uses :data:`BOOTSTRAP_SCRIPT` itself.
-    """
-    return ("/bin/sh", "-c", BOOTSTRAP_SCRIPT, _NAME, *runner_args)
 
 
 def runner_start_shell_line(*runner_args: str) -> str:
