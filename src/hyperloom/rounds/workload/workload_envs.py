@@ -125,18 +125,15 @@ QUALITY_REF_WRITE_ENV = "HYPERLOOM_QUALITY_REF_WRITE"
 def _model_requires_remote_code(model_path: str | None) -> bool:
     """Return whether benchmark server/client must trust custom HF code.
 
-    Fires for any local config that advertises a custom AutoTokenizer (e.g.
-    Kimi K2.6, ``model_type=kimi_k25``), so custom-code tokenizers do not need
-    per-model special cases.
+    Fires for Kimi K2.5/K2.6 (``model_type=kimi_k25``, whose ``config.json`` maps no AutoTokenizer) and for any local
+    config that advertises a custom AutoTokenizer. An unreadable config trusts nothing.
     """
     model = str(model_path or "").strip()
     if not model:
         return False
     data = load_model_config_dict(model)
-    basename = Path(model).name.lower()
     if data is None:
-        # Fallback for mounted model dirs whose config is unreadable.
-        return "kimi-k2" in basename or "kimi_k2" in basename
+        return False
     model_type = str(data.get("model_type") or "").lower()
     archs = {str(a).lower() for a in data.get("architectures") or []}
     if model_type == "kimi_k25" or "kimik25forconditionalgeneration" in archs:
@@ -577,42 +574,8 @@ def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, op
             envs["XDIT_ATTENTION_BACKEND"] = os.environ.get("XDIT_ATTENTION_BACKEND", "").strip() or "aiter"
 
 
-def _pin_model_launch_workarounds(bench: dict[str, Any], model_path: str | None) -> str:
+def _pin_sparse_kv_block_size(bench: dict[str, Any], model_path: str | None) -> None:
     envs = bench["envs"]
-    # A handful of flagship models SIGABRT during CUDA-graph capture on the
-    # sglang ROCm image because their DEFAULT fused kernels are buggy on
-    # gfx942. Inject the verified per-model work-around unless the caller
-    # already pinned it (setdefault/merge, never overwrite). Matched on the
-    # model basename.
-    _model_basename = Path(str(model_path or os.environ.get("MODEL_PATH", ""))).name.lower()
-    if "kimi-k2" in _model_basename:
-        # Kimi K2.x at tp8 takes sglang's ROCm fused-decode-MLA path, whose RoPE
-        # kernel aborts during CUDA-graph capture. Disabling the fused decode
-        # pipeline keeps tp8 + the clean aiter MLA path.
-        envs.setdefault("SGLANG_ROCM_FUSED_DECODE_MLA", "0")
-    if "mimo-v2" in _model_basename and framework_registry.reads_hf_checkpoint(bench.get("framework")):
-        # MiMo-V2.x's DEFAULT aiter attention backend SIGABRTs during CUDA-graph
-        # capture on gfx942. Pin the triton attention backend. sglang accepts
-        # lowercase `triton`; vLLM only knows TRITON_ATTN.
-        _mimo_is_vllm = "vllm" in str(bench.get("framework") or "").lower()
-        _mimo_attn_backend = "TRITON_ATTN" if _mimo_is_vllm else "triton"
-        add_server_arg_unless_pinned(
-            envs,
-            bench.get("framework"),
-            f"--attention-backend {_mimo_attn_backend}",
-            pinned_by=("--attention-backend", "--attention_backend"),
-        )
-        # vLLM registers this checkpoint under MiMoV2FlashForCausalLM but the HF
-        # config declares MiMoV2ForCausalLM, which the pod-local vLLM build
-        # rejects at boot. Remap the arch via --hf-overrides. vLLM-only; JSON
-        # kept space-free so it survives the unquoted splice.
-        if _mimo_is_vllm:
-            add_server_arg_unless_pinned(
-                envs,
-                bench.get("framework"),
-                '--hf-overrides {"architectures":["MiMoV2FlashForCausalLM"]}',
-                pinned_by=("--hf-overrides", "--hf_overrides"),
-            )
     # Sparse-attention KV-cache block size (config-derived, model-agnostic).
     # Models like MiniMax-M3 (MSA) place the main K/V and the indexer side-cache
     # in one KV-cache group whose sparse backends only accept the model's
@@ -638,10 +601,9 @@ def _pin_model_launch_workarounds(bench: dict[str, Any], model_path: str | None)
                 f"--block-size {_sparse_bs}",
                 pinned_by=("--block-size", "--block_size"),
             )
-    return _model_basename
 
 
-def _pin_client_model_access(bench: dict[str, Any], model_path: str | None, model_basename: str) -> None:
+def _pin_client_model_access(bench: dict[str, Any], model_path: str | None) -> None:
     envs = bench["envs"]
     # A custom-tokenizer model's CLIENT must load the remote code its SERVER
     # runs, or transformers raises mid-warmup, and a server whose last
@@ -659,11 +621,7 @@ def _pin_client_model_access(bench: dict[str, Any], model_path: str | None, mode
     _model = model_path or bench.get("model")
     if _client_tok_mode := _client_tokenizer_mode(_model):
         envs.setdefault("HYPERLOOM_CLIENT_TOKENIZER_MODE", _client_tok_mode)
-    # Qwen3.6 MoE declares an arch the SERVER must also load remote code for, or it
-    # refuses the arch at boot.
-    _custom_code = "qwen3.6-35b-a3b" in model_basename or "qwen3-6-35b-a3b" in model_basename
-    _hf_loader = framework_registry.reads_hf_checkpoint(bench.get("framework"))
-    if _hf_loader and (_custom_code or _model_requires_remote_code(_model)):
+    if framework_registry.reads_hf_checkpoint(bench.get("framework")) and _model_requires_remote_code(_model):
         add_server_arg_unless_pinned(
             envs,
             bench.get("framework"),
@@ -990,9 +948,9 @@ def materialize_config_with_envs(
     _merge_caller_overrides(bench, framework_env, server_args, replace_args, launch.extra_envs)
     _settle_merged_server_args(bench, framework_env)
     _publish_scriptable_wiring(bench, window, options)
-    model_basename = _pin_model_launch_workarounds(bench, target.model_path)
+    _pin_sparse_kv_block_size(bench, target.model_path)
     _finalize_framework_server_args(bench, window)
-    _pin_client_model_access(bench, target.model_path, model_basename)
+    _pin_client_model_access(bench, target.model_path)
     _pin_accuracy_eval_envs(envs)
     _pin_runtime_build_envs(bench, target.model_path, options.flydsl_source_dirs)
     _fill_platform_envs(bench, base)
