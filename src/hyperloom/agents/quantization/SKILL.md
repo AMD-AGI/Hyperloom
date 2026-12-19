@@ -1,20 +1,3 @@
----
-name: quantization-agent
-description: >
-  Hyperloom sub-agent that drives the AMD Quark PTQ skill chain end-to-end
-  from a natural-language prompt. Produces a HuggingFace-format quantized
-  model directory plus a structured assessment of every artifact that the
-  Quark workflow + validator + llm-eval skills emit. Single public entry:
-  `quantize_via_prompt(prompt, *, workspace, options=QuantSkillRunOptions(),
-  runner_fn=None, log=None)`.
-layer: hyperloom-subagent
-primary_artifact: quantized_model_dir
-delegates_to:
-  - Quark/.claude/skills/quark-torch-ptq
-  - Quark/.claude/skills/quark-torch-result-validator
-  - Quark/.claude/skills/quark-torch-llm-eval
----
-
 # quantization-agent — runtime contract
 
 You are the Hyperloom quantization-agent. This file is your **operating
@@ -268,40 +251,13 @@ Python does not take your word for the model. After each attempt it reads:
 A run is `success` only when every check passes, `partial` when its audit or
 eval is incomplete, and `failed` otherwise.
 
-## 8. Workspace file conventions
+## 8. Self-check before you end
 
-You may write any of these files; the Python runner reads them:
-
-| File | Owner | Meaning |
-|---|---|---|
-| `session_context.json` | you (seed) → Quark may augment | Pre-seeded context handed to quark-torch-ptq. |
-| `model_analysis.json`  | quark-torch-ptq Step 1 | Source model structural analysis. |
-| `quant_plan.json`      | quark-torch-ptq Step 2 | Resolved quant plan. |
-| `run_manifest.yaml`    | quark-torch-ptq Step 3 | Includes `outputs.quantized_model_dir`. |
-| `validation_report.md` | quark validator  | Per-step ok / FAIL / skipped. |
-| `source_eval.md`       | quark-torch-llm-eval (you) | Source model headline metrics. Cached across retries. |
-| `quantized_eval.md`    | quark-torch-llm-eval (you) | Quantized model headline metrics. Re-run every attempt. |
-| `eval_report.json`     | you | Synthesized wrapper — see §5.3. |
-| `eval_gap_threshold.txt` | you (optional) | Per-prompt threshold override. |
-| `eval_skipped.txt`     | you | Why eval could not run. |
-| `fix_hypothesis_attempt_N.md` | you | Precondition for another attempt — see §6.3. |
-| `blocked.md`           | you | Why you stopped: one-sentence first line, then the detail. |
-
-## 9. Self-check before declaring success
-
-Before the session ends, verify every MUST-have is on disk:
-
-* `run_manifest.yaml` parses; `outputs.quantized_model_dir` resolves to an
-  existing directory within `<workspace>` (no `../`, no outside absolute
-  path, no escaping symlink). See §1.1.
-* That directory contains `config.json`, at least one `*.safetensors` /
-  `*.bin`, and at least one tokenizer file (`tokenizer.json` /
-  `tokenizer_config.json` / `tokenizer.model` / `vocab.json`).
-* `validation_report.md` exists and lists all four steps.
-* If eval was requested (it always is unless `eval_skipped.txt` says otherwise):
-  `eval_report.json` parses and contains `source_score`, `quantized_score`,
-  `relative_gap`.
-
-If any of these is missing and you cannot fix it per §6.1, end the attempt per
-§6.2. Never declare success when the self-check fails — Python checks the same
-files (§7), and a truthful report keeps the attempts log meaningful.
+Before the session ends, check yourself what §7 lists: the manifest's model
+directory inside `<workspace>` with `config.json`, weights and a tokenizer
+file (`tokenizer.json` / `tokenizer_config.json` / `tokenizer.model` /
+`vocab.json`), a validation report with all four steps, and an
+`eval_report.json` with `source_score`, `quantized_score` and `relative_gap`
+unless `eval_skipped.txt` says why there is none. If any of these is missing
+and you cannot fix it per §6.1, end the attempt per §6.2. Never declare
+success when the self-check fails.
