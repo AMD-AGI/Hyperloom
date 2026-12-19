@@ -8,36 +8,29 @@ and ``playbooks/``, holds files each written once:
 
 * ``revisions/<revision_id>.json``: a :class:`LessonRevision`, one version of a lesson. A revision ``supersedes`` the
   revisions of its lesson it replaces; those nothing supersedes are the lesson's heads, one as a rule, two when two
-  sessions revised the lesson at once, until the curator merges them.
+  sessions revised the lesson at once.
 * ``retired/<lesson_id>.json``: a :class:`LessonRetirement`. A retired lesson is shown to no session again; its
   revisions stay, for the record.
-* ``purged/<lesson_id>.json``: a :class:`LessonPurge`, a person's step for a text that must not exist: the lesson's
-  revisions and retirement are deleted, and only its id and why remain.
+* ``purged/<lesson_id>.json``: a :class:`LessonPurge`, left by a person's step, removed since, for a text that must
+  not exist: the lesson's revisions and retirement were deleted, and only its id and why remain. The pool still holds
+  such a lesson gone and refuses a revision of it.
 * ``standings/<session_id>.json``: what one session's branches did after its lessons were shown to them
-  (:class:`SessionStandings`); retrieval weighs a lesson by its record (:func:`standing_factor`), and a lesson the
-  sessions keep contradicting is proposed for retirement (:func:`retirement_proposals`).
+  (:class:`SessionStandings`); retrieval weighs a lesson by its record (:func:`standing_factor`).
 
-Three kinds of editor write here, each named in what it writes (:func:`specialist_author`, :func:`curator_author`,
-:func:`human_author`): a session's specialists, whose learnings CLOSE publishes (:mod:`rsi.lesson_close`); the
-scheduler's LLM, curating at CLOSE (:mod:`rsi.lesson_curation`); and a person, through
-``python -m hyperloom.blackboard.rsi.lessons list|show|revise|merge|retire|purge``, where ``merge`` gives
-live lessons that say the same one text and retires the others into the first.
+A session's specialists write here, each named in what it writes (:func:`specialist_author`): CLOSE publishes their
+learnings, and the revisions and retirements they asked for (:mod:`rsi.lesson_close`).
 """
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import logging
 import re
-import sys
-import time
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypeVar
 
@@ -45,11 +38,10 @@ from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import LESSON_ID, is_lesson_id
 from hyperloom.contracts.blackboard.vocab import LearningKind
 from hyperloom.blackboard.codec import decode, encode
-from hyperloom.blackboard.learning_search import words
 from hyperloom_common.shared_storage import ownership
 from hyperloom.blackboard.local.files import encode_json, publish_once
 from hyperloom.blackboard.local.blackboard import LEARNING_MAX_CHARS, LEARNING_MIN_CHARS
-from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, LOCAL_ARCHIVE_DIR, SESSION_FILE, TreeArchive
+from hyperloom.blackboard.rsi.archive import SESSION_FILE, TreeArchive
 from hyperloom.blackboard.rsi.similarity import TaskConditions
 
 log = logging.getLogger(__name__)
@@ -60,12 +52,8 @@ PURGE_FORMAT = "multibranch.rsi.lesson-purge.v1"
 STANDINGS_FORMAT = "multibranch.rsi.lesson-standings.v1"
 LESSONS = "lessons"
 REVISION_ID = re.compile(r"rev-[0-9a-f]{16}")
-#: A lesson contradicted in this many sessions, and borne out in none, is proposed for retirement.
-CONTRADICTING_SESSIONS = 2
 _REVISIONS, _RETIRED, _PURGED, _STANDINGS = "revisions", "retired", "purged", "standings"
 _JSON, _SUFFIX, _ENCODING, _FORMAT, _RECORD = "*.json", ".json", "utf-8", "format", "record"
-#: The command line's argument naming the lesson a command acts on.
-_LESSON_ARGUMENT = "lesson"
 #: What the warning for a record of the pool that cannot be read calls it.
 _LESSON_RECORD = "lesson"
 #: Fixed, so the lessons a session leaves get the same ids however often its CLOSE runs.
@@ -93,14 +81,6 @@ def normal_content(text: str) -> str:
 
 def specialist_author(session_id: str, branch: str) -> str:
     return f"specialist:{session_id}/{branch}"
-
-
-def curator_author(session_id: str, model: str) -> str:
-    return f"curator:{session_id}/{model}"
-
-
-def human_author(name: str) -> str:
-    return f"human:{name}"
 
 
 @dataclass(frozen=True)
@@ -345,23 +325,6 @@ class LessonPool:
         path = self.root / _RETIRED / f"{retirement.lesson_id}{_SUFFIX}"
         return publish_record(path, RETIREMENT_FORMAT, retirement)
 
-    def purge(self, purge: LessonPurge) -> int:
-        """Record ``purge``, then delete its lesson's revisions and retirement; how many revisions it deleted. The
-        record comes first, so a reader in between already finds the lesson gone."""
-
-        _check_lesson_id(purge.lesson_id)
-        publish_record(self.root / _PURGED / f"{purge.lesson_id}{_SUFFIX}", PURGE_FORMAT, purge)
-        doomed = [
-            path
-            for path in sorted((self.root / _REVISIONS).glob(_JSON))
-            if (found := _document(path, LessonRevision, REVISION_FORMAT, _LESSON_RECORD)) is not None
-            and found.lesson_id == purge.lesson_id
-        ]
-        for path in doomed:
-            path.unlink(missing_ok=True)
-        (self.root / _RETIRED / f"{purge.lesson_id}{_SUFFIX}").unlink(missing_ok=True)
-        return len(doomed)
-
     def record_standings(self, standings: SessionStandings) -> bool:
         """``standings``, written once a session; ``False`` when that session's are there already."""
 
@@ -404,191 +367,7 @@ def standing_factor(standing: LessonStanding) -> float:
     return (1 + standing.confirmations) / (1 + 2 * standing.contradicted)
 
 
-def retirement_proposals(lessons: Mapping[str, Lesson], standings: Sequence[SessionStandings]) -> tuple[str, ...]:
-    """The live lessons contradicted in :data:`CONTRADICTING_SESSIONS` sessions or more and borne out in none."""
-
-    proposed = []
-    for lesson_id, lesson in lessons.items():
-        mine = [item.lessons[lesson_id] for item in standings if lesson_id in item.lessons]
-        contradicting = sum(1 for item in mine if item.contradicted)
-        if (
-            lesson.retired is None
-            and contradicting >= CONTRADICTING_SESSIONS
-            and not any(item.confirmations for item in mine)
-        ):
-            proposed.append(lesson_id)
-    return tuple(sorted(proposed))
-
-
-def _when(at: float) -> str:
-    return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds")
-
-
-def _clean(text: str) -> str:
-    return " ".join(text.split())
-
-
-def _live(pool: LessonPool, lesson_id: str) -> Lesson | None:
-    lesson = pool.lessons().get(lesson_id)
-    if lesson is None or lesson.retired is not None:
-        print(f"error: no live lesson {lesson_id}", file=sys.stderr)
-        return None
-    return lesson
-
-
-def _list(pool: LessonPool, args: argparse.Namespace) -> int:
-    wanted = words(args.query)
-    for lesson in pool.lessons().values():
-        if lesson.retired is not None and not args.all:
-            continue
-        state = "retired" if lesson.retired is not None else "live"
-        for head in lesson.heads:
-            if not wanted or wanted & words(head.content):
-                print(
-                    f"{lesson.lesson_id} {state} [{head.kind.value}] {head.session_id or head.author}: {head.content}"
-                )
-    return 0
-
-
-def _show(pool: LessonPool, args: argparse.Namespace) -> int:
-    lesson = pool.lessons().get(args.lesson)
-    if lesson is None:
-        print(f"error: no lesson {args.lesson}", file=sys.stderr)
-        return 1
-    for revision in lesson.revisions:
-        replaced = ", ".join(revision.supersedes) or "nothing"
-        print(f"{revision.revision_id} {_when(revision.written_at)} {revision.author}, replaces {replaced}")
-        print(f"  {revision.content}")
-    if lesson.retired is not None:
-        retired = lesson.retired
-        print(f"retired {_when(retired.retired_at)} by {retired.author}: {retired.reason}")
-    print(f"standing: {encode(standing_of(pool.standings(), lesson.lesson_id))}")
-    return 0
-
-
-def _human_revision(lesson: Lesson, author: str, content: str, merged: Sequence[Lesson] = ()) -> LessonRevision:
-    """A person's new text for ``lesson``, replacing its heads, with the evidence of the lessons ``merged`` into it."""
-
-    head, now = lesson.latest, time.time()
-    evidence = tuple(dict.fromkeys(item for one in (lesson, *merged) for kept in one.heads for item in kept.evidence))
-    return LessonRevision(
-        revision_id_for("human", author, lesson.lesson_id, f"{now:.6f}"),
-        lesson.lesson_id,
-        head.kind,
-        _clean(content),
-        head.conditions,
-        human_author(author),
-        now,
-        target=head.target,
-        mechanism=head.mechanism,
-        layer=head.layer,
-        supersedes=tuple(item.revision_id for item in lesson.heads),
-        evidence=evidence,
-    )
-
-
-def _revise(pool: LessonPool, args: argparse.Namespace) -> int:
-    lesson = _live(pool, args.lesson)
-    if lesson is None:
-        return 1
-    revision = _human_revision(lesson, args.author, args.content)
-    pool.write(revision)
-    print(f"revised {lesson.lesson_id} as {revision.revision_id}")
-    return 0
-
-
-def _merge(pool: LessonPool, args: argparse.Namespace) -> int:
-    kept = _live(pool, args.lesson)
-    others = [_live(pool, other) for other in args.others]
-    merged = [other for other in others if other is not None and other.lesson_id != args.lesson]
-    if kept is None or len(merged) != len(args.others):
-        return 1
-    revision = _human_revision(kept, args.author, args.content, merged)
-    pool.write(revision)
-    for other in merged:
-        pool.retire(
-            LessonRetirement(
-                other.lesson_id, human_author(args.author), revision.written_at, f"merged into {kept.lesson_id}"
-            )
-        )
-    print(f"merged {', '.join(args.others)} into {kept.lesson_id} as {revision.revision_id}")
-    return 0
-
-
-def _retire(pool: LessonPool, args: argparse.Namespace) -> int:
-    if _live(pool, args.lesson) is None:
-        return 1
-    pool.retire(LessonRetirement(args.lesson, human_author(args.author), time.time(), _clean(args.reason)))
-    print(f"retired {args.lesson}")
-    return 0
-
-
-def _purge(pool: LessonPool, args: argparse.Namespace) -> int:
-    if not args.yes:
-        print("error: a purge deletes the lesson's revisions for good; give --yes", file=sys.stderr)
-        return 2
-    purged = {item.lesson_id for item in pool.purges()}
-    if args.lesson not in pool.lessons() and args.lesson not in purged:
-        print(f"error: no lesson {args.lesson}", file=sys.stderr)
-        return 1
-    deleted = pool.purge(LessonPurge(args.lesson, human_author(args.author), time.time(), _clean(args.reason)))
-    print(f"purged {args.lesson}: {deleted} revisions deleted, its id and why kept")
-    return 0
-
-
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m hyperloom.blackboard.rsi.lessons", description=__doc__)
-    parser.add_argument("--archive", type=Path, default=None, help=f"the archive beside the pool; else {ARCHIVE_ENV}'s")
-    commands = parser.add_subparsers(dest="command", required=True)
-    listed = commands.add_parser("list", help="the live lessons, or every lesson with --all")
-    listed.add_argument("--all", action="store_true")
-    listed.add_argument("--query", default="", help="only those sharing a word with it")
-    listed.set_defaults(run=_list)
-    shown = commands.add_parser("show", help="one lesson's revisions, retirement and standing")
-    shown.add_argument(_LESSON_ARGUMENT)
-    shown.set_defaults(run=_show)
-    for name, run, text, says in (
-        ("revise", _revise, "a new text for a live lesson, replacing its heads", "--content"),
-        ("retire", _retire, "show a live lesson to no session again", "--reason"),
-        ("purge", _purge, "delete a lesson's revisions, for a text that must not exist", "--reason"),
-    ):
-        command = commands.add_parser(name, help=text)
-        command.add_argument(_LESSON_ARGUMENT)
-        command.add_argument("--author", required=True, help="who you are, named in what is written")
-        command.add_argument(says, required=True)
-        command.set_defaults(run=run)
-    purge = commands.choices["purge"]
-    purge.add_argument("--yes", action="store_true", help="confirm the deletion")
-    merge = commands.add_parser("merge", help="one text for live lessons that say the same, the others retired into it")
-    merge.add_argument(_LESSON_ARGUMENT, help="the lesson that keeps the text")
-    merge.add_argument("others", nargs="+", help="the lessons retired into it")
-    merge.add_argument("--author", required=True, help="who you are, named in what is written")
-    merge.add_argument("--content", required=True)
-    merge.set_defaults(run=_merge)
-    return parser
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    """A person's look at the pool and change to it; 2 when no pool is named, 1 when the lesson is not there."""
-
-    args = _parser().parse_args(argv)
-    pool = LessonPool.beside(TreeArchive(args.archive)) if args.archive is not None else LessonPool.from_env()
-    if pool is None:
-        print(
-            f"error: no lesson pool: give --archive or set {ARCHIVE_ENV}; a session started with {ARCHIVE_ENV} unset"
-            f" used {LOCAL_ARCHIVE_DIR} in its workspace (USER_DATA_PATH)",
-            file=sys.stderr,
-        )
-        return 2
-    try:
-        return int(args.run(pool, args))
-    except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-
-
 __all__ = [
-    "CONTRADICTING_SESSIONS",
     "LESSONS",
     "PURGE_FORMAT",
     "RETIREMENT_FORMAT",
@@ -603,20 +382,13 @@ __all__ = [
     "LessonRevision",
     "LessonStanding",
     "SessionStandings",
-    "curator_author",
-    "human_author",
     "lesson_id_for",
-    "main",
     "normal_content",
     "publish_record",
     "read_record",
     "published_records",
-    "retirement_proposals",
     "revision_id_for",
     "specialist_author",
     "standing_factor",
     "standing_of",
 ]
-
-if __name__ == "__main__":
-    raise SystemExit(main())

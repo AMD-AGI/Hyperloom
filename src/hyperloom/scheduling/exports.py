@@ -7,9 +7,8 @@ They read a blackboard that no longer changes. The write-back goes first, readin
 chosen commit's recipe from the session's blob store, then the blackboard's knowledge steps (the search tree to the
 archive, marking the replays of the champions PRELUDE prepared from another image), because the breakdown records both
 outcomes next to the chosen commit's recipe and how FINAL chose it; once the search tree is archived, the scheduler's
-LLM proposes one change to the scheduling playbook into the pool beside the archive (:func:`author_playbook`) and
-curates the RSI lesson pool the knowledge steps published the session's learnings to (:func:`curate_lessons`), steps
-that never stop CLOSE; a CLOSE whose knowledge steps archived no tree asks neither. A later CLOSE of a session whose
+LLM proposes one change to the scheduling playbook into the pool beside the archive (:func:`author_playbook`), a step
+that never stops CLOSE; a CLOSE whose knowledge steps archived no tree does not ask it. A later CLOSE of a session whose
 earlier CLOSE archived its tree (:func:`archived_before`), a resumed session's or a ``final-only``'s, runs none of these steps and reports each as :data:`ARCHIVED_BEFORE`; ``session_breakdown.json``, which also records how the session ended and counts how the merges went and how each met a
 conflicting patch from the integrator's merge log, and the knowledge steps' receipts land in ``MB-reports/``.
 """
@@ -44,7 +43,6 @@ from hyperloom.blackboard.knowledge.breakdown import (
 from hyperloom.blackboard.knowledge.recipe_writeback import SKIPPED, FinalRecipe, publish_final_recipe
 from hyperloom.blackboard.knowledge.warm_start import WarmLead
 from hyperloom.blackboard.rsi.authoring import author_playbook
-from hyperloom.blackboard.rsi.lesson_curation import curate_lessons
 from hyperloom.blackboard.rsi.archive import ARCHIVED, TreeArchive
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
 from hyperloom.blackboard.rsi.knowledge_close import CloseStep, CloseTargets, KnowledgeClose, close_knowledge
@@ -69,18 +67,18 @@ ARCHIVED_BEFORE = "an earlier CLOSE of this session archived its search tree"
 _RECOVERED_CONFLICTS = {"rebased": "rebased_patches", "replaced": "replaced_patches", "resolved": "resolved_patches"}
 
 
-def knowledge_steps(knowledge: KnowledgeClose, playbook: CloseStep, curation: CloseStep) -> dict[str, CloseStep]:
-    """The knowledge steps, the playbook's step and the lesson pool's curation by their names in ``close.knowledge``:
-    the steps of the breakdown and of the CLOSE report alike."""
+def knowledge_steps(knowledge: KnowledgeClose, playbook: CloseStep) -> dict[str, CloseStep]:
+    """The knowledge steps and the playbook's step by their names in ``close.knowledge``: the steps of the breakdown
+    and of the CLOSE report alike."""
 
-    return {**knowledge.steps(), "playbook": playbook, "lesson_curation": curation}
+    return {**knowledge.steps(), "playbook": playbook}
 
 
-def knowledge_document(knowledge: KnowledgeClose, playbook: CloseStep, curation: CloseStep) -> dict[str, object]:
+def knowledge_document(knowledge: KnowledgeClose, playbook: CloseStep) -> dict[str, object]:
     """The :func:`knowledge_steps` as JSON-ready data: ``close.knowledge`` of the breakdown and of the CLOSE report
     alike."""
 
-    return {name: encode(step) for name, step in knowledge_steps(knowledge, playbook, curation).items()}
+    return {name: encode(step) for name, step in knowledge_steps(knowledge, playbook).items()}
 
 
 def step_lines(steps: Mapping[str, CloseStep]) -> list[str]:
@@ -140,26 +138,23 @@ def _merge_statistics(merge_log: Sequence[Mapping[str, Any]]) -> dict[str, objec
 @dataclass(frozen=True)
 class CloseExports:
     """What CLOSE handed on: the Recipe KB write-back, the knowledge steps, the proposed change to the scheduling
-    playbook, the breakdown file, the curation of the RSI lesson pool, and what the AgentX
-    checkpoint did (``None`` in an InferenceX session)."""
+    playbook, the breakdown file, and what the AgentX checkpoint did (``None`` in an InferenceX session)."""
 
     kb_write_back: RemoteWriteResult
     knowledge: KnowledgeClose
     playbook: CloseStep
     breakdown: Path
-    curation: CloseStep
     checkpoint: CheckpointTally | None = None
 
     def knowledge_steps(self) -> dict[str, CloseStep]:
-        """The knowledge steps, the playbook's step and the curation: the steps the CLOSE report lists."""
+        """The knowledge steps and the playbook's step: the steps the CLOSE report lists."""
 
-        return knowledge_steps(self.knowledge, self.playbook, self.curation)
+        return knowledge_steps(self.knowledge, self.playbook)
 
     def knowledge_document(self) -> dict[str, object]:
-        """The knowledge steps, the playbook's step and the curation as JSON-ready data: the breakdown's
-        ``close.knowledge``."""
+        """The knowledge steps and the playbook's step as JSON-ready data: the breakdown's ``close.knowledge``."""
 
-        return knowledge_document(self.knowledge, self.playbook, self.curation)
+        return knowledge_document(self.knowledge, self.playbook)
 
 
 @dataclass(frozen=True)
@@ -187,12 +182,10 @@ class ExportSources:
 @dataclass(frozen=True)
 class ExportServices:
     """What CLOSE calls out to: the Recipe KB the final recipe is written back to, ``None`` when none is configured,
-    the LLM that proposes a change to the scheduling playbook, and the one that curates the RSI lesson pool, in the
-    same shape."""
+    and the LLM that proposes a change to the scheduling playbook."""
 
     kb_client: RemoteRecipeClient | None
     author: CloseAuthoring
-    curator: CloseAuthoring
 
 
 class SessionExports:
@@ -212,7 +205,6 @@ class SessionExports:
     ) -> None:
         self._layout = layout
         self._author = services.author
-        self._curator = services.curator
         self._kb_client = services.kb_client
         self._blackboard = sources.blackboard
         self._repo = sources.repo
@@ -233,20 +225,19 @@ class SessionExports:
         if await asyncio.to_thread(archived_before, snapshot):
             skipped = CloseStep(STEP_SKIPPED, ARCHIVED_BEFORE)
             knowledge = KnowledgeClose(**{step.name: skipped for step in fields(KnowledgeClose)})
-            playbook = curation = skipped
+            playbook = skipped
         else:
             knowledge = await asyncio.to_thread(self._close_knowledge, snapshot)
             if knowledge.archive.status == ARCHIVED:
                 playbook = await author_playbook(snapshot, self._ask_author, model=self._author.model)
-                curation = await self._curate(snapshot)
             else:
-                # An unarchived tree leaves the author nothing to propose from and the curator no lesson of the session.
-                playbook = curation = CloseStep(STEP_SKIPPED, knowledge.archive.reason)
-        # The playbook author and the curator record their LLM spend after the first snapshot, so the breakdown reads a
-        # fresh one, or ``spend.llm_usd`` would miss CLOSE's own calls.
+                # An unarchived tree leaves the author nothing to propose from.
+                playbook = CloseStep(STEP_SKIPPED, knowledge.archive.reason)
+        # The playbook author records its LLM spend after the first snapshot, so the breakdown reads a fresh one, or
+        # ``spend.llm_usd`` would miss CLOSE's own calls.
         snapshot = await self._blackboard.snapshot()
         selection = encode(final) if final is not None else None
-        stepped = knowledge_document(knowledge, playbook, curation)
+        stepped = knowledge_document(knowledge, playbook)
         merges = _merge_statistics(read_jsonl(self._layout.merges))
         manifest = read_manifest(self._layout.manifest)
         document = build_breakdown(
@@ -272,7 +263,7 @@ class SessionExports:
         )
         breakdown = write_breakdown(self._layout.reports, document)
         checkpoint = None if self._checkpoint is None else checkpoint_tally(snapshot, self._checkpoint)
-        return CloseExports(kb_write_back, knowledge, playbook, breakdown, curation, checkpoint)
+        return CloseExports(kb_write_back, knowledge, playbook, breakdown, checkpoint)
 
     def _ending(
         self, final: FinalChoice | None, stop_reason: SessionStopReason, status: SessionStatus
@@ -287,14 +278,6 @@ class SessionExports:
 
     async def _ask_author(self, system: str, user: str) -> str:
         return (await self._author.completion(system, user)).text
-
-    async def _curate(self, snapshot: BlackboardSnapshot) -> CloseStep:
-        """The lesson pool curated by the session's curator, after the knowledge steps published to it."""
-
-        async def ask(system: str, user: str) -> str:
-            return (await self._curator.completion(system, user)).text
-
-        return await curate_lessons(snapshot, ask, model=self._curator.model)
 
     async def _final_recipe(self, final: FinalChoice | None) -> FinalRecipe | None:
         """The chosen commit's recipe, whose files the write-back reads from the blob store."""

@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The lesson pool: each record written once, a lesson revised by new revisions, retired, purged, and weighed by what
-the sessions did after it was shown."""
+"""The lesson pool: each record written once, a lesson revised by new revisions, retired, held gone once purged, and
+weighed by what the sessions did after it was shown."""
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 from pathlib import Path
 
@@ -18,6 +17,7 @@ from hyperloom.contracts.blackboard.vocab import LearningKind
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom.blackboard.rsi.lessons import (
     REVISION_ID,
+    PURGE_FORMAT,
     LessonEvidence,
     LessonPool,
     LessonPurge,
@@ -25,10 +25,8 @@ from hyperloom.blackboard.rsi.lessons import (
     LessonRevision,
     LessonStanding,
     SessionStandings,
-    human_author,
     lesson_id_for,
-    main,
-    retirement_proposals,
+    publish_record,
     revision_id_for,
     specialist_author,
     standing_factor,
@@ -118,28 +116,26 @@ def test_a_retired_lesson_is_live_no_more_keeps_its_revisions_and_retires_once(t
     pool = LessonPool(tmp_path)
     first = revision("first", START)
     pool.write(first)
-    retirement = LessonRetirement(LESSON, human_author("curator"), START + 5, "true only before the flag split")
+    retirement = LessonRetirement(
+        LESSON, specialist_author("sess-2", "b01"), START + 5, "true only before the flag split"
+    )
 
     assert pool.retire(retirement) and not pool.retire(retirement)
     assert pool.live() == () and pool.retirements() == (retirement,)
     assert pool.lessons()[LESSON].retired == retirement and pool.lessons()[LESSON].revisions == (first,)
 
 
-def test_a_purge_deletes_the_lessons_revisions_and_its_retirement_and_keeps_only_why(tmp_path: Path) -> None:
+def test_a_lesson_a_purge_record_names_stays_gone_and_takes_no_revision(tmp_path: Path) -> None:
     pool = LessonPool(tmp_path)
-    first, second = revision("first", START), revision("second", START + 1, supersedes=(revision_id_for("first"),))
     keep = LessonRevision(
-        revision_id_for("keep"), lesson_id_for("keep"), LearningKind.INSIGHT, FIXED, CONDITIONS, "human:x", START
+        revision_id_for("keep"), lesson_id_for("keep"), LearningKind.INSIGHT, FIXED, CONDITIONS, "x", START
     )
-    for item in (first, second, keep):
+    for item in (revision("first", START), keep):
         pool.write(item)
-    pool.retire(LessonRetirement(LESSON, human_author("curator"), START + 2, "it quoted a token"))
-    purge = LessonPurge(LESSON, human_author("curator"), START + 3, "it quoted a token")
+    purge = LessonPurge(LESSON, "human:x", START + 3, "it quoted a token")
+    publish_record(pool.root / "purged" / f"{LESSON}.json", PURGE_FORMAT, purge)
 
-    deleted = pool.purge(purge)
-
-    assert deleted == 2 and pool.revisions() == (keep,) and pool.retirements() == ()
-    assert pool.purges() == (purge,) and LESSON not in pool.lessons()
+    assert pool.purges() == (purge,) and list(pool.lessons()) == [keep.lesson_id]
     with pytest.raises(ValueError):
         pool.write(revision("again", START + 4))
 
@@ -219,81 +215,5 @@ def test_standings_are_written_once_a_session_and_weigh_a_lesson_by_what_bore_it
     assert not pool.record_standings(sessions[0]) and pool.standings() == tuple(sessions)
     assert total == LessonStanding(shown=5, borne_out=1, contradicted=2) and total.confirmations == 1
     assert standing_factor(LessonStanding()) == 1.0 and standing_factor(total) == pytest.approx(2 / 5)
-    assert retirement_proposals(pool.lessons(), pool.standings()) == (contradicted,)
     with pytest.raises(ValueError):
         pool.record_standings(SessionStandings("../escape", START))
-
-
-def test_a_person_lists_shows_revises_retires_and_purges_lessons_from_the_command_line(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv(ARCHIVE_ENV, raising=False)
-    pool = LessonPool.beside(TreeArchive(tmp_path))
-    first = revision("first", START)
-    other = lesson_id_for("other")
-    pool.write(first)
-    pool.write(LessonRevision(revision_id_for("other"), other, LearningKind.TOOLING, FIXED, CONDITIONS, "x", START))
-    archive = ["--archive", str(tmp_path)]
-
-    listed = main([*archive, "list", "--query", "argparse"])
-    printed = capsys.readouterr().out
-    revised = main([*archive, "revise", LESSON, "--author", "curator", "--content", f"  {FIXED}  "])
-    shown = main([*archive, "show", LESSON])
-    history = capsys.readouterr().out
-    retired = main([*archive, "retire", other, "--author", "curator", "--reason", "fixed upstream in 0.12"])
-    unconfirmed = main([*archive, "purge", LESSON, "--author", "curator", "--reason", "it quoted a token"])
-    purged = main([*archive, "purge", LESSON, "--author", "curator", "--reason", "it quoted a token", "--yes"])
-    missing = main([*archive, "retire", LESSON, "--author", "curator", "--reason", "gone already"])
-
-    assert (listed, revised, shown, retired, unconfirmed, purged, missing) == (0, 0, 0, 0, 2, 0, 1)
-    assert printed.splitlines() == [f"{LESSON} live [pitfall] sess-1: {TEXT}"]
-    assert f"replaces {first.revision_id}" in history and f"  {FIXED}" in history and "standing: {" in history
-    assert [head.author for head in pool.lessons()[other].heads] == ["x"] and pool.lessons()[other].retired is not None
-    assert LESSON not in pool.lessons() and [item.author for item in pool.purges()] == [human_author("curator")]
-    assert main(["list"]) == 2
-    assert f"set {ARCHIVE_ENV}; a session started with {ARCHIVE_ENV} unset used rsi-archive" in capsys.readouterr().err
-
-
-def test_a_purge_cut_short_after_its_record_is_written_is_finished_by_running_it_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pool = LessonPool.beside(TreeArchive(tmp_path))
-    pool.write(revision("first", START))
-    pool.write(revision("second", START + 1, supersedes=(revision_id_for("first"),), text=FIXED))
-    command = ["--archive", str(tmp_path), "purge", LESSON, "--author", "curator", "--reason", "a token", "--yes"]
-    unlink, failures = Path.unlink, iter([PermissionError("the revision is read-only")])
-
-    def flaky(path: Path, missing_ok: bool = False) -> None:
-        failure = next(failures, None)
-        if failure is not None:
-            raise failure
-        unlink(path, missing_ok=missing_ok)
-
-    monkeypatch.setattr(Path, "unlink", flaky)
-    cut_short = main(command)
-    left = list((pool.root / "revisions").glob("*.json"))
-    finished = main(command)
-
-    assert (cut_short, len(left), finished) == (2, 2, 0)
-    assert list((pool.root / "revisions").glob("*.json")) == [] and LESSON not in pool.lessons()
-
-
-def test_a_person_merges_lessons_that_say_the_same_into_one_and_retires_the_rest(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    pool = LessonPool.beside(TreeArchive(tmp_path))
-    kept, said = revision("kept", START), revision("said", START)
-    said = dataclasses.replace(said, lesson_id=lesson_id_for("said"), evidence=(LessonEvidence("s9", "r9", "flat"),))
-    pool.write(kept)
-    pool.write(said)
-    archive = ["--archive", str(tmp_path)]
-
-    merged = main([*archive, "merge", LESSON, said.lesson_id, "--author", "curator", "--content", FIXED])
-    again = main([*archive, "merge", LESSON, said.lesson_id, "--author", "curator", "--content", FIXED])
-
-    (head,) = pool.lessons()[LESSON].heads
-    retired = pool.lessons()[said.lesson_id].retired
-    assert (merged, again) == (0, 1) and capsys.readouterr().out.startswith(f"merged {said.lesson_id} into {LESSON}")
-    assert (head.content, head.supersedes) == (FIXED, (kept.revision_id,))
-    assert head.evidence == (*kept.evidence, *said.evidence)
-    assert retired is not None and retired.reason == f"merged into {LESSON}"

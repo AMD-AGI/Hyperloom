@@ -47,7 +47,6 @@ from hyperloom.blackboard.knowledge.tests.test_breakdown import frozen_base_laun
 from hyperloom.blackboard.knowledge.tests.test_recipe_writeback import final
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED
 from hyperloom.blackboard.rsi.authoring import PLAYBOOK_SYSTEM_PROMPT
-from hyperloom.blackboard.rsi.lesson_curation import NO_LESSONS
 from hyperloom.blackboard.knowledge.warm_start import PreparedReplay, WarmLead
 from hyperloom.blackboard.rsi.knowledge_close import (
     DISABLED,
@@ -240,14 +239,12 @@ def _closer(
     recipe: FinalRecipe,
     kb_client: RemoteRecipeClient | None,
     author: ScriptedCompletion | None = None,
-    curator: ScriptedCompletion | None = None,
     warm_leads: tuple[WarmLead, ...] = (),
 ) -> Closer:
     """CLOSE with ``recipe`` committed as :data:`CHOSEN`, its files in the session's blob store and not in the
-    repository; ``curator`` curates the lesson pool, and ``warm_leads`` are PRELUDE's leads."""
+    repository, and ``warm_leads`` are PRELUDE's leads."""
 
     author = author or ScriptedCompletion()
-    curator = curator or ScriptedCompletion()
     blobs = LocalBlobStore(layout.blobs)
     for sha256 in (
         *(patch.sha256 for component in recipe.recipe.components for patch in component.patches),
@@ -255,7 +252,7 @@ def _closer(
     ):
         blobs.put(recipe.blobs.get(sha256))
     sources = ExportSources(blackboard, ChosenRepo(recipe), blobs, warm_leads)
-    services = ExportServices(kb_client, CloseAuthoring(author, AUTHOR_MODEL), CloseAuthoring(curator, AUTHOR_MODEL))
+    services = ExportServices(kb_client, CloseAuthoring(author, AUTHOR_MODEL))
     exports = SessionExports(layout, sources, METRIC, BUDGET_SECONDS, services)  # type: ignore[arg-type]
     return Closer(layout, stopper, exports, CLOCK, ISOLATION)  # type: ignore[arg-type]
 
@@ -281,12 +278,12 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
         record_stack(layout, PinnedImage(ActiveImage(stack.ref, stack.digest), stack))
     store = FakeRecipeStore(champion={"metric": "optimized_throughput", "session_id": "older", "value": 1000.0})
     stopper = _clean()
-    author, curator = ScriptedCompletion(), ScriptedCompletion()
+    author = ScriptedCompletion()
     reading = {"kind": "container_resources", "memory_peak_bytes": 2048, "oom_kill": 0}
     (layout.logs / "agents").mkdir(parents=True, exist_ok=True)
     (layout.logs / "agents" / "resources.jsonl").write_text(json.dumps(reading) + "\n", "utf-8")
 
-    closer = _closer(layout, blackboard, stopper, final, RemoteRecipeClient(store), author, curator)
+    closer = _closer(layout, blackboard, stopper, final, RemoteRecipeClient(store), author)
     report = await closer.close(SessionStopReason.TIME_EXHAUSTED, CHOICE, "", HARD_STOP)
 
     assert report.exports is not None and report.exports.kb_write_back.status == "written"
@@ -306,9 +303,7 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     assert knowledge["archive"]["status"] == ARCHIVED and any((tmp_path / "archive").iterdir())
     assert [system for system, _user in author.calls] == [PLAYBOOK_SYSTEM_PROMPT]
     assert knowledge["playbook"]["status"] in (WRITTEN, SKIPPED)
-    # The session wrote no learning, so the pool holds none to curate and the curator is not asked.
-    assert (knowledge["lesson_curation"]["status"], knowledge["lesson_curation"]["reason"]) == (SKIPPED, NO_LESSONS)
-    assert curator.calls == [] and knowledge["lessons"]["status"] == SKIPPED
+    assert knowledge["lessons"]["status"] == SKIPPED
     assert breakdown["metadata"]["session"]["code_revision"] == RAN_ON
     assert breakdown["metadata"]["container_resources"] == reading
     assert breakdown["close"]["final"]["commit_id"] == CHOSEN
@@ -337,7 +332,6 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     assert header in markdown
     assert f"Experiences: {DISABLED} {NO_KB}" in markdown
     assert f"Playbook: {knowledge['playbook']['status']}" in markdown
-    assert f"Lesson curation: {SKIPPED} {NO_LESSONS}" in markdown
     assert f"Lesson standings: {knowledge['lesson_standings']['status']}" in markdown
     assert all(line in markdown.splitlines() for line in step_lines(report.exports.knowledge_steps()))
     assert len(step_lines(report.exports.knowledge_steps())) == len(knowledge)
@@ -426,14 +420,14 @@ async def test_a_session_stopped_before_its_baseline_asks_no_llm_and_leaves_the_
 ) -> None:
     archive = tmp_path / "archive"
     monkeypatch.setenv(ARCHIVE_ENV, str(archive))
-    author, curator = ScriptedCompletion(), ScriptedCompletion()
-    closer = _closer(layout, BeforeBaseline(blackboard), _clean(), final, None, author, curator)
+    author = ScriptedCompletion()
+    closer = _closer(layout, BeforeBaseline(blackboard), _clean(), final, None, author)
 
     report = await closer.close(SessionStopReason.SIGNAL, None, "", HARD_STOP)
 
-    assert report.exports is not None and author.calls == curator.calls == []
+    assert report.exports is not None and author.calls == []
     unarchived = CloseStep(SKIPPED, "no_profile_or_baseline")
-    assert (report.exports.knowledge.archive, report.exports.playbook, report.exports.curation) == (unarchived,) * 3
+    assert (report.exports.knowledge.archive, report.exports.playbook) == (unarchived,) * 2
     assert not [path for path in archive.rglob("*") if path.is_file()]
 
 

@@ -974,7 +974,7 @@ class LocalBlackboard(
                 raise WriterNotAllowed(f"a specialist runtime records its specialist's spend, not the {usage.source}'s")
         elif usage.branch or usage.source is UsageSource.SPECIALIST:
             raise WriterNotAllowed(
-                "the scheduler records its own LLMs' spend (judge, resolver, fix critic, playbook author, lesson curator),"
+                "the scheduler records its own LLMs' spend (judge, resolver, fix critic, playbook author),"
                 " with no branch"
             )
         tokens = usage.tokens

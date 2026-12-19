@@ -296,7 +296,7 @@ HANDED_GRANT = (HostGroup.SANDBOX, HostGroup.MEASUREMENT_KEY, HostGroup.GRANT, H
 
 
 def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
-    """The judge, the patch resolver, the fix critic and CLOSE's playbook author and curator, each asked where the
+    """The judge, the patch resolver, the fix critic and CLOSE's playbook author, each asked where the
     backend the session runs on sends its single questions, and ``recipe_kb``."""
 
     call = single_call(os.environ)

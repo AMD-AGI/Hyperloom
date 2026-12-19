@@ -6,12 +6,8 @@ myst:
 ---
 # Hyperloom RSI archive
 
-A session reads its predecessors' search trees, lessons, scheduling playbooks and outcomes from this
-archive, and writes its own into it at CLOSE. `python -m hyperloom.blackboard.rsi.lessons` (`list`, `show`,
-`revise`, `retire`, `merge`, `purge`) is a person's look at, and change to, the lesson pool beside it; its `--archive`
-names the archive in place of `HYPERLOOM_RSI_ARCHIVE`. Without `--archive` the command reads the pool of the archive
-`HYPERLOOM_RSI_ARCHIVE` names, as a session does. The command takes no default: for the pool of a workspace's own
-archive, give `--archive "$USER_DATA_PATH/rsi-archive"`.
+A session reads its predecessors' search trees, lessons, scheduling playbooks and regression cases from this
+archive, and writes its own into it at CLOSE.
 
 | Variable | Default | Description |
 |---|---|---|
