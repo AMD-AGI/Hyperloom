@@ -120,7 +120,9 @@ jobs:
           python-version: "3.11"
 
       - name: Byte-compile package sources
-        run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite
+        # The tracer's copy is given whole: its package, its adapters, its
+        # examples, its scripts and its tests.
+        run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell
 
   bandit:
     name: bandit (medium+, production code)
@@ -155,7 +157,7 @@ jobs:
           # exclude_dirs is inert unless the config is passed. B101 in the
           # same table is already below --severity-level medium, so the
           # config changes nothing for the existing scan.
-          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite scripts \
+          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell scripts \
             -x "*/tests/*" -q --severity-level medium
 
       - name: Advisory notice when Bandit failed
@@ -211,7 +213,7 @@ jobs:
       - name: Mypy
         id: mypy
         continue-on-error: true
-        run: mypy hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite
+        run: mypy hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell/python/ruppell
 
       - name: Advisory notice when Mypy failed
         if: always() && steps.mypy.outcome == 'failure'

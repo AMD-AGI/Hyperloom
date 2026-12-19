@@ -248,6 +248,7 @@ source = [
     "hyperloom/libs/hyperloom_common",
     "hyperloom/program/hyperloom",
     "hyperloom/tools/bench-config-mgr/inference_suite",
+    "hyperloom/tools/ruppell/python/ruppell",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
 # live-serving plumbing that is covered end-to-end rather than by unit tests.
@@ -464,7 +465,12 @@ exclude = ["**/*.md", "**/*.rst"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["hyperloom/libs/hyperloom_common", "hyperloom/program/hyperloom", "hyperloom/tools/bench-config-mgr/inference_suite"]
+files = [
+    "hyperloom/libs/hyperloom_common",
+    "hyperloom/program/hyperloom",
+    "hyperloom/tools/bench-config-mgr/inference_suite",
+    "hyperloom/tools/ruppell/python/ruppell",
+]
 exclude = [
     ".*/tests/.*",
     "build",
