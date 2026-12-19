@@ -102,9 +102,9 @@ def run_amd_smi(args: Sequence[str], timeout: float = _READ_TIMEOUT_SEC) -> str:
     return str(done.stdout or "")
 
 
-def read_amd_smi_json(*args: str) -> Any:
+def read_amd_smi_json(*args: str, timeout: float = _READ_TIMEOUT_SEC) -> Any:
     """Parse the ``--json`` output of a read-only ``amd-smi`` subcommand; raise when it fails or prints no JSON."""
     try:
-        return json.loads(run_amd_smi([*args, "--json"]))
+        return json.loads(run_amd_smi([*args, "--json"], timeout=timeout))
     except ValueError as exc:
         raise AmdSmiError(f"amd-smi {' '.join(args)} printed no JSON") from exc
