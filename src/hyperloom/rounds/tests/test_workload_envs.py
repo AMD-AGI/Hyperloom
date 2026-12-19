@@ -318,6 +318,17 @@ def test_mimo_v2_attention_pin_is_not_suppressed_by_a_compound_backend_flag(monk
     assert "--decode-attention-backend" in tokens
 
 
+def test_kimi_launch_workaround_fires_for_a_cache_snapshot_path():
+    bench = {"framework": "sglang", "envs": {}}
+
+    name = we._pin_model_launch_workarounds(
+        bench, "/mnt/hf_cache/models--moonshotai--Kimi-K2-Instruct/snapshots/314113f8a7da0ab6c3e5a1f2b9d4c8e7a6b5c4d3"
+    )
+
+    assert name == "kimi-k2-instruct"
+    assert bench["envs"]["SGLANG_ROCM_FUSED_DECODE_MLA"] == "0"
+
+
 def test_sparse_block_size_is_not_suppressed_by_a_json_key(monkeypatch):
     monkeypatch.setattr(we, "sparse_kv_block_size", lambda _model: 128)
     bench = {

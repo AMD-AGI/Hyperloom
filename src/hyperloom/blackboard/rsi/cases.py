@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom.common.model_paths import model_key
 from hyperloom.contracts.measurement import REPRODUCED, TestKind
 from hyperloom.measure.compile import BlobError, BlobStore
 from hyperloom.measure.pins import ImagePinError, active_image
@@ -97,7 +98,7 @@ class CasePool:
     def write(self, entry: PoolEntry) -> bool:
         """Keep ``entry`` unless the pool holds its case for its image and model already."""
 
-        name = hashlib.sha256(f"{entry.case_id}:{entry.image_digest}:{entry.model}".encode()).hexdigest()
+        name = hashlib.sha256(f"{entry.case_id}:{entry.image_digest}:{model_key(entry.model)}".encode()).hexdigest()
         return publish_once(self.root / f"{name}.json", encode_json({"format": CASE_FORMAT, "case": encode(entry)}))
 
     def entries(self) -> tuple[PoolEntry, ...]:
@@ -119,7 +120,12 @@ class CasePool:
         return tuple(found)
 
     def cases_for(self, image_digest: str, model: str) -> tuple[PoolEntry, ...]:
-        return tuple(entry for entry in self.entries() if (entry.image_digest, entry.model) == (image_digest, model))
+        wanted = (image_digest, model_key(model))
+        found: dict[str, PoolEntry] = {}
+        for entry in self.entries():
+            if (entry.image_digest, model_key(entry.model)) == wanted:
+                found.setdefault(entry.case_id, entry)
+        return tuple(found.values())
 
 
 @dataclass(frozen=True)

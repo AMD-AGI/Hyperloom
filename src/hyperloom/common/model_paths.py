@@ -30,13 +30,33 @@ def _is_hf_repo_id(raw: str) -> bool:
 
 
 def hf_cache_repo_id(model: str | Path | None) -> str | None:
-    """The ``org/repo`` (or bare ``repo``) a path inside the Hugging Face hub cache names; ``None`` for any other value.
+    """The ``org/repo`` (or bare ``repo``) a Hugging Face hub cache snapshot path names; ``None`` for any other value.
 
-    Read from the path alone -- its ``models--org--repo`` segment, the parent of ``snapshots/<commit>`` -- so the path
-    need not exist on this host and nothing under it is opened.
+    The path ends at ``models--org--repo/snapshots/<commit>`` or at ``models--org--repo`` (a trailing ``/`` allowed);
+    a ``models--*`` directory higher up names nothing. Read from the path alone, so the path need not exist on this
+    host and nothing under it is opened.
     """
     raw = ("" if model is None else str(model)).strip()
-    return next((_identity_leaf(part) for part in Path(raw).parts if part.startswith(_HF_CACHE_PREFIX)), None)
+    parts = Path(raw).parts
+    if len(parts) >= 3 and parts[-2] == "snapshots" and parts[-3].startswith(_HF_CACHE_PREFIX):
+        return _identity_leaf(parts[-3])
+    if parts and parts[-1].startswith(_HF_CACHE_PREFIX):
+        return _identity_leaf(parts[-1])
+    return None
+
+
+def model_key(model: str | Path | None) -> str:
+    """What identifies a model across the paths it is served from: the repo a Hugging Face hub cache snapshot path
+    is of, as ``hf_cache_repo_id`` has it, so that two snapshots of one repo are one model; any other value as given."""
+    raw = ("" if model is None else str(model)).strip()
+    return hf_cache_repo_id(raw) or raw
+
+
+def model_name(model: str | Path | None) -> str:
+    """The name a model goes by: its last path component, or for a Hugging Face hub cache snapshot path, whose last
+    component is a commit, the name of the repo the cache directory is of."""
+    raw = ("" if model is None else str(model)).strip()
+    return (hf_cache_repo_id(raw) or Path(raw).name).rsplit("/", 1)[-1]
 
 
 def _config_repo_id(model_dir: Path) -> str | None:
