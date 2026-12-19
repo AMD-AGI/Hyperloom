@@ -11,7 +11,6 @@ from hyperloom.agents.quantization.driver.outcomes import OutcomeId
 from hyperloom.agents.quantization.driver.retry import (
     DEFAULT_QUARK_GIT_URL,
     QuantSkillRunOptions,
-    _decide_next_step,
     _resolve_interactive,
     quantize_via_prompt,
 )
@@ -133,7 +132,7 @@ async def test_single_clean_attempt_returns_success(tmp_path, quark_root, build_
 
 @pytest.mark.asyncio
 async def test_no_retry_without_fix_hypothesis(tmp_path, quark_root, build_workspace):
-    """ASK_RETRYABLE outcome but no fix_hypothesis_attempt_2.md → no retry."""
+    """A failed attempt without fix_hypothesis_attempt_2.md → no retry."""
 
     ws = tmp_path / "ws"
 
@@ -204,7 +203,7 @@ async def test_retry_with_hypothesis_then_recover(tmp_path, quark_root, build_wo
 async def test_a_retry_does_not_start_with_the_previous_attempts_end(tmp_path, quark_root, build_workspace):
     """Every attempt shares the workspace, and an attempt's end is judged from the files in it.
 
-    Attempt 1 stops the way SKILL.md section 8 says: ``blocked.md`` plus a fix
+    Attempt 1 stops the way SKILL.md section 6 says: ``blocked.md`` plus a fix
     hypothesis. If those end markers are still there, attempt 2 counts as
     finished before its session does anything, so a session that stops after
     one reply is never continued and its outcome is attempt 1's.
@@ -217,8 +216,7 @@ async def test_a_retry_does_not_start_with_the_previous_attempts_end(tmp_path, q
         build_workspace(
             workspace=workspace,
             include_weights=False,
-            last_phase="export",
-            blocked_md="outcome_id: export_crashed\n",
+            blocked_md="Export crashed.\n",
         )
         (workspace / "fix_hypothesis_attempt_2.md").write_text("## Fix\nExport shard by shard.\n", encoding="utf-8")
         return None
@@ -237,10 +235,8 @@ async def test_a_retry_does_not_start_with_the_previous_attempts_end(tmp_path, q
 
     assert len(runner.calls) == 2
     assert finished_at_start == [False]
-    assert result.assessment.attempts[0] == OutcomeId.export_crashed
-    assert result.assessment.attempts[1] != OutcomeId.export_crashed
-    assert "export_crashed" in (result.run_dir / "blocked.md.attempt_1").read_text(encoding="utf-8")
-    assert (result.run_dir / "last_phase.txt.attempt_1").read_text(encoding="utf-8").strip() == "export"
+    assert result.assessment.attempts == (OutcomeId.blocked, OutcomeId.unclassified_failure)
+    assert "Export crashed" in (result.run_dir / "blocked.md.attempt_1").read_text(encoding="utf-8")
 
 
 @pytest.mark.asyncio
@@ -260,8 +256,7 @@ async def test_a_retry_that_writes_nothing_does_not_pass_on_the_previous_attempt
         build_workspace(
             workspace=workspace,
             include_eval_report=False,
-            last_phase="eval",
-            blocked_md="outcome_id: unclassified_failure\n",
+            blocked_md="Eval failed.\n",
         )
         (workspace / "fix_hypothesis_attempt_2.md").write_text("## Fix\nPin the eval seed.\n", encoding="utf-8")
         return None
@@ -275,28 +270,15 @@ async def test_a_retry_that_writes_nothing_does_not_pass_on_the_previous_attempt
     )
 
     assert len(runner.calls) == 2
-    assert result.assessment.attempts == (OutcomeId.unclassified_failure, OutcomeId.unclassified_failure)
+    assert result.assessment.attempts == (OutcomeId.blocked, OutcomeId.unclassified_failure)
     assert result.status == "failed"
     assert result.quantized_model_dir is None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "second_attempt,expected",
-    [
-        (lambda workspace, attempt: None, OutcomeId.unclassified_failure),
-        (
-            lambda workspace, attempt: (
-                (workspace / "last_phase.txt").write_text("exec\n", encoding="utf-8") and "CUDA out of memory"
-            ),
-            OutcomeId.exec_oom,
-        ),
-    ],
-)
-async def test_an_unfinished_retry_is_judged_on_what_it_raised_not_on_inherited_reports(
-    tmp_path, quark_root, build_workspace, second_attempt, expected
-):
-    """An inherited validation report with an auto-recover failure would grade the retry ``partial``."""
+@pytest.mark.parametrize("raised", [None, "CUDA out of memory"])
+async def test_an_unfinished_retry_is_not_judged_on_inherited_reports(tmp_path, quark_root, build_workspace, raised):
+    """An inherited validation report with an auxiliary-files failure would grade the retry ``partial``."""
 
     ws = tmp_path / "ws"
 
@@ -305,13 +287,12 @@ async def test_an_unfinished_retry_is_judged_on_what_it_raised_not_on_inherited_
             workspace=workspace,
             validation_tag="aux_fail",
             include_eval_report=False,
-            last_phase="validate",
-            blocked_md="outcome_id: unclassified_failure\n",
+            blocked_md="Eval failed.\n",
         )
         (workspace / "fix_hypothesis_attempt_2.md").write_text("## Fix\nCopy the aux files.\n", encoding="utf-8")
         return None
 
-    runner = _StubRunner([block_after_validation, second_attempt])
+    runner = _StubRunner([block_after_validation, lambda workspace, attempt: raised])
     result = await quantize_via_prompt(
         "fp8 it",
         workspace=ws,
@@ -319,28 +300,17 @@ async def test_an_unfinished_retry_is_judged_on_what_it_raised_not_on_inherited_
         runner_fn=runner,
     )
 
-    assert result.assessment.attempts == (OutcomeId.unclassified_failure, expected)
+    assert result.assessment.attempts == (OutcomeId.blocked, OutcomeId.unclassified_failure)
     assert result.status == "failed"
     assert result.quantized_model_dir is None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "raised",
-    [
-        None,
-        # What a DeepSeek session that keeps replying without tool calls ends on (common/deepseek_task.py).
-        "the owed artifact was still not written after 3 continuations",
-        "CUDA out of memory",
-    ],
-)
-async def test_a_retry_that_only_marks_the_eval_phase_does_not_pass_on_the_previous_model(
-    tmp_path, quark_root, build_workspace, raised
-):
-    """``last_phase.txt`` is written at the start of a phase, so it says nothing about what the attempt produced.
+async def test_a_retry_that_stops_before_eval_is_sent_back_to_finish_it(tmp_path, quark_root, build_workspace):
+    """The owed-end check and the judge must agree on what ends an attempt.
 
-    An error at eval would otherwise map to an auto-recover outcome, which ends
-    the run ``partial`` on the earlier attempt's model.
+    A retry that stops after validation has produced no eval result yet. Counting that as finished stops the session
+    from being continued, and then the judge fails it for having no end of its own.
     """
 
     ws = tmp_path / "ws"
@@ -349,64 +319,26 @@ async def test_a_retry_that_only_marks_the_eval_phase_does_not_pass_on_the_previ
         build_workspace(
             workspace=workspace,
             include_eval_report=False,
-            last_phase="eval",
-            blocked_md="outcome_id: unclassified_failure\n",
+            blocked_md="Eval failed.\n",
         )
         (workspace / "fix_hypothesis_attempt_2.md").write_text("## Fix\nPin the eval seed.\n", encoding="utf-8")
         return None
 
-    def mark_eval(workspace: Path, attempt: int) -> str | None:
-        (workspace / "last_phase.txt").write_text("eval\n", encoding="utf-8")
-        return raised
-
-    result = await quantize_via_prompt(
-        "fp8 it",
-        workspace=ws,
-        options=QuantSkillRunOptions(quark_root=quark_root, interactive=False, max_requantize_attempts=1),
-        runner_fn=_StubRunner([block_after_validation, mark_eval]),
-    )
-
-    assert result.assessment.attempts == (OutcomeId.unclassified_failure, OutcomeId.unclassified_failure)
-    assert result.status == "failed"
-    assert result.quantized_model_dir is None
-
-
-@pytest.mark.asyncio
-async def test_a_retry_that_stops_on_opening_eval_is_sent_back_to_finish_it(tmp_path, quark_root, build_workspace):
-    """The owed-end check and the classifier must agree on what ends an attempt.
-
-    A retry that stops right after writing ``last_phase.txt=eval`` has produced
-    no result yet. Counting that as finished stops the session from being
-    continued, and then the classifier fails it for having no end of its own.
-    """
-
-    ws = tmp_path / "ws"
-
-    def block_after_validation(workspace: Path, attempt: int) -> str | None:
-        build_workspace(
-            workspace=workspace,
-            include_eval_report=False,
-            last_phase="validate",
-            blocked_md="outcome_id: unclassified_failure\n",
-        )
-        (workspace / "fix_hypothesis_attempt_2.md").write_text("## Fix\nPin the eval seed.\n", encoding="utf-8")
-        return None
-
-    def stop_on_opening_eval(workspace: Path, attempt: int) -> str | None:
-        build_workspace(workspace=workspace, include_eval_report=False, last_phase="eval")
+    def stop_before_eval(workspace: Path, attempt: int) -> str | None:
+        build_workspace(workspace=workspace, include_eval_report=False)
         if not _attempt_finished(workspace):
             # The owed-end check sends the session back, and it finishes eval.
-            build_workspace(workspace=workspace, last_phase="eval")
+            build_workspace(workspace=workspace)
         return None
 
     result = await quantize_via_prompt(
         "fp8 it",
         workspace=ws,
         options=QuantSkillRunOptions(quark_root=quark_root, interactive=False, max_requantize_attempts=1),
-        runner_fn=_StubRunner([block_after_validation, stop_on_opening_eval]),
+        runner_fn=_StubRunner([block_after_validation, stop_before_eval]),
     )
 
-    assert result.assessment.attempts == (OutcomeId.unclassified_failure, None)
+    assert result.assessment.attempts == (OutcomeId.blocked, None)
     assert result.status == "success"
 
 
@@ -426,7 +358,7 @@ async def test_a_rerun_after_a_run_that_wrote_nothing_does_not_pass_on_an_older_
             runner_fn=_StubRunner([side_effect]),
         )
 
-    first = await run(lambda workspace, attempt: build_workspace(workspace=workspace, last_phase="eval") and None)
+    first = await run(lambda workspace, attempt: build_workspace(workspace=workspace) and None)
     await run(lambda workspace, attempt: None)
     third = await run(lambda workspace, attempt: None)
 
@@ -440,13 +372,13 @@ async def test_a_rerun_does_not_read_files_left_directly_in_the_model_workspace(
     """Runs before per-run directories wrote straight into the model workspace; a new run neither reads nor moves them."""
 
     ws = tmp_path / "ws"
-    build_workspace(workspace=ws, include_weights=False, last_phase="export", blocked_md="outcome_id: export_crashed\n")
+    build_workspace(workspace=ws, include_weights=False, blocked_md="Export crashed.\n")
     (ws / "fix_hypothesis_attempt_2.md").write_text("x", encoding="utf-8")
     finished_at_start: list[bool] = []
 
     def succeed(workspace: Path, attempt: int) -> str | None:
         finished_at_start.append(_attempt_finished(workspace))
-        build_workspace(workspace=workspace, last_phase="eval")
+        build_workspace(workspace=workspace)
         return None
 
     result = await quantize_via_prompt(
@@ -459,7 +391,7 @@ async def test_a_rerun_does_not_read_files_left_directly_in_the_model_workspace(
     assert finished_at_start == [False]
     assert result.status == "success"
     assert result.assessment.attempts == (None,)
-    assert "export_crashed" in (ws / "blocked.md").read_text(encoding="utf-8")
+    assert "Export crashed" in (ws / "blocked.md").read_text(encoding="utf-8")
     assert (ws / "fix_hypothesis_attempt_2.md").is_file()
 
 
@@ -484,7 +416,7 @@ async def test_an_exported_model_without_an_eval_end_does_not_succeed(tmp_path, 
     """SKILL.md owes an eval report or the reason eval was skipped; a model nobody evaluated is not a success."""
 
     def export_without_eval(workspace: Path, attempt: int) -> str | None:
-        build_workspace(workspace=workspace, include_eval_report=False, last_phase="eval")
+        build_workspace(workspace=workspace, include_eval_report=False)
         return None
 
     result = await quantize_via_prompt(
@@ -569,7 +501,7 @@ async def test_each_run_quantizes_in_its_own_run_directory(tmp_path, quark_root,
 
     def succeed(workspace: Path, attempt: int) -> str | None:
         attempt_dirs.append(workspace)
-        build_workspace(workspace=workspace, last_phase="eval")
+        build_workspace(workspace=workspace)
         return None
 
     first = await quantize_via_prompt(
@@ -600,11 +532,11 @@ async def test_a_rerun_does_not_take_the_eval_threshold_an_earlier_prompt_set(tm
     gap = {"metric_name": "gsm8k", "source_score": 0.5, "quantized_score": 0.4, "relative_gap": 0.2}
 
     def accept_a_wide_gap(workspace: Path, attempt: int) -> str | None:
-        build_workspace(workspace=workspace, last_phase="eval", eval_report=gap, eval_gap_threshold=0.5)
+        build_workspace(workspace=workspace, eval_report=gap, eval_gap_threshold=0.5)
         return None
 
     def measure_the_same_gap(workspace: Path, attempt: int) -> str | None:
-        build_workspace(workspace=workspace, last_phase="eval", eval_report=gap)
+        build_workspace(workspace=workspace, eval_report=gap)
         return None
 
     first = await quantize_via_prompt(
@@ -648,31 +580,49 @@ async def test_max_requantize_attempts_zero_no_retry(tmp_path, quark_root, build
     assert any("max_attempts_exhausted" in n for n in result.assessment.notes)
 
 
-# ───────────────────────────────────────────────────────────────────────────── auto_fail stops immediately
+# ───────────────────────────────────────────────────────────────────────────── what the agent reports
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_auto_fail_stops_immediately(tmp_path, quark_root, build_workspace):
-    ws = tmp_path / "ws"
-
+async def test_an_md5_mismatch_stops_the_run_even_with_a_hypothesis(tmp_path, quark_root, build_workspace):
     def md5_fail(workspace: Path, attempt: int) -> str | None:
         build_workspace(workspace=workspace, validation_tag="md5_fail")
-        # AUTO_FAIL stops the loop even with a hypothesis present.
         (workspace / "fix_hypothesis_attempt_2.md").write_text("x", encoding="utf-8")
         return None
 
     runner = _StubRunner([md5_fail])
     result = await quantize_via_prompt(
         "fp8 it",
-        workspace=ws,
+        workspace=tmp_path / "ws",
         options=QuantSkillRunOptions(quark_root=quark_root, interactive=False, max_requantize_attempts=3),
         runner_fn=runner,
     )
     assert len(runner.calls) == 1
     assert result.assessment.final == OutcomeId.must_validate_md5_mismatch
     assert result.status == "failed"
-    assert any("auto_fail" in n for n in result.assessment.notes)
+    assert result.quantized_model_dir is None
+    assert result.assessment.notes == ("not_retryable:must_validate_md5_mismatch",)
+
+
+@pytest.mark.asyncio
+async def test_the_agents_reason_for_stopping_and_the_sessions_error_are_noted(tmp_path, quark_root, build_workspace):
+    def stop(workspace: Path, attempt: int) -> str | None:
+        build_workspace(workspace=workspace, include_eval_report=False, blocked_md="\nThe fix needs a Quark change.\n")
+        return "ProcessError: exit 1"
+
+    result = await quantize_via_prompt(
+        "fp8 it",
+        workspace=tmp_path / "ws",
+        options=QuantSkillRunOptions(quark_root=quark_root, interactive=False),
+        runner_fn=_StubRunner([stop]),
+    )
+    assert result.assessment.final == OutcomeId.blocked
+    assert result.assessment.notes == (
+        "attempt_1_raised:ProcessError: exit 1",
+        "no_fix_hypothesis",
+        "blocked:The fix needs a Quark change.",
+    )
 
 
 # ───────────────────────────────────────────────────────────────────────────── eval_gap_exceeded with operator
@@ -750,12 +700,11 @@ async def test_eval_gap_exceeded_rejected_stays_partial(tmp_path, quark_root, bu
     assert result.status == "partial"
 
 
-# ───────────────────────────────────────────────────────────────────────────── auto_recover surfaces as partial
-# (Python doesn't loop on it) ─────────────────────────────────────────────────────────────────────────────
+# ───────────────────────────────────────────────────────────────────────────── a partial result is not retried ─────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_auto_recover_surfaced_does_not_retry(tmp_path, quark_root, build_workspace):
+async def test_a_skipped_eval_is_partial_and_not_retried(tmp_path, quark_root, build_workspace):
     ws = tmp_path / "ws"
 
     def env_unavailable(workspace: Path, attempt: int) -> str | None:
@@ -777,7 +726,7 @@ async def test_auto_recover_surfaced_does_not_retry(tmp_path, quark_root, build_
     assert len(runner.calls) == 1
     assert result.assessment.final == OutcomeId.eval_env_unavailable
     assert result.status == "partial"
-    assert any("auto_recover_unresolved" in n for n in result.assessment.notes)
+    assert result.assessment.notes == ()
 
 
 # ───────────────────────────────────────────────────────────────────────────── _resolve_interactive
@@ -794,20 +743,3 @@ def test_resolve_interactive_auto_no_tty(monkeypatch):
     monkeypatch.setattr(sys, "stdin", _NotTTY())
     monkeypatch.setattr(sys, "stderr", _NotTTY())
     assert _resolve_interactive(None) is False
-
-
-# ───────────────────────────────────────────────────────────────────────────── _decide_next_step unit table
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def test_decide_next_step_checkpoint_aborted_never_retries(tmp_path):
-    (tmp_path / "fix_hypothesis_attempt_2.md").write_text("x", encoding="utf-8")
-    d = _decide_next_step(
-        OutcomeId.checkpoint_aborted,
-        fix_hypothesis=tmp_path / "fix_hypothesis_attempt_2.md",
-        interactive=True,
-        max_requantize_attempts=2,
-        counter=0,
-    )
-    assert d.retry is False
-    assert "checkpoint_aborted" in d.note
