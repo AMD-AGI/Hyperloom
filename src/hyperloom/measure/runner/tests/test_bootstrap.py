@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.measure.runner.bootstrap import BOOTSTRAP_SCRIPT, runner_start_command
+from hyperloom.measure.runner.bootstrap import BOOTSTRAP_SCRIPT
 from hyperloom.measure.runner.cache_layout import (
     LOCAL_SOURCE_DIR,
     LOCAL_WHEELS_DIR,
@@ -39,11 +39,12 @@ from hyperloom.measure.runner.tests.bootstrap_rig import (
     commit_variant,
     read_probe,
     run_script,
+    start_argv,
     tripwire,
 )
 
 _SPEC = b'{"id": 7}'
-_START = runner_start_command("--spec-wait-sec", "20")
+_START = start_argv("--spec-wait-sec", "20")
 _LOCK_WHEEL = "lock_pkg-1.0-py3-none-any.whl"
 _RUNNER_MAIN = "src/hyperloom/measure/runner/__main__.py"
 

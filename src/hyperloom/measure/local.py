@@ -148,8 +148,6 @@ class TestCallRefused(ValueError):
 class LocalMeasurementBackend:
     """Runs a test on the machine this process is on; the runner executes this same code."""
 
-    name = "local"
-
     def run_test(self, call: TestCall) -> TestOutcome:
         """Run ``call`` to the end and return its outcome; the inference server is reclaimed when this returns."""
         _validate(call)

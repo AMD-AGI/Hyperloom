@@ -22,9 +22,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.measure.runner.bootstrap import runner_start_command
 from hyperloom.measure.runner.cache_layout import LOCAL_SOURCE_DIR, MANIFEST_NAME
-from hyperloom.measure.runner.tests.bootstrap_rig import PROBE_FILE, Rig, copy_cache
+from hyperloom.measure.runner.tests.bootstrap_rig import PROBE_FILE, Rig, copy_cache, start_argv
 from hyperloom.sandbox.e2b import E2BSandboxProvider
 from hyperloom.sandbox.socket import Sandbox
 from hyperloom.sandbox.tests.e2b_standin import StandIn, StandInTemplate, interpreter_binds, without_network
@@ -64,7 +63,7 @@ def provider(e2b_envd: Path, bootstrap_rig: Rig, tmp_path: Path, listener: int) 
             "good",
             "measurement",
             sealed=True,
-            start=without_network(runner_start_command()),
+            start=without_network(start_argv()),
             binds=binds,
             envs=bootstrap_rig.sandbox_env(),
         ),
@@ -72,7 +71,7 @@ def provider(e2b_envd: Path, bootstrap_rig: Rig, tmp_path: Path, listener: int) 
             "unfinished",
             "measurement",
             sealed=True,
-            start=without_network(runner_start_command()),
+            start=without_network(start_argv()),
             binds=binds,
             envs=bootstrap_rig.sandbox_env(damaged),
         ),

@@ -12,7 +12,7 @@ from typing import Any
 
 import yaml
 
-from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
+from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.attachments import substitute
@@ -27,11 +27,8 @@ _PATH = "PATH"
 
 
 def _without_device_masks(cfg: dict[str, Any]) -> dict[str, Any]:
-    """``cfg`` minus its ``benchmark.envs`` device masks; a config that is not a point keeps them."""
-    try:
-        envs = BenchmarkPoint.from_document(cfg).envs
-    except BenchmarkPointError:
-        return cfg
+    """``cfg`` minus its ``benchmark.envs`` device masks; the runner refused a sheet whose points do not parse."""
+    envs = BenchmarkPoint.from_document(cfg).envs
     for key in GPU_MASK_ENV_NAMES:
         if key in envs:
             del cfg["benchmark"]["envs"][key]
