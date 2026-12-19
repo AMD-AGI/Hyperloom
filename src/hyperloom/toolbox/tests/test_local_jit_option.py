@@ -35,6 +35,8 @@ from hyperloom.toolbox.local_hosted import (
 )
 from hyperloom.toolbox.tests.helpers import lineage_blackboard
 from hyperloom.toolbox.tests.test_local_hosted import _toolbox_of
+from hyperloom.measure.jit.prune import RETIRED_DIR
+from hyperloom.measure.jit_kinds import AITER_JIT
 
 _RUNNER = "runner-1"
 #: An account other than the one running the suite.
@@ -129,6 +131,19 @@ async def test_a_directory_in_the_options_is_where_the_host_publishes_and_the_ru
     assert JIT_CACHE_ENV not in branch_env, "the agent's own sandboxes are not told where the cache is"
 
 
+async def test_building_the_toolbox_prunes_a_key_no_test_has_used_for_long(tmp_path: Path) -> None:
+    store = tmp_path / "store"
+    idle = store / "snapshots" / AITER_JIT.name / ("e" * 64)
+    idle.mkdir(parents=True)
+    store.chmod(0o700)
+    long_ago = idle.stat().st_mtime - 30 * 24 * 3600
+    os.utime(idle, (long_ago, long_ago))
+
+    await _closing_build(tmp_path, jit_store=store)
+
+    assert not idle.exists() and len(list((store / RETIRED_DIR).iterdir())) == 1
+
+
 async def test_a_directory_in_the_host_environment_turns_the_cache_on_for_a_caller_that_passes_no_options(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -165,9 +180,9 @@ def _another_accounts(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _refused_build(tmp_path: Path, **extra: Any) -> str:
-    """Why the store of a toolbox built with ``extra`` options was refused. The toolbox is built all the same, inside a
-    session a hosted run would start again into the same refusal had it raised: it publishes nothing, its runners are
-    not told the store, even where the runner environment names one, and the session logs why, once."""
+    """Why the store of a toolbox built with ``extra`` options was refused. The toolbox is built all the same: it
+    publishes nothing, its runners are not told the store, even where the runner environment names one, and the session
+    logs why, once."""
     runner_envs = {JIT_CACHE_ENV: str(tmp_path / "named-by-the-runner-environment")}
     with _jit_warnings() as warnings:
         toolbox, branch_env = await _closing_build(tmp_path, runner_envs=runner_envs, **extra)

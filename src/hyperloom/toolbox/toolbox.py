@@ -106,7 +106,7 @@ def _same_commit_and_delta(entry: LogEntry, request: TestRequest) -> bool:
 class ToolboxStores:
     """Where the toolbox keeps what it must not lose: the submit log and the blackboard's ports.
 
-    ``sink`` takes the requests, results and withdrawals, ``health`` holds the quarantine list, ``claims`` hands the
+    ``sink`` takes the requests, results and withdrawals, ``health`` keeps the cards lost for good, ``claims`` hands the
     claim of a request over, ``records`` is searched when a restart recovers unfinished tests (both may be ``None``).
     ``builds`` drives the native build store; without one no test waits for a build. ``leases`` keeps the leases of
     cards outside the tests; without it no lease is recorded.
@@ -125,10 +125,7 @@ class ToolboxStores:
 class ToolboxTuning:
     """The queue policy, the infrastructure retries (of tests and of native builds) and the waits before a test's
     (``infra_backoff_seconds``, :class:`~.attempts.InfraBackoff`), the time between two ticks, the clock and the sleep;
-    the defaults are the real ones. ``tests_end_by`` is when every test must have ended, Unix seconds, ``None`` for no
-    such time: a hosted session's grant ends then. A wait before a retry never runs past one typical test before it, as it
-    never runs past one before its branch's exploration ends; the integration branch's tests, FINAL's validation among
-    them, have only this bound."""
+    the defaults are the real ones."""
 
     policy: QueuePolicy | None = None
     max_infra_retries: int = DEFAULT_MAX_INFRA_RETRIES
@@ -137,7 +134,6 @@ class ToolboxTuning:
     build_retry_seconds: float = BUILD_RETRY_SECONDS
     infra_backoff_seconds: tuple[float, ...] = INFRA_BACKOFF_SECONDS
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
-    tests_end_by: float | None = None
 
 
 class RealToolbox:
@@ -179,7 +175,6 @@ class RealToolbox:
         )
         self._runner = AttemptRunner(
             executor,
-            avoid=lambda: self._quarantine.nodes,
             on_node_failure=self._node_failed,
             max_infra_retries=tuning.max_infra_retries,
             backoff=InfraBackoff(
@@ -187,7 +182,6 @@ class RealToolbox:
             ),
         )
         self._tick_seconds, self._clock = tuning.tick_seconds, tuning.clock
-        self._tests_end_by = tuning.tests_end_by
         self._tools, self._repo, self._kinds = tools, acceptance.repo, acceptance.supported_kinds
         self._closed = False
         self._tool_jobs: dict[str, list[str]] = {}
@@ -205,9 +199,8 @@ class RealToolbox:
     # --- lifecycle ---------------------------------------------------------------------------------------------
 
     async def start(self) -> None:
-        """Read the quarantine list, recover what the log says is unfinished, and start ticking."""
+        """Recover what the log says is unfinished, and start ticking."""
 
-        await self._quarantine.load()
         await self.recover()
         self._ticker = self._spawn(self._tick_loop())
 
@@ -305,13 +298,11 @@ class RealToolbox:
 
     def _latest_retry_start(self, request: TestRequest) -> float | None:
         """When an infrastructure retry of ``request`` must start at the latest: a typical test of its kind before its
-        branch's exploration ends or every test must have ended (``tests_end_by``), whichever is first; ``None`` when
-        neither is set."""
+        branch's exploration ends; ``None`` when that is not set."""
         branch_end = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
-        ends = [end for end in (branch_end, self._tests_end_by) if end]
-        if not ends:
+        if not branch_end:
             return None
-        return min(ends) - median_test_seconds(self._log.entries(), request.kind)
+        return branch_end - median_test_seconds(self._log.entries(), request.kind)
 
     def _check_deadline(self, request: TestRequest, needs: tuple[BuildNeed, ...]) -> None:
         deadline = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
@@ -366,19 +357,19 @@ class RealToolbox:
         and each return of cards as ``charge`` says; ``None`` is a ``dev`` lease charged to the holder.
 
         The cards leave the measurement pool until :meth:`release_branch_sandbox` or :meth:`close`; see
-        :class:`~hyperloom.contracts.toolbox.BranchLease`. A toolbox whose backend has no cards of its own
-        to lease refuses with ``unsupported_kind``; a backend that leases raises ``lease_exists`` and
-        ``lease_leaves_no_measurement`` as :class:`RequestRejected`, and ``invalid_request`` for fewer than one card or a
-        ``wait_sec`` below zero.
+        :class:`~hyperloom.contracts.toolbox.BranchLease`. This toolbox has no cards of its own to lease and refuses
+        with ``unsupported_kind``; one that leases its cards (:class:`~hyperloom.toolbox.leased_toolbox.LeasedToolbox`)
+        raises ``lease_exists`` and ``lease_leaves_no_measurement`` as :class:`RequestRejected`, and ``invalid_request``
+        for fewer than one card or a ``wait_sec`` below zero.
 
         While running tests hold the cards the lease waits for them to be given back, as long as ``wait_sec`` says:
         ``None`` as long as a measurement sandbox waits for its cards, ``0`` not at all (``SandboxUnavailable`` at once
-        when the cards are not free, and on the hosted backend no waiting out a refusal of the grant's quota either), a
+        when the cards are not free), a
         positive value that many seconds at most. ``SandboxUnavailable`` also ends a lease the closing toolbox refused.
         A refused lease holds nothing.
 
-        ``lifetime_sec`` is how long the holder needs the cards, ``None`` until it releases them. A backend whose leases
-        end on their own (the hosted one's sandboxes) keeps them that long; cards of this machine stay until released.
+        ``lifetime_sec`` is how long the holder needs the cards, ``None`` until it releases them; the cards stay until
+        released whatever it says.
         """
 
         raise RequestRejected("this toolbox's backend has no cards to lease", RejectionCode.UNSUPPORTED_KIND)
@@ -586,10 +577,6 @@ class RealToolbox:
     def record_cold_start(self, seconds: float) -> None:
         self._queue.cold_start_seconds = seconds
 
-    @property
-    def quarantined(self) -> frozenset[str]:
-        return self._quarantine.nodes
-
     async def recover(self) -> None:
         """Put the log's unfinished work back: write measured outcomes, re-queue what never ran, in log order."""
 
@@ -710,7 +697,8 @@ class RealToolbox:
     # --- running -------------------------------------------------------------------------------------------------
 
     def _parallel_limit(self) -> int | None:
-        """The most tests the toolbox's own cards run at once; ``None`` for a backend that has none to count."""
+        """The most tests the toolbox's own cards run at once: ``None`` here, as this toolbox has no cards of its own
+        to count; :class:`~hyperloom.toolbox.leased_toolbox.LeasedToolbox` reads it off its leases."""
 
         return None
 
@@ -848,28 +836,14 @@ class RealToolbox:
             return
         self._log.settle(entry.request_id)
 
-    # --- quarantine ----------------------------------------------------------------------------------------------
+    # --- node failures -------------------------------------------------------------------------------------------
 
-    @property
-    def single_node(self) -> bool:
-        """Whether every test of this toolbox runs on one node, which a quarantine would only mark ``same_node``.
+    async def _node_failed(self, node: str, reason: str) -> None:
+        """Count and log a failure held against ``node``, which stays in service: every test runs on this machine's one
+        node."""
 
-        A toolbox that does not know its nodes says ``False`` and quarantines as the rule has it.
-        """
-
-        return False
-
-    async def _node_failed(self, node: str, reason: str, reproduced: bool) -> None:
         failures = self._quarantine.count_failure(node)
-        if self.single_node:
-            logger.info(
-                "node %s not quarantined: single node (%d failures counted; latest: %s)", node, failures, reason
-            )
-            return
-        if reproduced:
-            await self._quarantine.add(node, reason)
-        else:
-            await self._quarantine.add_suspect(node, reason)
+        logger.info("node %s not quarantined: single node (%d failures counted; latest: %s)", node, failures, reason)
 
     async def _tick_loop(self) -> None:
         while True:

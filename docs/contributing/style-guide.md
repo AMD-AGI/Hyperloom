@@ -202,7 +202,7 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 
 | Contract | Rule |
 |----------|------|
-| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `hosted`, `mcp` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
+| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `mcp` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
 | `kf-no-hyperloom` | `kernelforge` imports nothing from `hyperloom`; what the two packages share lives in `hyperloom_common` |
 | `kf-evaluation-foundation` | `kernelforge.evaluation` imports no kernelforge product or entry package |
 | `kf-tools-foundation` | `kernelforge.utils` imports no other kernelforge package |
@@ -268,7 +268,7 @@ CI runs `pylint --errors-only` on core packages (fatal/error severity only). Fix
 - `targeted_build_e2e` -- a real AITER compile on a ROCm host
 - `upstream_sources` -- a recipe source's own code at a pinned commit fetched over the network
 
-Two more markers are registered and stay in the default selection: `claw_policy` (sandbox contract tests that need the Claw service's own policy, skipped against the local provider) and `agent_isolation` (launches a real bubblewrap sandbox, skipped where the host has none).
+One more marker is registered and stays in the default selection: `agent_isolation` (launches a real bubblewrap sandbox, skipped where the host has none).
 
 **What to test:** Pin the **exported surface** — CLI flags, public functions, persisted schemas, artifact layouts — with tests that state the contract *and* its failure modes; those are what callers outside this repo depend on. Pick the boundary by what is being protected: a focused unit test for deterministic logic, or a CLI/filesystem/serialization integration test where that pins the contract more directly. Internal functions that only thread a business flow together do not each need one: per-function tests there assert the current implementation and break on the next refactor. Prefer covering those flows through their entry point, and unit-test an internal helper when it carries real logic of its own.
 

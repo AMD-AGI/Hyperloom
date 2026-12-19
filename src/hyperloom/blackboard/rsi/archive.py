@@ -313,7 +313,7 @@ def _environment(snapshot: BlackboardSnapshot) -> str:
     measured = [record for record in snapshot.records if record.measured]
     anchored = [record for record in measured if baseline is not None and record.request_id in baseline.request_ids]
     sampled = anchored or measured
-    # A hosted backend run on one machine still measured on a single host.
+    # A session whose tests all ran on one node measured on a single host.
     nodes = {sandbox.node_name for sandbox in map(_sandbox, sampled) if sandbox is not None and sandbox.node_name}
     if len(nodes) == 1:
         return SINGLE_HOST

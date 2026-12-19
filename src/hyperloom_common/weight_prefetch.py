@@ -71,8 +71,7 @@ checkpoint on a local file system is left alone (a local disk is not the bottlen
 small to matter.
 
 It is off unless ``HYPERLOOM_WEIGHT_PREFETCH`` is ``1`` in the environment of the process that boots the server, for
-every kind of run: a hosted deployment sets it in its ``measurement`` template's environment, and a local sandbox takes it
-from the environment that starts the session. What it did (the files it chose, why it skipped, what it read, the files
+every kind of run: a local sandbox takes it from the environment that starts the session. What it did (the files it chose, why it skipped, what it read, the files
 it could not read) is :attr:`WeightPrefetch.outcome`, which the server's lifecycle writes into the round's run_dir. A
 prefetch never fails the round: every error is logged and ends it.
 """

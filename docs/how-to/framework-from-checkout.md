@@ -113,8 +113,7 @@ elsewhere, such as hip-ep's own build, which installs into `<workspace>/install`
 `build_setup` writes it to `build.env` as `HYPERLOOM_BUILD_DEP_PREFIX`. The compile's sandbox and the sandbox of
 every test of a session measured on this host then show that one directory read-only, at the same path, so it holds
 everything the build and the measured server read: the headers, the libraries and a kernels directory. Like
-`--cmake-arg`, it is repeated on every `build_setup` run. A session measured through the sandbox service needs the
-directory at the same path in its runner image instead. A directory the compile's user cannot read fails the base
+`--cmake-arg`, it is repeated on every `build_setup` run. A directory the compile's user cannot read fails the base
 build with CMake's error. A directory that is itself a credential location (the home, `~/.ssh`, `~/.config`) is
 refused: name the dependency's own directory, outside the home's hidden entries.
 

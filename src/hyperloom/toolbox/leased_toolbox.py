@@ -1,21 +1,21 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What a toolbox with a card pool of its own shares between its backends: the leases it counts, and the pump they restart.
+"""What a toolbox with a card pool of its own holds besides the real toolbox: the leases it counts, and the pump they
+restart.
 
-The local toolbox leases cards from its provider's pool, the hosted one counts the cards of its grant; both hand
-branches a :class:`~hyperloom.contracts.toolbox.BranchLease`, report the cards tests can still run on and
-start the tests that cards given back let run. This module holds that, so a backend keeps only what its leases are.
+The local toolbox leases cards from its provider's pool, hands branches a
+:class:`~hyperloom.contracts.toolbox.BranchLease`, reports the cards tests can still run on and starts the tests that
+cards given back let run. This module holds that, so the local toolbox keeps only what its leases are.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Protocol
 
 from hyperloom.measure.archive import DirResultArchive
 from hyperloom.measure.hosted import HostedConfig, HostedMeasurementBackend
@@ -23,6 +23,7 @@ from hyperloom.sandbox.socket import SandboxProvider
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, MeasurementCapacity
 from hyperloom.blackboard import LocalBlackboard
+from hyperloom.toolbox.branch_leases import BranchLeases
 from hyperloom.toolbox.lease_ledger import LeaseLedger
 from hyperloom.toolbox.pending_builds import BuildDriver
 from hyperloom.toolbox.queue import QueuePolicy
@@ -33,7 +34,6 @@ from hyperloom.toolbox.toolbox import RealToolbox, ToolboxStores
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 __all__ = [
-    "LeaseBook",
     "LeasedToolbox",
     "capped_policy",
     "session_archive",
@@ -47,45 +47,19 @@ __all__ = [
 _ARCHIVE, _SUBMISSIONS, _TOOL_RESULTS = "archive", "toolbox/submissions.jsonl", "tool-results"
 
 
-class LeaseBook(Protocol):
-    """The leases of a toolbox's cards, as the toolbox reads them; both backends' lease classes fit."""
-
-    on_release: Callable[[], None]
-    ledger: LeaseLedger
-
-    def capacity(self) -> MeasurementCapacity:
-        """The cards counted for measurement, with the leased ones among them."""
-
-    def tests_at_once(self) -> int:
-        """How many tests the cards left for measurement run at once."""
-
-    async def lease(
-        self, holder: str, cards: int, /, *, charge: LeaseCharge, wait_sec: float | None = None
-    ) -> BranchLease:
-        """Lease ``cards`` cards to ``holder``, charged as ``charge`` says, waiting at most ``wait_sec`` for them."""
-
-    def close(self) -> None:
-        """Release every lease and refuse the waiting ones their cards."""
-
-
 class LeasedToolbox(RealToolbox):
-    """A :class:`RealToolbox` whose measurement cards are what its ``leases`` leave.
-
-    ``leases`` is ``None`` for a toolbox that cannot count its cards: its capacity is then unknown, nothing is leased
-    (the interface's own refusal) and tests are bounded only by the queue policy. Either way the start ends the leases
-    an earlier toolbox left open in the blackboard, and the close those this one still holds
-    (:class:`~hyperloom.toolbox.lease_ledger.LeaseLedger`).
+    """A :class:`RealToolbox` whose measurement cards are what its ``leases`` leave, attached by :meth:`attach_leases`
+    before it starts. The start ends the leases an earlier toolbox left open in the blackboard, and the close those
+    this one still holds (:class:`~hyperloom.toolbox.lease_ledger.LeaseLedger`).
     """
 
-    leases: LeaseBook | None = None
+    leases: BranchLeases
     _loop: asyncio.AbstractEventLoop | None = None
     _ledger: LeaseLedger | None = None
 
     async def measurement_capacity(self) -> MeasurementCapacity:
         """The cards the leases count, with the cards leased to branch sandboxes in ``leased_cards``."""
 
-        if self.leases is None:
-            return await super().measurement_capacity()
         return self.leases.capacity()
 
     async def lease_branch_sandbox(
@@ -100,12 +74,10 @@ class LeasedToolbox(RealToolbox):
         """Take ``cards`` cards for ``branch_id``'s agent, waiting for running tests to give them back; they stay until
         released, whatever ``lifetime_sec`` says."""
 
-        if self.leases is None:
-            return await super().lease_branch_sandbox(branch_id, cards, wait_sec=wait_sec, charge=charge)
         charge = charge or LeaseCharge(LeaseKind.DEV, branch_id)
         return await self.leases.lease(branch_id, cards, charge=charge, wait_sec=wait_sec)
 
-    def attach_leases(self, leases: LeaseBook) -> None:
+    def attach_leases(self, leases: BranchLeases) -> None:
         """Take ``leases`` as the leases on the toolbox's cards: the tests the cards they give back let run start, and
         the blackboard records their grants and returns."""
 
@@ -126,8 +98,8 @@ class LeasedToolbox(RealToolbox):
             with contextlib.suppress(RuntimeError):
                 self._loop.call_soon_threadsafe(self._pump)
 
-    def _parallel_limit(self) -> int | None:
-        return None if self.leases is None else self.leases.tests_at_once()
+    def _parallel_limit(self) -> int:
+        return self.leases.tests_at_once()
 
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -187,14 +159,13 @@ def session_archive(archive: DirResultArchive | None, directory: Path) -> DirRes
 
 
 def session_stores(
-    blackboard: LocalBlackboard, directory: Path, run_id: str, builds: BuildDriver | None = None, scope: str = ""
+    blackboard: LocalBlackboard, directory: Path, run_id: str, builds: BuildDriver | None = None
 ) -> ToolboxStores:
     """The submit log below the session directory and the blackboard as every port the toolbox
     writes to; ``builds`` drives the native build store when the host configured one (without it no test waits for a
-    build). ``scope``, the session's id where ``run_id`` is a run's that may hold more than one session, keeps the
-    request ids, and so the idempotency keys of their sandboxes, of one session apart from another's."""
+    build)."""
     return ToolboxStores(
-        log=SubmissionLog(directory / _SUBMISSIONS, run_id, scope),
+        log=SubmissionLog(directory / _SUBMISSIONS, run_id),
         sink=blackboard,  # type: ignore[arg-type]
         health=blackboard,  # type: ignore[arg-type]
         leases=blackboard,

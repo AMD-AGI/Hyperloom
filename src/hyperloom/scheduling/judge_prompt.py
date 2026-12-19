@@ -172,11 +172,12 @@ The integration branch's K is bounded by max_parallel_tests, not by max_k_per_br
 A profile of the integration head starts only after a merge moved it as integration_moved says, and none is tried
 again: raising the integration branch's K starts none, so a head whose trace was not analysed stays without op shares
 until such a merge moves it.
-environment_changed: the toolbox quarantined a measurement node after an infrastructure failure (gpu_ids is empty for
-the whole node), or a node's measurement environment moved between two of its results (changed names each of
-image_digest, gpu_model, power_cap_w and partition_mode that moved, before and after, and request_id the first result
-measured after the move). Tests still run, on a single node even on the quarantined one, but results measured before
-and after it may compare less well; weigh whether opening more branches is still worth it.
+environment_changed: either the toolbox recorded cards of a measurement node as lost (gpu_ids lists them,
+quarantine_reason says why): a test's sandbox ended without its processes provably gone, so those cards take no test
+until nothing of that sandbox runs any more, which may not happen before the session ends, and fewer tests run at once;
+or a node's measurement environment moved between two of its results (changed names each of image_digest, gpu_model,
+power_cap_w and partition_mode that moved, before and after, and request_id the first result measured after the move),
+so results measured before and after it may compare less well. Weigh whether opening more branches is still worth it.
 Before opening a branch, weigh whether it would still pay off. min_useful_seconds is the least EXPLORE time a branch
 opened now needs to show a trend: the frontier's trend window, or its specialist's start-up plus the sandbox cold
 starts its first tests wait through, when that is longer. cold_start is the recent sandbox cold start in seconds, or

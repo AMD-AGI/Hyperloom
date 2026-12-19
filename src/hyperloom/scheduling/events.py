@@ -5,13 +5,13 @@
 
 The integration head moving by a large gain or by a foundation fix (``integration_moved``) leaves the branches started
 before it behind it, its bottleneck moving (``bottleneck_moved``) leaves the branches attacking the old one with less to
-gain, and a measurement node quarantined or a node's measurement environment moving between two of its results
-(``environment_changed``: its image, GPU model, power cap or partition mode, as the blackboard reads them off the
-results' sandbox facts) may make results on either side of it compare less well. The scheduler records each event as a decision, shows it at the judge's next call and asks the judge at once;
-what to stop and what to open is the judge's decision. A quarantine never stops the session: it only widens the nodes
-the toolbox avoids, and on a single node the toolbox still measures there. What does stop it is the toolbox having
-fewer usable cards than one test needs (``no_measurement_cards``): cards it lost for good are never leased again, so
-no test, FINAL's included, could run. A toolbox that does not know its cards never stops the session.
+gain, and cards of a measurement node lost for good or a node's measurement environment moving between two of its
+results (``environment_changed``: its image, GPU model, power cap or partition mode, as the blackboard reads them off
+the results' sandbox facts) may make results on either side of it compare less well. The scheduler records each event as
+a decision, shows it at the judge's next call and asks the judge at once; what to stop and what to open is the judge's
+decision. What stops the session is the toolbox having fewer usable cards than one test needs
+(``no_measurement_cards``): cards it lost for good are never leased again, so no test, FINAL's included, could run. A
+toolbox that does not know its cards never stops the session.
 
 A large gain is read off the merge reports alone, against the bar each merge was judged by, so it follows the bar of
 whatever metric the gate judges. A merged foundation fix moves the head whatever its gain: it changes what every
@@ -145,10 +145,12 @@ def bottleneck_moved(before: OpShares | None, after: OpShares | None) -> Session
 
 
 def environment_changed(quarantine: QuarantineEvent) -> SessionEvent:
-    """The event of ``quarantine``; no ``gpu_ids`` is the whole node."""
+    """The event of ``quarantine``: the cards ``gpu_ids`` of its node recorded as lost, which take no test while
+    anything of the sandbox that held them may still run."""
 
+    cards = ", ".join(map(str, quarantine.gpu_ids))
     detail = {"node": quarantine.node, "gpu_ids": list(quarantine.gpu_ids), "quarantine_reason": quarantine.reason}
-    return SessionEvent(EventKind.ENVIRONMENT_CHANGED, f"node {quarantine.node} quarantined", detail)
+    return SessionEvent(EventKind.ENVIRONMENT_CHANGED, f"cards {cards} of node {quarantine.node} lost", detail)
 
 
 def environment_moved(change: EnvironmentChange) -> SessionEvent:
@@ -521,7 +523,7 @@ class SessionEvents:
         return [] if outcome.event is None else [outcome.event]
 
     async def _environment(self) -> list[SessionEvent]:
-        """The quarantines put in force and the environment changes recorded since the last look, from one read."""
+        """The cards recorded as lost and the environment changes recorded since the last look, from one read."""
 
         snapshot = await self._blackboard.snapshot()
         current = snapshot.quarantined

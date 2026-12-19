@@ -278,7 +278,6 @@ async def test_an_infrastructure_failure_retries_in_a_new_sandbox(tmp_path: Path
     assert first.sandbox is not None and second.sandbox is not None
     assert first.sandbox.sandbox_id != second.sandbox.sandbox_id
     assert second.sandbox.same_node, "one node: the node to avoid carried the retry and says so"
-    assert tb.toolbox.quarantined == {"node-a"}
     assert result.output_dir == f"tests/{request_id}/attempt-2"
 
 
@@ -330,7 +329,6 @@ async def test_a_full_quota_is_waited_out_and_is_neither_an_infra_retry_nor_a_no
     assert len(refusing.keys) == 4 and len(set(refusing.keys)) == 1, "the same create, asked again after each refusal"
     assert result.validity is Validity.SUCCEEDED and result.failure_class is None
     assert scripted.calls == 1 and len(result.attempts) == 1, "no infrastructure retry was spent on the quota"
-    assert tb.toolbox.quarantined == frozenset()
 
 
 async def test_a_spent_idempotency_key_is_replaced_and_the_test_is_not_failed(tmp_path: Path, rig) -> None:
@@ -341,7 +339,6 @@ async def test_a_spent_idempotency_key_is_replaced_and_the_test_is_not_failed(tm
     first, second = refusing.keys
     assert second == f"{first}:r1", "the create was repeated with the attempt's next key"
     assert result.validity is Validity.SUCCEEDED and scripted.calls == 1 and len(result.attempts) == 1
-    assert tb.toolbox.quarantined == frozenset()
     assert _journal_attempts(r, request_id) == {1: result.sandbox.sandbox_id}
 
 

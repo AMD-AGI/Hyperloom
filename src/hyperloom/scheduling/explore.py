@@ -8,8 +8,7 @@ commit the window names -- the root, or the Recipe KB champion PRELUDE replayed 
 batch; the opening judge call sizes that batch into the slots those branches leave. Gains are still measured from the
 root, which the window names apart.
 
-The loop wakes every :data:`EXPLORE_TICK_SECONDS`: it ends EXPLORE sooner when the window's ``final_cap`` now says so,
-hands the toolbox the quota again, which takes a stopped branch
+The loop wakes every :data:`EXPLORE_TICK_SECONDS`: it hands the toolbox the quota again, which takes a stopped branch
 out once the tests it was left to finish have ended, stops the repair branches that used up their time and the branches
 whose specialist gave up, once no candidate of theirs waits for its confirm, moves the forks and repairs queued on the
 fork desk onto the free slots, has the rule gate land each admitted fork and starts the admitted forks and repairs, and
@@ -36,7 +35,7 @@ stops and its tests are withdrawn, so their cards are free. Then the integrator 
 back those still at their first reading; a merge whose first reading the rule gate already judged a gain, and whose
 confirm is queued or running, gets the time of one test for that confirm to end (:func:`confirm_seconds`), else it is
 named in a warning. A round with a merge whose test ended in that time still runs its regression set and lands that
-merge, up to a tick short of the session's deadline or the caller's cap, so FINAL reads that gain, and its merge tests
+merge, up to a tick short of the session's deadline, so FINAL reads that gain, and its merge tests
 still running by then are taken back. Then that task is cancelled and
 the integrator abandons its round, so the integration head the FINAL candidates are read from no longer moves and no
 merge test competes with FINAL's measurements; a profile of the integration head still running is cancelled before
@@ -52,7 +51,7 @@ import asyncio
 import contextlib
 import logging
 import math
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -140,10 +139,6 @@ def gave_up_reason(status: SpecialistStatus) -> str:
     return f"{GAVE_UP_AFTER_CRASHES} {status.crashes} crashes{lost}"
 
 
-async def _uncapped() -> float:
-    return math.inf
-
-
 @dataclass(frozen=True)
 class ExploreWindow:
     """The commit every gain is measured against, the commit the first branches start from, the clock times EXPLORE and the budget end at, the GPU seconds the session's tests and
@@ -154,9 +149,7 @@ class ExploreWindow:
 
     ``root_commit`` is the session's measurement anchor and nothing moves it. ``start_commit`` is where EXPLORE opens:
     the root, or the Recipe KB champion PRELUDE replayed onto it. ``test_seconds`` is how long one test of the
-    workload takes, the longest root test of the baseline. ``final_cap`` says, asked every tick, the
-    latest EXPLORE may now end at for FINAL to end inside a limit of the session's caller, which comes sooner as the
-    validation FINAL would run grows; ``explore_end`` moves to it when it is sooner. ``source_changes`` is the
+    workload takes, the longest root test of the baseline. ``source_changes`` is the
     session's ``RunSettings.source_changes``, which the judge is shown (``JudgeView.source_changes``).
     """
 
@@ -171,7 +164,6 @@ class ExploreWindow:
     agents: tuple[str, ...]
     agent_plans: tuple[str, ...] = ()
     map_for: tuple[str, ...] = ()
-    final_cap: Callable[[], Awaitable[float]] = _uncapped
     source_changes: bool = True
 
 
@@ -207,15 +199,15 @@ def spent_gpu_seconds(progress: Iterable[BranchProgress]) -> float:
     return sum(row.gpu_seconds + row.held_card_seconds for row in progress)
 
 
-def confirm_seconds(window: ExploreWindow, ended: SessionStopReason, now: float, cap: float) -> float:
+def confirm_seconds(window: ExploreWindow, ended: SessionStopReason, now: float) -> float:
     """The clock seconds a round's merge tests waiting for their confirm get once EXPLORE ``ended`` at ``now``: one test
-    of the workload, or none where that test would end past the session's deadline or past ``cap``, what the window's
-    :attr:`~ExploreWindow.final_cap` last said, or where EXPLORE ended out of GPU hours or of cards to measure on.
+    of the workload, or none where that test would end past the session's deadline, or where EXPLORE ended out of GPU
+    hours or of cards to measure on.
 
     It bounds the merge tests only: a round with a merge whose test ended in it still runs its regression set and lands
-    that merge, until one tick short of that deadline and ``cap``, so FINAL still starts before the deadline."""
+    that merge, until one tick short of that deadline, so FINAL still starts before the deadline."""
 
-    fits = now + window.test_seconds <= min(window.session_deadline, cap)
+    fits = now + window.test_seconds <= window.session_deadline
     return window.test_seconds if fits and ended not in ENDS_WITHOUT_CONFIRM else 0.0
 
 
@@ -236,7 +228,6 @@ class Explorer:
         stopper: SessionStopper,
     ) -> None:
         self._stopper = stopper
-        self._cap = math.inf
         self._roster = context.roster
         self._branches = branches
         self._desk = context.desk
@@ -303,7 +294,7 @@ class Explorer:
                 await self._integrator.abandon()
 
     async def _wait_for_confirm(self, window: ExploreWindow, ended: SessionStopReason) -> None:
-        seconds = confirm_seconds(window, ended, self._clock.now(), self._cap)
+        seconds = confirm_seconds(window, ended, self._clock.now())
         if not seconds:
             return
         try:
@@ -319,7 +310,7 @@ class Explorer:
                 if not await self._integrator.withdraw_unfinished():
                     return
             # The round is in its regression set. A tick short: a session in EXPLORE at its deadline runs no FINAL.
-            latest = min(window.session_deadline, self._cap) - EXPLORE_TICK_SECONDS
+            latest = window.session_deadline - EXPLORE_TICK_SECONDS
             with contextlib.suppress(asyncio.TimeoutError):
                 await self._clock.wait_for(self._integrator.finish_round(), latest - self._clock.now())
 
@@ -347,9 +338,6 @@ class Explorer:
     async def _steer(self, window: ExploreWindow, merging: asyncio.Future[None]) -> SessionStopReason:
         next_judge = self._clock.now() + self._interval
         while (now := self._clock.now()) < window.explore_end:
-            window = await self._capped(window)
-            if now >= window.explore_end:
-                break
             if merging.done():
                 merging.result()
             if (spent := await self._budget_spent(window)) is not None:
@@ -370,17 +358,6 @@ class Explorer:
                     return SessionStopReason.JUDGE_STOPPED
             await self._clock.sleep(min(EXPLORE_TICK_SECONDS, window.explore_end - now))
         return SessionStopReason.TIME_EXHAUSTED
-
-    async def _capped(self, window: ExploreWindow) -> ExploreWindow:
-        """``window``, ending no later than its :attr:`~ExploreWindow.final_cap` now says, which is kept; the branches'
-        deadlines come forward with it."""
-
-        cap = self._cap = await window.final_cap()
-        if cap >= window.explore_end:
-            return window
-        logger.info("EXPLORE ends sooner, at %.0f: the validation FINAL would run grew", cap)
-        self._branches.bring_deadlines_forward(cap)
-        return replace(window, explore_end=cap)
 
     async def _budget_spent(self, window: ExploreWindow) -> SessionStopReason | None:
         """The budget the session used up, if any: the GPU seconds EXPLORE has, tests' and leases' alike, then the

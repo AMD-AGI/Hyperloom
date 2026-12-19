@@ -39,7 +39,6 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
         (["setup", "--check-only"], ("hyperloom.host_setup.setup", ["--check-only"])),
         (["check", "/models/x"], ("hyperloom.host_setup.check", ["/models/x"])),
         (["quantize", "--workspace", "w"], ("hyperloom.agents.quantization.cli", ["--workspace", "w"])),
-        (["hosted", "run"], ("hyperloom.hosted.entry", ["run"])),
     ],
 )
 def test_forwards_remaining_argv(
@@ -72,7 +71,7 @@ def test_unknown_or_missing_subcommand_prints_usage(
 def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["--help"]) == 0
     listed = {line.split()[0] for line in capsys.readouterr().out.splitlines() if line.startswith("  ")}
-    assert listed == set("setup check run final-only review inspect enablement conc-sweep quantize hosted".split())
+    assert listed == set("setup check run final-only review inspect enablement conc-sweep quantize".split())
 
 
 SESSION = "hyperloom.cli.session"

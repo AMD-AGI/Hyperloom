@@ -4,7 +4,7 @@
 """Judging a branch's measured candidates: the half of the specialist runtime that is not a model.
 
 The specialist proposes and the toolbox measures; this code compares each measurement through the rule gate, retests a
-gain on another node, checks a declared correctness fix (``fix_check``) and lands it or asks for its fork, and tells the
+gain, checks a declared correctness fix (``fix_check``) and lands it or asks for its fork, and tells the
 specialist in its branch log what landed and as which commit, and what the gate could not land, naming the branch head
 where the gain was measured on another commit. A retest that fails as a candidate settles
 the candidate as regressed; one whose measurement failed leaves it unjudged, and a notice that leaves a candidate

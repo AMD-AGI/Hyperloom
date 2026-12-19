@@ -6,8 +6,7 @@
 The preflight leases the branch's sandbox, its own cards, from the toolbox, waiting while they are taken as long as the
 agent would still have the time it needs to run, makes the agent ready in it
 (:mod:`agent_onboarding`) and keeps the lease and the manifest in the branch's session directory, so a run after a crash
-resumes the agent in the same sandbox without onboarding again, or, when that sandbox ended (a hosted one is gone once
-its lifetime is over), in the sandbox of a new lease with the agent's install run there again. The agent starts with the
+resumes the agent in the same sandbox without onboarding again, or, when that sandbox ended, in the sandbox of a new lease with the agent's install run there again. The agent starts with the
 launch a test serves the branch's start commit with (:func:`~.component_agent.started_on`), its kernel tables laid
 out in its directory as a test loads them (:mod:`start_tables`); a keep that leaves them so changes none. The preflight
 records the manifest in the blackboard for CLOSE's archive, and the lease goes back when the branch stops. A lease asks

@@ -48,7 +48,7 @@ layers =
     hyperloom.toolbox
     hyperloom.blackboard
     hyperloom.measure | hyperloom.rulegate
-    hyperloom.build_runtime | hyperloom.hosted | hyperloom.mcp
+    hyperloom.build_runtime | hyperloom.mcp
     hyperloom.host_setup | hyperloom.sandbox
     hyperloom.rounds
     hyperloom.agents
@@ -217,7 +217,6 @@ source_modules =
     hyperloom.measure
     hyperloom.rulegate
     hyperloom.build_runtime
-    hyperloom.hosted
     hyperloom.host_setup
     hyperloom.sandbox
     hyperloom.rounds

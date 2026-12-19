@@ -27,9 +27,9 @@ A test's server runs a branch's patches, so where bubblewrap can sandbox it, eve
 (:mod:`hyperloom.sandbox.confined`): it writes its own tree and reads its toolchain, its own signing key and what
 :func:`runner_plan` names (the model, the Hugging Face hub cache, the trees its template's variables name and what an
 operator's own script reads), never the session's other files, another sandbox's key, the app's credentials or its
-processes. Where bubblewrap cannot, tests run as before, said once at WARNING; a hosted run refuses to build the
-toolbox. A model whose entry links into a credential location (``~/.ssh``, ``~/.claude``, a login file) runs each test
-as before, said at WARNING, and a hosted run refuses its tests: no mask would hide what that bind shows.
+processes. Where bubblewrap cannot, tests run as before, said once at WARNING. A model whose entry links into a
+credential location (``~/.ssh``, ``~/.claude``, a login file) runs each test as before, said at WARNING: no mask would
+hide what that bind shows.
 """
 
 from __future__ import annotations
@@ -101,7 +101,6 @@ from hyperloom.toolbox.branch_leases import BranchLeases, CardDrain
 from hyperloom.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC, HostedExecutor
 from hyperloom.toolbox.jit_store import (
     JIT_STORE_ENV,
-    REFUSED_LOCAL,
     named_jit_store,
     session_jit_store,
 )
@@ -196,8 +195,8 @@ class LocalHostedToolbox(LeasedToolbox):
     """A :class:`RealToolbox` that also owns its hosted backend and local sandbox provider; ``close`` releases them.
 
     ``sandboxes`` is the provider's directory, where a running test's live files are read for :meth:`progress`. The
-    cards tests can run on are the provider's pool less the cards it lost (``provider.quarantined``) and the leases;
-    node quarantine does not reduce them. A card lost by a sandbox of this process comes back once nothing of that
+    cards tests can run on are the provider's pool less the cards it lost (``provider.quarantined``) and the leases.
+    A card lost by a sandbox of this process comes back once nothing of that
     sandbox runs; one an earlier process lost stays lost.
     """
 
@@ -206,12 +205,6 @@ class LocalHostedToolbox(LeasedToolbox):
     leases: BranchLeases
     sandboxes: Path
     _reported_cards: frozenset[int] = frozenset()
-
-    @property
-    def single_node(self) -> bool:
-        """Every test runs in a sandbox of the one machine the local provider stands for."""
-
-        return True
 
     def lease_shares(self) -> bool:
         return self.leases.shares()
@@ -408,17 +401,13 @@ class LocalOptions:
     no check), and without either the model's own set at the context each test's launch serves. It is read in this
     host's runner cache (``HYPERLOOM_RUNNER_CACHE``, ``/runner-cache`` when unset) and the build refuses one that is not
     staged there; the runners read the same directory (``HYPERLOOM_RUNNER_CACHE`` in their template, which therefore
-    wins over the same name in ``runner_envs``), the branches' sandboxes are not told. ``tests_end_by`` is when every test of the session must have ended, Unix seconds, in a
-    hosted run measured on this container's cards (the grant's
-    :attr:`~hyperloom.scheduling.hosted_run.GrantEnd.tests_end_by`): no infrastructure retry, FINAL's on
-    the integration branch included, waits past the time a test of its kind can still end by it; ``None`` for no such
-    time. ``operator_reads`` is what a scriptable workload's operator script reads on this host besides the model, each
+    wins over the same name in ``runner_envs``), the branches' sandboxes are not told. ``operator_reads`` is what a scriptable workload's operator script reads on this host besides the model, each
     path by what names it (:meth:`~hyperloom.session.settings.OperatorScript.host_reads`), to which
     :func:`build_local_toolbox` adds the directories the native builds read; a confined
     runner reads each that exists, as :func:`runner_plan` allows; ``None`` for none. ``operator_checkout`` is that
-    script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none. ``share_cards`` lets
-    an interruptible lease borrow the only card at TP=1 when no measurement needs it. ``None`` takes
-    ``HYPERLOOM_SHARE_MEASUREMENT_CARDS`` from the host environment; the default is off.
+    script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none. An interruptible
+    lease borrows the only card at TP=1 when no measurement needs it where ``HYPERLOOM_SHARE_MEASUREMENT_CARDS`` in
+    the host environment says so; the default is off.
     """
 
     policy: QueuePolicy | None = None
@@ -437,19 +426,14 @@ class LocalOptions:
     card_holders: Callable[[Sequence[int]], CardReading] = read_settled_holders
     card_memory: Callable[[Sequence[int]], CardReading] = read_listed
     long_context: LongContextSetup | None = None
-    tests_end_by: float | None = None
     operator_reads: Mapping[str, str] | None = None
     operator_checkout: str | None = None
-    share_cards: bool | None = None
 
 
-def _attach_local_leases(
-    toolbox: LocalHostedToolbox, leases: BranchLeases, session: LocalSession, options: LocalOptions
-) -> None:
+def _attach_local_leases(toolbox: LocalHostedToolbox, leases: BranchLeases, session: LocalSession) -> None:
     """Only a single-card, TP=1 session can opt in to borrowing the idle measurement card."""
     if len(session.cards) == session.tp == 1:
-        enabled = options.share_cards if options.share_cards is not None else env_bool(SHARE_CARDS_ENV)
-        if enabled:
+        if env_bool(SHARE_CARDS_ENV):
             leases.idle_for_sharing = toolbox.measurements_idle
     toolbox.attach_leases(leases)
 
@@ -590,8 +574,7 @@ def _model_trees(model_dir: Path, rule: _LinkRule) -> tuple[tuple[Path, ...], tu
     binds its target itself, never the directory it is in (a link to a file in the home would show the whole home),
     except a hub snapshot's links, whose repository's ``blobs`` is bound whole, so that the snapshot's nested links
     resolve too. A link whose bind ``rule`` refuses (one into a credential location: ``~/.ssh``, ``~/.claude``, a
-    login file) binds nothing; the reason is kept instead, and a sandbox of the plan runs as before, said at WARNING,
-    or is refused in a hosted run."""
+    login file) binds nothing; the reason is kept instead, and a sandbox of the plan runs as before, said at WARNING."""
     linked, refused = [], []
     with contextlib.suppress(OSError):
         for entry in model_dir.iterdir():
@@ -771,9 +754,6 @@ def _provider(
     """The provider of the runner ``template`` (:func:`_measured_template`). Its cards are handed out, to a test's
     sandbox and to a lease alike, under the same guard. Its sandboxes are confined by the runner's plan
     (:func:`runner_plan`) where bubblewrap can sandbox a test.
-
-    Raises:
-        IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test.
     """
     plan = runner_plan(Path(session.session_dir), model_dir, template.envs, options.python, options.operator_reads)
     if options.operator_checkout is not None:
@@ -867,12 +847,11 @@ def build_local_toolbox(
         LongContextNotStaged: The long-context check is asked for (the option or ``HYPERLOOM_LONG_CONTEXT``) and its set
             is not staged in this host's runner cache; nothing has been started.
         ValueError: The options and the acceptance setup name different long-context sets.
-        IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test; nothing has been started.
     """
 
     directory, cards, tp = Path(session.session_dir), tuple(session.cards), session.tp
     parallel = max_parallel_tests(len(cards), tp)
-    jit_store = session_jit_store(jit_store_root(options), REFUSED_LOCAL)
+    jit_store = session_jit_store(jit_store_root(options))
     jit_root = None if jit_store is None else jit_store.root
     acceptance = _acceptance_with_prompts(acceptance, options, os.environ, spec.model_dir)
     native = native_builds(os.environ, spec.blobs, acceptance.active_image_digest or spec.image_digest)
@@ -924,11 +903,10 @@ def build_local_toolbox(
             policy=capped_policy(options.policy, parallel),
             max_infra_retries=options.max_infra_retries,
             infra_backoff_seconds=options.infra_backoff_seconds,
-            tests_end_by=options.tests_end_by,
         ),
     )
     toolbox.backend, toolbox.provider, toolbox.trace_root = backend, provider, directory
-    _attach_local_leases(toolbox, leases, session, options)
+    _attach_local_leases(toolbox, leases, session)
     toolbox.sandboxes = directory / _SANDBOXES
     toolbox.blobs = spec.blobs
     if base_bins:

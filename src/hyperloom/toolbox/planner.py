@@ -5,8 +5,7 @@
 
 Every point it plans, a baseline's and a candidate's alike, launches its server with aiter's hit logging on, so a
 result can say whether a kernel table was read (``table_hits``) and a parent and its child run under the same
-conditions. The point is where the server's environment is made, on the local backend and the hosted one, which run
-the same points.
+conditions. The point is where the server's environment is made.
 """
 
 from __future__ import annotations

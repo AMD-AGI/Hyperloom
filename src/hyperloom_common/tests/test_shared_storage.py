@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common import shared_storage
-from hyperloom_common.shared_storage import make_shared_dirs, setgid_warnings, writable_problems
+from hyperloom_common.shared_storage import make_shared_dirs, writable_problems
 from hyperloom_common.tests.shared_accounts import copy_common_modules, other_accounts, theirs
 from hyperloom_common.tests.fs_modes import setgid_dir
 
@@ -120,15 +120,6 @@ def test_a_new_directory_that_did_not_keep_setgid_is_logged_naming_it(tmp_path, 
         make_shared_dirs(shared / "a" / "b")
     assert [record.args[0] for record in caplog.records] == [shared / "a", shared / "a" / "b"]
     assert "did not keep the setgid bit" in caplog.records[0].getMessage()
-
-
-def test_setgid_warnings_name_each_key_directory_without_setgid(tmp_path):
-    shared = setgid_dir(tmp_path / "shared")
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    warnings = setgid_warnings({"SHARED": shared, "PLAIN": plain, "MISSING": tmp_path / "missing"})
-    assert len(warnings) == 1 and warnings[0].startswith(f"PLAIN {plain} is not setgid")
-    assert f"chmod g+s {plain}" in warnings[0]
 
 
 # -- other accounts ------------------------------------------------------------------------------------------------
@@ -589,7 +580,6 @@ def _planted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pat
         "write_shared_bytes(target, b'theirs')",
         "write_shared_text(target, 'theirs')",
         "copy_shared_file(source, target)",
-        "os.close(open_shared_replacement(target))",
         "os.close(open_shared_append(target.with_name('new.json')))",
         "create_shared_file(target.with_name('new.json'))",
         "with replace_shared_file(target) as handle: handle.write(b'theirs')",
@@ -767,7 +757,6 @@ s.create_shared_file(parent / "old.log")
 s.write_shared_bytes(parent / "bytes", b"x")
 s.write_shared_bytes(parent / "credential", b"secret", mode=0o600)
 s.write_shared_text(parent / "text", "x")
-os.close(s.open_shared_replacement(parent / "replacement.log"))
 os.close(s.open_shared_append(parent / "segment.jsonl"))
 s.copy_shared_file(parent / "text", parent / "copy")
 with s.replace_shared_file(parent / "archive.zip") as handle:
@@ -813,7 +802,6 @@ def test_below_a_setgid_group_writable_directory_every_helper_widens_whatever_th
         "made": 0o2775,
         "new.log": 0o664,
         "old.log": 0o664,
-        "replacement.log": 0o664,
         "segment.jsonl": 0o664,
         "text": 0o664,
         "the-old-inode": 0o640,
@@ -851,7 +839,6 @@ def test_anywhere_else_every_helper_leaves_what_it_makes_to_the_umask(tmp_path, 
         "made": 0o700 | inherited,
         "new.log": file,
         "old.log": file,
-        "replacement.log": file,
         "segment.jsonl": file,
         "text": file,
         "the-old-inode": 0o640,

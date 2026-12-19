@@ -252,8 +252,9 @@ def repeats(retest: TestRecord, first: TestRecord, rule: Rule) -> bool:
 
 
 def retest_request(first: TestRecord, rule: Rule) -> TestRequest:
-    """The confirming retest of ``first``: the same change and files on the same parent, off the node that measured it.
-    One asked before ``first`` has a result runs on any node."""
+    """The confirming retest of ``first``: the same change and files on the same parent, asking to avoid the node that
+    measured it, which this machine's one node takes anyway (``same_node``). One asked before ``first`` has a result
+    names no node."""
     sandbox = first.result.sandbox if first.result is not None else None
     node = sandbox.node_name if sandbox is not None else None
     return TestRequest(

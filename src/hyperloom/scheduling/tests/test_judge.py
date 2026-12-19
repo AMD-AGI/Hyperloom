@@ -453,13 +453,13 @@ def test_a_branch_row_lists_its_similar_branches_and_the_prompt_says_which_twin_
 
 def test_the_prompt_shows_and_explains_the_events_and_how_far_each_branch_lies_behind() -> None:
     moved = SessionEvent(EventKind.INTEGRATION_MOVED, "moved", {"gain_pct": 4.0, "threshold_pct": 2.0})
-    quarantined = SessionEvent(EventKind.ENVIRONMENT_CHANGED, "node n1 quarantined", {"node": "n1", "gpu_ids": []})
+    lost = SessionEvent(EventKind.ENVIRONMENT_CHANGED, "cards 2 of node n1 lost", {"node": "n1", "gpu_ids": [2]})
 
-    state = _state(_view(events=(moved, quarantined), behind={"b01": 3.14159}))
+    state = _state(_view(events=(moved, lost), behind={"b01": 3.14159}))
 
     assert state["events"] == [
         {"event": "integration_moved", "reason": "moved", "gain_pct": 4.0, "threshold_pct": 2.0},
-        {"event": "environment_changed", "reason": "node n1 quarantined", "node": "n1", "gpu_ids": []},
+        {"event": "environment_changed", "reason": "cards 2 of node n1 lost", "node": "n1", "gpu_ids": [2]},
     ]
     rows = {row["branch"]: row for row in state["branches"]}
     assert rows["b01"]["behind_integration_pct"] == 3.14

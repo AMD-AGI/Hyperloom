@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """The events the judge is shown: a merge that moved the integration head by a large gain, the bottleneck of the
-integration head's profile moving, a quarantined node, and how far each branch lies behind the integration head."""
+integration head's profile moving, cards of a node lost, and how far each branch lies behind the integration head."""
 
 from __future__ import annotations
 
@@ -234,23 +234,23 @@ async def test_a_card_shortage_is_recorded_and_never_shown_to_the_judge(log: Pat
     assert (row["kind"], row["detail"]["event"]) == ("event", "no_measurement_cards")
 
 
-async def test_a_whole_node_quarantine_is_shown_once_and_recorded(log: Path) -> None:
+async def test_lost_cards_are_shown_once_and_recorded(log: Path) -> None:
     health = _Health()
     events = _events(health, log)
-    await health.record_quarantine(QuarantineEvent("node-0", QuarantineAction.QUARANTINE, "sandbox lost"))
+    await health.record_quarantine(QuarantineEvent("node-0", QuarantineAction.QUARANTINE, "sandbox kept", (2, 3)))
 
     assert await events.detect()
     [shown] = events.hand_over()
 
     assert (shown.kind, shown.detail) == (
         EventKind.ENVIRONMENT_CHANGED,
-        {"node": "node-0", "gpu_ids": [], "quarantine_reason": "sandbox lost"},
+        {"node": "node-0", "gpu_ids": [2, 3], "quarantine_reason": "sandbox kept"},
     )
     assert not await events.detect() and events.hand_over() == ()
     [row] = _logged(log)
     assert (row["kind"], row["reason"], row["detail"]["event"]) == (
         "event",
-        "node node-0 quarantined",
+        "cards 2, 3 of node node-0 lost",
         "environment_changed",
     )
 

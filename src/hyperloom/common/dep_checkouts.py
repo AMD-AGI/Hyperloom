@@ -17,7 +17,7 @@ def repo_root() -> Path:
 
     A source checkout is the directory holding ``pyproject.toml`` above ``src/``; a packaged install (the wheel in
     site-packages) is the directory holding the ``hyperloom`` package. Deriving it from this file, not the working
-    directory, makes a process started elsewhere (a hosted run's session entry) find what install.sh made.
+    directory, makes a process started elsewhere find what install.sh made.
     """
     configured = os.environ.get(ENV_REPO_ROOT, "").strip()
     if configured:

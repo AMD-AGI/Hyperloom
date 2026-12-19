@@ -139,7 +139,7 @@ def resolve_launch_isolation() -> AgentIsolation:
     bubblewrap's probe; changes nothing.
 
     Raises:
-        IsolationRefused: The specialist must be isolated (a hosted run, or ``HYPERLOOM_SPECIALIST_USER`` set) and no
+        IsolationRefused: The specialist must be isolated (``HYPERLOOM_SPECIALIST_USER`` set) and no
             tier works here; a :class:`~hyperloom.common.env_safety.RunAsError`.
     """
     return choose_agent_isolation()

@@ -192,8 +192,8 @@ PROFILER_HUNG = "profiler_hung"
 #: logs name no failure a candidate is known to cause. The profiler killed the server: an image whose activity tracer
 #: crashes a worker on live serving steps crashes it in every sandbox of that image, and the candidate, whose measurement
 #: runs without the profiler, is not what failed. An infrastructure failure a fresh sandbox likely repeats, though not
-#: when the fault was the node's (``hyperloom.toolbox.attempts`` retries it once, on another node). The reason is ``<this>: <the round's
-#: failure detail>`` when the round gave one. A death before the window opened stays with the logs, and so does one
+#: when the fault was the first sandbox's (``hyperloom.toolbox.attempts`` retries it once, in a fresh sandbox). The
+#: reason is ``<this>: <the round's failure detail>`` when the round gave one. A death before the window opened stays with the logs, and so does one
 #: after it closed: after a closing ``/stop_profile`` the server answered, or, for a window that closed before the
 #: round's ``finished`` mark, after that close (``round_marks.died_in_profile_window``).
 PROFILER_DIED = "profiler_died"

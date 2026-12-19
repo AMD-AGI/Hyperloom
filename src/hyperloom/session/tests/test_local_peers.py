@@ -94,10 +94,9 @@ from hyperloom.rulegate.service import GateService
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.forks import ForkDesk
-from hyperloom.scheduling.hosted_peers import HostedSandboxes
 from hyperloom.session.layout import SESSION_PREFIX, SessionLayout, create_session
 from hyperloom.session import launch_isolation as launch_isolation_module, local_peers as local_peers_module
-from hyperloom.session.launch_isolation import HOSTED, launch_isolation
+from hyperloom.session.launch_isolation import launch_isolation
 from hyperloom.common.benchmark_config import AGENTX_ENV
 from hyperloom.session.local_peers import (
     AGENTX_OUTSIDE_TRACE_SEC,
@@ -107,7 +106,6 @@ from hyperloom.session.local_peers import (
     MeasurementHost,
     SessionWiring,
     attempt_timeout_sec,
-    branch_sandboxes,
     load_peers,
     local_peers,
     machine_cards,
@@ -149,12 +147,10 @@ from hyperloom.specialist import agent_sessions as agent_sessions_module
 from hyperloom.specialist import model_sessions as model_sessions_module
 from hyperloom.specialist import worktree as worktree_module
 from hyperloom.specialist.agent_session import AgentCommand, AgentSetup
-from hyperloom.specialist.agent_sessions import LocalAgentSandboxes, RemoteAgentSandboxes
 from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.component_agent import Served
 from hyperloom.specialist.backends.claude import PROMPT_CACHE_TTL_ENV
-from hyperloom.specialist.dev_sandbox import DEV_DIR, DevLeases
-from hyperloom.specialist.remote_sandbox import RemoteAgentSandbox
+from hyperloom.specialist.dev_sandbox import DevLeases
 from hyperloom.tests.fakes import RefusingCritic
 from hyperloom.tests.staging_rig import verified_tool_cache
 from hyperloom.launch import resolve as launch_resolve
@@ -178,21 +174,16 @@ from hyperloom_common.proctree import REAP_MARK_ENV
 from inference_suite import SourceSnapshot
 from inference_suite.recipe.resolve import UnreadSource
 from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC, BaseLaunch
-from hyperloom.toolbox.hosted_leases import HostedBranchLease
 from hyperloom.specialist.gate_client import AgentxGateClient, GateClient
 from hyperloom.specialist.model_sessions import ModelSessions
 from hyperloom.specialist.prompts import RoleServer, RoleWorkload, role_prompt
 from hyperloom.specialist.runtime import SessionStart, SpecialistRuntime
 from hyperloom.specialist.worktree import BranchWorktree
 from hyperloom.toolbox import local_hosted
-from hyperloom.sandbox.e2b import E2BSandboxProvider
-from hyperloom.sandbox.socket import Role as SandboxRole, SandboxInfo
 from hyperloom.sandbox.tests.kernel_tree import KernelTree
-from hyperloom.toolbox import hosted_toolbox
 from hyperloom.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC
 from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.measure.boot_watch import BOOT_SHARE, boot_limit_sec
-from hyperloom.toolbox.hosted_toolbox import HostedToolbox, HostedToolboxInputs
 from hyperloom.toolbox.branch_leases import BranchLeases
 from hyperloom.toolbox.local_hosted import LocalHostedToolbox
 from hyperloom.toolbox.mcp_tools import McpSpecialistTokens
@@ -1394,24 +1385,6 @@ async def test_a_local_session_publishes_the_staging_its_runners_read_into_their
         assert publishes.caches == [(tmp_path / "runner-cache").resolve()]
 
 
-@pytest.mark.parametrize("tests_end_by", [None, 1_800_000_000.0])
-def test_the_local_cards_hand_their_toolbox_the_time_every_test_must_end_by(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tests_end_by: float | None
-) -> None:
-    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(tmp_path / "runner-cache"))
-    monkeypatch.setattr(suite_publish, "publish_own_inference_suite", _Publishes())
-    built: list[object] = []
-    monkeypatch.setattr(local_hosted, "build_local_toolbox", lambda *args, options: built.append(options) or options)
-    layout = SimpleNamespace(toolbox=tmp_path / "MB-toolbox", session_id="MB-1")
-    setup = SimpleNamespace(layout=layout, workload=WORKLOAD, test_points=1)
-
-    LocalCards((0, 1), tests_end_by).toolbox(setup, None, None, None)  # type: ignore[arg-type]
-
-    [options] = built
-    assert options.tests_end_by == tests_end_by  # type: ignore[attr-defined]
-    assert options.share_cards is (None if tests_end_by is None else False)  # type: ignore[attr-defined]
-
-
 async def test_a_local_session_whose_staging_cannot_be_published_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1634,74 +1607,6 @@ async def test_a_session_lending_dev_sandboxes_leases_the_toolbox_cards_to_a_spe
     assert "no_lease" in released["result"]["content"][0]["text"]
 
 
-def test_a_hosted_session_lends_the_dev_sandboxes_of_its_grant_on_its_tp_and_runs_its_agents_there(
-    tmp_path: Path,
-) -> None:
-    layout = SimpleNamespace(branch_dir=lambda branch: tmp_path / "MB-branches" / branch)
-    setup = SimpleNamespace(layout=layout, workload=replace(WORKLOAD, tp=4), processes=None)
-    worktree = SimpleNamespace(path=tmp_path / "worktree", holds=lambda component: False)
-    lease = HostedBranchLease("lease-1", "b01", (0, 1, 2, 3), Path("/app/work"), {}, 4, "dev-4", 3600, object())
-
-    hosted = branch_sandboxes(HostedSandboxes(lambda layout, tp: None), setup, lambda branch: worktree)
-    local = branch_sandboxes(LocalCards((0, 1)), setup, lambda branch: worktree)
-
-    assert (hosted.dev_cards, local.dev_cards) == (4, 1)
-    assert isinstance(hosted.agents, RemoteAgentSandboxes) and isinstance(local.agents, LocalAgentSandboxes)
-    sandbox = hosted.dev("b01", lease)
-    assert (
-        isinstance(sandbox, RemoteAgentSandbox) and sandbox.root == tmp_path / "MB-branches" / "b01" / "dev" / "lease-1"
-    )
-    assert (sandbox.cards, sandbox.lifetime_s) == (4, 3600)
-
-
-class _IdleService(E2BSandboxProvider):
-    """The host's sandbox service with no sandbox running: what a session closes before it measured anything."""
-
-    def find(self, metadata: Mapping[str, str], *, role: SandboxRole) -> list[SandboxInfo]:
-        return []
-
-
-def _service_sandboxes(monkeypatch: pytest.MonkeyPatch, asked: list[tuple[Path, int]]) -> HostedSandboxes:
-    """The host's idle sandbox service as a session's backend, which records in ``asked`` the toolbox directory and TP
-    it is asked for inputs of and refuses to read this machine's cards."""
-
-    def inputs(layout: SessionLayout, tp: int) -> HostedToolboxInputs:
-        asked.append((layout.toolbox, tp))
-        return HostedToolboxInputs(
-            run_id="run-1",
-            session_dir=layout.toolbox,
-            api_url="http://service.invalid",
-            sandbox_url="http://sandboxes.invalid",
-            measurement_key="m-key",
-            sandbox_templates={"measurement": {str(tp): "ar-01ja-measurement"}},
-            source_sha="c" * 40,
-            tp=tp,
-        )
-
-    def no_cards() -> tuple[int, ...]:
-        raise AssertionError("a hosted session reads none of this machine's cards")
-
-    monkeypatch.setattr(local_peers_module, "machine_cards", no_cards)
-    monkeypatch.setattr(hosted_toolbox, "E2BSandboxProvider", _IdleService)
-    return HostedSandboxes(inputs)
-
-
-async def test_a_hosted_session_measures_in_the_services_sandboxes_under_its_toolbox_directory_on_no_local_card(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    asked: list[tuple[Path, int]] = []
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
-    host = replace(HOST, backend=_service_sandboxes(monkeypatch, asked))
-    async with _peers(tmp_path, monkeypatch, WORKLOAD, host) as built:
-        toolbox, layout = built.peers.toolbox, built.layout
-        assert isinstance(toolbox, HostedToolbox)
-        assert asked == [(layout.toolbox, WORKLOAD.tp)]
-        assert toolbox.trace_root == layout.toolbox and toolbox.blobs is built.setup.blobs
-        assert built.peers.base_image_digest == IMAGE.digest
-        assert (layout.toolbox / "canonical" / "canonical.yaml").is_file()
-        assert session_card() == MI325X_CARD, "the session's card is the recording of the runners' node"
-
-
 async def test_the_session_publishes_the_card_its_tests_run_on_and_every_instruction_sheet_names_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1789,58 +1694,11 @@ async def test_peers_on_this_machine_record_and_say_once_how_their_sandboxes_and
         async with _peers(tmp_path, monkeypatch, WORKLOAD) as built:
             isolation = built.peers.isolation
 
-    assert isolation == launch_isolation(local=True)
+    assert isolation == launch_isolation()
     assert (isolation.specialists, isolation.sandboxes, isolation.tests) == (launched, launched, launched)
     said = [record for record in caplog.records if record.name == launch_isolation_module.__name__]
     assert [record.levelno for record in said] == [level]
     assert said[0].getMessage().startswith(said_first)
-
-
-async def test_peers_measuring_in_the_services_sandboxes_record_their_sandboxes_and_tests_there(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
-    host = replace(HOST, backend=_service_sandboxes(monkeypatch, []))
-
-    async with _peers(tmp_path, monkeypatch, WORKLOAD, host) as built:
-        isolation = built.peers.isolation
-
-    assert (isolation.sandboxes, isolation.tests) == (HOSTED, HOSTED), "the grant's sandboxes run them, not this host"
-    here = (agent_isolation.SANDBOX_ACCOUNT, agent_isolation.TEST_ACCOUNT)
-    assert not any(why in reason for reason in isolation.reasons for why in here), "nor why they are not isolated here"
-
-
-async def test_an_agentx_test_in_the_services_sandboxes_may_outlast_its_trace_window_too(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    model = tmp_path / "models" / "GLM-5.3"
-    model.mkdir(parents=True)
-    given = _options_given(monkeypatch, hosted_toolbox, "build_hosted_toolbox")
-    host = replace(HOST, backend=_service_sandboxes(monkeypatch, []))
-
-    async with _peers(tmp_path / "workspace", monkeypatch, replace(AGENTX, model=str(model)), host):
-        pass
-
-    [agentx] = given
-    assert agentx.timeout_sec > max(AGENTX_DEFAULT_DURATION_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
-
-
-async def test_the_boot_budget_and_the_timeout_it_sets_reach_the_toolbox_in_the_services_sandboxes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    model = tmp_path / "models" / "GLM-5.3"
-    model.mkdir(parents=True)
-    given = _options_given(monkeypatch, hosted_toolbox, "build_hosted_toolbox")
-    executors = _executors_built(monkeypatch, hosted_toolbox)
-    host = replace(HOST, backend=_service_sandboxes(monkeypatch, []))
-    workload = replace(AGENTX, model=str(model), agentx_duration_sec=600, boot_budget_sec=5400)
-
-    async with _peers(tmp_path / "workspace", monkeypatch, workload, host):
-        pass
-
-    [agentx] = given
-    assert (agentx.timeout_sec, agentx.boot_budget_sec) == (600 + OUTSIDE_BOOT_SEC + 5400, 5400)
-    assert executors == [(600 + OUTSIDE_BOOT_SEC + 5400, 5400)]
 
 
 def _agent_clients(monkeypatch: pytest.MonkeyPatch) -> list[GateClient | None]:
@@ -2233,9 +2091,6 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
         == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE), dev_leases=1)
         != without.role
     )
-    # A hosted lease's sandbox roots in the branch's directory: the branch's specialist is shown that area alone.
-    assert without.lease_area is None and lending.lease_area is not None
-    assert lending.lease_area("s1") == tmp_path / DEV_DIR and (tmp_path / DEV_DIR).is_dir()
 
 
 def test_the_specialists_read_the_session_s_references_and_the_model_directory_it_serves(

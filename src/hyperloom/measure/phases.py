@@ -25,7 +25,6 @@ from hyperloom.contracts.measurement import PhaseTiming
 __all__ = [
     "ACCURACY_EVAL",
     "ACQUIRED",
-    "BOOTSTRAP",
     "CLIENT_START",
     "ENV_REBUILD",
     "JIT_CACHE",
@@ -44,7 +43,6 @@ __all__ = [
     "ROUND_SETUP",
     "RUNNER_DONE",
     "RUNNER_HANDOFF",
-    "RUNNER_START",
     "RUNNER_WAIT",
     "SANDBOX_RELEASE",
     "SANDBOX_START",
@@ -68,8 +66,6 @@ RESULT_LANDING = "result_landing"
 SANDBOX_RELEASE = "sandbox_release"
 RESULT_READ = "result_read"
 # The runner's phases, before the server boots, and after the last round.
-BOOTSTRAP = "bootstrap"
-RUNNER_START = "runner_start"
 SHEET_WAIT = "sheet_wait"
 PREFLIGHT = "preflight"
 ENV_REBUILD = "env_rebuild"

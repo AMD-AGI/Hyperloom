@@ -82,7 +82,7 @@ class SessionManifest:
     rsi_archive: str | None = None
 
     def write(self, path: Path) -> None:
-        """Write the document to ``path``, replacing whatever is there; ``664``, as a later leg of a hosted run, maybe
+        """Write the document to ``path``, replacing whatever is there; ``664``, as a later leg over the session, maybe
         another account of the group, reads it back to take the session over."""
 
         atomic_write_json(path, encode(self), options=WriteOptions(shared=True))

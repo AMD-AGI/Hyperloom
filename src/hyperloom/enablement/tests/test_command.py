@@ -93,7 +93,6 @@ def test_help_names_the_options_and_the_exit_codes(capsys: pytest.CaptureFixture
     "option",
     [
         ["--max-branches", "1"],
-        ["--measurement", "hosted"],
         ["--degraded-kb"],
         ["--resume", "s"],
         ["--dev-leases", "1"],
