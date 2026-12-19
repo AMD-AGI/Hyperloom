@@ -24,7 +24,6 @@ __all__ = [
     "GpuTopology",
     "KfdUnreadable",
     "gpu_ids",
-    "gpu_ids_by_pci_bus",
     "gpu_topology",
     "read_number",
     "render_minors",
@@ -157,26 +156,6 @@ def _properties(path: Path) -> dict[str, str]:
     except OSError as exc:
         raise KfdUnreadable(f"{path} cannot be read ({type(exc).__name__})") from exc
     return dict(line.split(None, 1) for line in lines if len(line.split(None, 1)) == 2)
-
-
-def gpu_ids_by_pci_bus(kfd: Path = KFD_ROOT) -> dict[str, int]:
-    """The kernel's id of every GPU this view can read, keyed by its PCI address as ``dddd:bb:dd.f`` in lowercase
-    (the ``domain`` and ``location_id`` of the node's properties). An address two nodes share is left out.
-
-    Raises:
-        KfdUnreadable: See :func:`gpu_ids`; or a node's properties cannot be read or name no address.
-    """
-    found: dict[str, list[int]] = {}
-    for node, gpu_id in _gpu_nodes(kfd):
-        path = kfd / _NODES / str(node) / _NODE_PROPERTIES
-        props = _properties(path)
-        try:
-            domain, location = int(props["domain"]), int(props["location_id"])
-        except (KeyError, ValueError) as exc:
-            raise KfdUnreadable(f"{path} names no PCI address") from exc
-        bus = f"{domain:04x}:{location >> 8:02x}:{(location >> 3) & 0x1F:02x}.{location & 0x7:x}"
-        found.setdefault(bus, []).append(gpu_id)
-    return {bus: ids[0] for bus, ids in found.items() if len(ids) == 1}
 
 
 def render_minors(kfd: Path = KFD_ROOT) -> list[int]:
