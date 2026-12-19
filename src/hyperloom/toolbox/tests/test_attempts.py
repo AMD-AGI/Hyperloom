@@ -728,7 +728,7 @@ async def test_a_profile_whose_server_died_outside_its_window_is_still_rerun_onc
     result, executor, _ = await _profile(_ENGINE_DIED, StepFailure(FailedStep.SERVER_DIED, _FATAL))
 
     assert len(executor.jobs) == 2, "a death the profiler did not cause is unclear: one rerun"
-    assert result.failure_class is FailureClass.UNCLEAR and result.failure_reason.startswith("python_exception: ")
+    assert result.failure_class is FailureClass.UNCLEAR and result.failure_reason.startswith("python_exception")
 
 
 async def test_a_profile_whose_candidate_crashed_is_still_a_candidate_failure() -> None:

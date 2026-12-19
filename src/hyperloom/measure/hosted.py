@@ -51,7 +51,6 @@ from hyperloom.measure.failures import (
     SPEC_REJECTED,
     Disposition,
     FailureClassification,
-    FailureEvidence,
     classify_test_failure,
 )
 from hyperloom.measure.hosted_copy import DOWNLOAD_BUDGET_SEC, DownloadIncomplete, copy_listed
@@ -1116,16 +1115,14 @@ def _facts_of(runner: RunnerSandbox, result: ResultManifest | None) -> SandboxFa
 
 
 def _failure_of(out: Any) -> FailureClassification:
-    """The class of a verified outcome: the runner's own verdict when it gave one, else the classification rules."""
+    """The class of a verified outcome, as the runner signed it: its error class, else its failure class, else what its
+    return code says. The runner classified the test's logs and signs a failure class for every failure, so they are
+    not read again here."""
     if out.error_class is not None:
         return classify_test_failure(returncode=out.returncode, error_class=out.error_class)
     if out.failure_class is not None:
         return FailureClassification(Disposition.FAILED, FailureClass(out.failure_class), out.failure_reason)
-    if out.timed_out:
-        return classify_test_failure(returncode=out.returncode, timed_out=True)
-    return classify_test_failure(
-        returncode=out.returncode, evidence=FailureEvidence(logs=(out.stderr_tail, out.stdout_tail))
-    )
+    return classify_test_failure(returncode=out.returncode, timed_out=out.timed_out)
 
 
 def _rounds_of(verified: VerifiedBundle, output: Path) -> tuple[RoundOutcome, ...]:

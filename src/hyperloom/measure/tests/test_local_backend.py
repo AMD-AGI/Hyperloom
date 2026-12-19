@@ -25,7 +25,12 @@ from hyperloom.measure.repro import read_verdict
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.runner.rounds import rounds_document
 from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
-from hyperloom.measure.tests import eval_refusal_logs, test_hf_cache_permission, test_log_causes
+from hyperloom.measure.tests import (
+    eval_refusal_logs,
+    test_hf_cache_permission,
+    test_log_causes,
+    test_returncodes_and_failures,
+)
 from hyperloom.measure.tests._inferencex import CLIENT, CLIENT_PATH, LIBRARY, LIBRARY_PATH, stock_checkout
 from hyperloom.measure.tests.run_dirs import write_run_dir
 from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
@@ -575,13 +580,12 @@ def test_a_server_that_stalled_with_its_profile_window_open_is_the_profilers_fai
         (
             frozenset({test_log_causes.STATIC_ASSERT_SOURCE}),
             "candidate",
-            "candidate_code_error: triton.compiler.errors.CompileTimeAssertionFailure: at 281:4:",
+            "candidate_code_error",
         ),
         (
             frozenset({"vllm/v1/attention/backends/rocm_aiter_fa.py"}),
             "unclear",
-            "python_exception: RuntimeError: Engine core initialization failed. See root cause above. Failed core "
-            "proc(s): {}",
+            "python_exception",
         ),
     ],
     ids=["raised_through_the_patch", "raised_elsewhere"],
@@ -1679,7 +1683,7 @@ def test_a_failed_round_is_classified_from_the_flag_error_in_its_server_log(grid
     outcome = _run(_call(tmp_path))
 
     assert (outcome.returncode, outcome.failure_class) == (1, "candidate")
-    assert outcome.failure_reason == f"serve_flag: {flag_error}"
+    assert outcome.failure_reason == "serve_flag"
 
 
 def test_a_round_whose_replay_client_the_hub_refused_is_an_infrastructure_failure(grid, tmp_path):
@@ -1696,6 +1700,21 @@ def test_a_round_whose_replay_client_the_hub_refused_is_an_infrastructure_failur
     assert (outcome.failure_class, outcome.failure_reason) == ("infra", f"hub_rate_limited: {refusal}")
 
 
+def test_a_round_whose_replay_client_the_server_refused_a_warmup_request_for_its_length_is_the_candidates(
+    grid, tmp_path
+):
+    """The AgentX client's warmup abort quotes the server's refusal of a request longer than the context it serves."""
+    result = _failed_round_with_logs(grid, tmp_path, server_log="INFO server booted\n")
+    client_log = RunLayout(Path(result.workspace)).agentx_client_log
+    client_log.parent.mkdir(parents=True, exist_ok=True)
+    client_log.write_text(f"{test_returncodes_and_failures.WARMUP_OVERFLOW_LINE}\n", encoding="utf-8")
+    grid.answers["test"] = result
+
+    outcome = _run(_call(tmp_path))
+
+    assert (outcome.failure_class, outcome.failure_reason) == ("candidate", "agentx_context_overflow")
+
+
 def test_a_failed_round_is_classified_from_the_refused_request_in_its_client_stderr(grid, tmp_path):
     refusal = 'API request failed with error message: {"message":"maximum context length is 5120 tokens","code":400}'
     grid.answers["test"] = _failed_round_with_logs(
@@ -1704,7 +1723,7 @@ def test_a_failed_round_is_classified_from_the_refused_request_in_its_client_std
 
     outcome = _run(_call(tmp_path))
 
-    assert (outcome.failure_class, outcome.failure_reason) == ("unclear", f"lm_eval_http_400: WARNING {refusal}")
+    assert (outcome.failure_class, outcome.failure_reason) == ("unclear", "lm_eval_http_400")
 
 
 # What the server and the evaluation client print when the evaluation's request is longer than the served context
@@ -1741,8 +1760,7 @@ def test_a_refused_evaluation_names_the_refusal_that_a_flood_of_tracebacks_pushe
 
     assert (outcome.returncode, outcome.failure_class) == (1, "candidate")
     reason = outcome.failure_reason or ""
-    assert reason.startswith("lm_eval_http_400: "), "the refusal, not the generic end of the evaluation"
-    assert "max_completion_tokens is too large: 4096" in reason and "at most 2304 completion tokens" in reason
+    assert reason == "lm_eval_http_400", "the refusal, not the generic end of the evaluation"
 
 
 def _log_with_refusal_at(tmp_path: Path, *, from_end: int, size: int) -> Path:
@@ -1791,8 +1809,7 @@ def test_an_evaluation_that_fails_is_classified_from_the_logs_it_wrote(grid, ser
     assert [(r.phase, r.returncode) for r in outcome.rounds] == [("warmup", 0), ("measure", 0), ("accuracy", 1)]
     assert (outcome.returncode, outcome.failure_class) == (1, "candidate")
     reason = outcome.failure_reason or ""
-    assert reason.startswith("lm_eval_http_400: "), "the refusal, not the session the client closed after it"
-    assert "longer than the model's context length (400 tokens)" in reason
+    assert reason == "lm_eval_http_400", "the refusal, not the session the client closed after it"
     assert len(server.teardowns) == 1
 
 
@@ -1849,25 +1866,26 @@ def _warmup_with_logs(grid: _Grid, tmp_path: Path, server_log: str, *, returncod
         (
             test_log_causes.ILLEGAL_ADDRESS_LOG,
             "candidate",
-            "hip_runtime_error: Exception: Capture cuda graph failed: HIP error: an illegal memory access was encountered",
+            "hip_runtime_error",
         ),
         (
             test_log_causes.FASTSAFETENSORS_LOG,
             "candidate",
-            "import_error: ImportError: Please install fastsafetensors via `pip install fastsafetensors`",
+            "import_error",
         ),
         (
             test_log_causes.ARGPARSE_LOG,
             "candidate",
-            "serve_flag: launch_server.py: error: ambiguous option: --chunked-prefill could match",
+            "serve_flag",
         ),
         (
             test_log_causes.PYTHON_EXCEPTION_LOG,
             "unclear",
-            "python_exception: AssertionError: M must be a multiple of 16, got 63",
+            "python_exception",
         ),
+        (test_log_causes.ENGINE_CAPACITY_LOG, "candidate", "engine_capacity"),
     ],
-    ids=["hip_runtime_error", "import_error", "serve_flag", "python_exception"],
+    ids=["hip_runtime_error", "import_error", "serve_flag", "python_exception", "engine_capacity"],
 )
 def test_a_warmup_whose_server_crashed_or_refused_to_serve_ends_the_test_with_no_measured_round(
     grid, server, tmp_path, log, failure_class, reason
@@ -1887,6 +1905,8 @@ def test_a_warmup_whose_server_crashed_or_refused_to_serve_ends_the_test_with_no
     ("log", "failure_class", "reason"),
     [
         (test_log_causes.PLAIN_LOG, "unclear", "no_known_signature"),
+        (test_log_causes.UNDEFINED_SYMBOL_LOG, "candidate", "hip_kernel_missing"),
+        (test_log_causes.OUT_OF_MEMORY_LOG, "candidate", "resource_constraint"),
         ("OSError: [Errno 98] Address already in use\n", "infra", "port_in_use"),
         (
             'Traceback (most recent call last):\n  File "triton/runtime/cache.py", line 1\n'
@@ -1895,7 +1915,13 @@ def test_a_warmup_whose_server_crashed_or_refused_to_serve_ends_the_test_with_no
             "disk_full: OSError: [Errno 122] Disk quota exceeded: '/work/.cache/triton/x.json'",
         ),
     ],
-    ids=["no_known_signature", "port_in_use", "disk_full_in_the_server_log"],
+    ids=[
+        "no_known_signature",
+        "hip_kernel_missing",
+        "resource_constraint",
+        "port_in_use",
+        "disk_full_in_the_server_log",
+    ],
 )
 def test_a_warmup_that_failed_for_a_cause_no_log_names_keeps_the_measured_round_as_before(
     grid, server, tmp_path, log, failure_class, reason

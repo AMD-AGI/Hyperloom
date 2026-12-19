@@ -200,7 +200,8 @@ def probe() -> dict[str, Any]:
 
 
 def test_log_markers_are_read_from_the_owner_by_both_log_readers(probe: dict[str, Any]) -> None:
-    """The signature table (``common``) and the cause readers (``measure``) take one set of log markers."""
+    """The signature table (``common``) and the cause readers (``measure``) take the log markers from the owner: the
+    table all of them, the cause readers the refused command line's they still read."""
     shared = [
         "HIP_UNDEFINED_SYMBOL",
         "HIP_NO_KERNEL_IMAGE",
@@ -212,9 +213,9 @@ def test_log_markers_are_read_from_the_owner_by_both_log_readers(probe: dict[str
         "ARGPARSE_UNRECOGNIZED_ARGUMENTS_RE",
         "ARGPARSE_INVALID_CHOICE",
     ]
-    for table in ("signature", "causes"):
-        text = "\n".join(probe[table])
-        assert [name for name in shared if name not in text] == [], table
+    signature, causes = "\n".join(probe["signature"]), "\n".join(probe["causes"])
+    assert [name for name in shared if name not in signature] == []
+    assert [name for name in shared[-2:] if name not in causes] == []
     assert "TRANSFORMERS_UNKNOWN_ARCHITECTURE" in "\n".join(probe["signature"])
     assert "TRANSFORMERS_DOES_NOT_RECOGNIZE" in "\n".join(probe["signature"])
     assert "TORCH_MEMORY_SNAPSHOT_FRAME" in probe["causes"], "the cause reader finds the profiler's snapshot dump"

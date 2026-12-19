@@ -81,7 +81,7 @@ def test_a_refused_path_of_a_huggingface_cache_is_infra(path: str) -> None:
 def test_an_ignored_cache_refusal_does_not_hide_the_candidates_crash(logs: list[str]) -> None:
     verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=tuple(logs)))
     assert verdict.failure_class is FailureClass.CANDIDATE
-    assert verdict.failure_reason == "import_error: ModuleNotFoundError: No module named 'aiter.ops.my_new_kernel'"
+    assert verdict.failure_reason == "import_error"
 
 
 def test_a_cache_refusal_that_ends_one_log_does_not_outweigh_a_candidates_crash_that_ends_another() -> None:
@@ -109,7 +109,7 @@ def test_a_cache_refusal_survived_before_another_error_is_not_the_cause() -> Non
     )
     assert (verdict.failure_class, verdict.failure_reason) == (
         FailureClass.UNCLEAR,
-        f"{PYTHON_EXCEPTION_REASON}: {later}",
+        PYTHON_EXCEPTION_REASON,
     )
 
 
@@ -122,7 +122,7 @@ def test_a_build_lock_refusal_is_infra_only_when_the_test_ended_on_it(lock: str)
     survived = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(ended + later,)))
     assert (survived.failure_class, survived.failure_reason) == (
         FailureClass.UNCLEAR,
-        f"{PYTHON_EXCEPTION_REASON}: {later}",
+        PYTHON_EXCEPTION_REASON,
     )
 
 
@@ -173,4 +173,4 @@ def test_an_ordinary_permission_error_keeps_its_old_class(path: str, monkeypatch
     line = _refused(path)
     verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(line,)))
     assert verdict.failure_class is FailureClass.UNCLEAR
-    assert verdict.failure_reason == f"{PYTHON_EXCEPTION_REASON}: {line}"
+    assert verdict.failure_reason == PYTHON_EXCEPTION_REASON

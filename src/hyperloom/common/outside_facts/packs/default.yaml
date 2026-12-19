@@ -84,7 +84,6 @@ facts:
       import_error: ImportError
       module_not_found_error: ModuleNotFoundError
     examples:
-      - "hyperloom.measure.log_causes: _IMPORT_FAILURE tells a raised import error from a server's 'Ignore import error' line"
       - "hyperloom.common.failure_signature: the missing-module and import-failure signatures"
 
   rocr_visible_devices:
@@ -434,28 +433,6 @@ facts:
         - "[aiter] shape is M:192, N:4096, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False found padded_M: 192, N:4096, K:4096 is tuned on cu_num = 256 in /work/hl-framework-x/merged/bf16_tuned_gemm.csv, libtype is torch, kernel name is native"
       no_match:
         - "[aiter] shape is M:512, N:6144, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, scaleAB=False, bpreshuffle=False, not found tuned config in /work/hl-framework-x/merged/bf16_tuned_gemm.csv, will use default config! using torch solution:0"
-
-  sglang_cuda_graph_capture_end:
-    kind: log_regex
-    project: SGLang
-    reason: >-
-      The line SGLang prints when it has captured its decode CUDA graphs, with how long it took, which is the graph part of a
-      server's boot. Releases word it differently: "Capture cuda graph end. Time elapsed: 11.34 s." before, and "Capture
-      target decode CUDA graph end. elapsed=11.34 s" (with a word naming what was captured) now; both are read. The
-      pattern's first group is the seconds.
-    pattern: |-
-      (?ix)
-      Capture \s+ (?: [a-z]+ \s+ )*? cuda \s+ graph \s+ end \. \s+ (?: Time \s+ )? elapsed (?: : \s* | = \s*)
-      (\d+(?:\.\d+)?) \s* s\b
-    examples:
-      match:
-        - "[2026-10-24 06:38:19 TP0] Capture cuda graph end. Time elapsed: 11.34 s. mem usage=1.52 GB. avail mem=51.20 GB."
-        - "[2026-10-24 06:38:19 TP0] Capture target decode CUDA graph end. elapsed=11.34 s, mem usage=1.52 GB, avail mem=51.20 GB."
-        - "Capture target decode CUDA graph end. elapsed=11.34 s"
-      no_match:
-        - "[2026-10-24 06:38:08 TP0] Capture cuda graph begin. This can take up to several minutes. avail mem=52.72 GB"
-        - "Exception: Capture cuda graph failed: HIP error: an illegal memory access was encountered"
-        - "Capture target decode CUDA graph begin. elapsed=11.34 s"
 
   aiperf_request_export:
     kind: names

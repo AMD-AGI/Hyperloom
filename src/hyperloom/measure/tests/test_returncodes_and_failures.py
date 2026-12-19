@@ -38,7 +38,7 @@ IMPORT_ERROR_LOG = (
 
 
 #: The kind of the signature table, then the line of the log that states it.
-IMPORT_ERROR_REASON = f"{failure_signature.IMPORT_ERROR}: ModuleNotFoundError: No module named 'sglang_patch'"
+IMPORT_ERROR_REASON = failure_signature.IMPORT_ERROR
 
 
 def test_the_hosted_return_codes_are_distinct_negative_and_clear_of_the_local_sentinels() -> None:
@@ -184,8 +184,7 @@ def test_a_warmup_request_refused_for_its_length_is_the_candidates_and_decides_t
     verdict = _client_failed(f"{WARMUP_OVERFLOW_LINE}\n{WARMUP_ABORTED}")
 
     assert verdict.failure_class is FailureClass.CANDIDATE
-    assert verdict.failure_reason.startswith(f"{failures.AGENTX_CONTEXT_OVERFLOW}: ")
-    assert "maximum context length is 262144" in verdict.failure_reason
+    assert verdict.failure_reason == failures.AGENTX_CONTEXT_OVERFLOW
     assert decides_test(verdict)
 
 
@@ -241,7 +240,7 @@ def test_a_full_disk_does_not_turn_a_class_the_runner_reported_or_another_errno_
     assert rejected.disposition is Disposition.PROGRAM_ERROR
     assert (other.failure_class, other.failure_reason) == (
         FailureClass.UNCLEAR,
-        "python_exception: OSError: [Errno 13] Permission denied: '/x'",
+        "python_exception",
     )
 
 
@@ -625,7 +624,7 @@ def test_a_server_that_died_outside_its_profile_window_is_left_to_its_logs() -> 
     )
 
     assert verdict.failure_class is FailureClass.UNCLEAR
-    assert verdict.failure_reason == "python_exception: RuntimeError: Engine core process EngineCore died unexpectedly."
+    assert verdict.failure_reason == "python_exception"
 
 
 def test_a_known_candidate_failure_in_the_profile_window_stays_the_candidates() -> None:
@@ -669,13 +668,13 @@ def test_a_step_about_the_candidate_leaves_the_verdict_to_the_log(step, logs) ->
 @pytest.mark.parametrize(
     ("verdict", "decides"),
     [
-        (FailureClassification(Disposition.FAILED, FailureClass.CANDIDATE, "hip_runtime_error: HIP error: x"), True),
+        (FailureClassification(Disposition.FAILED, FailureClass.CANDIDATE, "hip_runtime_error"), True),
         (FailureClassification(Disposition.FAILED, FailureClass.CANDIDATE, "import_error"), True),
-        (FailureClassification(Disposition.FAILED, FailureClass.CANDIDATE, "serve_flag: bad flag"), True),
+        (FailureClassification(Disposition.FAILED, FailureClass.CANDIDATE, "serve_flag"), True),
         (FailureClassification(Disposition.FAILED, FailureClass.CANDIDATE, "eval_runtime_failure"), True),
-        (FailureClassification(Disposition.FAILED, FailureClass.CANDIDATE, "lm_eval_http_400: refused"), True),
-        (FailureClassification(Disposition.FAILED, FailureClass.UNCLEAR, "lm_eval_http_400: refused"), True),
-        (FailureClassification(Disposition.FAILED, FailureClass.UNCLEAR, "python_exception: ValueError: x"), True),
+        (FailureClassification(Disposition.FAILED, FailureClass.CANDIDATE, "lm_eval_http_400"), True),
+        (FailureClassification(Disposition.FAILED, FailureClass.UNCLEAR, "lm_eval_http_400"), True),
+        (FailureClassification(Disposition.FAILED, FailureClass.UNCLEAR, "python_exception"), True),
         (FailureClassification(Disposition.FAILED, FailureClass.CANDIDATE, "server_boot_timeout: 900s"), True),
         (FailureClassification(Disposition.FAILED, FailureClass.UNCLEAR, "no_known_signature"), False),
         (FailureClassification(Disposition.FAILED, FailureClass.UNCLEAR, "server_stalled"), False),
@@ -744,7 +743,7 @@ def test_a_snapshot_dump_failure_found_by_the_line_the_dump_left_and_not_by_the_
     verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(capture_only,)))
 
     assert verdict.failure_class is FailureClass.UNCLEAR
-    assert verdict.failure_reason == "python_exception: Exception: Capture cuda graph failed: stoi"
+    assert verdict.failure_reason == "python_exception"
 
 
 def test_a_candidate_crash_in_a_profiles_log_stays_the_candidates() -> None:
@@ -768,7 +767,7 @@ def test_a_candidate_crash_without_the_snapshot_dump_is_not_an_infrastructure_fa
     verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(log,)))
 
     assert verdict.failure_class is FailureClass.UNCLEAR
-    assert verdict.failure_reason == "python_exception: RuntimeError: shape mismatch in the candidate's fused kernel"
+    assert verdict.failure_reason == "python_exception"
 
 
 #: A test's patch that lays a file the logs below are not about, and a frame of it under a library's.
@@ -812,7 +811,7 @@ def test_an_error_the_candidates_code_raises_on_every_run_ends_its_test_as_the_c
 
     assert (verdict.failure_class, verdict.failure_reason) == (
         FailureClass.CANDIDATE,
-        f"candidate_code_error: {raised}",
+        "candidate_code_error",
     )
     assert decides_test(verdict), "the next round's server fails on the same code"
 
@@ -833,7 +832,7 @@ def test_an_error_raised_beneath_the_candidates_code_is_the_candidates(raised: s
 
     assert (verdict.failure_class, verdict.failure_reason) == (
         FailureClass.CANDIDATE,
-        f"candidate_code_error: {raised}",
+        "candidate_code_error",
     )
 
 
@@ -841,10 +840,7 @@ def test_the_same_error_from_a_test_that_laid_no_python_file_stays_unclear() -> 
     verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(test_log_causes.STATIC_ASSERT_LOG,)))
 
     assert verdict.failure_class is FailureClass.UNCLEAR
-    assert verdict.failure_reason == (
-        "python_exception: RuntimeError: Engine core initialization failed. See root cause above. "
-        "Failed core proc(s): {}"
-    )
+    assert verdict.failure_reason == ("python_exception")
 
 
 @pytest.mark.parametrize(
@@ -863,4 +859,4 @@ def test_an_error_a_rerun_may_not_repeat_or_not_raised_through_the_patch_stays_u
     verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(log,), patched_sources=_PATCHED))
 
     assert verdict.failure_class is FailureClass.UNCLEAR
-    assert (verdict.failure_reason or "").startswith("python_exception: ")
+    assert (verdict.failure_reason or "").startswith("python_exception")

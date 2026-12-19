@@ -53,10 +53,6 @@ shape (?:\s+is)? \s+ M:\d+, \s+ N:\d+, \s+ K:\d+ ,?
 (?: \s* , \s+ libtype \s+ is \s+ (?P<libtype>\w+) )?
 (?: \s* , \s+ kernel \s+ name \s+ is \s+ (?P<kernelName>[^\s!]*) )?"""
 
-_SGLANG_CUDA_GRAPH_CAPTURE_END = r"""(?ix)
-Capture \s+ (?: [a-z]+ \s+ )*? cuda \s+ graph \s+ end \. \s+ (?: Time \s+ )? elapsed (?: : \s* | = \s*)
-(\d+(?:\.\d+)?) \s* s\b"""
-
 _LONG_CONTEXT_TOUCH = r"""(?ix) ^ (?:
     arg \s+ --(?: block-size | max-num-batched-tokens | num-continuous-decode-steps ) \b
   | arg \s+ --(?! mm- ) [a-z0-9-]*? (?<![a-z0-9])
@@ -168,7 +164,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "PY_IMPORT_ERROR": "ImportError",
     "PY_MODULE_NOT_FOUND_ERROR": "ModuleNotFoundError",
     "ROCR_VISIBLE_DEVICES_ENV": "ROCR_VISIBLE_DEVICES",
-    "SGLANG_CUDA_GRAPH_CAPTURE_END": _SGLANG_CUDA_GRAPH_CAPTURE_END,
     "SGLANG_IMAGE_AITER_CONFIGS": "/sgl-workspace/aiter/aiter/configs",
     "SGLANG_IMAGE_WORKSPACE": "/sgl-workspace",
     "SGLANG_JIT_CACHE_ENV": "SGLANG_JIT_CACHE_DIR",
@@ -257,7 +252,7 @@ def test_the_reference_pack_loads_and_passes_its_own_examples() -> None:
     assert pack.version == str(yaml.safe_load(DEFAULT_PACK_PATH.read_text(encoding="utf-8"))["version"])
     assert Counter(entry.kind for entry in pack.entries.values()) == {
         Kind.NAMES: 19,
-        Kind.LOG_REGEX: 18,
+        Kind.LOG_REGEX: 17,
         Kind.ENV_DEFAULT: 2,
         Kind.COMPONENT_LAYOUT: 11,
         Kind.KERNEL_KNOB: 6,
