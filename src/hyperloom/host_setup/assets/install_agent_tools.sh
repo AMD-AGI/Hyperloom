@@ -237,7 +237,8 @@ write_env_file() {
   if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
     return 0
   fi
-  # Emit one credential into the env file as a fallback, not an override.
+  # Each credential goes into the env file as a fallback, not an override
+  # (runtime_env_emit_credential_fallback).
   #
   # Credentials are runtime input owned by .env / the caller; the paths beside
   # them in that file are install-time results owned by this script. Every
@@ -247,18 +248,7 @@ write_env_file() {
   # to show for it (#1169). Assigning only when unset keeps the snapshot useful
   # for a shell whose .env lends no credential, and announces a
   # mismatch (never a value) so a rotation that has not reached this file stays
-  # visible at launch. Defined here so the emitted block travels with the
-  # function body.
-  _emit_credential_fallback() {
-    local _name="$1"
-    local _value="$2"
-    echo "if [ -n \"\${${_name}:-}\" ]; then"
-    echo "  [ \"\${${_name}}\" = '${_value}' ] || \\"
-    echo "    echo '[kernel-agent] ${_name} differs from the install-time snapshot in this file; keeping the value already in the environment (re-run install.sh to refresh it)' >&2"
-    echo "else"
-    echo "  export ${_name}='${_value}'"
-    echo "fi"
-  }
+  # visible at launch.
   # Strict protocol-side separation: each side keeps its own canonical values.
   local _anthropic_url="${_ANTHROPIC_BASE_URL_VAL:-}"
   local _anthropic_key="${_ANTHROPIC_KEY_VAL:-}"
@@ -287,17 +277,17 @@ write_env_file() {
     [ -n "${ROCM_PATH:-}" ] && echo "export ROCM_PATH='${ROCM_PATH}'"
     # The kernel-agent drives Claude Code, so only the Anthropic side is
     # exported here; gateway/OpenAI credentials are never persisted.
-    [ -n "${_anthropic_url}" ] && _emit_credential_fallback ANTHROPIC_BASE_URL "${_anthropic_url}"
-    [ -n "${_anthropic_key}" ] && _emit_credential_fallback ANTHROPIC_API_KEY "${_anthropic_key}"
+    [ -n "${_anthropic_url}" ] && runtime_env_emit_credential_fallback ANTHROPIC_BASE_URL "${_anthropic_url}"
+    [ -n "${_anthropic_key}" ] && runtime_env_emit_credential_fallback ANTHROPIC_API_KEY "${_anthropic_key}"
     # A header-authenticated gateway rejects the CLI without this, and it cannot
     # be re-derived from the key, so it is a credential in its own right. The
-    # single quotes _emit_credential_fallback writes keep any ${VAR} reference
+    # single quotes runtime_env_emit_credential_fallback writes keep any ${VAR} reference
     # intact for parse_custom_headers to expand.
-    [ -n "${_anthropic_headers}" ] && _emit_credential_fallback ANTHROPIC_CUSTOM_HEADERS "${_anthropic_headers}"
+    [ -n "${_anthropic_headers}" ] && runtime_env_emit_credential_fallback ANTHROPIC_CUSTOM_HEADERS "${_anthropic_headers}"
     # A subscription token is the Anthropic side on its own: an oauth-only host
     # resolves neither URL nor key, so without this line sourcing the file
     # leaves the kernel-agent with no Anthropic credential at all.
-    [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && _emit_credential_fallback CLAUDE_CODE_OAUTH_TOKEN "${CLAUDE_CODE_OAUTH_TOKEN}"
+    [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && runtime_env_emit_credential_fallback CLAUDE_CODE_OAUTH_TOKEN "${CLAUDE_CODE_OAUTH_TOKEN}"
     [ -n "${_claude_path_dir:-}" ] && echo "export PATH='${_claude_path_dir}':\"\$PATH\""
   } > "$written"
   mv -f -- "$written" "$env_file"
