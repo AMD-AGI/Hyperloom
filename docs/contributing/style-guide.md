@@ -202,7 +202,7 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 
 | Contract | Rule |
 |----------|------|
-| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `hosted` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb`, `experience_kb_service` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
+| `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `mcp` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
 | `kf-no-hyperloom` | `kernelforge` imports nothing from `hyperloom`; what the two packages share lives in `hyperloom_common` |
 | `kf-evaluation-foundation` | `kernelforge.evaluation` imports no kernelforge product or entry package |
 | `kf-tools-foundation` | `kernelforge.utils` imports no other kernelforge package |
@@ -210,7 +210,7 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 | `common-is-leaf` | `hyperloom_common` imports nothing else from the project: it is the floor both shipped packages stand on |
 | `hl-common-is-leaf` | `hyperloom.common` imports nothing from the project but `hyperloom_common`, `kernelforge` included |
 | `kf-backends-independent` | `kernelforge.kernel_backends.*` packages do not import each other |
-| `kf-entry-protected` | every `hyperloom` package but `hyperloom.cli` and `hyperloom.hosted` does not import `kernelforge` directly; those two are the way in |
+| `kf-entry-protected` | every `hyperloom` package but `hyperloom.cli` and `hyperloom.mcp` does not import `kernelforge` directly; those two are the way in |
 | `kf-public-interfaces` | `hyperloom` imports a kernelforge package only through what its `__init__` exports (or `kernelforge.workflows.forge_loop.api` for the loop), never one of its modules |
 | `is-only-common` | `inference_suite` imports nothing from the project but `hyperloom_common` |
 | `is-public-interface` | `hyperloom` imports `inference_suite` only through its public modules: the package root, `contracts`, `argv`, `golden`, `server_log` and `frameworks` |

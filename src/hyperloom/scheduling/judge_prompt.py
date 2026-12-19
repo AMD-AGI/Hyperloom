@@ -1,108 +1,44 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The judge's system prompt: :data:`JUDGE_SYSTEM_PROMPT` in a session that plays no scheduling playbook, and
-:data:`PLAYBOOK_JUDGE_PROMPT` in one that plays one, where the stall evidence is the one stop rule for a stall; an AgentX
-session's two (:data:`AGENTX_JUDGE_SYSTEM_PROMPT`, :data:`AGENTX_PLAYBOOK_JUDGE_PROMPT`) add how the sum of K reads
-against its test slots; and :data:`LAUNCH_CONFIG_ONLY`, what the user prompt of a session that keeps no source
-changes adds to any of the four.
+"""The judge's system prompt: :data:`JUDGE_SYSTEM_PROMPT`, where the stall evidence is the one stop rule for a stall
+and :data:`SCHEDULING_RULES` say when to stop and when to open; an AgentX session's
+(:data:`AGENTX_JUDGE_SYSTEM_PROMPT`) adds how the sum of K reads against its test slots; and
+:data:`LAUNCH_CONFIG_ONLY`, what the user prompt of a session that keeps no source changes adds to either.
 
-The two differ in eight parts (:class:`PromptParts`). Each has a version in the session's manifest fingerprint, derived
-from its text, the reply format every user prompt ends with (:data:`REPLY_FORMAT`) and :data:`LAUNCH_CONFIG_ONLY`.
+Each has a version in the session's manifest fingerprint, derived from its text, the reply format every user prompt
+ends with (:data:`REPLY_FORMAT`) and :data:`LAUNCH_CONFIG_ONLY`.
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-
 from hyperloom.blackboard import STALL_TESTS
-from hyperloom.blackboard.rsi.frontier import SETTLED_TESTS
+from hyperloom.blackboard.rsi.frontier import PROBATION_SHARE, PROBATION_TESTS, SETTLED_TESTS
+from hyperloom.blackboard.rsi.open_areas import CRASHED_OUT_FACTOR, FAILED_OP_LIMIT
 from hyperloom.scheduling.branches import REPAIR_BRANCH_SECONDS, REPAIR_PROTECTED_SECONDS
 from hyperloom.scheduling.events import BIG_GAIN_BARS, BOTTLENECK_SHIFT_PP
 from hyperloom.specialist.prompts import text_version
 
 
-@dataclass(frozen=True)
-class PromptParts:
-    """The parts of the judge's system prompt that differ between a session that plays a scheduling playbook and one
-    that plays none: what a low expected gain asks for (``spend``), what a stall is (``stall``), what lying behind the
-    integration head is (``behind``), what a branch's grace counts (``grace``), what the safety envelope holds
-    (``envelope``), what a branch opened without a focus is briefed on (``default_focus``), when a free slot stays
-    free (``free_slot``) and what becomes of the slot of a branch out of ideas (``out_of_ideas``)."""
+#: The scheduling rules the judge follows, which the scheduler applies: the stop rule of the stall evidence
+#: (:func:`~hyperloom.blackboard.rsi.frontier.stall_evidence`), the opens it cuts and the ops the open areas leave out as
+#: spent (:mod:`~hyperloom.blackboard.rsi.open_areas`), and the safety envelope.
+SCHEDULING_RULES = f"""Scheduling rules:
+- stop: a branch whose stop_candidate is 1 has stalled what the stall odds set (stall_bar) past its last commit that did \
+not fail to merge, with nothing holding it; stop candidates, not the lowest expected gain.
+- probation: {PROBATION_SHARE:.0%} of the stop candidates, drawn once a stall, run {PROBATION_TESTS} \
+more judged tests first (probation 1); leave them running.
+- grace: a new branch is no stop candidate until {SETTLED_TESTS} of its explore tests succeeded and were judged.
+- open: after the opening batch, none once less of EXPLORE is left than the median time a new branch takes to its first \
+commit. The scheduler cuts such an open.
+- spent: an op {FAILED_OP_LIMIT} branches opened on the integration head were focused on and ended without a commit, not \
+counting those that crashed out, or {CRASHED_OUT_FACTOR * FAILED_OP_LIMIT} such branches crashed out (their specialist \
+gave up after crashes before any test of them was judged), or that a branch focused on it gave up on at that head \
+quoting an exhausted record of no ceiling above the bar or every idea tested or claimed, leaves the open areas until the \
+head moves; an op offered after fewer crash-outs than that is still open.
+- envelope: a branch with a candidate waiting for its confirm or a stranded lead is no stop candidate, and a branch \
+drawn for probation runs its probation tests: the draw stands, so stopping keeps being tested."""
 
-    spend: str
-    stall: str
-    behind: str
-    grace: str
-    envelope: str
-    default_focus: str
-    free_slot: str
-    out_of_ideas: str
-
-
-#: The parts of a session that plays no scheduling playbook.
-_WITHOUT_PLAYBOOK = PromptParts(
-    spend="""\
-Spend the budget where the expected gain is highest: a branch whose frontier expected_gain_pct is low and that is not
-observing a slow-paying direction is a candidate to stop or to lower K; keep K where the gain is high.""",
-    stall=f"""\
-A branch's judged_since_commit counts its tests judged since its last commit (since it opened, before any). When it
-reaches {STALL_TESTS}, its specialist is asked to read its brief again and reconsider its direction: a branch whose
-count runs well past that is stalling, a candidate to stop or to lower K unless its frontier still expects a gain.""",
-    behind=f"""\
-A branch's behind_integration_pct is how far its head's recorded value lies below the integration head's, in percent of
-the root's value. A branch far behind whose judged_since_commit has reached {STALL_TESTS} gains little even once
-merged, so it is a candidate to stop. A branch whose judged_since_commit is below {STALL_TESTS} is not stalling: lying
-behind is no reason to stop it, as the commits it goes on making are what the integrator merges.""",
-    grace=f"{SETTLED_TESTS} of its explore tests",
-    envelope="",
-    default_focus="""\
-the largest ops of the integration head's latest profile in turn, the largest first, wrapping when more branches open
-than it has ops, or on none when that head was never profiled""",
-    free_slot="Leaving a free slot unopened needs a reason; opening into it does not.",
-    out_of_ideas="a branch out of ideas is one to stop and replace, so refill the free slots rather than stop the session",
-)
-#: The parts of a session that plays one: its stall evidence is the one stop rule for a stall.
-_WITH_PLAYBOOK = PromptParts(
-    spend="""\
-Spend the budget where the expected gain is highest: lower the K of a branch whose frontier expected_gain_pct is low
-and that is not observing a slow-paying direction, and keep K where the gain is high. A low expected gain is no reason
-to stop a branch: its stall evidence is.""",
-    stall=f"""\
-A branch's judged_since_commit counts its tests judged since its last commit (since it opened, before any). When it
-reaches {STALL_TESTS}, its specialist is asked to read its brief again and reconsider its direction; that is no reason
-to stop it.
-A specialist branch's components also carry its stall evidence: stalled_tests, its tests judged since its last commit
-that did not fail to merge; stall_bar, the stall the stop rule stops at this round; merged_commits and merged_gain_pct,
-what of it the integration branch took; stranded_lead_pct, its lead over the integration head on commits that failed
-to merge, while that lead holds it.
-stop_candidate is 1 when its stall reached the bar and nothing holds it: stop a branch for stalling only when it is 1.
-probation is 1 for a stop candidate drawn to run more tests first. Follow the scheduling playbook the prompt shows: it
-says when to stop and when to open, and the scheduler cuts the opens it does not allow. Open areas, when shown, are
-where a new branch could open: the integration head's largest ops no branch works on or failed on, and whether time is
-left for a new branch's first commit.""",
-    behind="""\
-A branch's behind_integration_pct is how far its head's recorded value lies below the integration head's, in percent of
-the root's value: context for its stall evidence, and no reason to stop it, as the commits it goes on making are what
-the integrator merges.""",
-    grace="as many of its explore tests as the playbook's grace says",
-    envelope="""
-stranded_lead and probation: the playbook's safety envelope keeps a branch whose head leads the integration head on
-commits that failed to merge, and one drawn for probation: you may lower their K, not stop them.""",
-    default_focus="""\
-the open areas' ops in turn, or on none when no op shares of the integration head or a commit it builds on are known:
-it was not profiled, or its trace was not analysed""",
-    free_slot="""\
-When the open areas list no op because every op of the profile is worked on or spent, leave a free slot free: give its
-tests to the running branches by raising their K where the caps allow, or to the pending forks and repairs; the
-scheduler then opens only the branches you name a focus for. Reopen an op a stopped branch was opened on only for an
-angle its history has not tried, or, for one spent by a give-up, when its 'worth again if' holds, and say in your
-reasoning which. When they list no op because none is known, not profiled or its trace not analysed, no op is spent
-either: fill the free slots with branches left to the default focus while time is left for them.""",
-    out_of_ideas="""\
-a branch out of ideas is one to stop, its slot refilled while an open area is left or no op is known,
-rather than stop the session""",
-)
 #: How an AgentX session's judge reads the sum of its branches' K against its test slots.
 _AGENTX_SLOTS = """
 This is an AgentX session: a test holds one of a few test slots for its whole trace window. The sum of the branches' K
@@ -111,7 +47,7 @@ branch's explore tests, and starts the rest as slots free. So while idle_test_sl
 that sum is no reason to refuse a K raise: raise the K of a branch whose expected gain is worth more of its tests."""
 
 
-#: The judge's system prompt, the parts that differ by session (:class:`PromptParts`) left to fill.
+#: The judge's system prompt, an AgentX session's slots left to fill.
 _TEMPLATE = f"""You are the scheduler's judge in a multi-branch LLM inference optimization session.
 Specialist branches explore optimizations in parallel; the integration branch merges their kept commits.
 Each branch has K, the number of tests it may run at once. Within the hard caps you are given, decide:
@@ -132,32 +68,55 @@ while explore_remaining_seconds is below min_useful_seconds, at least as many as
 A branch opened at a later call
 starts from the
 integration head, briefed on its focus: the op it should speed up. Name the focus of each, or leave it out and the
-branch is briefed on {{default_focus}}. The opening batch is given no focus. A specialist branch's focus is the op it
+branch is briefed on the open areas' ops in turn, or on none when no op shares of the integration head or a commit it builds on are known:
+it was not profiled, or its trace was not analysed. The opening batch is given no focus. A specialist branch's focus is the op it
 was opened on, empty for none; a stopped branch keeps it, so its stopped line says how a branch on that op ended.
 free_branch_slots counts the branches you may open at this call having stopped nothing; a stop frees one more for the
 same answer, and branches beyond the slots left are not opened. max_branches and free_branch_slots count specialist
-branches only: the integration branch never takes one. {{free_slot}}
+branches only: the integration branch never takes one. When the open areas list no op because every op of the profile is worked on or spent, leave a free slot free: give its
+tests to the running branches by raising their K where the caps allow, or to the pending forks and repairs; the
+scheduler then opens only the branches you name a focus for. Reopen an op a stopped branch was opened on only for an
+angle its history has not tried, or, for one spent by a give-up, when its 'worth again if' holds, and say in your
+reasoning which. When they list no op because none is known, not profiled or its trace not analysed, no op is spent
+either: fill the free slots with branches left to the default focus while time is left for them.
 pending lists the shares a mapping branch asked for and the forks and repairs the rule gate asked for, that wait for a
 slot: shares first, then forks and repairs oldest first, with how long each has
 waited: a slot your stops free goes to them first and only the slots left open your branches. You do not admit them; stop a branch that is worth less than a pending one to let it
 start.
-{{spend}}{{slots}}
+Spend the budget where the expected gain is highest: lower the K of a branch whose frontier expected_gain_pct is low
+and that is not observing a slow-paying direction, and keep K where the gain is high. A low expected gain is no reason
+to stop a branch: its stall evidence is.{{slots}}
 A branch's basis says what its expected gain rests on: its own trend, the floor of a direction still being observed,
 the floor of a branch too new to have a trend, or the roofline headroom that capped it; trust a measured trend over a
 floor. integration.headroom_pct is how far the integration head's recorded value lies below roofline_ceiling, the bound
 the workload's roofline model puts on the metric, in percent of that bound; it is null when no bound was modelled.
-{{stall}}
-A branch's similar_to lists the other running branches whose own change since the commit they last followed, their
-start commit or the integration commit they were re-rooted onto, is much the same as its own, with score the share of
-the two changes they have in common; a branch with no commit of its own since then is in no pair. identical is true
-when both heads hold the same recipe: two branches marked identical spend twice the budget on one result, so stop the one of the pair with the
-lower expected_gain_pct. A similar pair that is not identical is yours to weigh.
+A branch's judged_since_commit counts its tests judged since its last commit (since it opened, before any). When it
+reaches {STALL_TESTS}, its specialist is asked to read its brief again and reconsider its direction; that is no reason
+to stop it.
+A specialist branch's components also carry its stall evidence: stalled_tests, its tests judged since its last commit
+that did not fail to merge; stall_bar, the stall the stop rule stops at this round; merged_commits and merged_gain_pct,
+what of it the integration branch took; stranded_lead_pct, its lead over the integration head on commits that failed
+to merge, while that lead holds it.
+stop_candidate is 1 when its stall reached the bar and nothing holds it: stop a branch for stalling only when it is 1.
+probation is 1 for a stop candidate drawn to run more tests first. Follow the scheduling rules below: they say when
+to stop and when to open, and the scheduler cuts the opens they do not allow. Open areas, when shown, are
+where a new branch could open: the integration head's largest ops no branch works on or failed on, and whether time is
+left for a new branch's first commit.
+A branch's own_change lists what its head changes from the commit it last followed, own_change_from: its start commit
+or the integration commit it was re-rooted onto. It holds each server argument and environment variable at its new
+value, each patch, kernel and unexpressed item added (+) or dropped (-) by content hash, each component ref it moved and
+a changed image; it is empty for a branch with no commit of its own since then. Two running branches with the same
+own_change and the same own_change_from spend twice the budget on one result, so stop the one with the lower
+expected_gain_pct. The same own_change from different commits, as after a re-root, is that change on different bases
+and no such duplicate; how much two that overlap otherwise are worth is yours to weigh.
 events lists what happened since your last call that changes what the running branches are worth; you are asked at
 once when one happens. integration_moved: a merge moved the integration head by gain_pct, at least {BIG_GAIN_BARS}
 times the bar threshold_pct it was judged against, or merged a foundation fix (foundation_fix true), which merges
 whatever its gain because the other branches build on what it fixes. A branch you open now starts from the new
 integration head.
-{{behind}}
+A branch's behind_integration_pct is how far its head's recorded value lies below the integration head's, in percent of
+the root's value: context for its stall evidence, and no reason to stop it, as the commits it goes on making are what
+the integrator merges.
 stranded_leads lists, the largest lead first, each branch whose head leads the integration head by more than the bar
 on the metric while commits of its own failed to merge: skipped as a conflict, or tested and not stackable. Each line
 names those commits with their gain, why their last merge failed and how many merges they took part in. While a lead
@@ -201,7 +160,7 @@ limited: as gpu_hours_used nears it, a branch opened now has few tests left to r
 there whatever you decide.
 specialist_llm_usd is what the specialists' LLM launches cost, each priced per call from its log when it ended, a
 launch cut short, lost or stopped included; a launch still running is not in it yet.
-scheduler_llm_usd is what your own calls, the patch resolver's and the rule gate's fix critic's cost.
+scheduler_llm_usd is what your own calls and the patch resolver's cost.
 max_llm_usd is the specialist_llm_usd plus scheduler_llm_usd at which the session stops exploring whatever you decide,
 or null when it is not limited: as that sum nears it, a branch opened now has few launches left.
 A specialist branch's specialist, shown only when the specialist runtime reports it, says whether its specialist is
@@ -218,7 +177,7 @@ losing its heartbeat without gaining.
 A branch of origin user follows a direction the user wrote; such branches open from that same commit ahead of the
 opening batch, and the opening batch fills the slots they leave.
 A branch's held says why a stop or a lower K you give it is not applied, and is absent from a branch you may stop and
-narrow freely. grace: a specialist branch until {{grace}} measured its candidate and were
+narrow freely. grace: a specialist branch until {SETTLED_TESTS} of its explore tests measured its candidate and were
 judged; a failed test, and one whose verdict is still to come, does not count. repair: a branch opened to fix a blocked candidate, for {REPAIR_PROTECTED_SECONDS / 60:g} minutes from its
 open, since the numerics fix it carries is worth what its blocked candidate measured and shows later than the first few
 tests of a new branch. pending_confirm: A branch with a pending candidate cannot be stopped or narrowed until its
@@ -229,7 +188,9 @@ test at a time at the max_k_per_branch it opened at, so that its test takes the 
 you give it is applied, unless its judging failed: stop it then, as any branch whose judging failed. Otherwise weigh
 the slot it holds as given.
 dev_wait: a branch whose specialist waits in line for a dev sandbox, while it waits: you may lower its K, not stop it,
-since its tests judged meanwhile count toward its stall.{{envelope}}
+since its tests judged meanwhile count toward its stall.
+stranded_lead and probation: the safety envelope keeps a branch whose head leads the integration head on
+commits that failed to merge, and one drawn for probation: you may lower their K, not stop them.
 A branch's pending_candidates are its measured candidates that beat its head by at least the bar while their confirm
 runs, each with its gain_over_head_pct.
 A branch's queued_intents are its explore tests requested and not measured yet, queued or running, each with the
@@ -239,10 +200,11 @@ against the tests the branch is about to report.
 A branch's waiting_builds are the native builds its tests wait for before they can run, each with its component and
 eta_seconds: a branch whose tests wait only on them is building, not stalled.
 Stop the session only when no branch is expected to gain anything worth the remaining time, and weigh that against
-explore_remaining_seconds: while hours of it are left and slots are free, {{out_of_ideas}}. Nothing measures convergence, so an early stop is
+explore_remaining_seconds: while hours of it are left and slots are free, a branch out of ideas is one to stop, its slot refilled while an open area is left or no op is known,
+rather than stop the session. Nothing measures convergence, so an early stop is
 your judgement that the time left cannot be spent at all.
+{SCHEDULING_RULES}
 Answer with exactly ONE JSON object and nothing after it."""
-
 #: What every user prompt ends with: the shape of the judge's reply.
 REPLY_FORMAT = """Reply with one JSON object of this shape:
 {"open": <int, branches to open now; 0 opens none>,
@@ -266,13 +228,9 @@ slots rather than stop the session: when every op and direction was worked on an
 gain, stop the session whatever time is left. FINAL validates what it kept, and an early stop is the expected end of
 such a session."""
 
-#: The system prompt of a session that plays no scheduling playbook.
-JUDGE_SYSTEM_PROMPT = _TEMPLATE.format(**asdict(_WITHOUT_PLAYBOOK), slots="")
-#: The system prompt of a session that plays one: its stall evidence is the one stop rule for a stall.
-PLAYBOOK_JUDGE_PROMPT = _TEMPLATE.format(**asdict(_WITH_PLAYBOOK), slots="")
-#: The two system prompts of an AgentX session, the first for one that plays no playbook.
-AGENTX_JUDGE_SYSTEM_PROMPT = _TEMPLATE.format(**asdict(_WITHOUT_PLAYBOOK), slots=_AGENTX_SLOTS)
-AGENTX_PLAYBOOK_JUDGE_PROMPT = _TEMPLATE.format(**asdict(_WITH_PLAYBOOK), slots=_AGENTX_SLOTS)
+#: The system prompt of an InferenceX or a scriptable session, and that of an AgentX session.
+JUDGE_SYSTEM_PROMPT = _TEMPLATE.format(slots="")
+AGENTX_JUDGE_SYSTEM_PROMPT = _TEMPLATE.format(slots=_AGENTX_SLOTS)
 
 
 def prompt_version(system: str) -> str:
@@ -282,24 +240,18 @@ def prompt_version(system: str) -> str:
 
 
 #: The judge prompt's version in the session's manifest fingerprint, derived from its text as the specialist prompts';
-#: the second is that of a session that plays a playbook, the last two those of an AgentX session.
+#: the second is that of an AgentX session.
 JUDGE_PROMPT_VERSION = prompt_version(JUDGE_SYSTEM_PROMPT)
-PLAYBOOK_JUDGE_PROMPT_VERSION = prompt_version(PLAYBOOK_JUDGE_PROMPT)
 AGENTX_JUDGE_PROMPT_VERSION = prompt_version(AGENTX_JUDGE_SYSTEM_PROMPT)
-AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION = prompt_version(AGENTX_PLAYBOOK_JUDGE_PROMPT)
 
 
 __all__ = [
     "AGENTX_JUDGE_PROMPT_VERSION",
     "AGENTX_JUDGE_SYSTEM_PROMPT",
-    "AGENTX_PLAYBOOK_JUDGE_PROMPT",
-    "AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION",
     "JUDGE_PROMPT_VERSION",
     "JUDGE_SYSTEM_PROMPT",
     "LAUNCH_CONFIG_ONLY",
-    "PLAYBOOK_JUDGE_PROMPT",
-    "PLAYBOOK_JUDGE_PROMPT_VERSION",
     "REPLY_FORMAT",
+    "SCHEDULING_RULES",
     "prompt_version",
-    "PromptParts",
 ]

@@ -28,26 +28,23 @@ the built modules must pass the launch preflight's own coverage test for it
 launch loads) before anything is installed, or that preflight would move them aside again.
 
 The build runs under the environment of the process that runs this (:func:`build_environment`): in the runner, the
-one a test's server inherits, whatever the variables' names; run by hand, the shell's. The manifest records the value of
+one a test's server inherits, whatever the variables' names. The manifest records the value of
 each variable a module's build reads (:func:`~hyperloom.measure.jit.prewarmed.build_record`), and a test whose server has
 one otherwise is not given the module (:func:`~hyperloom.measure.jit.prewarmed.unlike_prewarmed`) and builds its own.
 
 The measure runner runs it before each test for the modules the launch preflight's check of the image's own tables moves
 aside (:func:`preflight_build`, which the runner gives
 :func:`~hyperloom.rounds.aiter_serving_once.build_image_own_once`): each test's servers build
-into a JIT directory of their own, so without it every test would build them again. It can also be run by hand before
-the first test of a container: ``python -m hyperloom.measure.runner.native.prewarm --gfx gfx950``.
+into a JIT directory of their own, so without it every test would build them again.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 import os
 import shutil
 import stat
-import sys
 import tempfile
 import time
 import uuid
@@ -56,11 +53,8 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.env import env_int
-
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom_common.child_env import without_credentials
-from hyperloom_common.gpu_card import canon_arch
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.jit.native.needs import EnvRoot
@@ -101,7 +95,6 @@ __all__ = [
     "PrewarmReport",
     "build_environment",
     "isolated_builder",
-    "main",
     "preflight_build",
     "prewarm",
 ]
@@ -116,7 +109,6 @@ _LOG_TAIL = 400
 _LOCAL_IMAGE = "prewarm"
 #: The image's interpreter, which imports the aiter being prewarmed.
 _IMAGE_PYTHON = "python3"
-_GFX_ENVS = ("HYPERLOOM_BUILD_GFX", "GPU_ARCHS")
 #: The distribution of the image's aiter as the build's root names it: a sheet's root must name one, and the farm lays the
 #: package from the image whatever it says.
 _UNREAD_DIST = (AITER_PACKAGE, "image")
@@ -376,43 +368,3 @@ def _prewarm_image(
     environ = build_environment(os.environ, cu_num)
     builder = isolated_builder(BuildMachine(_LOCAL_IMAGE, _LOCAL_IMAGE, gfx, python), environ=environ)
     return prewarm(package, builder, gfx=gfx, cu_num=cu_num, tables=tables)
-
-
-def _gfx(given: str | None) -> str:
-    gfx = canon_arch(given or next((os.environ[name] for name in _GFX_ENVS if os.environ.get(name, "").strip()), ""))
-    if not gfx:
-        raise SystemExit(f"prewarm needs --gfx (or one of {', '.join(_GFX_ENVS)}): the CPU build asks no GPU")
-    return gfx
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    """``python -m hyperloom.measure.runner.native.prewarm --gfx <arch>``: prewarm the aiter ``--python`` imports (or
-    ``--package``, which it must import) and print the report as JSON. Exits 0 when nothing could be installed too, so the
-    launch that follows still runs."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--gfx", help="the GPU architecture the modules are built for, e.g. gfx950")
-    parser.add_argument(
-        "--cu-num",
-        type=int,
-        help="the card's CU count: the build's CU_NUM, and the rows the built modules must cover (default: CU_NUM)",
-    )
-    parser.add_argument("--python", default=_IMAGE_PYTHON, help="the image's interpreter (default: python3)")
-    parser.add_argument("--package", type=Path, help="the aiter package to prewarm (default: the one --python imports)")
-    parser.add_argument("--table", action="append", dest="tables", help="only the modules of this AITER_CONFIG_* table")
-    args = parser.parse_args(argv)
-    gfx = _gfx(args.gfx)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    try:
-        package = args.package or locate_package(AITER_PACKAGE, args.python, Path.cwd())
-    except FarmError as exc:
-        report = PrewarmReport(failure=f"the image's aiter cannot be found: {exc}")
-    else:
-        cu_num = args.cu_num if args.cu_num is not None else (env_int(CU_NUM) or None)
-        report = _prewarm_image(package, gfx, cu_num, args.tables, args.python)
-    json.dump(asdict(report), sys.stdout, indent=2, sort_keys=True)
-    sys.stdout.write("\n")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

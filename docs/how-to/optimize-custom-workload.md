@@ -38,7 +38,7 @@ hyperloom run --workload scriptable --framework custom \
 Neither `--framework-path` nor `--benchmark-scripts-dir` is optional here. With
 no shipped entrypoint to fall back on, a missing path fails at launch rather
 than at the first benchmark. A `custom` session runs only on this machine's
-cards: `--measurement hosted` refuses it.
+cards.
 
 ## The code checkout
 

@@ -196,7 +196,7 @@ def test_a_base_that_raises_the_ready_timeout_still_composes_a_fixed_round(frame
 
 def test_the_point_knobs_become_the_config_fields() -> None:
     config = suite_config(
-        _point("sglang", HYPERLOOM_EVAL_PROBE_MIN_SAMPLES="64", HYPERLOOM_EVAL_LIMIT="200"),
+        _point("sglang", HYPERLOOM_EVAL_LIMIT="200"),
         _base("sglang"),
         _settings(),
     )
@@ -214,7 +214,7 @@ def test_the_point_knobs_become_the_config_fields() -> None:
     )
     assert (config.eval.probe.enabled, config.eval.probe.min_samples, config.eval.probe.length_ratio) == (
         True,
-        64,
+        128,
         0.75,
     )
     assert (config.server.port, config.server.gpus, config.server.framework_python) == (

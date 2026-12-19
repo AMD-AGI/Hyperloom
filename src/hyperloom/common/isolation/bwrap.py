@@ -728,16 +728,16 @@ def _unshare_on_path(_bwrap: str) -> tuple[str | None, str]:
 
 
 def _unshare_beside(bwrap: str) -> tuple[str | None, str]:
-    """The ``unshare`` for a bubblewrap named by path (a hosting layer's): only the one beside it, never one from
-    ``PATH``; and why there is none."""
+    """The ``unshare`` for a bubblewrap named by path: only the one beside it, never one from ``PATH``; and why there
+    is none."""
     beside = os.path.join(os.path.dirname(bwrap), "unshare")
     if os.path.isfile(beside) and os.access(beside, os.X_OK):
         return beside, ""
     why = (
         f"no unshare beside {bwrap} to give a launch its own mounts, and none is taken from PATH for a bubblewrap "
-        "named by path: the host must make the root mount private first (mount --make-rprivate /), or the layer "
-        "must carry a static unshare (util-linux; its --help must list --user, --map-current-user, --mount and "
-        "--propagation) as bin/unshare"
+        "named by path: the host must make the root mount private first (mount --make-rprivate /), or a static "
+        "unshare (util-linux; its --help must list --user, --map-current-user, --mount and --propagation) must sit "
+        "beside it"
     )
     return None, why
 
@@ -897,16 +897,15 @@ def _probe_key(path: str | None) -> tuple[object, ...]:
     return (path, _identity(path), sys.executable, os.geteuid(), os.getegid(), namespaces, sysctls)
 
 
-def bwrap_probe(bwrap: str | None = None) -> BwrapProbe:
-    """:func:`probe_bwrap` for ``bwrap`` (an absolute path, such as a hosting layer's; default: the ``bwrap`` on
-    ``PATH``), run once per process for each :func:`_probe_key`: a concurrent caller waits for the one run, and a
-    transient answer is not kept."""
-    path, unshare = (shutil.which(_BWRAP), _unshare_on_path) if bwrap is None else (bwrap, _unshare_beside)
-    key = (unshare.__name__, *_probe_key(path))
+def bwrap_probe() -> BwrapProbe:
+    """:func:`probe_bwrap` for the ``bwrap`` on ``PATH``, run once per process for each :func:`_probe_key`: a
+    concurrent caller waits for the one run, and a transient answer is not kept."""
+    path = shutil.which(_BWRAP)
+    key = _probe_key(path)
     with _PROBES_LOCK:
         found = _PROBES.get(key)
         if found is None:
-            found = _probe(path, unshare)
+            found = _probe(path, _unshare_on_path)
             if not found.transient:
                 _PROBES[key] = found
                 for note in found.notes:

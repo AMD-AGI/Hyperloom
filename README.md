@@ -169,12 +169,6 @@ feedback through the
 - Contributor & AI authoring contract: [`AGENTS.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/AGENTS.md)
 - Agent launch instructions: [`src/hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md)
 - CLI entry point: `hyperloom <command>` (or `python -m hyperloom <command>`)
-- Compute-partition sweep: `python3 scripts/partition_mode_sweep.py` — sets each
-  AMD partition mode (`SPX`/`DPX`/`QPX`/`CPX`) on one card in turn, runs the same
-  benchmark on every partition that mode creates, sums the throughput and restores
-  the entry mode. Answers which shape a workload wants before a session commits to
-  one; a session itself never sets the mode. Needs privilege for the set, so
-  it is a script rather than part of the loop.
 - Platform tuning audit: `python3 scripts/platform_audit.py` — checks the host CPU
   tuning that silently changes benchmark results. Judges Core Performance Boost and
   the cpufreq governor against [AMD's BIOS & Workload Tuning Guide for EPYC 9004][58011];

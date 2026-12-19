@@ -109,7 +109,7 @@ def claude_login_isolation(isolation: AgentIsolation, env: Mapping[str, str]) ->
     bubblewrap sandbox and the CLI has no login it can read there. Its own login file (under the app's home or
     ``CLAUDE_CONFIG_DIR``) is not bound, and binding it would show it to the agent; a token in ``env`` logs it in, and
     so does Bedrock with its keys in ``env`` or a credentials file ``env`` names (:func:`bedrock_files`). Without one,
-    a launch that must be isolated (a hosted run, or ``HYPERLOOM_SPECIALIST_USER`` set) is refused, and any other
+    a launch that must be isolated (``HYPERLOOM_SPECIALIST_USER`` set) is refused, and any other
     runs unconfined, as on a host without bubblewrap (:data:`CLAUDE_LOGIN_UNCONFINED`), which :func:`~hyperloom.specialist.launch.launch_env.prepare_launch`
     says and counts for the session report.
 

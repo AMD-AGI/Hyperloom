@@ -3,8 +3,7 @@
 
 """The checks the measurement contract types validate their fields with, and the error they raise.
 
-``measurement`` and ``long_context`` share them; every type validates on construction and reads its
-document strictly.
+``measurement`` uses them; every type validates on construction and reads its document strictly.
 """
 
 from __future__ import annotations
@@ -32,7 +31,6 @@ _mapping = _FIELDS.mapping
 _items = _FIELDS.items
 _strings = _FIELDS.string_tuple
 _bool = _FIELDS.boolean
-_optional_bool = _FIELDS.optional_boolean
 
 
 def _relative_dir(value: object, what: str) -> str:

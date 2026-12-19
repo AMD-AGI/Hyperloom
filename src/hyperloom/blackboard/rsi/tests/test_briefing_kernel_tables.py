@@ -19,7 +19,7 @@ from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.records import PeerReplay
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.knowledge.replay_tables import StackSlot
-from hyperloom.blackboard.rsi.briefing import CrossSessionBriefing, RecallCache
+from hyperloom.blackboard.rsi.briefing import CrossSessionBriefing
 from hyperloom.blackboard.rsi.tests.repos import FakeRepo
 from hyperloom.blackboard.tests.factories import FakeClock, request
 from hyperloom.blackboard.tests.sessions import SPLIT_KV, scripted_session
@@ -69,7 +69,6 @@ async def test_a_peer_replay_takes_the_wider_table_and_names_no_loss(tmp_path: P
     head = Recipe("sha256:" + "a" * 64, LaunchConfig("--max-num-seqs 128"), kernels=(narrow,))
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         branch="s3",
@@ -95,7 +94,6 @@ async def test_a_peer_replay_drops_a_kernel_the_heads_wider_table_already_covers
     head = Recipe("sha256:" + "a" * 64, LaunchConfig("--max-num-seqs 128"), kernels=(wide,))
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         branch="s3",
@@ -124,7 +122,6 @@ async def _replayed_over(
     stack_slot = _slot(store, install(tmp_path / "image"))
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         branch="s3",
@@ -174,7 +171,6 @@ async def test_a_peer_replay_names_the_swap_when_the_merge_would_refuse_the_tabl
     head = Recipe("sha256:" + "a" * 64, LaunchConfig("--max-num-seqs 128"), kernels=(own,))
     briefing = CrossSessionBriefing(
         blackboard,
-        recalls=RecallCache(),
         champions={},
         refused={},
         branch="s3",

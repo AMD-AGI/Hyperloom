@@ -5,12 +5,21 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
+import packaging
+from packaging.requirements import Requirement
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # pragma: no cover - 3.10
+    from pip._vendor import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 IO_INSTALL = REPO_ROOT / "src" / "hyperloom" / "host_setup" / "assets" / "install.sh"
@@ -367,6 +376,48 @@ def test_forge_profiling_fallback_never_names_the_distribution(tmp_path: Path) -
     assert not any("hyperloom-inference_optimizer[" in call for call in r["pip_calls"]), (
         f"the fallback must not name the distribution:\n{r['pip_calls']}"
     )
+
+
+def test_the_forge_profiling_fallback_reads_its_extra_off_the_installed_metadata(tmp_path: Path) -> None:
+    """The fallback names what the installed distribution's metadata declares for the extra, which is what
+    pyproject.toml pins. The helper runs on the real interpreter started with ``-S``, so the only distribution it sees
+    is the wheel metadata laid out in the ``pip install --target`` root."""
+    assert "_installed_extra_requirements forge-profiling" in _extract_fn("ensure_rocprof_compute")
+    dist = "hyperloom-inference_optimizer"
+    root = tmp_path / "target-root"
+    info = root / "hyperloom_inference_optimizer-0.0.0.dist-info"
+    info.mkdir(parents=True)
+    requires = importlib.metadata.metadata(dist).get_all("Requires-Dist") or []
+    lines = ["Metadata-Version: 2.1", f"Name: {dist}", "Version: 0.0.0", *(f"Requires-Dist: {r}" for r in requires)]
+    (info / "METADATA").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    libs = tmp_path / "libs"
+    libs.mkdir()
+    (libs / "packaging").symlink_to(Path(packaging.__file__).parent, target_is_directory=True)
+    python = tmp_path / "python"
+    python.write_text(f'#!/usr/bin/env bash\nexec "{sys.executable}" -S "$@"\n', encoding="utf-8")
+    python.chmod(0o755)
+    script = "\n\n".join(
+        [
+            "set -euo pipefail",
+            f'REPO_ROOT="{root}"',
+            f'PYTHON="{python}"',
+            _extract_fn("_installed_extra_requirements"),
+            "_installed_extra_requirements forge-profiling",
+        ]
+    )
+    proc = subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        env={"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONPATH": str(libs)},
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    declared = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    expected = {Requirement(spec).name for spec in declared["project"]["optional-dependencies"]["forge-profiling"]}
+    assert {Requirement(line).name for line in proc.stdout.splitlines() if line} == expected
 
 
 # --- Tool install (Step 1) ------------------------------------------------

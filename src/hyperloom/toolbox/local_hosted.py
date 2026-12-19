@@ -16,20 +16,13 @@ compiled code, so a link there, a directory that is not this account's own or th
 one that cannot be made or checked are not used: the session then runs without the cache, as
 :func:`~.jit_store.session_jit_store` says (:data:`~.jit_store.REFUSED_LOCAL`).
 
-The long-context check is on by default: ``LocalOptions.long_context``, or the key named by
-``HYPERLOOM_LONG_CONTEXT`` in the host environment when the option is not given (``off`` turns it off), else the set
-``python -m hyperloom.measure.long_context.build`` makes for the session model at the context the test's launch serves,
-staged here when acceptance first plans a test of that context and it is missing (``long_context.ServedLongContext``).
-A named set is read in the runner cache of this host (``HYPERLOOM_RUNNER_CACHE``) before the toolbox is built, and the
-runners are told that directory; one that is not staged there refuses the build. It runs on the test's own server.
-
 A test's server runs a branch's patches, so where bubblewrap can sandbox it, every sandbox runs confined
 (:mod:`hyperloom.sandbox.confined`): it writes its own tree and reads its toolchain, its own signing key and what
 :func:`runner_plan` names (the model, the Hugging Face hub cache, the trees its template's variables name and what an
 operator's own script reads), never the session's other files, another sandbox's key, the app's credentials or its
-processes. Where bubblewrap cannot, tests run as before, said once at WARNING; a hosted run refuses to build the
-toolbox. A model whose entry links into a credential location (``~/.ssh``, ``~/.claude``, a login file) runs each test
-as before, said at WARNING, and a hosted run refuses its tests: no mask would hide what that bind shows.
+processes. Where bubblewrap cannot, tests run as before, said once at WARNING. A model whose entry links into a
+credential location (``~/.ssh``, ``~/.claude``, a login file) runs each test as before, said at WARNING: no mask would
+hide what that bind shows.
 """
 
 from __future__ import annotations
@@ -46,7 +39,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
-from hyperloom.toolbox.tools.github_search import token_configured
 from hyperloom.common import hf_cache
 from hyperloom_common.env import env_bool
 from hyperloom_common.fs_utils import VENV_MARKER, lies_within, local_path, path_aliases
@@ -74,7 +66,7 @@ from hyperloom.measure.local_templates import (
     local_runner_template,
 )
 from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
-from hyperloom.measure.long_context.staging import cache_root
+from hyperloom.measure.runner.cache_layout import DEFAULT_CACHE_DIR as DEFAULT_RUNNER_CACHE
 from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.rule_pack_stage import rule_pack_envs
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
@@ -113,10 +105,8 @@ from hyperloom.toolbox.leased_toolbox import (
     session_stores,
     session_tools,
     started_backend,
-    with_long_context,
 )
 from hyperloom.toolbox.queue import QueuePolicy
-from hyperloom.toolbox.long_context import LongContextSetup, staged_long_context
 from hyperloom.toolbox.native_builds import (
     BUILD_DEP_PREFIX_ENV,
     NativeBuilds,
@@ -126,7 +116,6 @@ from hyperloom.toolbox.native_builds import (
 )
 from hyperloom.toolbox.tools.knob_tune import KNOB_TUNE_TOOL, knob_tune_tool
 from hyperloom.toolbox.tools.base import AsyncTool
-from hyperloom.toolbox.tools.upstream_pr import UpstreamPrSearch
 from hyperloom.toolbox.tools.trace import trace_tool
 from hyperloom.toolbox.toolbox import ToolboxTuning
 from hyperloom.toolbox.acceptance import AcceptanceSetup
@@ -160,7 +149,7 @@ DEFAULT_JIT_STORE = "hyperloom-jit-store"
 #: emptied environment, so :func:`host_tool_repos` carries them from this host's.
 HOST_TOOL_REPO_ENVS: Final = ("INFERENCEX_REPO",)
 #: The runner template's variables naming what a confined runner reads: the framework snapshot, the staged rule pack,
-#: the compiled-code store, the runner cache (the check sets and the suite staging), the native build store and its trust
+#: the compiled-code store, the runner cache (the suite staging), the native build store and its trust
 #: file, a local InferenceX repository, and the session's snapshot of the operator's checkout, which each test copies
 #: (never the checkout itself).
 RUNNER_READS: Final = (
@@ -383,8 +372,7 @@ class LocalOptions:
     each one after a failure that is not the node's (:class:`~.attempts.InfraBackoff`) and ``poll_interval_sec`` how
     often the backend polls a runner for its result. ``tools`` are the asynchronous tools ``start_analysis``
     may reach; ``None``
-    is the local set: the digest of a profile test's trace (no model and no card), the
-    upstream PR search (GitHub is asked from this process, never from a sandbox) and ``knob_tune`` where the native builds
+    is the local set: the digest of a profile test's trace (no model and no card) and ``knob_tune`` where the native builds
     pin a component with a kernel knob compiled for the session's GPU architecture and the pool can spare a card for it
     without leaving fewer than one test needs (it leases the card from the pool the branches' sandboxes lease from).
     ``framework_configs`` is the directory of aiter's tuned tables that every test reads private
@@ -402,23 +390,16 @@ class LocalOptions:
     setting. ``card_holders`` says who holds some cards, which the pool asks before it hands a card out: the kernel's list
     of the machine unless a test of this module says otherwise; ``card_memory`` lists what the kernel has on some cards,
     which a released lease and an ended test's sandbox wait on before their cards go back
-    (:func:`~hyperloom.sandbox.card_occupancy.read_listed` unless a test says otherwise). ``long_context`` is the
-    staged prompt set of the long-context check (``acceptance.long_context`` of a builder that names it there says the
-    same and must not differ); ``None`` takes the key in ``HYPERLOOM_LONG_CONTEXT`` of the host environment (``off`` for
-    no check), and without either the model's own set at the context each test's launch serves. It is read in this
-    host's runner cache (``HYPERLOOM_RUNNER_CACHE``, ``/runner-cache`` when unset) and the build refuses one that is not
-    staged there; the runners read the same directory (``HYPERLOOM_RUNNER_CACHE`` in their template, which therefore
-    wins over the same name in ``runner_envs``), the branches' sandboxes are not told. ``tests_end_by`` is when every test of the session must have ended, Unix seconds, in a
-    hosted run measured on this container's cards (the grant's
-    :attr:`~hyperloom.scheduling.hosted_run.GrantEnd.tests_end_by`): no infrastructure retry, FINAL's on
-    the integration branch included, waits past the time a test of its kind can still end by it; ``None`` for no such
-    time. ``operator_reads`` is what a scriptable workload's operator script reads on this host besides the model, each
+    (:func:`~hyperloom.sandbox.card_occupancy.read_listed` unless a test says otherwise). The runners read this host's
+    runner cache (``HYPERLOOM_RUNNER_CACHE``, ``/runner-cache`` when unset; ``HYPERLOOM_RUNNER_CACHE`` in their
+    template, which therefore wins over the same name in ``runner_envs``), the branches' sandboxes are not told.
+    ``operator_reads`` is what a scriptable workload's operator script reads on this host besides the model, each
     path by what names it (:meth:`~hyperloom.session.settings.OperatorScript.host_reads`), to which
     :func:`build_local_toolbox` adds the directories the native builds read; a confined
     runner reads each that exists, as :func:`runner_plan` allows; ``None`` for none. ``operator_checkout`` is that
-    script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none. ``share_cards`` lets
-    an interruptible lease borrow the only card at TP=1 when no measurement needs it. ``None`` takes
-    ``HYPERLOOM_SHARE_MEASUREMENT_CARDS`` from the host environment; the default is off.
+    script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none. An interruptible
+    lease borrows the only card at TP=1 when no measurement needs it where ``HYPERLOOM_SHARE_MEASUREMENT_CARDS`` in
+    the host environment says so; the default is off.
     """
 
     policy: QueuePolicy | None = None
@@ -436,20 +417,14 @@ class LocalOptions:
     card_guard: CardGuard | None = None
     card_holders: Callable[[Sequence[int]], CardReading] = read_settled_holders
     card_memory: Callable[[Sequence[int]], CardReading] = read_listed
-    long_context: LongContextSetup | None = None
-    tests_end_by: float | None = None
     operator_reads: Mapping[str, str] | None = None
     operator_checkout: str | None = None
-    share_cards: bool | None = None
 
 
-def _attach_local_leases(
-    toolbox: LocalHostedToolbox, leases: BranchLeases, session: LocalSession, options: LocalOptions
-) -> None:
+def _attach_local_leases(toolbox: LocalHostedToolbox, leases: BranchLeases, session: LocalSession) -> None:
     """Only a single-card, TP=1 session can opt in to borrowing the idle measurement card."""
     if len(session.cards) == session.tp == 1:
-        enabled = options.share_cards if options.share_cards is not None else env_bool(SHARE_CARDS_ENV)
-        if enabled:
+        if env_bool(SHARE_CARDS_ENV):
             leases.idle_for_sharing = toolbox.measurements_idle
     toolbox.attach_leases(leases)
 
@@ -590,8 +565,7 @@ def _model_trees(model_dir: Path, rule: _LinkRule) -> tuple[tuple[Path, ...], tu
     binds its target itself, never the directory it is in (a link to a file in the home would show the whole home),
     except a hub snapshot's links, whose repository's ``blobs`` is bound whole, so that the snapshot's nested links
     resolve too. A link whose bind ``rule`` refuses (one into a credential location: ``~/.ssh``, ``~/.claude``, a
-    login file) binds nothing; the reason is kept instead, and a sandbox of the plan runs as before, said at WARNING,
-    or is refused in a hosted run."""
+    login file) binds nothing; the reason is kept instead, and a sandbox of the plan runs as before, said at WARNING."""
     linked, refused = [], []
     with contextlib.suppress(OSError):
         for entry in model_dir.iterdir():
@@ -726,8 +700,8 @@ def _runner_template(session: LocalSession, options: LocalOptions, variables: Ma
 
 def runner_cache_dir(environ: Mapping[str, str]) -> Path:
     """This host's runner cache as its runners are told it, made absolute: a runner starts elsewhere. It holds the
-    inference_suite staging every test runs and the check sets."""
-    return cache_root(environ).expanduser().resolve()
+    inference_suite staging every test runs."""
+    return Path(environ.get(RUNNER_CACHE_ENV) or DEFAULT_RUNNER_CACHE).expanduser().resolve()
 
 
 def _shared_dirs(jit_store: Path | None, environ: Mapping[str, str]) -> dict[str, str]:
@@ -773,7 +747,6 @@ def _provider(
     (:func:`runner_plan`) where bubblewrap can sandbox a test.
 
     Raises:
-        IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test.
     """
     plan = runner_plan(Path(session.session_dir), model_dir, template.envs, options.python, options.operator_reads)
     if options.operator_checkout is not None:
@@ -801,44 +774,21 @@ def _kept_tools(tools: Sequence[AsyncTool], acceptance: AcceptanceSetup) -> Sequ
 def _local_tools(
     leases: BranchLeases, options: LocalOptions, native: NativeBuilds | None, directory: Path
 ) -> Sequence[AsyncTool]:
-    """What ``options`` serves: its own tools, or the trace digest, the upstream PR search and, where the native builds
-    pin a component with a kernel knob compiled for their GPU architecture, the knob sweep (its builds laid below
-    ``directory``); the last is served only where a card can be spared for it. The first two read a trace that is
-    already there, or ask GitHub from this process."""
+    """What ``options`` serves: its own tools, or the trace digest and, where the native builds pin a component with a
+    kernel knob compiled for their GPU architecture, the knob sweep (its builds laid below ``directory``); the last is
+    served only where a card can be spared for it. The first reads a trace that is already there."""
     if options.tools is not None:
         return options.tools
     tuners: list[AsyncTool] = []
     if leases.can_lease(1) and native is not None:
         sweep = knob_tune_tool(leases, native.session, directory / _KNOB_TUNE)
         tuners.extend([sweep] if sweep is not None else [])
-    if token_configured():
-        logger.info("upstream PR search asks GitHub with this host's token")
-    else:
-        logger.warning(
-            "upstream PR search has no GitHub token: neither GITHUB_TOKEN nor GH_TOKEN is set in this process's "
-            "environment, so it asks GitHub anonymously, which allows this address few requests "
-            '(docs/how-to/run-multibranch.md, "Upstream pull-request search")'
-        )
-    return (trace_tool(), UpstreamPrSearch(), *tuners)
+    return (trace_tool(), *tuners)
 
 
 def _accepting_local_kinds(acceptance: AcceptanceSetup) -> AcceptanceSetup:
     """``acceptance`` that refuses, before queueing, the kinds the local backend does not run."""
     return replace(acceptance, supported_kinds=SUPPORTED_KINDS)
-
-
-def _acceptance_with_prompts(
-    acceptance: AcceptanceSetup, options: LocalOptions, environ: Mapping[str, str], model_dir: Path | None
-) -> AcceptanceSetup:
-    """``acceptance`` with the long-context set the options (else the acceptance setup, else ``HYPERLOOM_LONG_CONTEXT``)
-    name, read in this host's runner cache: the runners read the same files.
-
-    Raises:
-        LongContextNotStaged: A set is asked for and is not staged there.
-        ValueError: The options and the acceptance setup name different sets.
-    """
-    named = with_long_context(acceptance, options.long_context).long_context
-    return replace(acceptance, long_context=staged_long_context(named, environ, model_dir, stage=True))
 
 
 def build_local_toolbox(
@@ -862,19 +812,12 @@ def build_local_toolbox(
             and the campaign's workload, see :class:`~hyperloom.toolbox.acceptance.AcceptanceSetup`.
         spec: What the instruction sheet needs besides the call: image, GPU type, commits, blob store.
         options: Everything else, see :class:`LocalOptions`.
-
-    Raises:
-        LongContextNotStaged: The long-context check is asked for (the option or ``HYPERLOOM_LONG_CONTEXT``) and its set
-            is not staged in this host's runner cache; nothing has been started.
-        ValueError: The options and the acceptance setup name different long-context sets.
-        IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test; nothing has been started.
     """
 
     directory, cards, tp = Path(session.session_dir), tuple(session.cards), session.tp
     parallel = max_parallel_tests(len(cards), tp)
     jit_store = session_jit_store(jit_store_root(options), REFUSED_LOCAL)
     jit_root = None if jit_store is None else jit_store.root
-    acceptance = _acceptance_with_prompts(acceptance, options, os.environ, spec.model_dir)
     native = native_builds(os.environ, spec.blobs, acceptance.active_image_digest or spec.image_digest)
     acceptance = with_native_plan(acceptance, native)
     config = HostedConfig(
@@ -924,11 +867,10 @@ def build_local_toolbox(
             policy=capped_policy(options.policy, parallel),
             max_infra_retries=options.max_infra_retries,
             infra_backoff_seconds=options.infra_backoff_seconds,
-            tests_end_by=options.tests_end_by,
         ),
     )
     toolbox.backend, toolbox.provider, toolbox.trace_root = backend, provider, directory
-    _attach_local_leases(toolbox, leases, session, options)
+    _attach_local_leases(toolbox, leases, session)
     toolbox.sandboxes = directory / _SANDBOXES
     toolbox.blobs = spec.blobs
     if base_bins:

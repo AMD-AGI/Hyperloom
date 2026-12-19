@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.hosted.mcp_server import InvalidParamsError
+from hyperloom.mcp.server import InvalidParamsError
 
 _CLI = ("python", "-m", "kernelforge.cli", "forge-loop")
 _WORKSPACE = "--workspace"

@@ -27,7 +27,6 @@ from hyperloom.contracts.toolbox import (
     RequestRejected,
 )
 from hyperloom.rulegate import regression
-from hyperloom.rulegate.critic import CriticVerdict, FixReview
 
 #: How a :class:`ReproToolbox` ends a test: the case's verdict (empty for a success without one), the validity it
 #: failed with, or ``None`` to withdraw it.
@@ -108,13 +107,6 @@ class RecordingVerifier:
         self.asked.append(request_id)
         if request_id in self.rejects:
             raise ResultUnverified(request_id, "the manifest hash is not the recorded one")
-
-
-class RefusingCritic:
-    """Refuses every fix it reviews."""
-
-    async def review(self, review: FixReview) -> CriticVerdict:
-        return CriticVerdict(False, f"the test critic refuses the fix of {review.judgement.request_ids[0]}")
 
 
 @pytest.fixture(autouse=True)

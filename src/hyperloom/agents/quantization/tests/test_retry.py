@@ -6,7 +6,7 @@ import sys
 from types import SimpleNamespace
 
 from hyperloom.agents.quantization.driver import retry
-from hyperloom.agents.quantization.driver.outcomes import ASK_RETRYABLE, OutcomeId
+from hyperloom.agents.quantization.driver.outcomes import OutcomeId
 
 
 def test_resolve_interactive_explicit_and_error(monkeypatch) -> None:
@@ -34,15 +34,14 @@ def test_ask_operator_yes_and_eof(monkeypatch) -> None:
 
 
 def test_decide_next_step_operator_declines_retry(tmp_path, monkeypatch) -> None:
-    outcome = next(iter(ASK_RETRYABLE))
+    outcome = OutcomeId.blocked
     # Fix hypothesis present so we reach the operator prompt.
     (tmp_path / "fix_hypothesis_attempt_2.md").write_text("plan", encoding="utf-8")
     monkeypatch.setattr(retry, "_ask_operator", lambda _msg: False)
     decision = retry._decide_next_step(
         outcome,
+        policy=retry._RetryPolicy(interactive=True, max_requantize_attempts=3, strict_validation=True),
         fix_hypothesis=tmp_path / "fix_hypothesis_attempt_2.md",
-        interactive=True,
-        max_requantize_attempts=3,
         counter=0,
     )
     # Operator declined -> no retry.
@@ -51,25 +50,24 @@ def test_decide_next_step_operator_declines_retry(tmp_path, monkeypatch) -> None
 
 
 def test_decide_next_step_no_fix_hypothesis(tmp_path) -> None:
-    outcome = next(iter(ASK_RETRYABLE))
+    outcome = OutcomeId.blocked
     decision = retry._decide_next_step(
         outcome,
+        policy=retry._RetryPolicy(interactive=False, max_requantize_attempts=3, strict_validation=True),
         fix_hypothesis=tmp_path / "fix_hypothesis_attempt_2.md",
-        interactive=False,
-        max_requantize_attempts=3,
         counter=0,
     )
     assert decision.retry is False
     assert decision.note == "no_fix_hypothesis"
 
 
-def test_decide_next_step_checkpoint_aborted(tmp_path) -> None:
+def test_decide_next_step_does_not_retry_an_attempt_that_left_a_model(tmp_path) -> None:
+    """A partial result is the caller's to take; quantizing again is for an attempt that failed."""
+    (tmp_path / "fix_hypothesis_attempt_2.md").write_text("plan", encoding="utf-8")
     decision = retry._decide_next_step(
-        OutcomeId.checkpoint_aborted,
+        OutcomeId.eval_env_unavailable,
+        policy=retry._RetryPolicy(interactive=False, max_requantize_attempts=1, strict_validation=True),
         fix_hypothesis=tmp_path / "fix_hypothesis_attempt_2.md",
-        interactive=False,
-        max_requantize_attempts=1,
         counter=0,
     )
-    assert decision.retry is False
-    assert "checkpoint_aborted" in decision.note
+    assert decision == retry._RetryDecision(retry=False, note="")

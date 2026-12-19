@@ -12,7 +12,7 @@ compound one, such as a server flag, also counts as each of its parts, so ``--cu
 A granted claim lists :data:`NOTES` notes about its direction, this session's and past sessions' in one list, those
 its reply has room for. :class:`LearningFinder` is what the tools ask for learnings: :class:`SessionLearnings` answers
 from this session alone, and RSI's ``LessonRecall`` adds past sessions' lessons from the lesson pool, which a learning of
-this session may revise or retire, and past sessions' learnings from the Experience KB.
+this session may revise or retire.
 
 Given a :class:`RetrievalLog`, a finder appends one :data:`LEARNINGS_LOG_FORMAT` line per retrieval: when, to which
 branch, through what (the learnings tool, a granted claim, a startup brief), for what query, and what came back. Set
@@ -92,7 +92,7 @@ class Retrieval:
 class RetrievalLog:
     """The session's log of the learnings shown to its branches; a failed append is logged and holds up nobody.
 
-    A line names this session's learnings by entry id, past sessions' by Experience id, and the past read's status
+    A line names this session's learnings by entry id, past sessions' lessons by lesson id, and the past read's status
     (empty when nothing read past sessions); a brief's line also lists the leads it showed, each with its change.
     """
 

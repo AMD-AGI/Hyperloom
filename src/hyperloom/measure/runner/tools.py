@@ -7,13 +7,13 @@ inference_suite staging of this runner's own pins.
 The runner never uses the session's checkouts: they are on storage the candidate's author can write. Each test
 checks the commit out into a directory of its own below its scratch, fetched by hash and checked out detached. The
 runner cache may be mounted read-only, and a test never writes it. The host fills the git object store below it
-(:data:`INFERENCEX_STORE`): ``cache_build``, on a host with network, fetches the pinned InferenceX commit into it
-(:func:`fill_inferencex_store`). A test fetches its commit from there, reading only, when the store holds it; otherwise
+(:data:`INFERENCEX_STORE`): the publish of the staging, on a host with network, fetches the staging's InferenceX commit
+into it (:func:`fill_inferencex_store`). A test fetches its commit from there, reading only, when the store holds it; otherwise
 it fetches from ``INFERENCEX_REPO`` or upstream into its own scratch. A test never runs from the store: git hashes every
 object it receives, and an object that is not the one the commit names fails the fetch, which then goes to
 ``INFERENCEX_REPO`` or upstream with a warning. No alternates are set up either, since git does not hash an object it
-reads through them. The inference_suite staging is never built here: ``cache_build`` publishes it
-as ``<runner cache>/inference-suite/<staging key>/`` (:func:`inference_suite.staging_key`) on a host with network, and
+reads through them. The inference_suite staging is never built here: the session publishes it
+(:mod:`~hyperloom.measure.runner.suite_publish`) as ``<runner cache>/inference-suite/<staging key>/`` (:func:`inference_suite.staging_key`) on a host with network, and
 the runner only verifies it and compares its normalised manifest with the one the sheet carries.
 """
 
@@ -240,8 +240,8 @@ def _trusting(directories: list[str], config: Path, cwd: Path) -> dict[str, str]
     A runner's home is its sandbox's and the host's git configuration does not reach it, so git refuses a repository
     another account owns (a mirror on shared storage) as of dubious ownership. Only the system and global files can
     trust it there: neither ``-c`` nor ``GIT_CONFIG_COUNT`` does for the ``git-upload-pack`` the local transport starts
-    (git 2.34, as Ubuntu 22.04 ships it). So it is a file, named for this fetch alone by ``GIT_CONFIG_GLOBAL``, as
-    ``hosted/app_bootstrap.sh`` fetches the Hyperloom source: nothing else the runner or a test runs trusts it.
+    (git 2.34, as Ubuntu 22.04 ships it). So it is a file, named for this fetch alone by ``GIT_CONFIG_GLOBAL``: nothing
+    else the runner or a test runs trusts it.
     """
     for directory in directories:
         for trusted in (directory, os.path.join(directory, ".git")):
@@ -320,7 +320,8 @@ def _bare_store(store: Path) -> None:
 
 def fill_inferencex_store(runner_cache: Path, commit: str) -> Path:
     """Make the runner cache's :data:`INFERENCEX_STORE` hold ``commit``, fetched from ``INFERENCEX_REPO`` or upstream;
-    the host runs it where the runner cache is built (``cache_build``), with network, and a sandbox never does. A store
+    the host runs it as it publishes the staging (:mod:`~hyperloom.measure.runner.suite_publish`), with network, and a
+    runner never does. A store
     that already holds the commit is left as it is, so it fetches nothing then. Only that commit is fetched, shallow,
     and kept as ``refs/tools/<commit>``; git writes the objects before the ref, so a reader that finds the commit finds
     all of it. The store may be another builder's of the group: the host's git commands in it trust it for that command
@@ -444,7 +445,7 @@ def ensure_inference_suite(runner_cache: Path, expected: NormalisedManifest) -> 
     tool_cache = runner_cache / INFERENCE_SUITE_DIR / staging_key()
     if verified_manifest_sha256(tool_cache) is None:
         raise ToolError(
-            f"inference_suite: no published staging at {tool_cache} that verifies; cache_build publishes it"
+            f"inference_suite: no published staging at {tool_cache} that verifies; the session publishes it"
         )
     try:
         mine = normalised_manifest(tool_cache)

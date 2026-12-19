@@ -78,7 +78,6 @@ from hyperloom.toolbox.pending_builds import (
     median_test_seconds,
 )
 from hyperloom.toolbox.quarantine import Quarantine
-from hyperloom.toolbox.long_context import with_root_reading
 from hyperloom.toolbox.queue import QueuedTest, QueuePolicy, State, WorkQueue
 from hyperloom.toolbox.resume_guard import MeasuredOn
 from hyperloom.toolbox.submission_log import LogEntry, SubmissionLog
@@ -125,10 +124,7 @@ class ToolboxStores:
 class ToolboxTuning:
     """The queue policy, the infrastructure retries (of tests and of native builds) and the waits before a test's
     (``infra_backoff_seconds``, :class:`~.attempts.InfraBackoff`), the time between two ticks, the clock and the sleep;
-    the defaults are the real ones. ``tests_end_by`` is when every test must have ended, Unix seconds, ``None`` for no
-    such time: a hosted session's grant ends then. A wait before a retry never runs past one typical test before it, as it
-    never runs past one before its branch's exploration ends; the integration branch's tests, FINAL's validation among
-    them, have only this bound."""
+    the defaults are the real ones."""
 
     policy: QueuePolicy | None = None
     max_infra_retries: int = DEFAULT_MAX_INFRA_RETRIES
@@ -137,7 +133,6 @@ class ToolboxTuning:
     build_retry_seconds: float = BUILD_RETRY_SECONDS
     infra_backoff_seconds: tuple[float, ...] = INFRA_BACKOFF_SECONDS
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
-    tests_end_by: float | None = None
 
 
 class RealToolbox:
@@ -187,7 +182,6 @@ class RealToolbox:
             ),
         )
         self._tick_seconds, self._clock = tuning.tick_seconds, tuning.clock
-        self._tests_end_by = tuning.tests_end_by
         self._tools, self._repo, self._kinds = tools, acceptance.repo, acceptance.supported_kinds
         self._closed = False
         self._tool_jobs: dict[str, list[str]] = {}
@@ -305,13 +299,11 @@ class RealToolbox:
 
     def _latest_retry_start(self, request: TestRequest) -> float | None:
         """When an infrastructure retry of ``request`` must start at the latest: a typical test of its kind before its
-        branch's exploration ends or every test must have ended (``tests_end_by``), whichever is first; ``None`` when
-        neither is set."""
+        branch's exploration ends; ``None`` when that is not set."""
         branch_end = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
-        ends = [end for end in (branch_end, self._tests_end_by) if end]
-        if not ends:
+        if not branch_end:
             return None
-        return min(ends) - median_test_seconds(self._log.entries(), request.kind)
+        return branch_end - median_test_seconds(self._log.entries(), request.kind)
 
     def _check_deadline(self, request: TestRequest, needs: tuple[BuildNeed, ...]) -> None:
         deadline = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
@@ -373,12 +365,12 @@ class RealToolbox:
 
         While running tests hold the cards the lease waits for them to be given back, as long as ``wait_sec`` says:
         ``None`` as long as a measurement sandbox waits for its cards, ``0`` not at all (``SandboxUnavailable`` at once
-        when the cards are not free, and on the hosted backend no waiting out a refusal of the grant's quota either), a
+        when the cards are not free), a
         positive value that many seconds at most. ``SandboxUnavailable`` also ends a lease the closing toolbox refused.
         A refused lease holds nothing.
 
         ``lifetime_sec`` is how long the holder needs the cards, ``None`` until it releases them. A backend whose leases
-        end on their own (the hosted one's sandboxes) keeps them that long; cards of this machine stay until released.
+        end on their own keeps them that long; cards of this machine stay until released.
         """
 
         raise RequestRejected("this toolbox's backend has no cards to lease", RejectionCode.UNSUPPORTED_KIND)
@@ -772,7 +764,6 @@ class RealToolbox:
                 builds=self._builds.charges(item.request_id),
             )
         builds = self._builds.charges(item.request_id)
-        result = with_root_reading(item.request, result, self._log.entries())
         return replace(result, request_id=item.request_id, queued_at=item.queued_at, builds=builds)
 
     # --- native builds -------------------------------------------------------------------------------------------

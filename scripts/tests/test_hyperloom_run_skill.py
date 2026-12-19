@@ -36,7 +36,7 @@ OTHER_PROGRAMS_OPTIONS = frozenset(
         *("--filter", "--format", "--check-only"),
     }
 )
-#: The system CA bundles the docker container block falls back to, in its order (``hosted/start.sh`` uses the same).
+#: The system CA bundles the docker container block falls back to, in its order.
 SYSTEM_CA_BUNDLES = (
     *("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"),
     *("/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"),
@@ -141,8 +141,7 @@ PROBED_PROCESSES = {
     "run": (["-m", "hyperloom", "run", "--model", "m"], True),
     "console script": (["{bin}/hyperloom", "final-only", "s"], True),
     "conc-sweep": (["-m", "hyperloom", "conc-sweep", "s"], True),
-    "multibranch console script": (["{bin}/hyperloom-multibranch", "run"], True),
-    "hosted session": (["-m", "hyperloom.cli.session", "hosted", "run"], True),
+    "session module": (["-m", "hyperloom.cli.session", "run", "--model", "m"], True),
     "specialist": (["-m", "hyperloom.specialist.backends.codex_cli"], True),
     "host check": (["-m", "hyperloom", "check", "/model"], False),
 }
@@ -163,8 +162,7 @@ def test_gpu_probe_finds_every_session_the_host_check_finds_and_not_itself(tmp_p
     for script in ("hyperloom/__main__.py", "hyperloom/cli/session.py", "hyperloom/specialist/backends/codex_cli.py"):
         (fake / script).write_text(sleep, encoding="utf-8")
     bin_dir.mkdir()
-    for name in ("hyperloom", "hyperloom-multibranch"):
-        (bin_dir / name).write_text(sleep, encoding="utf-8")
+    (bin_dir / "hyperloom").write_text(sleep, encoding="utf-8")
     runs.mkdir(parents=True)
     assets = tmp_path / "src" / "hyperloom" / "host_setup" / "assets"
     assets.mkdir(parents=True)

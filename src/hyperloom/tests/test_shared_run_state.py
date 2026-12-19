@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What a hosted session leaves for the run's next leg, which may be another account of the group: below storage set
+"""What a session leaves for its next leg, which may be another account of the group: below storage set
 up to be shared (setgid, group-writable, closed to others) its directories ``2775`` and the files that leg reads,
 appends to or replaces ``664``, whatever the umask of the leg that made them; anywhere else as private as the umask
 leaves them, as a plain create would.
@@ -20,17 +20,7 @@ import pytest
 from hyperloom_common.shared_storage import current_umask
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.cli import session as cli, options as cli_options
-from hyperloom.scheduling import hosted_run
 from hyperloom.session.clock import Clock
-from hyperloom.hosted.entry import EXIT_FILE
-from hyperloom.scheduling.hosted_run import (
-    SESSION_FILE,
-    HostedExit,
-    HostedRefused,
-    record_session,
-    recorded_session,
-    write_final_exit,
-)
 from hyperloom.session.layout import SESSION_SUBDIRS, create_session
 from hyperloom.session.manifest import SessionManifest, code_version, read_manifest
 from hyperloom.session.processes import ProcessRegistry
@@ -71,52 +61,12 @@ def test_the_session_directory_and_each_of_its_subdirectories_are_the_group_s(sh
         assert _mode(directory) == 0o2775, directory
 
 
-def test_session_json_and_exit_json_are_read_by_the_next_leg_and_replaced_by_it(shared: Path) -> None:
-    tmp_path = shared
-    record_session(tmp_path, tmp_path / "session")
-    write_final_exit(tmp_path, HostedExit(0, stop_reason="time_exhausted"))
-
-    assert _mode(tmp_path / SESSION_FILE) == 0o664 and _mode(tmp_path / EXIT_FILE) == 0o664
-    assert recorded_session(tmp_path) == tmp_path / "session"
-
-
-@pytest.mark.parametrize(
-    ("ending", "written"),
-    [
-        (
-            HostedExit(0, stop_reason="time_exhausted"),
-            b'{\n  "final": true,\n  "returncode": 0,\n  "stop_reason": "time_exhausted"\n}',
-        ),
-        (HostedExit(2, error="bad spec"), b'{\n  "error": "bad spec",\n  "final": true,\n  "returncode": 2\n}'),
-        (HostedExit(1), b'{\n  "final": true,\n  "returncode": 1,\n  "stop_reason": null\n}'),
-    ],
-)
-def test_exit_json_is_the_document_the_host_reads_byte_for_byte(
-    tmp_path: Path, ending: HostedExit, written: bytes
-) -> None:
-    write_final_exit(tmp_path, ending)
-
-    assert (tmp_path / EXIT_FILE).read_bytes() == written
-
-
-def test_a_session_json_this_account_cannot_read_ends_the_run_naming_it(
+def test_the_manifest_a_later_leg_finishes_the_session_from_is_the_group_s(
     shared: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tmp_path = shared
-    record_session(tmp_path, tmp_path / "session")
-
-    def refused(self: Path, *args: object, **kwargs: object) -> str:
-        raise PermissionError(13, "Permission denied", str(self))
-
-    monkeypatch.setattr(hosted_run.Path, "read_text", refused)
-
-    with pytest.raises(HostedRefused, match=rf"{tmp_path / SESSION_FILE} \(owner \d+:\d+ 0664\)"):
-        recorded_session(tmp_path)
-
-
-def test_the_manifest_a_later_leg_finishes_the_session_from_is_the_group_s(shared: Path) -> None:
-    tmp_path = shared
-    settings = cli_options.settings_from(cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS]), lambda _tp: 1)
+    monkeypatch.setattr(cli_options, "machine_parallel_tests", lambda _tp: 1)
+    settings = cli_options.settings_from(cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS]))
     manifest = SessionManifest(
         code_version=code_version(),
         rule_pack=dict(rule_pack_identity()),
@@ -156,14 +106,12 @@ def _every_writer(root: Path) -> dict[Path, int]:
     """Run each writer of the session's shared state once below ``root``; what each made, and the mode below shared
     storage that a plain create under the umask narrows elsewhere."""
     layout = create_session(root / "workspace", "Llama-3-8B", Clock())
-    record_session(root / "state", root / "session")
     handler = cli._file_handler(root / "logs" / "MB-scheduler.log")
     handler.close()
     ProcessRegistry(root / "pids" / "MB-pids.jsonl", Clock()).record_scheduler()
     append_line(root / "toolbox" / "submissions.jsonl", {"type": "accepted"})
     return {
         layout.root: 0o2775,
-        root / "state" / SESSION_FILE: 0o600,  # a replaced file is owner-only outside shared storage
         root / "logs" / "MB-scheduler.log": 0o664,
         root / "pids" / "MB-pids.jsonl": 0o664,
         root / "toolbox" / "submissions.jsonl": 0o664,
@@ -180,7 +128,7 @@ def test_outside_shared_storage_every_writer_keeps_what_it_makes_as_private_as_t
     root = tmp_path / "root"
     root.mkdir()
     root.chmod(parent_mode)
-    for path in (root / "logs", root / "pids", root / "state"):
+    for path in (root / "logs", root / "pids"):
         path.mkdir()
 
     made = _every_writer(root)

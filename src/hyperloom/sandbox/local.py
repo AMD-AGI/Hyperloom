@@ -122,7 +122,7 @@ class LocalSandboxProvider:
     process tree, not by account. Given one, they run in bubblewrap where the chooser gives it
     (:mod:`hyperloom.sandbox.confined`): they reach their own sandbox's tree and key and the plan's trees, never another
     sandbox's, the app's state or credentials, or its processes; where it does not, they run as before, which is said
-    at WARNING, and a hosted run refuses (``IsolationRefused``, raised here).
+    at WARNING.
     """
 
     name = "local"

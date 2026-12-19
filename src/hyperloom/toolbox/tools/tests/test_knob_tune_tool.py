@@ -231,12 +231,11 @@ async def test_a_specialist_reads_the_sweep_s_document_from_the_toolbox_and_anot
     async with contextlib.asynccontextmanager(_stack)(tmp_path, analyses={tool.name: tool}) as stack:
         job = json.loads(_text(await stack.start(tool=tool.name, params=_PARAMS)))["job_id"]
         await stack.jobs.wait(job)
-        inbox = json.loads(_text(await asyncio.to_thread(stack.call, "b1", "poll_inbox")))
         own = await asyncio.to_thread(stack.call, "b1", "analysis_result", job_id=job)
         other = await asyncio.to_thread(stack.call, "b2", "analysis_result", job_id=job)
 
-    (item,) = inbox["items"]
-    assert item["pointer"] == job and item["summary"].endswith(
+    (pointer,) = stack.capture.pointers
+    assert pointer.job_id == job and pointer.summary.endswith(
         "succeeded: mmvq_nwarps_rdna3: 1 of 2 keys beat the default beyond the noise; "
         "microbenchmark times are advice only"
     )

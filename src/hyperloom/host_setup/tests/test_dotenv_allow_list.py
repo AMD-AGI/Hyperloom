@@ -168,22 +168,6 @@ def test_the_shell_lends_exactly_what_preflight_lends_from_a_shared_dotenv():
     ]
 
 
-def test_the_shell_emits_the_credential_lines_write_env_file_emits():
-    source = _AGENT_TOOLS_SH.read_text(encoding="utf-8")
-    match = re.search(r"^  _emit_credential_fallback\(\) \{\n.*?^  \}", source, re.MULTILINE | re.DOTALL)
-    assert match
-    value = "X-Tenant: a\nX-Team: ${TEAM}"
-    theirs = subprocess.run(
-        ["bash", "--noprofile", "--norc", "-c", match.group(0) + '\n_emit_credential_fallback "$1" "$2"', "-"]
-        + ["ANTHROPIC_CUSTOM_HEADERS", value],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-
-    assert _shell('runtime_env_emit_credential_fallback "$@"', "ANTHROPIC_CUSTOM_HEADERS", value).stdout == theirs
-
-
 # How a checkout is made one another account can write. By its mode alone -- a 0777 checkout of this account's, which
 # any account could have written into -- runs as any user, so CI's non-root run holds the allow list; by the other
 # account (uid 65534) itself writing the .env and code needs root and setpriv.
@@ -427,7 +411,6 @@ def test_a_private_dotenv_is_read_as_before(tmp_path):
 _BAREMETAL_STUBS = """
 base_preflight() { :; }
 install_requested_framework() { :; }
-apply_rocm_profiler_hotfix() { :; }
 resolve_python() { return 1; }
 resolve_installed_framework() { :; }
 main --skip-base-check --yes

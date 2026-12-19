@@ -62,7 +62,7 @@ async def test_a_test_whose_server_hit_rows_of_its_table_carries_the_count_and_t
             f"kernel table gemm ({ENV}): exercised, 2 of 4 rows hit in 3 log lines; 2 never hit",
         )
     shown = jsonable(stored)
-    assert shown["table_hits"][0]["status"] == TABLE_EXERCISED and shown["runtime_findings"], "what test_result shows"
+    assert shown["table_hits"][0]["status"] == TABLE_EXERCISED and shown["runtime_findings"], "what wait_test shows"
 
 
 async def test_a_test_whose_server_logged_no_hit_says_its_table_is_not_observable_not_flat(tmp_path: Path, rig) -> None:

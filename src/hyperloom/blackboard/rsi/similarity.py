@@ -55,7 +55,8 @@ _LOG2_SPAN = 3.0
 
 @dataclass(frozen=True)
 class TaskConditions:
-    """What a session optimizes, in the Experience KB identity vocabulary."""
+    """What a session optimizes: its conditions as labels and sizes, under the names
+    :func:`~hyperloom.blackboard.knowledge.experience.experience_identity` gives them."""
 
     labels: Mapping[str, str] = field(default_factory=dict)
     sizes: Mapping[str, float] = field(default_factory=dict)

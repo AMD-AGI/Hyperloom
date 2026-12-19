@@ -1,17 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The round time budgets: the operator's benchmark caps, a session deadline handed to another process, and the
-sentinel returncodes of a round the run stopped (``round_stops``)."""
+"""The round time budgets: the operator's benchmark caps, and the sentinel returncodes of a round the run stopped
+(``round_stops``)."""
 
 from __future__ import annotations
 
-import time
 
 import pytest
 
 from hyperloom.rounds.round_stops import SESSION_TIME_EXHAUSTED_RETURNCODE
-from hyperloom.rounds.subprocess_kill import session_deadline_to_remaining_sec
 
 
 @pytest.mark.parametrize("name", ["HYPERLOOM_BENCHMARK_SILENCE_TIMEOUT_SEC", "HYPERLOOM_BENCHMARK_TIMEOUT_SEC"])
@@ -28,27 +26,6 @@ def test_benchmark_timeouts_have_one_finite_positive_policy():
 
     assert sk.resolve_benchmark_timeouts({}) == (600.0, 7800.0)
     assert sk.resolve_benchmark_timeouts({"HYPERLOOM_BENCHMARK_TIMEOUT_SEC": "42.5"}) == (600.0, 42.5)
-
-
-class TestSessionDeadlineCrossesAProcessBoundary:
-    """A ``time.monotonic()`` instant is only meaningful in the process that read it.
-
-    Handing the absolute deadline to another process would name an instant on its
-    own clock, whose origin is unrelated -- an immediate kill or one
-    that never fires, both silently. Only a duration survives the trip.
-    """
-
-    def test_an_unbounded_budget_stays_unbounded(self):
-        assert session_deadline_to_remaining_sec(None) is None
-
-    def test_a_deadline_becomes_the_seconds_it_has_left(self, monkeypatch):
-        monkeypatch.setattr(time, "monotonic", lambda: 1000.0)
-        assert session_deadline_to_remaining_sec(1300.0) == pytest.approx(300.0)
-
-    def test_a_spent_budget_crosses_as_a_non_positive_duration(self, monkeypatch):
-        """Not floored at zero: the receiver must reap, not read it as "no budget given"."""
-        monkeypatch.setattr(time, "monotonic", lambda: 1000.0)
-        assert session_deadline_to_remaining_sec(940.0) == pytest.approx(-60.0)
 
 
 def _sentinel_returncodes() -> dict[int, set[str]]:

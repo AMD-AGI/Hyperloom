@@ -32,7 +32,6 @@ from hyperloom.blackboard.rsi.frontier import (
     SETTLED_TESTS,
     STRANDED_COMPONENT,
 )
-from hyperloom.blackboard.rsi.playbook import H0, Playbook, PlaybookChoice, PlaybookPlay, replaced
 from hyperloom.blackboard.rsi.stranded import StrandedCommit, StrandedLead
 from hyperloom.blackboard.tests.factories import intent, judgement, request, result
 from hyperloom.scheduling.branches import REPAIR_PROTECTED_SECONDS
@@ -43,7 +42,6 @@ from hyperloom.scheduling.judge import (
     ENVELOPE_HOLDS,
     HeldOrder,
     HoldReason,
-    HoldRules,
     Judge,
     JudgeDecision,
     JudgeView,
@@ -59,27 +57,23 @@ from hyperloom.scheduling.judge import (
     parse_decision,
     queued_intents,
     render_prompt,
-    session_grace,
     system_prompt,
 )
 from hyperloom.scheduling.judge_prompt import (
     AGENTX_JUDGE_PROMPT_VERSION,
     AGENTX_JUDGE_SYSTEM_PROMPT,
-    AGENTX_PLAYBOOK_JUDGE_PROMPT,
-    AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
     JUDGE_PROMPT_VERSION,
     JUDGE_SYSTEM_PROMPT,
     LAUNCH_CONFIG_ONLY,
-    PLAYBOOK_JUDGE_PROMPT,
-    PLAYBOOK_JUDGE_PROMPT_VERSION,
     REPLY_FORMAT,
+    SCHEDULING_RULES,
 )
 from hyperloom.scheduling.forks import PendingBranch
 from hyperloom.contracts.llm import CompletionFailed, CompletionReply
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop
+from hyperloom.scheduling.similarity import OwnChange
 from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind, InferenceXShape, RosterCaps, Workload
-from hyperloom.scheduling.similarity import SimilarBranch
 from hyperloom.scheduling.widening import WideningSignals
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom.toolbox.tests.fake_builds import FakeBuildDriver
@@ -140,7 +134,7 @@ def _view(
     pending: tuple[PendingBranch, ...] = (),
     history: str = "",
     widening: WideningSignals = WIDENING,
-    similar_to: dict[str, tuple[SimilarBranch, ...]] | None = None,
+    own_change: dict[str, OwnChange] | None = None,
     events: tuple[SessionEvent, ...] = (),
     behind: dict[str, float] | None = None,
     stranded: tuple[StrandedLead, ...] = (),
@@ -186,7 +180,7 @@ def _view(
         pending=pending,
         history=history,
         widening=widening,
-        similar_to=similar_to or {},
+        own_change=own_change or {},
         events=events,
         behind_integration_pct=behind or {},
         stranded_leads=stranded,
@@ -255,26 +249,22 @@ def test_a_branch_the_envelope_or_its_dev_wait_holds_keeps_its_stop_refused_whil
     assert graced.k == () and set(graced.held) == {HeldOrder("b01", hold), HeldOrder("b02", HoldReason.GRACE)}
 
 
-def test_the_prompt_shows_the_open_areas_and_the_playbook_before_the_reply_format_only_when_given() -> None:
+def test_the_prompt_shows_the_open_areas_before_the_reply_format_only_when_given() -> None:
     areas = "Open areas for a new branch, from the profile of c1:\n- gemm_a8w8 (gemm): 10.0% of GPU time"
-    played = replace(_view(history="Stall odds, from 3 sessions."), open_areas=areas, playbook=H0.render())
-    prompt = render_prompt(played)
-    bare = render_prompt(_view())
+    shown = replace(_view(history="Stall odds, from 3 sessions."), open_areas=areas)
+    prompt = render_prompt(shown)
 
-    assert prompt.index("Stall odds") < prompt.index(areas) < prompt.index("Scheduling playbook h0:")
-    assert prompt.index("Scheduling playbook h0:") < prompt.index("Reply with")
-    assert "Scheduling playbook" not in bare and "Open areas" not in bare
-    assert (system_prompt(played), system_prompt(_view())) == (PLAYBOOK_JUDGE_PROMPT, JUDGE_SYSTEM_PROMPT)
+    assert prompt.index("Stall odds") < prompt.index(areas) < prompt.index("Reply with")
+    assert "Open areas" not in render_prompt(_view())
+    assert system_prompt(shown) == system_prompt(_view()) == JUDGE_SYSTEM_PROMPT
 
 
 def test_the_prompt_shows_the_agent_map_after_the_open_areas_only_when_the_session_has_one() -> None:
     areas = "Open areas for a new branch, from the profile of c1:\n- gemm_a8w8 (gemm): 10.0% of GPU time"
     held = "The agent map: the directions ...\n- m-gemm (held by b02): Dense GEMMs"
-    prompt = render_prompt(replace(_view(), open_areas=areas, agent_map=held, playbook=H0.render()))
+    prompt = render_prompt(replace(_view(), open_areas=areas, agent_map=held))
 
-    assert (
-        prompt.index(areas) < prompt.index(held) < prompt.index("Scheduling playbook h0:") < prompt.index("Reply with")
-    )
+    assert prompt.index(areas) < prompt.index(held) < prompt.index("Reply with")
     assert "The agent map" not in render_prompt(replace(_view(), open_areas=areas))
 
 
@@ -286,23 +276,22 @@ def test_the_judge_of_a_session_held_to_launch_configuration_is_told_so_and_when
     assert "--no-source-changes" not in render_prompt(_view()), "a session that keeps source changes is told nothing"
 
 
-def test_a_playbook_session_s_prompt_makes_its_stall_evidence_the_one_stop_rule_for_a_stall() -> None:
-    playbook, today = (" ".join(text.split()) for text in (PLAYBOOK_JUDGE_PROMPT, JUDGE_SYSTEM_PROMPT))
+def test_the_prompt_makes_the_stall_evidence_the_one_stop_rule_for_a_stall() -> None:
+    prompt = " ".join(JUDGE_SYSTEM_PROMPT.split())
 
-    assert "stop_candidate is 1 when its stall reached the bar and nothing holds it" in playbook
-    assert "stop a branch for stalling only when it is 1" in playbook
-    assert "is a candidate to stop" not in playbook and "is a candidate to stop" in today
+    assert "stop_candidate is 1 when its stall reached the bar and nothing holds it" in prompt
+    assert "stop a branch for stalling only when it is 1" in prompt
+    assert "is a candidate to stop" not in prompt
     assert (
         f"When it reaches {STALL_TESTS}, its specialist is asked to read its brief again and reconsider its direction; "
         "that is no reason to stop it."
-    ) in playbook
-    assert "context for its stall evidence, and no reason to stop it" in playbook
-    assert "A low expected gain is no reason to stop a branch: its stall evidence is." in playbook
-    assert "the scheduler cuts the opens it does not allow" in playbook
-    assert "as many of its explore tests as the playbook's grace says" in playbook
-    assert "stranded_lead and probation: the playbook's safety envelope keeps a branch whose head leads" in playbook
-    for name in ("stop_candidate", "stall_bar", "probation", "playbook"):
-        assert name not in today
+    ) in prompt
+    assert "context for its stall evidence, and no reason to stop it" in prompt
+    assert "A low expected gain is no reason to stop a branch: its stall evidence is." in prompt
+    assert "Follow the scheduling rules below" in prompt and "the scheduler cuts the opens they do not allow" in prompt
+    assert f"a specialist branch until {SETTLED_TESTS} of its explore tests measured its candidate" in prompt
+    assert "stranded_lead and probation: the safety envelope keeps a branch whose head leads" in prompt
+    assert SCHEDULING_RULES in JUDGE_SYSTEM_PROMPT and "playbook" not in prompt.lower()
 
 
 def test_the_prompt_shows_and_explains_the_gpu_hours_and_llm_dollars_used() -> None:
@@ -329,9 +318,7 @@ def test_the_prompt_shows_and_explains_the_gpu_hours_and_llm_dollars_used() -> N
     assert "the baseline measured on the root commit included" in prompt
     assert "plus the card time any lease holds outside the tests" in prompt
     assert "or the dossier pass's cards, charged to the integration branch" in prompt
-    assert (
-        "scheduler_llm_usd is what your own calls, the patch resolver's and the rule gate's fix critic's cost" in prompt
-    )
+    assert "scheduler_llm_usd is what your own calls and the patch resolver's cost" in prompt
     assert "max_llm_usd is the specialist_llm_usd plus scheduler_llm_usd" in prompt
 
 
@@ -372,22 +359,10 @@ def test_a_branch_row_shows_what_is_known_of_its_specialist_and_a_gave_up_one_is
     assert "weigh a specialist's lost count against its progress" in prompt
 
 
-def test_the_prompt_says_a_free_slot_may_be_opened_without_a_stop() -> None:
+def test_the_prompt_leaves_a_free_slot_free_only_while_every_op_is_worked_on_or_spent() -> None:
     prose = " ".join(JUDGE_SYSTEM_PROMPT.split())
 
     assert "free_branch_slots counts the branches you may open at this call having stopped nothing" in prose
-    assert "Leaving a free slot unopened needs a reason; opening into it does not." in prose
-
-
-def test_the_prompt_says_unfocused_branches_spread_over_the_largest_ops_in_turn() -> None:
-    prose = " ".join(JUDGE_SYSTEM_PROMPT.split())
-
-    assert "briefed on the largest ops of the integration head's latest profile in turn" in prose
-
-
-def test_a_playbook_session_s_prompt_leaves_a_free_slot_free_only_while_every_op_is_worked_on_or_spent() -> None:
-    prose = " ".join(PLAYBOOK_JUDGE_PROMPT.split())
-
     assert "needs a reason; opening into it does not" not in prose
     assert (
         "When the open areas list no op because every op of the profile is worked on or spent, leave a free slot free"
@@ -399,8 +374,8 @@ def test_a_playbook_session_s_prompt_leaves_a_free_slot_free_only_while_every_op
     assert "so refill the free slots" not in prose
 
 
-def test_a_playbook_session_s_prompt_refills_unfocused_and_does_not_stop_while_no_op_is_known() -> None:
-    prose = " ".join(PLAYBOOK_JUDGE_PROMPT.split())
+def test_the_prompt_refills_unfocused_and_does_not_stop_while_no_op_is_known() -> None:
+    prose = " ".join(JUDGE_SYSTEM_PROMPT.split())
 
     assert (
         "or on none when no op shares of the integration head or a commit it builds on are known: it was not "
@@ -414,10 +389,9 @@ def test_a_playbook_session_s_prompt_refills_unfocused_and_does_not_stop_while_n
 
 
 def test_the_prompt_says_raising_k_starts_no_profile_and_a_profile_is_not_tried_again() -> None:
-    for system in (JUDGE_SYSTEM_PROMPT, PLAYBOOK_JUDGE_PROMPT):
-        prose = " ".join(system.split())
-        assert "A profile of the integration head starts only after a merge moved it as integration_moved says" in prose
-        assert "raising the integration branch's K starts none" in prose
+    prose = " ".join(JUDGE_SYSTEM_PROMPT.split())
+    assert "A profile of the integration head starts only after a merge moved it as integration_moved says" in prose
+    assert "raising the integration branch's K starts none" in prose
 
 
 def test_every_specialist_row_shows_its_focus_a_stopped_one_included() -> None:
@@ -431,24 +405,33 @@ def test_every_specialist_row_shows_its_focus_a_stopped_one_included() -> None:
 
     assert (rows["b03"]["focus"], rows["b03"]["stopped"]) == ("act_mul", "judge: flat")
     assert rows["b01"]["focus"] == "" and "focus" not in rows[INTEGRATION_BRANCH]
-    assert "a stopped branch keeps it" in " ".join(PLAYBOOK_JUDGE_PROMPT.split())
+    assert "a stopped branch keeps it" in " ".join(JUDGE_SYSTEM_PROMPT.split())
 
 
 def test_a_branch_whose_specialist_is_not_known_shows_none() -> None:
     assert not [row for row in _state(_view())["branches"] if "specialist" in row]
 
 
-def test_a_branch_row_lists_its_similar_branches_and_the_prompt_says_which_twin_to_stop() -> None:
-    twins = {"b01": (SimilarBranch("b02", 1.0, identical=True),), "b02": (SimilarBranch("b01", 1.0, identical=True),)}
+def test_a_branch_row_lists_its_own_change_and_the_prompt_says_which_of_two_alike_to_stop() -> None:
+    changes = {
+        "b01": OwnChange("c-root", ("arg --max-num-seqs=128", "env VLLM_USE_AITER=1")),
+        "b02": OwnChange("c-integration", ("env VLLM_USE_AITER=1",)),
+    }
 
-    rows = {row["branch"]: row for row in _state(_view(similar_to=twins))["branches"]}
+    rows = {row["branch"]: row for row in _state(_view(own_change=changes))["branches"]}
 
-    assert rows["b01"]["similar_to"] == [{"branch": "b02", "score": 1.0, "identical": True}]
-    assert rows[INTEGRATION_BRANCH]["similar_to"] == []
-    assert "similar_to" in JUDGE_SYSTEM_PROMPT and "identical" in JUDGE_SYSTEM_PROMPT
+    assert rows["b01"]["own_change"] == ["arg --max-num-seqs=128", "env VLLM_USE_AITER=1"]
+    assert rows["b01"]["own_change_from"] == "c-root"
+    assert rows[INTEGRATION_BRANCH]["own_change"] == [] and "own_change_from" not in rows[INTEGRATION_BRANCH]
+    assert "similar_to" not in rows["b01"]
     prose = " ".join(JUDGE_SYSTEM_PROMPT.split())
-    assert "stop the one of the pair with the lower expected_gain_pct" in prose
-    assert "their start commit or the integration commit they were re-rooted onto" in prose
+    assert (
+        "A branch's own_change lists what its head changes from the commit it last followed, own_change_from" in prose
+    )
+    assert (
+        "Two running branches with the same own_change and the same own_change_from spend twice the budget on one result"
+        in prose
+    )
 
 
 def test_the_prompt_shows_and_explains_the_events_and_how_far_each_branch_lies_behind() -> None:
@@ -471,18 +454,14 @@ def test_the_prompt_shows_and_explains_the_events_and_how_far_each_branch_lies_b
     assert "or merged a foundation fix (foundation_fix true), which merges whatever its gain" in prompt
 
 
-def test_the_prompt_makes_a_branch_behind_integration_a_stop_candidate_only_once_it_stalls() -> None:
+def test_the_prompt_makes_lying_behind_integration_no_reason_to_stop_a_branch() -> None:
     prompt = " ".join(JUDGE_SYSTEM_PROMPT.split())
 
     assert (
-        f"A branch far behind whose judged_since_commit has reached {STALL_TESTS} gains little even once merged, so "
-        "it is a candidate to stop."
+        "A branch's behind_integration_pct is how far its head's recorded value lies below the integration head's, in "
+        "percent of the root's value: context for its stall evidence, and no reason to stop it"
     ) in prompt
-    assert (
-        f"A branch whose judged_since_commit is below {STALL_TESTS} is not stalling: lying behind is no reason to "
-        "stop it"
-    ) in prompt
-    assert "a branch far behind gains little even once merged, so it is a candidate to stop" not in prompt
+    assert "gains little even once merged, so it is a candidate to stop" not in prompt
 
 
 def _lead(branch: str, lead_pct: float, commit: StrandedCommit) -> StrandedLead:
@@ -601,10 +580,10 @@ def test_prompt_shows_idle_slots_apart_from_queued_tests_and_each_branchs_own() 
     assert (rows["b01"]["tests_running"], rows["b01"]["tests_queued"]) == (1, 4)
     assert (rows["b02"]["tests_running"], rows["b02"]["tests_queued"]) == (0, 0)
     for field in ("idle_test_slots", "queued_tests", "tests_running", "tests_queued"):
-        assert field in JUDGE_SYSTEM_PROMPT and field in PLAYBOOK_JUDGE_PROMPT
+        assert field in JUDGE_SYSTEM_PROMPT
 
 
-@pytest.mark.parametrize("system", [JUDGE_SYSTEM_PROMPT, PLAYBOOK_JUDGE_PROMPT])
+@pytest.mark.parametrize("system", [JUDGE_SYSTEM_PROMPT, AGENTX_JUDGE_SYSTEM_PROMPT])
 def test_prompt_names_k_as_the_judges_lever_and_when_to_raise_or_lower_a_branchs(system: str) -> None:
     prose = " ".join(system.split())
 
@@ -627,25 +606,22 @@ def test_prompt_says_the_cold_start_is_unknown_before_the_first_one() -> None:
 def test_prompt_weighs_an_early_stop_against_the_explore_time_left() -> None:
     prose = " ".join(JUDGE_SYSTEM_PROMPT.split())
 
-    assert "refill the free slots rather than stop the session" in prose
+    assert "its slot refilled while an open area is left or no op is known, rather than stop the session" in prose
     assert "an early stop is your judgement that the time left cannot be spent at all" in prose
 
 
 @pytest.mark.parametrize(
-    ("kind", "playbook", "version"),
+    ("kind", "version"),
     [
-        (WorkloadKind.INFERENCEX, False, JUDGE_PROMPT_VERSION),
-        (WorkloadKind.INFERENCEX, True, PLAYBOOK_JUDGE_PROMPT_VERSION),
-        (WorkloadKind.AGENTX, False, AGENTX_JUDGE_PROMPT_VERSION),
-        (WorkloadKind.AGENTX, True, AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION),
-        (WorkloadKind.SCRIPTABLE, False, JUDGE_PROMPT_VERSION),
-        (WorkloadKind.SCRIPTABLE, True, PLAYBOOK_JUDGE_PROMPT_VERSION),
+        (WorkloadKind.INFERENCEX, JUDGE_PROMPT_VERSION),
+        (WorkloadKind.AGENTX, AGENTX_JUDGE_PROMPT_VERSION),
+        (WorkloadKind.SCRIPTABLE, JUDGE_PROMPT_VERSION),
     ],
 )
 def test_the_recorded_judge_prompt_version_is_that_of_the_system_prompt_the_session_is_judged_with(
-    kind: WorkloadKind, playbook: bool, version: str
+    kind: WorkloadKind, version: str
 ) -> None:
-    assert judge_prompt_version(kind, playbook=playbook) == version
+    assert judge_prompt_version(kind) == version
 
 
 def test_the_prompt_version_is_derived_from_the_prompt_text() -> None:
@@ -656,15 +632,8 @@ def test_the_prompt_version_is_derived_from_the_prompt_text() -> None:
 
     assert JUDGE_PROMPT_VERSION == hashlib.sha256(f"{JUDGE_SYSTEM_PROMPT}\n{shown}".encode()).hexdigest()[:12]
     assert (
-        PLAYBOOK_JUDGE_PROMPT_VERSION == hashlib.sha256(f"{PLAYBOOK_JUDGE_PROMPT}\n{shown}".encode()).hexdigest()[:12]
-    )
-    assert (
         AGENTX_JUDGE_PROMPT_VERSION
         == hashlib.sha256(f"{AGENTX_JUDGE_SYSTEM_PROMPT}\n{shown}".encode()).hexdigest()[:12]
-    )
-    assert (
-        AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION
-        == hashlib.sha256(f"{AGENTX_PLAYBOOK_JUDGE_PROMPT}\n{shown}".encode()).hexdigest()[:12]
     )
 
 
@@ -892,12 +861,10 @@ async def test_decide_returns_the_capped_decision_and_logs_the_exchange(tmp_path
     judge = Judge(completion, transcript, Clock(now=lambda: NOW))
 
     decision = await judge.decide(_view())
-    played = replace(_view(), playbook=H0.render())
-    await judge.decide(played)
 
     assert decision == JudgeDecision(open_count=3, k=(KOrder("b01", 2),))
-    assert seen == [(JUDGE_SYSTEM_PROMPT, render_prompt(_view())), (PLAYBOOK_JUDGE_PROMPT, render_prompt(played))]
-    row, _played = [json.loads(line) for line in transcript.read_text().splitlines()]
+    assert seen == [(JUDGE_SYSTEM_PROMPT, render_prompt(_view()))]
+    (row,) = [json.loads(line) for line in transcript.read_text().splitlines()]
     assert row["at"] == NOW and row["error"] == "" and row["prompt"] == seen[0][1]
     assert '"open": 3' in row["reply"]
 
@@ -939,10 +906,7 @@ async def test_an_unexpected_error_is_not_swallowed(tmp_path: Path) -> None:
 def test_an_agentx_session_s_judge_gets_the_agentx_system_prompt() -> None:
     agentx = _view(workload=AGENTX)
 
-    assert (system_prompt(agentx), system_prompt(replace(agentx, playbook=H0.render()))) == (
-        AGENTX_JUDGE_SYSTEM_PROMPT,
-        AGENTX_PLAYBOOK_JUDGE_PROMPT,
-    )
+    assert system_prompt(agentx) == AGENTX_JUDGE_SYSTEM_PROMPT
 
 
 def test_a_k_raise_holds_while_the_branches_k_already_sum_past_the_test_slots() -> None:
@@ -1030,38 +994,17 @@ def test_a_specialist_branch_keeps_its_grace_until_enough_of_its_explore_tests_s
     done = [_ended(branch, n) for branch in ("b02", "b04") for n in range(SETTLED_TESTS)]
     integration = [_ended(INTEGRATION_BRANCH, n) for n in range(SETTLED_TESTS)]
 
-    assert held_branches(
-        roster, (), [*early, *not_counted, *done, *integration], {}, HoldRules(NOW, SETTLED_TESTS)
-    ) == {
+    assert held_branches(roster, (), [*early, *not_counted, *done, *integration], {}, NOW) == {
         "b01": HoldReason.GRACE,
         "b05": HoldReason.GRACE,
     }
-
-
-def test_a_playbook_s_grace_holds_a_specialist_branch_for_as_many_judged_tests_as_it_says() -> None:
-    settled = [_ended("b01", n) for n in range(3)]
-
-    assert held_branches(ROSTER, (), settled, {}, HoldRules(NOW, 3)) == {"b02": HoldReason.GRACE}
-    assert held_branches(ROSTER, (), settled, {}, HoldRules(NOW, 4)) == {
-        "b01": HoldReason.GRACE,
-        "b02": HoldReason.GRACE,
-    }
-
-
-def test_the_grace_follows_the_playbook_played_now_and_is_the_settled_tests_without_one() -> None:
-    longer = Playbook("grace-8", replaced(H0, grace_tests=8).numbers, parent=H0.label)
-    play = PlaybookPlay(PlaybookChoice(longer, H0, challenger=True))
-
-    assert (session_grace(None), session_grace(play)) == (SETTLED_TESTS, 8)
-    assert play.fall_back(("stop of b01 refused for stranded_lead",))
-    assert session_grace(play) == H0.numbers.grace_tests
 
 
 @pytest.mark.parametrize("state", [{"gave_up": True}, {"judge_failed": True}])
 def test_a_branch_whose_specialist_is_out_of_service_has_no_grace(state: dict[str, bool]) -> None:
     status = replace(SpecialistStatus(running=False, crashes=3, lost=0, gave_up=False, judge_failed=False), **state)
 
-    assert held_branches(ROSTER, (), [], {"b01": status}, HoldRules(NOW, SETTLED_TESTS)) == {"b02": HoldReason.GRACE}
+    assert held_branches(ROSTER, (), [], {"b01": status}, NOW) == {"b02": HoldReason.GRACE}
 
 
 def test_a_held_branch_row_names_why_it_is_held_and_the_prompt_explains_each_reason() -> None:
@@ -1086,7 +1029,7 @@ def test_an_autonomous_branch_is_never_steered_by_the_judge_but_a_pending_confir
     gave_up = SpecialistStatus(running=False, crashes=0, lost=0, gave_up=True, judge_failed=False)
     waiting = (BranchProgress("b05", True, "c-root", "c-b05", 3, 1, 60.0, {}, pending=(CANDIDATE,)),)
 
-    held = held_branches(roster, waiting, settled, {"b04": gave_up}, HoldRules(0.0, SETTLED_TESTS))
+    held = held_branches(roster, waiting, settled, {"b04": gave_up}, 0.0)
 
     assert (held["b04"], held["b05"]) == (HoldReason.UNSTEERED, HoldReason.PENDING_CONFIRM)
     decision = JudgeDecision(k=(KOrder("b04", 2), KOrder("b05", 3)), stop=(StopOrder("b04", STOP_REASON),))
@@ -1110,16 +1053,16 @@ def test_a_repair_branch_is_held_for_its_protected_period_whatever_its_tests_rea
     settled = [_ended(branch, n) for branch in ("b01", "b02") for n in range(SETTLED_TESTS)]
     gave_up = SpecialistStatus(running=False, crashes=0, lost=0, gave_up=True, judge_failed=False)
 
-    protected = HoldRules(REPAIR_PROTECTED_SECONDS - 1, SETTLED_TESTS)
+    protected = REPAIR_PROTECTED_SECONDS - 1
     assert held_branches(roster, (), settled, {}, protected) == {"b01": HoldReason.REPAIR}
-    assert held_branches(roster, (), settled, {}, HoldRules(REPAIR_PROTECTED_SECONDS, SETTLED_TESTS)) == {}
-    assert held_branches(roster, (), settled, {"b01": gave_up}, HoldRules(0.0, SETTLED_TESTS)) == {}
+    assert held_branches(roster, (), settled, {}, REPAIR_PROTECTED_SECONDS) == {}
+    assert held_branches(roster, (), settled, {"b01": gave_up}, 0.0) == {}
 
 
 def test_a_repair_branch_still_reads_as_held_by_its_grace_while_it_has_one() -> None:
     roster = (_entry("b01", origin=BranchOrigin.REPAIR),)
 
-    assert held_branches(roster, (), [], {}, HoldRules(0.0, SETTLED_TESTS)) == {"b01": HoldReason.GRACE}
+    assert held_branches(roster, (), [], {}, 0.0) == {"b01": HoldReason.GRACE}
 
 
 CANDIDATE = PendingCandidate("b01-r7", "b01-r7-confirm", "c-b01", METRIC, 116.6, 6.04321)
@@ -1138,11 +1081,11 @@ def test_a_branch_with_a_pending_candidate_is_held_until_its_confirm_is_judged_u
     gave_up = replace(failed, gave_up=True, judge_failed=False)
     settled = [_ended(branch, n) for branch in ("b01", "b02", "b03") for n in range(SETTLED_TESTS)]
 
-    assert held_branches(roster, progress, settled, {}, HoldRules(NOW, SETTLED_TESTS)) == {
+    assert held_branches(roster, progress, settled, {}, NOW) == {
         "b01": HoldReason.PENDING_CONFIRM,
         "b04": HoldReason.GRACE,
     }
-    assert held_branches(roster, progress, settled, {"b01": failed, "b04": gave_up}, HoldRules(NOW, SETTLED_TESTS)) == {
+    assert held_branches(roster, progress, settled, {"b01": failed, "b04": gave_up}, NOW) == {
         "b04": HoldReason.PENDING_CONFIRM
     }
 

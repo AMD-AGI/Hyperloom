@@ -22,7 +22,7 @@ from hyperloom.contracts.judgement import ACCURACY_SCORE, Verdict
 from hyperloom.rulegate.decision import Action, decide
 from hyperloom.rulegate.fix_case import FIX_CASE_ID
 from hyperloom.rulegate.inferencex import GAIN_BELOW_THRESHOLD
-from hyperloom.rulegate.rules import RETRACTION_ID, ScriptableRule, lands_as_retraction
+from hyperloom.rulegate.rules import RETRACTION_ID, ScriptableRule, lands_as_retraction, retracts
 from hyperloom.rulegate.service import GateService
 from hyperloom.scheduling.integrator import not_stackable_reason
 from hyperloom.specialist.fix_check import declares_fix
@@ -132,8 +132,9 @@ async def test_a_retraction_over_the_budget_does_not_land():
     retraction = _tested(LEVEL, OVER, attachments=(AttachmentRef(RETRACTION_ID, "file", "a" * 64),))
     within = replace(retraction, result=replace(retraction.result, rounds=_rounds(LEVEL, WITHIN)))
 
-    assert not lands_as_retraction(retraction, await _settled(retraction), _rule())
-    assert lands_as_retraction(within, await _settled(within), _rule())
+    assert retracts(retraction.request) and retracts(within.request)
+    assert not lands_as_retraction(await _settled(retraction), _rule())
+    assert lands_as_retraction(await _settled(within), _rule())
 
 
 async def test_a_correctness_fix_over_the_budget_is_neither_committed_nor_forked():

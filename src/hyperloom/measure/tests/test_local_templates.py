@@ -102,10 +102,9 @@ IMAGE = {
 def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_and_credentials_do_not_own(
     launched: Launch,
 ) -> None:
-    """Every variable the container, the Pod or the operator's shell set reaches a test's runner, as it does a hosted
-    one, whatever its name. The sandbox's own search paths and home, the platform's names (a template naming one is
+    """Every variable the container, the Pod or the operator's shell set reaches a test's runner, whatever its name. The sandbox's own search paths and home, the platform's names (a template naming one is
     refused) and the card masks (an inherited one names more cards than the sandbox leased) are the sandbox's; a
-    start-up hook, a host-only input a hosted run removes once read, and a credential but ``HF_TOKEN`` are no
+    start-up hook, an input a hosting platform may set (:data:`WITHHELD_ENV_NAMES`), and a credential but ``HF_TOKEN`` are no
     test's."""
     kept = {
         **IMAGE,

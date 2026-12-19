@@ -12,7 +12,7 @@ from typing import Any
 
 import yaml
 
-from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
+from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.attachments import substitute
@@ -27,11 +27,8 @@ _PATH = "PATH"
 
 
 def _without_device_masks(cfg: dict[str, Any]) -> dict[str, Any]:
-    """``cfg`` minus its ``benchmark.envs`` device masks; a config that is not a point keeps them."""
-    try:
-        envs = BenchmarkPoint.from_document(cfg).envs
-    except BenchmarkPointError:
-        return cfg
+    """``cfg`` minus its ``benchmark.envs`` device masks; the runner refused a sheet whose points do not parse."""
+    envs = BenchmarkPoint.from_document(cfg).envs
     for key in GPU_MASK_ENV_NAMES:
         if key in envs:
             del cfg["benchmark"]["envs"][key]
@@ -45,8 +42,8 @@ class Placement:
     ``quality_reference`` is where a scriptable point that establishes its quality reference writes it.
 
     ``path`` replaces the ``PATH`` a sheet's server variables name. The sheet was rendered on the host, which put its
-    own ``PATH`` there (the render's rule: the machine's ``PATH`` wins over the shipped one); a hosted runner is another
-    machine, whose image may keep its interpreter elsewhere, so the server must start with the sandbox's ``PATH``.
+    own ``PATH`` there (the render's rule: the machine's ``PATH`` wins over the shipped one); the server must start with
+    the sandbox's ``PATH``.
     ``inherited`` (:func:`~hyperloom.measure.farm.inherited_environment`) holds the ``PATH`` the farm's executables go
     ahead of when the server variables name none.
     """

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Shared helper for the ``explore`` executor's grid runs.
+"""One measured round of a point: :func:`run_grid` materializes the round's config, runs it and records its row.
 
 Every round runs on inference_suite with the base launch its session froze (:func:`..suite.rounds.suite_route`).
 """
@@ -12,9 +12,9 @@ import asyncio
 import contextlib
 import logging
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple, NoReturn
+from typing import Any, NoReturn
 
 import yaml
 from inference_suite import stop
@@ -22,18 +22,13 @@ from inference_suite.contracts import FailedStep, RunLayout
 from inference_suite.contracts.layout import SERVER_LOG
 from inference_suite.server_log import death_excerpt
 
-from hyperloom.common.deadline import Deadline
 from hyperloom_common.secret_values import redact_secret_values
 
 from hyperloom.rounds import failure_evidence
 from ..round_stops import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
     AGENTX_EARLY_STOP_RETURNCODE,
-    PHASE_TIME_EXHAUSTED_CLASS,
-    SESSION_TIME_EXHAUSTED_CLASS,
-    SESSION_TIME_EXHAUSTED_RETURNCODE,
     STOPPED_BY_RETURNCODE,
-    STOPPED_BY_THE_RUN,
     StoppedByTheRun,
 )
 from ..workload.benchmark_runtime import apply_runtime_benchmark_overrides
@@ -49,10 +44,8 @@ from ..workload.launch_evidence import (
 )
 from ..spec_decode_pin import SpeculativeDecodingPinnedError, refuse_unpinned_speculative_change
 from hyperloom.rounds.agentx_workload import pin_mlperf_round_concurrency
-from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
-from hyperloom_common.coerce import to_str_list
+from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.launch import speculative
-from hyperloom.rounds.runtime_environment import apply_runtime_override, prepend_launch_path
 from hyperloom.common.workspace import session_dir
 from ..serving.server_argv import seal_server_argv
 from ..serving.server_lifecycle import inject_lifecycle_settings
@@ -71,7 +64,6 @@ from .grid_base import (
     VariantResult,
     apply_variant_env,
     argv_refusal,
-    importable_overlay_dir,
     pin_xdit_tool_path,
     runnable_moe_backend_args,
     variant_slot,
@@ -82,7 +74,6 @@ from hyperloom.launch.server_args import (
     dedupe_extra_server_args,
     refuse_harness_flag_change,
 )
-from .capability_probe import unsupported_capability_reason
 from .round_report import (
     _existing_log_path,
     measurement_server_log_path,
@@ -91,10 +82,8 @@ from .round_report import (
 from .variant_rows import (
     _abort_variant,
     _BenchmarkPass,
-    _Halt,
     _measured_row,
     _MeasuredVariant,
-    _not_run_skip_result,
     _RoundAttempt,
     _VariantAborted,
     _VariantFailure,
@@ -111,12 +100,9 @@ log = logging.getLogger(__name__)
 _BENCHMARK_CAP_ERROR = "benchmark_cap_error"
 
 
-# SKIP_VARIANTS: comma/whitespace patterns matched (exact or fnmatch) against ``GridVariant.name``.
-
-
 @dataclass(frozen=True)
 class GridRecipe:
-    """The base config a grid's variants are materialized from, the layer they launch on, and their target."""
+    """The base config a grid's variant is materialized from, the layer it launches on, and its target."""
 
     base_yaml_path: Path
     base: LaunchLayer = LaunchLayer()
@@ -125,17 +111,17 @@ class GridRecipe:
 
 @dataclass(frozen=True)
 class GridLaunch:
-    """How each round of a grid is launched: the server it runs on, and what the round is for.
+    """How a grid's round is launched: the server it runs on, and what the round is for.
 
-    Without ``server_lifecycle`` and ``held`` the grid holds each variant's server: a variant whose point warms up
+    Without ``server_lifecycle`` and ``held`` the grid holds the variant's server: a variant whose point warms up
     (:func:`..suite.held_test.warms_up`) is tested on one server, a discarded bench and then the measured one, and any
-    other variant in one round on a server of its own; ``measured_cold`` makes that one round of every variant, for
-    a caller whose measurements must each start on a server nothing ran on. ``port`` is the port a server the grid holds answers on,
+    other variant in one round on a server of its own; ``measured_cold`` makes that the one round, for a caller whose
+    measurement must start on a server nothing ran on. ``port`` is the port a server the grid holds answers on,
     whatever the variant's point names; without it a variant's test takes a free port, and a variant measured in one
-    round the port its point names or a free one. With ``server_lifecycle`` the caller holds the server, and each
-    variant is the one round the other fields describe. With ``held`` the caller holds a test, and the grid's one
-    variant is that round of it: the test says how the round holds the server, which seed its load draws and whether
-    it evaluates, and whether the row's launch evidence records a reused server; the caller stops the server.
+    round the port its point names or a free one. With ``server_lifecycle`` the caller holds the server, and the
+    variant is the one round the other fields describe. With ``held`` the caller holds a test, and the variant is that
+    round of it: the test says how the round holds the server, which seed its load draws and whether it evaluates, and
+    whether the row's launch evidence records a reused server; the caller stops the server.
     """
 
     server_lifecycle: dict[str, Any] | None = None
@@ -161,29 +147,6 @@ class GridLaunch:
         return not self.caller_holds_server and not self.measured_cold
 
 
-@dataclass(frozen=True)
-class GridStop:
-    """When a grid must stop: session deadline and owner, a variant's expected cost, failure policy, AgentX checkpoint.
-
-    ``phase_deadline`` bounds only a discarded warmup; a measured round completes, as a phase change awaits booking."""
-
-    session_deadline_sec: float | None = None
-    variant_expected_sec: float | None = None
-    deadline_stop: StoppedByTheRun = STOPPED_BY_THE_RUN[SESSION_TIME_EXHAUSTED_CLASS]
-    keep_going_on_failure: bool = True
-    checkpoint: AgentxCheckpoint | None = None
-    phase_deadline: Deadline | None = None
-
-    def for_warmup(self) -> GridStop:
-        """This stop with the phase deadline and its owner in place of the session's when the phase ends first."""
-        phase = self.phase_deadline
-        if phase is None or (self.session_deadline_sec is not None and self.session_deadline_sec <= phase.at):
-            return self
-        return replace(
-            self, session_deadline_sec=phase.at, deadline_stop=STOPPED_BY_THE_RUN[PHASE_TIME_EXHAUSTED_CLASS]
-        )
-
-
 def stopped_by_the_run(returncode: int | None) -> StoppedByTheRun | None:
     """Return how to record a round the run itself stopped, if it did."""
     if returncode is None:
@@ -198,35 +161,23 @@ def _invalid_measurement_error(proc: SuiteRoundExit, *, death_excerpt: str) -> R
     return RoundError(death_excerpt or "benchmark_report missing", failure_evidence.BENCHMARK_REPORT_MISSING)
 
 
-class _GridRun(NamedTuple):
-    """One grid: its variants, the recipe they derive from, how each is launched, and when it must stop."""
+@dataclass(frozen=True)
+class _GridRun:
+    """One grid: the recipe its variant derives from, how its round is launched, and the AgentX checkpoint that may
+    stop it."""
 
-    grid: list[GridVariant]
     output_root: Path
     recipe: GridRecipe
     launch: GridLaunch
-    stop: GridStop
-    rounds_per_variant: int
+    checkpoint: AgentxCheckpoint | None
 
 
-def _variant_tag(run: _GridRun, at: _VariantSlot) -> str:
-    return f"{at.idx + 1}/{len(run.grid)} name={at.variant.name}"
-
-
-def _abort_on_round_stop(
-    run: _GridRun,
-    stopped: StoppedByTheRun,
-    attempt: _RoundAttempt,
-    *,
-    round_label: str,
-) -> NoReturn:
-    if attempt.returncode == SESSION_TIME_EXHAUSTED_RETURNCODE:
-        stopped = run.stop.deadline_stop
+def _abort_on_round_stop(stopped: StoppedByTheRun, attempt: _RoundAttempt, *, round_label: str) -> NoReturn:
     at = attempt.at
     runtime_sec = round(max(0.0, time.time() - attempt.started_unix), 2)
     log.warning(
         "grid_runner: variant %s %s round reaped after %.1fs: %s; recorded as skipped, not failed",
-        _variant_tag(run, at),
+        at.variant.name,
         round_label,
         runtime_sec,
         stopped.interrupted,
@@ -239,57 +190,23 @@ def _abort_on_round_stop(
         variant_name=at.variant.name,
         error_class=stopped.error_class,
         error_summary=f"{stopped.interrupted}; {teardown}",
-        extra_args=at.variant.extra_server_args,
     )
-    ends_the_batch = stopped.ends_the_batch
     raise _VariantAborted(
         VariantResult(
             name=at.variant.name,
-            extra_server_args=at.variant.extra_server_args,
-            extra_envs=dict(at.variant.extra_envs),
             status="skipped",
             returncode=attempt.returncode,
             runtime_sec=runtime_sec,
             error=stopped.interrupted,
             error_class=stopped.error_class,
             server_log_path=measurement_server_log_path(attempt.server_log, slot=at.path),
-            note=at.variant.note,
             nonfatal_warnings=[f"server_survived_teardown:{pid}" for pid in attempt.server_survivors],
             granted_cap_sec=at.benchmark_timeout_sec,
-        ),
-        halt=_Halt.STOP if ends_the_batch else _Halt.ON_FAILURE,
-        abandoned=stopped if ends_the_batch else None,
+        )
     )
 
 
-def _abandon_rest_of_grid(run: _GridRun, at: _VariantSlot) -> NoReturn:
-    stop = run.stop.deadline_stop
-    raise _VariantAborted(_not_run_skip_result(at.variant, stop), halt=_Halt.STOP, abandoned=stop)
-
-
-def _warn_budget_cannot_admit(run: _GridRun, idx: int, *, rounds_left: int, spent_on: str) -> bool:
-    """Warn when the session budget can no longer admit ``rounds_left`` rounds, and say whether it can."""
-    if run.stop.session_deadline_sec is None:
-        return False
-    remaining_sec = run.stop.session_deadline_sec - time.monotonic()
-    required_sec = (
-        float(run.stop.variant_expected_sec) * rounds_left if run.stop.variant_expected_sec is not None else None
-    )
-    if remaining_sec > 0 and (required_sec is None or remaining_sec >= required_sec):
-        return False
-    log.warning(
-        "grid_runner: %.0fs left cannot admit this variant's %d remaining round(s) "
-        "(expected_sec=%s, spent on: %s); skipping %d remaining variant(s)",
-        max(0.0, remaining_sec),
-        rounds_left,
-        required_sec,
-        spent_on,
-        len(run.grid) - idx,
-    )
-    return True
-
-
-async def _run_round(run: _GridRun, at: _VariantSlot, label: str, bench_round: GridRound) -> SuiteRoundExit:
+async def _run_round(at: _VariantSlot, label: str, bench_round: GridRound) -> SuiteRoundExit:
     """Run one benchmark pass of the variant at ``at``."""
     unset = frozenset(at.variant.unset_envs)
     try:
@@ -298,7 +215,7 @@ async def _run_round(run: _GridRun, at: _VariantSlot, label: str, bench_round: G
     except SuiteRoundRefused as exc:
         log.warning(
             "grid_runner: variant %s %s round refused before it ran: %s",
-            _variant_tag(run, at),
+            at.variant.name,
             label,
             exc,
             exc_info=True,
@@ -323,18 +240,6 @@ def _sweep_stale_aiter_locks() -> None:
         log.debug("grid_runner: aiter lock sweep swallowed: %r", exc)
 
 
-def _refuse_unsupported_capability(run: _GridRun, at: _VariantSlot) -> None:
-    reason = unsupported_capability_reason(at.variant)
-    if not reason:
-        return
-    log.warning(
-        "grid_runner: variant %s aborted: capability_unsupported: %s",
-        _variant_tag(run, at),
-        reason,
-    )
-    _abort_variant(at, _VariantFailure(speculative.CAPABILITY_UNSUPPORTED, reason))
-
-
 async def _variant_yaml_or_abort(run: _GridRun, at: _VariantSlot) -> Path:
     """Materialize this variant's point YAML in its slot, or end the variant on the build error."""
     try:
@@ -349,7 +254,7 @@ async def _variant_yaml_or_abort(run: _GridRun, at: _VariantSlot) -> Path:
         error_class = getattr(exc, "error_class", failure_evidence.YAML_BUILD_ERROR)
         log.warning(
             "grid_runner: variant %s aborted: %s: %r",
-            _variant_tag(run, at),
+            at.variant.name,
             error_class,
             exc,
             exc_info=True,
@@ -357,19 +262,18 @@ async def _variant_yaml_or_abort(run: _GridRun, at: _VariantSlot) -> Path:
         _abort_variant(at, _VariantFailure(error_class, repr(exc), f"{error_class}: {exc!r}"))
 
 
-def _variant_cap_or_abort(run: _GridRun, at: _VariantSlot, cfg_path: Path) -> float:
+def _variant_cap_or_abort(at: _VariantSlot, cfg_path: Path) -> float:
     """Size the hard cap this variant's config is granted, or end the variant on the sizing error.
 
-    The cap is sized from the composed env, so an unreadable workload pin in one
-    variant's config is that variant's failure: the rungs already measured keep their
-    rows and the grid runs on.
+    The cap is sized from the composed env, so an unreadable workload pin in the variant's config is the variant's
+    failure.
     """
     try:
         return composed_benchmark_timeout_sec(cfg_path)
     except Exception as exc:  # re-raised as _VariantAborted by _abort_variant
         log.warning(
             "grid_runner: variant %s aborted: %s: %r",
-            _variant_tag(run, at),
+            at.variant.name,
             _BENCHMARK_CAP_ERROR,
             exc,
             exc_info=True,
@@ -382,34 +286,32 @@ async def _prepare_variant_rounds(run: _GridRun, at: _VariantSlot) -> _VariantRo
     return _VariantRounds(
         cfg_path,
         run.launch.discards_a_warmup and warms_up(cfg_path),
-        _variant_cap_or_abort(run, at, cfg_path),
+        _variant_cap_or_abort(at, cfg_path),
     )
 
 
-async def _run_warmup_round(run: _GridRun, at: _VariantSlot, rounds: _VariantRounds, test: HeldTest) -> float | None:
+async def _run_warmup_round(at: _VariantSlot, rounds: _VariantRounds, test: HeldTest) -> float | None:
     """Run and discard the bench that boots ``test``'s server, so the measured round starts on a warm one."""
     warmup_slot = at.path / WARMUP_ROUND_DIR
     started_unix = time.time()
     proc = await _run_round(
-        run,
         at,
         "warmup",
         GridRound(
             config_path=rounds.cfg_path,
             output_dir=warmup_slot,
             timeout_sec=rounds.benchmark_timeout_sec,
-            session_deadline_sec=run.stop.session_deadline_sec,
             held=HeldPass(test, RoundPurpose.WARMUP),
         ),
     )
     stopped = stopped_by_the_run(proc.returncode)
     if stopped is not None:
         attempt = _RoundAttempt(at, proc.returncode, started_unix, warmup_slot / SERVER_LOG, test.stop())
-        _abort_on_round_stop(run, stopped, attempt, round_label="warmup")
-    return _warmup_throughput(run, at, _BenchmarkPass(proc, started_unix), test)
+        _abort_on_round_stop(stopped, attempt, round_label="warmup")
+    return _warmup_throughput(at, _BenchmarkPass(proc, started_unix), test)
 
 
-def _warmup_throughput(run: _GridRun, at: _VariantSlot, pass_: _BenchmarkPass, test: HeldTest) -> float | None:
+def _warmup_throughput(at: _VariantSlot, pass_: _BenchmarkPass, test: HeldTest) -> float | None:
     """The throughput the warmup pass measured, or stop ``test``'s server and end the variant when it measured none."""
     warmup_slot = at.path / WARMUP_ROUND_DIR
     workspace = pass_.proc.run_dir
@@ -433,7 +335,7 @@ def _warmup_throughput(run: _GridRun, at: _VariantSlot, pass_: _BenchmarkPass, t
     )
     log.warning(
         "grid_runner: variant %s aborted: %s (rc=%s): %s",
-        _variant_tag(run, at),
+        at.variant.name,
         found.error_class,
         returncode,
         found.summary[:200],
@@ -452,14 +354,6 @@ def _warmup_throughput(run: _GridRun, at: _VariantSlot, pass_: _BenchmarkPass, t
     )
 
 
-def _log_variant_banner(run: _GridRun, at: _VariantSlot) -> None:
-    log.info(
-        "grid_runner: variant %s args=%s",
-        _variant_tag(run, at),
-        at.variant.extra_server_args,
-    )
-
-
 async def _run_measured_round(
     run: _GridRun, at: _VariantSlot, rounds: _VariantRounds, test: HeldTest | None
 ) -> _BenchmarkPass:
@@ -473,7 +367,6 @@ async def _run_measured_round(
     started_unix = time.time()
     try:
         proc = await _run_round(
-            run,
             at,
             "benchmark",
             GridRound(
@@ -481,10 +374,9 @@ async def _run_measured_round(
                 output_dir=at.path,
                 timeout_sec=rounds.benchmark_timeout_sec,
                 server_already_ready=run.launch.server_already_ready,
-                session_deadline_sec=run.stop.session_deadline_sec,
                 warmup=run.launch.warmup_round,
                 boot_only=run.launch.lifecycle_boot_only,
-                checkpoint=run.stop.checkpoint,
+                checkpoint=run.checkpoint,
                 held=held,
                 port=run.launch.port,
             ),
@@ -502,11 +394,10 @@ def _stop_variant_server(run: _GridRun, at: _VariantSlot, test: HeldTest | None)
 
 
 def _abort_on_early_stop(at: _VariantSlot, round_: _BenchmarkPass) -> NoReturn:
-    # A verdict rather than a failure, so the grid goes on to the next variant.
     ruling = read_checkpoint(at.path) or {}
     _abort_variant(
         at,
-        _VariantFailure(AGENTX_EARLY_STOP_ERROR_CLASS, checkpoint_summary(ruling), halt=_Halt.CONTINUE),
+        _VariantFailure(AGENTX_EARLY_STOP_ERROR_CLASS, checkpoint_summary(ruling)),
         returncode=round_.proc.returncode,
         runtime_sec=round(max(0.0, time.time() - round_.started_unix), 2),
         server_log_path=_existing_log_path(at.path / SERVER_LOG),
@@ -514,14 +405,14 @@ def _abort_on_early_stop(at: _VariantSlot, round_: _BenchmarkPass) -> NoReturn:
     )
 
 
-def _refuse_reaped_round(run: _GridRun, at: _VariantSlot, round_: _BenchmarkPass) -> None:
+def _refuse_reaped_round(at: _VariantSlot, round_: _BenchmarkPass) -> None:
     returncode = round_.proc.returncode
     if returncode == AGENTX_EARLY_STOP_RETURNCODE:
         _abort_on_early_stop(at, round_)
     stopped = stopped_by_the_run(returncode)
     if stopped is not None:
         attempt = _RoundAttempt(at, returncode, round_.started_unix, at.path / SERVER_LOG, round_.server_survivors)
-        _abort_on_round_stop(run, stopped, attempt, round_label="measured")
+        _abort_on_round_stop(stopped, attempt, round_label="measured")
 
 
 def _round_warnings(measurement: dict[str, Any], measured: _MeasuredVariant) -> list[str]:
@@ -532,7 +423,7 @@ def _round_warnings(measurement: dict[str, Any], measured: _MeasuredVariant) -> 
     return warnings
 
 
-def _abort_on_failed_round(run: _GridRun, at: _VariantSlot, outcome: _VariantOutcome) -> NoReturn:
+def _abort_on_failed_round(at: _VariantSlot, outcome: _VariantOutcome) -> NoReturn:
     returncode = outcome.measured.round.proc.returncode
     workspace = outcome.measured.round.proc.run_dir
     server_log = at.path / SERVER_LOG
@@ -543,18 +434,14 @@ def _abort_on_failed_round(run: _GridRun, at: _VariantSlot, outcome: _VariantOut
         found = RoundError(failure_evidence.with_failure_hint(step_class, found.summary), step_class)
     log.warning(
         "grid_runner: variant %s aborted: %s (rc=%s): %s",
-        _variant_tag(run, at),
+        at.variant.name,
         found.error_class,
         returncode,
         found.summary[:200],
     )
     _abort_variant(
         at,
-        _VariantFailure(
-            found.error_class,
-            found.summary,
-            halt=_Halt.ON_FAILURE if returncode != 0 else _Halt.CONTINUE,
-        ),
+        _VariantFailure(found.error_class, found.summary),
         workspace=str(workspace),
         report_path=str(RunLayout(workspace).report),
         raw_result_path=outcome.measurement.get("raw_result_path"),
@@ -577,7 +464,7 @@ def _variant_row(run: _GridRun, at: _VariantSlot, measured: _MeasuredVariant) ->
     # whatever the session grades accuracy against. A round the run stopped never gets here.
     eval_failed = measured.round.in_held_test and measurement.get("failed_step") == FailedStep.EVAL_FAILED.value
     if not round_succeeded(measurement) or eval_failed:
-        _abort_on_failed_round(run, at, outcome)
+        _abort_on_failed_round(at, outcome)
     return _measured_row(at, outcome)
 
 
@@ -585,8 +472,6 @@ def _unmeasured_row(at: _VariantSlot, outcome: _VariantOutcome, launch: GridLaun
     workspace = outcome.measured.round.proc.run_dir
     return VariantResult(
         name=at.variant.name,
-        extra_server_args=at.variant.extra_server_args,
-        extra_envs=dict(at.variant.extra_envs),
         status="succeeded",
         workspace=str(workspace),
         report_path=str(RunLayout(workspace).report),
@@ -598,81 +483,54 @@ def _unmeasured_row(at: _VariantSlot, outcome: _VariantOutcome, launch: GridLaun
 
 
 async def _measure_variant(run: _GridRun, at: _VariantSlot) -> VariantResult:
-    """Measure one variant and return its row, or raise :class:`_VariantAborted` carrying why it has none."""
-    _refuse_unsupported_capability(run, at)
+    """Measure the variant and return its row, or raise :class:`_VariantAborted` carrying why it has none."""
     rounds = await _prepare_variant_rounds(run, at)
     # Composition is what names the grant, so the slot only carries one from here on: every row built
-    # below publishes the cap this variant's rounds were held to, and every row built above publishes
-    # none, because no round of this variant was ever granted time.
+    # below publishes the cap the variant's rounds were held to, and every row built above publishes
+    # none, because no round of the variant was ever granted time.
     at = at._replace(benchmark_timeout_sec=rounds.benchmark_timeout_sec)
-    warm_run = run._replace(stop=run.stop.for_warmup())
     with contextlib.ExitStack() as server:
         # A variant that warms up is tested on one server, which leaving this block stops however its rounds ended.
         test = server.enter_context(HeldTest(at.path, port=run.launch.port)) if rounds.warms_up else None
-        warmup_tput = None if test is None else await _run_warmup_round(warm_run, at, rounds, test)
-        _log_variant_banner(run, at)
-        # The setup and warmup above are under no cap of the measured round, so the budget admitted at the top of the
-        # loop may no longer be there.
-        spent_on = "this variant's setup and warmup"
-        if _warn_budget_cannot_admit(run, at.idx, rounds_left=1, spent_on=spent_on):
-            _abandon_rest_of_grid(run, at)
+        warmup_tput = None if test is None else await _run_warmup_round(at, rounds, test)
+        log.info("grid_runner: variant %s", at.variant.name)
         round_ = await _run_measured_round(run, at, rounds, test)
-    _refuse_reaped_round(run, at, round_)
+    _refuse_reaped_round(at, round_)
     return _variant_row(run, at, _MeasuredVariant(rounds, round_, warmup_tput))
 
 
 async def run_grid(
     *,
-    grid: list[GridVariant],
+    variant: GridVariant,
     output_root: Path,
     recipe: GridRecipe,
     launch: GridLaunch = GridLaunch(),
-    stop: GridStop = GridStop(),
-) -> list[VariantResult]:
-    """Execute variants; ``stop.deadline_stop`` names the owner of the supplied deadline.
+    checkpoint: AgentxCheckpoint | None = None,
+) -> VariantResult:
+    """Run ``variant``'s round of ``recipe`` below ``output_root`` and return its row; ``checkpoint`` stops an AgentX
+    round that trails its reference.
 
-    ``launch.ready_server_log`` is the log of the caller's ready server, measured when no variant log exists.
+    ``launch.ready_server_log`` is the log of the caller's ready server, measured when the variant left no log.
     """
-    # Admission precedes a variant's config, which is what says whether this host can hold its server for a
-    # discarded bench: a default launch of a point not measured once is admitted for that bench too.
-    admits_warmup = launch.discards_a_warmup and not read_benchmark_point(recipe.base_yaml_path).measured_once
-    # This function names the working directory, so it creates it: callers and the per-variant config writer both
-    # happen to create it first today, and neither is a contract.
+    # This function names the working directory, so it creates it: callers and the config writer both happen to
+    # create it first today, and neither is a contract.
     output_root.mkdir(parents=True, exist_ok=True)
     _sweep_stale_aiter_locks()
-    run = _GridRun(
-        grid=grid,
-        output_root=output_root,
-        recipe=recipe,
-        launch=launch,
-        stop=stop,
-        rounds_per_variant=1 + (1 if admits_warmup else 0),
-    )
-    results: list[VariantResult] = []
-    for i, variant in enumerate(grid):
-        at = _VariantSlot(i, variant, variant_slot(output_root, i, variant.name))
-        try:
-            if _warn_budget_cannot_admit(
-                run, i, rounds_left=run.rounds_per_variant, spent_on="the variants before this one"
-            ):
-                _abandon_rest_of_grid(run, at)
-            results.append(await _measure_variant(run, at))
-        except _VariantAborted as abort:
-            results.append(abort.result)
-            if abort.abandoned is not None:
-                results.extend(_not_run_skip_result(rest, abort.abandoned) for rest in grid[i + 1 :])
-            if abort.halt is _Halt.STOP or (abort.halt is _Halt.ON_FAILURE and not stop.keep_going_on_failure):
-                break
+    run = _GridRun(output_root=output_root, recipe=recipe, launch=launch, checkpoint=checkpoint)
+    at = _VariantSlot(variant, variant_slot(output_root, variant.name))
+    try:
+        result = await _measure_variant(run, at)
+    except _VariantAborted as abort:
+        result = abort.result
     held_reuses_server = launch.held is not None and launch.held.reuses_server
     await asyncio.to_thread(
-        _attach_grid_launch_evidence,
-        results,
-        grid=grid,
-        output_root=output_root,
+        _attach_launch_evidence,
+        result,
+        slot=at.path,
         caller_reused_ready_server=launch.server_already_ready or held_reuses_server,
         ready_server_log=launch.ready_server_log,
     )
-    return results
+    return result
 
 
 def teardown_variant_server(slot: Path) -> list[int]:
@@ -683,42 +541,37 @@ def teardown_variant_server(slot: Path) -> list[int]:
     return list(stop(slot).survivors)
 
 
-def _attach_grid_launch_evidence(
-    results: list[VariantResult],
+def _attach_launch_evidence(
+    result: VariantResult,
     *,
-    grid: list[GridVariant],
-    output_root: Path,
+    slot: Path,
     caller_reused_ready_server: bool,
     ready_server_log: str | None = None,
 ) -> None:
-    """Persist declared and observed launch evidence for each grid result."""
-    for idx, result in enumerate(results):
-        if idx >= len(grid):
-            break
-        if result.status == "skipped" or result.error_class in {  # skipped or refused: never launched a measurement
-            speculative.CAPABILITY_UNSUPPORTED,
-            failure_evidence.YAML_BUILD_ERROR,
-            _BENCHMARK_CAP_ERROR,
-            SpeculativeDecodingPinnedError.error_class,
-            ServerArgvInvalidError.error_class,
-        }:
-            continue
-        slot = variant_slot(output_root, idx, grid[idx].name)
-        config_path = slot / VARIANT_CONFIG_FILE
-        workspace = Path(result.workspace) if result.workspace else None
-        primary_log = Path(result.server_log_path) if result.server_log_path else slot / SERVER_LOG
-        actual_log = measurement_server_log_path(primary_log, workspace, slot=slot)
-        if not actual_log and ready_server_log:
-            actual_log = _existing_log_path(Path(ready_server_log))
-        result.server_log_path = actual_log
-        evidence = build_launch_evidence(
-            RequestedLaunch(config_path, session_framework()),
-            actual_server_log=actual_log,
-            slot=slot,
-            caller_reused_ready_server=caller_reused_ready_server,
-        )
-        result.launch_evidence = evidence
-        result.launch_evidence_path = persist_measurement_evidence(evidence, actual_server_log=actual_log, slot=slot)
+    """Persist the declared and observed launch evidence of the variant's row."""
+    if result.status == "skipped" or result.error_class in {  # skipped or refused: never launched a measurement
+        speculative.CAPABILITY_UNSUPPORTED,
+        failure_evidence.YAML_BUILD_ERROR,
+        _BENCHMARK_CAP_ERROR,
+        SpeculativeDecodingPinnedError.error_class,
+        ServerArgvInvalidError.error_class,
+    }:
+        return
+    config_path = slot / VARIANT_CONFIG_FILE
+    workspace = Path(result.workspace) if result.workspace else None
+    primary_log = Path(result.server_log_path) if result.server_log_path else slot / SERVER_LOG
+    actual_log = measurement_server_log_path(primary_log, workspace, slot=slot)
+    if not actual_log and ready_server_log:
+        actual_log = _existing_log_path(Path(ready_server_log))
+    result.server_log_path = actual_log
+    evidence = build_launch_evidence(
+        RequestedLaunch(config_path, session_framework()),
+        actual_server_log=actual_log,
+        slot=slot,
+        caller_reused_ready_server=caller_reused_ready_server,
+    )
+    result.launch_evidence = evidence
+    result.launch_evidence_path = persist_measurement_evidence(evidence, actual_server_log=actual_log, slot=slot)
 
 
 __all__ = [
@@ -750,7 +603,7 @@ def build_variant_yaml(
     bench = cfg["benchmark"]
     if point.agentx:
         path = materialize_grid_variant(
-            recipe.base_yaml_path, variant, output_subdir, model_path=target.model_path, base=base
+            recipe.base_yaml_path, variant.unset_envs, output_subdir, model_path=target.model_path, base=base
         )
         return path if server_lifecycle is None else _hold_server(path, server_lifecycle)
     replacing = str(base.args_mode).strip().lower() == "replace"
@@ -759,7 +612,6 @@ def build_variant_yaml(
         model_path=target.model_path,
         gpu_type=target.gpu_type,
         benchmark_script=target.benchmark_script,
-        conc=variant_conc(variant),
     )
     extra_args_env = server_args_env_name(point.framework)
 
@@ -768,35 +620,19 @@ def build_variant_yaml(
     base_args = compose_server_args(
         inherited_args=inherited, base_extra_args=base.extra_server_args, remove_args=base_remove
     )
-    combined = compose_server_args(
-        inherited_args=inherited,
-        base_extra_args=base.extra_server_args,
-        variant_extra_args=variant.extra_server_args,
-        remove_args=to_str_list(base_remove) + to_str_list(getattr(variant, "remove_args", [])),
-        args_mode=getattr(variant, "args_mode", "append"),
-    )
     combined = runnable_moe_backend_args(
-        combined, args_env=extra_args_env, model_path=target.model_path, variant=variant
+        base_args, args_env=extra_args_env, model_path=target.model_path, variant=variant
     )
     if combined:
         envs[extra_args_env] = dedupe_extra_server_args(combined)
-    elif extra_args_env in envs or variant.args_mode == "replace" or base.args_mode == "replace":
+    elif extra_args_env in envs or base.args_mode == "replace":
         envs[extra_args_env] = ""
     base_envs = apply_variant_env(envs, variant, base.extra_envs, base.unset_envs)
     pin_mlperf_round_concurrency(envs)
-    # The three AgentX bounds took this rung's CONC through ``variant_conc`` above, not through this merge: raising
-    # the client's grace alone would make the round wait inside a cap that did not move with it.
-    if _overlay := importable_overlay_dir(variant):
-        prepend_launch_path(envs, "PYTHONPATH", _overlay)
-
-    # Attempt runtime override: inject path_prefix/pythonpath_prefix/framework_bin etc. into benchmark.envs so the
-    # server subprocess resolves the attempt runtime.
-    if _rt_override := getattr(variant, "runtime_override", None):
-        apply_runtime_override(envs, _rt_override)
     refuse_unpinned_speculative_change(base_args, base_envs, combined, envs)
     # The carrier as the server will read it: deduped at composition, then a variant's own env layer may replace it.
     refuse_harness_flag_change(dedupe_extra_server_args(base_args), envs.get(extra_args_env, ""))
-    # ``envs`` is the launch's environment, TP included; the AgentX branch meets it in ``materialize_variant``.
+    # ``envs`` is the launch's environment, TP included; the AgentX branch meets it in ``materialize_grid_variant``.
     speculative.refuse_unrunnable_speculative_stack(combined, bench, envs=envs, model_path=target.model_path)
 
     pin_xdit_tool_path(envs, point.framework)
@@ -819,13 +655,3 @@ def _hold_server(path: Path, server_lifecycle: dict[str, Any]) -> Path:
     inject_lifecycle_settings(cfg["benchmark"], server_lifecycle)
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     return path
-
-
-def variant_conc(variant: Any) -> int | None:
-    """The concurrency a variant will run at, or ``None`` when it names none."""
-    raw = (getattr(variant, "extra_envs", None) or {}).get("CONC")
-    try:
-        conc = int(raw)
-    except (TypeError, ValueError):
-        return None
-    return conc if conc > 0 else None

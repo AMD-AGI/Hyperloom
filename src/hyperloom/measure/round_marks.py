@@ -16,26 +16,19 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
 import yaml
 
-from hyperloom.common.outside_facts import SGLANG_CUDA_GRAPH_CAPTURE_END
 from hyperloom.measure import log_causes
 from hyperloom.measure.failures import StepFailure
 from hyperloom.measure.boot_watch import read_ready_stamp
 from hyperloom.measure.hosted_live import finite_number
 from hyperloom.measure.phases import (
     ACCURACY_EVAL,
-    BOOT_COMPILE,
-    BOOT_GRAPHS,
-    BOOT_OTHER,
-    BOOT_WEIGHTS,
     CLIENT_START,
     MEASURED,
     ROUND,
@@ -52,11 +45,9 @@ __all__ = [
     "ROLE_EVAL",
     "ROLE_MEASURE",
     "ROLE_WARMUP",
-    "BootParts",
     "Boundary",
     "RoundShape",
     "RunMarks",
-    "boot_parts",
     "read_runs",
     "round_boundaries",
     "died_in_profile_window",
@@ -80,26 +71,9 @@ _PROFILE_OPEN, _PROFILE_CLOSE = "profile_open", "profile_close"
 #: The control request that ends a profile window, as inference_suite's ``profile.inject`` names it.
 _STOP_PROFILE = "/stop_profile"
 _MIB = 1 << 20
-#: A boot is in the first bytes of a server's log, and a log of a long test is large.
-_LOG_HEAD_BYTES = 8 * _MIB
 #: How much of the end of a server log is read for its last line.
 _LOG_END_BYTES = 64 * 1024
 _KV_MAX_BYTES = 64 * _MIB
-_SECONDS = r"(\d+(?:\.\d+)?)"
-_WEIGHTS_PATTERNS = (
-    re.compile(rf"Loading weights took {_SECONDS} seconds"),
-    re.compile(rf"Model loading took .*? and {_SECONDS} seconds"),
-)
-_COMPILE_PATTERNS = (re.compile(rf"torch\.compile takes {_SECONDS} s in total"),)
-_GRAPH_PATTERNS = (
-    re.compile(SGLANG_CUDA_GRAPH_CAPTURE_END),
-    re.compile(rf"Graph capturing finished in {_SECONDS} secs?"),
-)
-#: SGLang states when it starts and ends loading the weights, not how long it took; each line begins with its time.
-_STAMP = r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[^\]]*\]"
-_LOAD_BEGIN = re.compile(rf"{_STAMP} Load weight begin")
-_LOAD_END = re.compile(rf"{_STAMP} Load weight end")
-_STAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 class Boundary(NamedTuple):
@@ -107,23 +81,6 @@ class Boundary(NamedTuple):
 
     name: str
     at: float
-
-
-@dataclass(frozen=True)
-class BootParts:
-    """The seconds of a server's boot the engine's own log accounts for; ``None`` for a part the log does not say."""
-
-    weights_load: float | None = None
-    compile: float | None = None
-    graph_capture: float | None = None
-
-    def known(self) -> list[tuple[str, float]]:
-        pairs = (
-            (BOOT_WEIGHTS, self.weights_load),
-            (BOOT_COMPILE, self.compile),
-            (BOOT_GRAPHS, self.graph_capture),
-        )
-        return [(name, seconds) for name, seconds in pairs if seconds is not None]
 
 
 @dataclass(frozen=True)
@@ -212,42 +169,6 @@ def _kv_instants(path: Path, since: float) -> tuple[dict[str, float], float | No
     return instants, written if written >= since else None
 
 
-def boot_parts(server_log: Path) -> BootParts:
-    """The parts of a boot the head of ``server_log`` accounts for (the longest mention of each: ranks boot in parallel)."""
-    try:
-        with server_log.open("rb") as handle:
-            text = handle.read(_LOG_HEAD_BYTES).decode(_UTF8, errors="replace")
-    except OSError:
-        return BootParts()
-    weights = _longest(text, _WEIGHTS_PATTERNS)
-    if weights is None:
-        weights = _sglang_weights_seconds(text)
-    return BootParts(weights, _longest(text, _COMPILE_PATTERNS), _longest(text, _GRAPH_PATTERNS))
-
-
-def _longest(text: str, patterns: Sequence[re.Pattern[str]]) -> float | None:
-    found = [float(match.group(1)) for pattern in patterns for match in pattern.finditer(text)]
-    return max(found, default=None)
-
-
-def _sglang_weights_seconds(text: str) -> float | None:
-    begins, ends = _LOAD_BEGIN.findall(text), _LOAD_END.findall(text)
-    try:
-        spans = [_seconds_between(begin, end) for begin, end in zip(begins, ends)]
-    except ValueError:
-        return None
-    return max(spans, default=None)
-
-
-def _seconds_between(begin: str, end: str) -> float:
-    """Both instants are in the log's own zone, so only their difference means anything; UTC makes it exact."""
-    return (_parsed(end) - _parsed(begin)).total_seconds()
-
-
-def _parsed(text: str) -> datetime:
-    return datetime.strptime(text, _STAMP_FORMAT).replace(tzinfo=timezone.utc)
-
-
 # -- the boundaries -----------------------------------------------------------------------------------------------------
 
 
@@ -281,7 +202,7 @@ def _run_boundaries(run: RunMarks, shape: RoundShape, client: str) -> list[Bound
     evaluation from the start. An AgentX measured run is split at its client's own phases when its measured phase began;
     any other measured run is measured up to its evaluation.
     """
-    boundaries = _boot_boundaries(run) if run.boot_seconds > 0 else []
+    boundaries = [Boundary(SERVER_BOOT, run.ready - run.boot_seconds)] if run.boot_seconds > 0 else []
     if shape.agentx and client == MEASURED and run.client_measured_at is not None:
         steps = [
             Boundary(CLIENT_START, run.ready),
@@ -293,26 +214,6 @@ def _run_boundaries(run: RunMarks, shape: RoundShape, client: str) -> list[Bound
     boundaries.append(Boundary(client, run.ready))
     if run.eval_at is not None and client != ACCURACY_EVAL:
         boundaries.append(Boundary(ACCURACY_EVAL, run.eval_at))
-    return boundaries
-
-
-def _boot_boundaries(run: RunMarks) -> list[Boundary]:
-    """The boot of a run: one phase, or, when the engine's log says what part of it each took, its parts in the order an
-    engine does them (what the log does not say first, then the weights, the compile, the graphs)."""
-    spawned = run.ready - run.boot_seconds
-    known = boot_parts(RunLayout(run.directory).server_log).known()
-    if not known:
-        return [Boundary(SERVER_BOOT, spawned)]
-    left, parts = run.boot_seconds, []
-    for name, seconds in known:
-        taken = min(seconds, left)
-        left -= taken
-        parts.append((name, taken))
-    steps = ([(BOOT_OTHER, left)] if left > 0 else []) + parts
-    boundaries, at = [], spawned
-    for name, seconds in steps:
-        boundaries.append(Boundary(name, at))
-        at += seconds
     return boundaries
 
 

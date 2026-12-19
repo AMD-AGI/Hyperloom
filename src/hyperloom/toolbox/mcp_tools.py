@@ -3,32 +3,30 @@
 
 """What a specialist can call on the campaign's MCP service: tests, results, the queue, the blackboard.
 
-:func:`register_specialist_tools` puts the specialist-scoped tools on a :class:`~hyperloom.hosted.mcp_server.McpServer`
+:func:`register_specialist_tools` puts the specialist-scoped tools on a :class:`~hyperloom.mcp.server.McpServer`
 and :class:`McpSpecialistTokens` issues and revokes the token each specialist gets. Every handler takes the branch from the token and never
 from the arguments, so a specialist submits, cancels, claims, logs and reads its test results for its own branch
 only, but for a profile test, which every branch reads, as it does a baseline test of a session whose server is built
 from its checkout; the blackboard's search and record reads are shared across branches, as the blackboard contract has
 them:
 
-* ``submit_test``, ``test_result``, ``cancel_test`` and ``queue_state`` go through the toolbox interface;
-* ``wait_test`` blocks on one test of the branch until its record says it is over or the wait runs out, and then
-  reports how far it has got (the toolbox's ``progress``);
+* ``submit_test``, ``cancel_test`` and ``queue_state`` go through the toolbox interface;
+* ``wait_test`` reads one test of the branch: it answers the test's record at once when it is over, else blocks until
+  it is or the wait runs out, and then reports how far it has got (the toolbox's ``progress``);
 * ``start_analysis`` starts one of the analysis tools the toolbox serves (``trace``, ``knob_tune``, ...:
   its :attr:`~.analysis.AnalysisStarter.analysis_tools`, which the tool's schema and description list, no more) on the
   branch's head commit (an :class:`~.analysis.AnalysisStarter`, the real toolbox);
 * ``analysis_result``, served with an analysis tool, reads the result record of a job of the branch from the toolbox,
   in pages when it is over :data:`ANALYSIS_RESULT_MAX_CHARS`: the inbox carries a job's summary, and a specialist's
   sandbox does not show the toolbox's files;
-* ``poll_inbox`` reads the branch's inbox, one page at a time (:data:`POLL_INBOX_MAX_ITEMS` items at most);
 * ``option_review``, served where the session laid an option inventory, records the branch's verdicts on the options
   the launch leaves unset (:class:`~.option_reviews.OptionReviews`) and answers what its review still leaves out;
 * the ``blackboard_*`` tools are the blackboard's own specialist tools (lookup, claim, release, search, record, branch log,
   brief), bound per call to the blackboard handle of the caller's branch.
 
 Every reply to a specialist also carries what reached its branch's inbox since the token's last reply, as one more text
-block after the tool's own content (:func:`reply_inbox`); ``poll_inbox`` keeps a cursor of its own. A cursor is the
-blackboard's, or, in the middle of a feed too long for one page, that cursor with the number of its items already
-returned and a fingerprint of the last (``page:<n>:<fingerprint>:<blackboard cursor>``); callers treat both as opaque.
+block after the tool's own content (:func:`reply_inbox`), from the cursor the service keeps per token: the blackboard's,
+and the items a full block left for the next reply.
 """
 
 from __future__ import annotations
@@ -38,8 +36,6 @@ import contextlib
 import dataclasses
 import enum
 import functools
-import hashlib
-import itertools
 import json
 import threading
 import time
@@ -47,17 +43,15 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from hyperloom.contracts.toolbox import RejectionCode
-from hyperloom.toolbox.tools.github_search import MAX_OR_TERMS
 from hyperloom.common.outside_facts import (
     TUNABLEOP_ENABLED_ENV,
     TUNABLEOP_TABLE_ENV,
     TUNABLEOP_TUNING_ENV,
-    UPSTREAM_PR_REPOS,
 )
 from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.contracts.measurement import TestRequest as MeasuredRequest
 from hyperloom.contracts.recipe import KernelKind
-from hyperloom.hosted.mcp_server import (
+from hyperloom.mcp.server import (
     CallContext,
     InvalidParamsError,
     McpServer,
@@ -69,7 +63,6 @@ from hyperloom.hosted.mcp_server import (
 )
 from hyperloom.measure.compile import LOADABLE_KERNEL_KINDS
 from hyperloom.contracts.blackboard.interfaces import Blackboard, BlackboardError, StartupBriefProvider
-from hyperloom.contracts.blackboard.records import InboxItem
 from hyperloom.contracts.toolbox import (
     BranchSlots,
     SpecialistGrant,
@@ -85,7 +78,6 @@ from hyperloom.toolbox.analysis import AnalysisStarter
 from hyperloom.toolbox.option_reviews import NOTE_CHARS, OptionReviews, OptionVerdict, ReviewEntry, ReviewRefused
 from hyperloom.toolbox.tools.knob_tune import KNOB_TUNE_TOOL
 from hyperloom.toolbox.tools.trace import TRACE_TOOL
-from hyperloom.toolbox.tools.upstream_pr import DEFAULT_LIMIT, MAX_LIMIT, UPSTREAM_PR_TOOL
 
 if TYPE_CHECKING:
     from hyperloom.blackboard.learning_search import LearningFinder
@@ -111,18 +103,14 @@ _REQUEST_ID: dict[str, Any] = {
 WAIT_TEST_MAX_SECONDS = 45
 #: How often ``wait_test`` reads the test's record while it waits.
 WAIT_POLL_SECONDS = 5.0
-#: How many inbox items one reply's block lists; the rest are counted.
+#: How many inbox items one reply's block lists; the rest are counted, and listed in the next reply.
 REPLY_INBOX_LINES = 20
 REPLY_INBOX_HEADER = "New for your branch since your last call:"
-# These replies carry the test they were asked about, so an inbox item naming it would say it twice.
-_CARRIES_REQUEST = frozenset({"wait_test", "test_result"})
-#: ``poll_inbox`` lists the inbox itself; its reply carries no block, and the items it returned count as seen.
-_POLL_INBOX_TOOL = "poll_inbox"
-#: One ``poll_inbox`` reply holds at most this many items and this many characters of JSON; the rest is paged. Claude
-#: Code warns at 10,000 tokens of MCP output and saves a text result over 50,000 characters to a file instead of
-#: showing it; 16,000 characters stay near 5,000 tokens.
-POLL_INBOX_MAX_ITEMS = 20
-POLL_INBOX_MAX_BYTES = 16_000
+# This reply carries the test it was asked about, so an inbox item naming it would say it twice.
+_CARRIES_REQUEST = "wait_test"
+# The keys of the reply cursor: the blackboard's inbox cursor, and the (pointer, line) items a reply left for the next.
+_FEED = "feed"
+_HELD = "held"
 #: The longest ``analysis_result`` reply, under the 50,000 characters Claude Code shows; a longer record is paged.
 ANALYSIS_RESULT_MAX_CHARS = 45_000
 _ANALYSIS_RESULT_TOOL = "analysis_result"
@@ -139,10 +127,6 @@ _ANALYSIS_RESULT: dict[str, Any] = {
     "required": ["job_id"],
     "additionalProperties": False,
 }
-#: What a page's document needs besides its items and its cursor: the keys, the counts and the marker.
-_POLL_PAGE_OVERHEAD = 200
-_PAGE_CURSOR = "page:"
-_FINGERPRINT_CHARS = 8
 _WAIT_TEST: dict[str, Any] = {
     "type": _OBJECT,
     "properties": {
@@ -205,27 +189,24 @@ _SUBMIT_TEST: dict[str, Any] = {
 _ANALYSIS_BLURBS = {
     TRACE_TOOL: "digest a trace: op shares by phase, hot kernels with their module, op and shapes, GEMM roofline",
     KNOB_TUNE_TOOL: "sweep a compile-time kernel knob on one card",
-    UPSTREAM_PR_TOOL: "search upstream pull requests",
 }
-#: Whose tests ``test_result`` reads, and ``wait_test`` waits for: as a session of an installed framework is told,
-#: and as one whose server is built from its checkout is, which shares its baseline tests and their timing lines.
-_TEST_RESULT_READS = "The state and result of one test this branch submitted, or of any branch's profile test."
-_TEST_RESULT_READS_NATIVE = (
-    "The state and result of one test this branch submitted, of any branch's profile test, or of a baseline test "
-    "of the session (blackboard_search for baseline names them). timing_lines are the last lines each server log of "
-    "the test timed its requests with, each led by the log's path below output_dir; a server that logs none has "
-    "none."
-)
-_WAIT_TEST_READS = "How to wait for a test of this branch, or for any branch's profile test"
+#: Whose tests ``wait_test`` reads: as a session of an installed framework is told, and as one whose server is built
+#: from its checkout is, which shares its baseline tests and their timing lines.
+_WAIT_TEST_READS = "The state and result of one test this branch submitted, or of any branch's profile test"
 _WAIT_TEST_READS_NATIVE = (
-    "How to wait for a test of this branch, for any branch's profile test or for a baseline test of the session"
+    "The state and result of one test this branch submitted, of any branch's profile test, or of a baseline test "
+    "of the session (blackboard_search for baseline names them)"
+)
+_TIMING_LINES = (
+    " timing_lines are the last lines each server log of the test timed its requests with, each led by the log's "
+    "path below output_dir; a server that logs none has none."
 )
 _WAIT_TEST_SLOTS = (
     " Every reply gives this branch's K (branch_k), the slots of it no running test of the branch takes "
     "(branch_free_slots) and the machine's test slots no test runs in or waits for (free_test_slots); the first call "
     "on a test returns at once while both are free, for the next candidate to be submitted before waiting."
 )
-_TEST_RESULT_GUIDE = (
+_RESULT_GUIDE = (
     " An AgentX test's "
     "request_classes has an entry for each measured round: how many requests the client marked failed, as "
     "failed_transport (the server did not serve it) and failed_no_content (it answered and the client found nothing in "
@@ -234,18 +215,9 @@ _TEST_RESULT_GUIDE = (
     "and TTFT of a served request, the error of a failed one) as a path relative to the result's output_dir. A null "
     "count was not computed; it is not zero. phases says where the test's wall time went, in the order it happened "
     "(the sandbox starting, the environment rebuilt, the server booting, each round, the result signed and landed): "
-    "each phase's name, seconds, gpu_seconds and, for a round's phase, the measurement point it ran for; "
-    "server_boot.weights_load and its siblings are parts of server_boot. unaccounted_seconds is the part of the wall "
-    "time no phase covers, so the phases and it add up to it; both are empty or null on a result recorded without them. "
-    "long_context is null unless the test ran the long-context check: "
-    "long synthetic prompts (needle retrieval, multi-key retrieval, variable tracking, common-word extraction) at the "
-    "stated length, answered greedily by the candidate's own server and graded by substring match. score is the share "
-    "of all n prompts that passed (tasks and prompts give the per-task and per-prompt outcomes); status incomplete, "
-    "with a reason, means a prompt errored or never ran (for example a launch that serves too little context) and is "
-    "never a pass and never blocks. root is the session root's reading (its tests' complete checks pooled, with the "
-    "score's 95% interval ci_low..ci_high); the rule gate refuses a drop under ci_low of more than the check's sampling noise, "
-    "0.5 + 0.3125 * sqrt(n) items (3 of 64, 1.75 of 16). The "
-    "scores are findings, not a verdict."
+    "each phase's name, seconds, gpu_seconds and, for a round's phase, the measurement point it ran for. "
+    "unaccounted_seconds is the part of the wall "
+    "time no phase covers, so the phases and it add up to it; both are empty or null on a result recorded without them."
 )
 _KNOB_TUNE_GUIDE = (
     " knob_tune: sweeps a compile-time launch parameter of a native kernel of a component the toolbox builds from its "
@@ -261,29 +233,10 @@ _KNOB_TUNE_GUIDE = (
     "It builds the pinned commit once per value, no card held, then times every key with the component's own operator "
     "benchmark on a card "
     "leased per round, the default build twice per round for the noise (refused with lease_leaves_no_measurement when "
-    "no card can be spared). poll_inbox shows the job's summary, how many keys beat the default; analysis_result "
+    "no card can be spared). Your inbox shows the job's summary, how many keys beat the default; analysis_result "
     "returns its result: the ranked table, the noise, each key's winning value where it beat the default beyond the "
     "noise and matched the CPU backend, and the patch forcing the winners (a git patch over the pinned commit). Commit "
     "it on your branch and submit a test: the microbenchmark is advice only."
-)
-
-
-_UPSTREAM_PR_GUIDE = (
-    " upstream_pr_search: reads no commit and no profile test (leave profile_request_id out); params.repo_url is "
-    f"required, the GitHub URL of one of {', '.join(UPSTREAM_PR_REPOS)}. A search takes params.keywords, the words or "
-    "phrases to look for in a pull request's title, body and comments, and any one of them matches: a string is split "
-    "at spaces and commas into words, a list keeps each entry whole, so a phrase is an entry of a list. Only the "
-    f"first {MAX_OR_TERMS} are searched for. The search matches words, not parts of one, and not the paths a pull "
-    "request changes. "
-    f"params.limit (default {DEFAULT_LIMIT}, at most {MAX_LIMIT}) and params.states (open by default; merged, closed "
-    "or all search pull requests of every state) are optional. The tool runs in the toolbox's host process and asks "
-    "GitHub. poll_inbox shows you the job's summary: how many candidates the search kept, of how many pull requests "
-    'matched when the limit left some out ("10 of 266"), and the ref and title of the first candidate, the best '
-    "match. The other candidates are in the job's result record, which analysis_result returns, in pages when it is "
-    f"over {ANALYSIS_RESULT_MAX_CHARS} characters: to see another pull request, search again with fewer, more "
-    "specific words. A GitHub that cannot be asked fails the job and says "
-    "why, which is not an empty answer: a failure that names a wait is a spent rate limit, so ask again after it; "
-    "after a token GitHub refuses or a GitHub that cannot be reached, go on without this tool."
 )
 
 
@@ -321,12 +274,10 @@ def _start_analysis_description(served: Sequence[str]) -> str:
         return "This toolbox serves no analysis tool: every call is refused by name."
     named = " or ".join(f"{name} ({_ANALYSIS_BLURBS[name]})" if name in _ANALYSIS_BLURBS else name for name in served)
     return (
-        f"Start {named} for this branch; returns the job id at once. When the job ends its summary arrives in "
-        f"poll_inbox, and {_ANALYSIS_RESULT_TOOL} with the job id returns its result. The commit "
+        f"Start {named} for this branch; returns the job id at once. When the job ends its summary arrives in your "
+        f"inbox, and {_ANALYSIS_RESULT_TOOL} with the job id returns its result. The commit "
         "analysed is this branch's head, set by the server; with a profile_request_id of any branch's profile test of "
-        "its recipe the pointer carries its op shares."
-        + (_KNOB_TUNE_GUIDE if KNOB_TUNE_TOOL in served else "")
-        + (_UPSTREAM_PR_GUIDE if UPSTREAM_PR_TOOL in served else "")
+        "its recipe the pointer carries its op shares." + (_KNOB_TUNE_GUIDE if KNOB_TUNE_TOOL in served else "")
     )
 
 
@@ -370,11 +321,6 @@ _PUT_KERNEL_ARTIFACT: dict[str, Any] = {
         },
     },
     "required": ["kind", "env", "content"],
-    "additionalProperties": False,
-}
-_POLL_INBOX: dict[str, Any] = {
-    "type": _OBJECT,
-    "properties": {"cursor": {"type": _STRING}},
     "additionalProperties": False,
 }
 
@@ -521,7 +467,8 @@ def _register_put_kernel_artifact(server: McpServer, toolbox: Toolbox, home: asy
             "message names the bound target; an env no table was put for yet needs a target (target_required). The "
             "same table put twice, by any branch, is the same artifact. With rows_only the table is just the rows you tuned: the test reads the image's "
             "default table for the env and then your rows, a shape in both from your rows, so you need not upload "
-            "the default's rows."
+            "the default's rows. A table replaces the one your head's recipe already loads for the same env, so when "
+            "your head has one, put its rows as well as yours."
         ),
         schema=_PUT_KERNEL_ARTIFACT,
         handler=_put_kernel_artifact(toolbox, home),
@@ -594,7 +541,7 @@ def _record_page(job_id: str, text: str, offset: int) -> dict[str, Any]:
 
 
 def _result_document(request_id: str, record: Any) -> dict[str, Any]:
-    """What ``test_result`` answers for the blackboard's ``record`` of ``request_id``."""
+    """What ``wait_test`` answers for the blackboard's ``record`` of ``request_id`` once the test is over."""
     if record.withdrawn_at is not None:
         state = "withdrawn"
     else:
@@ -608,15 +555,6 @@ def _result_document(request_id: str, record: Any) -> dict[str, Any]:
         "judgement": jsonable(record.judgement),
         "conclusion": jsonable(record.conclusion),
     }
-
-
-def _test_result(blackboards: BlackboardFor, baselines: bool) -> Callable[[dict[str, Any], CallContext], Any]:
-    async def handle(arguments: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
-        request_id = arguments["request_id"]
-        record = await _own_record(blackboards, ctx, request_id, profiles_shared=True, baselines_shared=baselines)
-        return _result_document(request_id, record)
-
-    return handle
 
 
 def _is_over(record: Any) -> bool:
@@ -723,132 +661,43 @@ def _queue_state(
     return handle
 
 
-@dataclasses.dataclass(frozen=True)
-class _Feed:
-    """The inbox items of a branch not yet returned from one cursor: ``base`` is the blackboard's cursor they were read
-    from, ``skipped`` how many of its items earlier pages returned, ``anchor`` the fingerprint of the last of those,
-    and ``end`` the blackboard's cursor past all."""
-
-    base: str
-    skipped: int
-    anchor: str
-    items: tuple[InboxItem, ...]
-    end: str
-
-    def after(self, count: int) -> str:
-        """The cursor that resumes after the first ``count`` of the items. A page cursor names the last item returned
-        before it, so where none was (no item of this feed and none of an earlier page) it is the base cursor itself."""
-        if count >= len(self.items):
-            return self.end
-        if not count and not self.skipped:
-            return self.base
-        anchor = _fingerprint(self.items[count - 1]) if count else self.anchor
-        return f"{_PAGE_CURSOR}{self.skipped + count}:{anchor}:{self.base}"
-
-
-def _fingerprint(item: InboxItem) -> str:
-    """A short fingerprint of ``item``, to find it again in a feed that has moved."""
-    text = f"{item.kind.value}|{item.pointer}|{item.at}|{item.summary}"
-    return hashlib.sha256(text.encode()).hexdigest()[:_FINGERPRINT_CHARS]
-
-
-async def _read_feed(blackboard: Blackboard, branch: str, cursor: str) -> _Feed:
-    """The feed of ``branch`` from ``cursor``. The blackboard computes some items from the claims the branch holds, so
-    a feed can change between two pages: a page cursor resumes after the item its page ended with, found by its
-    fingerprint, and by the count only where that item is gone."""
-    base, skipped, anchor = cursor, 0, ""
-    if cursor.startswith(_PAGE_CURSOR):
-        parts = cursor[len(_PAGE_CURSOR) :].split(":", 2)
-        count_ok = parts[0].isascii() and parts[0].isdigit()  # int() reads no superscript, which isdigit() admits
-        if len(parts) != 3 or not count_ok or len(parts[1]) != _FINGERPRINT_CHARS:
-            raise InvalidParamsError(f"not an inbox cursor: {cursor!r}")
-        skipped, anchor, base = int(parts[0]), parts[1], parts[2]
-    try:
-        page = await blackboard.poll(branch, base)
-    except ValueError as exc:
-        raise InvalidParamsError(
-            f"{exc}; pass the cursor of an earlier reply, or none to read the whole inbox"
-        ) from None
-    items = page.items
-    if skipped and not (skipped <= len(items) and _fingerprint(items[skipped - 1]) == anchor):
-        found = [at for at, item in enumerate(items) if _fingerprint(item) == anchor]
-        skipped = min(found, key=lambda at: abs(at + 1 - skipped)) + 1 if found else min(skipped, len(items))
-    return _Feed(base, skipped, anchor, items[skipped:], page.cursor)
-
-
-def _item_size(item: InboxItem) -> int:
-    return len(json.dumps(jsonable(item), default=str)) + 2
-
-
-def _page_of(feed: _Feed) -> tuple[InboxItem, ...]:
-    """The first items of ``feed`` one ``poll_inbox`` reply holds: at most :data:`POLL_INBOX_MAX_ITEMS` and
-    :data:`POLL_INBOX_MAX_BYTES` with the cursor counted in, but always one so that every page moves on (the blackboard
-    bounds one item well under the budget)."""
-    page: list[InboxItem] = []
-    used = _POLL_PAGE_OVERHEAD + len(json.dumps(feed.end))
-    for item in feed.items[:POLL_INBOX_MAX_ITEMS]:
-        used += _item_size(item)
-        if page and used > POLL_INBOX_MAX_BYTES:
-            break
-        page.append(item)
-    return tuple(page)
-
-
-def _poll_inbox(blackboards: BlackboardFor) -> Callable[[dict[str, Any], CallContext], Any]:
-    async def handle(arguments: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
-        branch = ctx.principal.branch
-        feed = await _read_feed(blackboards(branch), branch, str(arguments.get("cursor") or ""))
-        page = _page_of(feed)
-        remaining = len(feed.items) - len(page)
-        document: dict[str, Any] = {
-            "items": jsonable(page),
-            "cursor": feed.after(len(page)),
-            "remaining": remaining,
-        }
-        if remaining:
-            document["more"] = f"{remaining} more; call poll_inbox with this cursor"
-        return document
-
-    return handle
-
-
-def _inbox_block(items: Sequence[InboxItem]) -> str:
-    """The text of a reply's block for ``items``, empty for none; past :data:`REPLY_INBOX_LINES` the rest are counted."""
-    if not items:
+def _inbox_block(lines: Sequence[str]) -> str:
+    """The text of a reply's block for the item ``lines``, empty for none; past :data:`REPLY_INBOX_LINES` the rest are
+    counted."""
+    if not lines:
         return ""
-    lines = [f"{item.kind.value} {item.pointer}: {item.summary}" for item in items[:REPLY_INBOX_LINES]]
-    if len(items) > REPLY_INBOX_LINES:
-        lines.append(f"... {len(items) - REPLY_INBOX_LINES} more, poll_inbox lists them")
-    return "\n".join([REPLY_INBOX_HEADER, *lines])
+    shown = list(lines[:REPLY_INBOX_LINES])
+    if len(lines) > REPLY_INBOX_LINES:
+        shown.append(f"... {len(lines) - REPLY_INBOX_LINES} more, listed in your next tool reply")
+    return "\n".join([REPLY_INBOX_HEADER, *shown])
+
+
+def _inbox_cursor(feed: str, held: Sequence[tuple[str, str]]) -> str:
+    return json.dumps({_FEED: feed, _HELD: [list(item) for item in held]}, separators=(",", ":"))
 
 
 def reply_inbox(blackboards: BlackboardFor) -> ReplyAnnotator:
     """The reply annotator that adds what arrived in the caller's branch inbox since its token's last reply.
 
     A token's first call is asked with no cursor, so the whole feed is read and the service drops that text: a late
-    first call or a restarted service starts from the end. The cursor is the blackboard's own, kept by the service per
-    token, apart from ``poll_inbox``'s. A ``poll_inbox`` reply carries no block, and only the items it returned count
-    as seen: the cursor moves past the leading ones of the unread items that it returned, and no further.
+    first call or a restarted service starts from the end. The cursor, kept by the service per token, holds the
+    blackboard's own and the items past :data:`REPLY_INBOX_LINES` that a reply only counted, which the next reply lists
+    first.
     """
 
     async def annotate(call: ReplyCall, cursor: str | None) -> ReplyNote:
         branch = call.principal.branch
-        blackboard = blackboards(branch)
-        unread = await _read_feed(blackboard, branch, cursor or "")
-        if call.tool == _POLL_INBOX_TOOL and cursor is not None:
-            returned = set() if call.is_error else await _returned_by_poll(blackboard, call)
-            seen = sum(1 for _ in itertools.takewhile(returned.__contains__, unread.items))
-            return ReplyNote("", unread.after(seen))
-        asked = call.arguments.get("request_id") if call.tool in _CARRIES_REQUEST and not call.is_error else None
-        return ReplyNote(_inbox_block([item for item in unread.items if item.pointer != asked]), unread.end)
+        kept = json.loads(cursor) if cursor else {_FEED: "", _HELD: []}
+        unread = await blackboards(branch).poll(branch, kept[_FEED])
+        if cursor is None:
+            return ReplyNote("", _inbox_cursor(unread.cursor, ()))
+        asked = call.arguments.get("request_id") if call.tool == _CARRIES_REQUEST and not call.is_error else None
+        new = [(item.pointer, f"{item.kind.value} {item.pointer}: {item.summary}") for item in unread.items]
+        items = [(pointer, line) for pointer, line in [*kept[_HELD], *new] if pointer != asked]
+        text = _inbox_block([line for _, line in items])
+        return ReplyNote(text, _inbox_cursor(unread.cursor, items[REPLY_INBOX_LINES:]))
 
     return annotate
-
-
-async def _returned_by_poll(blackboard: Blackboard, call: ReplyCall) -> set[InboxItem]:
-    """The items the ``poll_inbox`` call returned, read again from the cursor it was given."""
-    feed = await _read_feed(blackboard, call.principal.branch, str(call.arguments.get("cursor") or ""))
-    return set(_page_of(feed))
 
 
 def _blackboard_handler(
@@ -889,8 +738,7 @@ class SpecialistToolOptions:
     ``option_reviews`` keeps each branch's review of the options the session's server takes and its launch leaves
     unset; with it ``option_review`` is served, and without it (a session that laid no option inventory) it is not.
     ``native_server`` says the session's server is built from its framework's checkout: every branch then reads the
-    session's baseline tests, whose results carry the server's timing lines, and ``test_result`` and ``wait_test``
-    say so. ``workload`` is the kind of the session's workload: an AgentX session's ``wait_test`` tells the branch's
+    session's baseline tests, whose results carry the server's timing lines, and ``wait_test`` says so. ``workload`` is the kind of the session's workload: an AgentX session's ``wait_test`` tells the branch's
     free slots and returns early while a test of it would start now.
     """
 
@@ -922,7 +770,6 @@ def register_specialist_tools(
     _register_put_kernel_artifact(server, toolbox, toolbox_loop)
     _register_test_queries(server, toolbox, blackboards, toolbox_loop, options)
     _register_start_analysis(server, options.analysis, toolbox_loop)
-    _register_poll_inbox(server, blackboards)
     if options.option_reviews is not None:
         _register_option_review(server, options.option_reviews)
     _register_blackboard_tools(server, blackboards, options)
@@ -956,20 +803,17 @@ def _register_test_queries(
     home: asyncio.AbstractEventLoop | None,
     options: SpecialistToolOptions,
 ) -> None:
-    """Register the tools that read, wait for, cancel or size up the tests: ``test_result`` to ``queue_state``."""
-    server.register(
-        "test_result",
-        description=(_TEST_RESULT_READS_NATIVE if options.native_server else _TEST_RESULT_READS) + _TEST_RESULT_GUIDE,
-        schema=_REQUEST_ID,
-        handler=_test_result(blackboards, options.native_server),
-    )
+    """Register the tools that read, wait for, cancel or size up the tests: ``wait_test`` to ``queue_state``."""
     server.register(
         "wait_test",
         description=(
-            f"{_WAIT_TEST_READS_NATIVE if options.native_server else _WAIT_TEST_READS}: returns as soon as its result "
-            "lands, else after wait_seconds with the test's progress; call it again to keep waiting. A test in state "
-            "pending_build is waiting for the native builds its change needs (progress.builds, each with its "
-            "eta_seconds), not stuck." + (_WAIT_TEST_SLOTS if options.workload is WorkloadKind.AGENTX else "")
+            f"{_WAIT_TEST_READS_NATIVE if options.native_server else _WAIT_TEST_READS}: returns at once for a test "
+            "that is over, else as soon as its result lands, or after wait_seconds with the test's progress; call it "
+            "again to keep waiting. A test in state pending_build is waiting for the native builds its change needs "
+            "(progress.builds, each with its eta_seconds), not stuck."
+            + (_TIMING_LINES if options.native_server else "")
+            + _RESULT_GUIDE
+            + (_WAIT_TEST_SLOTS if options.workload is WorkloadKind.AGENTX else "")
         ),
         schema=_WAIT_TEST,
         handler=_wait_test(toolbox, blackboards, home, options),
@@ -1004,7 +848,7 @@ def _register_start_analysis(
         _ANALYSIS_RESULT_TOOL,
         description=(
             "The result record of a job start_analysis started for this branch: its status and summary and, once it "
-            "ended, the tool's whole result, of which poll_inbox shows the summary only, or the error it failed with. "
+            "ended, the tool's whole result, of which your inbox shows the summary only, or the error it failed with. "
             f"A job that still runs answers its status alone. A record over {ANALYSIS_RESULT_MAX_CHARS} characters "
             "is returned in pages: page is a part of the record's JSON text, chars the length of the whole text and "
             "next_offset where the next page starts. Call again with it as offset until next_offset is null, and "
@@ -1012,19 +856,6 @@ def _register_start_analysis(
         ),
         schema=_ANALYSIS_RESULT,
         handler=_analysis_result(analysis, home),
-    )
-
-
-def _register_poll_inbox(server: McpServer, blackboards: BlackboardFor) -> None:
-    server.register(
-        _POLL_INBOX_TOOL,
-        description=(
-            "Pointers pushed to this branch since the cursor, such as results of asynchronous tools. A reply holds "
-            f"at most {POLL_INBOX_MAX_ITEMS} items; when remaining is above 0, call again with the cursor it returned "
-            "to read the next page."
-        ),
-        schema=_POLL_INBOX,
-        handler=_poll_inbox(blackboards),
     )
 
 
@@ -1111,8 +942,6 @@ def _register_blackboard_tools(server: McpServer, blackboards: BlackboardFor, op
 
 
 __all__ = [
-    "POLL_INBOX_MAX_BYTES",
-    "POLL_INBOX_MAX_ITEMS",
     "REPLY_INBOX_HEADER",
     "REPLY_INBOX_LINES",
     "SPECIALIST_KINDS",

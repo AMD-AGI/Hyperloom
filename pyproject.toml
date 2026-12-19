@@ -14,10 +14,12 @@ requires-python = ">=3.10"
 # by setuptools and slated to become a hard error on 2027-Feb-18.
 license = "MIT"
 license-files = ["LICENSE"]
-# Intentionally empty: the bare wheel carries no third-party runtime deps, so a
-# ``pip install --target`` workspace stays clean. Runtime deps come from the
-# ``llm`` and ``forge`` extras, installed by the packaged install.sh.
-dependencies = []
+# The third-party runtime deps of the bare wheel: ``cryptography`` for Ed25519 signing of the measurement results
+# (``hyperloom.measure.signing``), which every session verifies, and ``PyYAML`` for the rule pack
+# (``hyperloom.common.outside_facts.rule_pack``), which loads on import of every command, ``hyperloom setup`` and
+# ``hyperloom check`` among them. The other runtime deps come from the ``llm`` and ``forge`` extras, installed by the
+# packaged install.sh.
+dependencies = ["cryptography>=42", "PyYAML>=6.0"]
 
 [project.urls]
 Homepage = "https://github.com/AMD-AGI/Hyperloom"
@@ -54,7 +56,6 @@ deepseek = [
 # campaign.
 forge = [
     "click>=8.0",
-    "PyYAML>=6.0",
     # The answer shapes agent sessions are held to are pydantic v2 models.
     "pydantic>=2.0",
     "hyperloom-inference_optimizer[llm]",
@@ -85,18 +86,8 @@ forge-profiling = [
     "textual-fspicker>=0.4.3",
     "tqdm",
 ]
-# Hosted measurement: Ed25519 signing (``cryptography``, imported on first use by ``hyperloom.measure.signing``) and the
-# E2B sandbox SDK, imported only by ``hyperloom.sandbox.e2b``. ``e2b`` 2.53 is the first SDK whose ``connect`` sends the
-# ``E2b-Sandbox-Id`` header the data-plane router needs and whose errors carry a ``status_code``. 2.67 reads
-# ``pausedRetentionSeconds`` and ``expiresAt`` from every sandbox detail without a default, so the sandbox service must
-# send both (null is enough).
-hosted = [
-    "cryptography>=42",
-    "e2b>=2.53.1,<3",
-]
-# The measurement runner inside a sealed sandbox: it reads the YAML config and signs its result manifest. The sealed
-# runner installs ``src/inference_suite/runner.lock``, this list compiled with hashes, and never resolves this list
-# itself.
+# The measurement runner: it reads the YAML config and signs its result manifest. ``src/inference_suite/runner.lock`` is
+# this list compiled with hashes, which staging installs lm-eval from.
 # The framework stack (torch, triton, sglang, aiter) is the framework image's and must not be listed here.
 #
 # ``lm_eval[api]`` is the accuracy pass's client: 0.4.13 (``ddd6722``), the first release whose API model reports a
@@ -111,7 +102,6 @@ runner = [
 ]
 test = [
     "hyperloom-inference_optimizer[llm,forge]",
-    "hyperloom-inference_optimizer[hosted]",
     "hyperloom-inference_optimizer[ci]",
     "pytest>=8.0",
     "pytest-asyncio>=1.0",
@@ -152,10 +142,6 @@ hyperloom = "hyperloom.cli.main:main"
 # Built-in kernel-opt agent. Multi-branch specialists run
 # ``python -m kernelforge.cli`` directly; this is for interactive use.
 kernelforge = "kernelforge.cli:main"
-hyperloom-kb = "hyperloom_kb.cli:main"
-hyperloom-kb-serve = "hyperloom_kb.http_service:main"
-hyperloom-kb-collect = "hyperloom_kb.collect.cli:main"
-hyperloom-multibranch = "hyperloom.cli.session:main"
 
 [tool.setuptools]
 # setuptools defaults this to true for pyproject-based config, which makes
@@ -217,10 +203,6 @@ exclude = [
 ".agents/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
 ".claude/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
 ".cursor/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
-# Operates any Experience KB service with the hyperloom-kb CLI: labels, restores, exclusions.
-".agents/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
-".claude/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
-".cursor/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 # Demo run skills chained from /hyperloom-setup.
 ".agents/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
 ".claude/skills/hyperloom-qwen3-8b-3h" = ["examples/hyperloom-qwen3-8b-3h/SKILL.md"]
@@ -235,14 +217,13 @@ exclude = [
 [tool.setuptools.package-data]
 hyperloom = [
     "contracts/*.json",
-    "blackboard/knowledge/declarations/*.yaml",
-    "blackboard/knowledge/mappings/*.yaml",
     "specialist/backends/*.yml",
-    "hosted/*.sh",
     # The baseline and profile point configurations, resolved by hyperloom.rounds.shipped_configs.
     "rounds/configs/*.yaml",
     # The reference rule pack a session reads when HYPERLOOM_RULE_PACK names no other; importing outside_facts fails without it.
     "common/outside_facts/packs/*.yaml",
+    # The methodology part of the enablement mandate, read by hyperloom.enablement.bringup.mandate.
+    "enablement/bringup/mandate.md",
 ]
 # Release-contract shell installers.
 "hyperloom.host_setup" = [
@@ -251,7 +232,6 @@ hyperloom = [
 ]
 "hyperloom.agents.quantization" = [
     "SKILL.md",
-    "README.md",
 ]
 # KernelForge's read-only resources live with their owning features and are
 # resolved through ``kernelforge.config.resources.resource_path``. The globs are
@@ -265,13 +245,8 @@ kernelforge = [
 "kernelforge.roofline_ceiling" = [
     "resources/**/*",
 ]
-hyperloom_kb = [
-    "py.typed",
-    "declarations/*.yaml",
-    "mappings/*.yaml",
-]
 # The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
-# the sealed runner's locks, which lm-eval and the sealed runner both install from.
+# the runner's locks, which lm-eval installs from.
 inference_suite = [
     "install.sh",
     "agentx-client.lock",
@@ -299,7 +274,6 @@ pythonpath = ["src", ".", "scripts"]
 markers = [
     "targeted_build_e2e: end-to-end tests that run a real AITER compile on a ROCm host; skip with '-m \"not targeted_build_e2e\"' in CI.",
     "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"' in CI.",
-    "claw_policy: a sandbox contract test of the Claw sandbox service's own policy (sealed paths, signing identity, platform metadata, avoid-nodes); it runs against the local provider and a real Claw service, not against the E2B stand-in.",
     "agent_isolation: launches a real bubblewrap sandbox; skipped where the host has no bubblewrap or no user namespace for it, failed instead where HYPERLOOM_REQUIRE_ISOLATION_TESTS=1.",
 ]
 
@@ -312,7 +286,6 @@ source = [
     "src/hyperloom_common",
     "src/hyperloom",
     "src/kernelforge",
-    "src/hyperloom_kb",
     "src/inference_suite",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
@@ -583,11 +556,9 @@ ignorelist = ["aiter"]
 "src/kernelforge/workflows/forge_fusion/llm_failure.py" = ["E402"]
 # Sphinx reads the module-level name ``copyright``.
 "docs/conf.py" = ["A001"]
-# Keyword names that mirror a stdlib signature callers already use:
-# ``subprocess.run(input=...)`` and ``BaseHTTPRequestHandler.log_message(format, ...)``.
-# Renaming them would break keyword callers / the override.
+# A keyword name that mirrors a stdlib signature callers already use:
+# ``subprocess.run(input=...)``. Renaming it would break keyword callers.
 "src/kernelforge/utils/git.py" = ["A002"]
-"src/hyperloom_kb/http_service.py" = ["A002"]
 # Naive local-time timestamps are part of these files' on-disk / directory-name
 # formats (persisted ``isoformat()`` strings, log-clock parsing); making them
 # timezone-aware would change what existing readers parse and compare.

@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What a failed test's logs say went wrong, in the log's own words.
+"""What a failed test's logs say went wrong, beyond the failures the signature table knows.
 
 The signature table of :mod:`hyperloom.common.failure_signature` knows the failures an enablement run acts on. A
 measurement also meets failures it does not know: the server refuses its own command line, the evaluation client is
-answered ``400``, a worker dies on a Python exception. Each of them names its cause in one line of the server log or of
-the benchmark's stderr, and that line is what the specialist needs, so each reader here returns it. A failure the
-signature table does know (an import that failed, a refused flag) quotes its line the same way.
+answered ``400``, a worker dies on a Python exception, and the infrastructure causes a retry depends on. Each of them is
+stated in one line of the server log or of the benchmark's stderr, and each reader here finds that line; the reason a
+test fails with names the cause by its kind, and the line is the specialist's to read in the log.
 
 Every reader takes the joined log text and returns the last line that names the cause, shortened to one bounded line, or
 ``None``. The file readers at the end (:func:`failure_logs`, :func:`client_logs`) give that text: the tails of the logs a
@@ -30,19 +30,9 @@ from inference_suite.contracts import RunLayout
 from hyperloom.common.failure_signature import (
     ENGINE_CAPACITY_LINE,
     EXCEPTION_NAME_START,
-    IMPORT_FAILURE_LINE,
     argparse_refusal,
 )
-from hyperloom.common.outside_facts import (
-    AIPERF_CONTEXT_OVERFLOW,
-    HIP_ERROR_PREFIX,
-    HIP_NO_BINARY_FOR_GPU,
-    HIP_NO_KERNEL_IMAGE,
-    HIP_UNDEFINED_SYMBOL,
-    HSA_STATUS_ERROR,
-    HUB_RATE_LIMITED,
-    TORCH_MEMORY_SNAPSHOT_FRAME,
-)
+from hyperloom.common.outside_facts import AIPERF_CONTEXT_OVERFLOW, HUB_RATE_LIMITED, TORCH_MEMORY_SNAPSHOT_FRAME
 
 if TYPE_CHECKING:
     from hyperloom.rounds.grid.grid_base import VariantResult
@@ -61,13 +51,6 @@ _BAD_REQUEST = re.compile(
 #: The lm_eval client's own report of a refused request carries the server's message, which names the cause.
 _REFUSAL_MESSAGE = re.compile(r"API request failed|[\"']message[\"']\s*:")
 
-#: What a missing compiled kernel prints: an extension that references a symbol nothing defines, or a GPU binary built for
-#: another device. Nothing else a HIP call reports belongs here, nor a failed HSA call: the ROCr queue abort that names an
-#: ``HSA_STATUS_ERROR_*`` status is a kernel that ran and faulted.
-_MISSING_KERNEL = re.compile("|".join((HIP_UNDEFINED_SYMBOL, HIP_NO_KERNEL_IMAGE, HIP_NO_BINARY_FOR_GPU)))
-#: The exception a failed HIP call raised (``torch.AcceleratorError: HIP error: an illegal memory access was
-#: encountered``, ``RuntimeError: HIP runtime error: operation failed ...``), which states the fault in words. The
-#: ``HIP warning:`` a stream prints for the same fault is not it.
 #: A write the file system refused for want of room: ``ENOSPC`` (errno 28) or ``EDQUOT`` (errno 122), as Python and the C
 #: library print them.
 _DISK_FULL = re.compile(r"\[Errno (?:28|122)\]|No space left on device|Disk quota exceeded", re.IGNORECASE)
@@ -95,13 +78,6 @@ _HUB_CACHE_ENTRY = re.compile(r"/(?:models|datasets|spaces)--[^/]+(?:/|$)")
 #: prepares it (``<hash>_builder.lock``) and while it writes its info (``<hash>_info.lock``); ``<dataset>`` is
 #: ``<org>___<name>`` for a Hub repository, the bare name for one without an organisation or a packaged builder.
 _DATASETS_BUILD_LOCK = re.compile(r"/[^/]+/[^/]+/\d+\.\d+\.\d+/[0-9a-f]{16,}_(?:builder|info)\.lock$")
-_HIP_EXCEPTION = re.compile(r"\bHIP (?:runtime )?error: ")
-#: The name of the failed call, on its own line when the exception text was cut (``Search for `hipErrorIllegalAddress'``).
-_HIP_ERROR_TOKEN = re.compile(HIP_ERROR_PREFIX + r"[A-Za-z]+")
-#: The ROCr runtime's report of a GPU fault in a running kernel, which kills the process before Python raises anything:
-#: ``:0:rocdevice.cpp :N: ... Callback: Queue 0x... aborting with error : HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION: ...``.
-_HSA_STATUS_TOKEN = re.compile(HSA_STATUS_ERROR + r"[A-Z_]*")
-
 #: ``SomeError: message`` after an optional log prefix, or a bare ``SomeError`` on a line of its own.
 _EXCEPTION_WITH_MESSAGE = re.compile(
     EXCEPTION_NAME_START + r"((?:[A-Za-z_]\w*\.)*(?:[A-Z]\w*)?(?:Error|Exception)):\s*\S"
@@ -153,11 +129,6 @@ def bad_request(text: str) -> str | None:
     with_message = [line for line in lines if _REFUSAL_MESSAGE.search(line)]
     chosen = (with_message or lines or [None])[-1]
     return None if chosen is None else one_line(chosen)
-
-
-def import_error(text: str) -> str | None:
-    """The ``ImportError``/``ModuleNotFoundError`` line a failed import ended the server with."""
-    return _last_matching(text, lambda line: bool(IMPORT_FAILURE_LINE.search(line)))
 
 
 def engine_capacity(text: str) -> str | None:
@@ -254,19 +225,6 @@ def git_fetch_timeout(text: str) -> str | None:
 def disk_full(text: str) -> str | None:
     """The line that says a write failed because the disk or the quota was full."""
     return _last_matching(text, lambda line: bool(_DISK_FULL.search(line)))
-
-
-def missing_hip_kernel(text: str) -> str | None:
-    """The line that says a compiled kernel or a symbol of it is absent (an undefined symbol, no image for this GPU)."""
-    return _last_matching(text, lambda line: bool(_MISSING_KERNEL.search(line)))
-
-
-def hip_error(text: str) -> str | None:
-    """The line that states a HIP or HSA call failed at run time: the exception that carries the fault's words, else the
-    line that names the failed call or the HSA status the runtime aborted the queue with."""
-    return _last_matching(text, lambda line: bool(_HIP_EXCEPTION.search(line))) or _last_matching(
-        text, lambda line: bool(_HIP_ERROR_TOKEN.search(line) or _HSA_STATUS_TOKEN.search(line))
-    )
 
 
 def jit_build_timeout(text: str) -> str | None:

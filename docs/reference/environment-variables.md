@@ -26,11 +26,10 @@ Each group of variables has its own reference page:
 | [Paths](environment-variables/env-vars-paths.md) | User data, runtime, and package destination paths |
 | [Workload configuration](environment-variables/env-vars-workload.md) | Profile step cap, GPU power sampler, and fixed-workload prompts; the workload itself is set with `hyperloom run` flags |
 | [Accuracy gates](environment-variables/env-vars-accuracy-gates.md) | Pass/fail tolerances and eval generation bounds |
-| [Experience KB](environment-variables/env-vars-experience-kb.md) | Knowledge-base storage, retrieval, and publishing settings |
 | [RSI archive](environment-variables/env-vars-rsi-archive.md) | RSI snapshot archive location and retention |
 | [Prompt-cache TTL](environment-variables/env-vars-prompt-cache-ttl.md) | Per-branch prompt-cache time-to-live settings |
 | [Kernel optimization](environment-variables/env-vars-kernel-backend.md) | aiter tuned-config hit logging and KernelForge settings, forge-fuse calibration included |
-| [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode, hand-off variables, and sweep script |
+| [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode |
 | [Quantization](environment-variables/env-vars-quantization.md) | The Quark checkout `hyperloom quantize` uses |
 | [Benchmark deadlines](environment-variables/env-vars-benchmark-deadlines.md) | Timeout and deadline controls for benchmark rounds |
 | [GPU card](environment-variables/env-vars-gpu-card.md) | Card identity, GFX arch override, and runner card recording |
@@ -42,7 +41,6 @@ Each group of variables has its own reference page:
 | [Knowledge base](environment-variables/env-vars-knowledge-base.md) | Recipe backend mode, KB Store endpoint and token |
 | [Session / observability hand-off](environment-variables/env-vars-session-handoff.md) | Gateway attribution and session IDs |
 | [AgentX performance metric](environment-variables/env-vars-agentx-performance.md) | 2-D interactivity grading and MLPerf agentic backend |
-| [Hosted run inputs](environment-variables/env-vars-hosted-inputs.md) | Campaign request file, run ID, state directory, and sandbox variables |
 | [Measurement card guard](environment-variables/env-vars-measurement-guard.md) | GPU card hold policy during measurement |
 | [Merge smoke](environment-variables/env-vars-merge-smoke.md) | Pre-sandbox Python import smoke test for patched files |
 | [Variables intentionally not exposed](environment-variables/env-vars-not-exposed.md) | Internal-only variables that should not be set by hand |

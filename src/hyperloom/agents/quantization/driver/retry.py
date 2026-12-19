@@ -10,10 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from .assessment import Assessment, build_assessment, classify_attempt, classify_unfinished_attempt, derive_status
-from .outcomes import ASK_RETRYABLE, AUTO_FAIL, AUTO_RECOVER, OutcomeId, SUCCESS_TAGS
-from .result_collector import ATTEMPT_MARKER_FILES, collect_artifacts
-from .runner import AttemptContext, RunOneAttemptFn, attempt_ended, run_one_attempt
+from .assessment import Assessment, build_assessment, judge_attempt
+from .outcomes import RETRYABLE, OutcomeId, status_of
+from .result_collector import ATTEMPT_MARKER_FILES, collect_artifacts, strict_validation_enabled
+from .runner import AttemptContext, RunOneAttemptFn, run_one_attempt
 
 
 # Upstream git URL for the Quark repo; quoted in the quark_root_missing error so operators know where to clone from.
@@ -66,6 +66,8 @@ def _new_run_dir(workspace: Path) -> Path:
 
 
 _ARCHIVE_INFIX = ".attempt_"
+#: How much of what the agent or its session said a note keeps.
+_NOTE_CHARS = 300
 
 
 def _archive_earlier_end(workspace: Path) -> None:
@@ -83,24 +85,6 @@ def _archive_earlier_end(workspace: Path) -> None:
     index = max(archived, default=0) + 1
     for name in present:
         (workspace / name).replace(workspace / f"{name}{_ARCHIVE_INFIX}{index}")
-
-
-async def _run_and_classify(
-    attempt: AttemptContext, run_attempt: RunOneAttemptFn, *, model: str | None, log: Callable[[str], None] | None
-) -> OutcomeId | None:
-    """Run one attempt and classify it on the files it wrote itself.
-
-    An attempt has to write an end of its own: without one, an earlier attempt's
-    model and reports would pass as its result, and an attempt that wrote
-    nothing would read as a clean success.
-    """
-    workspace = attempt.workspace
-    _archive_earlier_end(workspace)
-    sdk_error = (await run_attempt(attempt, model=model, log=log)).sdk_error or None
-    artifacts = collect_artifacts(workspace)
-    if not attempt_ended(artifacts):
-        return classify_unfinished_attempt(sdk_error, phase=artifacts.last_phase)
-    return classify_attempt(artifacts, sdk_error=sdk_error, acceptable_eval_gap=attempt.acceptable_eval_gap)
 
 
 # interactive prompt
@@ -137,6 +121,16 @@ def _fix_hypothesis_path(workspace: Path, attempt_number: int) -> Path:
 
 
 @dataclass(frozen=True)
+class _RetryPolicy:
+    """What decides a run's next step besides the attempt: whether an operator answers, how many retries the run
+    has, and whether a skipped MD5 or config.json check fails it."""
+
+    interactive: bool
+    max_requantize_attempts: int
+    strict_validation: bool
+
+
+@dataclass(frozen=True)
 class _RetryDecision:
     """Outcome of one ``_decide_next_step`` call."""
 
@@ -146,32 +140,18 @@ class _RetryDecision:
 
 
 def _decide_next_step(
-    outcome: OutcomeId | None,
-    *,
-    fix_hypothesis: Path,
-    interactive: bool,
-    max_requantize_attempts: int,
-    counter: int,
+    outcome: OutcomeId | None, *, policy: _RetryPolicy, fix_hypothesis: Path, counter: int
 ) -> _RetryDecision:
-    """Decide whether to retry, accept, or stop after one attempt."""
+    """Decide whether to retry, accept, or stop after one attempt.
 
-    if outcome is None or outcome in SUCCESS_TAGS:
-        return _RetryDecision(retry=False, note="")
-    if outcome in AUTO_FAIL:
-        return _RetryDecision(retry=False, note=f"auto_fail:{outcome}")
-    if outcome in AUTO_RECOVER:
-        # Surfaced here means SKILL.md couldn't self-heal; looping won't help.
-        return _RetryDecision(retry=False, note=f"auto_recover_unresolved:{outcome}")
-
-    # Remaining: ASK + unclassified_failure.
-    if outcome == OutcomeId.checkpoint_aborted:
-        # Missing prompt info — retry won't synthesize it; caller amends prompt.
-        return _RetryDecision(retry=False, note="checkpoint_aborted_needs_prompt_change")
-
-    if outcome == OutcomeId.eval_gap_exceeded:
-        # Decision point, not a re-run candidate.
+    An exceeded eval gap is the operator's to accept, not a reason to quantize again. A failed attempt another attempt
+    may fix (:data:`RETRYABLE`) is retried when the agent wrote a fix hypothesis for the next one and the run has
+    retries left.
+    """
+    interactive, max_requantize_attempts = policy.interactive, policy.max_requantize_attempts
+    if outcome is OutcomeId.eval_gap_exceeded:
         if interactive and _ask_operator(
-            f"[quantization-agent] Eval gap exceeded ({outcome}). Accept partial result? [y/N]: "
+            f"[quantization-agent] Eval gap exceeded ({outcome.value}). Accept partial result? [y/N]: "
         ):
             return _RetryDecision(
                 retry=False,
@@ -179,24 +159,32 @@ def _decide_next_step(
                 promote_to=OutcomeId.eval_gap_accepted,
             )
         return _RetryDecision(retry=False, note="eval_gap_exceeded_rejected")
+    if status_of(outcome, strict_validation=policy.strict_validation) != "failed":
+        return _RetryDecision(retry=False, note="")
+    if outcome not in RETRYABLE:
+        return _RetryDecision(retry=False, note=f"not_retryable:{outcome.value}")
+    if counter >= max_requantize_attempts:
+        return _RetryDecision(
+            retry=False,
+            note=f"max_attempts_exhausted:counter={counter}/{max_requantize_attempts}",
+        )
+    if not fix_hypothesis.is_file():
+        return _RetryDecision(retry=False, note="no_fix_hypothesis")
+    if interactive and not _ask_operator(
+        f"[quantization-agent] Outcome `{outcome.value}` → fix hypothesis at {fix_hypothesis.name}. Retry? [y/N]: "
+    ):
+        return _RetryDecision(retry=False, note="operator_declined_retry")
+    return _RetryDecision(retry=True, note="")
 
-    # Only ASK_RETRYABLE + unclassified_failure increment the counter.
-    if outcome in ASK_RETRYABLE or outcome == OutcomeId.unclassified_failure:
-        if counter >= max_requantize_attempts:
-            return _RetryDecision(
-                retry=False,
-                note=f"max_attempts_exhausted:counter={counter}/{max_requantize_attempts}",
-            )
-        if not fix_hypothesis.is_file():
-            return _RetryDecision(retry=False, note="no_fix_hypothesis")
-        if interactive and not _ask_operator(
-            f"[quantization-agent] Outcome `{outcome}` → fix hypothesis at {fix_hypothesis.name}. Retry? [y/N]: "
-        ):
-            return _RetryDecision(retry=False, note="operator_declined_retry")
-        return _RetryDecision(retry=True, note="")
 
-    # Other ASK rows (none currently — partition keeps them in the sets above).
-    raise AssertionError(f"_decide_next_step: unhandled outcome {outcome!r} fell through the partition")
+def _missing_quark_root(quark_root: str | os.PathLike | None) -> str:
+    """Why ``quark_root`` names no Quark checkout; empty when it names one."""
+    if not quark_root:
+        return f"quark_root is not configured ({_QUARK_ROOT_HINT})"
+    path = Path(quark_root).expanduser()
+    if not path.is_dir():
+        return f"quark_root path does not exist or is not a directory: {path} ({_QUARK_ROOT_HINT})"
+    return ""
 
 
 # main entry
@@ -215,22 +203,16 @@ async def quantize_via_prompt(
     workspace_path.mkdir(parents=True, exist_ok=True)
 
     quark_root = os.environ.get("QUARK_ROOT") if options.quark_root is None else options.quark_root
-    if not quark_root:
-        return _build_failed_bootstrap_result(
-            workspace_path,
-            OutcomeId.quark_root_missing,
-            f"quark_root is not configured ({_QUARK_ROOT_HINT})",
-        )
+    missing = _missing_quark_root(quark_root)
+    if missing:
+        return _build_failed_bootstrap_result(OutcomeId.quark_root_missing, missing)
     quark_root_path = Path(quark_root).expanduser()
-    if not quark_root_path.is_dir():
-        return _build_failed_bootstrap_result(
-            workspace_path,
-            OutcomeId.quark_root_missing,
-            f"quark_root path does not exist or is not a directory: {quark_root_path} ({_QUARK_ROOT_HINT})",
-        )
 
-    interactive_resolved = _resolve_interactive(options.interactive)
-    max_attempts = options.max_requantize_attempts
+    policy = _RetryPolicy(
+        interactive=_resolve_interactive(options.interactive),
+        max_requantize_attempts=options.max_requantize_attempts,
+        strict_validation=strict_validation_enabled(),
+    )
     run_attempt: RunOneAttemptFn = runner_fn or run_one_attempt
     run_dir = _new_run_dir(workspace_path)
 
@@ -246,19 +228,21 @@ async def quantize_via_prompt(
             quark_root=quark_root_path,
             attempt_number=attempt_n,
             acceptable_eval_gap=options.acceptable_eval_gap,
-            interactive=interactive_resolved,
-            previous_outcome=last_outcome.value if isinstance(last_outcome, OutcomeId) else None,
+            interactive=policy.interactive,
+            previous_outcome=last_outcome.value if last_outcome is not None else None,
         )
-        outcome = await _run_and_classify(attempt, run_attempt, model=options.model, log=log)
+        _archive_earlier_end(run_dir)
+        sdk_error = (await run_attempt(attempt, model=options.model, log=log)).sdk_error
+        if sdk_error:
+            notes.append(f"attempt_{attempt_n}_raised:{sdk_error[:_NOTE_CHARS]}")
+        outcome = judge_attempt(
+            collect_artifacts(run_dir), sdk_error=sdk_error, acceptable_eval_gap=options.acceptable_eval_gap
+        )
         attempts_list.append(outcome)
         last_outcome = outcome
 
         decision = _decide_next_step(
-            outcome,
-            fix_hypothesis=_fix_hypothesis_path(run_dir, attempt_n),
-            interactive=interactive_resolved,
-            max_requantize_attempts=max_attempts,
-            counter=attempt_n - 1,
+            outcome, policy=policy, fix_hypothesis=_fix_hypothesis_path(run_dir, attempt_n), counter=attempt_n - 1
         )
         if decision.note:
             notes.append(decision.note)
@@ -270,18 +254,24 @@ async def quantize_via_prompt(
             break
 
         if log:
-            log(f"quantization-agent: retrying after outcome={outcome} (retry {attempt_n}/{max_attempts})")
+            log(
+                f"quantization-agent: retrying after outcome={outcome.value} (retry {attempt_n}/{policy.max_requantize_attempts})"
+            )
         attempt_n += 1
 
-    return _run_result(run_dir, attempts_list, notes)
+    return _run_result(run_dir, attempts_list, notes, strict_validation=policy.strict_validation)
 
 
-def _run_result(run_dir: Path, attempts: list[OutcomeId | None], notes: list[str]) -> QuantSkillRunResult:
+def _run_result(
+    run_dir: Path, attempts: list[OutcomeId | None], notes: list[str], *, strict_validation: bool
+) -> QuantSkillRunResult:
     """Assess the run's attempts on what ``run_dir`` holds and build the public result."""
     artifacts = collect_artifacts(run_dir)
+    if attempts[-1] is OutcomeId.blocked and artifacts.blocked_reason:
+        notes.append(f"blocked:{artifacts.blocked_reason.strip()[:_NOTE_CHARS]}")
     assessment = build_assessment(attempts, artifacts=artifacts, notes=tuple(notes))
 
-    status = derive_status(assessment, artifacts)
+    status = status_of(assessment.final, strict_validation=strict_validation)
     quantized_model_dir = (
         artifacts.quantized_model_dir
         if status != "failed" and artifacts.quantized_model_dir and artifacts.has_weights
@@ -295,11 +285,7 @@ def _run_result(run_dir: Path, attempts: list[OutcomeId | None], notes: list[str
     )
 
 
-def _build_failed_bootstrap_result(
-    workspace: Path,
-    outcome: OutcomeId,
-    note: str,
-) -> QuantSkillRunResult:
+def _build_failed_bootstrap_result(outcome: OutcomeId, note: str) -> QuantSkillRunResult:
     """Fast-path failure that bypasses the SDK (used for bootstrap errors)."""
 
     return QuantSkillRunResult(

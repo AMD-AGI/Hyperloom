@@ -17,8 +17,7 @@ A session selects one store when it starts, by the KB Store variables alone:
 | Environment | Recipe KB |
 |---|---|
 | `KB_STORE_URL` and `KB_STORE_TOKEN` both set | The KB Store. |
-| Neither set, a session measured on this machine's cards | The local Recipe KB in the `multibranch` sub-directory of `KNOWLEDGE_LOCAL_ROOT` (default `$USER_DATA_PATH/knowledge`). |
-| Neither set, `--measurement hosted` or `hosted run` | None. |
+| Neither set | The local Recipe KB in the `multibranch` sub-directory of `KNOWLEDGE_LOCAL_ROOT` (default `$USER_DATA_PATH/knowledge`). |
 | Only one of them set | Refused before anything is created. |
 | `--degraded-kb` given | None, and none of these variables is read. |
 
@@ -67,7 +66,7 @@ hyperloom run --degraded-kb --model ...
 ```
 
 PRELUDE reads no warm-start leads, CLOSE writes nothing back (`close.kb_write_back` is `disabled`), and neither
-`KB_STORE_*` nor `KNOWLEDGE_LOCAL_ROOT` is read, with `--measurement hosted` too. Each leg takes its own: a
+`KB_STORE_*` nor `KNOWLEDGE_LOCAL_ROOT` is read. Each leg takes its own: a
 `run --resume` or `final-only` without it has the Recipe KB its environment names (`final-only` runs CLOSE only).
 `conc-sweep` accepts the flag and reads no Recipe KB with or without it.
 

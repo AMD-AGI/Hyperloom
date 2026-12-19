@@ -12,8 +12,8 @@ import pytest
 from hyperloom.contracts.blackboard.vocab import CommitOrigin
 from hyperloom.blackboard.rsi.archive import TreeCommit, TreeProbation
 from hyperloom.blackboard.rsi.history import MAX_POSITION, Odds, StallOdds
-from hyperloom.blackboard.rsi.stops import EARLY_STOP_TESTS, stall_study, stop_audit
-from hyperloom.blackboard.rsi.tests.trees import TASK, branch, tree
+from hyperloom.blackboard.rsi.stops import EARLY_STOP_TESTS, stop_audit
+from hyperloom.blackboard.rsi.tests.trees import branch, tree
 
 MINUTE = 60.0
 # Every test commits one time in ten past a stall, and a new branch's one time in five: p(k) is 34% and q 59%.
@@ -136,14 +136,3 @@ def test_the_audit_reads_as_markdown_with_a_row_for_each_stop_and_each_probation
     assert "| b3 | 105 | judge | 10 | 105 | 0 | 34% | 4/4, none | stalled |" in text
     assert "| b4 | 25 | 4 | 3 | yes | no |" in text
     assert stop_audit(tree("s", PAID)).note() == "the judge stopped no branch"
-
-
-def test_the_study_gives_the_odds_of_each_kind_of_session_and_every_sessions_audit() -> None:
-    moe = dataclasses.replace(TASK, labels={**TASK.labels, "model_type": "qwen3_next"})
-    study = stall_study((SESSION, dataclasses.replace(tree("t", STALLED), task=moe)))
-    text = study.render()
-
-    assert list(study.odds) == ["any model type, inferencex", "qwen3_next, inferencex"]
-    assert [audit.session_id for audit in study.audits] == ["s", "t"]
-    assert "Over the archive the judge stopped 4 branches at a median of 5.0 judged tests" in text
-    assert "| s | 3 | 5.0 | 1 | 2 | 50% (1/2) |" in text

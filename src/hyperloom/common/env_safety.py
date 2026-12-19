@@ -13,7 +13,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, MutableMapping, Sequence
-from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
+from hyperloom_common.child_env import BLOCKED_CHILD_ENV_NAMES, OPERATOR_EXTRA_ENV_VAR
 from hyperloom_common.credential_names import (
     CONTROL_PLANE_CREDENTIAL_ENV_NAMES,
     is_credential_env_name,
@@ -39,7 +39,6 @@ from hyperloom.common.outside_facts import (
     ENV_RANDOM_RANGE_RATIO,
     ENV_RUN_EVAL,
     ENV_TP,
-    TUNABLEOP_TABLE_ENV,
 )
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
@@ -55,27 +54,21 @@ log = logging.getLogger(__name__)
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-BLOCKED_UNTRUSTED_ENV_NAMES: frozenset[str] = frozenset(
+#: The start-up hooks no child inherits (:data:`~hyperloom_common.child_env.BLOCKED_CHILD_ENV_NAMES`), and the search
+#: paths and command hooks an outside source must not set either.
+BLOCKED_UNTRUSTED_ENV_NAMES: frozenset[str] = BLOCKED_CHILD_ENV_NAMES | frozenset(
     {
-        "BASH_ENV",
         "CDPATH",
-        "ENV",
-        "GCONV_PATH",
         "GIT_SSH_COMMAND",
         "IFS",
-        "LD_AUDIT",
         "LD_LIBRARY_PATH",
-        "LD_PRELOAD",
         "NODE_OPTIONS",
         "PATH",
         "PERL5OPT",
         "PYTHONHOME",
-        "PYTHONINSPECT",
         "PYTHONPATH",
-        "PYTHONSTARTUP",
         # site.py adds its site-packages to sys.path, so it loads arbitrary code.
         "PYTHONUSERBASE",
-        "SHELLOPTS",
     }
 )
 
@@ -111,8 +104,6 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "HYPERLOOM_DOCKER_TARGET_HOST",
         "HYPERLOOM_FRAMEWORK_ENV",
         "HYPERLOOM_RUN_MODE",
-        "HYPERLOOM_WHEEL_REPO",
-        "HYPERLOOM_WHEEL_TAG",
         "HYPERLOOM_FORCE_PYTHON",
         # The Recipe KB: its service and token, or the root of a local one.
         "KB_STORE_TOKEN",
@@ -468,36 +459,13 @@ def filter_untrusted_env_mapping(
     return allowed, dropped
 
 
-# Env vars whose value names the config files the serving stack reads unconditionally: aiter's tuned-GEMM loader
-# skips its merge default and reads exactly the AITER_CONFIG_* list when one is set, so a value with nothing loadable
-# in it kills the server at config load instead of falling back to the default table. Values that are not file paths
-# do not carry the trailing underscore and stay untouched. PyTorch's TunableOp
-# results file is one more such table, named by one exact variable.
-FILE_REFERENCING_ENV_PREFIXES: tuple[str, ...] = ("AITER_CONFIG_",)
-FILE_REFERENCING_ENV_NAMES: frozenset[str] = frozenset({TUNABLEOP_TABLE_ENV})
-
 # A set value holds one or more config files, joined the way aiter splits them again (``os.pathsep``).
 ENV_FILE_LIST_SEP = ":"
-
-
-def is_file_referencing_env_name(name: object) -> bool:
-    """Whether this env var's value names config files the serving stack reads (a ``:``-joined list of paths)."""
-    upper = str(name or "").strip().upper()
-    return upper in FILE_REFERENCING_ENV_NAMES or upper.startswith(FILE_REFERENCING_ENV_PREFIXES)
 
 
 def env_file_list_elements(value: object) -> list[str]:
     """The non-empty paths of a file-referencing env value, in the order aiter merges them."""
     return [part for part in (raw.strip() for raw in str(value or "").split(ENV_FILE_LIST_SEP)) if part]
-
-
-def _is_file(path: str) -> bool:
-    # Path.is_file() raises for an unreadable parent or an overlong name (before Python 3.14); such a path is not a
-    # file the server can read either, and one proposal must not crash what checks it.
-    try:
-        return Path(path).is_file()
-    except OSError:
-        return False
 
 
 def launch_settings_naming_path_under(
@@ -515,38 +483,6 @@ def launch_settings_naming_path_under(
 
     naming = ["server arguments"] if names_root(server_args) else []
     return naming + sorted(str(key) for key, value in (envs or {}).items() if names_root(value))
-
-
-def ungrounded_env_file_reason(envs: Mapping[str, object] | None) -> str | None:
-    """Return why ``envs`` names a config file that is not on disk, else ``None`` -- the one grounding rule.
-
-    Grounds file-like env values the way patch targets are grounded: a proposal may point a config env at an
-    artifact only a later (possibly rejected) authoring step would create, so the arm would be benched, and its
-    result recorded, against a table nothing ever wrote. The check is existence-only; anything already on disk (a
-    promoted, durable artifact) passes. A set value is a ``:``-joined list of paths (see ``csvs_aiter_will_load``),
-    and every non-empty element must exist, not only one of them: an element no stage has authored is ungrounded
-    whatever its neighbours are (#1982).
-
-    The same rule holds wherever a value is judged -- proposal admission and ``run_grid``'s preflight both ask this
-    question -- so an arm never runs against a table that is only partly there. It is deliberately stricter than
-    what the serving stack survives, where aiter merges a list element by element and dies only when no element
-    loads; a value that carries refs, such as a replayed warm recipe's, is re-grounded onto this run's downloaded
-    files before the grid sees it (``_reground_env_values``), so what reaches here names real local files.
-    """
-    for raw_key, raw_value in (envs or {}).items():
-        key = str(raw_key or "").strip().upper()
-        value = str(raw_value or "").strip()
-        if not is_file_referencing_env_name(key) or not value:
-            continue
-        missing = [p for p in env_file_list_elements(value) if not _is_file(p)]
-        if missing:
-            joined = ENV_FILE_LIST_SEP.join(missing)
-            return (
-                f"{key} points at {value}, whose element(s) {joined} do not exist; a config env may only name "
-                "tables that are on disk now. Point it at a file a stage wrote (the gemm_tuning action writes "
-                "tuned-GEMM CSVs) or leave it unset to use the default config table."
-            )
-    return None
 
 
 def operator_extra_env() -> dict[str, str]:
@@ -802,8 +738,6 @@ __all__ = [
     "BLOCKED_UNTRUSTED_ENV_NAMES",
     "BLOCKED_VARIANT_ENV_NAMES",
     "ENV_FILE_LIST_SEP",
-    "FILE_REFERENCING_ENV_NAMES",
-    "FILE_REFERENCING_ENV_PREFIXES",
     "LAUNCH_PROVIDED_ENV_NAMES",
     "LAUNCH_PROVIDED_ENV_PREFIXES",
     "agent_cli_inherits_secrets",
@@ -815,11 +749,9 @@ __all__ = [
     "is_allowed_kernel_agent_env_key",
     "is_allowed_variant_env_key",
     "is_env_field",
-    "is_file_referencing_env_name",
     "is_launch_provided_env_name",
     "launch_settings_naming_path_under",
     "operator_extra_env",
     "redact_secret_env_values",
-    "ungrounded_env_file_reason",
     "valid_env_key",
 ]

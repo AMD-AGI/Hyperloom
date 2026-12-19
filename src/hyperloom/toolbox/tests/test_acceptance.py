@@ -21,6 +21,7 @@ from hyperloom.contracts.recipe import (
     RecipeDelta,
 )
 from hyperloom.contracts.toolbox import RejectionCode, RequestRejected, WorkloadKind
+from hyperloom.rulegate.rules import RETRACTION_ID
 from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom.toolbox.quality_reference import QualityReferenceMissing
 from hyperloom.toolbox.tests.helpers import BAD_DELTA, IMAGE, OTHER_IMAGE, FakePlanner, FakeRepo, build, req
@@ -352,8 +353,8 @@ def test_a_plain_explore_skips_accuracy_and_its_request_records_the_skip_when_ex
     assert accepted.accuracy is False
 
 
-def test_an_explore_that_forces_the_long_context_check_still_runs_accuracy() -> None:
-    request = req(purpose=Purpose.EXPLORE, long_context_check=True)
+def test_an_explore_that_is_a_retraction_still_runs_accuracy() -> None:
+    request = req(purpose=Purpose.EXPLORE, attachments=(AttachmentRef(RETRACTION_ID, "file", "b" * 64),))
 
     assert _skipping_explore().with_required_accuracy(request).accuracy is True
 

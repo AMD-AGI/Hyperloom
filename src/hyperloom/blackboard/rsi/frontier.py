@@ -29,21 +29,20 @@ and the Amdahl ceiling cap it; and it is never negative.
 ``basis`` names which part of either layer the score rests on, and ``scorer`` the formula, :data:`FRONTIER_V1_LABEL`.
 The formula is a prototype: what the score means is the scheduler's call, and it stays here until then.
 
-In a session that plays a scheduling playbook the scoring writes, beside every score of a running branch, its stall
-evidence (:func:`stall_evidence`), the facts the judge's stop rule turns on: ``stalled_tests``, its tests judged
-since its last commit that did not fail to merge, against the bar ``stall_bar`` (:class:`StopRule`, the stall odds of
-:mod:`rsi.history` by default); ``merged_commits`` and ``merged_gain_pct``, what of it reached the integration
-branch; ``stranded_lead_pct``, the stranded lead it holds; and ``stop_candidate``, 1 when it has stalled past the bar
-with nothing of the safety envelope holding it (:func:`envelope_hold`), no candidate waiting for its confirm and its
-grace over. A ``probation_share`` of the candidates is drawn, once a stall, to run ``probation_tests`` more first, with
-``probation`` 1 meanwhile: what such a branch does next is how the stop rule learns whether stopping it was right.
+Beside every score of a running branch the scoring writes its stall evidence (:func:`stall_evidence`), the facts the
+judge's stop rule turns on: ``stalled_tests``, its tests judged since its last commit that did not fail to merge,
+against the bar ``stall_bar`` (the stall odds of :mod:`rsi.history`); ``merged_commits`` and ``merged_gain_pct``, what
+of it reached the integration branch; ``stranded_lead_pct``, the stranded lead it holds; and ``stop_candidate``, 1 when
+it has stalled past the bar with nothing of the safety envelope holding it (:func:`envelope_hold`), no candidate
+waiting for its confirm and its grace over. A :data:`PROBATION_SHARE` of the candidates is drawn, once a stall, to run
+:data:`PROBATION_TESTS` more first, with ``probation`` 1 meanwhile: what such a branch does next is how the stop rule learns whether stopping it was right.
 """
 
 from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
@@ -111,15 +110,13 @@ STRANDED_HOLD = "stranded_lead"
 
 @dataclass(frozen=True)
 class FrontierPolicy:
-    """The scoring's parameters; ``metric`` is the recorded-value metric gains are read off, and ``settled_tests``
-    how many explore tests that succeeded and were judged end a new branch's floor, as they end the judge's grace."""
+    """The scoring's parameters; ``metric`` is the recorded-value metric gains are read off."""
 
     metric: str
     window_seconds: float = WINDOW_SECONDS
     observation_seconds: float = OBSERVATION_SECONDS
     observation_floor_pct: float = OBSERVATION_FLOOR_PCT
     new_branch_floor_pct: float = NEW_BRANCH_FLOOR_PCT
-    settled_tests: int = SETTLED_TESTS
 
     @classmethod
     def for_budget(cls, metric: str, budget_seconds: float) -> FrontierPolicy:
@@ -197,12 +194,12 @@ class Estimate:
     basis: FrontierBasis = FrontierBasis.TREND
 
 
-def is_young(branch: TreeBranch, t_s: float, policy: FrontierPolicy) -> bool:
-    """Too new to have a trend: fewer than ``policy.settled_tests`` explore tests succeeded and were judged, as the
+def is_young(branch: TreeBranch, t_s: float) -> bool:
+    """Too new to have a trend: fewer than :data:`SETTLED_TESTS` explore tests succeeded and were judged, as the
     judge's grace counts them, so the floor and the grace end at the same test, and a branch whose tests failed keeps
     its floor."""
 
-    return sum(1 for when in branch.settled_times or () if when <= t_s) < policy.settled_tests
+    return sum(1 for when in branch.settled_times or () if when <= t_s) < SETTLED_TESTS
 
 
 def trend_start(branch: TreeBranch, t_s: float, window_seconds: float) -> float:
@@ -241,7 +238,7 @@ def enveloped(
 
     expected, basis = estimate.expected_gain_pct, estimate.basis
     components = dict(estimate.components)
-    young = is_young(branch, t_s, policy)
+    young = is_young(branch, t_s)
     if basis is FrontierBasis.TREND and young and expected < policy.new_branch_floor_pct:
         expected, basis = policy.new_branch_floor_pct, FrontierBasis.NEW
     if readings.repairing_pct is not None and young:
@@ -269,28 +266,6 @@ def score_at(branch: TreeBranch, t_s: float, policy: FrontierPolicy, readings: R
 
     estimate = trend_estimate(branch, t_s, policy, readings)
     return replace(enveloped(estimate, branch, t_s, policy, readings), scorer=FRONTIER_V1_LABEL)
-
-
-@dataclass(frozen=True)
-class StopRule:
-    """When a running branch is a stop candidate: ``stall_tests`` judged tests past its last commit that did not fail
-    to merge, ``None`` for the bar the stall odds set each round (:func:`~.history.stall_odds`, the session's own
-    branches counted in); a ``probation_share`` of the candidates, drawn once a stall, runs ``probation_tests`` more
-    before it is one; and none is one before ``grace_tests`` of its explore tests succeeded and were judged, where the
-    new-branch floor and the judge's grace end."""
-
-    stall_tests: int | None = None
-    probation_share: float = PROBATION_SHARE
-    probation_tests: int = PROBATION_TESTS
-    grace_tests: int = SETTLED_TESTS
-
-
-@dataclass(frozen=True)
-class StallBar:
-    """The stop rule as one round applies it: the ``rule``, and the ``bar`` it stands at this round."""
-
-    rule: StopRule
-    bar: int
 
 
 def _last_mergeable_commit(snapshot: BlackboardSnapshot, branch: str) -> tuple[str, float]:
@@ -356,10 +331,13 @@ def _lead_released(snapshot: BlackboardSnapshot, lead: StrandedLead, stalled: in
 
 
 def stall_evidence(
-    snapshot: BlackboardSnapshot, row: BranchProgress, metric: str, stall: StallBar, young: bool
+    snapshot: BlackboardSnapshot, row: BranchProgress, metric: str, bar: int, young: bool
 ) -> dict[str, float]:
-    """The stall evidence of the running branch ``row``, ``young`` while its grace lasts.
+    """The stall evidence of the running branch ``row`` against the stop ``bar`` the stall odds set this round
+    (:func:`~.history.stall_odds`), ``young`` while its grace lasts.
 
+    A branch is a stop candidate once ``bar`` judged tests passed its last commit that did not fail to merge; a
+    :data:`PROBATION_SHARE` of the candidates, drawn once a stall, runs :data:`PROBATION_TESTS` more before it is one.
     The stall counts the tests judged since the branch's last commit that did not fail to merge, or since it opened.
     A branch holds a stranded lead when its head leads integration over the bar on commits that did not merge
     (:func:`~.stranded.stranded_leads`), until the lead is released (:func:`_lead_released`). A branch the envelope
@@ -373,19 +351,19 @@ def stall_evidence(
     lead = next((lead for lead in stranded_leads(snapshot, metric) if lead.branch == row.branch), None)
     evidence = {
         STALLED_COMPONENT: float(len(judged)),
-        STALL_BAR_COMPONENT: float(stall.bar),
+        STALL_BAR_COMPONENT: float(bar),
         MERGED_COMPONENT: float(len(merged)),
         MERGED_GAIN_COMPONENT: sum(item.gain_pct for item in merged),
     }
-    if lead is not None and not _lead_released(snapshot, lead, len(judged), stall.bar):
+    if lead is not None and not _lead_released(snapshot, lead, len(judged), bar):
         evidence[STRANDED_COMPONENT] = lead.lead_pct
     held = young or bool(row.pending) or bool(envelope_hold(evidence))
-    stalled = len(judged) >= stall.bar
+    stalled = len(judged) >= bar
     probation = (
         not held
         and stalled
-        and len(judged) < stall.bar + stall.rule.probation_tests
-        and drawn_for_probation(snapshot, row.branch, anchor, stall.rule.probation_share)
+        and len(judged) < bar + PROBATION_TESTS
+        and drawn_for_probation(snapshot, row.branch, anchor, PROBATION_SHARE)
     )
     evidence[CANDIDATE_COMPONENT] = float(stalled and not held and not probation)
     if probation:
@@ -393,9 +371,9 @@ def stall_evidence(
     return evidence
 
 
-def probation_event(snapshot: BlackboardSnapshot, row: BranchProgress, rule: StopRule) -> LineageEvent | None:
-    """The ``PROBATION`` event the scheduler records while ``row``'s stall evidence holds it on probation under
-    ``rule``, the one the scoring read; ``None`` otherwise. It is the same event every round of the stall, and the
+def probation_event(snapshot: BlackboardSnapshot, row: BranchProgress) -> LineageEvent | None:
+    """The ``PROBATION`` event the scheduler records while ``row``'s stall evidence holds it on probation;
+    ``None`` otherwise. It is the same event every round of the stall, and the
     blackboard records one a stall."""
 
     if row.frontier is None or not row.frontier.components.get(PROBATION_COMPONENT):
@@ -406,7 +384,7 @@ def probation_event(snapshot: BlackboardSnapshot, row: BranchProgress, rule: Sto
         row.branch,
         commit_id=anchor,
         reason=f"stalled past the stop bar since {anchor or 'it opened'}, drawn for probation",
-        tests=rule.probation_tests,
+        tests=PROBATION_TESTS,
     )
 
 
@@ -415,10 +393,10 @@ def score_branch(
     row: BranchProgress,
     tree: SearchTree,
     policy: FrontierPolicy,
-    stall: StallBar | None = None,
+    bar: int,
 ) -> FrontierScore:
-    """The frontier score of one running specialist branch of ``tree``, the session's own search tree; with
-    ``stall``, its stall evidence beside it."""
+    """The frontier score of one running specialist branch of ``tree``, the session's own search tree, its stall
+    evidence against the stop ``bar`` beside it."""
 
     branch = next(item for item in tree.branches if item.name == row.branch)
     ceiling = snapshot.profile.roofline_ceiling.get(policy.metric) if snapshot.profile is not None else None
@@ -436,9 +414,7 @@ def score_branch(
     )
     t_s = snapshot.taken_at - session_start(snapshot)
     score = score_at(branch, t_s, policy, readings)
-    if stall is None:
-        return score
-    evidence = stall_evidence(snapshot, row, policy.metric, stall, is_young(branch, t_s, policy))
+    evidence = stall_evidence(snapshot, row, policy.metric, bar, is_young(branch, t_s))
     return replace(score, components={**score.components, **evidence})
 
 
@@ -482,27 +458,21 @@ def _repairing_pct(snapshot: BlackboardSnapshot, row: BranchProgress, metric: st
 
 
 def score_progress(
-    snapshot: BlackboardSnapshot, history: tuple[SearchTree, ...], policy: FrontierPolicy, rule: StopRule | None = None
+    snapshot: BlackboardSnapshot, history: tuple[SearchTree, ...], policy: FrontierPolicy
 ) -> tuple[BranchProgress, ...]:
-    """The blackboard's progress, each running branch the judge steers scored; with a ``rule``, the stop rule of the
-    playbook the session plays, its stall evidence beside its score and its floor ending at the rule's grace, and
-    without one, as a session that plays no playbook, no stall evidence. Unscored without a profile or a baseline."""
+    """The blackboard's progress, each running branch the judge steers scored, its stall evidence against the bar the
+    stall odds set beside its score and its floor ending at the grace. Unscored without a profile or a
+    baseline."""
 
     try:
         tree = tree_from_snapshot(snapshot, policy.metric)
     except (NotRecorded, ValueError):
         return snapshot.progress
     paced_policy = paced(policy, tree.longest_root_test_seconds)
-    stall = None
-    if rule is not None:
-        paced_policy = replace(paced_policy, settled_tests=rule.grace_tests)
-        bar = rule.stall_tests
-        if bar is None:
-            bar = stall_odds(history, tree.task, session=tree).stall_tests
-        stall = StallBar(rule, bar)
+    bar = stall_odds(history, tree.task, session=tree).stall_tests
     steered = {branch.name for branch in tree.branches if branch.steered}
     return tuple(
-        replace(row, frontier=score_branch(snapshot, row, tree, paced_policy, stall))
+        replace(row, frontier=score_branch(snapshot, row, tree, paced_policy, bar))
         if row.running and row.branch in steered
         else row
         for row in snapshot.progress
@@ -511,19 +481,16 @@ def score_progress(
 
 @dataclass(frozen=True)
 class FrontierScoring(ProgressQuery):
-    """The blackboard's progress with frontier scores, against the archived ``history``.
-    ``stop_rule`` gives the stop rule each round's stall evidence reads: the playbook's the session plays, which a
-    fallback changes; ``None`` for a session that plays none, whose rows carry no stall evidence."""
+    """The blackboard's progress with frontier scores and their stall evidence, against the
+    archived ``history``."""
 
     blackboard: SnapshotQuery
     policy: FrontierPolicy
     history: tuple[SearchTree, ...] = ()
-    stop_rule: Callable[[], StopRule] | None = None
 
     async def progress(self) -> tuple[BranchProgress, ...]:
         snapshot = await self.blackboard.snapshot()
-        rule = self.stop_rule() if self.stop_rule is not None else None
-        return score_progress(snapshot, self.history, self.policy, rule)
+        return score_progress(snapshot, self.history, self.policy)
 
 
 __all__ = [
@@ -555,8 +522,6 @@ __all__ = [
     "FrontierPolicy",
     "FrontierScoring",
     "Readings",
-    "StallBar",
-    "StopRule",
     "drawn_for_probation",
     "envelope_hold",
     "enveloped",

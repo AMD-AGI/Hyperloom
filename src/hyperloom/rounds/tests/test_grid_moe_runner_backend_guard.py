@@ -52,7 +52,7 @@ def plain_moe_model(tmp_path) -> str:
     )
 
 
-def _variant_args(tmp_path: Path, *, model: str, base_extra_args: str, variant_args: str = "") -> str:
+def _variant_args(tmp_path: Path, *, model: str, base_extra_args: str) -> str:
     base = write_sglang_yaml(tmp_path / "base.yaml", model)
     out = build_variant_yaml(
         GridRecipe(
@@ -60,7 +60,7 @@ def _variant_args(tmp_path: Path, *, model: str, base_extra_args: str, variant_a
             base=LaunchLayer(extra_server_args=base_extra_args),
             target=BenchmarkTarget(model_path=model, gpu_type="mi300x"),
         ),
-        GridVariant(name="v00", extra_server_args=variant_args, extra_envs={}),
+        GridVariant(name="v00"),
         output_subdir=tmp_path / "v00",
     )
     cfg = yaml.safe_load(out.read_text())
@@ -77,23 +77,12 @@ def test_inherited_backend_dropped_for_aiter_only_model(tmp_path, quark_mxfp4_mo
     assert "--mem-fraction-static 0.9" in args
 
 
-def test_variant_authored_backend_dropped_for_aiter_only_model(tmp_path, quark_mxfp4_moe_model):
-    args = _variant_args(
-        tmp_path,
-        model=quark_mxfp4_moe_model,
-        base_extra_args="",
-        variant_args="--moe-runner-backend triton",
-    )
-    assert "--moe-runner-backend" not in args
-
-
 @pytest.mark.parametrize("quantization", ["quark_int4fp8_moe", "mxfp4"], ids=["int4fp8", "dynamic-mxfp4"])
 def test_inherited_backend_dropped_for_online_quant_variant(tmp_path, plain_moe_model, quantization):
     args = _variant_args(
         tmp_path,
         model=plain_moe_model,
-        base_extra_args="--moe-runner-backend triton",
-        variant_args=f"--quantization {quantization}",
+        base_extra_args=f"--moe-runner-backend triton --quantization {quantization}",
     )
     assert "--moe-runner-backend" not in args
     assert f"--quantization {quantization}" in args

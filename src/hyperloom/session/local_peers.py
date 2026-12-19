@@ -7,13 +7,9 @@ service, the specialist runtime on them and the MCP service that serves the spec
 :func:`local_peers` builds them inside the session directory: the repository at ``MB-repo``, the toolbox's
 sandboxes, archive, submit log and measurement points under ``MB-toolbox``, and the patch and kernel files its
 environment compiler reads, like the repository, from the session's blob store at ``MB-blobs``. The MCP service listens on loopback for the whole session and hands every toolbox call to the loop the peers were built
-on; its learnings tool recalls this session's learnings, past sessions' learnings from the Experience KB
-``HYPERLOOM_KB_URL`` names and past sessions' lessons from the RSI lesson pool (:func:`specialist_recall`), and the
-briefs recall past sessions' tests from that Experience KB too
-(:func:`~hyperloom.session.experience_kb.experience_readers`). Every test is measured on a
-:class:`MeasurementHost`: the :class:`ToolboxBackend` its tests run on -- this machine's cards
-(:class:`LocalCards`), or the host's sandbox service for a hosted session
-(:class:`~hyperloom.scheduling.hosted_peers.HostedSandboxes`) --, the image ``HYPERLOOM_ACTIVE_IMAGE_REF``
+on; its learnings tool recalls this session's learnings and past sessions' lessons from the RSI lesson pool
+(:func:`specialist_recall`). Every test is measured on a
+:class:`MeasurementHost`: this machine's cards its tests run on (:class:`LocalCards`), the image ``HYPERLOOM_ACTIVE_IMAGE_REF``
 and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST`` name, which the launcher sets or a local session pins to its stack
 (:mod:`~hyperloom.session.image`), and the InferenceX client inference_suite staged at its pin
 (:class:`InferenceXCheckout`), which every round of either workload runs; the canonical
@@ -23,7 +19,7 @@ specialist runtime judge on one rule, :func:`workload_rule`; the runtime settles
 scheduler's fork desk for branches, and the MCP service's ``request_repair`` and ``decline_repair`` conclude a blocked
 candidate through the same gate, which the scheduler has land each fork it admits and record each fork and repair it
 voids. A specialist declares a correctness fix with the MCP service's ``fix_case``; the runtime proves it with the repro
-runner the regression set uses and has the setup's critic review it. The runtime's specialist sessions come from a
+runner the regression set uses. The runtime's specialist sessions come from a
 :data:`SpecialistSessions`: :func:`model_backed_sessions` runs each branch's specialist as an agent CLI in a worktree of
 its own, briefed by the session's :class:`SessionBriefs`, whose warm-start leads the session binds once PRELUDE has read
 them and which reads the repository for a replay's branch head. :func:`load_peers` reads the measurement host, checks
@@ -47,7 +43,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import cache, partial
-from typing import TYPE_CHECKING, ClassVar, NamedTuple, Protocol
+from typing import TYPE_CHECKING, NamedTuple
 
 from hyperloom.common.benchmark_config import AGENTX_ENV, BENCHMARK_CONFIG_ENV, DATASET_PATH_ENV
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
@@ -70,13 +66,11 @@ from hyperloom.blackboard.rsi.cases import CasePool, session_cases
 from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.lessons import LessonPool
 from hyperloom.blackboard.rsi.menu import session_menus
-from hyperloom.blackboard.knowledge.recall import ExperienceReader
 from hyperloom.repo.git_repo import GitExperimentRepo
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate.regression import RegressionSet, ReproRunner
 from hyperloom.rulegate.rules import AgentXRule, InferenceXRule, Rule, ScriptableRule
 from hyperloom.rulegate.service import GateService
-from hyperloom.session.experience_kb import experience_readers
 from hyperloom.session.launch_isolation import announce_launch_isolation, launch_isolation
 from hyperloom.session.peers import MeasuredSetup, PeerFactory, Peers, PeerSetup, PeersUnavailable
 from hyperloom.session.peers import require_ready_cards
@@ -84,7 +78,6 @@ from hyperloom.session.base import freeze_server_pins, freeze_session_base, serv
 from hyperloom.session.image import export_operator, require_image_names_environment
 from hyperloom.session.settings import AGENT_PORT, Workload
 from hyperloom.specialist.backends import BACKENDS, AgentBackend, BackendUnavailable
-from hyperloom.specialist.fix_check import FixChecking
 from hyperloom.specialist.fix_tools import register_fix_tools
 from hyperloom.specialist.judging import Judging
 from hyperloom.specialist.runtime import RuntimePacing, SpecialistRuntime
@@ -96,7 +89,7 @@ if TYPE_CHECKING:
     from hyperloom.specialist.prompts import RoleWorkload
     from pathlib import Path
 
-    from hyperloom.hosted.mcp_server import McpServer
+    from hyperloom.mcp.server import McpServer
     from hyperloom.rounds.workload.workload_envs import WorkloadShape
     from inference_suite.contracts import BaseLaunch
     from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
@@ -173,25 +166,20 @@ SpecialistSessions = Callable[[SessionWiring], "ModelSessions"]
 
 @dataclass(frozen=True)
 class BranchSandboxes:
-    """Where a session's dev sandboxes and autonomous agents run: ``dev``, the sandbox of each dev lease, which takes
-    ``dev_cards`` unless the specialist asks for others, and ``agents``."""
+    """Where a session's dev sandboxes and autonomous agents run: ``dev``, the sandbox of each dev lease, and
+    ``agents``."""
 
     dev: SandboxFor
-    dev_cards: int
     agents: AgentSandboxes
 
 
-def branch_sandboxes(backend: ToolboxBackend, setup: PeerSetup, worktrees: WorktreeFor) -> BranchSandboxes:
-    """This machine's sandboxes when ``backend`` measures on its cards; else the ``dev`` sandboxes of the hosted
-    backend's leases, which have the session's TP cards and see the session directory at the path it has here."""
+def branch_sandboxes(setup: PeerSetup, worktrees: WorktreeFor) -> BranchSandboxes:
+    """This machine's sandboxes, on the cards the toolbox lends."""
 
-    from hyperloom.specialist.agent_sessions import LocalAgentSandboxes, RemoteAgentSandboxes
-    from hyperloom.specialist.dev_sandbox import hosted_dev_sandboxes, local_dev_sandboxes
+    from hyperloom.specialist.agent_sessions import LocalAgentSandboxes
+    from hyperloom.specialist.dev_sandbox import local_dev_sandboxes
 
-    if backend.on_this_machine:
-        return BranchSandboxes(local_dev_sandboxes(worktrees, setup.processes), 1, LocalAgentSandboxes(setup.processes))
-    dev = hosted_dev_sandboxes(worktrees, setup.layout.branch_dir)
-    return BranchSandboxes(dev, setup.workload.tp, RemoteAgentSandboxes())
+    return BranchSandboxes(local_dev_sandboxes(worktrees, setup.processes), LocalAgentSandboxes(setup.processes))
 
 
 @dataclass(frozen=True)
@@ -203,33 +191,13 @@ class InferenceXCheckout:
     path: str
 
 
-class ToolboxBackend(Protocol):
-    """Where a session's tests run: it builds the session's toolbox on the blackboard handle, the acceptance setup and
-    the instruction sheet's context that every backend shares, and describes the card its tests run on;
-    ``on_this_machine`` says whether they run on this machine's cards."""
-
-    on_this_machine: ClassVar[bool]
-
-    def toolbox(
-        self, setup: MeasuredSetup, blackboard: LocalBlackboard, acceptance: AcceptanceSetup, spec: SpecContext
-    ) -> RealToolbox: ...
-
-    def card(self) -> GpuCard:
-        """The card every test runs on; raises :class:`PeersUnavailable` when it cannot be described."""
-        ...
-
-
 @dataclass(frozen=True)
 class LocalCards:
     """Tests run in local sandboxes on these cards of this machine, their sandboxes, archive and submit log under
     ``MB-toolbox``. The runners read the inference_suite staging from this host's runner cache, where it is published
-    before the toolbox is built; one already published is verified and kept. ``tests_end_by`` is when every test must
-    have ended, Unix seconds, in a hosted run measured on these cards (the grant's
-    :attr:`~hyperloom.scheduling.hosted_run.GrantEnd.tests_end_by`), ``None`` without a grant end."""
+    before the toolbox is built; one already published is verified and kept."""
 
     cards: tuple[int, ...]
-    tests_end_by: float | None = None
-    on_this_machine: ClassVar[bool] = True
 
     def toolbox(
         self, setup: MeasuredSetup, blackboard: LocalBlackboard, acceptance: AcceptanceSetup, spec: SpecContext
@@ -259,9 +227,6 @@ class LocalCards:
             timeout_sec=attempt_timeout_sec(setup.workload) * setup.test_points,
             boot_budget_sec=setup.workload.boot_budget_sec,
             framework_configs=str(image_configs()),
-            tests_end_by=self.tests_end_by,
-            # A hosted grant can place its measurements on local cards too.
-            share_cards=False if self.tests_end_by is not None else None,
             operator_reads=None if operator is None else operator.host_reads(),
             operator_checkout=None if operator is None else operator.framework_path,
         )
@@ -285,7 +250,7 @@ class MeasurementHost:
     """What the toolbox measures on: the backend its tests run on, the image they run in (its digest is also the
     base image every recipe must carry, the root recipe's first) and the staged InferenceX client."""
 
-    backend: ToolboxBackend
+    backend: LocalCards
     image: ActiveImage
     inferencex: InferenceXCheckout
 
@@ -420,12 +385,11 @@ def _canonical(out_dir: Path, workload: Workload, host: MeasurementHost, frozen:
     return replace(canonical, pinned_envs=workload.pinned_envs)
 
 
-def specialist_recall(reports: Path, learnings: ExperienceReader | None = None) -> LessonRecall:
-    """The specialists' learnings recall: this session's learnings, then past sessions' learnings ``learnings`` reads
-    from the Experience KB and past sessions' lessons from the RSI lesson pool beside the environment's archive, each
-    retrieval logged in ``reports``."""
+def specialist_recall(reports: Path) -> LessonRecall:
+    """The specialists' learnings recall: this session's learnings and past sessions' lessons from the RSI lesson pool
+    beside the environment's archive, each retrieval logged in ``reports``."""
 
-    return LessonRecall(learnings, pool=LessonPool.from_env(), log=RetrievalLog(reports / LEARNINGS_LOG))
+    return LessonRecall(pool=LessonPool.from_env(), log=RetrievalLog(reports / LEARNINGS_LOG))
 
 
 class MeasuredSession(NamedTuple):
@@ -466,7 +430,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     (:func:`~hyperloom.session.launch_isolation.announce_launch_isolation`).
     """
 
-    from hyperloom.hosted.mcp_server import McpServer
+    from hyperloom.mcp.server import McpServer
     from hyperloom.toolbox.mcp_tools import McpSpecialistTokens, SpecialistToolOptions
     from hyperloom.measure.points import CANONICAL_FILE
     from hyperloom.specialist.blocked import BlockedCandidates, register_blocked_tools
@@ -485,7 +449,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     @cache
     def runtime_blackboard(branch: str) -> LocalBlackboard:
         """The branch's one handle for the session: a handle is a writer of its own, and every inbox cursor holds one
-        sequence number per writer, so a handle per MCP call made ``poll_inbox`` answer 91,000 characters after 12 h."""
+        sequence number per writer, so a handle per MCP call made one inbox read answer 91,000 characters after 12 h."""
         return LocalBlackboard(
             layout.blackboard, Writer(Role.SPECIALIST_RUNTIME, branch, branch), briefs=BriefTriggers()
         )
@@ -493,8 +457,8 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     mcp = McpServer(campaign=layout.session_id)
     briefs = _specialist_briefs(setup, repo)
     _serve_specialist_tools(mcp, toolbox, runtime_blackboard, briefs, served)
-    sandboxes = branch_sandboxes(host.backend, setup, lambda branch: built.worktrees(branch))
-    isolation = launch_isolation(local=host.backend.on_this_machine)
+    sandboxes = branch_sandboxes(setup, lambda branch: built.worktrees(branch))
+    isolation = launch_isolation()
     announce_launch_isolation(isolation)
     leases = _lend_dev_sandboxes(mcp, setup, toolbox, runtime_blackboard, sandboxes)
     tokens = McpSpecialistTokens(mcp)
@@ -508,8 +472,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     register_blocked_tools(mcp, blocked=BlockedCandidates(gate_blackboard, gate), home=asyncio.get_running_loop())
     register_fix_tools(mcp, attachments=toolbox)
     runner = ReproRunner(toolbox, gate_blackboard, toolbox)
-    fixes = FixChecking(runner, setup.critic, setup.blobs, workload.in_words)
-    judging = Judging(gate, toolbox, rule, setup.blobs, fixes)
+    judging = Judging(gate, toolbox, rule, setup.blobs, runner)
     runtime = SpecialistRuntime(runtime_blackboard, judging, built.factory, pacing=_RUNTIME_PACING)
     mcp.start()
     gate_service = GateService(gate_blackboard, toolbox, rule, toolbox)
@@ -564,7 +527,7 @@ def _option_reviews(base: BaseLaunch, toolbox: RealToolbox, directory: Path) -> 
     return OptionReviews(directory, inventory)
 
 
-def _publish_session_card(backend: ToolboxBackend, workload: Workload) -> GpuCard:
+def _publish_session_card(backend: LocalCards, workload: Workload) -> GpuCard:
     """Publish the card ``backend``'s tests run on as the session's and return it; warns when its own label is not the
     workload's GPU type, which stays the session's."""
 
@@ -606,7 +569,7 @@ def _toolbox(
         blobs=setup.blobs,
         blob_root=str(setup.blobs.root),
         card=card,
-        operator_scripts=host.backend.on_this_machine,
+        operator_scripts=True,
         declared=workload.declared,
     )
     quality = session_quality_reference(layout.toolbox, workload)
@@ -644,18 +607,14 @@ def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None
 
 def _specialist_briefs(setup: PeerSetup, repo: GitExperimentRepo) -> SessionBriefs:
     """The briefs the session's specialists are given, read as an observer of the blackboard, with their learnings
-    recall (:func:`specialist_recall`) and past sessions' tests from the environment's Experience KB."""
+    recall (:func:`specialist_recall`)."""
 
-    readers = experience_readers(setup.workload.kind)
-    learnings = specialist_recall(setup.layout.reports, readers.learnings)
     return SessionBriefs(
         LocalBlackboard(setup.layout.blackboard, Writer(Role.OBSERVER, BRIEFS_READER)),
-        experiences=readers.tests,
-        metric=setup.workload.metric,
-        learnings=learnings,
+        learnings=specialist_recall(setup.layout.reports),
         repo=repo,
         stack_slot=repo.stack_kernel_slot,
-        menus=session_menus(setup.workload.metric, setup.layout.reports, setup.source_changes),
+        menus=session_menus(setup.workload.metric, setup.source_changes),
         cases=CasePool.from_env(),
     )
 
@@ -699,7 +658,7 @@ def _lend_dev_sandboxes(
         return None
     from hyperloom.specialist.dev_sandbox import DevLeases, DevLimits, register_dev_sandbox_tools
 
-    limits = DevLimits(cap=setup.dev_leases, cards=sandboxes.dev_cards, shared=toolbox.lease_shares())
+    limits = DevLimits(cap=setup.dev_leases, shared=toolbox.lease_shares())
     leases = DevLeases(toolbox, sandboxes.dev, blackboards, limits=limits)
     register_dev_sandbox_tools(mcp, leases=leases, home=asyncio.get_running_loop())
     return leases
@@ -724,7 +683,7 @@ def machine_cards() -> tuple[int, ...]:
     return tuple(range(detect_gpu_count()))
 
 
-def measurement_host(env: Mapping[str, str], backend: ToolboxBackend) -> MeasurementHost:
+def measurement_host(env: Mapping[str, str], backend: LocalCards) -> MeasurementHost:
     """``backend``, the image ``env`` names and the staged InferenceX client (:func:`staged_client`); raises
     :class:`PeersUnavailable` when the image cannot be pinned, an unnamed image included, or the client is not
     staged."""
@@ -976,20 +935,14 @@ def specialist_readable(
 
 def _lease_area(wiring: SessionWiring) -> Callable[[str], Path] | None:
     """Where the roots of a branch's dev leases are made, for its specialist to read: its holder's area of this
-    machine's leases, or its directory's ``dev`` on the shared storage a hosted lease's sandbox roots in; ``None``
-    when the session lends none."""
+    machine's leases; ``None`` when the session lends none."""
 
-    from hyperloom_common.shared_storage import make_shared_dirs
-    from hyperloom.specialist.dev_sandbox import DEV_DIR
     from hyperloom.toolbox.local_hosted import LocalHostedToolbox
 
-    if wiring.dev_leases is None:
-        return None
     toolbox = wiring.toolbox
-    if isinstance(toolbox, LocalHostedToolbox):
-        return toolbox.leases.holder_area
-    branch_dir = wiring.setup.layout.branch_dir
-    return lambda branch: make_shared_dirs(branch_dir(branch) / DEV_DIR)
+    if wiring.dev_leases is None or not isinstance(toolbox, LocalHostedToolbox):
+        return None
+    return toolbox.leases.holder_area
 
 
 def native_trees(environ: Mapping[str, str]) -> dict[str, NativeTree]:
@@ -1068,16 +1021,16 @@ def _agent_spec(
     )
 
 
-def load_peers(workload: Workload, *, tests_end_by: float | None = None) -> PeerFactory:
-    """The factory of the real peers of a session of ``workload`` whose tests run on this machine's cards, ending by
-    ``tests_end_by`` (:class:`LocalCards`); raises :class:`PeersUnavailable` when this machine cannot run them.
+def load_peers(workload: Workload) -> PeerFactory:
+    """The factory of the real peers of a session of ``workload`` whose tests run on this machine's cards
+    (:class:`LocalCards`); raises :class:`PeersUnavailable` when this machine cannot run them.
 
     It creates nothing, so the command line calls it before the session directory exists.
     """
 
     require_local_model(workload)
     require_ready_cards(workload, cards := machine_cards())
-    return peers_on(measurement_host(os.environ, LocalCards(cards, tests_end_by)), workload)
+    return peers_on(measurement_host(os.environ, LocalCards(cards)), workload)
 
 
 def require_local_model(workload: Workload) -> None:
@@ -1153,7 +1106,6 @@ __all__ = [
     "SessionWiring",
     "MeasuredSession",
     "SpecialistSessions",
-    "ToolboxBackend",
     "load_peers",
     "require_local_model",
     "local_peers",

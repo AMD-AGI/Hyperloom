@@ -22,7 +22,7 @@ from hyperloom.rounds.workload.agentx_checkpoint import (
     workspace_checkpoint_p50,
 )
 from hyperloom.rounds.grid.grid_base import SuiteRoundExit
-from hyperloom.rounds.grid.grid_runner import GridRecipe, GridStop, GridVariant, run_grid
+from hyperloom.rounds.grid.grid_runner import GridRecipe, GridVariant, run_grid
 from hyperloom.rounds.round_stops import AGENTX_EARLY_STOP_ERROR_CLASS, AGENTX_EARLY_STOP_RETURNCODE
 from hyperloom.rounds.subprocess_kill import AgentxCheckpointMissed
 from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
@@ -157,7 +157,7 @@ def test_judge_rereads_an_export_whose_window_is_still_open(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_grid_records_a_stopped_round_and_moves_on(tmp_path, monkeypatch):
+async def test_grid_records_a_round_its_checkpoint_stopped(tmp_path, monkeypatch):
     base = tmp_path / "base.yaml"
     write_benchmark_yaml(base)
     checkpoint = AgentxCheckpoint(25.0, enforce=True)
@@ -176,14 +176,16 @@ async def test_grid_records_a_stopped_round_and_moves_on(tmp_path, monkeypatch):
     monkeypatch.setattr(gr, "run_grid_suite_round", _stopped_at_checkpoint)
     # A checkpoint judges an AgentX round, and an AgentX point is measured once: no discarded bench precedes it.
     monkeypatch.setattr(gr, "warms_up", lambda config_path: False)
-    results = await run_grid(
-        grid=[GridVariant("vA"), GridVariant("vB")],
+    result = await run_grid(
+        variant=GridVariant("vA"),
         output_root=tmp_path / "out",
         recipe=GridRecipe(base_yaml_path=base),
-        stop=GridStop(keep_going_on_failure=False, checkpoint=checkpoint),
+        checkpoint=checkpoint,
     )
-    assert seen == [checkpoint, checkpoint]
-    assert [(r.name, r.error_class, r.error, r.intvty_p50_checkpoint) for r in results] == [
-        ("vA", AGENTX_EARLY_STOP_ERROR_CLASS, _SUMMARY, 20.0),
-        ("vB", AGENTX_EARLY_STOP_ERROR_CLASS, _SUMMARY, 20.0),
-    ]
+    assert seen == [checkpoint]
+    assert (result.name, result.error_class, result.error, result.intvty_p50_checkpoint) == (
+        "vA",
+        AGENTX_EARLY_STOP_ERROR_CLASS,
+        _SUMMARY,
+        20.0,
+    )

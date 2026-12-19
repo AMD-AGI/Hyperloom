@@ -3,8 +3,9 @@
 
 """Split a failed test into infrastructure, candidate and unclear failures.
 
-One function decides for the local backend, the hosted backend and the runner, so the same log lands in the same class
-wherever it is read. The classes drive different follow-ups in the tool layer:
+The local backend reads a failed test's logs and decides here (``measure.local_outcome``); the runner signs that verdict
+and the host takes it as signed, so a log is classified once, where it was written. A reason names the cause by its
+kind; the lines of the logs that state it are the specialist's to read. The classes drive different follow-ups in the tool layer:
 
 * ``infra``: nothing about the candidate was learned; retry in a fresh sandbox, write no negative result;
 * ``candidate``: the log carries a known failure signature or an error the candidate's own code raises on every run
@@ -32,7 +33,6 @@ from inference_suite.contracts import FailedStep
 
 from hyperloom.common.failure_signature import (
     EVAL_RUNTIME_FAILURE,
-    HIP_KERNEL_MISSING,
     HIP_RUNTIME_ERROR,
     HOST_GPUS_UNAVAILABLE,
     IMPORT_ERROR,
@@ -143,16 +143,15 @@ HF_CACHE_PERMISSION = "hf_cache_permission"
 SANDBOX_ACQUIRE_TIMEOUT = "sandbox_acquire_timeout"
 
 #: A warmup request of an AgentX replay was refused as longer than the context the server serves, so the replay aborted
-#: before profiling; the reason is ``<this>: <the client's warmup abort line>``. The candidate served a shorter context
-#: than the corpus needs (a smaller ``--max-model-len``, say), and every rerun replays the same requests: decisive.
+#: before profiling. The candidate served a shorter context than the corpus needs (a smaller ``--max-model-len``, say),
+#: and every rerun replays the same requests: decisive.
 AGENTX_CONTEXT_OVERFLOW = "agentx_context_overflow"
 
 #: A Python traceback through a file the test's patch laid (:attr:`FailureEvidence.patched_sources`) ended on an error
 #: that code raises on every run: a name, type or attribute it gets wrong, a syntax error, an assertion it fails, or
 #: code the compiler it is handed to refuses (TorchDynamo's ``Unsupported``, a Triton kernel that does not compile or
-#: fails its ``static_assert``). A fresh sandbox only repeats it, so it is the candidate's failure and is not rerun. The
-#: reason is ``<this>: <the exception's line>``. Any other exception, or one raised through no patched file, stays
-#: unclear.
+#: fails its ``static_assert``). A fresh sandbox only repeats it, so it is the candidate's failure and is not rerun. Any
+#: other exception, or one raised through no patched file, stays unclear.
 CANDIDATE_CODE_ERROR = "candidate_code_error"
 _CODE_ERRORS = frozenset(
     {
@@ -289,21 +288,14 @@ _DETAILED_STEPS = frozenset(
         FailedStep.PROFILE_REFUSED,
     }
 )
-#: The two causes an unclear failure names when its log carries them; the reason is ``<prefix>: <the log's line>``.
-#: A failure the log only calls a crashed evaluation names the refused request too, when the log carries one.
+#: The two causes an unclear failure names when its log carries them. A failure the log only calls a crashed evaluation
+#: names the refused request too, when the log carries one.
 LM_EVAL_BAD_REQUEST_REASON = "lm_eval_http_400"
 PYTHON_EXCEPTION_REASON = "python_exception"
 NO_KNOWN_SIGNATURE_REASON = "no_known_signature"
-#: The server died at start because the card holds less than the launch asked for (Mamba cache blocks, KV cache memory);
-#: the reason is ``<this>: <the log's line>``. A fresh sandbox of the same card meets it again.
+#: The server died at start because the card holds less than the launch asked for (Mamba cache blocks, KV cache memory).
+#: A fresh sandbox of the same card meets it again.
 ENGINE_CAPACITY_REASON = "engine_capacity"
-#: The kinds of the shared signature table whose reason also quotes the log line that states them, with the reader of it.
-_QUOTED_KINDS = {
-    SERVE_FLAG: log_causes.argparse_error,
-    IMPORT_ERROR: log_causes.import_error,
-    HIP_KERNEL_MISSING: log_causes.missing_hip_kernel,
-    HIP_RUNTIME_ERROR: log_causes.hip_error,
-}
 #: The causes that decide a test on their own once the warmup or the accuracy round states one: the server crashed or
 #: refused to serve, or its evaluation failed. Measuring what is left would only boot a server that cannot serve; any
 #: other end (a port taken, an unnamed log, a stalled server) keeps the rounds after it, since a later round's logs can
@@ -438,7 +430,7 @@ def classify_test_failure(
         return by_step
     overflow = log_causes.warmup_context_overflow(client_text)
     if overflow:
-        return _candidate(f"{AGENTX_CONTEXT_OVERFLOW}: {overflow}")
+        return _candidate(AGENTX_CONTEXT_OVERFLOW)
     named = _named_or_profiler_death(text, parts, reported, evidence.patched_sources)
     if named is not None:
         return named
@@ -528,24 +520,21 @@ def _named_by_logs(
     if signature.kind == RESOURCE_CONSTRAINT:
         capacity = log_causes.engine_capacity(text)
         if capacity:
-            return _candidate(f"{ENGINE_CAPACITY_REASON}: {capacity}")
+            return _candidate(ENGINE_CAPACITY_REASON)
     if eval_failed and not signature.is_actionable:
         signature = FailureSignature(kind=EVAL_RUNTIME_FAILURE)
     if signature.kind == EVAL_RUNTIME_FAILURE:
         refusal = log_causes.bad_request(text)
         if refusal:
-            return _candidate(f"{LM_EVAL_BAD_REQUEST_REASON}: {refusal}")
+            return _candidate(LM_EVAL_BAD_REQUEST_REASON)
     if signature.is_actionable:
-        # The signature names the kind; the line of the log that states it names the flag or the module.
-        reader = _QUOTED_KINDS.get(signature.kind)
-        cause = reader(text) if reader else None
-        return _candidate(f"{signature.kind}: {cause}" if cause else signature.kind)
+        return _candidate(signature.kind)
     flag_error = log_causes.argparse_error(text)
     if flag_error:
-        return _candidate(f"{SERVE_FLAG}: {flag_error}")
+        return _candidate(SERVE_FLAG)
     code_error = _candidate_code_error(parts, patched)
     if code_error:
-        return _candidate(f"{CANDIDATE_CODE_ERROR}: {code_error}")
+        return _candidate(CANDIDATE_CODE_ERROR)
     # After the signatures: a failure a candidate is known to cause stays the candidate's even in a profile's log.
     snapshot = log_causes.profiler_snapshot_failure(text)
     if snapshot:
@@ -609,7 +598,7 @@ def _from_unnamed_logs(text: str, unrun: str) -> FailureClassification:
         (PYTHON_EXCEPTION_REASON, log_causes.python_exception(text)),
     ):
         if cause:
-            return _unclear(f"{reason}: {cause}")
+            return _unclear(reason)
     return _unclear(NO_KNOWN_SIGNATURE_REASON)
 
 

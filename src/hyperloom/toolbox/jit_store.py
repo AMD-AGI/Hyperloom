@@ -5,12 +5,11 @@
 
 The runners load what the cache holds as compiled code, and the snapshots prove only their own content, so only the
 host's account may write it: :func:`private_jit_store` refuses a directory another account owns or could change, and a
-link there. The local toolbox and the hosted one both build their store with :func:`session_jit_store`, which also
+link there. The local toolbox builds its store with :func:`session_jit_store`, which also
 prunes it (:mod:`hyperloom.measure.jit.prune`) as the session starts.
 
-A store the check refuses, or one that cannot be made or checked, does not stop the session (both toolboxes are built
-inside it, where a hosted run that raises is started again into the same refusal): it runs without publishing, logs one
-warning naming the store, why, and what it does without it (:data:`REFUSED_HOSTED`, :data:`REFUSED_LOCAL`).
+A store the check refuses, or one that cannot be made or checked, does not stop the session: it runs without
+publishing, logs one warning naming the store, why, and what it does without it (:data:`REFUSED_LOCAL`).
 """
 
 from __future__ import annotations
@@ -28,7 +27,6 @@ from hyperloom.toolbox.build_preflight import changeable_by_others
 
 __all__ = [
     "JIT_STORE_ENV",
-    "REFUSED_HOSTED",
     "REFUSED_LOCAL",
     "JitStoreNotPrivate",
     "named_jit_store",
@@ -39,11 +37,6 @@ __all__ = [
 #: The host environment variable that names the shared compiled-code cache when the toolbox's options do not.
 JIT_STORE_ENV = "HYPERLOOM_JIT_STORE"
 
-#: What a hosted session does without a refused store, said in its warning.
-REFUSED_HOSTED = (
-    "this host neither serves it to the runners nor publishes to it: every test builds cold, and a candidate that "
-    "patches aiter's csrc or hsa is refused by its runner"
-)
 #: What a local session does without a refused store, said in its warning.
 REFUSED_LOCAL = (
     "the runners are not told it and nothing is published, so no patched aiter source can be built: candidates that "
@@ -101,7 +94,7 @@ def session_jit_store(root: Path, without: str) -> DirJitStore | None:
 
     ``None`` when the check refuses it or it cannot be made or checked (an :class:`OSError`): the session runs without
     publishing, and says so once in the log, with ``without``, what this session does without it
-    (:data:`REFUSED_HOSTED`, :data:`REFUSED_LOCAL`; see the module). Nothing was pruned then.
+    (:data:`REFUSED_LOCAL`; see the module). Nothing was pruned then.
     """
     try:
         store = DirJitStore(private_jit_store(root))

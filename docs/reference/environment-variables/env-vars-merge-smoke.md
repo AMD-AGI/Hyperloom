@@ -6,7 +6,7 @@ myst:
 ---
 # Hyperloom Merge smoke
 
-Before a test that carries patches is given a sandbox or cards, the toolbox (hosted and local) byte-compiles
+Before a test that carries patches is given a sandbox or cards, the toolbox byte-compiles
 every Python file the test's patch stack changes and imports each patched component on CPU, with every GPU hidden and the
 point's server variables set. A file that does not compile, or, while the image's own copy imports, an `ImportError`
 (not `ModuleNotFoundError`) for a name a patched module lacks or an `AttributeError` raised on a patched module, fails

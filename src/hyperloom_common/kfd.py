@@ -15,13 +15,17 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 __all__ = [
     "KFD_ROOT",
     "OPENED_ONLY_VRAM_BYTES",
+    "GpuNode",
+    "GpuTopology",
     "KfdUnreadable",
     "gpu_ids",
-    "gpu_ids_by_pci_bus",
+    "gpu_topology",
+    "read_number",
     "render_minors",
     "resident_pids",
 ]
@@ -42,62 +46,92 @@ _VRAM_PREFIX = "vram_"
 _RENDER_MINOR = "drm_render_minor"
 #: A process or node entry that went away while it was read.
 _GONE = (FileNotFoundError, ProcessLookupError, NotADirectoryError)
+_PERMISSION_DENIED = "permission denied"
 
 
 class KfdUnreadable(Exception):
-    """The kernel's list cannot be read in this view; the message says why, and ``refused`` whether it is because this
-    view is refused the file (permission denied)."""
+    """The kernel's files cannot be read as the reader needs them; the message says why, and ``denied`` whether it is
+    because this view refuses them (permission denied) rather than because they are missing or malformed."""
 
-    def __init__(self, message: str, *, refused: bool = False) -> None:
+    def __init__(self, message: str, *, denied: bool = False) -> None:
         super().__init__(message)
-        self.refused = refused
+        self.denied = denied
 
 
-def _read_number(path: Path) -> int | None:
-    """The number in one file of the kernel's list; ``None`` when its entry went away while it was read.
+class GpuNode(NamedTuple):
+    """A GPU of the kernel's topology: its node number and the id the kernel's process list names it by."""
+
+    node: int
+    gpu_id: int
+
+
+class GpuTopology(NamedTuple):
+    """The GPUs of the topology this view can read, in the order ROCm numbers them, and how many GPU nodes it is
+    refused."""
+
+    gpus: list[GpuNode]
+    denied: int
+
+
+def read_number(path: Path) -> int | None:
+    """The number in one file of the kernel's; ``None`` when its entry went away while it was read.
 
     Raises:
-        KfdUnreadable: The file is refused to this view or does not hold a number.
+        KfdUnreadable: The file is refused to this view (``denied``) or does not hold a number.
     """
     try:
         return int(path.read_text(encoding="ascii").strip())
     except _GONE:
         return None
     except PermissionError as exc:
-        raise KfdUnreadable(f"{path} is refused to this view", refused=True) from exc
+        raise KfdUnreadable(f"{path} is refused to this view: {_PERMISSION_DENIED}", denied=True) from exc
     except (OSError, ValueError) as exc:
         raise KfdUnreadable(f"{path} does not hold a number ({type(exc).__name__})") from exc
 
 
-def _gpu_nodes(kfd: Path) -> list[tuple[int, int]]:
-    """``(node, gpu_id)`` of every GPU this view can read, in the order ROCm numbers them.
+def gpu_topology(kfd: Path) -> GpuTopology:
+    """The GPUs of the topology under ``kfd``, in the order ROCm numbers them: the nodes that are not a CPU, by node
+    number, leaving out those this view is refused (another container's GPUs), as the runtime does.
+
+    Raises:
+        KfdUnreadable: The topology cannot be listed, a node went away or is unreadable for another reason than a
+            refusal, or every GPU node is refused (``denied``).
+    """
+    try:
+        nodes = sorted(int(entry.name) for entry in (kfd / _NODES).iterdir() if entry.name.isdigit())
+    except OSError as exc:
+        raise KfdUnreadable(f"the topology {kfd / _NODES} cannot be listed ({type(exc).__name__})") from exc
+    gpus = []
+    denied = 0
+    for node in nodes:
+        try:
+            gpu_id = read_number(kfd / _NODES / str(node) / _NODE_GPU_ID)
+        except KfdUnreadable as exc:
+            if not exc.denied:
+                raise
+            denied += 1
+            continue
+        if gpu_id is None:
+            raise KfdUnreadable(f"topology node {node} went away while it was read")
+        if gpu_id:
+            gpus.append(GpuNode(node, gpu_id))
+    if denied and not gpus:
+        raise KfdUnreadable(
+            f"every one of the {denied} GPU nodes of {kfd / _NODES} is refused to this view: {_PERMISSION_DENIED}",
+            denied=True,
+        )
+    return GpuTopology(gpus, denied)
+
+
+def _gpu_nodes(kfd: Path) -> list[GpuNode]:
+    """:func:`gpu_topology`'s GPUs, once the driver's process list is known to be there.
 
     Raises:
         KfdUnreadable: See :func:`gpu_ids`.
     """
     if not (kfd / _PROCESSES).is_dir():
         raise KfdUnreadable(f"{kfd / _PROCESSES} is not there: no AMD GPU driver interface in this view")
-    try:
-        nodes = sorted(int(entry.name) for entry in (kfd / _NODES).iterdir() if entry.name.isdigit())
-    except OSError as exc:
-        raise KfdUnreadable(f"the topology {kfd / _NODES} cannot be listed ({type(exc).__name__})") from exc
-    gpus = []
-    refused = 0
-    for node in nodes:
-        try:
-            gpu_id = _read_number(kfd / _NODES / str(node) / _NODE_GPU_ID)
-        except KfdUnreadable as exc:
-            if not exc.refused:
-                raise
-            refused += 1
-            continue
-        if gpu_id is None:
-            raise KfdUnreadable(f"topology node {node} went away while it was read")
-        if gpu_id:
-            gpus.append((node, gpu_id))
-    if refused and not gpus:
-        raise KfdUnreadable(f"every one of the {refused} GPU nodes of {kfd / _NODES} is refused to this view")
-    return gpus
+    return gpu_topology(kfd).gpus
 
 
 def gpu_ids(kfd: Path = KFD_ROOT) -> list[int]:
@@ -122,26 +156,6 @@ def _properties(path: Path) -> dict[str, str]:
     except OSError as exc:
         raise KfdUnreadable(f"{path} cannot be read ({type(exc).__name__})") from exc
     return dict(line.split(None, 1) for line in lines if len(line.split(None, 1)) == 2)
-
-
-def gpu_ids_by_pci_bus(kfd: Path = KFD_ROOT) -> dict[str, int]:
-    """The kernel's id of every GPU this view can read, keyed by its PCI address as ``dddd:bb:dd.f`` in lowercase
-    (the ``domain`` and ``location_id`` of the node's properties). An address two nodes share is left out.
-
-    Raises:
-        KfdUnreadable: See :func:`gpu_ids`; or a node's properties cannot be read or name no address.
-    """
-    found: dict[str, list[int]] = {}
-    for node, gpu_id in _gpu_nodes(kfd):
-        path = kfd / _NODES / str(node) / _NODE_PROPERTIES
-        props = _properties(path)
-        try:
-            domain, location = int(props["domain"]), int(props["location_id"])
-        except (KeyError, ValueError) as exc:
-            raise KfdUnreadable(f"{path} names no PCI address") from exc
-        bus = f"{domain:04x}:{location >> 8:02x}:{(location >> 3) & 0x1F:02x}.{location & 0x7:x}"
-        found.setdefault(bus, []).append(gpu_id)
-    return {bus: ids[0] for bus, ids in found.items() if len(ids) == 1}
 
 
 def render_minors(kfd: Path = KFD_ROOT) -> list[int]:
@@ -176,6 +190,6 @@ def resident_pids(gpus: Sequence[int], kfd: Path = KFD_ROOT) -> dict[int, list[i
         process = kfd / _PROCESSES / str(pid)
         for gpu in resident:
             # A process has no vram file for a GPU it never opened, and none once it is gone: nothing resident.
-            if (_read_number(process / f"{_VRAM_PREFIX}{gpu}") or 0) > OPENED_ONLY_VRAM_BYTES:
+            if (read_number(process / f"{_VRAM_PREFIX}{gpu}") or 0) > OPENED_ONLY_VRAM_BYTES:
                 resident[gpu].append(pid)
     return resident
