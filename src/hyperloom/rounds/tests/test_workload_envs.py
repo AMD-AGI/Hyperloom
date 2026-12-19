@@ -302,36 +302,20 @@ def test_an_operator_pin_wins_over_the_default_launch_tables_env(monkeypatch, tm
     assert "--gpu-memory-utilization" in envs["EXTRA_VLLM_ARGS"].split()
 
 
-def test_mimo_v2_injects_triton_attention(monkeypatch, tmp_path):
-    clear_env(monkeypatch)
-    src = write_config(tmp_path / "cfg.yaml")
-    bench = materialize(src, tmp_path / "out", target=we.BenchmarkTarget(model_path="/path/models/MiMo-V2-7B"))
-    assert "attention-backend triton" in bench["envs"]["EXTRA_SGLANG_ARGS"]
-
-
-def test_mimo_v2_attention_pin_is_not_suppressed_by_a_compound_backend_flag(monkeypatch, tmp_path):
-    clear_env(monkeypatch)
-    src = write_config(tmp_path / "cfg.yaml", envs={"EXTRA_SGLANG_ARGS": "--decode-attention-backend aiter"})
-    bench = materialize(src, tmp_path / "out", target=we.BenchmarkTarget(model_path="/path/models/MiMo-V2-7B"))
-    tokens = bench["envs"]["EXTRA_SGLANG_ARGS"].split()
-    assert tokens[tokens.index("--attention-backend") + 1] == "triton"
-    assert "--decode-attention-backend" in tokens
-
-
 def test_sparse_block_size_is_not_suppressed_by_a_json_key(monkeypatch):
     monkeypatch.setattr(we, "sparse_kv_block_size", lambda _model: 128)
     bench = {
         "framework": "vllm",
         "envs": {"EXTRA_VLLM_ARGS": '--speculative-config {"method":"mtp","block_size":4}'},
     }
-    we._pin_model_launch_workarounds(bench, "/models/sparse")
+    we._pin_sparse_kv_block_size(bench, "/models/sparse")
     assert "--block-size 128" in bench["envs"]["EXTRA_VLLM_ARGS"]
 
 
 def test_sparse_block_size_keeps_an_operator_pin(monkeypatch):
     monkeypatch.setattr(we, "sparse_kv_block_size", lambda _model: 128)
     bench = {"framework": "vllm", "envs": {"EXTRA_VLLM_ARGS": "--block_size=64"}}
-    we._pin_model_launch_workarounds(bench, "/models/sparse")
+    we._pin_sparse_kv_block_size(bench, "/models/sparse")
     assert bench["envs"]["EXTRA_VLLM_ARGS"] == "--block_size=64"
 
 
