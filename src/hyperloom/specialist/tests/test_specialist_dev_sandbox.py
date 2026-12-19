@@ -17,7 +17,7 @@ import pytest
 
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe
-from hyperloom.hosted.mcp_server import InvalidParamsError, ToolError
+from hyperloom.mcp.server import InvalidParamsError, ToolError
 from hyperloom.measure.compile import PackageBase
 from hyperloom.measure.user_tree import UserTree
 from hyperloom.common.ports import DEV_SANDBOX_PORTS

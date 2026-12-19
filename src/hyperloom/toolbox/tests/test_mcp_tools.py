@@ -21,7 +21,7 @@ import pytest
 
 from hyperloom.contracts.measurement import Purpose, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
-from hyperloom.hosted.mcp_server import (
+from hyperloom.mcp.server import (
     CallContext,
     McpPrincipal,
     McpServer,

@@ -33,7 +33,7 @@ from hyperloom.common.agentx_early_stop import EarlyStopMode
 from hyperloom.session.settings import AGENT_PORT, SHARE_MINUTES, Workload
 
 if TYPE_CHECKING:
-    from hyperloom.hosted.mcp_server import McpServer
+    from hyperloom.mcp.server import McpServer
     from hyperloom.session.launch_isolation import LaunchIsolation
     from hyperloom.specialist.dev_sandbox import DevLeases
     from hyperloom.specialist.dossier_pass import DossierPass

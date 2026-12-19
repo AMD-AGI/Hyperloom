@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.hosted.mcp_server import (
+from hyperloom.mcp.server import (
     CallContext,
     McpServer,
     ReplyCall,
@@ -153,7 +153,7 @@ def test_token_of_another_campaign_is_refused() -> None:
 
 
 def test_token_whose_principal_names_another_campaign_is_refused(server: McpServer) -> None:
-    from hyperloom.hosted.mcp_server import McpPrincipal
+    from hyperloom.mcp.server import McpPrincipal
 
     token = server._tokens.issue(McpPrincipal("s", "b", campaign="camp-other"))
     assert Client(server).call(token, "whoami")[0] == 401
@@ -276,7 +276,7 @@ def test_register_rejects_a_duplicate(server: McpServer) -> None:
 
 
 def test_string_results_pass_through_and_tool_errors_are_error_results(server: McpServer) -> None:
-    from hyperloom.hosted.mcp_server import ToolError
+    from hyperloom.mcp.server import ToolError
 
     def failing(args: dict[str, Any], ctx: CallContext) -> str:
         raise ToolError("refused: held by someone")
@@ -303,7 +303,7 @@ def test_a_result_that_cannot_be_serialized_is_an_internal_error_with_its_stack(
         return result
 
     server.register("cyclic", schema={"type": "object"}, handler=cyclic)
-    with caplog.at_level(logging.WARNING, logger="hyperloom.hosted.mcp_server"):
+    with caplog.at_level(logging.WARNING, logger="hyperloom.mcp.server"):
         status, _, reply = Client(server).call(server.issue_token("s", "b"), "cyclic")
 
     assert (status, reply) == (
@@ -592,7 +592,7 @@ def test_a_client_that_hung_up_costs_one_dropped_reply_and_one_info_line_without
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     token = server.issue_token("spec-1", "b")
-    with caplog.at_level(logging.INFO, logger="hyperloom.hosted.mcp_server"):
+    with caplog.at_level(logging.INFO, logger="hyperloom.mcp.server"):
         drops = _hang_up_before_the_reply(server, token, monkeypatch)
         assert _text(Client(server).call(token, "whoami")[2])["branch"] == "b"
     assert drops == ["hold"]

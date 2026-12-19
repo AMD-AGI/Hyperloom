@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.hosted.schema_check import first_problem
+from hyperloom.mcp.schema_check import first_problem
 
 SCHEMA = {
     "type": "object",

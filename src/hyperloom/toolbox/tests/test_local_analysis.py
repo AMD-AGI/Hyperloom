@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestResult, Validity
-from hyperloom.hosted.mcp_server import McpServer
+from hyperloom.mcp.server import McpServer
 from hyperloom.measure.local import SUPPORTED_KINDS
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.test_hosted_real_runner import _point

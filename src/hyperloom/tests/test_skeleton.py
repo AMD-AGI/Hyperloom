@@ -53,7 +53,7 @@ from hyperloom.contracts.measurement import (
     Validity,
 )
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import McpServer
+from hyperloom.mcp.server import McpServer
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.tests.session_fixtures import MI355X_CARD, publish_card
 from hyperloom.contracts.fork import AdmissionStatus, ForkAdmission, ForkRequest, RepairRequest

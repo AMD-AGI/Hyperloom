@@ -44,7 +44,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from hyperloom.hosted.schema_check import first_problem
+from hyperloom.mcp.schema_check import first_problem
 from kernelforge.utils import InvalidParamsError, dispatch_envelope
 
 logger = logging.getLogger(__name__)

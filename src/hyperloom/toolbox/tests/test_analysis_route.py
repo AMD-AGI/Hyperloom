@@ -22,7 +22,7 @@ from hyperloom.measure.runner.rounds import ROUNDS_FILE, write_rounds
 from hyperloom.measure.socket import RoundOutcome, SandboxFacts, TestOutcome
 from hyperloom.rounds.grid.grid_base import variant_slot
 from hyperloom.rounds.suite.rounds import _next_run_dir
-from hyperloom.hosted.mcp_server import McpServer
+from hyperloom.mcp.server import McpServer
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BaselineRecord, ToolResultPointer

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
-from hyperloom.hosted.mcp_server import ToolError, ToolForbidden
+from hyperloom.mcp.server import ToolError, ToolForbidden
 from hyperloom.contracts.fork import AdmissionStatus
 from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.blackboard import Role, Writer
