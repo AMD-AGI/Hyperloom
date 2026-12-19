@@ -6,11 +6,9 @@
 They read a blackboard that no longer changes. The write-back goes first, reading the patch and kernel files of the
 chosen commit's recipe from the session's blob store, then the blackboard's knowledge steps (the search tree to the
 archive, marking the replays of the champions PRELUDE prepared from another image), because the breakdown records both
-outcomes next to the chosen commit's recipe and how FINAL chose it; once the search tree is archived, the scheduler's
-LLM proposes one change to the scheduling playbook into the pool beside the archive (:func:`author_playbook`), a step
-that never stops CLOSE; a CLOSE whose knowledge steps archived no tree does not ask it. A later CLOSE of a session whose
+outcomes next to the chosen commit's recipe and how FINAL chose it. A later CLOSE of a session whose
 earlier CLOSE archived its tree (:func:`archived_before`), a resumed session's or a ``final-only``'s, runs none of these steps and reports each as :data:`ARCHIVED_BEFORE`; ``session_breakdown.json``, which also records how the session ended and counts how the merges went and how each met a
-conflicting patch from the integrator's merge log, and the knowledge steps' receipts land in ``MB-reports/``.
+conflicting patch from the integrator's merge log, and the stop audit the knowledge steps write land in ``MB-reports/``.
 """
 
 from __future__ import annotations
@@ -42,8 +40,7 @@ from hyperloom.blackboard.knowledge.breakdown import (
 )
 from hyperloom.blackboard.knowledge.recipe_writeback import SKIPPED, FinalRecipe, publish_final_recipe
 from hyperloom.blackboard.knowledge.warm_start import WarmLead
-from hyperloom.blackboard.rsi.authoring import author_playbook
-from hyperloom.blackboard.rsi.archive import ARCHIVED, TreeArchive
+from hyperloom.blackboard.rsi.archive import TreeArchive
 from hyperloom.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
 from hyperloom.blackboard.rsi.knowledge_close import CloseStep, CloseTargets, KnowledgeClose, close_knowledge
 from hyperloom.scheduling.decisions import stage_reached, stopped_at
@@ -51,7 +48,6 @@ from hyperloom.scheduling.final import FinalChoice
 from hyperloom.scheduling.integrator import ConflictLoss
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.image import image_source
-from hyperloom.contracts.llm import Completion
 from hyperloom.scheduling.checkpoint_tally import CheckpointScope, CheckpointTally, checkpoint_tally
 from hyperloom.session.manifest import read_manifest
 from hyperloom.scheduling.stops import SessionStatus, SessionStopReason
@@ -59,26 +55,18 @@ from hyperloom.scheduling.stops import SessionStatus, SessionStopReason
 #: CLOSE's Recipe KB status when no Recipe KB is configured.
 KB_DISABLED = "disabled"
 KB_FAILED = "failed"
-#: Why a CLOSE writes no knowledge step: an earlier CLOSE of the session archived its search tree, and the archive, the
-#: playbook trials and the RSI pools keep what one session wrote once.
+#: Why a CLOSE writes no knowledge step: an earlier CLOSE of the session archived its search tree, and the archive and
+#: the RSI pools keep what one session wrote once.
 ARCHIVED_BEFORE = "an earlier CLOSE of this session archived its search tree"
 #: The merge-log fields that name the patches a merge recovered a conflict with, by their key in
 #: ``close.merges.conflicts``.
 _RECOVERED_CONFLICTS = {"rebased": "rebased_patches", "replaced": "replaced_patches", "resolved": "resolved_patches"}
 
 
-def knowledge_steps(knowledge: KnowledgeClose, playbook: CloseStep) -> dict[str, CloseStep]:
-    """The knowledge steps and the playbook's step by their names in ``close.knowledge``: the steps of the breakdown
-    and of the CLOSE report alike."""
+def knowledge_document(knowledge: KnowledgeClose) -> dict[str, object]:
+    """The knowledge steps as JSON-ready data: ``close.knowledge`` of the breakdown and of the CLOSE report alike."""
 
-    return {**knowledge.steps(), "playbook": playbook}
-
-
-def knowledge_document(knowledge: KnowledgeClose, playbook: CloseStep) -> dict[str, object]:
-    """The :func:`knowledge_steps` as JSON-ready data: ``close.knowledge`` of the breakdown and of the CLOSE report
-    alike."""
-
-    return {name: encode(step) for name, step in knowledge_steps(knowledge, playbook).items()}
+    return {name: encode(step) for name, step in knowledge.steps().items()}
 
 
 def step_lines(steps: Mapping[str, CloseStep]) -> list[str]:
@@ -137,33 +125,23 @@ def _merge_statistics(merge_log: Sequence[Mapping[str, Any]]) -> dict[str, objec
 
 @dataclass(frozen=True)
 class CloseExports:
-    """What CLOSE handed on: the Recipe KB write-back, the knowledge steps, the proposed change to the scheduling
-    playbook, the breakdown file, and what the AgentX checkpoint did (``None`` in an InferenceX session)."""
+    """What CLOSE handed on: the Recipe KB write-back, the knowledge steps, the breakdown file, and what the AgentX
+    checkpoint did (``None`` in an InferenceX session)."""
 
     kb_write_back: RemoteWriteResult
     knowledge: KnowledgeClose
-    playbook: CloseStep
     breakdown: Path
     checkpoint: CheckpointTally | None = None
 
     def knowledge_steps(self) -> dict[str, CloseStep]:
-        """The knowledge steps and the playbook's step: the steps the CLOSE report lists."""
+        """The knowledge steps: the steps the CLOSE report lists."""
 
-        return knowledge_steps(self.knowledge, self.playbook)
+        return self.knowledge.steps()
 
     def knowledge_document(self) -> dict[str, object]:
-        """The knowledge steps and the playbook's step as JSON-ready data: the breakdown's ``close.knowledge``."""
+        """The knowledge steps as JSON-ready data: ``close.knowledge`` of the breakdown and of the CLOSE report alike."""
 
-        return knowledge_document(self.knowledge, self.playbook)
-
-
-@dataclass(frozen=True)
-class CloseAuthoring:
-    """A completion CLOSE asks to write into the RSI pools, and ``model``, the model it runs on, which the provenance
-    of what it writes names."""
-
-    completion: Completion
-    model: str
+        return knowledge_document(self.knowledge)
 
 
 @dataclass(frozen=True)
@@ -179,20 +157,11 @@ class ExportSources:
     checkpoint: CheckpointScope | None = None
 
 
-@dataclass(frozen=True)
-class ExportServices:
-    """What CLOSE calls out to: the Recipe KB the final recipe is written back to, ``None`` when none is configured,
-    and the LLM that proposes a change to the scheduling playbook."""
-
-    kb_client: RemoteRecipeClient | None
-    author: CloseAuthoring
-
-
 class SessionExports:
-    """Exports one stopped session into ``layout``, through ``services``.
+    """Exports one stopped session into ``layout``.
 
-    ``metric`` is the recorded-value metric and ``budget_seconds`` the session's budget. The archive is the
-    environment's.
+    ``metric`` is the recorded-value metric and ``budget_seconds`` the session's budget. ``kb_client`` is the Recipe KB
+    the final recipe is written back to, ``None`` when none is configured. The archive is the environment's.
     """
 
     def __init__(
@@ -201,11 +170,10 @@ class SessionExports:
         sources: ExportSources,
         metric: str,
         budget_seconds: float,
-        services: ExportServices,
+        kb_client: RemoteRecipeClient | None,
     ) -> None:
         self._layout = layout
-        self._author = services.author
-        self._kb_client = services.kb_client
+        self._kb_client = kb_client
         self._blackboard = sources.blackboard
         self._repo = sources.repo
         self._blobs = sources.blobs
@@ -225,19 +193,10 @@ class SessionExports:
         if await asyncio.to_thread(archived_before, snapshot):
             skipped = CloseStep(STEP_SKIPPED, ARCHIVED_BEFORE)
             knowledge = KnowledgeClose(**{step.name: skipped for step in fields(KnowledgeClose)})
-            playbook = skipped
         else:
             knowledge = await asyncio.to_thread(self._close_knowledge, snapshot)
-            if knowledge.archive.status == ARCHIVED:
-                playbook = await author_playbook(snapshot, self._ask_author, model=self._author.model)
-            else:
-                # An unarchived tree leaves the author nothing to propose from.
-                playbook = CloseStep(STEP_SKIPPED, knowledge.archive.reason)
-        # The playbook author records its LLM spend after the first snapshot, so the breakdown reads a fresh one, or
-        # ``spend.llm_usd`` would miss CLOSE's own calls.
-        snapshot = await self._blackboard.snapshot()
         selection = encode(final) if final is not None else None
-        stepped = knowledge_document(knowledge, playbook)
+        stepped = knowledge_document(knowledge)
         merges = _merge_statistics(read_jsonl(self._layout.merges))
         manifest = read_manifest(self._layout.manifest)
         document = build_breakdown(
@@ -262,7 +221,7 @@ class SessionExports:
         )
         breakdown = write_breakdown(self._layout.reports, document)
         checkpoint = None if self._checkpoint is None else checkpoint_tally(snapshot, self._checkpoint)
-        return CloseExports(kb_write_back, knowledge, playbook, breakdown, checkpoint)
+        return CloseExports(kb_write_back, knowledge, breakdown, checkpoint)
 
     def _ending(
         self, final: FinalChoice | None, stop_reason: SessionStopReason, status: SessionStatus
@@ -274,9 +233,6 @@ class SessionExports:
         if final is None or (check := final.chosen_check) is None:
             return ending
         return replace(ending, final_value=check.curve.get(final.primary_conc), final_gain_pct=check.gain_pct)
-
-    async def _ask_author(self, system: str, user: str) -> str:
-        return (await self._author.completion(system, user)).text
 
     async def _final_recipe(self, final: FinalChoice | None) -> FinalRecipe | None:
         """The chosen commit's recipe, whose files the write-back reads from the blob store."""
@@ -315,12 +271,8 @@ __all__ = [
     "KB_FAILED",
     "ARCHIVED_BEFORE",
     "CloseExports",
-    "ExportServices",
-    "CloseAuthoring",
     "ExportSources",
     "SessionExports",
     "archived_before",
-    "knowledge_document",
-    "knowledge_steps",
     "step_lines",
 ]

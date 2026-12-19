@@ -797,6 +797,7 @@ def test_an_llm_cost_is_a_finite_amount(cost: float) -> None:
     ("stored", "source"),
     [
         ("curator", UsageSource.CURATOR),
+        ("scorer", UsageSource.AUTHOR),
     ],
 )
 async def test_spend_an_earlier_release_recorded_for_an_llm_this_one_no_longer_runs_reads_back(

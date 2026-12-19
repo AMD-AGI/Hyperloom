@@ -114,7 +114,6 @@ from hyperloom.session.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     OperatorScript,
-    PlaybookMode,
     RosterCaps,
     RunSettings,
     ScriptableShape,
@@ -220,14 +219,6 @@ def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         judge_interval_seconds=600.0,
         conc_sweep=True,
     )
-
-
-def test_a_session_draws_its_playbook_unless_the_command_line_names_champion_or_challenger() -> None:
-    assert _settings().playbook is PlaybookMode.AUTO
-    assert _settings("--playbook", "champion").playbook is PlaybookMode.CHAMPION
-    assert _settings("--playbook", "challenger").playbook is PlaybookMode.CHALLENGER
-    with pytest.raises(SystemExit):
-        _settings("--playbook", "favourite")
 
 
 def test_run_options_override_the_defaults() -> None:
@@ -1936,8 +1927,8 @@ def test_a_deepseek_harness_without_a_gateway_fails_like_the_other_start_up_refu
 def test_every_single_question_of_a_deepseek_harness_session_goes_to_the_harness_s_gateway(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The judge, the patch resolver, the fix critic and the playbook author run on the harness's model at its
-    gateway, whatever Claude configuration stands beside it."""
+    """The judge, the patch resolver and the fix critic run on the harness's model at its gateway, whatever Claude
+    configuration stands beside it."""
 
     monkeypatch.setenv(AGENT_BACKEND_ENV, "deepseek")
     monkeypatch.setattr(llm_config, "deepseek_harness_sdk_installed", lambda: True)
@@ -1957,23 +1948,23 @@ def test_every_single_question_of_a_deepseek_harness_session_goes_to_the_harness
     services = cli.session_services(None)
     [critic] = services.critic.args
 
-    for completion in (services.judge_completion, services.resolver_completion, critic, services.author_completion):
+    for completion in (services.judge_completion, services.resolver_completion, critic):
         asyncio.run(completion("the system", "the user"))
 
     gateway = {"ANTHROPIC_BASE_URL": "https://gateway.invalid", "ANTHROPIC_API_KEY": "gateway-key"}
-    assert set(asked) == {"judge", "patch_resolve", "fix_critic", "rsi_authoring"}
+    assert set(asked) == {"judge", "patch_resolve", "fix_critic"}
     assert {(model, tuple(sorted(env.items()))) for model, env, _cap, _wait in asked.values()} == {
         (DEFAULT_DEEPSEEK_HARNESS_MODEL, tuple(sorted(gateway.items())))
     }
     assert asked["fix_critic"][2:] == (CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS)
-    assert (services.author_model, services.resolver_model) == (DEFAULT_DEEPSEEK_HARNESS_MODEL,) * 2
+    assert services.resolver_model == DEFAULT_DEEPSEEK_HARNESS_MODEL
 
 
 def test_every_single_question_of_a_codex_session_goes_to_codex_s_chat_completions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The judge, the patch resolver, the fix critic and the playbook author run on Codex's model over the gateway's
-    chat completions, whatever Claude configuration stands beside it."""
+    """The judge, the patch resolver and the fix critic run on Codex's model over the gateway's chat completions,
+    whatever Claude configuration stands beside it."""
 
     _codex_specialists(monkeypatch, "gpt-6-astra")
     monkeypatch.setenv(AGENT_BACKEND_ENV, "codex")
@@ -1999,13 +1990,13 @@ def test_every_single_question_of_a_codex_session_goes_to_codex_s_chat_completio
     services = cli.session_services(None)
     [critic] = services.critic.args
 
-    for completion in (services.judge_completion, services.resolver_completion, critic, services.author_completion):
+    for completion in (services.judge_completion, services.resolver_completion, critic):
         asyncio.run(completion("the system", "the user"))
 
-    assert set(asked) == {"judge", "patch_resolve", "fix_critic", "rsi_authoring"}
+    assert set(asked) == {"judge", "patch_resolve", "fix_critic"}
     assert {model for model, _cap, _wait in asked.values()} == {"gpt-6-astra"}
     assert asked["fix_critic"][1:] == (CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS)
-    assert (services.author_model, services.resolver_model) == ("gpt-6-astra",) * 2
+    assert services.resolver_model == "gpt-6-astra"
 
 
 @pytest.mark.usefixtures("ready_environment")

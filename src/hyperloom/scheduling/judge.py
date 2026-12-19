@@ -13,12 +13,11 @@ one JSON
 object, which :func:`parse_decision` reads and :func:`cap_decision` cuts to the caps and to the branches that are
 still live. A failed call or an unreadable reply gives ``None``, and the scheduler keeps the status quo. The judge
 never calls a peer; the scheduler applies its decision. The judge may neither stop nor lower the K of a held branch
-(:func:`held_branches`): a specialist branch until its grace of explore tests measured (:func:`session_grace`) and a
-repair branch for its protected period, unless its specialist gave up or its judging failed, and a branch with a
-candidate waiting for its confirm, unless its judging failed. In a session that plays a scheduling playbook, the judge
-reads :data:`~hyperloom.scheduling.judge_prompt.PLAYBOOK_JUDGE_PROMPT`, where the stall evidence is the one
-stop rule for a stall, and the playbook's safety envelope refuses the stop, though not a lower K, of a branch with a
-stranded lead and of one drawn for probation (:func:`envelope_holds`). A branch in line for a dev sandbox is held the
+(:func:`held_branches`): a specialist branch until its grace of explore tests measured and a repair branch for its
+protected period, unless its specialist gave up or its judging failed, and a branch with a candidate waiting for its
+confirm, unless its judging failed. The stall evidence is the one stop rule for a stall
+(:data:`~hyperloom.scheduling.judge_prompt.SCHEDULING_RULES`), and the safety envelope refuses the stop, though not a
+lower K, of a branch with a stranded lead and of one drawn for probation (:func:`envelope_holds`). A branch in line for a dev sandbox is held the
 same way while it waits (:func:`dev_wait_holds`): the hold defers a stop while the branch is in line, and the stall it
 builds meanwhile still counts once it leaves the line. The scheduler finds the held branches again as it applies the
 decision, since a candidate can start waiting while the judge answers, and :func:`hold_decision` refuses their orders
@@ -49,7 +48,6 @@ from hyperloom.blackboard.rsi.frontier import (
     STRANDED_HOLD,
     envelope_hold,
 )
-from hyperloom.blackboard.rsi.playbook import PlaybookPlay
 from hyperloom.blackboard.rsi.stranded import StrandedLead
 from hyperloom.scheduling.branches import REPAIR_PROTECTED_SECONDS
 from hyperloom.session.clock import Clock
@@ -57,10 +55,8 @@ from hyperloom.scheduling.events import SessionEvent
 from hyperloom.scheduling.forks import PendingBranch
 from hyperloom.scheduling.judge_prompt import (
     AGENTX_JUDGE_SYSTEM_PROMPT,
-    AGENTX_PLAYBOOK_JUDGE_PROMPT,
     JUDGE_SYSTEM_PROMPT,
     LAUNCH_CONFIG_ONLY,
-    PLAYBOOK_JUDGE_PROMPT,
     REPLY_FORMAT,
     prompt_version,
 )
@@ -91,8 +87,7 @@ _USD_DIGITS = 2
 class HoldReason(str, Enum):
     """Why the judge may neither stop a branch nor lower its K: a specialist branch in its grace, a repair branch in
     its protected period, a branch with a candidate waiting for its confirm, or a branch no judge steers, whose K the
-    judge may not raise either. In a session that plays a playbook its safety envelope holds two more
-    (:func:`envelope_holds`), named as :func:`~hyperloom.blackboard.rsi.frontier.envelope_hold` names them: a
+    judge may not raise either. The safety envelope holds two more (:func:`envelope_holds`), named as :func:`~hyperloom.blackboard.rsi.frontier.envelope_hold` names them: a
     probation draw and a stranded lead, whose stop the judge may not order but whose K it may lower
     (:data:`ENVELOPE_HOLDS`). A branch in line for a dev sandbox is held so too while it waits (:func:`dev_wait_holds`)."""
 
@@ -139,8 +134,7 @@ class JudgeView:
     ``queued`` maps a branch to its explore tests not measured yet, as :func:`queued_intents` finds them, and
     ``building`` to the native builds not ready yet that its tests in flight wait for; a branch with none is not in
     either. ``focus`` maps a branch to the focus its ``OPEN`` lineage names; a branch opened on none is not in it.
-    ``open_areas`` says where a new branch could open and ``playbook`` is the scheduling playbook the session
-    plays, as the RSI renders them; both are empty for a session that reads no archive. ``agent_map`` is the agent map
+    ``open_areas`` says where a new branch could open, as the RSI renders it. ``agent_map`` is the agent map
     as :func:`~hyperloom.scheduling.agent_map.render_map` gives it, empty for a session with none.
     ``workload`` is the session's workload, whose kind picks the system prompt (:func:`system_prompt`).
     ``source_changes`` is the session's ``RunSettings.source_changes``: off, the prompt says the session keeps launch
@@ -178,7 +172,6 @@ class JudgeView:
     focus: Mapping[str, str]
     workload: Workload
     open_areas: str = ""
-    playbook: str = ""
     agent_map: str = ""
     source_changes: bool = True
 
@@ -220,26 +213,10 @@ def _measured_with_verdict(record: TestRecord) -> bool:
     )
 
 
-#: The ``policy_versions`` key of the grace the holds read (:func:`session_grace`): two sessions' stops compare only
-#: within one grace.
+#: The ``policy_versions`` key of the grace the holds read: two sessions' stops compare only within one grace.
 GRACE_KEY = "grace"
-
-
-def session_grace(play: PlaybookPlay | None) -> int:
-    """How many judged explore tests a specialist branch's grace lasts: the stop rule's of the scheduling playbook the
-    session plays now, the champion's once a challenger fell back, where the new-branch floor ends too, and
-    :data:`SETTLED_TESTS` in a session that plays none."""
-
-    return play.stop_rule().grace_tests if play is not None else SETTLED_TESTS
-
-
-@dataclass(frozen=True)
-class HoldRules:
-    """When the holds are read: at ``now`` on the session clock, a specialist branch's grace lasting ``grace_tests``
-    of its judged explore tests (:func:`session_grace`)."""
-
-    now: float
-    grace_tests: int
+#: How many judged explore tests a specialist branch's grace lasts, where the new-branch floor of the stop rule ends.
+GRACE_TESTS = SETTLED_TESTS
 
 
 def held_branches(
@@ -247,11 +224,11 @@ def held_branches(
     progress: Iterable[BranchProgress],
     records: Iterable[TestRecord],
     specialists: Mapping[str, SpecialistStatus],
-    rules: HoldRules,
+    now: float,
 ) -> dict[str, HoldReason]:
-    """The live branches the judge may neither stop nor lower the K of, with why, as ``rules`` read them.
+    """The live branches the judge may neither stop nor lower the K of, with why, read at ``now`` on the session clock.
 
-    A specialist branch is in its grace while fewer than the rules' grace of its explore tests succeeded and were
+    A specialist branch is in its grace while fewer than :data:`GRACE_TESTS` of its explore tests succeeded and were
     judged, and its specialist neither gave up nor was stopped for a failed judging. A repair branch is held for :data:`REPAIR_PROTECTED_SECONDS` from its open, however its tests
     read: the fix it carries is worth the gain its blocked candidate measured, which takes longer to show than the
     few tests a new branch is scored on. :data:`REPAIR_BRANCH_SECONDS` still ends it, as do a give-up and a failed
@@ -269,13 +246,9 @@ def held_branches(
         gave_up = state is not None and state.gave_up
         if not entry.origin.steered_by_judge:
             held[entry.branch] = HoldReason.PENDING_CONFIRM if entry.branch in waiting else HoldReason.UNSTEERED
-        elif entry.kind is BranchKind.SPECIALIST and measured[entry.branch] < rules.grace_tests and not gave_up:
+        elif entry.kind is BranchKind.SPECIALIST and measured[entry.branch] < GRACE_TESTS and not gave_up:
             held[entry.branch] = HoldReason.GRACE
-        elif (
-            entry.origin is BranchOrigin.REPAIR
-            and not gave_up
-            and rules.now - entry.opened_at < REPAIR_PROTECTED_SECONDS
-        ):
+        elif entry.origin is BranchOrigin.REPAIR and not gave_up and now - entry.opened_at < REPAIR_PROTECTED_SECONDS:
             held[entry.branch] = HoldReason.REPAIR
         elif entry.branch in waiting:
             held[entry.branch] = HoldReason.PENDING_CONFIRM
@@ -453,24 +426,21 @@ def _cold_start(widening: WideningSignals) -> int | str:
     return "unknown" if seconds is None else round(seconds)
 
 
-def _system_prompt(kind: WorkloadKind, *, playbook: bool) -> str:
-    if kind is WorkloadKind.AGENTX:
-        return AGENTX_PLAYBOOK_JUDGE_PROMPT if playbook else AGENTX_JUDGE_SYSTEM_PROMPT
-    return PLAYBOOK_JUDGE_PROMPT if playbook else JUDGE_SYSTEM_PROMPT
+def _system_prompt(kind: WorkloadKind) -> str:
+    return AGENTX_JUDGE_SYSTEM_PROMPT if kind is WorkloadKind.AGENTX else JUDGE_SYSTEM_PROMPT
 
 
 def system_prompt(view: JudgeView) -> str:
-    """The system prompt for ``view``: :data:`PLAYBOOK_JUDGE_PROMPT` when its session plays a playbook, which the view
-    then shows, and :data:`JUDGE_SYSTEM_PROMPT` otherwise; their AgentX versions in an AgentX session (a scriptable
-    session is judged with the InferenceX prompts)."""
+    """The system prompt for ``view``: :data:`JUDGE_SYSTEM_PROMPT`, its AgentX version in an AgentX session (a
+    scriptable session is judged with the InferenceX prompt)."""
 
-    return _system_prompt(view.workload.kind, playbook=bool(view.playbook))
+    return _system_prompt(view.workload.kind)
 
 
-def judge_prompt_version(kind: WorkloadKind, *, playbook: bool) -> str:
-    """The version of the judge prompt a session of workload ``kind`` is judged with, playing a playbook or not."""
+def judge_prompt_version(kind: WorkloadKind) -> str:
+    """The version of the judge prompt a session of workload ``kind`` is judged with."""
 
-    return prompt_version(_system_prompt(kind, playbook=playbook))
+    return prompt_version(_system_prompt(kind))
 
 
 def render_prompt(view: JudgeView) -> str:
@@ -507,7 +477,7 @@ def render_prompt(view: JudgeView) -> str:
     }
     history = f"How similar past sessions went:\n{view.history}\n\n" if view.history else ""
     kept = "" if view.source_changes else LAUNCH_CONFIG_ONLY
-    sections = "".join(f"{text}\n\n" for text in (kept, view.open_areas, view.agent_map, view.playbook) if text)
+    sections = "".join(f"{text}\n\n" for text in (kept, view.open_areas, view.agent_map) if text)
     return f"Session state:\n{json.dumps(state, indent=2, sort_keys=True)}\n\n{history}{sections}{REPLY_FORMAT}"
 
 
@@ -688,9 +658,9 @@ class Judge:
 __all__ = [
     "ENVELOPE_HOLDS",
     "GRACE_KEY",
+    "GRACE_TESTS",
     "HeldOrder",
     "HoldReason",
-    "HoldRules",
     "Judge",
     "JudgeDecision",
     "JudgeView",
@@ -706,6 +676,5 @@ __all__ = [
     "hold_decision",
     "judge_prompt_version",
     "render_prompt",
-    "session_grace",
     "system_prompt",
 ]

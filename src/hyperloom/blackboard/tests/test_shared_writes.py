@@ -24,11 +24,11 @@ from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.blackboard.learning_search import Retrieval, RetrievalLog, RetrievalSource
 from hyperloom.blackboard.local.files import publish_once
 from hyperloom.blackboard.local.segments import Entry, EntryKind, SegmentWriter
-from hyperloom.blackboard.rsi.ladder import Trial, record_trial
-from hyperloom.blackboard.rsi.playbook import PlaybookPool, Retired
+from hyperloom.blackboard.rsi.lessons import LessonPool, LessonRetirement, lesson_id_for
 from hyperloom_common.tests.fs_modes import setgid_dir
 
 WRITER = "a.h.1.0000"
+LESSON = lesson_id_for("l1")
 
 
 @pytest.fixture(autouse=True)
@@ -61,8 +61,7 @@ def _segment(directory: Path) -> Path:
 #: What stays owner-only outside shared storage (relative to the writers' root): the published files and a segment.
 _OWNER_ONLY_ELSEWHERE = (
     Path("claims") / "a.json",
-    Path("playbooks") / "retired" / "p1.json",
-    Path("playbooks") / "trials" / "s1.json",
+    Path("lessons") / "retired" / f"{LESSON}.json",
     Path("segments") / f"{WRITER}.jsonl",
 )
 
@@ -75,9 +74,7 @@ def _every_writer(root: Path, snapshot: BlackboardSnapshot) -> dict[Path, int]:
     RetrievalLog(root / "reports" / "learnings.jsonl").record(
         snapshot, Retrieval("s1", RetrievalSource.TOOL, "fp8"), ()
     )
-    playbooks = PlaybookPool(root)
-    playbooks.retire(Retired("p1", 1.0, "e"))
-    record_trial(playbooks, Trial("s1", "p1", "h0"))
+    LessonPool(root).retire(LessonRetirement(LESSON, "a", 1.0, "e"))
     return {
         root / "segments": 0o2775,
         segment: 0o664,
@@ -85,11 +82,9 @@ def _every_writer(root: Path, snapshot: BlackboardSnapshot) -> dict[Path, int]:
         root / "claims" / "a.json": 0o644,
         root / "reports": 0o2775,
         root / "reports" / "learnings.jsonl": 0o664,
-        root / "playbooks": 0o2775,
-        root / "playbooks" / "retired": 0o2775,
-        root / "playbooks" / "retired" / "p1.json": 0o644,
-        root / "playbooks" / "trials": 0o2775,
-        root / "playbooks" / "trials" / "s1.json": 0o644,
+        root / "lessons": 0o2775,
+        root / "lessons" / "retired": 0o2775,
+        root / "lessons" / "retired" / f"{LESSON}.json": 0o644,
     }
 
 

@@ -26,7 +26,6 @@ from hyperloom.contracts.blackboard.records import (
 from hyperloom.contracts.blackboard.vocab import ClaimStatus, CommitOrigin, LineageKind
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.blackboard.rsi.open_areas import FocusHistory, OpenOp, open_areas, stopped_on_focus
-from hyperloom.blackboard.rsi.playbook import H0, replaced
 from hyperloom.blackboard.rsi.open_areas import judge_open_areas
 from hyperloom.blackboard.rsi.tests.trees import branch, tree
 from hyperloom.blackboard.tests.factories import intent, request, result
@@ -173,9 +172,6 @@ def test_an_op_whose_focused_branches_on_the_head_ended_without_a_commit_is_spen
     worked = _committed(_worked(snapshot, *branches), "b3", 3.2)
 
     found = open_areas(worked, seconds_left=4 * HOUR, first_commit_minutes=42.0)
-    tolerant = open_areas(
-        worked, seconds_left=4 * HOUR, first_commit_minutes=42.0, playbook=replaced(H0, failed_op_limit=3)
-    )
     moved = open_areas(
         _committed(_worked(snapshot, *branches, head="i2"), "b3", 3.2), seconds_left=4 * HOUR, first_commit_minutes=42.0
     )
@@ -187,8 +183,7 @@ def test_an_op_whose_focused_branches_on_the_head_ended_without_a_commit_is_spen
         "commit. Open one again only on an angle they did not take:",
         f"- {ALLREDUCE}: opened 4, ended without a commit 3, commits 1, best +3.2%",
     ]
-    assert not tolerant.spent and not moved.spent
-    assert ALLREDUCE in [item.op for item in tolerant.ops] and ALLREDUCE in [item.op for item in moved.ops]
+    assert not moved.spent and ALLREDUCE in [item.op for item in moved.ops]
 
 
 CRASHED = "gave_up: its specialist gave up after 4 crashes"
@@ -241,15 +236,11 @@ def test_branches_whose_specialist_only_crashed_before_a_judged_test_count_towar
             ("four", _crashed_out(snapshot, 4)),
         )
     }
-    one_bare = open_areas(
-        mixed, seconds_left=4 * HOUR, first_commit_minutes=42.0, playbook=replaced(H0, failed_op_limit=1)
-    )
 
     assert ALLREDUCE in [item.op for item in found["crashed"].ops] and not found["crashed"].spent
     assert dict(found["quiet"].spent) == {ALLREDUCE: FocusHistory(2, 2)}
     assert dict(found["idle_after_crash"].spent) == {ALLREDUCE: FocusHistory(2, 2)}
     assert ALLREDUCE in [item.op for item in found["mixed"].ops] and not found["mixed"].spent
-    assert dict(one_bare.spent) == {ALLREDUCE: FocusHistory(2, 1, crashed_out=1)}
     assert dict(found["tested"].spent) == {ALLREDUCE: FocusHistory(2, 2)}
     assert ALLREDUCE in [item.op for item in found["three"].ops] and not found["three"].spent
     assert dict(found["four"].spent) == {ALLREDUCE: FocusHistory(4, 0, crashed_out=4)}
@@ -449,9 +440,7 @@ def test_too_little_time_left_for_a_first_commit_says_to_open_no_branch(snapshot
     worked = _worked(snapshot)
 
     late = open_areas(worked, seconds_left=60.0, first_commit_minutes=42.0)
-    quick = open_areas(
-        worked, seconds_left=60.0, first_commit_minutes=42.0, playbook=replaced(H0, last_open_minutes=0.5)
-    )
+    quick = open_areas(worked, seconds_left=60.0, first_commit_minutes=0.5)
 
     assert late.too_late and late.render().endswith(
         "Time left: 1 min, short of the 42 min a new branch takes to its first commit: open no new branch."
@@ -536,17 +525,13 @@ def test_a_profile_with_every_op_worked_on_or_spent_is_out_of_ops_whatever_profi
     ]
 
 
-def test_without_archived_sessions_only_the_playbook_s_last_open_minutes_says_it_is_too_late(
+def test_without_archived_sessions_the_time_to_a_first_commit_is_unknown_and_never_too_late(
     snapshot: BlackboardSnapshot,
 ) -> None:
     unknown = judge_open_areas(_worked(snapshot), (), METRIC, seconds_left=0.0)
-    capped = judge_open_areas(
-        _worked(snapshot), (), METRIC, seconds_left=0.0, playbook=replaced(H0, last_open_minutes=30)
-    )
 
     assert unknown.first_commit_minutes is None and not unknown.too_late
     assert unknown.render().startswith("Open areas for a new branch, from the profile of i1:")
-    assert capped.too_late and capped.render().endswith("open no new branch.")
 
 
 def test_shares_inherited_from_a_commit_of_another_recipe_name_both_commits(snapshot: BlackboardSnapshot) -> None:

@@ -47,6 +47,12 @@ def _many(session_id: str, branches: int, task: TaskConditions) -> SearchTree:
     return tree(session_id, *made, task=task)
 
 
+def _live(task: TaskConditions) -> SearchTree:
+    """The running session, which has judged no test yet."""
+
+    return tree("live", task=task)
+
+
 def _flat(rate: float, positions: range, seen: float = 10.0) -> dict[int, Odds]:
     return {position: Odds(rate * seen, seen) for position in positions}
 
@@ -123,12 +129,11 @@ def test_the_odds_read_p_of_k_and_q_off_their_curves() -> None:
 
 
 def test_another_model_type_weighs_less() -> None:
-    odds = stall_odds((_many("same", 1, MOE), _many("other", 1, DENSE)), MOE)
+    odds = stall_odds((_many("same", 1, MOE), _many("other", 1, DENSE)), _live(MOE))
 
     both = 1.0 + OTHER_MODEL_WEIGHT
     assert (odds.sessions, odds.same_model) == (2, 1)
     assert odds.hazard == {1: Odds(0.0, 2 * both), 2: Odds(both, 2 * both), 3: Odds(0.0, both)}
-    assert odds.opening_branch == {1: Odds(0.0, both), 2: Odds(both, both)}
 
 
 def test_only_a_branch_opened_after_the_opening_batch_tells_what_a_new_branch_does() -> None:
@@ -136,20 +141,20 @@ def test_only_a_branch_opened_after_the_opening_batch_tells_what_a_new_branch_do
     opening = branch("b1", [(1250.0, 1.0)], judged_times=_judged(5))
     later = branch("b2", [], opened_s=opened, judged_times=tuple(opened + 600.0 * n for n in (1, 2, 3)))
 
-    odds = stall_odds((tree("s", opening, later, task=MOE),), MOE)
+    odds = stall_odds((tree("s", opening, later, task=MOE),), _live(MOE))
 
     assert odds.new_branch == {1: Odds(0.0, 1.0), 2: Odds(0.0, 1.0), 3: Odds(0.0, 1.0)}
-    assert odds.opening_branch == {1: Odds(0.0, 1.0), 2: Odds(1.0, 1.0)}
     assert "A branch opened mid-session commits within its first 4 judged tests: too few." in odds.render()
 
 
 def test_the_archive_cap_leaves_the_running_session_its_full_weight() -> None:
     live = tree("live", branch("b1", [], judged_times=_judged(5)), task=MOE)
 
-    odds = stall_odds((_many("crowd", 30, MOE),), MOE, session=live)
+    odds = stall_odds((_many("crowd", 30, MOE),), live)
 
-    assert odds.opening_branch[1] == Odds(0.0, PRIOR_TESTS + 1.0)
-    assert odds.opening_branch[2] == Odds(PRIOR_TESTS, PRIOR_TESTS + 1.0)
+    assert odds.hazard[1] == Odds(0.0, PRIOR_TESTS + 1.0)
+    assert odds.hazard[2] == Odds(PRIOR_TESTS / 2, PRIOR_TESTS + 1.0), "the cap keeps the crowd's rate of one in two"
+    assert odds.hazard[4] == Odds(0.0, 1.0), "only the running session's branch goes four tests without a commit"
     assert odds.session_tests == 5
     assert "and this session's 5 judged tests" in odds.render()
 
@@ -157,10 +162,10 @@ def test_the_archive_cap_leaves_the_running_session_its_full_weight() -> None:
 def test_another_workload_and_the_session_itself_are_left_out() -> None:
     live = _many("live", 1, MOE)
 
-    odds = stall_odds((live, _many("agent", 1, AGENTX)), MOE, session=live)
+    odds = stall_odds((live, _many("agent", 1, AGENTX)), live)
 
     assert odds.sessions == 0
-    assert odds.opening_branch == {1: Odds(0.0, 1.0), 2: Odds(1.0, 1.0)}
+    assert odds.hazard == {1: Odds(0.0, 2.0), 2: Odds(1.0, 2.0), 3: Odds(0.0, 1.0)}
 
 
 def test_the_first_commit_time_is_the_median_over_branches_opened_mid_session() -> None:
@@ -168,13 +173,13 @@ def test_the_first_commit_time_is_the_median_over_branches_opened_mid_session() 
     slow = branch("b2", [(5400.0, 1.0)], opened_s=1800.0, judged_times=(2100.0, 5400.0))
     opening = branch("b3", [(60.0, 1.0)], judged_times=_judged(4))
 
-    odds = stall_odds((tree("s", quick, slow, opening, task=MOE),), MOE)
+    odds = stall_odds((tree("s", quick, slow, opening, task=MOE),), _live(MOE))
 
     assert odds.first_commit_minutes == 10.0
 
 
 def test_the_odds_read_as_prompt_text_whole_lines_within_the_limit() -> None:
-    odds = stall_odds((_many("same", 2, MOE),), MOE)
+    odds = stall_odds((_many("same", 2, MOE),), _live(MOE))
     text = odds.render()
 
     assert text.startswith("Stall odds, from 1 archived sessions (1 of this model type). How often")

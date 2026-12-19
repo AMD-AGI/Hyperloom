@@ -18,9 +18,9 @@ next interval, when the scheduler itself frees a slot: a repair branch stopped a
 specialist gave up, a fork the gate did not land, or an admitted fork or repair that failed to start; and when an event
 changes what the branches are worth: a merge that moved the integration head by a large gain, the bottleneck of the
 profile taken of the integration head after such a merge moving, or a quarantined measurement node. A branch the
-judge opens after the opening batch starts from the integration head, briefed on a focus; in a session that plays a
-playbook, one opens while the open areas leave no op open only on a focus the judge names. The judge reads the
-frontier-scored progress, how similar archived sessions went, which running branches made much the same change, the
+judge opens after the opening batch starts from the integration head, briefed on a focus; one opens while the open
+areas leave no op open only on a focus the judge names. The judge reads the frontier-scored progress with each
+branch's stall evidence, how similar archived sessions went, which running branches made much the same change, the
 events since its last call, how far each branch lies behind the integration head, which branches lead it while their
 commits fail to merge, whether a profile of the integration head runs, the GPU hours (tests' GPU time plus card
 time any lease holds) and the LLM dollars the specialists and the scheduler itself spent so far, and what is known
@@ -53,7 +53,6 @@ import logging
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
@@ -64,7 +63,6 @@ from hyperloom.contracts.blackboard.records import BranchProgress, BlackboardSna
 from hyperloom.contracts.toolbox import Toolbox
 from hyperloom.blackboard.rsi.frontier import FrontierScoring, probation_event
 from hyperloom.blackboard.rsi.open_areas import OpenAreas
-from hyperloom.blackboard.rsi.playbook import PlaybookPlay
 from hyperloom.blackboard.rsi.history import judge_history
 from hyperloom.blackboard.rsi.open_areas import judge_open_areas
 from hyperloom.blackboard.rsi.stranded import stranded_leads
@@ -81,10 +79,7 @@ from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.events import SessionEvents, behind_integration_pct
 from hyperloom.scheduling.integrator import Integrator
 from hyperloom.scheduling.judge import (
-    ENVELOPE_HOLDS,
-    GRACE_KEY,
     HoldReason,
-    HoldRules,
     Judge,
     JudgeDecision,
     JudgeView,
@@ -93,9 +88,7 @@ from hyperloom.scheduling.judge import (
     held_branches,
     hold_decision,
     queued_intents,
-    session_grace,
 )
-from hyperloom.session.manifest import read_manifest
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, specialist_open
 from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind, Workload
@@ -113,8 +106,7 @@ logger = logging.getLogger(__name__)
 EXPLORE_TICK_SECONDS = 5.0
 OPEN_CUT_REASON = "branch slots taken"
 FORK_NOT_LANDED = "the rule gate did not land the fork"
-PLAYBOOK_FALLBACK_REASON = "the challenger playbook broke the safety envelope; the champion plays from now on"
-PLAYBOOK_OPEN_CUT_REASON = "the playbook opens no more branches now"
+RULES_OPEN_CUT_REASON = "the scheduling rules open no more branches now"
 #: The ends of EXPLORE that leave a merge no confirm: the GPU hours EXPLORE has are used, or no card is left to measure on.
 ENDS_WITHOUT_CONFIRM = frozenset({SessionStopReason.GPU_HOURS_EXHAUSTED, SessionStopReason.NO_MEASUREMENT_CARDS})
 
@@ -174,8 +166,7 @@ class Steering:
     running branches made much the same change, the events that have the judge asked at once, the specialist
     lifecycle, which reports each running branch's specialist, the toolbox the native builds each branch's tests wait
     for are read from, the session's dev sandboxes, whose line holds a waiting branch (``None`` when it lends none),
-    and the scheduling playbook the session plays, ``None`` for a session that plays none, with the session's manifest
-    a fallback from it is recorded in, and the session's workload, which the judge's view carries."""
+    and the session's workload, which the judge's view carries."""
 
     judge: Judge
     interval_seconds: float
@@ -186,8 +177,6 @@ class Steering:
     specialists: SpecialistLifecycle
     toolbox: Toolbox
     dev_leases: DevLeases | None
-    play: PlaybookPlay | None
-    manifest: Path
     workload: Workload
 
 
@@ -246,8 +235,6 @@ class Explorer:
         self._specialists = steering.specialists
         self._toolbox = steering.toolbox
         self._dev_leases = steering.dev_leases
-        self._play = steering.play
-        self._manifest = steering.manifest
         self._workload = steering.workload
         self._scored: tuple[BranchProgress, ...] = ()
         self._areas: OpenAreas | None = None
@@ -456,7 +443,7 @@ class Explorer:
             workload=self._workload,
             source_changes=window.source_changes,
         )
-        view = self._with_playbook(view, snapshot)
+        view = self._with_open_areas(view, snapshot)
         view = replace(view, agent_map=render_map(snapshot))
         try:
             decision = await self._clock.wait_for(self._judge.decide(view), window.explore_end - now)
@@ -467,18 +454,13 @@ class Explorer:
             self._decisions.record(Decision(DecisionKind.JUDGE_FAILED, "kept the status quo"))
         return decision
 
-    def _with_playbook(self, view: JudgeView, snapshot: BlackboardSnapshot) -> JudgeView:
-        """``view`` with the playbook the session plays and where a new branch could open under it in what is left of
-        EXPLORE, kept for the round's opens; as it is for a session that plays none."""
+    def _with_open_areas(self, view: JudgeView, snapshot: BlackboardSnapshot) -> JudgeView:
+        """``view`` with where a new branch could open in what is left of EXPLORE, kept for the round's opens."""
 
-        if self._play is None:
-            return view
-        left, playbook = view.explore_remaining_seconds, self._play.playbook
-        self._areas = judge_open_areas(
-            snapshot, self._progress.history, self._metric, seconds_left=left, playbook=playbook
-        )
+        left = view.explore_remaining_seconds
+        self._areas = judge_open_areas(snapshot, self._progress.history, self._metric, seconds_left=left)
         self._areas_profile = snapshot.op_shares.get(self._areas.profiled)
-        return replace(view, open_areas=self._areas.render(), playbook=self._play.render())
+        return replace(view, open_areas=self._areas.render())
 
     async def _specialist_states(self) -> dict[str, SpecialistStatus]:
         """What the specialist lifecycle reports of the specialist of every live specialist branch; a branch it does
@@ -495,27 +477,22 @@ class Explorer:
     async def _held(
         self, specialists: Mapping[str, SpecialistStatus], scored: Iterable[BranchProgress]
     ) -> dict[str, HoldReason]:
-        """The held branches (:func:`held_branches`), under the grace of the playbook the session plays
-        (:func:`session_grace`), with those its safety envelope keeps, read off the frontier ``scored`` rows of the
-        round, and those in line for a dev sandbox, each where a hold before it does not come first. A session that plays no playbook has the grace it always
-        had, and no envelope, as its rows carry no stall evidence."""
+        """The held branches (:func:`held_branches`), with those the safety envelope keeps, read off the frontier
+        ``scored`` rows of the round, and those in line for a dev sandbox, each where a hold before it does not come
+        first."""
 
         snapshot = await self._blackboard.snapshot()
-        rules = HoldRules(self._clock.now(), session_grace(self._play))
-        held = held_branches(self._roster.entries(), snapshot.progress, snapshot.records, specialists, rules)
+        now = self._clock.now()
+        held = held_branches(self._roster.entries(), snapshot.progress, snapshot.records, specialists, now)
         waiting = self._dev_leases.waiting() if self._dev_leases is not None else ()
         return {**dev_wait_holds(waiting, specialists), **envelope_holds(scored, specialists), **held}
 
     async def _record_probations(self, snapshot: BlackboardSnapshot, scored: Iterable[BranchProgress]) -> None:
         """Record each branch the round's stall evidence holds on probation under the stop rule the scoring read, the
-        blackboard keeping one a stall; nothing in a session that plays no playbook, whose rows carry no stall
-        evidence."""
+        blackboard keeping one a stall."""
 
-        if self._progress.stop_rule is None:
-            return
-        rule = self._progress.stop_rule()
         for row in scored:
-            event = probation_event(snapshot, row, rule)
+            event = probation_event(snapshot, row)
             if event is not None:
                 with contextlib.suppress(ConflictingWrite):
                     await self._blackboard.record_lineage(event)
@@ -545,13 +522,6 @@ class Explorer:
 
         held = await self._held(await self._specialist_states(), self._scored)
         decision = hold_decision(decision, held, self._roster.entries())
-        breaches = [
-            f"stop of {item.branch} refused for {item.reason.value}"
-            for item in decision.held
-            if item.reason in ENVELOPE_HOLDS
-        ]
-        if self._play is not None and self._play.fall_back(breaches):
-            await self._fell_back(self._play)
         self._decisions.record(
             Decision(
                 DecisionKind.JUDGE,
@@ -571,70 +541,32 @@ class Explorer:
         if decision.session_stop:
             return True
         self._desk.fill_free_slots()
-        focus = await self._focus(decision, start) if start.origin is BranchOrigin.REFILL else ()
-        await self._open_batch(self._playbook_room(decision.open_count, start, focus), start, focus)
+        areas = self._areas if start.origin is BranchOrigin.REFILL else None
+        focus = self._focus(decision, areas) if areas is not None else ()
+        await self._open_batch(self._rules_room(decision.open_count, areas, focus), start, focus)
         return False
 
-    def _playbook_room(self, count: int, start: BatchStart, focus: tuple[BranchFocus, ...]) -> int:
-        """How many of the ``count`` branches the judge asks for the playbook the session plays lets open, a cut
-        recorded: no more specialist branches running at once than its ``max_open``, no refill once the round's open
-        areas found too little time left for a new branch's first commit, and while they leave no op open, no refill
-        but those briefed on a ``focus`` the judge named. The forks and repairs the rule gate asks for are not the
-        judge's opens."""
+    def _rules_room(self, count: int, areas: OpenAreas | None, focus: tuple[BranchFocus, ...]) -> int:
+        """How many of the ``count`` branches the judge asks for the scheduling rules let open, a cut recorded: no
+        refill once the round's open ``areas`` found too little time left for a new branch's first commit, and while
+        they leave no op open, no refill but those briefed on a ``focus`` the judge named; ``areas`` is ``None`` for the
+        opening batch, which they do not cut. The forks and repairs the rule gate asks for are not the judge's opens."""
 
-        if self._play is None or count <= 0:
+        if areas is None or count <= 0:
             return count
-        cap = self._play.playbook.numbers.max_open
-        room = count
-        if cap is not None:
-            entries = self._roster.entries()
-            running = sum(1 for entry in entries if entry.kind is BranchKind.SPECIALIST and entry.stop is None)
-            room = min(room, max(0, cap - running))
-        areas = self._areas if start.origin is BranchOrigin.REFILL else None
-        too_late, exhausted = areas is not None and areas.too_late, areas is not None and areas.exhausted
-        if too_late:
-            room = 0
-        elif exhausted:
-            room = min(room, len(focus))
+        room = 0 if areas.too_late else min(count, len(focus)) if areas.exhausted else count
         if room < count:
-            detail = {
-                "requested": count,
-                "opened": room,
-                "max_open": cap,
-                "too_late": too_late,
-                "no_open_area": exhausted,
-            }
-            self._decisions.record(Decision(DecisionKind.OPEN, PLAYBOOK_OPEN_CUT_REASON, detail=detail))
+            detail = {"requested": count, "opened": room, "too_late": areas.too_late, "no_open_area": areas.exhausted}
+            self._decisions.record(Decision(DecisionKind.OPEN, RULES_OPEN_CUT_REASON, detail=detail))
         return room
 
-    async def _fell_back(self, play: PlaybookPlay) -> None:
-        """Record that the challenger playbook broke the safety envelope and the champion plays from now on: in the
-        decisions, and with the champion's grace in a manifest fingerprint, which CLOSE reads the session's trial
-        from, and in the session's manifest."""
+    def _focus(self, decision: JudgeDecision, areas: OpenAreas) -> tuple[BranchFocus, ...]:
+        """The focus of each branch a refill opens after the opening batch: the profile op the judge named for it,
+        else the round's open ``areas`` in turn, and only the named ones while those areas leave no op open."""
 
-        detail = {"breach": play.breach, "playing": play.playbook.label}
-        self._decisions.record(Decision(DecisionKind.EVENT, PLAYBOOK_FALLBACK_REASON, detail=detail))
-        played = {**play.versions(), GRACE_KEY: str(session_grace(play))}
-        fingerprints = (await self._blackboard.snapshot()).fingerprints
-        if fingerprints:
-            latest = fingerprints[-1]
-            versions = {**latest.policy_versions, **played}
-            await self._blackboard.write_manifest_fingerprint(replace(latest, policy_versions=versions))
-        await asyncio.to_thread(_record_versions, self._manifest, played)
-
-    async def _focus(self, decision: JudgeDecision, start: BatchStart) -> tuple[BranchFocus, ...]:
-        """The focus of each branch opened from ``start`` after the opening batch: in a session that plays a playbook,
-        the profile op the judge named for it, else the round's open areas in turn, and only the named ones while
-        those areas leave no op open; in one that plays none, as :meth:`SessionEvents.focus_on` gives it."""
-
-        if self._areas is None:
-            focus = await self._events.focus_on(start.start_commit, decision.focus, decision.open_count)
-        else:
-            ranked = [item.op for item in self._areas.ops]
-            focus = refill_focus(decision.focus, decision.open_count, self._areas_profile, ranked)
-            if self._areas.exhausted:
-                return tuple(aim for aim in focus if aim.text)
-        return focus
+        ranked = [item.op for item in areas.ops]
+        focus = refill_focus(decision.focus, decision.open_count, self._areas_profile, ranked)
+        return tuple(aim for aim in focus if aim.text) if areas.exhausted else focus
 
     async def _open_batch(
         self, count: int, start: BatchStart, focus: tuple[BranchFocus, ...] = ()
@@ -667,17 +599,11 @@ def _hours_or_none(seconds: float) -> float | None:
     return None if seconds == math.inf else seconds / SECONDS_PER_HOUR
 
 
-def _record_versions(path: Path, versions: Mapping[str, str]) -> None:
-    manifest = read_manifest(path)
-    replace(manifest, policy_versions={**manifest.policy_versions, **versions}).write(path)
-
-
 __all__ = [
     "EXPLORE_TICK_SECONDS",
     "FORK_NOT_LANDED",
     "OPEN_CUT_REASON",
-    "PLAYBOOK_FALLBACK_REASON",
-    "PLAYBOOK_OPEN_CUT_REASON",
+    "RULES_OPEN_CUT_REASON",
     "ExploreWindow",
     "Explorer",
     "Steering",

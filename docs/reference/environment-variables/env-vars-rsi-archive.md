@@ -6,7 +6,7 @@ myst:
 ---
 # Hyperloom RSI archive
 
-A session reads its predecessors' search trees, lessons, scheduling playbooks and regression cases from this
+A session reads its predecessors' search trees, lessons and regression cases from this
 archive, and writes its own into it at CLOSE.
 
 | Variable | Default | Description |

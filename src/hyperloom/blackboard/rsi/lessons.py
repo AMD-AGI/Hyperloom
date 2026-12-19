@@ -3,8 +3,8 @@
 
 """The lesson pool: specialists' learnings kept for the sessions after theirs, revised and retired, never edited (RSI).
 
-A lesson is a learning a session left the sessions after it. ``<archive>/lessons/``, beside the archive's ``trees/``
-and ``playbooks/``, holds files each written once:
+A lesson is a learning a session left the sessions after it. ``<archive>/lessons/``, beside the archive's ``trees/``,
+holds files each written once:
 
 * ``revisions/<revision_id>.json``: a :class:`LessonRevision`, one version of a lesson. A revision ``supersedes`` the
   revisions of its lesson it replaces; those nothing supersedes are the lesson's heads, one as a rule, two when two
@@ -54,8 +54,6 @@ LESSONS = "lessons"
 REVISION_ID = re.compile(r"rev-[0-9a-f]{16}")
 _REVISIONS, _RETIRED, _PURGED, _STANDINGS = "revisions", "retired", "purged", "standings"
 _JSON, _SUFFIX, _ENCODING, _FORMAT, _RECORD = "*.json", ".json", "utf-8", "format", "record"
-#: What the warning for a record of the pool that cannot be read calls it.
-_LESSON_RECORD = "lesson"
 #: Fixed, so the lessons a session leaves get the same ids however often its CLOSE runs.
 _NAMESPACE = uuid.UUID("6f1d3a52-9c4e-4b8a-a7d2-0e5c9b1f3a64")
 Kept = TypeVar("Kept")
@@ -199,25 +197,24 @@ def read_record(path: Path, kind: type[Kept], name: str) -> Kept:
     return decode(kind, document.get(_RECORD))
 
 
-def _document(path: Path, kind: type[Kept], name: str, what: str) -> Kept | None:
-    """The ``kind`` record ``path`` holds; ``None``, with a warning naming it a ``what`` record, when it cannot be
-    read as one."""
+def _document(path: Path, kind: type[Kept], name: str) -> Kept | None:
+    """The ``kind`` record ``path`` holds; ``None``, with a warning, when it cannot be read as one."""
 
     try:
         return read_record(path, kind, name)
     except OSError as exc:
-        log.warning("skipping unreadable %s record %s%s: %s", what, path, ownership(path), exc.strerror or exc)
+        log.warning("skipping unreadable lesson record %s%s: %s", path, ownership(path), exc.strerror or exc)
         return None
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        log.warning("skipping unreadable %s record %s: %s", what, path, exc)
+        log.warning("skipping unreadable lesson record %s: %s", path, exc)
         return None
 
 
-def published_records(folder: Path, kind: type[Kept], name: str, what: str) -> list[Kept]:
+def published_records(folder: Path, kind: type[Kept], name: str) -> list[Kept]:
     """Each ``kind`` record of format ``name`` published in ``folder``, in path order; one that cannot be read is
-    skipped with a warning naming it a ``what`` record."""
+    skipped with a warning."""
 
-    found = (_document(path, kind, name, what) for path in sorted(folder.glob(_JSON)))
+    found = (_document(path, kind, name) for path in sorted(folder.glob(_JSON)))
     return [item for item in found if item is not None]
 
 
@@ -272,19 +269,19 @@ class LessonPool:
     def revisions(self) -> tuple[LessonRevision, ...]:
         """Every readable revision, the earliest written first."""
 
-        found = published_records(self.root / _REVISIONS, LessonRevision, REVISION_FORMAT, _LESSON_RECORD)
+        found = published_records(self.root / _REVISIONS, LessonRevision, REVISION_FORMAT)
         return tuple(sorted(found, key=lambda item: (item.written_at, item.revision_id)))
 
     def revision(self, revision_id: str) -> LessonRevision | None:
         path = self.root / _REVISIONS / f"{revision_id}{_SUFFIX}"
-        return _document(path, LessonRevision, REVISION_FORMAT, _LESSON_RECORD) if path.is_file() else None
+        return _document(path, LessonRevision, REVISION_FORMAT) if path.is_file() else None
 
     def retirements(self) -> tuple[LessonRetirement, ...]:
-        found = published_records(self.root / _RETIRED, LessonRetirement, RETIREMENT_FORMAT, _LESSON_RECORD)
+        found = published_records(self.root / _RETIRED, LessonRetirement, RETIREMENT_FORMAT)
         return tuple(sorted(found, key=lambda item: item.retired_at))
 
     def purges(self) -> tuple[LessonPurge, ...]:
-        found = published_records(self.root / _PURGED, LessonPurge, PURGE_FORMAT, _LESSON_RECORD)
+        found = published_records(self.root / _PURGED, LessonPurge, PURGE_FORMAT)
         return tuple(sorted(found, key=lambda item: item.purged_at))
 
     def lessons(self) -> dict[str, Lesson]:
@@ -329,7 +326,7 @@ class LessonPool:
     def standings(self) -> tuple[SessionStandings, ...]:
         """Every session's standings, the earliest written first."""
 
-        found = published_records(self.root / _STANDINGS, SessionStandings, STANDINGS_FORMAT, _LESSON_RECORD)
+        found = published_records(self.root / _STANDINGS, SessionStandings, STANDINGS_FORMAT)
         return tuple(sorted(found, key=lambda item: item.written_at))
 
     def digest(self) -> str:

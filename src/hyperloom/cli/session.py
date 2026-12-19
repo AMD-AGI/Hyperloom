@@ -27,12 +27,6 @@ cut short, lost or stopped included, so the stop can come up to one launch late,
 judge, patch resolver and the rule gate's fix critic as it returns. A cap is a usage error when the price sheet has no
 rate for the model the specialists run on or the one the judge, the patch resolver and the fix critic ask, whose calls
 would record tokens only.
-``--playbook`` says which scheduling playbook the session plays from the RSI archive ``HYPERLOOM_RSI_ARCHIVE`` names:
-``champion``, ``challenger``, which plays the oldest playbook on trial in the pool beside it and the champion while
-none is, or ``auto`` (the default), a challenger session when the session's id draws it, half of them, so the
-playbooks on trial are played without anyone asking; the manifest fingerprint and the session's manifest record the
-label under ``playbook`` in
-``policy_versions``, and a challenger's fallback to the champion under ``playbook_fallback``.
 Each ``--autonomous-agent SOURCE`` opens one branch where EXPLORE starts, after the user's directions and within
 ``--max-branches``, whose specialist runs that third-party agent end to end in a sandbox of its own; a source that
 carries credentials in its URL is a usage error. ``--agent-directions FILE`` names a directions map that is split, after
@@ -230,8 +224,8 @@ UNREAD_KB_URL_ENV = "HYPERLOOM_KB_URL"
 
 
 def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
-    """The judge, the patch resolver, the fix critic and CLOSE's playbook author, each asked where the
-    backend the session runs on sends its single questions, and ``recipe_kb``."""
+    """The judge, the patch resolver and the fix critic, each asked where the backend the session runs on sends its
+    single questions, and ``recipe_kb``."""
 
     call = single_call(os.environ)
     judge = completion(call, component=PROG, operation="judge")
@@ -249,8 +243,7 @@ def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
         read_seconds=CRITIC_TIMEOUT_SECONDS,
         max_tokens=CRITIC_MAX_TOKENS,
     )
-    author = completion(call, component=PROG, operation="rsi_authoring")
-    return SessionServices(judge, resolver, recipe_kb, partial(LlmCritic, critic), author, call.model, call.model)
+    return SessionServices(judge, resolver, recipe_kb, partial(LlmCritic, critic), call.model)
 
 
 #: What a run calls with the session it serves and that session's workload, once it may tell its launcher of it.
