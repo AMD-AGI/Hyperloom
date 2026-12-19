@@ -42,8 +42,8 @@ that overrode a value it set was itself judged an improvement over a head that h
 has been measured and beaten.
 
 :func:`touched` names what a change sets, not what it sets it to, because a candidate competes with whatever value
-the head now holds for a setting it names; ``similarity.own_change`` compares the same recipes by value, which
-answers how alike two branches' changes are.
+the head now holds for a setting it names; ``similarity.own_change`` lists what the same recipes change by value,
+which the judge reads of each running branch.
 """
 
 from __future__ import annotations

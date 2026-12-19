@@ -102,11 +102,14 @@ probation is 1 for a stop candidate drawn to run more tests first. Follow the sc
 to stop and when to open, and the scheduler cuts the opens they do not allow. Open areas, when shown, are
 where a new branch could open: the integration head's largest ops no branch works on or failed on, and whether time is
 left for a new branch's first commit.
-A branch's similar_to lists the other running branches whose own change since the commit they last followed, their
-start commit or the integration commit they were re-rooted onto, is much the same as its own, with score the share of
-the two changes they have in common; a branch with no commit of its own since then is in no pair. identical is true
-when both heads hold the same recipe: two branches marked identical spend twice the budget on one result, so stop the one of the pair with the
-lower expected_gain_pct. A similar pair that is not identical is yours to weigh.
+A branch's own_change lists what its head changes from the commit it last followed, own_change_from: its start commit
+or the integration commit it was re-rooted onto. It holds each server argument and environment variable at its new
+value, each patch and kernel added (+) or dropped (-) by content hash, each unexpressed item added or dropped by its
+entry (kind or kind:detail), each component ref it moved and a changed image; it is empty for a branch with no commit
+of its own since then. Two running branches with the same
+own_change and the same own_change_from spend twice the budget on one result, so stop the one with the lower
+expected_gain_pct. The same own_change from different commits, as after a re-root, is that change on different bases
+and no such duplicate; how much two that overlap otherwise are worth is yours to weigh.
 events lists what happened since your last call that changes what the running branches are worth; you are asked at
 once when one happens. integration_moved: a merge moved the integration head by gain_pct, at least {BIG_GAIN_BARS}
 times the bar threshold_pct it was judged against, or merged a foundation fix (foundation_fix true), which merges

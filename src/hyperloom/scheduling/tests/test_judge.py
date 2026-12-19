@@ -71,9 +71,9 @@ from hyperloom.scheduling.judge_prompt import (
 from hyperloom.scheduling.forks import PendingBranch
 from hyperloom.contracts.llm import CompletionFailed, CompletionReply
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop
+from hyperloom.scheduling.similarity import OwnChange
 from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind, InferenceXShape, RosterCaps, Workload
-from hyperloom.scheduling.similarity import SimilarBranch
 from hyperloom.scheduling.widening import WideningSignals
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom.toolbox.tests.fake_builds import FakeBuildDriver
@@ -134,7 +134,7 @@ def _view(
     pending: tuple[PendingBranch, ...] = (),
     history: str = "",
     widening: WideningSignals = WIDENING,
-    similar_to: dict[str, tuple[SimilarBranch, ...]] | None = None,
+    own_change: dict[str, OwnChange] | None = None,
     events: tuple[SessionEvent, ...] = (),
     behind: dict[str, float] | None = None,
     stranded: tuple[StrandedLead, ...] = (),
@@ -180,7 +180,7 @@ def _view(
         pending=pending,
         history=history,
         widening=widening,
-        similar_to=similar_to or {},
+        own_change=own_change or {},
         events=events,
         behind_integration_pct=behind or {},
         stranded_leads=stranded,
@@ -414,17 +414,26 @@ def test_a_branch_whose_specialist_is_not_known_shows_none() -> None:
     assert not [row for row in _state(_view())["branches"] if "specialist" in row]
 
 
-def test_a_branch_row_lists_its_similar_branches_and_the_prompt_says_which_twin_to_stop() -> None:
-    twins = {"b01": (SimilarBranch("b02", 1.0, identical=True),), "b02": (SimilarBranch("b01", 1.0, identical=True),)}
+def test_a_branch_row_lists_its_own_change_and_the_prompt_says_which_of_two_alike_to_stop() -> None:
+    changes = {
+        "b01": OwnChange("c-root", ("arg --max-num-seqs=128", "env VLLM_USE_AITER=1")),
+        "b02": OwnChange("c-integration", ("env VLLM_USE_AITER=1",)),
+    }
 
-    rows = {row["branch"]: row for row in _state(_view(similar_to=twins))["branches"]}
+    rows = {row["branch"]: row for row in _state(_view(own_change=changes))["branches"]}
 
-    assert rows["b01"]["similar_to"] == [{"branch": "b02", "score": 1.0, "identical": True}]
-    assert rows[INTEGRATION_BRANCH]["similar_to"] == []
-    assert "similar_to" in JUDGE_SYSTEM_PROMPT and "identical" in JUDGE_SYSTEM_PROMPT
+    assert rows["b01"]["own_change"] == ["arg --max-num-seqs=128", "env VLLM_USE_AITER=1"]
+    assert rows["b01"]["own_change_from"] == "c-root"
+    assert rows[INTEGRATION_BRANCH]["own_change"] == [] and "own_change_from" not in rows[INTEGRATION_BRANCH]
+    assert "similar_to" not in rows["b01"]
     prose = " ".join(JUDGE_SYSTEM_PROMPT.split())
-    assert "stop the one of the pair with the lower expected_gain_pct" in prose
-    assert "their start commit or the integration commit they were re-rooted onto" in prose
+    assert (
+        "A branch's own_change lists what its head changes from the commit it last followed, own_change_from" in prose
+    )
+    assert (
+        "Two running branches with the same own_change and the same own_change_from spend twice the budget on one result"
+        in prose
+    )
 
 
 def test_the_prompt_shows_and_explains_the_events_and_how_far_each_branch_lies_behind() -> None:

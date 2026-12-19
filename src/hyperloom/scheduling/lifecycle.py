@@ -144,7 +144,7 @@ from hyperloom.scheduling.session_types import (
     SessionOutcome,
     SessionServices,
 )
-from hyperloom.scheduling.similarity import BranchSimilarity
+from hyperloom.scheduling.similarity import OwnChanges
 from hyperloom.scheduling.widening import Widening
 from hyperloom.specialist.agent_onboarding import AttemptFailed
 from hyperloom.specialist.agent_spec import ROOT_PROFILE_SOURCE
@@ -242,7 +242,7 @@ class Session:
         profiler = IntegrationProfiler(peers.toolbox, tests, self._blackboard, self._clock)
         self._prelude = self._build_prelude(peers, tests, profiler, services)
         self._open_llm_roles(services)
-        self._similarity = BranchSimilarity(peers.repo, self._roster)
+        self._own_changes = OwnChanges(peers.repo, self._roster)
         self._events = SessionEvents(self._blackboard, self._decisions, profiler, peers.toolbox, settings.workload)
         self._selector = FinalSelector(checks, settings.workload)
         self._signals = StopSignals()
@@ -913,7 +913,7 @@ class Session:
             self._settings.judge_interval_seconds,
             scoring,
             Widening(self._toolbox, scoring.policy),
-            self._similarity,
+            self._own_changes,
             self._events,
             self._lifecycle,
             self._toolbox,

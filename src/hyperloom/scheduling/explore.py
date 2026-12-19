@@ -17,10 +17,10 @@ goes to the queued requests first and only then to the branches the judge opens.
 next interval, when the scheduler itself frees a slot: a repair branch stopped at its time limit, a branch whose
 specialist gave up, a fork the gate did not land, or an admitted fork or repair that failed to start; and when an event
 changes what the branches are worth: a merge that moved the integration head by a large gain, the bottleneck of the
-profile taken of the integration head after such a merge moving, or a quarantined measurement node. A branch the
-judge opens after the opening batch starts from the integration head, briefed on a focus; one opens while the open
-areas leave no op open only on a focus the judge names. The judge reads the frontier-scored progress with each
-branch's stall evidence, how similar archived sessions went, which running branches made much the same change, the
+profile taken of the integration head after such a merge moving, or cards of a measurement node recorded as lost. A
+branch the judge opens after the opening batch starts from the integration head, briefed on a focus; one opens while
+the open areas leave no op open only on a focus the judge names. The judge reads the frontier-scored progress with each
+branch's stall evidence, how similar archived sessions went, what each running branch changed on its own, the
 events since its last call, how far each branch lies behind the integration head, which branches lead it while their
 commits fail to merge, whether a profile of the integration head runs, the GPU hours (tests' GPU time plus card
 time any lease holds) and the LLM dollars the specialists and the scheduler itself spent so far, and what is known
@@ -93,7 +93,7 @@ from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, s
 from hyperloom.contracts.blackboard.vocab import StopCause
 from hyperloom.session.settings import BranchKind, Workload
 from hyperloom.scheduling.settle import failure_text, settled
-from hyperloom.scheduling.similarity import BranchSimilarity
+from hyperloom.scheduling.similarity import OwnChanges
 from hyperloom.scheduling.stops import SessionStopper, SessionStopReason
 from hyperloom.scheduling.widening import Widening, refill_focus
 
@@ -162,8 +162,8 @@ class ExploreWindow:
 @dataclass(frozen=True)
 class Steering:
     """How the judge steers EXPLORE: the judge, how often it is asked, the frontier-scored progress it reads, against
-    the archived sessions that progress holds, the signals of whether a branch opened now would still pay off, which
-    running branches made much the same change, the events that have the judge asked at once, the specialist
+    the archived sessions that progress holds, the signals of whether a branch opened now would still pay off, what
+    each running branch changed on its own, the events that have the judge asked at once, the specialist
     lifecycle, which reports each running branch's specialist, the toolbox the native builds each branch's tests wait
     for are read from, the session's dev sandboxes, whose line holds a waiting branch (``None`` when it lends none),
     and the session's workload, which the judge's view carries."""
@@ -172,7 +172,7 @@ class Steering:
     interval_seconds: float
     progress: FrontierScoring
     widening: Widening
-    similarity: BranchSimilarity
+    own_changes: OwnChanges
     events: SessionEvents
     specialists: SpecialistLifecycle
     toolbox: Toolbox
@@ -230,7 +230,7 @@ class Explorer:
         self._interval = steering.interval_seconds
         self._clock = context.clock
         self._widening = steering.widening
-        self._similarity = steering.similarity
+        self._own_changes = steering.own_changes
         self._events = steering.events
         self._specialists = steering.specialists
         self._toolbox = steering.toolbox
@@ -425,7 +425,7 @@ class Explorer:
             pending=self._desk.pending(),
             history=judge_history(snapshot, self._progress.history, self._metric),
             widening=await self._widening.signals(),
-            similar_to=await self._similarity.similar_to(snapshot.lineage),
+            own_change=await self._own_changes.of_running(snapshot.lineage),
             events=self._events.hand_over(),
             behind_integration_pct=behind_integration_pct(progress, integration_value, root.values, self._metric),
             stranded_leads=stranded_leads(snapshot, self._metric),

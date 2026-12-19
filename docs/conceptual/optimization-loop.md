@@ -147,7 +147,7 @@ candidate's (see [Environment](../how-to/run-multibranch.md#environment)).
 ### The judge
 
 The judge reads the roster and each branch's progress, the remaining budget, how
-similar archived sessions went, which branches made much the same change, how far
+similar archived sessions went, what each branch changed on its own, how far
 each lies behind the integration head, and what is known of each specialist. It
 answers with one decision: the K of each branch, the branches to stop, the
 branches to open (each briefed on a focus, an op of the profile), or

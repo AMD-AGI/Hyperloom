@@ -5,7 +5,7 @@
 
 The scheduler hands the judge a :class:`JudgeView` (the roster, each branch's frontier progress, the remaining budget,
 the integration branch's recorded value, how similar archived sessions went, whether a branch opened now would
-still pay off, which running branches made much the same change, the events since its last call, how far each
+still pay off, what each running branch changed on its own, the events since its last call, how far each
 branch lies behind the integration head, which branches lead it while their commits fail to merge, whether a profile
 of the integration head runs, the GPU hours (tests' and leases' alike) and LLM tokens the session has used, and what
 is known of each running branch's specialist and which explore tests each branch has queued). The judge answers with
@@ -62,8 +62,8 @@ from hyperloom.scheduling.judge_prompt import (
 )
 from hyperloom.contracts.llm import Completion, CompletionFailed
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, open_specialists
+from hyperloom.scheduling.similarity import OwnChange
 from hyperloom.session.settings import BranchKind, RosterCaps, Workload
-from hyperloom.scheduling.similarity import SimilarBranch
 from hyperloom.scheduling.widening import WideningSignals
 
 logger = logging.getLogger(__name__)
@@ -116,8 +116,10 @@ class JudgeView:
     and repairs the fork desk queued for a slot: shares first, then forks and repairs oldest first; ``history`` is
     the blackboard's
     digest of similar archived sessions, empty when the archive holds none. ``widening`` says whether a branch
-    opened now would still pay off. ``similar_to`` maps a branch to the running branches whose own change is much the
-    same as its own; a branch similar to none is not in it. ``events`` are the events detected since the last call,
+    opened now would still pay off. ``own_change`` maps a running specialist branch to its own change: the commit it
+    last followed and the items its head changes from it (:mod:`~hyperloom.scheduling.similarity`); a branch with none
+    is not in it.
+    ``events`` are the events detected since the last call,
     and ``behind_integration_pct`` maps a running specialist branch to how far its head lies behind the integration
     head, in percent of the root's value. ``stranded_leads`` are the branches whose head leads the integration head by
     more than the bar while commits of theirs failed to merge, the largest lead first. ``profile_running`` is whether a profile of the integration head runs.
@@ -155,7 +157,7 @@ class JudgeView:
     pending: tuple[PendingBranch, ...]
     history: str
     widening: WideningSignals
-    similar_to: Mapping[str, tuple[SimilarBranch, ...]]
+    own_change: Mapping[str, OwnChange]
     events: tuple[SessionEvent, ...]
     behind_integration_pct: Mapping[str, float]
     stranded_leads: tuple[StrandedLead, ...]
@@ -375,10 +377,14 @@ def _branch_row(entry: BranchEntry, progress: BranchProgress | None, view: Judge
         "k": entry.k,
         "tests_running": view.widening.running_by_branch.get(entry.branch, 0),
         "tests_queued": view.widening.queued_by_branch.get(entry.branch, 0),
-        "similar_to": [asdict(item) for item in view.similar_to.get(entry.branch, ())],
+        "own_change": [],
         "queued_intents": [_queued_row(item, view.now) for item in view.queued.get(entry.branch, ())],
         "waiting_builds": [_build_row(build) for build in view.building.get(entry.branch, ())],
     }
+    change = view.own_change.get(entry.branch)
+    if change is not None:
+        row["own_change"] = list(change.items)
+        row["own_change_from"] = change.followed
     if entry.kind is BranchKind.SPECIALIST:
         row["focus"] = view.focus.get(entry.branch, "")
     if entry.branch == INTEGRATION_BRANCH:
