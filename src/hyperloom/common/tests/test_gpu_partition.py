@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import pytest
 
+from hyperloom_common.amd_smi import AmdSmiError
+
 from hyperloom.common import gpu_partition as gp
 
 
@@ -14,20 +16,15 @@ from hyperloom.common import gpu_partition as gp
 def smi(monkeypatch):
     """Route every amd-smi read through a scripted payload table."""
     payloads: dict[str, object] = {}
-    calls: list[list[str]] = []
 
-    def fake(args, timeout_s=gp._READ_TIMEOUT_S):
-        argv = list(args)
-        calls.append(argv)
-        for key, payload in payloads.items():
-            if key in " ".join(argv):
-                if isinstance(payload, Exception):
-                    raise payload
-                return payload
-        raise gp.PartitionError(f"no scripted payload for {argv}")
+    def fake(*args):
+        payload = payloads.get(" ".join(args))
+        if payload is None:
+            raise AmdSmiError(f"amd-smi {' '.join(args)} could not run: no scripted payload")
+        return payload
 
-    monkeypatch.setattr(gp, "_amd_smi_json", fake)
-    return type("Smi", (), {"payloads": payloads, "calls": calls})()
+    monkeypatch.setattr(gp, "read_amd_smi_json", fake)
+    return type("Smi", (), {"payloads": payloads})()
 
 
 class TestReadPartitionModes:
@@ -53,3 +50,8 @@ class TestReadPartitionModes:
             ]
         }
         assert gp.read_partition_modes() == {1: "DPX"}
+
+    def test_an_amd_smi_failure_is_a_partition_error(self, smi):
+        """Callers catch PartitionError alone to report the mode as unread."""
+        with pytest.raises(gp.PartitionError, match="amd-smi partition could not run"):
+            gp.read_partition_modes()

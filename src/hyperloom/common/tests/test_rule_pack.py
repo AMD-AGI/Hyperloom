@@ -132,7 +132,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "HUB_RATE_LIMITED": r"429 Too Many Requests(?:: you have reached your '[^']+' rate limit| for url: https://huggingface\.co/)",
     "INITIAL_PID_NAMESPACE": "pid:[4026531836]",
     "KFD_NODES": "topology/nodes",
-    "KFD_NODE_GPU_ID": "gpu_id",
     "KFD_NODE_PROPERTIES": "properties",
     "KFD_PROCESSES": "proc",
     "KFD_QUEUES": "queues",

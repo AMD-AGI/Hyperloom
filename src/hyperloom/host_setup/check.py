@@ -13,6 +13,7 @@ import os
 import pathlib
 import sys
 
+from hyperloom_common.kfd import KfdUnreadable
 from hyperloom.common import kfd_topology
 
 
@@ -105,7 +106,7 @@ def _check_gpu_occupancy() -> bool:
     """Print per-GPU VRAM usage and report whether every GPU is idle."""
     try:
         snapshots = kfd_topology.card_vram()
-    except kfd_topology.KfdUnreadable:
+    except KfdUnreadable:
         snapshots = {}
     if not snapshots:
         print("gpu_vram=unreadable")

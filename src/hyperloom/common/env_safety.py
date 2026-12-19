@@ -13,7 +13,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, MutableMapping, Sequence
-from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
+from hyperloom_common.child_env import BLOCKED_CHILD_ENV_NAMES, OPERATOR_EXTRA_ENV_VAR
 from hyperloom_common.credential_names import (
     CONTROL_PLANE_CREDENTIAL_ENV_NAMES,
     is_credential_env_name,
@@ -55,27 +55,21 @@ log = logging.getLogger(__name__)
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-BLOCKED_UNTRUSTED_ENV_NAMES: frozenset[str] = frozenset(
+#: The start-up hooks no child inherits (:data:`~hyperloom_common.child_env.BLOCKED_CHILD_ENV_NAMES`), and the search
+#: paths and command hooks an outside source must not set either.
+BLOCKED_UNTRUSTED_ENV_NAMES: frozenset[str] = BLOCKED_CHILD_ENV_NAMES | frozenset(
     {
-        "BASH_ENV",
         "CDPATH",
-        "ENV",
-        "GCONV_PATH",
         "GIT_SSH_COMMAND",
         "IFS",
-        "LD_AUDIT",
         "LD_LIBRARY_PATH",
-        "LD_PRELOAD",
         "NODE_OPTIONS",
         "PATH",
         "PERL5OPT",
         "PYTHONHOME",
-        "PYTHONINSPECT",
         "PYTHONPATH",
-        "PYTHONSTARTUP",
         # site.py adds its site-packages to sys.path, so it loads arbitrary code.
         "PYTHONUSERBASE",
-        "SHELLOPTS",
     }
 )
 

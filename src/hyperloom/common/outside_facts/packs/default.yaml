@@ -28,7 +28,7 @@
 #   kernel_table  reserved: no rule reads one yet, so a pack that holds one is refused
 # Every entry names its project, says why the fact exists and carries examples. A pack that fails its own examples, or
 # lacks an entry the code reads, is refused when it is loaded; nothing falls back to a default.
-version: "32"
+version: "33"
 facts:
   aiter_meta_dir:
     kind: names
@@ -116,7 +116,6 @@ facts:
       root: /sys/class/kfd/kfd
       processes: proc
       nodes: topology/nodes
-      node_gpu_id: gpu_id
       queues: queues
       queue_gpu_id: gpuid
       vram_prefix: vram_

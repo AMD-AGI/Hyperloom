@@ -487,7 +487,7 @@ UNREADABLE = [
         "partition",
         DeclaredHardware(partition_mode="SPX"),
         "compute-partition mode",
-        "failed (2): invalid choice: 'partition'",
+        "--json exited 2: invalid choice: 'partition'",
     ),
     (
         "node --power-management",
