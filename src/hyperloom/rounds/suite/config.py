@@ -128,10 +128,6 @@ _SERVER_ONLY_PHASE = "server"
 _CLIENT_TRUST_ENV = "BENCH_TRUST_REMOTE_CODE"
 _TOKENIZER_MODE_ENV = "HYPERLOOM_CLIENT_TOKENIZER_MODE"
 _REMOTE_SERVER_ENV = "BENCHMARK_BASE_URL"
-_PROBE_ENV = "HYPERLOOM_EVAL_PROBE"
-_PROBE_MIN_SAMPLES_ENV = "HYPERLOOM_EVAL_PROBE_MIN_SAMPLES"
-_PROBE_LENGTH_RATIO_ENV = "HYPERLOOM_EVAL_PROBE_LENGTH_RATIO"
-_EVAL_MAX_TOKENS_ENV = "HYPERLOOM_EVAL_MAX_TOKENS"
 _MODEL_PATH_ENV = "MODEL_PATH"
 _PROFILE_ENV = "PROFILE"
 _PROFILE_BODY_ENV = "PROFILE_EXTRA_BODY"
@@ -158,10 +154,6 @@ _CONSUMED_ENV = frozenset(
         _RUN_PHASE_ENV,
         _CLIENT_TRUST_ENV,
         _TOKENIZER_MODE_ENV,
-        _PROBE_ENV,
-        _PROBE_MIN_SAMPLES_ENV,
-        _PROBE_LENGTH_RATIO_ENV,
-        _EVAL_MAX_TOKENS_ENV,
         _REMOTE_SERVER_ENV,
         _PROFILE_ENV,
         _PROFILE_BODY_ENV,
@@ -248,8 +240,8 @@ class _Point:
         except ValueError:
             raise ConfigError(f"the point's {name} is not a number: {value!r}") from None
 
-    def flag(self, name: str, default: bool) -> bool:
-        return is_truthy(self.text(name), default=default)
+    def flag(self, name: str) -> bool:
+        return is_truthy(self.text(name))
 
 
 def _bench(document: Mapping[str, object]) -> Mapping[str, Any]:
@@ -422,7 +414,7 @@ def _fixed(point: _Point) -> FixedWorkload:
         seed=MEASURED_SEED,
         warmup_seed=WARMUP_SEED,
         tokenizer_mode=point.text(_TOKENIZER_MODE_ENV) or _CLIENT_TOKENIZER_MODE,
-        trust_remote_code=point.flag(_CLIENT_TRUST_ENV, default=False),
+        trust_remote_code=point.flag(_CLIENT_TRUST_ENV),
         dataset=None if dataset is None else PromptDataset(dataset),
     )
 
@@ -437,12 +429,8 @@ def _eval(point: _Point, enabled: bool) -> EvalConfig:
         num_fewshot=_GSM8K_FEWSHOT,
         concurrency=point.integer(ENV_CONC),
         limit=None if limit is None else point.integer(ENV_EVAL_LIMIT),
-        max_tokens_cap=point.integer(_EVAL_MAX_TOKENS_ENV, DEFAULT_MAX_TOKENS_CAP),
-        probe=EvalProbe(
-            enabled=point.flag(_PROBE_ENV, default=True),
-            min_samples=point.integer(_PROBE_MIN_SAMPLES_ENV, _PROBE_MIN_SAMPLES),
-            length_ratio=point.number(_PROBE_LENGTH_RATIO_ENV, _PROBE_LENGTH_RATIO),
-        ),
+        max_tokens_cap=DEFAULT_MAX_TOKENS_CAP,
+        probe=EvalProbe(enabled=True, min_samples=_PROBE_MIN_SAMPLES, length_ratio=_PROBE_LENGTH_RATIO),
     )
 
 
@@ -490,7 +478,7 @@ def _fixed_profile(bench: Mapping[str, Any], point: _Point) -> ProfileConfig:
             max_iters=num_prompts if num_prompts is not None else 1,
         )
     if not torch_profiler(bench).get("enabled"):
-        if point.flag(_PROFILE_ENV, default=False):
+        if point.flag(_PROFILE_ENV):
             raise ConfigError(f"the point sets {_PROFILE_ENV} without profiler.torch_profiler.enabled")
         return ProfileConfig(enabled=False)
     body = _start_body(point)
@@ -545,7 +533,7 @@ def _check_agentx_envs(point: _Point, base: BaseLaunch) -> None:
     refused = sorted(name for name in point.envs if name.startswith(_FOREIGN_CLIENT_PREFIXES))
     if refused:
         raise ConfigError(f"the AgentX point sets {', '.join(refused)}; the agentx-harness replay has its own knobs")
-    if point.flag(ENV_RUN_EVAL, default=False):
+    if point.flag(ENV_RUN_EVAL):
         raise ConfigError(f"the AgentX point sets {ENV_RUN_EVAL}; its accuracy is a round of its own")
     if point.text(_EP_SIZE_ENV) is not None and point.integer(_EP_SIZE_ENV) != base.topology.ep:
         raise ConfigError(
@@ -699,7 +687,7 @@ def _mlperf_config(
     """
     if torch_profiler(bench).get("enabled"):
         raise ConfigError("the MLPerf point asks for a torch profile; an MLPerf round is not profiled")
-    if point.flag(ENV_RUN_EVAL, default=False):
+    if point.flag(ENV_RUN_EVAL):
         raise ConfigError(f"the MLPerf point sets {ENV_RUN_EVAL}; the harness scores its accuracy inline")
     workload = None if boot_only else _mlperf_workload(point)
     served_model = point.text(_MLPERF_ENV["model"])
@@ -789,14 +777,14 @@ def suite_config(document: Mapping[str, object], base: BaseLaunch, settings: Rou
     if _is_mlperf(bench):
         return _mlperf_config(bench, point, base, settings, boot_only)
     external = None if url is None else _external_address(url)
-    unloaded = boot_only or point.flag(ENV_EVAL_ONLY, default=False)
+    unloaded = boot_only or point.flag(ENV_EVAL_ONLY)
     held = settings if external is None else _measuring_external(settings)
     return SuiteConfig(
         server=_server(point, base, settings, external, _user_layer(point, base)),
         workload=WorkloadKind.NONE if unloaded else WorkloadKind.FIXED,
         fixed=None if unloaded else _fixed(point),
         profile=ProfileConfig(enabled=False) if unloaded else _fixed_profile(bench, point),
-        eval=_eval(point, enabled=not boot_only and point.flag(ENV_RUN_EVAL, default=False)),
+        eval=_eval(point, enabled=not boot_only and point.flag(ENV_RUN_EVAL)),
         telemetry=held.telemetry,
         lifecycle=held.lifecycle,
         deadlines=_deadlines(point, settings),
