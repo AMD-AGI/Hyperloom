@@ -24,8 +24,8 @@ with ``gpu_hours_exhausted`` once only FINAL's share is left, and FINAL still ru
 ends with ``llm_budget_exhausted`` once their recorded spend reaches it, and FINAL still runs. Each call is priced from
 the price sheet, cached tokens at cache rates: a specialist launch's calls from its log when the launch ends, a launch
 cut short, lost or stopped included, so the stop can come up to one launch late, and each call of the scheduler's own
-judge, patch resolver and the rule gate's fix critic as it returns. A cap is a usage error when the price sheet has no
-rate for the model the specialists run on or the one the judge, the patch resolver and the fix critic ask, whose calls
+judge and patch resolver as it returns. A cap is a usage error when the price sheet has no
+rate for the model the specialists run on or the one the judge and the patch resolver ask, whose calls
 would record tokens only.
 Each ``--autonomous-agent SOURCE`` opens one branch where EXPLORE starts, after the user's directions and within
 ``--max-branches``, whose specialist runs that third-party agent end to end in a sandbox of its own; a source that
@@ -162,7 +162,6 @@ from hyperloom.cli.options import (
 from hyperloom.cli.power_options import establish_declared_power
 from hyperloom.cli.gpu_power_apply import restore_applied_settings
 from hyperloom.scheduling.close import SessionBusy
-from hyperloom.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS, LlmCritic
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.conc_sweep.report import SETTLED
 from hyperloom.scheduling.final import sweep_plan, write_skipped
@@ -224,8 +223,8 @@ UNREAD_KB_URL_ENV = "HYPERLOOM_KB_URL"
 
 
 def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
-    """The judge, the patch resolver and the fix critic, each asked where the backend the session runs on sends its
-    single questions, and ``recipe_kb``."""
+    """The judge and the patch resolver, each asked where the backend the session runs on sends its single questions,
+    and ``recipe_kb``."""
 
     call = single_call(os.environ)
     judge = completion(call, component=PROG, operation="judge")
@@ -236,14 +235,7 @@ def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
         read_seconds=RESOLVER_READ_TIMEOUT_SECONDS,
         max_tokens=RESOLVER_MAX_TOKENS,
     )
-    critic = completion(
-        call,
-        component=PROG,
-        operation="fix_critic",
-        read_seconds=CRITIC_TIMEOUT_SECONDS,
-        max_tokens=CRITIC_MAX_TOKENS,
-    )
-    return SessionServices(judge, resolver, recipe_kb, partial(LlmCritic, critic), call.model)
+    return SessionServices(judge, resolver, recipe_kb, call.model)
 
 
 #: What a run calls with the session it serves and that session's workload, once it may tell its launcher of it.

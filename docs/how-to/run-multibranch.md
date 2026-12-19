@@ -144,7 +144,7 @@ session log its runtime keeps in the branch's `session/.dsh`, with the session's
 spend priced at the harness model's rates. It runs with the harness's own sandbox off, in the sandbox its launch is
 given, and without the harness tools that ask a person, install plugins or schedule reminders. Onboarding reads the
 agent's checkout with file reading and search only: no shell at all, and no instructions or skills taken from the
-checkout. The judge, the patch resolver and the fix critic of a harness session ask the same model
+checkout. The judge and the patch resolver of a harness session ask the same model
 at the same gateway, so the session needs the harness's configuration alone; a session on `claude` asks them on the
 Anthropic line (`CLAUDE_MODEL`), and one on `codex` asks `CODEX_MODEL` over the OpenAI gateway's chat completions, so
 it needs only the OpenAI side's credentials. A harness or `codex` session whose gateway is not configured is refused

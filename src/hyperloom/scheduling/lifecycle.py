@@ -270,7 +270,6 @@ class Session:
             desk,
             self._processes,
             self._blobs,
-            services.critic(self._blackboard),
             self._reference_dirs(),
             settings.dev_leases,
             settings.agents,

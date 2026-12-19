@@ -160,7 +160,7 @@ limited: as gpu_hours_used nears it, a branch opened now has few tests left to r
 there whatever you decide.
 specialist_llm_usd is what the specialists' LLM launches cost, each priced per call from its log when it ended, a
 launch cut short, lost or stopped included; a launch still running is not in it yet.
-scheduler_llm_usd is what your own calls, the patch resolver's and the rule gate's fix critic's cost.
+scheduler_llm_usd is what your own calls and the patch resolver's cost.
 max_llm_usd is the specialist_llm_usd plus scheduler_llm_usd at which the session stops exploring whatever you decide,
 or null when it is not limited: as that sum nears it, a branch opened now has few launches left.
 A specialist branch's specialist, shown only when the specialist runtime reports it, says whether its specialist is

@@ -19,7 +19,7 @@ specialist runtime judge on one rule, :func:`workload_rule`; the runtime settles
 scheduler's fork desk for branches, and the MCP service's ``request_repair`` and ``decline_repair`` conclude a blocked
 candidate through the same gate, which the scheduler has land each fork it admits and record each fork and repair it
 voids. A specialist declares a correctness fix with the MCP service's ``fix_case``; the runtime proves it with the repro
-runner the regression set uses and has the setup's critic review it. The runtime's specialist sessions come from a
+runner the regression set uses. The runtime's specialist sessions come from a
 :data:`SpecialistSessions`: :func:`model_backed_sessions` runs each branch's specialist as an agent CLI in a worktree of
 its own, briefed by the session's :class:`SessionBriefs`, whose warm-start leads the session binds once PRELUDE has read
 them and which reads the repository for a replay's branch head. :func:`load_peers` reads the measurement host, checks
@@ -78,7 +78,6 @@ from hyperloom.session.base import freeze_server_pins, freeze_session_base, serv
 from hyperloom.session.image import export_operator, require_image_names_environment
 from hyperloom.session.settings import AGENT_PORT, Workload
 from hyperloom.specialist.backends import BACKENDS, AgentBackend, BackendUnavailable
-from hyperloom.specialist.fix_check import FixChecking
 from hyperloom.specialist.fix_tools import register_fix_tools
 from hyperloom.specialist.judging import Judging
 from hyperloom.specialist.runtime import RuntimePacing, SpecialistRuntime
@@ -473,8 +472,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     register_blocked_tools(mcp, blocked=BlockedCandidates(gate_blackboard, gate), home=asyncio.get_running_loop())
     register_fix_tools(mcp, attachments=toolbox)
     runner = ReproRunner(toolbox, gate_blackboard, toolbox)
-    fixes = FixChecking(runner, setup.critic, setup.blobs, workload.in_words)
-    judging = Judging(gate, toolbox, rule, setup.blobs, fixes)
+    judging = Judging(gate, toolbox, rule, setup.blobs, runner)
     runtime = SpecialistRuntime(runtime_blackboard, judging, built.factory, pacing=_RUNTIME_PACING)
     mcp.start()
     gate_service = GateService(gate_blackboard, toolbox, rule, toolbox)

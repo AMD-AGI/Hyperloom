@@ -470,16 +470,14 @@ whatever the scales{{trade_off}}. Write the lesson with blackboard_learn, citing
 request_ids, then call decline_repair; it is refused until such a learning exists.
 
 A correctness fix removes a defect your branch head shows (wrong or failed outputs, a crash, a hang). It counts only \
-when the head reproduces the defect, your change removes it, and its trigger is reachable under the session's \
-workload. Declare it with its reproduction case:
+when the head reproduces the defect and your change removes it. Declare it with its reproduction case:
 - Write {REPRO_CASE_SCRIPT}, a bash script the toolbox runs against the test's server, at $HL_BASE_URL serving $HL_MODEL: \
 exit 1 when the defect occurs and 0 when it does not. Any other exit is a broken case, never a fix.
 - Call fix_case with the script and your diagnosis (the defect, its trigger, why the change removes it), then \
 submit_test the fix as any candidate, passing the attachment fix_case returned in attachments.
-The gate runs the case on the parent and on the candidate, and a reviewer checks that the trigger is reachable. A \
-proven fix that costs no performance is committed with its case, which then guards every later commit; one that costs \
-performance is forked to a new branch cut at its parent, and you go on on yours. A fix not proven or not accepted by \
-the reviewer is recorded only, and a notice says why. A gain that carries a case is committed on its gain either way.
+The gate runs the case on the parent and on the candidate. A proven fix that costs no performance is committed with \
+its case, which then guards every later commit; one that costs performance is forked to a new branch cut at its \
+parent, and you go on on yours. A fix not proven is recorded only, and a notice says why. A gain that carries a case is committed on its gain either way.
 
 Rules:
 - Write only in your worktree and your workspace; the source base and other branches' worktrees are not yours.

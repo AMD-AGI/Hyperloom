@@ -151,7 +151,6 @@ from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.component_agent import Served
 from hyperloom.specialist.backends.claude import PROMPT_CACHE_TTL_ENV
 from hyperloom.specialist.dev_sandbox import DevLeases
-from hyperloom.tests.fakes import RefusingCritic
 from hyperloom.tests.staging_rig import verified_tool_cache
 from hyperloom.launch import resolve as launch_resolve
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
@@ -1048,7 +1047,6 @@ async def _peers(
         desk,
         ProcessRegistry(layout.pids, clock),
         blobs,
-        RefusingCritic(),
         {"notes": layout.reference / "notes"},
         dev_leases,
         (),

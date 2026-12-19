@@ -99,7 +99,6 @@ from hyperloom.session.image import record_stack
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
-from hyperloom.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
 from hyperloom.session.manifest import SessionManifest, code_version, read_manifest
 from hyperloom.session import llm as llm_module, local_peers, peers as peers_module, specialist_reach
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
@@ -1927,8 +1926,8 @@ def test_a_deepseek_harness_without_a_gateway_fails_like_the_other_start_up_refu
 def test_every_single_question_of_a_deepseek_harness_session_goes_to_the_harness_s_gateway(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The judge, the patch resolver and the fix critic run on the harness's model at its gateway, whatever Claude
-    configuration stands beside it."""
+    """The judge and the patch resolver run on the harness's model at its gateway, whatever Claude configuration
+    stands beside it."""
 
     monkeypatch.setenv(AGENT_BACKEND_ENV, "deepseek")
     monkeypatch.setattr(llm_config, "deepseek_harness_sdk_installed", lambda: True)
@@ -1946,25 +1945,23 @@ def test_every_single_question_of_a_deepseek_harness_session_goes_to_the_harness
 
     monkeypatch.setattr(llm_module, "aanthropic_completion", transport)
     services = cli.session_services(None)
-    [critic] = services.critic.args
 
-    for completion in (services.judge_completion, services.resolver_completion, critic):
+    for completion in (services.judge_completion, services.resolver_completion):
         asyncio.run(completion("the system", "the user"))
 
     gateway = {"ANTHROPIC_BASE_URL": "https://gateway.invalid", "ANTHROPIC_API_KEY": "gateway-key"}
-    assert set(asked) == {"judge", "patch_resolve", "fix_critic"}
+    assert set(asked) == {"judge", "patch_resolve"}
     assert {(model, tuple(sorted(env.items()))) for model, env, _cap, _wait in asked.values()} == {
         (DEFAULT_DEEPSEEK_HARNESS_MODEL, tuple(sorted(gateway.items())))
     }
-    assert asked["fix_critic"][2:] == (CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS)
     assert services.resolver_model == DEFAULT_DEEPSEEK_HARNESS_MODEL
 
 
 def test_every_single_question_of_a_codex_session_goes_to_codex_s_chat_completions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The judge, the patch resolver and the fix critic run on Codex's model over the gateway's chat completions,
-    whatever Claude configuration stands beside it."""
+    """The judge and the patch resolver run on Codex's model over the gateway's chat completions, whatever Claude
+    configuration stands beside it."""
 
     _codex_specialists(monkeypatch, "gpt-6-astra")
     monkeypatch.setenv(AGENT_BACKEND_ENV, "codex")
@@ -1988,14 +1985,12 @@ def test_every_single_question_of_a_codex_session_goes_to_codex_s_chat_completio
     monkeypatch.setattr(llm_module, "achat_completion", chat)
     monkeypatch.setattr(llm_module, "aanthropic_completion", anthropic)
     services = cli.session_services(None)
-    [critic] = services.critic.args
 
-    for completion in (services.judge_completion, services.resolver_completion, critic):
+    for completion in (services.judge_completion, services.resolver_completion):
         asyncio.run(completion("the system", "the user"))
 
-    assert set(asked) == {"judge", "patch_resolve", "fix_critic"}
+    assert set(asked) == {"judge", "patch_resolve"}
     assert {model for model, _cap, _wait in asked.values()} == {"gpt-6-astra"}
-    assert asked["fix_critic"][1:] == (CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS)
     assert services.resolver_model == "gpt-6-astra"
 
 
