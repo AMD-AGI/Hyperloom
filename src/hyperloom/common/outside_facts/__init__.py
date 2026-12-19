@@ -76,7 +76,6 @@ __all__ = [
     "HUB_RATE_LIMITED",
     "INITIAL_PID_NAMESPACE",
     "KFD_NODES",
-    "KFD_NODE_GPU_ID",
     "KFD_NODE_PROPERTIES",
     "KFD_PROCESSES",
     "KFD_QUEUES",
@@ -250,7 +249,6 @@ _kfd = _PACK.names(
     "root",
     "processes",
     "nodes",
-    "node_gpu_id",
     "queues",
     "queue_gpu_id",
     "vram_prefix",
@@ -260,7 +258,6 @@ _kfd = _PACK.names(
 KFD_ROOT = _kfd["root"]
 KFD_PROCESSES = _kfd["processes"]
 KFD_NODES = _kfd["nodes"]
-KFD_NODE_GPU_ID = _kfd["node_gpu_id"]
 KFD_QUEUES = _kfd["queues"]
 KFD_QUEUE_GPU_ID = _kfd["queue_gpu_id"]
 KFD_VRAM_PREFIX = _kfd["vram_prefix"]

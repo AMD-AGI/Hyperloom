@@ -12,8 +12,9 @@ from types import ModuleType
 
 import pytest
 
+from hyperloom_common.kfd import KfdUnreadable
 from hyperloom.common import kfd_topology
-from hyperloom.common.kfd_topology import GpuVram, KfdUnreadable
+from hyperloom.common.kfd_topology import GpuVram
 from hyperloom.sandbox.tests.kernel_tree import KernelTree
 
 _TOTAL_MIB = 288 * 1024.0

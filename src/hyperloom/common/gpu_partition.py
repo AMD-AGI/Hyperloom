@@ -5,9 +5,7 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
-from typing import Sequence
+from hyperloom_common.amd_smi import AmdSmiError, read_amd_smi_json
 
 
 #: Compute-partition mode -> partitions per card. Both gfx942 and gfx950 boards
@@ -20,39 +18,17 @@ MODE_PARTITION_COUNTS: dict[str, int] = {
     "CPX": 8,
 }
 
-_READ_TIMEOUT_S = 30.0
-
 
 class PartitionError(RuntimeError):
     """Raised when the compute-partition modes cannot be read."""
 
 
-def _amd_smi_json(args: Sequence[str]) -> object:
-    """Run a read-only ``amd-smi`` subcommand with ``--json`` and parse it."""
-    cmd = ["amd-smi", *args, "--json"]
-    try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=_READ_TIMEOUT_S,
-            check=False,
-        )
-    except FileNotFoundError as exc:
-        raise PartitionError("amd-smi not found; reading compute partitioning needs it on PATH") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise PartitionError(f"amd-smi {' '.join(args)} timed out after {_READ_TIMEOUT_S}s") from exc
-    if proc.returncode != 0:
-        raise PartitionError(f"amd-smi {' '.join(args)} failed ({proc.returncode}): {proc.stderr.strip()}")
-    try:
-        return json.loads(proc.stdout)
-    except ValueError as exc:
-        raise PartitionError(f"amd-smi {' '.join(args)} returned unparseable JSON") from exc
-
-
 def read_partition_modes() -> dict[int, str]:
     """Read the live compute-partition mode of every GPU."""
-    payload = _amd_smi_json(["partition"])
+    try:
+        payload = read_amd_smi_json("partition")
+    except AmdSmiError as exc:
+        raise PartitionError(str(exc)) from exc
     rows: list[dict] = []
     if isinstance(payload, dict):
         raw_rows = payload.get("current_partition")
