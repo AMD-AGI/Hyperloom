@@ -467,7 +467,8 @@ def _register_put_kernel_artifact(server: McpServer, toolbox: Toolbox, home: asy
             "message names the bound target; an env no table was put for yet needs a target (target_required). The "
             "same table put twice, by any branch, is the same artifact. With rows_only the table is just the rows you tuned: the test reads the image's "
             "default table for the env and then your rows, a shape in both from your rows, so you need not upload "
-            "the default's rows."
+            "the default's rows. A table replaces the one your head's recipe already loads for the same env, so when "
+            "your head has one, put its rows as well as yours."
         ),
         schema=_PUT_KERNEL_ARTIFACT,
         handler=_put_kernel_artifact(toolbox, home),
