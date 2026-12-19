@@ -3,7 +3,7 @@
 
 """What a specialist can call on the campaign's MCP service: tests, results, the queue, the blackboard.
 
-:func:`register_specialist_tools` puts the specialist-scoped tools on a :class:`~hyperloom.hosted.mcp_server.McpServer`
+:func:`register_specialist_tools` puts the specialist-scoped tools on a :class:`~hyperloom.mcp.server.McpServer`
 and :class:`McpSpecialistTokens` issues and revokes the token each specialist gets. Every handler takes the branch from the token and never
 from the arguments, so a specialist submits, cancels, claims, logs and reads its test results for its own branch
 only, but for a profile test, which every branch reads, as it does a baseline test of a session whose server is built
@@ -57,7 +57,7 @@ from hyperloom.common.outside_facts import (
 from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.contracts.measurement import TestRequest as MeasuredRequest
 from hyperloom.contracts.recipe import KernelKind
-from hyperloom.hosted.mcp_server import (
+from hyperloom.mcp.server import (
     CallContext,
     InvalidParamsError,
     McpServer,

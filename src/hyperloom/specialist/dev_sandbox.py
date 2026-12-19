@@ -45,7 +45,7 @@ from typing import Any, Protocol
 
 from hyperloom.common.env_safety import operator_extra_env
 from hyperloom.common.outside_facts.component_layout import TREE_BASE
-from hyperloom.hosted.mcp_server import CallContext, InvalidParamsError, McpServer, ToolError
+from hyperloom.mcp.server import CallContext, InvalidParamsError, McpServer, ToolError
 from hyperloom.frameworks.framework_paths import framework_root_env_names
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.user_tree import relocate, session_tree

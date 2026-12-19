@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import InvalidParamsError, ToolError
+from hyperloom.mcp.server import InvalidParamsError, ToolError
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.tests._user_trees import CUSTOM, REMOTE, git, operator_checkout, snapshot
 from hyperloom.measure.user_tree import USER_TREE_ENV, UserTree

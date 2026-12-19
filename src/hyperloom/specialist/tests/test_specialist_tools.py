@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe, RecipeDelta, apply
-from hyperloom.hosted.mcp_server import InvalidParamsError, ToolError
+from hyperloom.mcp.server import InvalidParamsError, ToolError
 from hyperloom.measure.compile import LocalBlobStore, PackageBase
 from hyperloom.contracts.sources import NativeTree, SourceRoot
 from hyperloom.repo.git_repo import GitExperimentRepo

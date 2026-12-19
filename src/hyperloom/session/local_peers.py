@@ -92,7 +92,7 @@ if TYPE_CHECKING:
     from hyperloom.specialist.prompts import RoleWorkload
     from pathlib import Path
 
-    from hyperloom.hosted.mcp_server import McpServer
+    from hyperloom.mcp.server import McpServer
     from hyperloom.rounds.workload.workload_envs import WorkloadShape
     from inference_suite.contracts import BaseLaunch
     from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
@@ -461,7 +461,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     (:func:`~hyperloom.session.launch_isolation.announce_launch_isolation`).
     """
 
-    from hyperloom.hosted.mcp_server import McpServer
+    from hyperloom.mcp.server import McpServer
     from hyperloom.toolbox.mcp_tools import McpSpecialistTokens, SpecialistToolOptions
     from hyperloom.measure.points import CANONICAL_FILE
     from hyperloom.specialist.blocked import BlockedCandidates, register_blocked_tools

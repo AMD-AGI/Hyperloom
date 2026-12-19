@@ -22,7 +22,7 @@ import pytest
 
 from hyperloom.contracts.measurement import FailureClass, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import Recipe, RecipeDelta, apply
-from hyperloom.hosted.mcp_server import McpServer
+from hyperloom.mcp.server import McpServer
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.toolbox import RejectionCode, CancelOutcome, RequestRejected
 from hyperloom.blackboard import LocalBlackboard

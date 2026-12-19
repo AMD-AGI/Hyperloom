@@ -33,7 +33,7 @@ from hyperloom.session.settings import BranchKind
 from hyperloom.scheduling.settle import failure_text, settled
 
 if TYPE_CHECKING:
-    from hyperloom.hosted.mcp_server import McpServer
+    from hyperloom.mcp.server import McpServer
     from hyperloom.toolbox.toolbox import RealToolbox
 
 logger = logging.getLogger(__name__)

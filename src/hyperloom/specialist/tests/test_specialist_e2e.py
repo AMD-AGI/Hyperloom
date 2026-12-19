@@ -24,7 +24,7 @@ import pytest
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import McpServer
+from hyperloom.mcp.server import McpServer
 from hyperloom.measure.compile import LocalBlobStore, PackageBase
 from hyperloom.common.isolation.agent_isolation import BwrapIsolation
 from hyperloom.specialist.launch import launch_env
