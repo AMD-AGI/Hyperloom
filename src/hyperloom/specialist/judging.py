@@ -171,7 +171,7 @@ class BranchJudge:
         return with_cache_states(judgement, candidates, parents)
 
     async def _settle(self, first: TestRecord, judgement: Judgement, logged: set[BranchLogEntry]) -> None:
-        if self._autonomous and retracts(first, self._rule) and lands_as_retraction(first, judgement, self._rule):
+        if self._autonomous and retracts(first.request) and lands_as_retraction(judgement, self._rule):
             await self._retract(first, judgement, logged)
             return
         fix = None
@@ -353,10 +353,7 @@ def _landed(request: TestRequest, judgement: Judgement, guarded: bool, commit: s
 
 def _retracted(request: TestRequest, judgement: Judgement) -> str:
     retraction = f"{request.request_id} landed on your branch as a retraction at {judgement.gain_pct:+.2f}%"
-    return (
-        f"{retraction} over {request.parent_commit}, held to the rule's errors, guards, accuracy and, where its tests "
-        "run it, its long-context check, not its speed"
-    )
+    return f"{retraction} over {request.parent_commit}, held to the rule's errors, guards and accuracy, not its speed"
 
 
 def _off_the_head(request: TestRequest, judgement: Judgement) -> str:

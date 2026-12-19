@@ -16,19 +16,14 @@ from hyperloom.common.perf_metric import (
     TOTAL_TOKEN_THROUGHPUT,
     TPOT_P50_MS,
 )
-from hyperloom.contracts.long_context import (
-    LongContextResult,
-    LongContextRoot,
-)
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef, Purpose, RoundValue
-from hyperloom.contracts.tests.long_context_checks import long_context_check
 from hyperloom.contracts.judgement import ACCURACY_SCORE, AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.blackboard.records import BaselineRecord, TestRecord
 from hyperloom.blackboard.tests.factories import intent, request, result
 from hyperloom.rulegate.decision import Action, decide
 from hyperloom.common.agentx_objective import P50_BELOW_THRESHOLD, AgentXObjective
 from hyperloom.rulegate.fix_case import FIX_CASE_ID
-from hyperloom.rulegate.inferencex import DROPPED_REQUESTS, GAIN_BELOW_THRESHOLD, LONG_CONTEXT_DROPPED
+from hyperloom.rulegate.inferencex import DROPPED_REQUESTS, GAIN_BELOW_THRESHOLD
 from hyperloom.rulegate.power import (
     GPU_POWER_BUDGET_EXCEEDED,
     GPU_POWER_MAX_W,
@@ -103,54 +98,13 @@ class _Baseline:
         return self.record
 
 
-def _checked(throughput, *, request_id="r1", retest_of=None, long_context=None) -> TestRecord:
+def _checked(throughput, *, request_id="r1", retest_of=None) -> TestRecord:
     purpose = Purpose.EXPLORE if retest_of is None else Purpose.CONFIRM
     asked = replace(request(request_id, intent("s1", "c0")), purpose=purpose, accuracy=True, retest_of=retest_of)
     rounds = (RoundValue("measure", 64, {GRADED_OUTPUT: throughput}, failed_requests=0),)
     scores = (AccuracyValue("gsm8k", ACCURACY_METRICS[0], 0.90),)
-    measured = replace(result(request_id), rounds=rounds, accuracy=scores, long_context=long_context)
+    measured = replace(result(request_id), rounds=rounds, accuracy=scores)
     return TestRecord(asked, measured)
-
-
-SHA = "a" * 64
-TASK = "niah_single"
-#: 64 of 64 on the root: the lower end of its 95% interval is 0.94, so a candidate is refused below 58 of 64.
-ROOT = LongContextRoot(SHA, ("b0", "b1", "b2"), 64, 64, 1.0, 0.94, 1.0)
-
-
-def _long_context(passed, *, root=ROOT, sha=SHA, errored=0, n=64) -> LongContextResult:
-    """A check of ``n`` prompts, the first ``passed`` passed and the last ``errored`` not answered."""
-    return long_context_check(n, passed, errored=errored, sha=sha, root=root)
-
-
-@pytest.mark.parametrize(
-    ("check", "refused"),
-    [
-        (_long_context(57), True),
-        (_long_context(58), False),
-        (_long_context(10, root=None), False),
-        (_long_context(10, sha="b" * 64), False),
-        (_long_context(10, errored=1), False),
-        (None, False),
-    ],
-    ids=["below-the-bar", "at-the-bar", "no-root-reading", "another-prompt-set", "incomplete", "no-check"],
-)
-async def test_an_inferencex_candidate_is_refused_on_a_long_context_drop_beyond_the_checks_noise(check, refused):
-    judgement = await InferenceXRule(_Baseline(), 64).first(_checked(1000.0, long_context=check), PARENT, {})
-
-    assert (LONG_CONTEXT_DROPPED in judgement.refused_by) is refused
-    assert judgement.verdict is (Verdict.REGRESSED if refused else Verdict.FLAT)
-
-
-async def test_a_gain_with_a_long_context_drop_on_both_measurements_is_blocked():
-    rule = InferenceXRule(_Baseline(), 64)
-    first = await rule.first(_checked(1100.0, long_context=_long_context(50)), PARENT, {})
-    assert first.verdict is Verdict.NEEDS_CONFIRM and first.refused_by == (LONG_CONTEXT_DROPPED,)
-
-    retest = _checked(1100.0, request_id="r2", retest_of="r1", long_context=_long_context(50))
-    settled = await rule.retest(first, retest, PARENT, {})
-
-    assert (settled.verdict, decide(settled)) == (Verdict.BLOCKED, Action.DIAGNOSE)
 
 
 def test_a_retest_asked_before_its_first_has_a_result_runs_on_any_node():
@@ -177,7 +131,6 @@ def _refused(verdict: Verdict, accuracy: AccuracyVerdict, *refused_by: str) -> J
         ),
         (InferenceXRule(None, 64), _refused(Verdict.REGRESSED, AccuracyVerdict.FAILED, GAIN_BELOW_THRESHOLD), False),
         (InferenceXRule(None, 64), _refused(Verdict.REGRESSED, AccuracyVerdict.NOT_MEASURED), False),
-        (InferenceXRule(None, 64), _refused(Verdict.REGRESSED, AccuracyVerdict.PASSED, LONG_CONTEXT_DROPPED), False),
         (InferenceXRule(None, 64), _refused(Verdict.REGRESSED, AccuracyVerdict.PASSED, DROPPED_REQUESTS), False),
         (
             AgentXRule(AgentXObjective.P50_INTERACTIVITY),
@@ -202,7 +155,6 @@ def _refused(verdict: Verdict, accuracy: AccuracyVerdict, *refused_by: str) -> J
         "agentx-slower",
         "accuracy-failed",
         "accuracy-unmeasured",
-        "long-context-dropped",
         "dropped-requests",
         "agentx-failed-requests",
         "over-the-power-budget",
@@ -211,48 +163,22 @@ def _refused(verdict: Verdict, accuracy: AccuracyVerdict, *refused_by: str) -> J
     ],
 )
 def test_a_retraction_lands_when_only_the_speed_gates_refused_it_on_passed_accuracy(rule, judgement, lands):
-    assert lands_as_retraction(_checked(96.0, long_context=_long_context(64)), judgement, rule) is lands
-
-
-def test_an_agentx_retraction_whose_long_context_check_drops_does_not_land():
-    slower = _refused(Verdict.REGRESSED, AccuracyVerdict.PASSED, P50_BELOW_THRESHOLD)
-
-    assert not lands_as_retraction(
-        _checked(96.0, long_context=_long_context(57)), slower, AgentXRule(AgentXObjective.P50_INTERACTIVITY)
-    )
-
-
-def _retraction_record(long_context, forced: bool = True) -> TestRecord:
-    record = _checked(96.0, long_context=long_context)
-    marked = (AttachmentRef(RETRACTION_ID, "file", "b" * 64),)
-    asked = replace(record.request, attachments=marked, long_context_check=forced)
-    return replace(record, request=asked)
+    assert lands_as_retraction(judgement, rule) is lands
 
 
 @pytest.mark.parametrize(
-    ("record", "counts"),
+    ("attachments", "counts"),
     [
-        (_retraction_record(_long_context(64)), True),
-        (_retraction_record(_long_context(64), forced=False), False),
-        (_retraction_record(_long_context(63, errored=1)), False),
-        (_retraction_record(None), False),
+        ((AttachmentRef(RETRACTION_ID, "file", "b" * 64),), True),
+        ((AttachmentRef(FIX_CASE_ID, "dir", "b" * 64),), False),
+        ((), False),
     ],
-    ids=["check-ran", "check-not-forced", "check-incomplete", "no-check"],
+    ids=["marked", "another-attachment", "unmarked"],
 )
-def test_a_test_counts_as_a_retraction_only_when_its_forced_check_ran_to_the_end(record, counts):
-    assert retracts(record, InferenceXRule(None, 64)) is counts
+def test_a_test_counts_as_a_retraction_exactly_when_it_carries_the_retraction_attachment(attachments, counts):
+    asked = replace(_checked(96.0).request, attachments=attachments)
 
-
-@pytest.mark.parametrize(
-    ("record", "counts"),
-    [
-        (_retraction_record(_long_context(63, errored=1)), True),
-        (_retraction_record(_long_context(63, errored=1), forced=False), False),
-    ],
-    ids=["check-incomplete", "check-not-forced"],
-)
-def test_an_agentx_retraction_counts_with_its_check_incomplete_since_an_agentx_test_cannot_run_it(record, counts):
-    assert retracts(record, AgentXRule(AgentXObjective.P50_INTERACTIVITY)) is counts
+    assert retracts(asked) is counts
 
 
 async def test_an_inferencex_rule_holds_nothing_to_the_root_s_decode_speed():
@@ -386,10 +312,6 @@ async def test_a_scriptable_test_whose_image_failed_the_quality_gate_fails_its_a
 
     assert judgement.accuracy is AccuracyVerdict.FAILED
     assert await ScriptableRule(_scriptable_baseline(), 1).accuracy_passes(_scriptable(0.6, 0.0)) is False
-
-
-def test_a_scriptable_test_holds_no_server_for_a_long_context_check():
-    assert ScriptableRule(None, 1).runs_consistency_checks is False
 
 
 async def test_a_scriptable_rule_takes_no_power_budget_and_reads_no_power():

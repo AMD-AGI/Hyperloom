@@ -16,13 +16,6 @@ compiled code, so a link there, a directory that is not this account's own or th
 one that cannot be made or checked are not used: the session then runs without the cache, as
 :func:`~.jit_store.session_jit_store` says (:data:`~.jit_store.REFUSED_LOCAL`).
 
-The long-context check is on by default: ``LocalOptions.long_context``, or the key named by
-``HYPERLOOM_LONG_CONTEXT`` in the host environment when the option is not given (``off`` turns it off), else the set
-``python -m hyperloom.measure.long_context.build`` makes for the session model at the context the test's launch serves,
-staged here when acceptance first plans a test of that context and it is missing (``long_context.ServedLongContext``).
-A named set is read in the runner cache of this host (``HYPERLOOM_RUNNER_CACHE``) before the toolbox is built, and the
-runners are told that directory; one that is not staged there refuses the build. It runs on the test's own server.
-
 A test's server runs a branch's patches, so where bubblewrap can sandbox it, every sandbox runs confined
 (:mod:`hyperloom.sandbox.confined`): it writes its own tree and reads its toolchain, its own signing key and what
 :func:`runner_plan` names (the model, the Hugging Face hub cache, the trees its template's variables name and what an
@@ -74,7 +67,7 @@ from hyperloom.measure.local_templates import (
     local_runner_template,
 )
 from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
-from hyperloom.measure.long_context.staging import cache_root
+from hyperloom.measure.runner.cache_layout import DEFAULT_CACHE_DIR as DEFAULT_RUNNER_CACHE
 from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.rule_pack_stage import rule_pack_envs
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
@@ -113,10 +106,8 @@ from hyperloom.toolbox.leased_toolbox import (
     session_stores,
     session_tools,
     started_backend,
-    with_long_context,
 )
 from hyperloom.toolbox.queue import QueuePolicy
-from hyperloom.toolbox.long_context import LongContextSetup, staged_long_context
 from hyperloom.toolbox.native_builds import (
     BUILD_DEP_PREFIX_ENV,
     NativeBuilds,
@@ -160,7 +151,7 @@ DEFAULT_JIT_STORE = "hyperloom-jit-store"
 #: emptied environment, so :func:`host_tool_repos` carries them from this host's.
 HOST_TOOL_REPO_ENVS: Final = ("INFERENCEX_REPO",)
 #: The runner template's variables naming what a confined runner reads: the framework snapshot, the staged rule pack,
-#: the compiled-code store, the runner cache (the check sets and the suite staging), the native build store and its trust
+#: the compiled-code store, the runner cache (the suite staging), the native build store and its trust
 #: file, a local InferenceX repository, and the session's snapshot of the operator's checkout, which each test copies
 #: (never the checkout itself).
 RUNNER_READS: Final = (
@@ -402,13 +393,10 @@ class LocalOptions:
     setting. ``card_holders`` says who holds some cards, which the pool asks before it hands a card out: the kernel's list
     of the machine unless a test of this module says otherwise; ``card_memory`` lists what the kernel has on some cards,
     which a released lease and an ended test's sandbox wait on before their cards go back
-    (:func:`~hyperloom.sandbox.card_occupancy.read_listed` unless a test says otherwise). ``long_context`` is the
-    staged prompt set of the long-context check (``acceptance.long_context`` of a builder that names it there says the
-    same and must not differ); ``None`` takes the key in ``HYPERLOOM_LONG_CONTEXT`` of the host environment (``off`` for
-    no check), and without either the model's own set at the context each test's launch serves. It is read in this
-    host's runner cache (``HYPERLOOM_RUNNER_CACHE``, ``/runner-cache`` when unset) and the build refuses one that is not
-    staged there; the runners read the same directory (``HYPERLOOM_RUNNER_CACHE`` in their template, which therefore
-    wins over the same name in ``runner_envs``), the branches' sandboxes are not told. ``operator_reads`` is what a scriptable workload's operator script reads on this host besides the model, each
+    (:func:`~hyperloom.sandbox.card_occupancy.read_listed` unless a test says otherwise). The runners read this host's
+    runner cache (``HYPERLOOM_RUNNER_CACHE``, ``/runner-cache`` when unset; ``HYPERLOOM_RUNNER_CACHE`` in their
+    template, which therefore wins over the same name in ``runner_envs``), the branches' sandboxes are not told.
+    ``operator_reads`` is what a scriptable workload's operator script reads on this host besides the model, each
     path by what names it (:meth:`~hyperloom.session.settings.OperatorScript.host_reads`), to which
     :func:`build_local_toolbox` adds the directories the native builds read; a confined
     runner reads each that exists, as :func:`runner_plan` allows; ``None`` for none. ``operator_checkout`` is that
@@ -432,7 +420,6 @@ class LocalOptions:
     card_guard: CardGuard | None = None
     card_holders: Callable[[Sequence[int]], CardReading] = read_settled_holders
     card_memory: Callable[[Sequence[int]], CardReading] = read_listed
-    long_context: LongContextSetup | None = None
     operator_reads: Mapping[str, str] | None = None
     operator_checkout: str | None = None
 
@@ -716,8 +703,8 @@ def _runner_template(session: LocalSession, options: LocalOptions, variables: Ma
 
 def runner_cache_dir(environ: Mapping[str, str]) -> Path:
     """This host's runner cache as its runners are told it, made absolute: a runner starts elsewhere. It holds the
-    inference_suite staging every test runs and the check sets."""
-    return cache_root(environ).expanduser().resolve()
+    inference_suite staging every test runs."""
+    return Path(environ.get(RUNNER_CACHE_ENV) or DEFAULT_RUNNER_CACHE).expanduser().resolve()
 
 
 def _shared_dirs(jit_store: Path | None, environ: Mapping[str, str]) -> dict[str, str]:
@@ -816,20 +803,6 @@ def _accepting_local_kinds(acceptance: AcceptanceSetup) -> AcceptanceSetup:
     return replace(acceptance, supported_kinds=SUPPORTED_KINDS)
 
 
-def _acceptance_with_prompts(
-    acceptance: AcceptanceSetup, options: LocalOptions, environ: Mapping[str, str], model_dir: Path | None
-) -> AcceptanceSetup:
-    """``acceptance`` with the long-context set the options (else the acceptance setup, else ``HYPERLOOM_LONG_CONTEXT``)
-    name, read in this host's runner cache: the runners read the same files.
-
-    Raises:
-        LongContextNotStaged: A set is asked for and is not staged there.
-        ValueError: The options and the acceptance setup name different sets.
-    """
-    named = with_long_context(acceptance, options.long_context).long_context
-    return replace(acceptance, long_context=staged_long_context(named, environ, model_dir, stage=True))
-
-
 def build_local_toolbox(
     session: LocalSession,
     blackboard: LocalBlackboard,
@@ -851,18 +824,12 @@ def build_local_toolbox(
             and the campaign's workload, see :class:`~hyperloom.toolbox.acceptance.AcceptanceSetup`.
         spec: What the instruction sheet needs besides the call: image, GPU type, commits, blob store.
         options: Everything else, see :class:`LocalOptions`.
-
-    Raises:
-        LongContextNotStaged: The long-context check is asked for (the option or ``HYPERLOOM_LONG_CONTEXT``) and its set
-            is not staged in this host's runner cache; nothing has been started.
-        ValueError: The options and the acceptance setup name different long-context sets.
     """
 
     directory, cards, tp = Path(session.session_dir), tuple(session.cards), session.tp
     parallel = max_parallel_tests(len(cards), tp)
     jit_store = session_jit_store(jit_store_root(options), REFUSED_LOCAL)
     jit_root = None if jit_store is None else jit_store.root
-    acceptance = _acceptance_with_prompts(acceptance, options, os.environ, spec.model_dir)
     native = native_builds(os.environ, spec.blobs, acceptance.active_image_digest or spec.image_digest)
     acceptance = with_native_plan(acceptance, native)
     config = HostedConfig(

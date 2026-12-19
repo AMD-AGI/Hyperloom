@@ -114,9 +114,8 @@ class _StoppingBlackboard(LocalBlackboard):
         return await super().write_result(result)
 
 
-async def test_the_judge_records_a_stopped_explore_as_regressed_without_a_retest(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(judging, "_Checked", _StoppingBlackboard)
-    session = judging._Session(tmp_path / "blackboard", checked=True)
+async def test_the_judge_records_a_stopped_explore_as_regressed_without_a_retest(tmp_path) -> None:
+    session = judging._Session(tmp_path / "blackboard", board=_StoppingBlackboard)
     await session.prelude()
     session.judge = BranchJudge(
         judging.BRANCH,

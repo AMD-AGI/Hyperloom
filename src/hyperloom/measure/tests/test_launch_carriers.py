@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Where a rendered point carries the recipe's launch, which the long-context and evaluation checks read."""
+"""Where a rendered point carries the recipe's launch, which the evaluation check reads."""
 
 from __future__ import annotations
 

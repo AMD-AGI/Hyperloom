@@ -236,16 +236,7 @@ _TEST_RESULT_GUIDE = (
     "(the sandbox starting, the environment rebuilt, the server booting, each round, the result signed and landed): "
     "each phase's name, seconds, gpu_seconds and, for a round's phase, the measurement point it ran for. "
     "unaccounted_seconds is the part of the wall "
-    "time no phase covers, so the phases and it add up to it; both are empty or null on a result recorded without them. "
-    "long_context is null unless the test ran the long-context check: "
-    "long synthetic prompts (needle retrieval, multi-key retrieval, variable tracking, common-word extraction) at the "
-    "stated length, answered greedily by the candidate's own server and graded by substring match. score is the share "
-    "of all n prompts that passed (tasks and prompts give the per-task and per-prompt outcomes); status incomplete, "
-    "with a reason, means a prompt errored or never ran (for example a launch that serves too little context) and is "
-    "never a pass and never blocks. root is the session root's reading (its tests' complete checks pooled, with the "
-    "score's 95% interval ci_low..ci_high); the rule gate refuses a drop under ci_low of more than the check's sampling noise, "
-    "0.5 + 0.3125 * sqrt(n) items (3 of 64, 1.75 of 16). The "
-    "scores are findings, not a verdict."
+    "time no phase covers, so the phases and it add up to it; both are empty or null on a result recorded without them."
 )
 _KNOB_TUNE_GUIDE = (
     " knob_tune: sweeps a compile-time launch parameter of a native kernel of a component the toolbox builds from its "

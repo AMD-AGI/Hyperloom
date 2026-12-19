@@ -44,7 +44,6 @@ from hyperloom.rulegate.regression import ReproRunner
 from hyperloom.rulegate.rules import RETRACTION_ID, InferenceXRule
 from hyperloom.specialist.fix_check import FixChecking, declares_fix
 from hyperloom.specialist.judging import NOTICE, BranchJudge, Judging
-from hyperloom.contracts.tests.long_context_checks import long_context_check
 from hyperloom.tests.fakes import (
     InMemoryRepo,
     RecordingScheduler,
@@ -90,17 +89,10 @@ def _request(
     )
 
 
-class _Checked(LocalBlackboard):
-    """The toolbox's blackboard, every result of which ran the long-context check to the end."""
-
-    async def write_result(self, result):
-        return await super().write_result(replace(result, long_context=long_context_check(64, 64)))
-
-
 class _Session:
     """PRELUDE done and s1 open at the root: the fake toolbox measures, the real gate settles, s1's judge acts."""
 
-    def __init__(self, root, driver=BranchDriver.SPECIALIST, checked=False, board=None, **config):
+    def __init__(self, root, driver=BranchDriver.SPECIALIST, board=None, **config):
         self.driver = driver
         toolbox_writer = Writer(Role.TOOLBOX, "toolbox")
         self.toolbox = FakeToolbox(
@@ -108,10 +100,9 @@ class _Session:
                 noise=QUIET,
                 accuracy_metric=ACCURACY_METRICS[0],
                 effects=EFFECTS,
-                accuracy_scores={WRONG.fingerprint(): 0.80},
-                **config,
+                **{"accuracy_scores": {WRONG.fingerprint(): 0.80}, **config},
             ),
-            blackboard=(board or (_Checked if checked else LocalBlackboard))(root, toolbox_writer),
+            blackboard=(board or LocalBlackboard)(root, toolbox_writer),
             autorun=False,
         )
         self.scheduler = LocalBlackboard(root, Writer(Role.SCHEDULER, "scheduler"))
@@ -435,18 +426,18 @@ RETRACTION = AttachmentRef(RETRACTION_ID, "file", hashlib.sha256(RETRACTION_DOCU
 
 
 def _retraction(change: RecipeDelta) -> TestRequest:
-    """An autonomous branch's import of a retraction: marked, with the long-context check forced."""
+    """An autonomous branch's import of a retraction: marked with what it retracts."""
     explore = _request(BRANCH, Purpose.EXPLORE, change)
-    return replace(explore, attachments=(RETRACTION,), long_context_check=True)
+    return replace(explore, attachments=(RETRACTION,))
 
 
 async def _retraction_session(tmp_path, driver=BranchDriver.AUTONOMOUS, **config) -> _Session:
-    session = _Session(tmp_path / "blackboard", driver, checked=True, **config)
+    session = _Session(tmp_path / "blackboard", driver, **config)
     await session.prelude()
     return session
 
 
-async def test_a_retraction_slower_than_its_parent_lands_held_to_its_errors_and_consistency_not_its_speed(tmp_path):
+async def test_a_retraction_slower_than_its_parent_lands_held_to_its_errors_and_accuracy_not_its_speed(tmp_path):
     session = await _retraction_session(tmp_path)
     first = await session.toolbox.submit_test(_retraction(SLOW))
     await session.step()
@@ -476,13 +467,9 @@ async def test_a_landed_retraction_is_announced_once_as_a_retraction_and_never_a
     ("driver", "request_of"),
     [
         (BranchDriver.SPECIALIST, _retraction),
-        (
-            BranchDriver.AUTONOMOUS,
-            lambda change: replace(_request(BRANCH, Purpose.EXPLORE, change), attachments=(RETRACTION,)),
-        ),
         (BranchDriver.AUTONOMOUS, lambda change: _request(BRANCH, Purpose.EXPLORE, change)),
     ],
-    ids=["a-specialist-branch-s-test", "checks-not-forced", "no-mark"],
+    ids=["a-specialist-branch-s-test", "no-mark"],
 )
 async def test_a_slower_test_that_is_no_autonomous_branch_s_retraction_is_recorded_only(tmp_path, driver, request_of):
     session = await _retraction_session(tmp_path, driver)
@@ -492,6 +479,16 @@ async def test_a_slower_test_that_is_no_autonomous_branch_s_retraction_is_record
     record = await session.runtime.record(first)
     assert (record.judgement.verdict, record.conclusion) == (Verdict.REGRESSED, Conclusion.RECORDED_ONLY)
     assert await session.repo.head(BRANCH) == ROOT
+
+
+async def test_a_retraction_whose_accuracy_fails_does_not_land(tmp_path):
+    session = await _retraction_session(tmp_path, accuracy_scores={SLOW.fingerprint(): 0.80})
+    first = await session.toolbox.submit_test(_retraction(SLOW))
+    await session.step()
+
+    record = await session.runtime.record(first)
+    assert (record.judgement.verdict, record.judgement.accuracy) == (Verdict.REGRESSED, AccuracyVerdict.FAILED)
+    assert (record.conclusion, await session.repo.head(BRANCH)) == (Conclusion.ACCURACY_FAILED, ROOT)
 
 
 async def test_a_retraction_that_drops_requests_is_recorded_only(tmp_path):

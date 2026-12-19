@@ -78,7 +78,6 @@ from hyperloom.toolbox.pending_builds import (
     median_test_seconds,
 )
 from hyperloom.toolbox.quarantine import Quarantine
-from hyperloom.toolbox.long_context import with_root_reading
 from hyperloom.toolbox.queue import QueuedTest, QueuePolicy, State, WorkQueue
 from hyperloom.toolbox.resume_guard import MeasuredOn
 from hyperloom.toolbox.submission_log import LogEntry, SubmissionLog
@@ -765,7 +764,6 @@ class RealToolbox:
                 builds=self._builds.charges(item.request_id),
             )
         builds = self._builds.charges(item.request_id)
-        result = with_root_reading(item.request, result, self._log.entries())
         return replace(result, request_id=item.request_id, queued_at=item.queued_at, builds=builds)
 
     # --- native builds -------------------------------------------------------------------------------------------

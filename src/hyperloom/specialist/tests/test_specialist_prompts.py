@@ -240,8 +240,7 @@ def test_an_inferencex_role_names_its_bar_and_defects_and_no_agentx_objective():
     role = " ".join(role_prompt(WORKLOAD).split())
 
     assert "clear the session's bar, set from the spread of the baseline measurements" in role
-    assert "the accuracy gate, requests it did not complete (dropped_requests)" in role
-    assert "(long_context_dropped). It waits for your diagnosis" in role
+    assert "the accuracy gate or requests it did not complete (dropped_requests). It waits for your diagnosis" in role
     assert "accuracy whatever the scales. Write the lesson" in role
     assert not any(word in role for word in ("P50", "P90", "interactivity", "output throughput"))
 
@@ -253,7 +252,7 @@ def test_a_scriptable_role_names_what_its_script_makes_fixed_and_its_image_quali
     assert "graded on the images it makes per second" in role and "a change of any of them is refused" in role
     assert "options of the xDiT CLI, given after the script's own" in role
     assert "the image-quality gate" in role and "LPIPS at most 0.15, SSIM at least 0.85, MSE at most 0.006" in role
-    assert "dropped_requests" not in role and "long_context_dropped" not in role
+    assert "dropped_requests" not in role
     assert prompts._SCRIPTABLE_LEVERS in told
 
 

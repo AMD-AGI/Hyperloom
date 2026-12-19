@@ -8,12 +8,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pytest
 
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.test_hosted_real_runner import _point
 from hyperloom.contracts.toolbox import WorkloadKind
-from hyperloom.toolbox import local_hosted
 from hyperloom.toolbox.local_hosted import (
     LocalHostedToolbox,
     LocalOptions,
@@ -26,17 +24,6 @@ from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 _RUNNER = "runner-1"
-
-
-@pytest.fixture
-def nothing_may_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A build that makes the sandbox provider or starts the backend before it has refused fails the test it is in."""
-
-    def started(*args: object, **kwargs: object) -> None:
-        raise AssertionError("the provider or the backend was made before the prompt set was checked")
-
-    monkeypatch.setattr(local_hosted, "LocalSandboxProvider", started)
-    monkeypatch.setattr(local_hosted, "started_backend", started)
 
 
 def _acceptance(tmp_path: Path, **fields: Any) -> AcceptanceSetup:

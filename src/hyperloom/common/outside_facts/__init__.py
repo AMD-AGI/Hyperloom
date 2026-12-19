@@ -84,8 +84,6 @@ __all__ = [
     "KFD_ROOT",
     "KFD_VRAM_PREFIX",
     "LLAMACPP_BACKEND_OPS",
-    "LONG_CONTEXT_CHECK",
-    "LONG_CONTEXT_TOUCH",
     "NATIVE_AUX_MODEL_FLAGS",
     "NATIVE_SERVING",
     "NATIVE_TIMING_LINES",
@@ -210,10 +208,6 @@ AITER_LOG_TUNED_CONFIG_ENV = _PACK.names("aiter_log_tuned_config", "env")["env"]
 AITER_TUNED_HIT = _PACK.pattern("aiter_tuned_hit")
 AITER_TUNED_HIT_MARKER = _PACK.pattern("aiter_tuned_hit_marker")
 
-
-# The entries keep the ids they had while the short-prompt check also read them, so a pack written then still loads.
-LONG_CONTEXT_CHECK = _PACK.names("short_prompt_check", "always_purposes")
-LONG_CONTEXT_TOUCH = _PACK.pattern("short_prompt_touch")
 
 _image = _PACK.names("sglang_image_layout", "workspace", "aiter_configs")
 SGLANG_IMAGE_WORKSPACE = _image["workspace"]
