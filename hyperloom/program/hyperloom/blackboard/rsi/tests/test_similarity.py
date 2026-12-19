@@ -14,6 +14,7 @@ from hyperloom.blackboard.rsi.similarity import (
     INFERENCEX,
     TaskConditions,
     differing_conditions,
+    model_name,
     prompt_dataset_of,
     task_conditions,
     task_similarity,
@@ -44,6 +45,12 @@ def test_one_model_under_a_local_path_a_hub_id_or_a_bare_name_is_one_model() -> 
     assert task_similarity(TASK, local) == pytest.approx(1.0)
     assert task_similarity(local, bare) == pytest.approx(1.0)
     assert task_similarity(TASK, other) < 1.0
+
+
+def test_a_hugging_face_cache_snapshot_is_named_by_its_repo_not_its_commit_hash() -> None:
+    snapshot = "/mnt/hf_cache/models--Qwen--Qwen3-14B-FP8/snapshots/9a283b4a5efbc09ce247e0ae5b02b744739e525a"
+
+    assert model_name(snapshot) == model_name("Qwen/Qwen3-14B-FP8") == model_name("Qwen3-14B-FP8") == "qwen3-14b-fp8"
 
 
 def test_a_profile_gives_the_labels_and_sizes_of_its_conditions() -> None:

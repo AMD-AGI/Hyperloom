@@ -18,7 +18,7 @@ for _path in (
         sys.path.insert(0, _path)
 
 # Keep in sync with pyproject.toml [project].version.
-version_number = "1.2.1"
+version_number = "1.3.0"
 
 html_theme = "rocm_docs_theme"
 html_theme_options = {
