@@ -122,16 +122,6 @@ def final_is_next(directory: Path) -> bool:
     return at.next == FINAL and at.explored is not None
 
 
-def explore_folder(flow: steps.Flow) -> Path | None:
-    """The folder of the job EXPLORE last ran as, in whichever round; ``None`` while EXPLORE never started. What
-    EXPLORE opened as it ran is recorded there (:mod:`hyperloom.workflow.subjobs`)."""
-    for k in range(len(flow.blocks) - 1, -1, -1):
-        folder = job_dir(flow.spec, {"id": _job_id(k, flow.blocks[k])})
-        if flow.blocks[k]["block"] == EXPLORE and folder.is_dir():
-            return folder
-    return None
-
-
 def leave_ending(out: Path, reason: str, error: str = "") -> None:
     """Leave in a phase's folder that the phase ended the session, for ``reason`` (a stop reason's value)."""
     steps.write_text(out / RESULT, json.dumps({"ending": reason, "error": error}) + "\n")
@@ -290,7 +280,6 @@ __all__ = [
     "SWEEP",
     "Standing",
     "add_round",
-    "explore_folder",
     "final_is_next",
     "leave_ending",
     "leave_explored",

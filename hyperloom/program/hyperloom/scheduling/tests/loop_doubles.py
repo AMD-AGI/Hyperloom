@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
-from hyperloom.scheduling.branch_jobs import BranchJobs
 from hyperloom.scheduling.branches import BatchStart, BranchFocus
 from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.explore import Explorer, ExploreWindow
@@ -58,9 +57,6 @@ class NotedControl:
     def __init__(self, roster: Roster, noted: list[str]) -> None:
         self._roster = roster
         self._noted = noted
-
-    def record_in(self, jobs: BranchJobs) -> None:
-        jobs.settle(self._roster.entries())
 
     async def push_quota(self) -> None:
         self._noted.append("quota")
