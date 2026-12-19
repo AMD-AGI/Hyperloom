@@ -12,6 +12,9 @@
 # Publishing uses `gh` (which reuses the host's GitHub auth) and uploads the
 # built wheel as a release asset with --clobber. The Hyperloom repo is public,
 # so the uploaded asset is downloadable without authentication.
+#
+# The build needs npm (Node 18.19 or later) to build the Inspector page the
+# wheel ships; without npm, and with no page built before, it fails naming npm.
 
 set -euo pipefail
 
@@ -88,12 +91,12 @@ fi
 STALE_ARTIFACTS=("${REPO_ROOT}/build" "${REPO_ROOT}"/src/*.egg-info)
 if [ "${DRY_RUN}" -eq 1 ]; then
   log "would clean: ${STALE_ARTIFACTS[*]}"
-  log "would build: ${PYTHON} -m pip wheel --no-deps --no-build-isolation -w ${OUT_DIR} ${REPO_ROOT}"
+  log "would build: HYPERLOOM_REQUIRE_UI=1 ${PYTHON} -m pip wheel --no-deps --no-build-isolation -w ${OUT_DIR} ${REPO_ROOT}"
 else
   log "cleaning stale build artifacts"
   rm -rf "${STALE_ARTIFACTS[@]}"
   log "building wheel into ${OUT_DIR}"
-  "${PYTHON}" -m pip wheel --no-deps --no-build-isolation -w "${OUT_DIR}" "${REPO_ROOT}"
+  HYPERLOOM_REQUIRE_UI=1 "${PYTHON}" -m pip wheel --no-deps --no-build-isolation -w "${OUT_DIR}" "${REPO_ROOT}"
 fi
 
 # Resolve the built wheel path for this version.

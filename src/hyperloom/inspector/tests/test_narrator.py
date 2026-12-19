@@ -1,0 +1,221 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+from __future__ import annotations
+
+import http.client
+import json
+import subprocess
+import threading
+import time
+
+import pytest
+
+from hyperloom.contracts.llm import CompletionFailed, CompletionReply
+from hyperloom.contracts.llm_prices import TokenCounts
+from hyperloom.inspector import digest
+from hyperloom.inspector import narrator as narrator_mod
+from hyperloom.inspector.explain import ItemKind, ItemRef
+from hyperloom.inspector.narrator import (
+    SYSTEM_EXPLAIN,
+    SYSTEM_NARRATE,
+    Narrator,
+    NarratorBusy,
+    NarratorReply,
+    Operation,
+)
+from hyperloom.inspector.server import NARRATOR_OFF, InspectorServer
+from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom.inspector.tests.test_server import _stop
+from hyperloom.inspector.tests.test_watcher import _live, _replay_at, record_scheduler
+from hyperloom.specialist.backends import SingleCall
+
+MODEL = "a-model"
+
+
+class FakeModel:
+    """What :func:`~hyperloom.session.llm.completion` would build, answering without a network."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[Operation, str, str]] = []
+        self.failure: CompletionFailed | None = None
+
+    def completion(self, call: SingleCall, *, component: str, operation: str):
+        async def complete(system: str, user: str) -> CompletionReply:
+            self.asked.append((Operation(operation), system, user))
+            if self.failure is not None:
+                raise self.failure
+            return CompletionReply(f"- {operation} reply, key {FAKE_KEY}", TokenCounts(), None, None)
+
+        assert (call.model, component) == (MODEL, "inspector")
+        return complete
+
+
+@pytest.fixture
+def model(monkeypatch) -> FakeModel:
+    fake = FakeModel()
+    monkeypatch.setattr(narrator_mod, "completion", fake.completion)
+    return fake
+
+
+def _later_than(snap: dict, clock: float) -> list[str]:
+    """What the live session holds that happened after *clock*: tests, commits and branches by id, decisions by reason."""
+    tests = [t for t in snap["tests"] if t["requested_at"] > clock]
+    judged = {t["request_id"] for t in snap["tests"] if (t["judged_at"] or 0) > clock}
+    commits = [c["commit_id"][:12] for c in snap["summary"]["commits"] if c["request_id"] in judged]
+    branches = [b["branch"] for b in snap["graph"]["branches"] if b["opened_at"] > clock]
+    before = {d["reason"] for d in snap["streams"]["decision"] if d["at"] <= clock}
+    reasons = [d["reason"] for d in snap["streams"]["decision"] if d["at"] > clock and d["reason"] not in before]
+    return [t["request_id"][:12] for t in tests] + commits + [f"branch {b} " for b in branches] + reasons
+
+
+def test_the_digest_at_a_replay_clock_names_nothing_that_happened_after_it(ran_session):
+    live = _live(ran_session).snapshot()
+    first_commit = min(t["judged_at"] for t in live["tests"] if t["commit_id"])
+    clock = first_commit - 1.0
+    later = _later_than(live, clock)
+
+    text = digest.build(_replay_at(ran_session, clock).snapshot())
+
+    assert len(later) > 5 and [x for x in later if x in text] == []
+    assert "In flight" in text or "Ended" in text
+    assert all(f"branch {b['branch']} " in text for b in live["graph"]["branches"] if b["opened_at"] <= clock)
+
+
+def test_the_digest_says_a_run_whose_scheduler_exited_without_a_stop_ended_at_no_recorded_time(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    exited = subprocess.Popen(["true"])
+    exited.wait()
+    record_scheduler(session, exited.pid, time.time())
+
+    text = digest.build(_live(session).snapshot())
+
+    assert "The run ended at a time not recorded; its last activity was " in text
+
+
+def test_the_digest_says_a_test_in_flight_may_be_queued_and_one_the_run_left_is_unfinished():
+    test = {"request_id": "r9", "branch": "b01", "kind": "test", "purpose": "explore", "state": "in_flight"}
+    test |= {"health": "in_flight", "requested_at": 1000.0, "measured_at": None, "withdrawn_at": None}
+    test |= {"conclusion": None, "commit_id": None, "failure_reason": None, "withdrawal_reason": ""}
+
+    assert digest.test_line(test, 1600.0) == (
+        "test r9 on b01 (test, explore): in_flight, queued or running (the session does not record which), "
+        "requested 10m ago"
+    )
+    assert ", unfinished: the run ended before it was measured," in digest.test_line(
+        {**test, "health": "unfinished"}, 1600.0
+    )
+
+
+def test_the_digest_says_when_an_open_branch_s_specialist_last_wrote_its_log():
+    branch = {"branch": "b01", "origin": "open", "opened_at": 0.0, "head_commit": "c1", "stopped_at": None}
+    branch |= {"stop_reason": None, "crashed_out": False, "probations": 0, "last_output_at": 1000.0}
+
+    assert digest.branch_line(branch, 1420.0).endswith(
+        ", its specialist last wrote its process or dsh session log 7m ago"
+    )
+    assert "last wrote" not in digest.branch_line({**branch, "last_output_at": None}, 1420.0)
+
+
+def test_a_narration_is_asked_of_the_runs_model_masked_and_handed_back_until_the_view_changes(ran_session, model):
+    narrator = Narrator(_live(ran_session), SingleCall(MODEL))
+
+    first = narrator.narrate(force=False, focus="")
+    again = narrator.narrate(force=False, focus="")
+
+    [(operation, system, user)] = model.asked
+    assert (operation, system) == (Operation.NARRATE, SYSTEM_NARRATE) and "## Branches" in user
+    assert not first.reused and again == NarratorReply(first.entry, reused=True)
+    assert FAKE_KEY not in first.entry.text and first.entry.model == MODEL
+
+
+def test_an_explanation_carries_the_items_facts_and_a_narration_in_flight_refuses_another(ran_session, model):
+    watcher = _live(ran_session)
+    narrator = Narrator(watcher, SingleCall(MODEL))
+    branch = watcher.snapshot()["graph"]["branches"][-1]["branch"]
+
+    reply = narrator.ask("why?", "", ItemRef(ItemKind.BRANCH, branch))
+    narrator.narrate(force=True, focus="")
+
+    [(operation, system, user), _] = model.asked
+    assert (operation, system) == (Operation.EXPLAIN, SYSTEM_EXPLAIN)
+    assert f"## The item to explain\nbranch {branch} " in user and reply.entry.label == f"branch {branch}"
+    with pytest.raises(NarratorBusy, match="minimum gap"):
+        narrator.narrate(force=True, focus="")
+
+
+def test_a_replay_shows_only_the_entries_written_at_or_before_its_clock(ran_session, model):
+    watcher = _replay_at(ran_session, float("inf"))
+    narrator = Narrator(watcher, SingleCall(MODEL))
+    written = narrator.narrate(force=False, focus="").entry
+
+    watcher.clock.seek(watcher.clock.start, paused=True)
+
+    assert narrator.status().entries == ()
+    watcher.clock.seek(written.clock, paused=True)
+    assert narrator.status().entries == (written,)
+
+
+def _post(httpd, path: str, body: object, headers: dict | None = None) -> tuple[int, dict]:
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+    head = {"Host": f"127.0.0.1:{httpd.server_address[1]}", "Content-Type": "application/json", **(headers or {})}
+    conn.request("POST", path, body=json.dumps(body), headers=head)
+    resp = conn.getresponse()
+    status, data = resp.status, json.loads(resp.read())
+    conn.close()
+    return status, data
+
+
+def _serve(watcher, narrator):
+    httpd = InspectorServer(("127.0.0.1", 0), watcher, narrator)
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    return httpd
+
+
+@pytest.fixture
+def served(ran_session, model):
+    watcher = _live(ran_session)
+    httpd = _serve(watcher, Narrator(watcher, SingleCall(MODEL)))
+    yield httpd
+    _stop(httpd)
+
+
+@pytest.mark.parametrize(
+    ("body", "headers", "status"),
+    [
+        ({"question": "why?", "item": {"kind": "test", "id": "no-such-test"}}, None, 404),
+        ({"question": "why?", "item": {"kind": "task", "id": "t1"}}, None, 400),
+        ({"question": "why?", "item": {"kind": "decision", "id": "first"}}, None, 400),
+        ({"question": " "}, None, 400),
+        ({"question": "why?"}, {"Content-Type": "text/plain"}, 415),
+        ({"question": "why?"}, {"Origin": "http://evil.example"}, 403),
+    ],
+)
+def test_a_question_the_server_cannot_take_is_refused_with_its_reason(served, model, body, headers, status):
+    assert _post(served, "/api/ask", body, headers)[0] == status
+    assert model.asked == []
+
+
+def test_an_explanation_is_served_and_a_failed_call_is_a_masked_bad_gateway(served, model, ran_session):
+    request_id = _live(ran_session).snapshot()["tests"][0]["request_id"]
+
+    status, reply = _post(served, "/api/ask", {"question": "why?", "item": {"kind": "test", "id": request_id}})
+    model.failure = CompletionFailed(f"explain call failed: HTTPError: 401 for key {FAKE_KEY}")
+    failed, error = _post(served, "/api/narrate?force=1", {})
+
+    assert status == 200 and reply["entry"]["item"] == {"kind": "test", "id": request_id}
+    assert (failed, FAKE_KEY in error["error"], "401" in error["error"]) == (502, False, True)
+
+
+def test_without_narrate_the_narrator_is_off_and_calls_nothing(ran_session, model):
+    httpd = _serve(_live(ran_session), None)
+    try:
+        status, reply = _post(httpd, "/api/ask", {"question": "why?"})
+        conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+        conn.request("GET", "/api/narrator", headers={"Host": "127.0.0.1"})
+        off = json.loads(conn.getresponse().read())
+        conn.close()
+    finally:
+        _stop(httpd)
+    assert (status, off["available"], off["reason"]) == (503, False, NARRATOR_OFF)
+    assert model.asked == []

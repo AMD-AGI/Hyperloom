@@ -31,6 +31,7 @@ import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from enum import Enum
 from pathlib import Path
 
 from hyperloom_common.jsonio import read_jsonl
@@ -212,6 +213,54 @@ def live_processes(pids_file: Path) -> tuple[ProcessRecord, ...]:
     return tuple(r for r in records if not _another_environment(r.owner_scope, local) and _still_runs(r))
 
 
+class SchedulerState(str, Enum):
+    """What can be said of a recorded scheduler from here: it runs, it ended, or nothing, and why not."""
+
+    RUNNING = "running"
+    ENDED = "ended"
+    OTHER_ENVIRONMENT = "unknown: other environment"
+    UNOBSERVABLE_SCOPE = "unknown: unobservable scope"
+    DAMAGED_PID_FILE = "unknown: damaged pid file"
+
+
+@dataclass(frozen=True)
+class SchedulerStatus:
+    """The newest scheduler a session recorded: when it started, and its state. ``started_at`` is ``None`` only for a
+    damaged file, where the newest record cannot be told."""
+
+    started_at: float | None
+    state: SchedulerState
+
+
+def newest_scheduler(pids_file: Path) -> SchedulerStatus | None:
+    """The state of the scheduler ``pids_file`` recorded last by ``started_at`` (each leg of a run records its own);
+    ``None`` when it records none.
+
+    The rules of :func:`live_processes` answer it, but where that function refuses, this one says why it cannot tell:
+    the file holds a line that is no record, or the scope here is unobservable. A record of another ownership scope is
+    not called ended, since its process may run in an environment this one cannot see.
+    """
+
+    if not pids_file.is_file():
+        return None
+    try:
+        records = _recorded(pids_file)
+    except ValueError:
+        return SchedulerStatus(None, SchedulerState.DAMAGED_PID_FILE)
+    schedulers = [r for r in records if r.branch == SCHEDULER_BRANCH]
+    if not schedulers:
+        return None
+    newest = max(schedulers, key=lambda r: r.started_at)
+    local = local_owner_scope()
+    if not local:
+        state = SchedulerState.UNOBSERVABLE_SCOPE
+    elif _another_environment(newest.owner_scope, local):
+        state = SchedulerState.OTHER_ENVIRONMENT
+    else:
+        state = SchedulerState.RUNNING if _still_runs(newest) else SchedulerState.ENDED
+    return SchedulerStatus(newest.started_at, state)
+
+
 def _recorded(pids_file: Path) -> tuple[ProcessRecord, ...]:
     """Every record ``pids_file`` holds. The line a kill cut short is skipped, since a torn write ends the file and
     the records before it still say what runs; a line that is no record at all is a damaged file and raises."""
@@ -309,6 +358,9 @@ __all__ = [
     "UNREGISTERED_BRANCH",
     "ProcessRecord",
     "ProcessRegistry",
+    "SchedulerState",
+    "SchedulerStatus",
     "adopting_orphans",
     "live_processes",
+    "newest_scheduler",
 ]
