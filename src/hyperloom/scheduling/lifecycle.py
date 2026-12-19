@@ -211,7 +211,7 @@ class Session:
         self._prelude: PreludeResult | None = None
         self._map_shares: tuple[RootShares | None] | None = None
         self._explore_end = math.inf
-        peers = peer_factory(self._peer_setup(desk, services))
+        peers = peer_factory(self._peer_setup(desk))
         context = SchedulerContext(
             self._layout,
             self._roster,
@@ -261,7 +261,7 @@ class Session:
         self._decisions = DecisionLog(layout.decisions, clock)
         self._blobs = LocalBlobStore(layout.blobs)
 
-    def _peer_setup(self, desk: ForkDesk, services: SessionServices) -> PeerSetup:
+    def _peer_setup(self, desk: ForkDesk) -> PeerSetup:
         layout, settings = self._layout, self._settings
         maps = self._map_calls() if settings.agents else None
         return PeerSetup(
@@ -270,7 +270,6 @@ class Session:
             desk,
             self._processes,
             self._blobs,
-            services.critic(self._blackboard),
             self._reference_dirs(),
             settings.dev_leases,
             settings.agents,

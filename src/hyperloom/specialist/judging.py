@@ -41,6 +41,7 @@ from hyperloom.rulegate.cache_states import with_cache_states
 from hyperloom.rulegate.decision import Action, decide
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate.readings import UnreadableResult
+from hyperloom.rulegate.regression import ReproRunner
 from hyperloom.rulegate.rules import (
     RETRACTION_ID,
     Rule,
@@ -51,7 +52,7 @@ from hyperloom.rulegate.rules import (
     root_values,
     stopped_at_checkpoint,
 )
-from hyperloom.specialist.fix_check import FixCheck, FixChecking, check_fix, declares_fix
+from hyperloom.specialist.fix_check import FixCheck, check_fix, declares_fix
 
 #: Opens every branch log entry the runtime writes, so the specialist tells them from its own.
 NOTICE = "rule gate:"
@@ -71,14 +72,15 @@ class JudgeBlackboard(Inbox, SnapshotQuery, BranchLogStore, CommitQuery, RecordS
 @dataclass(frozen=True)
 class Judging:
     """What every branch's judge settles candidates with: the workload's rule, the gate that lands what clears it, the
-    toolbox a retest goes to, the blob store a retraction's attachment is read from, and how a declared correctness fix is checked (``None``: a declared fix is judged on its
-    performance alone, and its specialist told so)."""
+    toolbox a retest goes to, the blob store a retraction's attachment is read from, and the runner a declared
+    correctness fix's repro tests go through (``None``: a declared fix is judged on its performance alone, and its
+    specialist told so)."""
 
     gate: RuleGate
     toolbox: Toolbox
     rule: Rule
     blobs: BlobStore
-    fixes: FixChecking | None = None
+    fixes: ReproRunner | None = None
 
 
 class BranchJudge:

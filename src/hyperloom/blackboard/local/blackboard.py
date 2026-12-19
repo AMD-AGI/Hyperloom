@@ -973,9 +973,7 @@ class LocalBlackboard(
             if usage.source is not UsageSource.SPECIALIST:
                 raise WriterNotAllowed(f"a specialist runtime records its specialist's spend, not the {usage.source}'s")
         elif usage.branch or usage.source is UsageSource.SPECIALIST:
-            raise WriterNotAllowed(
-                "the scheduler records its own LLMs' spend (judge, resolver, fix critic), with no branch"
-            )
+            raise WriterNotAllowed("the scheduler records its own LLMs' spend (judge, resolver), with no branch")
         tokens = usage.tokens
         cost = "unpriced" if usage.cost_usd is None else f"${usage.cost_usd:.4f}"
         summary = (

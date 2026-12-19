@@ -49,7 +49,6 @@ from hyperloom.toolbox.hosted_executor import OUTPUTS_DIR
 from hyperloom.toolbox.leased_toolbox import session_tools
 from hyperloom.toolbox.tools.base import RESULT_FILE, ToolJobs, ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.shared_jobs import SHARED_JOBS_FILE
-from hyperloom.tests.fakes import RefusingCritic
 
 MODEL = "meta-llama/Llama-3-8B"
 
@@ -87,7 +86,6 @@ def build_peers(workspace: str, root: str | None, agentx: bool) -> dict[str, str
         desk,
         ProcessRegistry(layout.pids, clock),
         LocalBlobStore(layout.blobs),
-        RefusingCritic(),
         {"notes": layout.reference / "notes"},
         0,
         (),

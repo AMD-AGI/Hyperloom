@@ -64,9 +64,8 @@ def require_workload_switch(workload: Workload, env: Mapping[str, str]) -> None:
 
 
 def single_call(env: Mapping[str, str]) -> SingleCall:
-    """Where a session of ``env`` sends the questions that take one reply each (the judge's, the patch resolver's and the
-    fix critic's): the model and the endpoint of the backend its specialists run on, so
-    one backend serves every role of a session. Raises ValueError when ``env`` names no backend, and
+    """Where a session of ``env`` sends the questions that take one reply each (the judge's and the patch resolver's):
+    the model and the endpoint of the backend its specialists run on, so one backend serves every role of a session. Raises ValueError when ``env`` names no backend, and
     :class:`EnvironmentIncomplete` when the backend cannot reach its model."""
 
     try:
@@ -77,7 +76,7 @@ def single_call(env: Mapping[str, str]) -> SingleCall:
 
 def require_priced_models(max_llm_usd: float, env: Mapping[str, str]) -> None:
     """Raise ValueError when ``max_llm_usd`` caps the session's LLM dollars and the price sheet lists no rate for the
-    model the judge, the patch resolver and the fix critic ask or the one the specialists of ``env`` run on: their
+    model the judge and the patch resolver ask or the one the specialists of ``env`` run on: their
     calls would record tokens only, which the cap cannot count."""
 
     if not max_llm_usd:

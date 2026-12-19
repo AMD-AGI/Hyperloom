@@ -128,7 +128,7 @@ class JudgeView:
     outside them, an open one up to the reading: the root's baseline is among them, a test withdrawn before its result
     is not. ``explore_gpu_hours`` is where EXPLORE ends under ``--max-gpu-hours``, ``None`` without a limit.
     ``specialist_llm_usd`` is what the specialists' recorded LLM calls
-    cost, ``scheduler_llm_usd`` what the judge's, the patch resolver's and the fix critic's recorded calls cost, and
+    cost, ``scheduler_llm_usd`` what the judge's and the patch resolver's recorded calls cost, and
     ``max_llm_usd`` where their sum ends EXPLORE under ``--max-llm-usd``, ``None`` without a limit. ``specialists``
     maps a running specialist branch to what the specialist runtime knows of its specialist; a branch whose
     specialist's state is not known is not in it. ``held`` maps each branch the judge may neither stop nor lower the

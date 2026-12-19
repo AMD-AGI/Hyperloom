@@ -318,9 +318,7 @@ def test_the_prompt_shows_and_explains_the_gpu_hours_and_llm_dollars_used() -> N
     assert "the baseline measured on the root commit included" in prompt
     assert "plus the card time any lease holds outside the tests" in prompt
     assert "or the dossier pass's cards, charged to the integration branch" in prompt
-    assert (
-        "scheduler_llm_usd is what your own calls, the patch resolver's and the rule gate's fix critic's cost" in prompt
-    )
+    assert "scheduler_llm_usd is what your own calls and the patch resolver's cost" in prompt
     assert "max_llm_usd is the specialist_llm_usd plus scheduler_llm_usd" in prompt
 
 

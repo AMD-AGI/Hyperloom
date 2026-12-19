@@ -63,7 +63,6 @@ from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
-from hyperloom.contracts.blackboard.interfaces import UsageSink
 from hyperloom.contracts.blackboard.records import (
     LeaseStart,
     LlmUsage,
@@ -97,13 +96,7 @@ from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.lessons import LessonPool, LessonRevision, lesson_id_for, revision_id_for
 from hyperloom.blackboard.rsi.similarity import TaskConditions
 from hyperloom.blackboard.tests.factories import delta, intent, request
-from hyperloom.rulegate.critic import (
-    FixReview,
-    FixReviewer,
-    LlmCritic,
-    ReproVerdicts,
-)
-from hyperloom.rulegate.fix_case import FIX_CASE_ID, FixCase
+from hyperloom.rulegate.fix_case import FIX_CASE_ID
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate import regression
 from hyperloom.rulegate.inferencex import BASELINE_TESTS
@@ -193,7 +186,7 @@ from hyperloom.scheduling.tests.peer_fakes import (
 from hyperloom.session.tests.framework_checkout import framework_checkout
 from hyperloom.scheduling.tests.model_checkout import model_checkout
 from hyperloom.session.processes import SCHEDULER_BRANCH
-from hyperloom.tests.fakes import RecordingVerifier, RefusingCritic
+from hyperloom.tests.fakes import RecordingVerifier
 from hyperloom.toolbox.attempts import TestJob
 from hyperloom.toolbox.tests.fake_model import DEFAULT_BASELINE, FakeToolboxConfig, Fate
 from hyperloom.toolbox.tools.base import JobStatus
@@ -440,7 +433,6 @@ class Stage:
     toolbox_type: type[RecordingToolbox] = LeasingToolbox
     settings: RunSettings = SETTINGS
     repo_type: type[HeldGitRepo] = HeldGitRepo
-    critic: Callable[[UsageSink], FixReviewer] = lambda _usage: RefusingCritic()
     learnings: LessonRecall | None = None
     isolation: LaunchIsolation = ISOLATION
     dossier_pass: DossierPass | None = None
@@ -621,7 +613,6 @@ class Stage:
                 self.judge,
                 ScriptedCompletion(),
                 self.recipe_kb,
-                self.critic,
                 RESOLVER_MODEL,
             ),
         )
@@ -1525,37 +1516,6 @@ async def test_the_judge_s_own_llm_dollars_count_against_the_llm_budget(tmp_path
     snapshot = await stage.handle(Role.OBSERVER).snapshot()
     assert snapshot.llm_usd == LAUNCH_USD
     assert [record.usage.source for record in snapshot.llm_usage] == [UsageSource.JUDGE]
-
-
-async def test_the_fix_critic_s_llm_dollars_count_against_the_llm_budget_as_the_scheduler_s(tmp_path: Path) -> None:
-    stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, max_llm_usd=SMALL_LLM_USD)
-    stage.judge = ScriptedCompletion([OPENING])
-
-    async def critic_model(system: str, user: str) -> CompletionReply:
-        return CompletionReply(
-            json.dumps({"reachable": True, "reason": "the workload sends it"}), JUDGE_TOKENS, LAUNCH_USD
-        )
-
-    stage.critic = lambda usage: LlmCritic(critic_model, usage)
-    fixed = Judgement(
-        Verdict.REGRESSED, -2.0, 2.0, ("fix-1",), {GRADED_OUTPUT: 980.0}, AccuracyVerdict.PASSED, fixes_correctness=True
-    )
-    review = FixReview(
-        delta(), {}, FixCase("exit 0\n", "a defect"), "the workload", fixed, ReproVerdicts(REPRODUCED, NOT_REPRODUCED)
-    )
-
-    async def review_a_fix(branch: str) -> None:
-        await stage.setup.critic.review(review)
-
-    stage.steps = {"b01": review_a_fix}
-
-    outcome = await stage.run()
-
-    assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.LLM_BUDGET_EXHAUSTED, "", 0)
-    snapshot = await stage.handle(Role.OBSERVER).snapshot()
-    critic = [record.usage for record in snapshot.llm_usage if record.usage.source is UsageSource.CRITIC]
-    assert critic == [LlmUsage("", UsageSource.CRITIC, LAUNCH_USD, JUDGE_TOKENS)]
 
 
 async def test_a_judge_soft_stop_ends_explore_early_and_still_runs_final(tmp_path: Path) -> None:
