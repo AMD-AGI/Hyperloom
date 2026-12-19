@@ -55,7 +55,7 @@ import shlex
 import subprocess
 from collections.abc import Mapping
 from fnmatch import fnmatch
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -313,6 +313,11 @@ ENCODING = "utf-8"
 #: inference_suite round's, whose config names its server.
 BASE_URL, PORT, RESULT_DIR, RUN_DIR, MODEL = "--base-url", "--port", "--result-dir", "--run-dir", "--model"
 RESULT_DIRS = (RESULT_DIR, RUN_DIR)
+#: The flag of a client that names the file it saves and no directory (the fixed load's client for a prompt
+#: dataset): Arbor is given the file under the replay's directory, by its own name.
+RESULT = "--result"
+#: Every flag a client says where it saves with.
+RESULT_PLACES = (*RESULT_DIRS, RESULT)
 #: Arbor's phase that runs the bench command, whose cap (``component.phase_minutes``) MB sets when its client is
 #: bounded otherwise than by Arbor's default.
 BENCH_PHASE = "bench"
@@ -755,9 +760,10 @@ def _agentx_kept(objective: AgentXObjective) -> str:
 def bench_command(client: str) -> str:
     """The gate's ``client`` as Arbor's ``component.bench_command``: the port it measures, in ``--base-url`` or
     ``--port``, as ``{port}``, and its ``--result-dir`` or ``--run-dir`` as ``{out}``, which Arbor quotes as it fills
-    it; every other word as it was, the client's warm-up requests among them. Raise :class:`AgentRefused` when the
-    client names no result directory, no port beside a ``--result-dir`` (a ``--run-dir`` is an inference_suite
-    round's, whose config names its server), or cannot be read word by word."""
+    it; a ``--result`` file as that file's name under ``{out}``, where a client that saves into a directory would
+    have put it; every other word as it was, the client's warm-up requests among them. Raise :class:`AgentRefused`
+    when the client names no place for its result, no port beside a ``--result-dir`` or a ``--result`` (a
+    ``--run-dir`` is an inference_suite round's, whose config names its server), or cannot be read word by word."""
 
     words = _words(client)
     templated: list[str] = []
@@ -770,7 +776,7 @@ def bench_command(client: str) -> str:
             pending = ""
             continue
         flag, joined, value = word.partition("=")
-        if flag in (BASE_URL, PORT, *RESULT_DIRS):
+        if flag in (BASE_URL, PORT, *RESULT_PLACES):
             if joined:
                 templated.append(f"{flag}={_filled(flag, value)}")
                 found.add(flag)
@@ -782,8 +788,9 @@ def bench_command(client: str) -> str:
     reasons = [f"the gate's client ends at {pending}, which takes a value"] if pending else []
     if RUN_DIR not in found and not found & {BASE_URL, PORT}:
         reasons.append(f"the gate's client names no port to measure Arbor's server on ({BASE_URL} or {PORT})")
-    if not found & set(RESULT_DIRS):
-        reasons.append(f"the gate's client names no {RESULT_DIR} or {RUN_DIR} for Arbor to read each replay from")
+    if not found & set(RESULT_PLACES):
+        places = f"{RESULT_DIR}, {RESULT} or {RUN_DIR}"
+        reasons.append(f"the gate's client names no {places} for Arbor to read each replay from")
     if reasons:
         raise AgentRefused([f"{reason}: {client}" for reason in reasons])
     return " ".join(templated)
@@ -804,10 +811,16 @@ def _words(client: str) -> list[str]:
 
 
 def _filled(flag: str, value: str) -> str:
-    """The value of ``flag`` as Arbor fills it: a placeholder, or the base URL with its port one."""
+    """The value of ``flag`` as Arbor fills it: a placeholder, the result file by its name under one, or the base URL
+    with its port one."""
 
     if flag in RESULT_DIRS:
         return "{out}"
+    if flag == RESULT:
+        name = "" if value.endswith("/") else PurePosixPath(value).name
+        if name in ("", ".."):
+            raise AgentRefused([f"the gate's client's {RESULT} {value} names no file"])
+        return "{out}/" + shlex.quote(name)
     if flag == PORT:
         return "{port}"
     try:

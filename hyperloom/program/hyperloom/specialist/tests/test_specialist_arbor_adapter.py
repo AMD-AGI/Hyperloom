@@ -119,7 +119,7 @@ from hyperloom.tests.arbor_rig import (
 )
 from hyperloom.tests.base_records import MODEL_ID, TOKEN, base_record, frozen_credential_base, write_record
 from hyperloom_common.checkout import checkout_of
-from inference_suite.contracts import AgentxResult, Redacted, RunStatus
+from inference_suite.contracts import AgentxResult, PromptDataset, Redacted, RunStatus
 from inference_suite.contracts.launch import unlaunchable_flags
 from inference_suite.contracts.report import AGENTX_COUNT_KEYS, AGENTX_LATENCY_KEYS, AGENTX_THROUGHPUT_KEYS
 
@@ -270,9 +270,34 @@ def test_the_gate_s_client_is_arbor_s_bench_command_with_only_its_port_and_resul
     assert shlex.split(_filled(command, 8123, "/s/iter_3/host bench")) == words
 
 
+def test_the_gate_s_client_for_a_prompt_dataset_saves_its_result_file_under_the_directory_arbor_fills() -> None:
+    """The fixed load's client for a prompt dataset names the file it saves (``--result FILE``) and no directory: an
+    engine branch of a session on a dataset was refused at its preflight for it."""
+    asked = replace(CLIENT, workload=replace(CLIENT.workload, dataset=PromptDataset("/data/prompts.jsonl")))
+    client = asked.stage(PORT, Path("/mb/a1/agent/mb-bench"))
+
+    command = bench_command(client)
+
+    warmup, measured = command.split(" && ")
+    assert "--base-url http://0.0.0.0:{port} " in warmup and "--base-url http://0.0.0.0:{port} " in measured
+    assert measured.endswith("--result {out}/inferencex_result.json") and "{out}" not in warmup
+    assert "--dataset /data/prompts.jsonl " in measured, "the prompts the gate sends are the agent's too"
+    words = shlex.split(client.replace("http://0.0.0.0:31110", "http://0.0.0.0:8123"))
+    words[words.index("--result") + 1] = "/s/iter_3/host bench/inferencex_result.json"
+    assert shlex.split(_filled(command, 8123, "/s/iter_3/host bench")) == words
+
+
 @pytest.mark.parametrize(
     ("client", "templated"),
     [
+        (
+            "python3 c.py --base-url http://0.0.0.0:31110 --result=/mb/out/r.json",
+            "python3 c.py --base-url http://0.0.0.0:{port} --result={out}/r.json",
+        ),
+        (
+            "python3 c.py --port 31110 --result '/mb/a b/my result.json'",
+            "python3 c.py --port {port} --result {out}/'my result.json'",
+        ),
         (
             "python3 bench.py --base-url=http://127.0.0.1:31110/v1 --result-dir='/mb/a b' --num-warmups 4",
             "python3 bench.py --base-url=http://127.0.0.1:{port}/v1 --result-dir={out} --num-warmups 4",
@@ -288,7 +313,7 @@ def test_the_gate_s_client_is_arbor_s_bench_command_with_only_its_port_and_resul
             "python3 b.py --base-url http://0.0.0.0:{port} --result-dir {out}",
         ),
     ],
-    ids=["joined", "port", "warm-up-first"],
+    ids=["result-file-joined", "result-file-quoted", "joined", "port", "warm-up-first"],
 )
 def test_a_client_s_port_and_result_dir_are_templated_in_every_form_it_gives_them(client: str, templated: str) -> None:
     assert bench_command(client) == templated
@@ -298,8 +323,12 @@ def test_a_client_s_port_and_result_dir_are_templated_in_every_form_it_gives_the
     ("client", "said"),
     [
         ("python3 bench.py --base-url http://0.0.0.0:31110", "names no --result-dir"),
-        ("python3 -m inference_suite run --config /mb/c.yaml", "names no --result-dir or --run-dir"),
+        ("python3 -m inference_suite run --config /mb/c.yaml", "names no --result-dir, --result or --run-dir"),
         ("python3 bench.py --result-dir /mb/out", "names no port"),
+        ("python3 c.py --result /mb/out/r.json", "names no port"),
+        ("python3 c.py --base-url http://0.0.0.0:31110 --result /mb/out/", "names no file"),
+        ("python3 c.py --base-url http://0.0.0.0:31110 --result=/mb/out/..", "names no file"),
+        ("python3 c.py --base-url http://0.0.0.0:31110 --result", "ends at --result"),
         ("python3 bench.py --base-url http://0.0.0.0 --result-dir /mb/out", "names no port"),
         ("python3 bench.py --base-url http://0.0.0.0:31110 --result-dir $OUT", "expands variables"),
         ("python3 bench.py --base-url 'http://0.0.0.0:31110 --result-dir /mb/out", "word by word"),
