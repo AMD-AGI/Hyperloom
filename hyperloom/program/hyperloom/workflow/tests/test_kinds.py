@@ -406,6 +406,33 @@ def test_a_session_s_config_does_not_give_what_the_step_gives(tmp_path, option):
         kinds.session({"argv": ["--model", "/m", option, "/y"]}, tmp_path / "job", run=_Session(tmp_path, 0))
 
 
+def test_a_session_s_config_names_a_switch_of_one_run_in_full(tmp_path):
+    """The command's parser takes a long name cut short, and a step gives a switch again only by its name: a config
+    that said ``--degraded`` would run its first leg with no Recipe KB and every later one with the environment's.
+    So the step refuses it before any session exists, and ``-v`` given more than once in one word with it."""
+    parser, taken = build_parser(), []
+    for name in (name for name in kinds.PER_RUN_SWITCHES if name.startswith("--")):
+        for word in (name[:length] for length in range(3, len(name))):
+            try:
+                args = parser.parse_args(["run", "--resume", "/s", word])
+            except SystemExit:
+                continue  # the command does not take it: it names no option, or more than one
+            # What the command takes, it takes as that switch: the step refuses no other option of the command.
+            assert getattr(args, name[2:].replace("-", "_")) is True, word
+            taken.append(word)
+    assert {"--degraded", "--apply-gpu", "--verb"} <= set(taken)
+
+    ran = _Session(tmp_path, 0)
+    for word in (*taken, "-vv", "-vvv"):
+        with pytest.raises(SystemExit, match=f"in full, not as {word}:"):
+            kinds.session({"argv": ["--model", "/m", word]}, tmp_path / "job", run=ran)
+    assert not ran.argv, "no command was run for a config the step refused"
+    # A full name, another option, a negative number and the end of the options are none of them.
+    full = ["--model", "/m", "-v", "--verbose", "--degraded-kb", "--apply-gpu-power-settings", "--tp", "-1", "--"]
+    assert kinds.session({"argv": full}, tmp_path / "full", run=ran) == 0
+    assert ran.argv[0][ran.argv[0].index("run") + 1 : -2] == full
+
+
 def test_a_sweep_takes_its_session_from_its_config_or_from_the_step_it_needs(tmp_path):
     session_dir = tmp_path / "MB-session"
     (session_dir / layout.REPORTS_DIR).mkdir(parents=True)

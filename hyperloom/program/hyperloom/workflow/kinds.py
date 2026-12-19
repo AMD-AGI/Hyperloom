@@ -64,7 +64,9 @@ launch record in its folder, and a step launched again continues the session tha
 in is up or because it waits for a person, is one step over several runs of the flow: each run ends there with
 75, and the next launches the step again. The session keeps its own settings, so a step launched again gives
 none of them; it does give again the switches of its ``argv`` that hold for one run of the command and that no
-session keeps (``--degraded-kb``, ``--apply-gpu-power-settings``, ``-v``), each by its full name.
+session keeps (``--degraded-kb``, ``--apply-gpu-power-settings``, ``-v``), each by its full name. The command
+itself takes such a name cut short (``--degraded``); a step could not give that again, so a config that cuts one
+short is refused when the step first starts, before any session exists.
 
 **A sweep's config:**
 
@@ -312,6 +314,30 @@ def _ended(code: int, session_dir: Path | None) -> dict[str, Any]:
     }
 
 
+def _in_full(word: str) -> str | None:
+    """The switch of :data:`PER_RUN_SWITCHES` that ``word`` stands for without being its name: a long name cut
+    short, which the command's parser takes, or ``-v`` more than once in one word; ``None`` for any other word."""
+    if word.startswith("--"):
+        cut = (name for name in PER_RUN_SWITCHES if name != word and name.startswith(word))
+        return next(cut, None) if len(word) > 2 else None
+    return "-v" if len(word) > 2 and word[0] == "-" and set(word[1:]) == {"v"} else None
+
+
+def _first_launch(given: list[str]) -> list[str]:
+    """The config's ``argv`` as a step's first launch gives it: refused when it names what the step gives itself,
+    or a switch of one run in a form the step could not give again at a later launch."""
+    for option in ("--resume", "--launch-info-file"):
+        if any(word == option or word.startswith(option + "=") for word in given):
+            raise SystemExit(f"a session's config does not give {option}: the step gives it")
+    for word in given:
+        if full := _in_full(word):
+            raise SystemExit(
+                f"a session's config names {full} in full, not as {word}: the step gives it again at each launch,"
+                " by that name"
+            )
+    return given
+
+
 def session(
     config: dict[str, Any], out: Path, *, run: Run | None = None, environ: Mapping[str, str] | None = None
 ) -> int:
@@ -323,10 +349,7 @@ def session(
     if begun is not None:
         argv = ["--resume", str(begun), *(word for word in given if word in PER_RUN_SWITCHES)]
     else:
-        argv = given
-        for option in ("--resume", "--launch-info-file"):
-            if any(word == option or word.startswith(option + "=") for word in argv):
-                raise SystemExit(f"a session's config does not give {option}: the step gives it")
+        argv = _first_launch(given)
     code = (run or run_command)(_command("run", *argv, "--launch-info-file", str(out / LAUNCH_INFO)), environ=environ)
     _write(out / RESULT, _ended(code, _begun(out)))
     return code
