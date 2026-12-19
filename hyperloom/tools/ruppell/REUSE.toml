@@ -1,0 +1,17 @@
+version = 1
+
+# Everything ruppell wrote is AMD's, under MIT. ``aggregate`` adds a file's own SPDX header to
+# this entry rather than replacing it.
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "MIT"
+
+# NCCL's profiler-plugin headers, copied unchanged from NCCL v2.29.2-1 (THIRD_PARTY.md). They keep
+# NVIDIA's notice and license; ``override`` stops the entry above from adding an AMD claim on them.
+[[annotations]]
+path = ["runtime/third_party/nccl_profiler/*.h", "runtime/third_party/nccl_profiler/LICENSE.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "NVIDIA CORPORATION"
+SPDX-License-Identifier = "BSD-3-Clause"

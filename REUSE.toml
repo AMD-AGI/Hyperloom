@@ -56,3 +56,17 @@ path = "examples/agentx/recorded/loom/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
+
+# NCCL's profiler-plugin headers, in the vendored copy of ruppell (hyperloom/VENDOR.md): copied unchanged from
+# NCCL, under NVIDIA's notice and licence. The copy carries the same entry in a REUSE.toml of its own; it is named
+# here too, so that the entry for everything above never claims these files for AMD. Keep it after any entry that
+# names a folder above these files: the last entry that matches a file is the one applied
+# (scripts/tests/test_vendored.py holds that).
+[[annotations]]
+path = [
+    "hyperloom/tools/ruppell/runtime/third_party/nccl_profiler/*.h",
+    "hyperloom/tools/ruppell/runtime/third_party/nccl_profiler/LICENSE.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "NVIDIA CORPORATION"
+SPDX-License-Identifier = "BSD-3-Clause"
