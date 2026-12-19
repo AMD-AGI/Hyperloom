@@ -122,10 +122,8 @@ class _CompilingGrid(_Grid):
             path.write_bytes(b"compiled again, differently")
         with open(log, "a", encoding="utf-8") as out:
             out.write("Model loading took 28.5 GiB and 41.25 seconds\n")
-        results = await super().__call__(**kwargs)
-        if self.fail:
-            results[0] = self.result(results[0].name, status="failed", returncode=1)
-        return results
+        result = await super().__call__(**kwargs)
+        return self.result(result.name, status="failed", returncode=1) if self.fail else result
 
 
 class _OutHandle:

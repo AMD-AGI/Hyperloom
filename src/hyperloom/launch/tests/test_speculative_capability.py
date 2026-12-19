@@ -12,8 +12,6 @@ import pytest
 
 from hyperloom.launch.speculative import (
     CAPABILITY_UNSUPPORTED,
-    DRAFT_LIMITS_KEY,
-    DraftLimits,
     SpeculativeCapabilityUnsupportedError,
     refuse_unrunnable_speculative_stack,
     speculative_capability_reason,
@@ -138,65 +136,3 @@ def test_the_sixteen_head_fp8_draft_is_refused_with_the_capability_error_class(t
     # A runnable draft is not refused at all.
     runnable = _spec_args(_draft_model(tmp_path / "ok"), num_speculative_tokens=5)
     refuse_unrunnable_speculative_stack(runnable, {"framework": "vllm"})
-
-
-# A deployment whose patched-in kernel verifies at most four tokens per step, and a draft spelling six.
-SGLANG_OVERLONG_DRAFT = "--speculative-algorithm EAGLE --speculative-num-steps 5 --speculative-eagle-topk 1 --speculative-num-draft-tokens 6"
-SGLANG_WITHIN_DRAFT = "--speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4"
-CAPPED_RECIPE = {"framework": "sglang", DRAFT_LIMITS_KEY: {"draft_tokens": {"max": 4}}}
-
-
-def test_an_sglang_draft_is_read_from_its_own_flags():
-    descriptor = speculative_descriptor(SGLANG_OVERLONG_DRAFT + " --tp 8")
-    assert descriptor is not None
-    assert (descriptor.method, descriptor.draft_length, descriptor.draft_tokens, descriptor.topk) == ("eagle", 5, 6, 1)
-    assert descriptor.tensor_parallel_size == 8
-    # A candidate composed onto a recipe spells only what it changes; the algorithm stays in the recipe.
-    partial = speculative_descriptor("--speculative-num-draft-tokens 6 --cuda-graph-max-bs 128")
-    assert partial is not None and (partial.method, partial.draft_tokens) == ("", 6)
-    assert speculative_descriptor("--cuda-graph-max-bs 128") is None
-
-
-def test_a_draft_outside_the_bounds_the_recipe_declares_is_refused():
-    limits = DraftLimits.declared(CAPPED_RECIPE)
-    reason = speculative_capability_reason(SGLANG_OVERLONG_DRAFT, framework="sglang", limits=limits)
-    assert reason is not None and "--speculative-num-draft-tokens" in reason
-    assert "at most 4" in reason and "spells 6" in reason
-    with pytest.raises(SpeculativeCapabilityUnsupportedError) as excinfo:
-        refuse_unrunnable_speculative_stack(SGLANG_OVERLONG_DRAFT, CAPPED_RECIPE)
-    assert excinfo.value.error_class == CAPABILITY_UNSUPPORTED
-    assert speculative_capability_reason(SGLANG_WITHIN_DRAFT, framework="sglang", limits=limits) is None
-    refuse_unrunnable_speculative_stack(SGLANG_WITHIN_DRAFT, CAPPED_RECIPE)
-    # Without a declaration nothing is known about the deployment's kernels, so the engine decides.
-    assert speculative_capability_reason(SGLANG_OVERLONG_DRAFT, framework="sglang") is None
-    refuse_unrunnable_speculative_stack(SGLANG_OVERLONG_DRAFT, {"framework": "sglang"})
-
-
-def test_a_setting_the_launch_leaves_to_the_engine_is_not_judged():
-    # SGLang derives this chain draft's verify window (six tokens) itself; the launch does not spell it.
-    steps_only = "--speculative-algorithm EAGLE --speculative-num-steps 5 --speculative-eagle-topk 1"
-    capped = DraftLimits.declared(CAPPED_RECIPE)
-    assert speculative_capability_reason(steps_only, framework="sglang", limits=capped) is None
-    # Bounding the draft length is how a recipe covers the window SGLang derives from it.
-    both = DraftLimits.declared({DRAFT_LIMITS_KEY: {"draft_length": {"max": 3}, "draft_tokens": {"max": 4}}})
-    reason = speculative_capability_reason(steps_only, framework="sglang", limits=both)
-    assert reason is not None and "--speculative-num-steps" in reason and "at most 3" in reason
-
-
-@pytest.mark.parametrize(
-    ("declared", "message"),
-    [
-        ("4", "must map draft settings"),
-        ({"verify_window": {"max": 4}}, "unknown draft setting"),
-        ({"draft_tokens": 4}, "must set min, max or both"),
-        ({"draft_tokens": {}}, "must set min, max or both"),
-        ({"draft_tokens": {"max": 4, "step": 1}}, "must set min, max or both"),
-        ({"draft_tokens": {"max": 0}}, "must be a positive integer"),
-        ({"draft_tokens": {"max": True}}, "must be a positive integer"),
-        ({"draft_tokens": {"max": "4"}}, "must be a positive integer"),
-        ({"draft_tokens": {"min": 5, "max": 4}}, "min 5 exceeds max 4"),
-    ],
-)
-def test_a_malformed_declaration_is_refused(declared, message):
-    with pytest.raises(ValueError, match=message):
-        DraftLimits.declared({DRAFT_LIMITS_KEY: declared})

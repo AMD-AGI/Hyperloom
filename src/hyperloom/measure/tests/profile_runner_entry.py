@@ -25,13 +25,13 @@ from inference_suite.contracts import RunLayout
 TRACE_NAME = "rank0.pt.trace.json.gz"
 
 
-async def fake_run_grid(*, grid: list[Any], output_root: Path, **_: Any) -> list[VariantResult]:
-    name = grid[0].name
+async def fake_run_grid(*, variant: Any, output_root: Path, **_: Any) -> VariantResult:
+    name = variant.name
     workspace = Path(output_root) / name / "suite_run_0"
     trace = RunLayout(workspace).profile_torch_trace / TRACE_NAME
     trace.parent.mkdir(parents=True)
     trace.write_bytes(b"stub trace bytes")
-    return [result(name, workspace)]
+    return result(name, workspace)
 
 
 def main() -> int:

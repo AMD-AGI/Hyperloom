@@ -54,7 +54,6 @@ class HeldRound:
 
     config_path: Path
     round_dir: Path
-    deadline_unix: int | None = None
     env_drop: frozenset[str] = frozenset()
     checkpoint: AgentxCheckpoint | None = None
 
@@ -125,7 +124,6 @@ class HeldTest:
             round_dir=round_.round_dir,
             lifecycle=Lifecycle(LifecycleMode.BOOT if boots else LifecycleMode.REUSE, str(self.slot)),
             warmup=purpose is RoundPurpose.WARMUP,
-            deadline_unix=round_.deadline_unix,
             env_drop=round_.env_drop,
             checkpoint=round_.checkpoint,
             evaluates=self.evaluates(purpose),

@@ -30,8 +30,7 @@ Three of them carry state a session or its measurement backend owns:
   the card from it instead of probing the GPU again; each start and resume overwrites or clears it. See
   [GPU card](env-vars-gpu-card.md).
 * `HYPERLOOM_FRAMEWORK_PYTHON`: a point's `benchmark.envs` key naming the interpreter that launches the server of a
-  from-source build, set from a runtime override's `runtime_python_exe`. The measurement runner starts the server
-  with it.
+  from-source build. The measurement runner starts the server with it.
 
 If you find one of these in a log message, treat it as diagnostic
 detail rather than something you should tune.

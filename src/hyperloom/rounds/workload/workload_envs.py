@@ -90,7 +90,7 @@ from ..serving.server_argv import (
 )
 from ..profile_setup import SGLANG_GRAPH_PROFILE_FLAG, _profiler_bound_holds, _profiler_flag_value, apply_atom_profile
 from ..profile_setup import fit_capture_to_speculative
-from .agentx_switch import agentx_env_for_conc, apply_agentx_switch
+from .agentx_switch import apply_agentx_switch
 from .framework_runtime import (
     _apply_vllm_source_runtime,
     _operator_extra_env,
@@ -476,8 +476,7 @@ def _merge_caller_overrides(
     if is_agentx_client_script(str(bench.get("benchmark_script") or "")):
         # The AgentX switch already settled these from the same pins; the raw
         # pin would undo its CONC scaling of the warmup grace.
-        agentx_env = agentx_env_for_conc()
-        combined_extra = {k: v for k, v in combined_extra.items() if not is_agentx_client_key(k, agentx_env)}
+        combined_extra = {k: v for k, v in combined_extra.items() if not is_agentx_client_key(k, os.environ)}
     if extra_envs:
         combined_extra.update(extra_envs)
     safe_extra_envs, dropped_extra_envs = filter_untrusted_env_mapping(

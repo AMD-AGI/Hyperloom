@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import math
 import os
-import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -154,13 +153,6 @@ def sync_agentx_phase_wait(envs: dict[str, Any], timeout_sec: float) -> None:
         envs["AGENTX_PHASE_WAIT_TIMEOUT_S"] = str(math.ceil(timeout_sec))
 
 
-def session_deadline_to_remaining_sec(session_deadline_sec: float | None) -> float | None:
-    """Convert an in-process session deadline into seconds still left on it."""
-    if session_deadline_sec is None:
-        return None
-    return float(session_deadline_sec) - time.monotonic()
-
-
 class AgentxCheckpointMissed(Exception):
     """The round's checkpoint median trailed its reference by more than the allowed drop."""
 
@@ -173,6 +165,5 @@ __all__ = [
     "composed_benchmark_timeout_sec",
     "default_benchmark_timeout_sec",
     "resolve_benchmark_timeouts",
-    "session_deadline_to_remaining_sec",
     "sync_agentx_phase_wait",
 ]

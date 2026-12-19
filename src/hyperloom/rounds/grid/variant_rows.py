@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import logging
 import time
-from enum import Enum, auto
 from pathlib import Path
 from typing import Any, NamedTuple, NoReturn
 
@@ -16,62 +15,40 @@ from hyperloom_common.secret_values import redact_secret_values
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT, TPOT_P50_MS, constraint_fields
 from inference_suite.contracts import RunLayout
 
-from ..round_stops import StoppedByTheRun
 from ..benchmark_result import served_complete_protocol
 from .grid_base import GridVariant, SuiteRoundExit, VariantResult
 
 log = logging.getLogger(__name__)
 
 
-class _Halt(Enum):
-    """What one variant's end means for the rest of the grid: walk on, stop unless told otherwise, or stop."""
-
-    CONTINUE = auto()
-    ON_FAILURE = auto()
-    STOP = auto()
-
-
 class _VariantAborted(Exception):
     """A variant ended before its result was assembled, carrying what the grid records for it."""
 
-    def __init__(
-        self, result: VariantResult, *, halt: _Halt = _Halt.ON_FAILURE, abandoned: StoppedByTheRun | None = None
-    ) -> None:
+    def __init__(self, result: VariantResult) -> None:
         super().__init__(result.error_class)
         self.result = result
-        self.halt = halt
-        self.abandoned = abandoned
 
 
 class _VariantSlot(NamedTuple):
-    """One variant's place in the grid, the directory its rounds write to, and the time they are granted.
+    """The variant, the directory its rounds write to, and the time they are granted.
 
-    The cap belongs to the slot rather than to the grid because a sweep's rungs differ in
-    the concurrency they measure, so they differ in the work one round has to get through.
-    It is ``None`` until this variant's config has been composed, because until then nobody
+    The cap is ``None`` until the variant's config has been composed, because until then nobody
     has seen the env the rounds will run under: a slot still holding ``None`` names a
     variant whose rounds never started, and was granted nothing.
     """
 
-    idx: int
     variant: GridVariant
     path: Path
     benchmark_timeout_sec: float | None = None
 
 
 class _VariantFailure(NamedTuple):
-    """Why one variant ended, and what its ending means for the rest of the grid.
-
-    ``error`` is the row's own message when it says more than the marker's ``recorded``
-    summary; ``abandoned`` is why the variants a halted grid will not reach never started,
-    and is set exactly when ``halt`` is ``STOP``.
-    """
+    """Why the variant ended; ``error`` is the row's own message when it says more than the marker's ``recorded``
+    summary."""
 
     error_class: str
     recorded: str
     error: str | None = None
-    halt: _Halt = _Halt.ON_FAILURE
-    abandoned: StoppedByTheRun | None = None
 
 
 class _RoundAttempt(NamedTuple):
@@ -136,22 +113,16 @@ def _abort_variant(at: _VariantSlot, failure: _VariantFailure, **fields: Any) ->
         variant_name=at.variant.name,
         error_class=failure.error_class,
         error_summary=failure.recorded,
-        extra_args=at.variant.extra_server_args,
     )
     raise _VariantAborted(
         VariantResult(
             name=at.variant.name,
-            extra_server_args=at.variant.extra_server_args,
-            extra_envs=dict(at.variant.extra_envs),
             status="failed",
             error=failure.recorded if failure.error is None else failure.error,
             error_class=failure.error_class,
-            note=at.variant.note,
             granted_cap_sec=at.benchmark_timeout_sec,
             **fields,
-        ),
-        halt=failure.halt,
-        abandoned=failure.abandoned,
+        )
     )
 
 
@@ -161,7 +132,6 @@ def _write_variant_abort_marker(
     variant_name: str,
     error_class: str,
     error_summary: str,
-    extra_args: str = "",
 ) -> None:
     """Write ``abort_reason.json`` into the variant slot directory."""
     try:
@@ -170,7 +140,7 @@ def _write_variant_abort_marker(
             "variant": variant_name,
             "error_class": error_class,
             "error": (error_summary or "")[:2000],
-            "extra_args": extra_args,
+            "extra_args": "",
             "aborted_at_utc": time.strftime(
                 "%Y-%m-%dT%H:%M:%SZ",
                 time.gmtime(),
@@ -186,19 +156,6 @@ def _write_variant_abort_marker(
             slot,
             exc,
         )
-
-
-def _not_run_skip_result(variant: GridVariant, stopped: StoppedByTheRun) -> VariantResult:
-    """Build the ``skipped`` result for a variant the run never got to."""
-    return VariantResult(
-        name=variant.name,
-        extra_server_args=variant.extra_server_args,
-        extra_envs=dict(variant.extra_envs),
-        status="skipped",
-        error=stopped.never_started,
-        error_class=stopped.error_class,
-        note=variant.note,
-    )
 
 
 def _kept_nonzero_exit(at: _VariantSlot, outcome: _VariantOutcome) -> str | None:
@@ -250,8 +207,6 @@ def _measured_row(at: _VariantSlot, outcome: _VariantOutcome) -> VariantResult:
     workspace = outcome.measured.round.proc.run_dir
     row = VariantResult(
         name=at.variant.name,
-        extra_server_args=at.variant.extra_server_args,
-        extra_envs=dict(at.variant.extra_envs),
         status="succeeded",
         output_throughput=measurement.get("output_throughput"),
         request_throughput=measurement.get("request_throughput"),
@@ -276,7 +231,6 @@ def _measured_row(at: _VariantSlot, outcome: _VariantOutcome) -> VariantResult:
         nonfatal_warnings=outcome.warnings,
         error=nonzero_kept_error,
         server_log_path=None,
-        note=at.variant.note,
         runtime_sec=round(max(0.0, time.time() - outcome.measured.round.started_unix), 2),
         granted_cap_sec=at.benchmark_timeout_sec,
     )

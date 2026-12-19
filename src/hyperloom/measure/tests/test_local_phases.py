@@ -240,7 +240,7 @@ def test_a_test_that_timed_out_says_the_phases_it_went_through(monkeypatch, cloc
 
 def test_a_call_with_no_recorder_gets_its_phases_from_a_recorder_of_the_backends_own(monkeypatch, tmp_path) -> None:
     async def instant(**kwargs: Any):
-        return [result(kwargs["grid"][0].name, Path(kwargs["output_root"]))]
+        return result(kwargs["variant"].name, Path(kwargs["output_root"]))
 
     monkeypatch.setattr(local, "run_grid", instant)
 

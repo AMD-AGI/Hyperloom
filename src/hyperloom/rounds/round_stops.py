@@ -17,7 +17,6 @@ from inference_suite.contracts import FailedStep
 __all__ = [
     "AGENTX_EARLY_STOP_ERROR_CLASS",
     "AGENTX_EARLY_STOP_RETURNCODE",
-    "PHASE_TIME_EXHAUSTED_CLASS",
     "RUN_CANCELLED_CLASS",
     "RUN_CANCELLED_RETURNCODE",
     "SESSION_TIME_EXHAUSTED_CLASS",
@@ -32,9 +31,6 @@ __all__ = [
 # Labels work that never ran, or did not finish, because the session wall-clock budget was spent.
 SESSION_TIME_EXHAUSTED_CLASS = "session_time_exhausted"
 SESSION_TIME_EXHAUSTED_RETURNCODE: int = -915
-
-# Labels work that never started because the current phase's wall-clock budget could not fit it.
-PHASE_TIME_EXHAUSTED_CLASS = "phase_time_exhausted"
 
 # Labels work the session stopped from outside -- a shutdown, or a budget the scheduler found spent. The value is
 # persisted in round records that tools outside this repo read, so it keeps its historical spelling.
@@ -55,8 +51,6 @@ class StoppedByTheRun(NamedTuple):
 
     error_class: str
     interrupted: str
-    never_started: str
-    ends_the_batch: bool
     returncode: int | None = None
     failed_step: FailedStep | None = None
 
@@ -68,22 +62,12 @@ STOPPED_BY_THE_RUN: dict[str, StoppedByTheRun] = {
         StoppedByTheRun(
             error_class=SESSION_TIME_EXHAUSTED_CLASS,
             interrupted="session wall-clock budget exhausted while this round was running",
-            never_started="session wall-clock budget exhausted before this round ran",
-            ends_the_batch=False,
             returncode=SESSION_TIME_EXHAUSTED_RETURNCODE,
             failed_step=FailedStep.DEADLINE_EXHAUSTED,
         ),
         StoppedByTheRun(
-            error_class=PHASE_TIME_EXHAUSTED_CLASS,
-            interrupted="phase wall-clock budget exhausted while this round was running",
-            never_started="phase wall-clock budget exhausted before this round ran",
-            ends_the_batch=False,
-        ),
-        StoppedByTheRun(
             error_class=RUN_CANCELLED_CLASS,
             interrupted="the session cancelled this action while this round was running",
-            never_started="the session cancelled this action before this round ran",
-            ends_the_batch=True,
             returncode=RUN_CANCELLED_RETURNCODE,
             failed_step=FailedStep.CANCELLED,
         ),
