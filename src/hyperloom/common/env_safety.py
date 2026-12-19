@@ -111,8 +111,6 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "HYPERLOOM_DOCKER_TARGET_HOST",
         "HYPERLOOM_FRAMEWORK_ENV",
         "HYPERLOOM_RUN_MODE",
-        "HYPERLOOM_WHEEL_REPO",
-        "HYPERLOOM_WHEEL_TAG",
         "HYPERLOOM_FORCE_PYTHON",
         # The Recipe KB: its service and token, or the root of a local one.
         "KB_STORE_TOKEN",
