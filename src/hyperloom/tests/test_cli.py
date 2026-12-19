@@ -66,7 +66,6 @@ from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.points import PointError
-from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.runner import hardware as runner_hardware
 from hyperloom.measure.runner.hardware import check_settings
 from hyperloom.measure.runner.tests.test_hardware import answering, node_amd_smi
@@ -2306,7 +2305,7 @@ def test_an_unset_runner_cache_is_the_workspaces_own_which_the_runners_are_told(
 
     cache = workspace / "runner-cache"
     assert len(agent_cli) == 1 and cache.is_dir() and (workspace / "rsi-archive").is_dir()
-    assert runner_cache_dir(os.environ) == cache_root(os.environ).resolve() == cache.resolve()
+    assert runner_cache_dir(os.environ) == Path(os.environ["HYPERLOOM_RUNNER_CACHE"]).resolve() == cache.resolve()
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
@@ -2361,7 +2360,7 @@ def test_a_runner_cache_named_below_the_home_directory_is_made_and_checked_where
 
     cache = tmp_path / "home" / "cache"
     assert len(agent_cli) == 1 and cache.is_dir() and not (tmp_path / "~").exists()
-    assert runner_cache_dir(os.environ) == cache_root(os.environ) == cache
+    assert runner_cache_dir(os.environ) == Path(os.environ["HYPERLOOM_RUNNER_CACHE"]) == cache
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")

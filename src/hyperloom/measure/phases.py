@@ -30,7 +30,6 @@ __all__ = [
     "JIT_CACHE",
     "KERNEL_TABLES",
     "LANDED",
-    "LONG_CONTEXT",
     "MEASURED",
     "OTHER",
     "PREFLIGHT",
@@ -82,8 +81,6 @@ MEASURED = "measured"
 ROUND_COLLECT = "round_collect"
 TEARDOWN = "teardown"
 REPRO_CASE = "repro_case"
-#: The long-context check's questions to a server it has just booted (the boot is ``server_boot`` as always).
-LONG_CONTEXT = "long_context"
 #: A round whose marks cannot say where its parts began, and time between stamped phases that nothing stamps.
 ROUND = "round"
 OTHER = "other"

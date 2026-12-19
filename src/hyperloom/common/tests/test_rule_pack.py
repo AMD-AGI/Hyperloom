@@ -53,26 +53,6 @@ shape (?:\s+is)? \s+ M:\d+, \s+ N:\d+, \s+ K:\d+ ,?
 (?: \s* , \s+ libtype \s+ is \s+ (?P<libtype>\w+) )?
 (?: \s* , \s+ kernel \s+ name \s+ is \s+ (?P<kernelName>[^\s!]*) )?"""
 
-_LONG_CONTEXT_TOUCH = r"""(?ix) ^ (?:
-    arg \s+ --(?: block-size | max-num-batched-tokens | num-continuous-decode-steps ) \b
-  | arg \s+ --(?! mm- ) [a-z0-9-]*? (?<![a-z0-9])
-               (?: atten | attn | f?mha | mla | kv | prefill | radix | prefix-cach | page | hicache
-                 | hierarchical-cache | hisparse | nsa | dsa | kda | swa | sliding-window | rotary | rope )
-  | env \s+ \S*? (?: ATTN | ATTENTION | FLASH | MHA | MLA | KV | PREFILL | RADIX ) \S*? =
-  | env \s+ (?: SGLANG_USE_AITER | VLLM_ROCM_USE_AITER | VLLM_USE_AITER ) =
-  | (?: arg | env ) \s .* vectorized_5d
-  | ref \s+ (?: aiter | sglang | vllm | flash-attention | flash_attn | triton ) \b
-  | patch-file \s+ \S+ \s+ (?! \S*? vision ) \S*? (?<![a-z0-9])
-               (?: atten | attn | f?mha | mla | flash(?!infer) | kv | prefill | radix[_-]?(?:cache|tree)
-                 | mem_cache | paged | pa(?=[_./-]) | asm_pa | rotary | rope | forward_batch_info | schedule_batch
-                 | model_runner | cuda_graph | cache_kernels | block_pool | models/ )
-  | patch-file \s+ \S+ \s+ (?! \S*? (?: vision | moe | gemm(?!a) ) ) \S*? (?<![a-z0-9]) decode(?!r)
-  | kernel \s+ (?: fusion | rewrite ) \s+ \S*? (?<![a-z0-9])
-               (?: atten | attn | f?mha | mla | flash | kv | prefill | paged | pa(?=[_./-]) | rotary | rope )
-  | image \s+ changed
-  | unexpressed \s
-)"""
-
 #: Every value ``outside_facts`` held as a literal before the pack existed. Written out, not derived from the pack or
 #: from ``outside_facts``, so that a value that moved with the pack would fail here.
 _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
@@ -146,8 +126,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
         "type_prefix": "GGML_TYPE_",
         "activation_type": "F32",
     },
-    "LONG_CONTEXT_CHECK": {"always_purposes": "baseline final"},
-    "LONG_CONTEXT_TOUCH": _LONG_CONTEXT_TOUCH,
     "NATIVE_AUX_MODEL_FLAGS": {"llamacpp": ["--spec-draft-model", "-md", "--model-draft"]},
     "NATIVE_SERVING": {
         "llamacpp": {
@@ -251,8 +229,8 @@ def test_the_reference_pack_loads_and_passes_its_own_examples() -> None:
     pack = load_pack(DEFAULT_PACK_PATH)
     assert pack.version == str(yaml.safe_load(DEFAULT_PACK_PATH.read_text(encoding="utf-8"))["version"])
     assert Counter(entry.kind for entry in pack.entries.values()) == {
-        Kind.NAMES: 19,
-        Kind.LOG_REGEX: 17,
+        Kind.NAMES: 18,
+        Kind.LOG_REGEX: 16,
         Kind.ENV_DEFAULT: 2,
         Kind.COMPONENT_LAYOUT: 11,
         Kind.KERNEL_KNOB: 6,

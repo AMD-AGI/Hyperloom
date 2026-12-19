@@ -382,7 +382,6 @@ def _call(ctx: _Context, spec: MeasurementSpec, points: list[Path], inferencex: 
         ),
         attachments=_case_attachments(spec),
         phases=ctx.phases,
-        long_context=p.long_context,
         checkpoint=p.checkpoint,
     )
 

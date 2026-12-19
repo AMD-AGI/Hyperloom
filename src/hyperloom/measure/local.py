@@ -60,17 +60,7 @@ from hyperloom.measure.failures import (
 )
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
 from hyperloom.measure.framework.rows import RowsOnlyRefused
-from hyperloom.measure.long_context.held import (
-    HeldChecks,
-    HeldServer,
-    long_context_unheld,
-    run_held_checks,
-    served_by,
-)
 from hyperloom.measure.local_outcome import Run, ended, is_failure, stamped_phases, test_failed
-from hyperloom.measure.long_context import staging as long_context_staging
-from hyperloom.measure.long_context.prompts import PromptSetError
-from hyperloom.measure.long_context.rounds import Serving
 from hyperloom.measure.phases import (
     JIT_CACHE,
     KERNEL_TABLES,
@@ -80,7 +70,6 @@ from hyperloom.measure.phases import (
     TEARDOWN,
     PhaseRecorder,
 )
-from hyperloom.measure.points import launch_carriers
 from hyperloom.measure.profile_traces import PROFILE_DIR, collect_traces, round_has_traces
 from hyperloom.measure.repro import ReproError, find_case, run_case
 from hyperloom.measure import second_tracer
@@ -104,7 +93,6 @@ __all__ = ["LocalMeasurementBackend", "SUPPORTED_KINDS", "TestCallRefused"]
 #: ``VariantResult.error_class`` of a round the per-round cap reaped.
 _TIMEOUT_CLASSES = frozenset({FailedStep.ROUND_TIMEOUT.value})
 _OUTPUT_POLL_SEC = 5.0
-_UTF8 = "utf-8"
 _PROFILE = "profile"
 _REPRO = "repro"
 _GRID = "grid"
@@ -134,9 +122,6 @@ _BENCH_ENVS = {ENV_RUN_EVAL: "false"}
 #: The evaluation round runs no bench: InferenceX's ``run_benchmark_serving`` returns before it on ``EVAL_ONLY``, a
 #: client-only knob (an ``EVAL_*`` name).
 _EVAL_ENVS = {ENV_RUN_EVAL: "true", ENV_EVAL_ONLY: "true"}
-_LONG_CONTEXT_SKIPPED = "long_context_check skipped: test failed"
-_NOT_HELD = "the test's server was not held up for the check (its framework's lifecycle cannot hold one)"
-_NOT_CHECKED = "the test's server was not held up for the check (an AgentX test holds no server for it)"
 
 
 class TestCallRefused(ValueError):
@@ -226,10 +211,6 @@ def _framework_tables(call: TestCall) -> Iterator[PrivateFramework]:
 # --- validation ---------------------------------------------------------------------------------------------------
 
 
-def _point_config(point: Path) -> dict[str, Any]:
-    return yaml.safe_load(Path(point).read_text(encoding=_UTF8)) or {}
-
-
 def _point(point: Path) -> BenchmarkPoint:
     try:
         return read_benchmark_point(Path(point))
@@ -250,7 +231,6 @@ def _validate(call: TestCall) -> None:
         _validate_profile(call)
     if call.kind == _REPRO:
         _validate_repro(call)
-    _validate_checks(call)
     _, dropped = filter_untrusted_env_mapping(call.env_overrides, allow_predicate=is_allowed_variant_env_key)
     if dropped:
         raise TestCallRefused(f"env_overrides may not set {sorted(dropped)}")
@@ -276,20 +256,6 @@ def _validate_profile(call: TestCall) -> None:
         raise TestCallRefused(
             f"{call.points[0]} does not turn the torch profiler on (torch_profiler, and PROFILE=1 unless AgentX)"
         )
-
-
-def _validate_checks(call: TestCall) -> None:
-    """An accuracy check needs a test that measures and a staged prompt set that is the one the call names; a test that
-    would only find out after its rounds is refused before any server starts."""
-    plan = call.long_context
-    if plan is None:
-        return
-    if call.kind in (_PROFILE, _REPRO):
-        raise TestCallRefused(f"a {call.kind} test does not run the long-context check")
-    try:
-        long_context_staging.load_prompt_set(plan, os.environ)
-    except PromptSetError as exc:
-        raise TestCallRefused(f"the long-context set {plan.prompt_set} cannot be used: {exc}") from exc
 
 
 def _validate_repro(call: TestCall) -> None:
@@ -489,17 +455,11 @@ def _warms(warmup: int | None) -> bool:
     return _warms_by_default() if warmup is None else bool(warmup)
 
 
-def _checks_held(call: TestCall) -> bool:
-    """Whether the test runs an accuracy check, which asks the test's own server before its teardown; a point that holds
-    none (``BenchmarkPoint.holds_accuracy_checks``) has its planned checks recorded as not held."""
-    return call.long_context is not None and _point(call.points[0]).holds_accuracy_checks
-
-
 async def _held_rounds(run: Run, lifecycle: _Lifecycle, warm: bool) -> None:
     """The warmup bench when ``warm``, the measured bench and, for a graded test, the evaluation (``_evaluate``), on one
-    server; then the accuracy checks on it (``_checks_held``). A bench that followed the evaluation started on the KV pool it left full, and
-    read lower. The warmup draws prompts of its own (``_grid``); when it failed, was stopped or its logs name a cause
-    that settles the test (a crashed server, a refused request), nothing is measured."""
+    server. A bench that followed the evaluation started on the KV pool it left full, and read lower. The warmup draws
+    prompts of its own (``_grid``); when it failed, was stopped or its logs name a cause that settles the test (a
+    crashed server, a refused request), nothing is measured."""
     run.evaluates_apart = True
     bench_envs = _BENCH_ENVS if run.call.accuracy else None  # an explore's point does not evaluate
     try:
@@ -509,13 +469,12 @@ async def _held_rounds(run: Run, lifecycle: _Lifecycle, warm: bool) -> None:
             run,
             0,
             _TEST,
-            server_lifecycle=lifecycle.settings(cleanup=not (run.call.accuracy or _checks_held(run.call))),
+            server_lifecycle=lifecycle.settings(cleanup=not run.call.accuracy),
             server_already_ready=warm,
             base_extra_envs=bench_envs,
         )
         run.add(0, measured)
         await _evaluate(run, lifecycle, 0)
-        await _held_checks(run, lifecycle)
     finally:
         lifecycle.teardown()
 
@@ -532,45 +491,16 @@ async def _evaluate(run: Run, lifecycle: _Lifecycle, point: int) -> None:
     """A graded test's evaluation from the point at index ``point``, after its last bench, on the server it left up;
     none after a failed bench or a stop. One that fails fails the test's accuracy, never a bench's reading."""
     if run.call.accuracy and run.stopped_rc is None and not test_failed(run):
-        held = lifecycle.settings(cleanup=not _checks_held(run.call))
+        held = lifecycle.settings(cleanup=True)
         launch = {"server_already_ready": True, "evaluation_only": True}
         run.evaluation = await _grid(run, point, _EVAL, server_lifecycle=held, base_extra_envs=_EVAL_ENVS, **launch)
         run.add(point, run.evaluation)
 
 
-async def _held_checks(run: Run, lifecycle: _Lifecycle) -> None:
-    """The checks the test plans, on its own server after its last round; none for a test that failed or is stopping."""
-    call = run.call
-    if not _checks_held(call) or run.stopped_rc is not None or test_failed(run):
-        return
-    serving = Serving(f"http://127.0.0.1:{lifecycle.port}", _model_of(call))
-    server = HeldServer(serving, lifecycle.framework, lambda: run.stopped_rc is not None)
-    run.notes.append(await run_held_checks(_held_checks_of(call), server, run.phases))
-    run.long_context_ran = True
-
-
 def _runner_of(call: TestCall) -> Callable[[Run], Awaitable[None]]:
     if call.kind == _REPRO:
         return _repro
-    rounds = _sweep if call.prep == "conc_sweep" else _single
-    if call.long_context is not None:
-        rounds = _then_check(rounds, _long_context_unheld, _LONG_CONTEXT_SKIPPED)
-    return rounds
-
-
-def _then_check(
-    rounds: Callable[[Run], Awaitable[None]], check: Callable[[Run], Awaitable[None]], skipped: str
-) -> Callable[[Run], Awaitable[None]]:
-    """``rounds``, then ``check`` when the test ran clean; a test that failed spends no time on it and says so."""
-
-    async def run_all(run: Run) -> None:
-        await rounds(run)
-        if run.stopped_rc is None and run.results and not test_failed(run):
-            await check(run)
-        else:
-            run.notes.append(skipped)
-
-    return run_all
+    return _sweep if call.prep == "conc_sweep" else _single
 
 
 class _Lifecycle:
@@ -583,7 +513,6 @@ class _Lifecycle:
         self.pid_dir = pid_dir
         self.eligible = bool(info.get("eligible"))
         self.port = int(info.get("port") or 0)
-        self.framework = str(info.get("framework") or "")
         self.reason = str(info.get("reason") or "")
         self._phases = run.phases
         self._notes = run.notes
@@ -618,7 +547,6 @@ async def _sweep(run: Run) -> None:
         run.evaluates_apart = True
         await _reuse(run, lifecycle, order)
         await _evaluate(run, lifecycle, order[0])
-        await _held_checks(run, lifecycle)
     finally:
         lifecycle.teardown()
 
@@ -656,13 +584,13 @@ async def _boot(run: Run, lifecycle: _Lifecycle, point: int) -> bool:
 
 async def _reuse(run: Run, lifecycle: _Lifecycle, order: list[int]) -> None:
     """Bench each level of ``order`` on the running server; the last one tears it down unless a round follows it."""
-    graded, stays_up = run.call.accuracy, run.call.accuracy or _checks_held(run.call)
+    graded = run.call.accuracy
     for position, point in enumerate(order):
         result = await _grid(
             run,
             point,
             f"c{_levels(run.call.points)[point]}",
-            server_lifecycle=lifecycle.settings(cleanup=position == len(order) - 1 and not stays_up),
+            server_lifecycle=lifecycle.settings(cleanup=position == len(order) - 1 and not graded),
             server_already_ready=True,
             base_extra_envs=_BENCH_ENVS if graded else None,  # an explore's point does not evaluate
         )
@@ -723,21 +651,6 @@ def _run_case(run: Run, port: int) -> None:
 
 def _model_of(call: TestCall) -> str:
     return _point(call.points[0]).model
-
-
-async def _long_context_unheld(run: Run) -> None:
-    """The long-context check of a test whose server was not held up for it (one that was ran it there)."""
-    if not run.long_context_ran:
-        await long_context_unheld(_held_checks_of(run.call), _unheld_reason(run.call))
-
-
-def _unheld_reason(call: TestCall) -> str:
-    return _NOT_HELD if _point(call.points[0]).holds_accuracy_checks else _NOT_CHECKED
-
-
-def _held_checks_of(call: TestCall) -> HeldChecks:
-    served = served_by(*launch_carriers(_point_config(call.points[0])))
-    return HeldChecks(call.long_context, Path(call.output_dir), served)
 
 
 def _tracer(call: TestCall, notes: list[str]) -> _Tracer | None:

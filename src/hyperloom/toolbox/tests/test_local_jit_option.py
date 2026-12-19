@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
 from hyperloom.toolbox.jit_store import REFUSED_LOCAL
 from hyperloom.toolbox.local_hosted import (
@@ -105,6 +106,17 @@ def test_a_relative_directory_is_made_absolute_because_the_runner_starts_elsewhe
 
     assert jit_store_root(LocalOptions(jit_store=Path("store")), {}) == Path.cwd() / "store"
     assert jit_store_root(LocalOptions(), {JIT_STORE_ENV: "store"}) == Path.cwd() / "store"
+
+
+async def test_a_relative_runner_cache_is_made_absolute_because_the_runner_starts_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(RUNNER_CACHE_ENV, "cache")
+
+    toolbox, _ = await _closing_build(tmp_path)
+
+    assert _runner_env(toolbox)[RUNNER_CACHE_ENV] == str((tmp_path / "cache").resolve())
 
 
 async def test_a_toolbox_built_without_a_directory_publishes_to_the_default_and_its_runners_read_it(

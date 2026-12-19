@@ -27,11 +27,9 @@ from hyperloom.toolbox.branch_leases import BranchLeases
 from hyperloom.toolbox.lease_ledger import LeaseLedger
 from hyperloom.toolbox.pending_builds import BuildDriver
 from hyperloom.toolbox.queue import QueuePolicy
-from hyperloom.toolbox.long_context import LongContextSetup, ServedLongContext
 from hyperloom.toolbox.submission_log import SubmissionLog
 from hyperloom.toolbox.tools.base import AsyncTool, ToolJobs
 from hyperloom.toolbox.toolbox import RealToolbox, ToolboxStores
-from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 __all__ = [
     "LeasedToolbox",
@@ -40,7 +38,6 @@ __all__ = [
     "session_stores",
     "session_tools",
     "started_backend",
-    "with_long_context",
 ]
 
 #: Where a session's verified bundles, submit log and tool results are, below its directory; every toolbox uses the same.
@@ -120,30 +117,6 @@ def capped_policy(policy: QueuePolicy | None, parallel: int) -> QueuePolicy:
     """``policy`` with its global concurrency lowered to what the cards can run in parallel."""
     base = policy or QueuePolicy()
     return replace(base, global_concurrency=min(base.global_concurrency, parallel))
-
-
-def _set_name(setup: LongContextSetup | ServedLongContext) -> str:
-    return setup.prompt_set if isinstance(setup, LongContextSetup) else "of the model at the served context"
-
-
-def with_long_context(
-    acceptance: AcceptanceSetup, setup: LongContextSetup | ServedLongContext | None
-) -> AcceptanceSetup:
-    """``acceptance`` that runs the long-context check with ``setup``, a builder's option or the environment's (the model's
-    own set at the served context, :class:`~.long_context.ServedLongContext`); unchanged when it names none.
-
-    Raises:
-        ValueError: ``acceptance`` already names another prompt set: the set is named once.
-    """
-    held = acceptance.long_context
-    if setup is None or setup == held:
-        return acceptance
-    if held is not None:
-        raise ValueError(
-            f"the options name the long-context set {_set_name(setup)} and the acceptance setup already names "
-            f"{_set_name(held)}: name it once"
-        )
-    return replace(acceptance, long_context=setup)
 
 
 def started_backend(provider: SandboxProvider, config: HostedConfig) -> HostedMeasurementBackend:

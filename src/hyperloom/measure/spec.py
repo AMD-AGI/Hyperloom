@@ -40,7 +40,6 @@ from hyperloom.measure.jit.native.needs import (
     TREE_ROOT,
     BuildRef,
 )
-from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.surface import POINT_ENV_KEYS, REQUEST_ENV_KEYS
 from inference_suite.contracts import BASE_LAUNCH_SCHEMA, BaseLaunch, NormalisedError, NormalisedManifest
 from hyperloom.measure.docs import (
@@ -70,7 +69,6 @@ _RUNTIME = "runtime"
 _BUILDS = "builds"
 _MANIFEST_SHA256 = "manifest_sha256"
 _ACCURACY = "accuracy"
-_LONG_CONTEXT = "long_context"
 _CHECKPOINT = "checkpoint"
 _BOOT_BUDGET = "boot_budget_sec"
 _CARD = "card"
@@ -442,11 +440,6 @@ class Environment:
         return document
 
 
-def _long_context(value: Any, path: str) -> LongContextPlan | None:
-    """The sheet's long-context check, absent from a sheet that asks for none."""
-    return None if value is None else LongContextPlan.parse(value, path)
-
-
 def _checkpoint(value: Any, path: str) -> CheckpointPlan | None:
     """The sheet's AgentX checkpoint, absent from a sheet whose measured round is not judged."""
     return None if value is None else CheckpointPlan.parse(value, path)
@@ -495,7 +488,6 @@ class Procedure:
     deadline_unix: float
     base_launch: BaseLaunch | None = None
     server_pins: ServerPins = ServerPins()
-    long_context: LongContextPlan | None = None
     checkpoint: CheckpointPlan | None = None
     #: How long, at least, each round's server may take to be ready (``TestCall.boot_budget_sec``); ``None``: the default
     #: share.
@@ -517,7 +509,6 @@ class Procedure:
             deadline_unix=r.number("deadline_unix", minimum=0) or 0.0,
             base_launch=_base_launch(r.optional(_BASE_LAUNCH), r.at(_BASE_LAUNCH)),
             server_pins=_server_pins(r.optional(_SERVER_PINS), r.at(_SERVER_PINS)),
-            long_context=_long_context(r.optional(_LONG_CONTEXT), r.at(_LONG_CONTEXT)),
             checkpoint=_checkpoint(r.optional(_CHECKPOINT), r.at(_CHECKPOINT)),
             boot_budget_sec=r.number(_BOOT_BUDGET, minimum=1, optional=True),
         )
@@ -537,8 +528,6 @@ class Procedure:
             document[_BASE_LAUNCH] = self.base_launch.to_document()
         if self.server_pins:
             document[_SERVER_PINS] = self.server_pins.to_document()
-        if self.long_context is not None:
-            document[_LONG_CONTEXT] = self.long_context.to_document()
         if self.checkpoint is not None:
             document[_CHECKPOINT] = self.checkpoint.to_document()
         if self.boot_budget_sec is not None:

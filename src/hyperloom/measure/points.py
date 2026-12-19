@@ -46,7 +46,6 @@ from hyperloom.measure.attachments import attachment_placeholder
 from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler
 from hyperloom.measure.eval_context import check_eval_context
 from hyperloom.measure.checkpoint import CheckpointPlan
-from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.surface import (
     MeasurementSurface,
     SurfaceViolation,
@@ -529,12 +528,11 @@ def _scriptable_program(canonical: CanonicalMeasurement, reference: Mapping[str,
 
 @dataclass(frozen=True)
 class AcceptedMeasurement:
-    """What acceptance produces for a test request: its environment and the points it runs, and the long-context check
-    and the AgentX checkpoint the toolbox decided the test runs (``None`` for none)."""
+    """What acceptance produces for a test request: its environment and the points it runs, and the AgentX checkpoint
+    the toolbox decided the test runs (``None`` for none)."""
 
     environment: CompiledEnvironment
     points: tuple[Path, ...]
-    long_context: LongContextPlan | None = None
     checkpoint: CheckpointPlan | None = None
 
 

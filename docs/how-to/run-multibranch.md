@@ -102,11 +102,6 @@ the variables in the shell there.
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
 
-The long-context check is on by default and, when a test runs it, runs on its own server, reading a prompt set staged
-in this host's runner cache (`HYPERLOOM_RUNNER_CACHE`). `HYPERLOOM_LONG_CONTEXT` names the set's key; `off` turns the
-check off. Unset, it uses the session model's own set, which the measurement stages when it is missing. A named set that is not staged refuses the measurement before
-any test starts.
-
 The AgentX checkpoint judges only explore tests of a session graded on `p50_interactivity`: each one's median
 interactivity over the first 1800 s of profiling against the median its parent commit recorded. In `shadow` the test runs to its end and its result carries the ruling (`agentx_checkpoint`: both medians, the
 drop, and `trails`, whether `enforce` would have stopped it); `MB-report.md` says how many explores it judged, how many

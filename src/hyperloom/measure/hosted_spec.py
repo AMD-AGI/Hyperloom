@@ -309,8 +309,6 @@ def _procedure_section(call: TestCall, first: BenchmarkPoint, deadline_unix: flo
         section["server_pins"] = call.session_facts.server_pins.to_document()
     if call.boot_budget_sec is not None:
         section["boot_budget_sec"] = float(call.boot_budget_sec)
-    if call.long_context is not None:
-        section["long_context"] = call.long_context.to_document()
     if call.checkpoint is not None:
         section["checkpoint"] = call.checkpoint.to_document()
     return section

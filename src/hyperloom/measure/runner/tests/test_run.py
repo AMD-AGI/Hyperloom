@@ -37,7 +37,6 @@ from hyperloom.measure.runner import run as runner
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.runner.hardware import EccCounts, GpuFacts, check_settings
 from hyperloom.measure.runner.tests.test_hardware import answering, node_amd_smi
-from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.socket import RoundOutcome, TestCall, TestOutcome
 from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with
 from hyperloom.measure.runner import tools as runner_tools
@@ -50,7 +49,6 @@ from hyperloom.measure.tests.bundle_factory import (
     spec_document,
     stage_into,
 )
-from hyperloom.measure.tests.test_spec import _long_context
 from hyperloom.contracts.measurement import SandboxFacts
 from hyperloom.rounds.workload.workload_envs import (
     default_baseline_config,
@@ -1103,39 +1101,6 @@ def test_the_boot_budget_of_the_sheet_is_the_one_the_call_carries(tmp_path, env,
 
     (call,) = backend.calls
     assert call.boot_budget_sec == carried
-
-
-LONG_CONTEXT = _long_context()
-
-
-def test_the_long_context_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path, env, monkeypatch):
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
-    sheet = _sheet()
-    sheet["procedure"]["long_context"] = LONG_CONTEXT
-
-    assert _go(tmp_path, env, sheet) == 0
-
-    (call,) = backend.calls
-    assert call.long_context is not None and call.long_context.to_document() == LONG_CONTEXT
-
-
-def test_a_long_context_set_the_sandbox_does_not_hold_is_spec_rejected_before_any_server_starts(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(tmp_path / "empty-cache"))
-    call = TestCall(
-        points=(tmp_path / "p.yaml",),
-        output_dir=tmp_path / "out",
-        timeout_sec=60,
-        cwd=str(tmp_path),
-        task_id="t",
-        long_context=LongContextPlan.parse(LONG_CONTEXT, "sheet"),
-    )
-
-    with pytest.raises(
-        runner.RunnerFailure, match="long-context set long-context-0123456789abcdef cannot be used"
-    ) as info:
-        runner._execute(call)
-    assert info.value.error_class == "spec_rejected"
 
 
 @pytest.mark.parametrize("laid", [False, True], ids=["image", "farm"])

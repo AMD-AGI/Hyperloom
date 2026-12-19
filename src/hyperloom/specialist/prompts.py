@@ -552,8 +552,7 @@ class _Grading:
 _INFERENCEX_GRADING = _Grading(
     bar="A gain must clear the session's bar, set from the spread of the baseline measurements, and hold when it is "
     "measured again on another node;",
-    blocked_by="the accuracy gate, requests it did not complete (dropped_requests) or long-context prompts it "
-    "answered worse than the root beyond the check's noise (long_context_dropped)",
+    blocked_by="the accuracy gate or requests it did not complete (dropped_requests)",
     trade_off="",
 )
 

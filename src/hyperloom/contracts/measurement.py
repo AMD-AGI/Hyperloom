@@ -28,7 +28,6 @@ from hyperloom.contracts._validate import (
     _items,
     _mapping,
     _number,
-    _optional_bool,
     _optional_int,
     _optional_number,
     _optional_sha256,
@@ -38,7 +37,6 @@ from hyperloom.contracts._validate import (
     _strings,
     _text,
 )
-from hyperloom.contracts.long_context import LongContextResult
 from hyperloom.contracts.power_settings import ObservedSettings
 from hyperloom.contracts.recipe import RecipeDelta, RecipeError
 
@@ -198,7 +196,6 @@ class TestRequest:
     attachments: tuple[AttachmentRef, ...] = ()
     request_id: str | None = None
     diff_ref: str = ""
-    long_context_check: bool | None = None
 
     def __post_init__(self) -> None:
         _enum(TestKind, self.kind, "kind")
@@ -210,8 +207,6 @@ class TestRequest:
         _optional_text(self.retest_of, "retest_of")
         if not isinstance(self.delta, RecipeDelta):
             raise MeasurementError(f"delta must be a RecipeDelta, got {self.delta!r}")
-        if self.long_context_check is not None:
-            _bool(self.long_context_check, "long_context_check")
         self._check_priority()
         self._check_lists()
         self._check_combinations()
@@ -246,13 +241,6 @@ class TestRequest:
             raise MeasurementError(f"several concurrency values are only for 'test' requests, not {self.kind.value!r}")
 
     @property
-    def forces_long_context_check(self) -> bool:
-        """Whether the caller asks for the long-context check: ``True`` forces it; ``None`` and ``False`` leave it to the
-        toolbox's rule, because a caller may add the check but never remove one the rule demands."""
-
-        return self.long_context_check is True
-
-    @property
     def branch(self) -> str:
         """The blackboard's name for ``branch_id``."""
 
@@ -268,7 +256,7 @@ class TestRequest:
         return replace(self, request_id=request_id)
 
     def to_document(self) -> dict[str, object]:
-        document: dict[str, object] = {
+        return {
             "kind": self.kind.value,
             "purpose": self.purpose.value,
             "branch_id": self.branch_id,
@@ -284,9 +272,6 @@ class TestRequest:
             "request_id": self.request_id,
             "diff_ref": self.diff_ref,
         }
-        if self.long_context_check is not None:
-            document["long_context_check"] = self.long_context_check
-        return document
 
     @classmethod
     def from_document(cls, document: object) -> TestRequest:
@@ -306,7 +291,6 @@ class TestRequest:
             attachments=tuple(map(AttachmentRef.from_document, _items(f.get("attachments", ()), "attachments"))),
             request_id=f.get("request_id"),
             diff_ref=f.get("diff_ref", ""),
-            long_context_check=_optional_bool(f.get("long_context_check"), "long_context_check"),
         )
 
 
@@ -905,10 +889,6 @@ class TestResult:
     time. It is negative when the phases outrun the wall time, as the runner phases of a test this process re-attached
     to do, and it is ``None`` exactly when the result has no phases (a document written before they existed, a result
     no measurement made).
-    ``long_context`` is the check of a test the toolbox asked it for (``None`` for any other test): a frozen set of long
-    synthetic prompts answered by the candidate's own server and graded by substring match, as per-task and total scores,
-    per-prompt outcomes and, when it did not answer every prompt, the reason it is ``incomplete``; a candidate's carries
-    the root's reading it is judged after (``LongContextResult.root``).
     ``builds`` has one charge for each native build the test's stack needed (none for a stack that needs none, and none in
     a document written before builds existed); ``gpu_seconds`` and ``queued_at`` never include build time.
     ``agentx_checkpoint`` is the ruling the AgentX checkpoint made on the test's measured round (``None`` for a test it
@@ -949,7 +929,6 @@ class TestResult:
     request_classes: tuple[RequestClasses, ...] = ()
     phases: tuple[PhaseTiming, ...] = ()
     unaccounted_seconds: float | None = None
-    long_context: LongContextResult | None = None
     builds: tuple[BuildCharge, ...] = ()
     agentx_checkpoint: AgentxCheckpointRuling | None = None
     jit_cache: tuple[JitCacheState, ...] = ()
@@ -986,21 +965,17 @@ class TestResult:
         ):
             raise MeasurementError(f"request_classes must be a tuple of RequestClasses, got {self.request_classes!r}")
         _check_phases(self.phases, self.unaccounted_seconds)
-        self._check_findings()
+        self._check_checkpoint()
         if not isinstance(self.builds, tuple) or not all(isinstance(b, BuildCharge) for b in self.builds):
             raise MeasurementError(f"builds must be a tuple of BuildCharge, got {self.builds!r}")
         if not isinstance(self.jit_cache, tuple) or not all(isinstance(j, JitCacheState) for j in self.jit_cache):
             raise MeasurementError(f"jit_cache must be a tuple of JitCacheState, got {self.jit_cache!r}")
 
-    def _check_findings(self) -> None:
-        """The checks the test ran beside its rounds, and the checkpoint's ruling on them."""
-        for name, kind in (
-            ("long_context", LongContextResult),
-            ("agentx_checkpoint", AgentxCheckpointRuling),
-        ):
-            value = getattr(self, name)
-            if value is not None and not isinstance(value, kind):
-                raise MeasurementError(f"{name} must be a {kind.__name__}, got {value!r}")
+    def _check_checkpoint(self) -> None:
+        """The AgentX checkpoint's ruling on the test."""
+        ruling = self.agentx_checkpoint
+        if ruling is not None and not isinstance(ruling, AgentxCheckpointRuling):
+            raise MeasurementError(f"agentx_checkpoint must be a AgentxCheckpointRuling, got {ruling!r}")
 
     def _check_repro_verdict(self) -> None:
         if self.repro_verdict not in ("", *REPRO_VERDICTS):
@@ -1055,8 +1030,6 @@ class TestResult:
             "phases": [value.to_document() for value in self.phases],
             "unaccounted_seconds": self.unaccounted_seconds,
         }
-        if self.long_context is not None:
-            document["long_context"] = self.long_context.to_document()
         if self.builds:
             document["builds"] = [value.to_document() for value in self.builds]
         if self.agentx_checkpoint is not None:
@@ -1071,7 +1044,7 @@ class TestResult:
     def from_document(cls, document: object) -> TestResult:
         f = _mapping(document, "a test result")
         sandbox, failure = f.get("sandbox"), f.get("failure_class")
-        long_context, checkpoint = f.get("long_context"), f.get("agentx_checkpoint")
+        checkpoint = f.get("agentx_checkpoint")
         return cls(
             request_id=f.get("request_id"),
             validity=_enum(Validity, f.get("validity"), "validity"),
@@ -1101,7 +1074,6 @@ class TestResult:
             ),
             phases=tuple(map(PhaseTiming.from_document, _items(f.get("phases", ()), "phases"))),
             unaccounted_seconds=f.get("unaccounted_seconds"),
-            long_context=None if long_context is None else LongContextResult.from_document(long_context),
             builds=tuple(map(BuildCharge.from_document, _items(f.get("builds", ()), "builds"))),
             agentx_checkpoint=None if checkpoint is None else AgentxCheckpointRuling.from_document(checkpoint),
             jit_cache=tuple(map(JitCacheState.from_document, _items(f.get("jit_cache", ()), "jit_cache"))),
