@@ -128,10 +128,6 @@ _SERVER_ONLY_PHASE = "server"
 _CLIENT_TRUST_ENV = "BENCH_TRUST_REMOTE_CODE"
 _TOKENIZER_MODE_ENV = "HYPERLOOM_CLIENT_TOKENIZER_MODE"
 _REMOTE_SERVER_ENV = "BENCHMARK_BASE_URL"
-_PROBE_ENV = "HYPERLOOM_EVAL_PROBE"
-_PROBE_MIN_SAMPLES_ENV = "HYPERLOOM_EVAL_PROBE_MIN_SAMPLES"
-_PROBE_LENGTH_RATIO_ENV = "HYPERLOOM_EVAL_PROBE_LENGTH_RATIO"
-_EVAL_MAX_TOKENS_ENV = "HYPERLOOM_EVAL_MAX_TOKENS"
 _MODEL_PATH_ENV = "MODEL_PATH"
 _PROFILE_ENV = "PROFILE"
 _PROFILE_BODY_ENV = "PROFILE_EXTRA_BODY"
@@ -158,10 +154,6 @@ _CONSUMED_ENV = frozenset(
         _RUN_PHASE_ENV,
         _CLIENT_TRUST_ENV,
         _TOKENIZER_MODE_ENV,
-        _PROBE_ENV,
-        _PROBE_MIN_SAMPLES_ENV,
-        _PROBE_LENGTH_RATIO_ENV,
-        _EVAL_MAX_TOKENS_ENV,
         _REMOTE_SERVER_ENV,
         _PROFILE_ENV,
         _PROFILE_BODY_ENV,
@@ -437,12 +429,8 @@ def _eval(point: _Point, enabled: bool) -> EvalConfig:
         num_fewshot=_GSM8K_FEWSHOT,
         concurrency=point.integer(ENV_CONC),
         limit=None if limit is None else point.integer(ENV_EVAL_LIMIT),
-        max_tokens_cap=point.integer(_EVAL_MAX_TOKENS_ENV, DEFAULT_MAX_TOKENS_CAP),
-        probe=EvalProbe(
-            enabled=point.flag(_PROBE_ENV, default=True),
-            min_samples=point.integer(_PROBE_MIN_SAMPLES_ENV, _PROBE_MIN_SAMPLES),
-            length_ratio=point.number(_PROBE_LENGTH_RATIO_ENV, _PROBE_LENGTH_RATIO),
-        ),
+        max_tokens_cap=DEFAULT_MAX_TOKENS_CAP,
+        probe=EvalProbe(enabled=True, min_samples=_PROBE_MIN_SAMPLES, length_ratio=_PROBE_LENGTH_RATIO),
     )
 
 
