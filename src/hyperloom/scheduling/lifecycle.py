@@ -359,14 +359,12 @@ class Session:
         return built
 
     def _open_llm_roles(self, services: SessionServices) -> None:
-        """The judge, and the playbook author and the curator CLOSE asks, each recording its spend on the blackboard."""
+        """The judge, and the playbook author CLOSE asks, each recording its spend on the blackboard."""
 
         judge = recorded(services.judge_completion, self._blackboard, UsageSource.JUDGE)
         self._judge = Judge(judge, self._layout.judge, self._clock)
         author = recorded(services.author_completion, self._blackboard, UsageSource.AUTHOR)
         self._author = CloseAuthoring(author, services.author_model)
-        curator = recorded(services.author_completion, self._blackboard, UsageSource.CURATOR)
-        self._curator = CloseAuthoring(curator, services.author_model)
 
     async def run(self, explore_cap: ExploreCap | None = None) -> SessionOutcome:
         """Run every phase and CLOSE; an unhandled error propagates once CLOSE has run. EXPLORE ends no later than
@@ -987,7 +985,7 @@ class Session:
             self._briefs.warm,
             _checkpoint_scope(self._settings),
         )
-        services = ExportServices(self._recipe_kb, self._author, self._curator)
+        services = ExportServices(self._recipe_kb, self._author)
         closing = SessionExports(self._layout, sources, self._metric, self._budget_seconds, services)
         return Closer(self._layout, self._stopper, closing, self._clock, self._agent_isolation)
 

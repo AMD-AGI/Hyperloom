@@ -793,6 +793,24 @@ def test_an_llm_cost_is_a_finite_amount(cost: float) -> None:
         LlmUsage("s1", UsageSource.SPECIALIST, cost)
 
 
+@pytest.mark.parametrize(
+    ("stored", "source"),
+    [
+        ("curator", UsageSource.CURATOR),
+    ],
+)
+async def test_spend_an_earlier_release_recorded_for_an_llm_this_one_no_longer_runs_reads_back(
+    open_as: Open, root: Path, stored: str, source: UsageSource
+) -> None:
+    await open_as(Role.SCHEDULER).record_llm_usage(LlmUsage("", UsageSource.JUDGE, 0.25))
+    (segment,) = (root / "segments").glob("*.jsonl")
+    segment.write_text(segment.read_text().replace('"source": "judge"', f'"source": "{stored}"'))
+
+    snapshot = await open_as(Role.SCHEDULER).snapshot()
+
+    assert ([record.usage.source for record in snapshot.llm_usage], snapshot.llm_usd) == ([source], 0.25)
+
+
 def _ran_on(request_id: str, node: str, **facts: object) -> TestResult:
     measured = result(request_id, node=node)
     return replace(measured, sandbox=replace(measured.sandbox, **facts))

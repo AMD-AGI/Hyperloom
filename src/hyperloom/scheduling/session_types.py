@@ -61,7 +61,7 @@ class SessionServices:
     Recipe KB PRELUDE reads the warm-start leads from and CLOSE writes the final recipe back to (``None`` when none is
     configured), what builds the critic the rule gate asks whether a proven correctness fix matters under the
     workload, on the scheduler's blackboard handle its spend is recorded through, and the completion CLOSE asks to change
-    the scheduling playbook and to curate the RSI lesson pool, with ``author_model`` the model it runs on;
+    the scheduling playbook, with ``author_model`` the model it runs on;
     ``resolver_model`` is the model the patch resolver runs on, which every patch it writes names."""
 
     judge_completion: Completion

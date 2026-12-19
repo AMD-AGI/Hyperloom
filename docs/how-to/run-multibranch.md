@@ -824,7 +824,7 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   measurement sandboxes the earlier start left running in the grant before it measures anything, and EXPLORE ends by
   the grant's cap as in a started session. A session file this account may not read finishes the session too.
 - **Knowledge steps:** a CLOSE of a session whose search tree the RSI archive already holds runs none of the knowledge
-  steps: no RSI archive, playbook proposal or lesson curation. Each is reported `skipped` with the reason
+  steps: no RSI archive or playbook proposal. Each is reported `skipped` with the reason
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
 - **RSI archive:** a session records the archive it uses as the top-level `rsi_archive` of `MB-manifest.json`, an
