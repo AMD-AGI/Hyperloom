@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The GPUs of the kernel's compute topology, numbered the way ``ROCR_VISIBLE_DEVICES`` numbers them, the PCI address
-of each and the video memory in use on it.
+"""The GPUs of the kernel's compute topology, numbered the way ``ROCR_VISIBLE_DEVICES`` numbers them, and the video
+memory in use on each.
 
 The topology (the rule pack's ``kfd_process_listing``) has a node per device. A GPU node's ``gpu_id`` is the id the
 kernel's process list names that GPU by, and the ROCm runtime numbers the GPU nodes it can read in node order: that
@@ -11,12 +11,9 @@ the ``gpu_id`` and ``properties`` of every GPU node it is not given, and the run
 numbers the cards; so does this reader. A view that is refused every GPU node, or a card it cannot read, is not one
 whose cards are free: its error is ``denied``.
 
-A card's PCI address is the one its node's properties state (:func:`hyperloom_common.kfd.gpu_ids_by_pci_bus`, which
-gives an address two nodes share to neither), which is how a tool that numbers cards by PCI address (rocm-smi, amd-smi)
-is matched to it. A card's memory is read from the driver's counters (the rule pack's
-``amdgpu_vram_counters``) in the device directory of the render node its node of the topology names. The DRM class
-directory lists every GPU of the machine, other containers' as well, and neither its order nor rocm-smi's is the
-runtime's, so a card is never found by a position.
+A card's memory is read from the driver's counters (the rule pack's ``amdgpu_vram_counters``) in the device directory of
+the render node its node of the topology names. The DRM class directory lists every GPU of the machine, other
+containers' as well, and its order is not the runtime's, so a card is never found by a position.
 
 A card counts as busy when the kernel lists a process with more than 1 GiB resident on the ``gpu_id`` of the card's node
 (:func:`hyperloom_common.kfd.resident_pids`), the rule the inference suite's GPU holder check applies. The memory the
@@ -55,8 +52,6 @@ __all__ = [
     "VRAM_BUSY_FLOOR_MIB",
     "VRAM_BUSY_FRACTION",
     "GpuVram",
-    "KfdUnreadable",
-    "card_pci_addresses",
     "card_vram",
     "list_names",
     "render_minor",
@@ -140,23 +135,6 @@ def render_minor(kfd: Path, node: int) -> int | None:
         if key == KFD_RENDER_MINOR_KEY:
             return int(value) if value.strip().isdigit() and int(value) > 0 else None
     return None
-
-
-def card_pci_addresses(cards: Sequence[int]) -> dict[int, str]:
-    """The PCI address of each of ``cards`` (``0000:f5:00.0``), as :func:`hyperloom_common.kfd.gpu_ids_by_pci_bus` reads
-    it from the domain and location_id of its node.
-
-    Raises:
-        KfdUnreadable: When a card is not one this view can read (see :func:`select_gpus`), a GPU node of this view
-            states no PCI address, or a card shares its address with another node.
-    """
-    kfd = KFD_PATH
-    gpus = select_gpus(kfd, cards)
-    by_gpu_id = {gpu_id: bus for bus, gpu_id in common_kfd.gpu_ids_by_pci_bus(kfd).items()}
-    shared = [card for card, gpu in gpus.items() if gpu.gpu_id not in by_gpu_id]
-    if shared:
-        raise KfdUnreadable(f"card(s) {shared} share their PCI address with another node of {kfd}")
-    return {card: by_gpu_id[gpu.gpu_id] for card, gpu in gpus.items()}
 
 
 def card_vram(cards: Sequence[int] | None = None) -> dict[int, GpuVram]:

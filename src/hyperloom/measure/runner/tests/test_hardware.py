@@ -104,7 +104,7 @@ def test_the_facts_and_ecc_counts_of_a_card_are_those_of_the_amd_smi_card_at_its
     facts = read_gpu_facts([0, 1], _runner({"static --json": static}))
 
     assert [(gpu.index, gpu.card.name) for gpu in facts] == [(0, "amd-smi card 3"), (1, "amd-smi card 0")]
-    assert ecc_counts([0, 1], _runner({"metric --ecc --json": ECC}), _runner({})) == {
+    assert ecc_counts([0, 1], _runner({"metric --ecc --json": ECC})) == {
         0: EccCounts(3, 0),
         1: EccCounts(0, 0),
     }
@@ -117,7 +117,7 @@ def test_an_amd_smi_that_cannot_say_how_it_numbers_the_cards_gives_no_reading(mo
     monkeypatch.setattr(hardware, "gpus_in_rocm_order", unknown)
 
     assert read_gpu_facts([0], _runner({"static --json": STATIC})) is None
-    assert ecc_counts([0], _runner({"metric --ecc --json": ECC}), _runner({})) is None
+    assert ecc_counts([0], _runner({"metric --ecc --json": ECC})) is None
 
 
 @pytest.mark.parametrize(
@@ -152,7 +152,7 @@ def test_an_amd_smi_that_fails_reads_as_none_instead_of_raising(monkeypatch):
 def test_an_unreadable_tool_gives_none_and_not_a_guess():
     assert read_gpu_facts([0], _runner({})) is None
     assert read_gpu_facts([0], _runner({"static --json": "not json"})) is None
-    assert ecc_counts([0], _runner({}), _runner({})) is None
+    assert ecc_counts([0], _runner({})) is None
 
 
 def test_a_visible_card_amd_smi_cannot_describe_gives_none_and_one_that_is_not_visible_does_not_matter():
@@ -164,10 +164,10 @@ def test_a_visible_card_amd_smi_cannot_describe_gives_none_and_one_that_is_not_v
 
 
 def test_ecc_counts_need_every_visible_gpu():
-    run, no_ras = _runner({"metric --ecc --json": ECC}), _runner({})
+    run = _runner({"metric --ecc --json": ECC})
 
-    assert ecc_counts([1, 2], run, no_ras) == {1: EccCounts(1, 0), 2: EccCounts(2, 0)}
-    assert ecc_counts([1, 9], run, no_ras) is None
+    assert ecc_counts([1, 2], run) == {1: EccCounts(1, 0), 2: EccCounts(2, 0)}
+    assert ecc_counts([1, 9], run) is None
 
 
 def test_hardware_mismatches_are_named():
@@ -214,82 +214,6 @@ def test_a_sheet_card_read_without_compute_units_is_compared_on_arch_and_memory(
 
 def test_a_sheet_without_a_card_is_not_compared_with_the_machine_s_cards():
     assert _kind_problems(MI325X_CARD, None) == []
-
-
-def _ras(*gpus: dict[str, tuple[int, int] | None]) -> str:
-    """``rocm-smi --showrasinfo`` for each GPU's blocks: ``(correctable, uncorrectable)``, or ``None`` for a block that lists none."""
-    lines = ["", "======================================== RAS Info ========================================", ""]
-    for index, blocks in enumerate(gpus):
-        lines += [f"GPU[{index}]: \tRAS INFO", "         Block       Status    Correctable Error  Uncorrectable Error"]
-        for name, counts in blocks.items():
-            cells = "" if counts is None else f"{counts[0]:>19}{counts[1]:>21}"
-            lines.append(f"{name:>14}        ENABLED{cells}")
-        lines += ["           SEM       DISABLED", "_" * 90, ""]
-    return "\n".join(lines)
-
-
-RAS = _ras(
-    {"UMC": (3, 1), "SDMA": (0, 0), "GFX": (2, 0), "ATHUB": None},
-    {"UMC": (0, 0), "SDMA": (0, 0), "ATHUB": None},
-)
-
-
-def _rocm_smi(tree: KernelTree, ras: str, cards: Sequence[int] = (0, 1)):
-    """rocm-smi on ``tree``'s machine: ``--showrasinfo`` prints ``ras`` and ``--showbus`` lists the machine's ``cards``
-    by PCI address, as rocm-smi numbers them."""
-    listed = sorted(cards, key=tree.pci_address)
-    bus = "\n".join(f"GPU[{index}]\t\t: PCI Bus: {tree.pci_address(card).upper()}" for index, card in enumerate(listed))
-    return _runner({"--showrasinfo": ras, "--showbus": bus})
-
-
-@pytest.fixture
-def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> KernelTree:
-    """A machine of 2 GPUs on PCI buses in the reverse of their nodes' order: rocm-smi's card 0 is the runtime's 1."""
-    tree = KernelTree(tmp_path, gpus=2)
-    monkeypatch.setattr(kfd_topology, "KFD_PATH", tree.kfd)
-    return tree
-
-
-def test_ecc_counts_fall_back_to_the_ras_information_when_amd_smi_is_absent(machine: KernelTree) -> None:
-    counts = ecc_counts([0, 1], _runner({}), _rocm_smi(machine, RAS))
-
-    assert counts == {0: EccCounts(0, 0), 1: EccCounts(5, 1)}
-
-
-def test_the_ras_counts_are_those_of_the_visible_gpus_only(machine: KernelTree) -> None:
-    assert ecc_counts([1], _runner({}), _rocm_smi(machine, RAS)) == {1: EccCounts(5, 1)}
-
-
-def test_amd_smi_is_asked_first_and_the_ras_information_only_when_it_cannot_say(machine: KernelTree) -> None:
-    ras = _rocm_smi(machine, RAS)
-
-    assert ecc_counts([0, 1], _runner({"metric --ecc --json": ECC}), ras) == {
-        0: EccCounts(0, 0),
-        1: EccCounts(1, 0),
-    }
-    assert ecc_counts([0, 1], _runner({"metric --ecc --json": "not json"}), ras) == {
-        0: EccCounts(0, 0),
-        1: EccCounts(5, 1),
-    }
-
-
-def test_ras_information_that_does_not_cover_every_visible_gpu_is_not_a_reading(machine: KernelTree) -> None:
-    assert ecc_counts([0, 1], _runner({}), _rocm_smi(machine, _ras({"UMC": (3, 1)}))) is None
-    assert ecc_counts([0], _runner({}), _rocm_smi(machine, "WARNING: no RAS")) is None
-    assert ecc_counts([0, 1], _runner({}), _rocm_smi(machine, RAS, cards=[1])) is None, "rocm-smi does not list card 0"
-    # a GPU whose blocks list no counts says nothing about its errors
-    assert ecc_counts([1], _runner({}), _rocm_smi(machine, _ras({"ATHUB": None}))) is None
-
-
-def test_the_ras_counts_need_a_pci_address_of_its_own_for_every_gpu_node(machine: KernelTree) -> None:
-    properties = machine.node(0) / "properties"
-    stated = properties.read_text()
-    properties.write_text("drm_render_minor 128\n")
-    assert ecc_counts([1], _runner({}), _rocm_smi(machine, RAS)) is None, "card 0's node states no PCI address"
-
-    properties.write_text(stated)
-    (machine.node(1) / "properties").write_text(f"drm_render_minor 136\ndomain 0\nlocation_id {0x15 << 8}\n")
-    assert ecc_counts([0], _runner({}), _rocm_smi(machine, RAS)) is None, "card 1's node states card 0's address"
 
 
 @pytest.fixture
@@ -351,22 +275,6 @@ def test_memory_use_that_cannot_be_read_is_none_not_free(container: KernelTree) 
     (container.device(7) / "mem_info_vram_total").write_text("0\n")
     for card in (1, 2, 3):
         assert busy_gpus([card]) is None, card
-
-
-def test_the_ras_counts_of_a_card_are_those_rocm_smi_lists_at_its_pci_address(container: KernelTree) -> None:
-    """rocm-smi lists a container's cards by PCI address, so its card 0 is the runtime's card 3 here; in a container
-    given 4 of an MI325X machine's 8 GPUs, the runtime's 0 to 3 are rocm-smi's 3, 0, 2 and 1."""
-    ras = _ras({"UMC": (7, 2)}, {"UMC": (0, 0)}, {"UMC": (0, 0)}, {"UMC": (0, 0)})
-
-    counts = ecc_counts([0, 1, 2, 3], _runner({}), _rocm_smi(container, ras, cards=[4, 5, 6, 7]))
-
-    assert counts == {0: EccCounts(0, 0), 1: EccCounts(0, 0), 2: EccCounts(0, 0), 3: EccCounts(7, 2)}
-
-
-def test_a_card_s_pci_address_is_the_domain_and_location_its_node_states(container: KernelTree) -> None:
-    (container.node(5) / "properties").write_text("drm_render_minor 168\ndomain 2\nlocation_id 62730\n")
-
-    assert kfd_topology.card_pci_addresses([0, 1]) == {0: "0000:35:00.0", 1: "0002:f5:01.2"}
 
 
 # --- the settings a sheet declares its cards run at -----------------------------------------------------------------
