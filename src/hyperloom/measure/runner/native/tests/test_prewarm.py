@@ -38,6 +38,9 @@ GFX = "gfx950"
 #: A second table module, generated from another variable's table.
 BLOCKSCALE = "module_gemm_blockscale"
 BLOCKSCALE_VARIABLE = "AITER_CONFIG_GEMM_A8W8_BLOCKSCALE"
+#: The card's CU count a prewarm builds for, and the tables of every table module of :func:`image`.
+CU_NUM = 256
+TABLES = (standin.TABLE_VARIABLE, BLOCKSCALE_VARIABLE)
 #: A table module aiter cannot build by name (it fetches a third-party checkout): left to the launch.
 FETCHING = "module_gemm_fetching"
 
@@ -80,7 +83,7 @@ def jit_listing(package: Path) -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in sorted(jit.iterdir()) if path.is_file()}
 
 
-def test_the_module_exports_the_prewarm_its_builders_and_its_command() -> None:
+def test_the_module_exports_the_prewarm_and_its_builders() -> None:
     """The prewarm names the modules it builds and leaves in its report: no export names them for a test alone."""
     assert sorted(prewarm.__all__) == [
         "ModuleBuilder",
@@ -88,7 +91,6 @@ def test_the_module_exports_the_prewarm_its_builders_and_its_command() -> None:
         "PrewarmReport",
         "build_environment",
         "isolated_builder",
-        "main",
         "preflight_build",
         "prewarm",
     ]
@@ -97,20 +99,20 @@ def test_the_module_exports_the_prewarm_its_builders_and_its_command() -> None:
 @pytest.mark.parametrize(
     ("tables", "built", "left"),
     [
-        (None, (standin.MODULE, BLOCKSCALE), (FETCHING,)),
+        (list(TABLES), (standin.MODULE, BLOCKSCALE), (FETCHING,)),
         ([standin.TABLE_VARIABLE], (standin.MODULE,), (FETCHING,)),
         ([BLOCKSCALE_VARIABLE], (BLOCKSCALE,), ()),
     ],
     ids=["every-table", "one-table", "another-table"],
 )
 def test_the_table_modules_the_image_lacks_are_built_or_left_and_no_other_module_is(
-    tmp_path: Path, tables: list[str] | None, built: tuple[str, ...], left: tuple[str, ...]
+    tmp_path: Path, tables: list[str], built: tuple[str, ...], left: tuple[str, ...]
 ) -> None:
     package = image(tmp_path / "image")
     (package / "jit" / f"{standin.OTHER}.so").unlink()
     builder = StandIn()
 
-    report = prewarm.prewarm(package, builder, gfx=GFX, tables=tables)
+    report = prewarm.prewarm(package, builder, gfx=GFX, cu_num=CU_NUM, tables=tables)
 
     assert builder.calls == [frozenset(built)], "only the tables' modules the image lacks that aiter builds by name"
     assert report.built == built and report.left == left and report.present == () and not report.failure
@@ -120,7 +122,7 @@ def test_the_table_modules_the_image_lacks_are_built_or_left_and_no_other_module
 def test_an_image_that_lacks_no_table_module_has_nothing_built(tmp_path: Path) -> None:
     builder = StandIn()
 
-    report = prewarm.prewarm(image(tmp_path / "full", missing=()), builder, gfx=GFX)
+    report = prewarm.prewarm(image(tmp_path / "full", missing=()), builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert builder.calls == [] and report.built == () and report.left == ()
     assert report.present == (standin.MODULE, BLOCKSCALE, FETCHING)
@@ -131,7 +133,7 @@ def test_an_image_whose_module_config_cannot_be_read_says_so_rather_than_nothing
     (package / "jit" / "optCompilerConfig.json").unlink()
     builder = StandIn()
 
-    report = prewarm.prewarm(package, builder, gfx=GFX)
+    report = prewarm.prewarm(package, builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert report.failure.startswith("the module config cannot be read: [Errno 2]") and builder.calls == []
     assert report.built == () and report.present == () and report.left == ()
@@ -141,7 +143,7 @@ def test_prewarm_builds_what_is_missing_installs_it_with_a_manifest_and_a_rerun_
     package = image(tmp_path / "image")
     builder = StandIn()
 
-    report = prewarm.prewarm(package, builder, gfx=GFX)
+    report = prewarm.prewarm(package, builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert builder.calls == [frozenset({standin.MODULE, BLOCKSCALE})], "only what is missing and buildable by name"
     assert report.built == (standin.MODULE, BLOCKSCALE) and report.left == (FETCHING,) and not report.failure
@@ -159,7 +161,7 @@ def test_prewarm_builds_what_is_missing_installs_it_with_a_manifest_and_a_rerun_
     assert not [path.name for path in jit.iterdir() if path.name.startswith(".")], "no temporary file is left"
 
     before = jit_listing(package)
-    again = prewarm.prewarm(package, builder, gfx=GFX)
+    again = prewarm.prewarm(package, builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert len(builder.calls) == 1, "a rerun builds nothing"
     assert again.built == () and again.present == (standin.MODULE, BLOCKSCALE) and again.left == (FETCHING,)
@@ -169,10 +171,10 @@ def test_prewarm_builds_what_is_missing_installs_it_with_a_manifest_and_a_rerun_
 def test_a_rerun_after_one_more_module_went_missing_keeps_the_earlier_manifest_entries(tmp_path: Path) -> None:
     package = image(tmp_path / "image", missing=(standin.MODULE,))
     builder = StandIn()
-    prewarm.prewarm(package, builder, gfx=GFX)
+    prewarm.prewarm(package, builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
     (package / "jit" / f"{BLOCKSCALE}.so").unlink()
 
-    report = prewarm.prewarm(package, builder, gfx=GFX)
+    report = prewarm.prewarm(package, builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert builder.calls[-1] == frozenset({BLOCKSCALE}) and report.built == (BLOCKSCALE,)
     assert set(read_prewarm_manifest(package / "jit")) == {standin.MODULE, BLOCKSCALE}
@@ -191,7 +193,7 @@ def test_a_failed_build_leaves_the_image_unchanged_and_says_why(tmp_path: Path, 
     package = image(tmp_path / "image")
     before = jit_listing(package)
 
-    report = prewarm.prewarm(package, builder, gfx=GFX)
+    report = prewarm.prewarm(package, builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert named in report.failure and report.built == ()
     assert jit_listing(package) == before
@@ -208,7 +210,7 @@ def test_an_install_that_fails_part_way_leaves_no_module_and_no_temporary_file(t
         copy(source, target)
 
     monkeypatch.setattr(prewarm.shutil, "copyfile", full_disk)
-    report = prewarm.prewarm(package, StandIn(), gfx=GFX)
+    report = prewarm.prewarm(package, StandIn(), gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert report.failure == "OSError: [Errno 28] No space left on device" and report.built == ()
     assert jit_listing(package) == before, "the module copied before the failure is not installed either"
@@ -246,7 +248,7 @@ class CpuRig:
 def test_the_cpu_build_runner_builds_the_missing_modules_from_the_images_own_tree(tmp_path, monkeypatch) -> None:
     rig = CpuRig(tmp_path, monkeypatch)
 
-    report = prewarm.prewarm(rig.package, rig.builder, gfx=GFX)
+    report = prewarm.prewarm(rig.package, rig.builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert report.built == (standin.MODULE,) and not report.failure
     built = (rig.package / "jit" / f"{standin.MODULE}.so").read_bytes()
@@ -262,7 +264,7 @@ def test_under_bubblewrap_the_cpu_build_runner_builds_the_missing_modules_from_t
     shows read-only."""
     rig = CpuRig(tmp_path, monkeypatch, isolation=bwrap_compile_isolation(monkeypatch))
 
-    report = prewarm.prewarm(rig.package, rig.builder, gfx=GFX)
+    report = prewarm.prewarm(rig.package, rig.builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert (report.built, report.failure) == ((standin.MODULE,), "")
     built = (rig.package / "jit" / f"{standin.MODULE}.so").read_bytes()
@@ -306,7 +308,7 @@ def test_the_cpu_build_merges_a_models_tables_below_its_own_tree_not_in_the_imag
     model.parent.mkdir()
     model.write_text("M,N,K\n7,8,9\n", encoding="utf-8")
 
-    report = prewarm.prewarm(rig.package, rig.builder, gfx=GFX)
+    report = prewarm.prewarm(rig.package, rig.builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert not report.failure, "the image's /tmp/aiter_configs is not the build user's to write"
     assert report.built == (standin.MODULE,)
@@ -317,7 +319,7 @@ def test_a_compile_error_of_the_cpu_build_installs_nothing_and_names_the_error(t
     (rig.package.parent / standin.KERNEL).write_text("#error the image's tree does not compile\n", encoding="utf-8")
     before = jit_listing(rig.package)
 
-    report = prewarm.prewarm(rig.package, rig.builder, gfx=GFX)
+    report = prewarm.prewarm(rig.package, rig.builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert report.failure.startswith("PrewarmError: the build failed: compile_error: the compile exited 1")
     assert "the image's tree does not compile" in report.failure
@@ -329,27 +331,10 @@ def test_the_cpu_build_runner_refuses_an_interpreter_that_imports_another_aiter(
     rig = CpuRig(tmp_path, monkeypatch, located=other)
     before = jit_listing(rig.package)
 
-    report = prewarm.prewarm(rig.package, rig.builder, gfx=GFX)
+    report = prewarm.prewarm(rig.package, rig.builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert report.failure == f"PrewarmError: {sys.executable} imports aiter from {other}, not from {rig.package}"
     assert jit_listing(rig.package) == before
-
-
-def test_the_command_needs_the_target_and_reports_an_image_without_aiter_without_failing(
-    monkeypatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    for name in ("HYPERLOOM_BUILD_GFX", "GPU_ARCHS"):
-        monkeypatch.delenv(name, raising=False)
-    with pytest.raises(SystemExit, match="prewarm needs --gfx"):
-        prewarm.main([])
-
-    def no_aiter(name: str, python: str, cwd: Path) -> Path:
-        raise farm_module.FarmError("no module named aiter")
-
-    monkeypatch.setattr(prewarm, "locate_package", no_aiter)
-    assert prewarm.main(["--gfx", GFX]) == 0
-    printed = json.loads(capsys.readouterr().out)
-    assert printed["failure"] == "the image's aiter cannot be found: no module named aiter" and printed["built"] == []
 
 
 def _a8w8_image(root: Path, *, built_from: str) -> Path:
@@ -443,36 +428,9 @@ def test_an_a4w4_build_is_held_to_the_ck_kernels_of_the_narrow_n_overlay_not_its
         )
 
 
-def test_the_command_builds_for_the_cards_cu_count_into_the_package_it_is_given(tmp_path, monkeypatch, capsys) -> None:
-    package = _a8w8_image(tmp_path / "image", built_from="k")
-    seen: dict[str, object] = {}
-    monkeypatch.setenv("CU_NUM", "304")
-
-    def builder_for(machine: BuildMachine, *, environ: Mapping[str, str] | None = None) -> prewarm.ModuleBuilder:
-        seen.update(gfx=machine.gfx_arch, cu=(environ or {}).get("CU_NUM"))
-        return StandIn()
-
-    def located(name: str, python: str, cwd: Path) -> Path:
-        raise AssertionError("--package names the package; nothing is located")
-
-    monkeypatch.setattr(prewarm, "isolated_builder", builder_for)
-    monkeypatch.setattr(prewarm, "locate_package", located)
-    argv = ["--gfx", GFX, "--cu-num", "256", "--package", str(package), "--table", "AITER_CONFIG_GEMM_A8W8"]
-
-    assert prewarm.main(argv) == 0
-
-    printed = json.loads(capsys.readouterr().out)
-    assert seen == {"gfx": GFX, "cu": "256"}
-    assert printed["failure"].endswith("lack kernels of gfx950/256 rows of a8w8_tuned_gemm.csv"), (
-        "the stand-in writes no kernel name, so the coverage check refuses it"
-    )
-
-
-def test_the_launch_preflights_build_is_the_commands_in_this_process_with_its_report_as_a_mapping(
-    tmp_path, monkeypatch
-) -> None:
-    """What the measure runner hands the launch preflight for the modules it moved aside: the command's build, for the
-    card's CU count, with the image's interpreter."""
+def test_the_launch_preflights_build_runs_in_this_process_with_its_report_as_a_mapping(tmp_path, monkeypatch) -> None:
+    """What the measure runner hands the launch preflight for the modules it moved aside: the prewarm, for the card's CU
+    count, with the image's interpreter."""
     package = _a8w8_image(tmp_path / "image", built_from="k")
     seen: dict[str, object] = {}
 
@@ -515,11 +473,10 @@ def test_the_build_runs_under_what_a_tests_server_has_with_the_cards_cu_count() 
     built = prewarm.build_environment({**runner, **masks_and_secrets}, 256)
 
     assert built == {**runner, "CU_NUM": "256"}
-    assert "CU_NUM" not in prewarm.build_environment(runner, None)
 
 
-def test_the_command_builds_under_a_tests_environment_and_records_what_the_build_read(
-    tmp_path, monkeypatch, capsys
+def test_the_preflight_build_runs_under_a_tests_environment_and_records_what_the_build_read(
+    tmp_path, monkeypatch
 ) -> None:
     """A variable the build reads (``FLATMM_HIP_CLANG_PATH``, ``ENABLE_CK``) is built under as the environment has it,
     and recorded, so a test whose server sets it otherwise builds its own."""
@@ -543,11 +500,10 @@ def test_the_command_builds_under_a_tests_environment_and_records_what_the_build
         return build
 
     monkeypatch.setattr(prewarm, "isolated_builder", builder_for)
-    argv = ["--gfx", GFX, "--cu-num", "256", "--package", str(package), "--table", "AITER_CONFIG_GEMM_A8W8"]
 
-    assert prewarm.main(argv) == 0
+    report = prewarm.preflight_build(package, ["AITER_CONFIG_GEMM_A8W8"], GFX, 256)
 
-    assert json.loads(capsys.readouterr().out)["built"] == ["module_gemm_a8w8"]
+    assert report["built"] == ("module_gemm_a8w8",)
     [environ] = built_under
     assert environ["CU_NUM"] == "256" and environ["AITER_LOG_MORE"] == "1"
     assert environ["FLATMM_HIP_CLANG_PATH"] == "/custom/llvm/bin" and environ["ENABLE_CK"] == "0"
@@ -586,7 +542,7 @@ def test_a_test_that_starts_while_a_module_is_installed_links_none_or_the_whole_
         return built
 
     monkeypatch.setattr(prewarm.shutil, "copyfile", copy_with_a_test_starting_halfway)
-    report = prewarm.prewarm(package, builder, gfx=GFX)
+    report = prewarm.prewarm(package, builder, gfx=GFX, cu_num=CU_NUM, tables=TABLES)
 
     assert report.built == (standin.MODULE, BLOCKSCALE) and len(seen) == 2
     assert all(found in (None, whole) for found in seen), "a test linked a half-written module"
@@ -602,25 +558,10 @@ def test_the_build_says_what_it_builds_for_which_card_and_how_long_before_it_sta
         return StandIn()(_package, modules, scratch)
 
     caplog.set_level(logging.WARNING)
-    prewarm.prewarm(package, builder, gfx=GFX, cu_num=256)
+    prewarm.prewarm(package, builder, gfx=GFX, cu_num=256, tables=TABLES)
 
     [said] = said_before
     assert said == [
         f"aiter prewarm: building {standin.MODULE}, {BLOCKSCALE} for {GFX}/256 on CPU, about 130 s "
         "(each module's typical build on a card)"
     ]
-
-
-def test_without_a_cu_count_the_command_takes_the_one_cu_num_names(tmp_path, monkeypatch, capsys) -> None:
-    package = _a8w8_image(tmp_path / "image", built_from="k")
-    seen: list[str | None] = []
-
-    def builder_for(machine: BuildMachine, *, environ: Mapping[str, str] | None = None) -> prewarm.ModuleBuilder:
-        seen.append((environ or {}).get("CU_NUM"))
-        return StandIn()
-
-    monkeypatch.setattr(prewarm, "isolated_builder", builder_for)
-    monkeypatch.setenv("CU_NUM", "32")
-    assert prewarm.main(["--gfx", GFX, "--package", str(package)]) == 0
-    assert seen == ["32"] and json.loads(capsys.readouterr().out)["built"] == ["module_gemm_a8w8"]
-    assert read_prewarm_manifest(package / "jit")["module_gemm_a8w8"]["cu_num"] == 32
