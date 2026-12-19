@@ -100,7 +100,7 @@ def _served(result: TestResult, workload: Workload, directory: Path | None) -> G
         failure_text=_BELOW_FLOOR,
     )
     failure = f"{_BELOW_FLOOR} {DEFAULT_ENABLEMENT_ACCURACY_FLOOR} (accuracy {reading.accuracy})"
-    signature = FailureSignature(kind=ACCURACY_BELOW_FLOOR, raw_excerpt=failure, confidence=1.0)
+    signature = FailureSignature(kind=ACCURACY_BELOW_FLOOR, raw_excerpt=failure)
     return Graded(True, False, reading, observation, signature, failure, directory=directory)
 
 
