@@ -452,11 +452,18 @@ file of the package by its path in a checkout has to name the new one:
 | `@src/hyperloom/skills/hyperloom-run/SKILL.md` | `@hyperloom/skills/hyperloom-run/SKILL.md` |
 | `src/hyperloom/skills/hyperloom-setup/SKILL.md` | `hyperloom/skills/hyperloom-setup/SKILL.md` |
 | any other `src/hyperloom/...` | `hyperloom/program/hyperloom/...` |
+| `src/kernelforge/...`, the packaged examples (`src/kernelforge/examples/<task>/run_example.sh`) among them | `hyperloom/libs/kernelforge/...` |
+| `src/hyperloom_common/...` | `hyperloom/libs/hyperloom_common/...` |
+| `src/inference_suite/...` | `hyperloom/tools/bench-config-mgr/inference_suite/...` |
+
+The last three rows are the other packages of a checkout, which moved with it:
+their import names (`kernelforge`, `hyperloom_common`, `inference_suite`) and
+KernelForge's commands are unchanged too.
 
 The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. Install the checkout again after updating it (`pip install -e .`, or
 the installer): an editable install made from the earlier tree does not find the
-package. A checkout that is used without an install names the new folder on its
+packages. A checkout that is used without an install names the new folders on its
 import path: `PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr`.
 
 ### Required: the multi-branch modules moved into `hyperloom`
@@ -1768,13 +1775,12 @@ a blank number means the default. Check the launchers and environment files that
 
 * `HYPERLOOM_AGENTIC_BACKEND`: `mlperf`, `inferencex`, or unset/blank (`inferencex`); 1.2.1 ran InferenceX for any
   other value. The `aiperf` value that releases before #2614 recorded in session state is refused too.
-* `KNOWLEDGE_STORE_MODE`: not read, so no value of it is refused. A session's Recipe KB is the KB Store's when
-  `KB_STORE_URL` and `KB_STORE_TOKEN` are both set (one alone is refused). A blank `KNOWLEDGE_LOCAL_ROOT=` means
-  unset.
+* `KNOWLEDGE_STORE_MODE`: `local` or `remote`, case-insensitive, in every reader (Hyperloom, Forge, the PR-monitor URL,
+  the keep column; some treated another value as `local`). A blank `KNOWLEDGE_LOCAL_ROOT=` now means unset (in 1.2.1
+  every Forge controller exited 1).
 * `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`: not read, so no value of them is
   refused.
-* `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC`, `FORGE_FUSION_MAX_TURNS`,
-  `FORGE_PREPARE_{MAX_ATTEMPTS,MAX_WALL,ATTEMPT_CAP,MIN_RETRY}` and
+* `FORGE_PREPARE_{MAX_ATTEMPTS,MAX_WALL,ATTEMPT_CAP,MIN_RETRY}` and
   `FORGE_PREFLIGHT_{CORRECTNESS_TIMEOUT,BENCH_TIMEOUT,GRAPH_TIMEOUT,DIAG_CHARS}` (read when the Forge module loads, so
   a bad value stops the command at start).
 * `TP`, `EP`, `CONC`, `ISL`, `OSL`, `MAX_MODEL_LEN` and `RANDOM_RANGE_RATIO` wherever the launch shape or a fallback
@@ -2551,6 +2557,9 @@ A workspace that had the Experience KB on no longer has:
   started; the commands `hyperloom-kb`, `hyperloom-kb-serve` and `hyperloom-kb-collect`;
   `python -m hyperloom.experience_kb_service`; and the `hyperloom-kb` skill. A script that calls one of them fails
   (`command not found`, `No module named`), and Python that imports `hyperloom_kb` fails with `ImportError`.
+* **The collection of KernelForge's runs:** `kernelforge export-runs` still writes its document of runs, without
+  the empty `raw-logs-not-collected.log` and the top-level `raw_logs` that 1.2.1 wrote.
+  `hyperloom-kb-collect --mapping kernelforge-v1`, which collected that document, is gone with the other commands.
 
 It keeps the RSI archive, the lesson pool with the session's own learnings, which the briefs and the learnings
 tool read as before, and the Recipe KB: PRELUDE's warm start and CLOSE's write-back.

@@ -525,16 +525,14 @@ printed to stdout wrapped in `__FORGE_ROOFLINE_CEILING_RESULT__` sentinels.
 ## export-runs
 
 Writes the runs found under one or more directories as one JSON document,
-`{"runs": [...]}`, for
-`hyperloom-kb-collect --mapping kernelforge-v1` (see
-{doc}`Experience collection </reference/experience-kb-collect>`). A run is a plain `forge-loop` run's
+`{"runs": [...]}`. Nothing in this release collects the document: the
+Experience KB's collector, which read it, is removed. A run is a plain `forge-loop` run's
 `forge_experiments/` directory, which holds `campaign_config.json` and
 `run_state.json`. A directory that never wrote those two files is not a run
 this export reports. Each candidate the run archived
 (`candidates/iter_NNN/`) is one entry: the candidate one round measured. A
 record that exists but is not readable JSON, or a candidate
-whose `meta.json` is missing or malformed, is one entry saying why, which
-collection skips with that reason.
+whose `meta.json` is missing or malformed, is one entry saying why.
 
 An entry names the kernel KernelForge measured and, when the candidate archived
 one, the diff of every file the commit touched
@@ -560,8 +558,7 @@ stops with an error and writes nothing when it cannot list a directory under
 the log roots or read a file it needs, such as a JSON record, a plan, a
 lesson, or a log, naming that path.
 
-No run log goes with an Experience: KernelForge's run logs are not collected
-yet.
+No run log goes with an entry.
 
 | Argument / option | Default | Meaning |
 |:--|:--|:--|
