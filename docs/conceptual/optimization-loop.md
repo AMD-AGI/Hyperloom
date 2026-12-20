@@ -83,7 +83,7 @@ of it. It claims the state it is about to test, so two branches do not measure
 the same one. It can also start analyses (a trace of a candidate, a `knob_tune`
 sweep of a compile-time kernel parameter), search the pull requests of its
 component's upstream repository, and, with `--dev-leases`, borrow cards for a
-while to check that a kernel runs.
+while to check that a kernel runs or to run KernelForge.
 
 On a local session with one GPU and TP=1, the toolbox normally reserves the
 card for tests. Set `HYPERLOOM_SHARE_MEASUREMENT_CARDS=1` on the host to lend

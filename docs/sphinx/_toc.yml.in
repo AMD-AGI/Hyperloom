@@ -21,6 +21,46 @@ subtrees:
 
 - caption: Overview
   entries:
+  - file: components/index.md
+    title: Components
+    subtrees:
+    - entries:
+      - file: components/kernelforge/what-is-kernelforge.md
+        title: KernelForge
+        entries:
+        - file: components/kernelforge/quickstart.md
+          title: Quickstart
+        - file: components/kernelforge/conceptual/architecture.md
+          title: Architecture
+          entries:
+          - file: components/kernelforge/conceptual/optimization-loop.md
+            title: Optimization loop
+        - file: components/kernelforge/how-to/run-a-campaign.md
+          title: Run a campaign
+          entries:
+          - file: components/kernelforge/how-to/autonomous-loop.md
+            title: Autonomous overnight loop
+          - file: components/kernelforge/how-to/kernel-fusion.md
+            title: Fuse a launch-bound decode path
+          - file: components/kernelforge/how-to/assembly.md
+            title: Assembly candidates
+          - file: components/kernelforge/how-to/debug-task-preparation.md
+            title: Debug task preparation
+          - file: components/kernelforge/how-to/radeon-w7900.md
+            title: Run on a Radeon PRO W7900
+          - file: components/kernelforge/how-to/extending.md
+            title: Add a kernel backend, tool, or knowledge
+        - file: components/kernelforge/reference/cli.md
+          title: CLI reference
+          entries:
+          - file: components/kernelforge/reference/experience-store.md
+            title: Experience store
+          - file: components/kernelforge/reference/campaign-state.md
+            title: Campaign state
+          - file: components/kernelforge/reference/measured-results.md
+            title: Measured results
+          - file: components/kernelforge/reference/api-reference.rst
+            title: API reference
   - file: conceptual/optimization-loop.md
     title: Hyperloom optimization loop
 

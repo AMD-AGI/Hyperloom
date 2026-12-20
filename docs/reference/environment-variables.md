@@ -28,7 +28,7 @@ Each group of variables has its own reference page:
 | [Accuracy gates](environment-variables/env-vars-accuracy-gates.md) | Pass/fail tolerances and eval generation bounds |
 | [RSI archive](environment-variables/env-vars-rsi-archive.md) | RSI snapshot archive location and retention |
 | [Prompt-cache TTL](environment-variables/env-vars-prompt-cache-ttl.md) | Per-branch prompt-cache time-to-live settings |
-| [Kernel optimization](environment-variables/env-vars-kernel-backend.md) | aiter tuned-config hit logging |
+| [Kernel optimization](environment-variables/env-vars-kernel-backend.md) | aiter tuned-config hit logging and KernelForge settings, forge-fuse calibration included |
 | [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode, hand-off variables, and sweep script |
 | [Quantization](environment-variables/env-vars-quantization.md) | The Quark checkout `hyperloom quantize` uses |
 | [Benchmark deadlines](environment-variables/env-vars-benchmark-deadlines.md) | Timeout and deadline controls for benchmark rounds |

@@ -2184,7 +2184,8 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
         return ModelSessions(lambda start: None, lambda branch: None)
 
     monkeypatch.setattr(model_sessions_module, "model_sessions", sessions)
-    leases = SimpleNamespace(limits=SimpleNamespace(cap=1))
+    leases = SimpleNamespace(limits=SimpleNamespace(cap=1, shared=False))
+    shared = SimpleNamespace(limits=SimpleNamespace(cap=1, shared=True))
     layout = SimpleNamespace(
         root=tmp_path,
         logs=tmp_path,
@@ -2192,7 +2193,7 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
         toolbox=tmp_path / "MB-toolbox",
         branch_dir=lambda branch: tmp_path,
     )
-    for held in (None, leases):
+    for held in (None, leases, shared):
         wiring = SimpleNamespace(
             setup=SimpleNamespace(
                 layout=layout,
@@ -2222,7 +2223,9 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
         )
         model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
 
-    without, lending = built
+    without, lending, interruptible = built
+    assert "max_lifetime_s" in interruptible.role and "kept while its process runs" not in interruptible.role
+    assert "kept while its process runs" in lending.role and "max_lifetime_s" not in lending.role
     assert (without.dev_leases, lending.dev_leases) == (None, leases)
     assert without.role == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE))
     assert (

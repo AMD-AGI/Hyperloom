@@ -151,7 +151,7 @@ class Secret:
     def __copy__(self) -> Secret:
         return self
 
-    def __deepcopy__(self, _memo: object) -> Secret:
+    def __deepcopy__(self, memo: object) -> Secret:
         return self
 
 

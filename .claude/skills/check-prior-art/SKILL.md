@@ -159,7 +159,7 @@ For each DUPLICATE, open or merged, run the probe against your tree and append i
 
 ```bash
 sha=$(jq -r '.mergeCommit.oid // empty' "$WORK/prs/<owner>/<name>/<N>/pr.json")
-out=$(python scripts/pr_inclusion.py --tree "$TREE" --commit "$COMMIT" \
+out=$(python -m kernelforge.knowledge.pr_knowledge.inclusion --tree "$TREE" --commit "$COMMIT" \
   --pr <N> ${sha:+--merge-commit-sha "$sha"}); status=$?
 printf '%s#%s exit=%s %s\n' <owner/name> <N> "$status" "$out" >> "$WORK/inclusion.txt"
 ```

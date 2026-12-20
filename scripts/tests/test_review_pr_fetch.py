@@ -29,7 +29,7 @@ _REPO = "org/repo"
 _PR = 500
 _HEAD = "a" * 40
 _BASE = "b" * 40
-_CHANGED = "hyperloom/pkg/mod.py"
+_CHANGED = "src/pkg/mod.py"
 _DIFF = f"diff --git a/{_CHANGED} b/{_CHANGED}\n--- a/{_CHANGED}\n+++ b/{_CHANGED}\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
 
 _STUB_GH = """#!{python}

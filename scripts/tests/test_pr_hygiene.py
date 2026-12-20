@@ -41,7 +41,7 @@ def _workflow(name: str) -> dict:
         ("scripts/pr_hygiene.py", True),
         ("src/hyperloom/rounds/tests/test_x.py", False),
         ("scripts/tests/test_pr_hygiene.py", False),
-        ("src/kernelforge/test/helpers.py", False),
+        ("hyperloom/libs/kernelforge/test/helpers.py", False),
         ("src/hyperloom/test_x.py", False),
         ("src/hyperloom/conftest.py", False),
         ("src/hyperloom/x_test.py", False),

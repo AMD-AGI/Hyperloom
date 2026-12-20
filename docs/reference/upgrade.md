@@ -45,27 +45,6 @@ host the CLI defaults to `session/` under the current directory instead. Prefer
 
 ## Upgrading from 1.2.1
 
-### Required: KernelForge is not in this release; install `[llm,runtime]`
-
-This release has no `kernelforge` package. `python -m kernelforge.cli`, the `kernelforge` command and its
-subcommands (`forge-loop`, `forge-fuse`, `gemm-tune` and the others) do not exist, and a script or launcher that
-runs one fails with `No module named 'kernelforge'`. A session does not start it.
-
-Other sections of this page speak of KernelForge's own commands, files and variables (`kernelforge ...`,
-`forge-loop`, `forge-fuse`, `gemm-tune`, `FORGE_*`, `KERNELFORGE_*`). They describe changes made before it left the
-tree, and apply to nothing in this release.
-
-| Before | Now |
-|---|---|
-| `pip install 'hyperloom-inference_optimizer[llm,forge]'` | `pip install 'hyperloom-inference_optimizer[llm,runtime]'`, what `install.sh` installs. `runtime` carries the PyYAML `forge` carried. pip only warns about an extra the package does not provide, so the old line installs without PyYAML, and a session then stops at `No module named 'yaml'`. |
-| `pip install 'hyperloom-inference_optimizer[runtime]'` | `pip install 'hyperloom-inference_optimizer[llm,runtime]'`. In 1.2.1 `runtime` carried the `llm` and `forge` extras; now it is PyYAML alone, so the old line installs no LLM backend, and pip does not say so. |
-| The extras `forge` and `forge-profiling` | Removed. Nothing installs `click`, `pydantic` or the Python requirements of `rocprof-compute`. |
-| `SKIP_FORGE_PROFILING` | Not read. `install.sh` has no profiler step: it installs no `rocprof-compute`, makes no analysis venv (`ROCPC_VENV`) and holds no `pandas` version. |
-| `kernelforge ... OK`, `kernelforge gemm-tune OK` and `openai_codex OK` in an install's log | Not printed: `install.sh` makes none of the three checks. A missing `openai_codex` is reported when a Codex session starts. |
-| `FORGE_*` and `KERNELFORGE_*` variables in `.env` | Still accepted in `.env`; nothing in this release acts on them. |
-| The LLM usage record of a dev sandbox lease (launch `forge:<lease>`) | Not written: a lease records its branch-log notices and nothing else. |
-| `python -m kernelforge.knowledge.pr_knowledge.inclusion` | `python scripts/pr_inclusion.py`, from the checkout's root, with the same options, output and exit codes. |
-
 ### Required: `hyperloom optimize` is removed; sessions are started with `hyperloom run`
 
 `hyperloom run` is the one command that starts a session. `hyperloom optimize`,
@@ -208,8 +187,8 @@ exist, and `HYPERLOOM_QUANTIZE_ENABLED` is not read: drop it. See
 A session has no kernel phase. A kernel-level change is a specialist's, made on
 its branch as a source patch or as a `knob_tune` sweep of a compile-time kernel
 parameter, and measured end to end like any other change. GEMM row tuning is
-removed. KernelForge is not in this release, and a session whose
-`--dev-leases N` lends the specialists dev sandboxes does not offer it. GEAK is no
+removed. KernelForge (`forge-fuse`, `forge-loop`) is offered to the specialists
+only when `--dev-leases N` lends them dev sandboxes to run it in. GEAK is no
 longer a kernel backend (see
 [Required: GEAK is no longer installed or a kernel backend](#required-geak-is-no-longer-installed-or-a-kernel-backend)).
 
@@ -820,13 +799,13 @@ A base launch's arguments are no longer refused for the word after a
 | `hyperloom_common.gpu_telemetry.GpuMonitorBlock`, `gpu_monitor` and its `MetricStats` re-export | removed; the report's `inference_suite.contracts.GpuMonitorBlock` is the one type |
 | `hyperloom_common.power_sources.amd_smi_query` | `hyperloom_common.amd_smi.read_amd_smi_json` |
 | `shared_storage.publish_shared_bytes(..., make_parents=True)` | drop the argument: it always makes the parents |
-| The modules `hyperloom_common.entry_points`, `hyperloom_common.kernel_names`, `hyperloom_common.llm.llm_stability_env` and `hyperloom_common.pr_monitor_urls` | removed; nothing in this release imports them |
 
 These parameters are removed: `fs_utils.append_text_nofollow(mode)`,
 `gpu_card.session_gfx(environ)`, `llm_attribution.gateway_selected(env)`,
 `llm_config.credential_shape_conflict(env)`,
 `llm_config.explicit_agent_backend(env_name)`,
-`llm_config.has_usable_provider_side(env)`, `shared_storage.open_shared(mode)`,
+`llm_config.has_usable_provider_side(env)`,
+`pr_monitor_urls.pr_monitor_base_url(value)`, `shared_storage.open_shared(mode)`,
 `shared_storage.open_shared_replacement(mode)` and
 `shared_storage.share_new_directory(mode)`. New:
 `hyperloom_common.jsonio.canonical_json`, the one canonical JSON encoding
@@ -945,9 +924,9 @@ Update a bookmark or a link to one of these pages:
 | Old | New |
 |---|---|
 | "Local Recipe KB" in `how-to/run-multibranch.md` | [Integrate Recipe knowledge base](integrate-kb.md#local-recipe-kb) |
-| `components/kernelforge/forge_long_horizon_state.md` | removed: KernelForge's pages are not in this release |
+| `components/kernelforge/forge_long_horizon_state.md` | [KernelForge campaign state](../components/kernelforge/reference/campaign-state.md) |
 | `components/kernelforge/reference/deployment-modes.md` | removed: it described an in-session mode that does not exist |
-| `reference/environment-variables/env-vars-fusion-lane.md` | removed: KernelForge's variables are not in this release |
+| `reference/environment-variables/env-vars-fusion-lane.md` | removed: `FORGE_FUSION_CALIBRATION` is in [kernel optimization variables](environment-variables/env-vars-kernel-backend.md) |
 
 ### Required: the native build check, the accuracy round and the candidate and runner launch layers are removed
 
@@ -1102,7 +1081,7 @@ although the launch had turned it off.
 ### Required: GEAK is no longer installed or a kernel backend
 
 Hyperloom no longer installs GEAK, and nothing selects a kernel backend:
-this release has none. GEAK runs only as a third-party agent, on a
+KernelForge is the only one. GEAK runs only as a third-party agent, on a
 branch `--autonomous-agent` opens with a GEAK checkout, which the session
 launches and reads through GEAK's `interface/run_e2e.py` (see
 [GEAK on an autonomous branch](../how-to/run-multibranch.md#geak-on-an-autonomous-branch)).
@@ -1190,9 +1169,11 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
 - `hyperloom.measure.runner.jit.ColdStart` and `cold_start` are gone: use
   `server_builds(files)`, which returns the `BuildLog` that was
   `ColdStart.builds`.
-- `hyperloom.orchestrator.knowledge.config` is gone, and this release has no
-  `KnowledgeConfig` or `KnowledgeStoreMode` to import in its place: the ones
-  that replaced it were `kernelforge.config`'s.
+- `hyperloom.orchestrator.knowledge.config` is gone: import `KnowledgeConfig`
+  and `KnowledgeStoreMode` from `kernelforge.config`, whose `local_root` is a
+  `Path`. Its `from_env` no longer takes `local_root`, `kb_store_url` or
+  `kb_store_token`; put `KNOWLEDGE_LOCAL_ROOT`, `KB_STORE_URL` and
+  `KB_STORE_TOKEN` in the mapping it reads.
 
 ### Required: files and fields nothing read are no longer written
 
@@ -1792,7 +1773,8 @@ a blank number means the default. Check the launchers and environment files that
   unset.
 * `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`: not read, so no value of them is
   refused.
-* `FORGE_PREPARE_{MAX_ATTEMPTS,MAX_WALL,ATTEMPT_CAP,MIN_RETRY}` and
+* `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC`, `FORGE_FUSION_MAX_TURNS`,
+  `FORGE_PREPARE_{MAX_ATTEMPTS,MAX_WALL,ATTEMPT_CAP,MIN_RETRY}` and
   `FORGE_PREFLIGHT_{CORRECTNESS_TIMEOUT,BENCH_TIMEOUT,GRAPH_TIMEOUT,DIAG_CHARS}` (read when the Forge module loads, so
   a bad value stops the command at start).
 * `TP`, `EP`, `CONC`, `ISL`, `OSL`, `MAX_MODEL_LEN` and `RANDOM_RANGE_RATIO` wherever the launch shape or a fallback
@@ -1951,6 +1933,24 @@ the test starts when the first look is refused, once it ends when a later one
 is. There is no way left to keep such a result while enforcing.
 With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
 and why, and carries a warning, as before.
+
+### Required: `kernelforge forge-loop --bench-repeat` above 1 needs a driver that confirms its rounds
+
+With `--bench-repeat <n>` above 1, a measurement whose driver does not print `bench_repeat: <n>` fails with
+`REPEAT NOT CONFIRMED`, so a new campaign stops at its baseline. In 1.2.1 such a driver timed one round and the record
+still said `bench_repeat: <n>`; drivers from the reference template and those built on `dist_harness.py` were among
+them.
+
+* A driver prepared from now on follows the updated template and contract, and `dist_harness.py` runs the rounds
+  itself.
+* A driver prepared earlier keeps its own template code and its own copy of `dist_harness.py`. Give it `--repeat <n>`
+  (time the whole suite `<n>` times in-process, print each case's `case_ms` once as the median of its rounds, and print
+  `bench_repeat: <n>`), or run with `--bench-repeat 1`. A resumed campaign keeps the `bench_repeat` it started with.
+* Of the packaged examples, only the aiter all-reduce and the two assembly vector-add drivers take `--repeat`; run
+  the others with `--bench-repeat 1`.
+* A bench now has 300 s per round, so `--bench-repeat <n>` gives it `<n>` × 300 s; in 1.2.1 it had 300 s whatever
+  `<n>` was. The in-session gate's budget and how long a lane may hold its GPU grow with it.
+* `--bench-repeat 1`, the default, is unchanged: the driver gets no `--repeat` and no line is required.
 
 ### Required: a custom rule pack adds `amdgpu_vram_counters` and `component_layout_custom`
 
@@ -2281,14 +2281,12 @@ Nothing asks a PrimaTune service for launch proposals.
 * `hyperloom.orchestrator.predictor` and `hyperloom.common.predictor_config`
   are removed; importing them fails with `No module named`.
 
-### Recommended: the `ast` and `claude` extras are removed, and `runtime` is PyYAML alone
+### Recommended: the `ast`, `claude` and `runtime` extras are removed
 
-Nothing imported what `ast` and `claude` installed (`libcst`, `patch-ng`; `claude-agent-sdk`, which `[llm]`
-carries). Drop them from `pip install` lines; pip only warns about an extra the package does not provide. `[test]`
-no longer installs `libcst`, `patch-ng`, `respx` or `requests`. In 1.2.1 `[runtime]` installed PyYAML and the `llm`
-and `forge` extras; now it installs PyYAML and nothing else, so a 1.2.1 line that names `[runtime]` alone installs
-no LLM backend, and pip does not say so. Replacing `[runtime]` with `[llm,runtime]`, what `install.sh` installs, is
-a Required step: it has a row in the table of this page's first section for 1.2.1.
+Nothing imported what they installed (`libcst`, `patch-ng`; `claude-agent-sdk`, which `[llm]` carries). Drop them from
+`pip install` lines; pip only warns about an extra the package does not provide. `[forge]` no longer installs
+`anthropic`, and `[test]` no longer installs `libcst`, `patch-ng`, `respx` or `requests`. Replace `[runtime]` with
+`[llm,forge]`, what `install.sh` installs; `[forge]` carries the PyYAML `[runtime]` added.
 
 ### Optional: the quick-start image build context is removed
 

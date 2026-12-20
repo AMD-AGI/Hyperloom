@@ -125,6 +125,7 @@ class Install:
                 log() {{ :; }}
                 warn() {{ printf 'warn: %s\\n' "$*" >&2; }}
                 die() {{ printf 'die: %s\\n' "$*" >&2; exit 1; }}
+                _check_kernelforge_ready() {{ :; }}
                 HYPERLOOM_PACKAGED_INSTALL=0 DRY_RUN=0 CHECK_ONLY={check_only} PIP_EXTRA=()
                 REPO_ROOT={str(self.root)!r} PYTHON={str(self._wrapper)!r}
                 """
@@ -211,7 +212,7 @@ def test_every_editable_install_of_the_checkout_is_followed_by_the_path_file() -
         for number, line in enumerate(lines)
         if "pip install" in line and '-e "${REPO_ROOT}[' in line and not line.lstrip().startswith("#")
     ]
-    assert len(installs) == 1, [lines[number] for number in installs]
+    assert len(installs) == 2, [lines[number] for number in installs]
     for number in installs:
         following = [line for line in lines[number + 1 : number + 5] if not line.lstrip().startswith("#")]
         assert any(line.lstrip().startswith("write_checkout_path_file") for line in following), lines[number]

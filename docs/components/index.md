@@ -18,4 +18,4 @@ The following table lists each component with its role, source repository, and d
 
 | Component | Role | Source | Documentation|
 |-----------|------|--------|--------------|
-| [KernelForge](kernelforge/what-is-kernelforge.md) | Autonomous GPU kernel development and optimization; ships inside Hyperloom, and a session's specialists run it as a tool | [AMD-AGI/Hyperloom](https://github.com/AMD-AGI/Hyperloom) (`src/kernelforge`) | [KernelForge docs](kernelforge/what-is-kernelforge.md) |
+| [KernelForge](kernelforge/what-is-kernelforge.md) | Autonomous GPU kernel development and optimization; ships inside Hyperloom, and a session's specialists run it as a tool | [AMD-AGI/Hyperloom](https://github.com/AMD-AGI/Hyperloom) (`hyperloom/libs/kernelforge`) | [KernelForge docs](kernelforge/what-is-kernelforge.md) |

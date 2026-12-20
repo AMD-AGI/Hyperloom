@@ -113,7 +113,7 @@ jobs:
           # Not pull_request.paths: a path-filtered workflow does not run at all, so
           # the path skip could not close out its status. Query the Pull Files API
           # and include previous_filename so a rename or deletion out of
-          # src/kernelforge still runs the smoke.
+          # hyperloom/libs/kernelforge still runs the smoke.
           if [ "$run" = true ] && [ "$EVENT" != "workflow_dispatch" ]; then
             forge_changed=false
             page=1

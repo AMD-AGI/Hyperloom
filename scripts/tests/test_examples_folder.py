@@ -9,8 +9,12 @@ import subprocess
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-#: The top of ``examples/``: the quickstart page, and one folder a kind.
-TOP = {"README.md", "agentx", "program", "skills", "workflow-defs"}
+#: KernelForge's three examples, at the places its own files name: the end-to-end check's workload starts
+#: ``examples/triton-softmax-forge-loop/run_example.sh`` by that path, and two of the package's tests and its
+#: knowledge pages name the two vector-add folders.
+KERNELFORGE = {"flydsl2asm-vector-add", "triton2asm-vector-add", "triton-softmax-forge-loop"}
+#: The top of ``examples/``: the quickstart page, one folder a kind, and KernelForge's three.
+TOP = {"README.md", "agentx", "program", "skills", "workflow-defs"} | KERNELFORGE
 
 
 def _tracked_below(folder: str) -> set[str]:

@@ -54,7 +54,7 @@ kernelforge forge-loop \
 The packaged Triton softmax example detects the target the same way and is the quickest end-to-end check:
 
 ```bash
-GPU_TARGET=gfx1100 src/kernelforge/examples/triton-softmax-forge-loop/run_example.sh
+GPU_TARGET=gfx1100 hyperloom/libs/kernelforge/examples/triton-softmax-forge-loop/run_example.sh
 ```
 
 ## Measure on a steady clock

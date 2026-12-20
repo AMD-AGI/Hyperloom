@@ -22,8 +22,10 @@ class DevLimits:
     #: The most cards a lease asking for more than are free is given instead of a refusal.
     partial_cards: int = 4
     max_s: float = 1800.0
-    #: The hard limit on a long lease, for work that runs for hours, including all shared renewals.
+    #: The hard limit on a long lease (a Forge fusion or rewrite), including all shared renewals.
     long_max_s: float = 6 * 3600.0
+    #: How often a held lease's Forge spend is charged, so the session's dollar cap sees it during a long lease.
+    spend_s: float = 60.0
     queued_s: float = 300.0
     cooldown_s: float = 600.0
     #: How long a lease given back is held for the first branch in line before it passes to the next.

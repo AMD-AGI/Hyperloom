@@ -180,6 +180,18 @@ def test_a_role_of_a_session_without_pins_says_nothing_of_them():
     assert "Pinned server flags" not in role_prompt(WORKLOAD, server=RoleServer(ServerBase()))
 
 
+def test_only_a_shared_dev_lease_warns_that_forge_can_be_interrupted():
+    normal = role_prompt(WORKLOAD, dev_leases=1)
+    shared = role_prompt(WORKLOAD, dev_leases=1, server=RoleServer(shared_card=True))
+    assert "up to 6 h, kept while its process runs" in normal
+    assert "While it runs, go on with other work." in normal
+    assert "interruptible: the only GPU" not in normal
+    assert "interruptible: the only GPU" in shared
+    assert "any queued test, even your own, interrupts Forge" in shared
+    assert "go on with other work" not in shared
+    assert "kept while its process runs" not in shared
+
+
 def test_the_role_says_the_inbox_block_a_tool_reply_ends_with_is_not_the_tool_s_result():
     prompt = role_prompt(WORKLOAD)
 

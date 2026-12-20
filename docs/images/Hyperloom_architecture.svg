@@ -91,7 +91,7 @@
   <text class="sub" x="809.5" y="366">Source and upstream patches</text>
   <rect class="box" x="961" y="298" width="263" height="78"/>
   <text class="title" x="1092.5" y="321" font-size="20">Kernel optimization</text>
-  <text class="sub" x="1092.5" y="345">GEAK</text>
+  <text class="sub" x="1092.5" y="345">GEAK or KernelForge</text>
   <text class="sub" x="1092.5" y="366">HIP · Triton · FlyDSL</text>
   <line class="link" x1="809.5" y1="376" x2="809.5" y2="392" marker-end="url(#head-thin)"/>
   <line class="link" x1="1092.5" y1="376" x2="1092.5" y2="392" marker-end="url(#head-thin)"/>

@@ -878,7 +878,7 @@ def specialist_env(workload: Workload, backend: AgentBackend) -> dict[str, str]:
 
 
 def _specialist_role(wiring: SessionWiring) -> str:
-    """The specialist's role, with the dev leases the session lends."""
+    """Describe the actual dev lease policy, including whether a test can interrupt Forge."""
     from hyperloom.specialist.prompts import RoleServer, role_prompt
 
     setup = wiring.setup
@@ -893,6 +893,7 @@ def _specialist_role(wiring: SessionWiring) -> str:
             setup.layout.toolbox,
             torch_profiled(framework),
             wiring.measurement.pins,
+            shared_card=limits.shared if limits else False,
         ),
         dev_leases=limits.cap if limits else 0,
         native=wiring.native,

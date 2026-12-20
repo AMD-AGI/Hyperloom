@@ -44,12 +44,13 @@ _TAGGED_ENTRY_POINTS = frozenset(
     }
 )
 
-#: Every first-party package, not just ``hyperloom``: scoping the scan to one package would exempt what the
-#: others spend. A checkout may keep the packages in more than one folder, so the scan reads every folder they
-#: are imported from.
+#: Every first-party package, not just ``hyperloom``: the forge loop spends from
+#: ``kernelforge``, so scoping the scan to one package would exempt the tree
+#: where a rewrite campaign's whole bill is produced. A checkout may keep the packages in more than one folder, so
+#: the scan reads every folder they are imported from.
 _SRC_ROOTS = import_roots(Path(__file__).resolve().parents[2])
 #: The packages the scan must reach, named here and not taken from the code that finds their folders.
-_PACKAGES = ("hyperloom", "hyperloom_common", "inference_suite")
+_PACKAGES = ("hyperloom", "hyperloom_common", "inference_suite", "kernelforge")
 
 
 def _iter_production_trees() -> Iterator[tuple[Path, ast.AST]]:

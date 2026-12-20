@@ -3,7 +3,7 @@
 
 """A run that never got a GPU is reported as no capacity, not as a failure of the change.
 
-The e2e script runs against a stub `dispatron-ci` that reports a timeout and a stub
+Both e2e scripts run against a stub `dispatron-ci` that reports a timeout and a stub
 `curl` that records the commit statuses posted.
 """
 
@@ -21,6 +21,7 @@ import pytest
 _ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS = {
     "ci-e2e": _ROOT / ".github" / "scripts" / "ci-e2e-dispatch.sh",
+    "forge": _ROOT / ".github" / "scripts" / "forge-ci-e2e-dispatch.sh",
 }
 
 _STUB_CLI = """#!/usr/bin/env bash

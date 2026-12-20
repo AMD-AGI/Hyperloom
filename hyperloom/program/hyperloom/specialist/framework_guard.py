@@ -4,8 +4,8 @@
 """The image's installed frameworks kept as installed on a host that cannot mount them read-only: what a sandbox
 command wrote into them is put back after it.
 
-Every test lays its patches over the installed packages, so a file a tool wrote there in place
-fails every branch's tests, and every server imports it. Where a sandbox command
+Every test lays its patches over the installed packages, so a file a tool wrote there in place (a Forge fusion
+defaulting to the installed tree) fails every branch's tests, and every server imports it. Where a sandbox command
 cannot get a mount namespace of its own (:func:`~hyperloom.specialist.agent_sandbox.framework_protection`),
 a :class:`FrameworkGuard` takes a pristine copy of each package the first time it checks, on this host's local disk,
 and every later check compares the package with it: a file changed, removed or replaced is copied back, a file or

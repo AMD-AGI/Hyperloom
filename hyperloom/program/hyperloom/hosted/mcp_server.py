@@ -10,7 +10,7 @@ every tool, and a tool's handler receives the :class:`CallContext` of the token 
 Transport (design 4.12): ``POST /mcp`` takes one JSON-RPC request or a batch and answers ``application/json``;
 ``GET`` answers 405 because there is no server push stream; ``initialize`` answers an ``Mcp-Session-Id`` header the
 client may send back and the server never requires. JSON-RPC dispatch is the transport-independent
-``dispatch_envelope`` of the shared library.
+``dispatch_envelope`` the stdio servers use.
 
 A handler returns a string (sent as is) or a JSON value, raises :class:`ToolError` to report a failed call and
 :class:`ToolForbidden` to refuse the caller.
@@ -45,7 +45,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from hyperloom.hosted.schema_check import first_problem
-from hyperloom_common.mcp_envelope import InvalidParamsError, dispatch_envelope
+from kernelforge.utils import InvalidParamsError, dispatch_envelope
 
 logger = logging.getLogger(__name__)
 
