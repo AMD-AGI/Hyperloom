@@ -19,17 +19,28 @@ from kernelforge.evaluation.jit_rebuild import (
 )
 
 
+# Everything a forced rebuild writes into the process environment when it selects a cache for the sources.
+_SET_BY_A_REBUILD = (
+    "AITER_ROOT_DIR",
+    "AITER_JIT_DIR",
+    "AITER_REBUILD",
+    "FLYDSL_RUNTIME_CACHE_DIR",
+    "FORGE_AITER_CACHE_OWNER_PID",
+)
+
+
 @pytest.fixture(autouse=True)
-def _isolate_aiter_root_dir():
-    """Snapshot and restore ``AITER_ROOT_DIR`` around every test in this module."""
-    original = os.environ.get("AITER_ROOT_DIR")
+def _isolate_rebuild_environment():
+    """Put back what a forced rebuild sets, after every test in this module, so that no later test inherits it."""
+    saved = {key: os.environ.get(key) for key in _SET_BY_A_REBUILD}
     try:
         yield
     finally:
-        if original is None:
-            os.environ.pop("AITER_ROOT_DIR", None)
-        else:
-            os.environ["AITER_ROOT_DIR"] = original
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def test_aiter_cpp_kernel_selects_source_hash_cache(tmp_path, monkeypatch):

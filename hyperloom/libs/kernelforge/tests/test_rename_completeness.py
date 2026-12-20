@@ -20,13 +20,13 @@ _COLLAPSE_PATTERN = re.compile(r"\bforge_llm\b|\bforge_gemm_tune\b")
 
 _COLLAPSE_ALLOWED: tuple[tuple[str, str, str], ...] = (
     (
-        "src/kernelforge/workflows/gemm_tune/tune_robustness.py",
+        "hyperloom/libs/kernelforge/workflows/gemm_tune/tune_robustness.py",
         r"~/\.forge_gemm_tune/",
         "A user-home cache directory, not a module path. Renaming it would orphan "
         "every faulted-shape blocklist an operator has already accumulated.",
     ),
     (
-        "src/kernelforge/tests/test_rename_completeness.py",
+        "hyperloom/libs/kernelforge/tests/test_rename_completeness.py",
         r".",
         "This file names the old spellings in order to forbid them.",
     ),
@@ -35,7 +35,7 @@ _COLLAPSE_ALLOWED: tuple[tuple[str, str, str], ...] = (
 # Occurrences that are deliberate. Each entry is (path glob, line regex, why).
 _ALLOWED: tuple[tuple[str, str, str], ...] = (
     (
-        "src/kernelforge/tests/test_rename_completeness.py",
+        "hyperloom/libs/kernelforge/tests/test_rename_completeness.py",
         r".",
         "This file names the old spellings in order to forbid them.",
     ),
@@ -49,7 +49,7 @@ _FELLOW_PATTERN = re.compile(r"fellow", re.IGNORECASE)
 # so nothing outside a historical record may name it.
 _FELLOW_ALLOWED: tuple[tuple[str, str, str], ...] = (
     (
-        "src/kernelforge/knowledge/local_wiki/resources/*.md",
+        "hyperloom/libs/kernelforge/knowledge/local_wiki/resources/*.md",
         r"(?i)fellow",
         "Knowledge-base records of campaigns that really did run under the old "
         "vocabulary. The P2 rule stands: paths and commands may be renamed, the "
@@ -62,7 +62,7 @@ _FELLOW_ALLOWED: tuple[tuple[str, str, str], ...] = (
         "undeclared option is now an exit code, which is what makes this scope safe.",
     ),
     (
-        "src/kernelforge/tests/test_rename_completeness.py",
+        "hyperloom/libs/kernelforge/tests/test_rename_completeness.py",
         r".",
         "This file names the old spelling in order to forbid it.",
     ),
@@ -77,11 +77,11 @@ _LLM_PATTERN = re.compile(r"\bkernelforge[./]llm\b")
 _LLM_ALLOWED: tuple[tuple[str, str, str], ...] = (
     (
         ".claude/skills/review-pr/rules.md",
-        r"src/kernelforge/llm/gateway\.py",
+        r"hyperloom/libs/kernelforge/llm/gateway\.py",
         "A review rule's record of what an earlier PR added, cited at the path it had then.",
     ),
     (
-        "src/kernelforge/tests/test_rename_completeness.py",
+        "hyperloom/libs/kernelforge/tests/test_rename_completeness.py",
         r".",
         "This file names the old spelling in order to forbid it.",
     ),
