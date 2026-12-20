@@ -523,8 +523,6 @@ extend-exclude = [
     "build",
     ".venv",
     "InferenceX",
-    # The engine's folder, when a checkout is there: its own repository lints it.
-    "arbor",
     # Local-wiki resources and example drivers are not source whose style this
     # repository owns.
     "hyperloom/libs/kernelforge/examples",

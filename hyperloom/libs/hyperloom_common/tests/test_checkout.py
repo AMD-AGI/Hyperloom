@@ -138,6 +138,17 @@ def test_no_folder_of_examples_is_a_folder_of_packages(tmp_path: Path, folder: s
     assert package_roots(tree) == (tree / "hyperloom" / "libs",)
 
 
+def test_a_folder_that_holds_other_packages_is_no_folder_of_the_app_s(tmp_path: Path) -> None:
+    # The engine's folder holds the engine's package and a tool's folder its own: the app's packages are asked
+    # for by their names, so a process that imports the app is given neither folder.
+    tree = _checkout(tmp_path / "tree", {**IN_FRAME, "inference_suite": "hyperloom/tools/bench"})
+    _packages(tree, {"arbor": "hyperloom/campaign", "probe": "hyperloom/tools/tracer", "other": "src"})
+    frame = tree / "hyperloom"
+
+    assert package_roots(tree) == (frame / "program", frame / "libs", frame / "tools" / "bench")
+    assert import_roots(frame / "program" / "hyperloom") == package_roots(tree)
+
+
 @LAYOUTS
 def test_every_package_of_a_checkout_finds_the_checkout(tmp_path: Path, places: Mapping[str, str]) -> None:
     tree = _checkout(tmp_path / "tree", places)

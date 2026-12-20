@@ -186,6 +186,18 @@ def test_no_directory_of_examples_is_one_the_source_keeps_packages_in(tmp_path: 
     assert [source / name for name in source_packages(source)] == list(checkout.package_roots(source))
 
 
+def test_a_directory_that_holds_other_packages_is_none_the_source_keeps_the_app_s_in(tmp_path: Path) -> None:
+    source = _source(tmp_path / "source", {**_IN_FRAME, "inference_suite": "hyperloom/tools/bench"})
+    for inside in ("hyperloom/campaign/arbor", "hyperloom/tools/tracer/probe", "src/other"):
+        (source / inside).mkdir(parents=True)
+        (source / inside / "__init__.py").write_text("", encoding="utf-8")
+
+    # The module's rule again: the app's packages are asked for by name, so the engine's directory and a tool's
+    # are none the runner imports the app from.
+    assert source_packages(source) == ["hyperloom/program", "hyperloom/libs", "hyperloom/tools/bench"]
+    assert [source / name for name in source_packages(source)] == list(checkout.package_roots(source))
+
+
 def _make_tree(root: Path) -> Path:
     (root / "pkg").mkdir(parents=True)
     (root / "a.txt").write_text("alpha")

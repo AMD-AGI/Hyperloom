@@ -974,6 +974,21 @@ def test_install_sh_keeps_the_caller_s_import_path_after_its_own(tmp_path: Path)
     assert path.split(os.pathsep) == [str(tree / "hyperloom/tools"), str(tree / "hyperloom/libs"), "/opt/other"]
 
 
+def test_install_sh_takes_nothing_from_a_directory_that_holds_other_packages(tmp_path: Path) -> None:
+    # The engine's directory holds the engine's package and a tool's directory its own: the script asks for the
+    # suite and for hyperloom_common by name, so neither directory is on its import path.
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "pyproject.toml").write_text("", encoding="utf-8")
+    for inside in ("hyperloom/campaign/arbor", "hyperloom/tools/tracer/probe"):
+        (tree / inside).mkdir(parents=True)
+        (tree / inside / "__init__.py").write_text("", encoding="utf-8")
+
+    path = _import_path_of_a_copy(tree, "hyperloom/tools/bench", "hyperloom/libs")
+
+    assert path.split(os.pathsep) == [str(tree / "hyperloom/tools/bench"), str(tree / "hyperloom/libs")]
+
+
 def test_the_client_lock_s_first_lines_are_the_ones_its_published_stagings_are_keyed_by() -> None:
     # The staging's key hashes the lock's bytes, its comments included (staging_key). These two lines name a module
     # and a path. They are made again with the lock when a pin moves, and never put right to follow a move of the
