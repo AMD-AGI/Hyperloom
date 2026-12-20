@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import package_folders
-from hyperloom_common.checkout import package_roots
+from hyperloom_common.checkout import PACKAGES, package_roots
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -61,6 +61,28 @@ def test_a_package_in_a_folder_that_is_no_place_of_packages_is_not_taken(tmp_pat
 
     assert sorted(found) == [tree / "hyperloom" / "libs"]
     assert sorted(found) == sorted(package_roots(tree))
+
+
+def test_a_package_of_another_name_does_not_make_its_folder_one(tmp_path):
+    """A vendored tree below ``hyperloom`` brings a package of its own, where a package of the app could be. It
+    is none of the app's, so its folder is not one the app is imported from: the rule asks for the app's
+    packages by name, and so does this module."""
+    tree = _checkout(
+        tmp_path / "checkout",
+        "hyperloom/program/hyperloom",
+        "hyperloom/libs/hyperloom_common",
+        "hyperloom/campaign/engine",
+        "hyperloom/tools/tracer/tracer",
+    )
+
+    found = package_folders.package_folders(tree)
+
+    assert sorted(found) == [tree / "hyperloom" / "libs", tree / "hyperloom" / "program"]
+    assert sorted(found) == sorted(package_roots(tree))
+
+
+def test_the_names_asked_for_are_the_checkout_rule_s():
+    assert package_folders.PACKAGES == PACKAGES
 
 
 def test_the_folders_of_this_checkout_are_the_ones_the_checkout_rule_names():
