@@ -620,6 +620,10 @@ def _invalid_staged_draft(staging_root: Path) -> None:
     (draft / "driver.py").write_text("print('x')\n", encoding="utf-8")
 
 
+def _newest_mtime(root: Path) -> float:
+    return max(path.stat().st_mtime for path in (root, *root.rglob("*")))
+
+
 def test_hookless_resume_republication_clears_a_corrected_refusal(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -630,7 +634,15 @@ def test_hookless_resume_republication_clears_a_corrected_refusal(
     monkeypatch.setattr(session_resume, "_delay_for", lambda *_args, **_kwargs: 0.0)
 
     def _fix_on_resume(staging: Path) -> None:
-        _repair_staged_task(staging / "draft", repo)
+        draft = staging / "draft"
+        refused_at = _newest_mtime(draft)
+        _repair_staged_task(draft, repo)
+        # The publisher offers a refused draft again only when its newest mtime has moved, and a file system stamps a
+        # write with a clock that ticks every few milliseconds. Touch the repaired task until its stamp is past the
+        # refusal's, so a repair made within the refusal's own tick reads as changed.
+        while _newest_mtime(draft) <= refused_at:
+            time.sleep(0.001)
+            (draft / "task.json").touch()
 
     backend = _HooklessResumableBackend(
         lambda staging: _invalid_staged_draft(staging),
