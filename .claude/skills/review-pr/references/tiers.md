@@ -75,5 +75,5 @@ whose glob matches it (`*` crosses `/`); a path no row matches is `medium`.
 | medium | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/contributing/*` | the authoring contract agents load |
 | medium | `docs/reference/*` | the flag, variable and artifact references operators and agents look up while running a session |
 | medium | `.env.template`, `examples/skills/*`, `examples/*/SKILL.md` | copied to `.env` at install; agent skills amd/skills federates or the wheel installs (`pyproject.toml`) |
-| medium | `src/*`, `hyperloom/*` | runtime code, and the prompts and skills agents load at runtime |
+| medium | `hyperloom/*` | runtime code, and the prompts and skills agents load at runtime |
 | low | `docs/*`, `examples/*`, `*.md`, `LICENSE*`, `LICENSES/*`, `REUSE.toml`, `.gitignore`, `.editorconfig` | prose and metadata nothing executes |
