@@ -534,9 +534,8 @@ def other_node_sandboxes(
 ) -> tuple[BranchSandboxes, NodePlaces | None]:
     """``sandboxes`` with the agent of a branch placed on one of this leg's other nodes run there, and what answers
     where the next agent's branch can start and ends what a branch has on a node; ``sandboxes`` as given, and
-    ``None``, for a leg on one node
-    (:func:`~hyperloom.session.other_nodes.join_other_nodes`, which proves the nodes). Raises
-    :class:`PeersUnavailable` with the join's own words when the leg's nodes are refused as a whole."""
+    ``None``, for a leg on one node (:func:`~hyperloom.session.other_nodes.join_other_nodes`, which proves the nodes).
+    Raises :class:`PeersUnavailable` with the join's own words when the leg's nodes are refused as a whole."""
 
     from hyperloom.measure.points import CANONICAL_FILE
     from hyperloom.session.other_nodes import LegSession, NodePlaces, OtherNodesRefused, bench_reads, join_other_nodes
