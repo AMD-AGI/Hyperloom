@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.review/1",
+  "title": "review.json: a new session's review gate",
+  "description": "From arbor.host 2.35. Written when a new session reaches its review gate, in both modes: `pending` while a person's decision is awaited (REVIEW.md beside it is the document to read: the campaign, the plan before the first iteration, what it runs), `approved` or `rejected` once decided (`arbor review`, or a `review` message), and `host` or `skipped` when no review is held (the host reviewed, `component.review: \"host\"`; or a switch turned the gate off, which `by` names). No record: the session has not reached its gate. The record holds more that is Arbor's own (the files reviewed and their digests); these are the fields a launcher may rely on.",
+  "type": "object",
+  "required": ["schema", "status", "arbor"],
+  "additionalProperties": true,
+  "properties": {
+    "schema": {"const": "arbor.review/1"},
+    "status": {"enum": ["pending", "approved", "rejected", "host", "skipped"],
+               "description": "pending: a decision is awaited. approved, rejected: decided. host, skipped: no review is held, and none will come"},
+    "requested_at_iso": {"type": "string", "description": "when the review was requested, ISO 8601 UTC; absent when none was held"},
+    "decided_at_iso": {"type": "string", "description": "when it was decided, or when the gate was passed without a review, ISO 8601 UTC"},
+    "by": {"type": "string", "description": "who decided; for host and skipped, what passed the gate: `host`, or the switch"},
+    "note": {"type": "string", "description": "the reviewer's note, when one was written"},
+    "changed": {"type": "array", "items": {"type": "string"},
+                "description": "the reviewed files that were edited between the request and the approval"},
+    "arbor": {"type": "object", "required": ["version", "commit"], "additionalProperties": false,
+              "properties": {"version": {"type": "string"}, "commit": {"type": ["string", "null"]}}}
+  }
+}

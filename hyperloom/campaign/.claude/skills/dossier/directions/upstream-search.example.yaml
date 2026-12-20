@@ -1,0 +1,41 @@
+# Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+# An example spec for scripts/upstream_prs.py and scripts/aiter_new_kernels.py (--spec). It is a shape to copy, never
+# a spec in a pack's place: a pack ships its own as knowledge/upstream-search.yaml, for its model, and only then does
+# the upstream look run. Replace every <...> and derive the kernel families from where part 9a and part 7 put the
+# time; re-derive them when a capture moves the ranking or the recipe changes draft.
+# Only a PR that applies to the model is kept: one naming it, one on an op only it has (model_op), or one naming a
+# family's fits, the model's serving shapes for that op.
+repos:
+  - {repo: ROCm/aiter}
+  - {repo: vllm-project/vllm, qualifier: "rocm OR aiter OR amd"}
+  - {repo: ROCm/rccl, families: [collectives]}
+  # Another vendor's work on our ops is a technique to port (`port`): an entry with `vendor:`, and that vendor's
+  # card and arch names as its qualifier. Where the tree carries that vendor's lines, they are in a file of this
+  # folder, beside this one.
+  - {repo: vllm-project/vllm, qualifier: "<their card and arch names, joined by OR>", vendor: other}
+  # ATOM deploys AITER kernels ahead of vLLM: a hit is a port to vLLM.
+  - {repo: ROCm/ATOM, other_framework: true}
+  # A framework on both vendors: its ROCm PRs are `adapt`, its PRs for the other vendor alone `port`.
+  - {repo: sgl-project/sglang, other_framework: true}
+# The model's names as PRs write them. Not a drafter's name: other models' drafters share it.
+model: [<model family>, <model name>]
+arch:
+  ours: [gfx950, mi355x]
+  other: [gfx942, mi300x]
+  # A kernel PR for these only is a technique to port: kept as `adapt` when its title names one of our ops.
+  other_vendor: [<their platform, card and arch names>]
+kernels:
+  # A family's terms find its PRs; its fits keep the ones at the model's serving shapes.
+  attention-decode:
+    terms: [decode attention, paged attention, mla decode, multi-token verify]
+    fits: [<heads per rank> heads, qlen <query rows per request>]
+  # A collective fits by its world size, not by TP8, which nearly every PR benchmarks at.
+  collectives:
+    terms: [custom all-reduce, custom allreduce, reduce-scatter, all-gather overlap]
+    fits: [8-way, world size 8]
+  moe: [fused moe, moe gemm, <the expert dtype> moe]
+  # An op only this model has keeps any PR that names it.
+  <model op>: {terms: [<its kernel names>], model_op: true}
+# Context that ranks a kept PR higher, not enough to keep one.
+shapes: [<layout, e.g. tp8>, <kv dtype>, <concurrency>]

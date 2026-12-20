@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.event/1",
+  "title": "lifecycle.jsonl: one entry of a session's journal",
+  "description": "One JSON object a line, appended. An event's own keys follow name (session_start carries arbor, the Arbor that started; keep, revert, probe and invalid carry change and metric). A host's callbacks receive the same object.",
+  "type": "object",
+  "required": ["schema", "at", "kind", "name"],
+  "properties": {
+    "schema": {"const": "arbor.event/1"},
+    "seq": {"type": "integer", "description": "the entry's line number in the journal, from 1, in every entry from arbor.host 2.6 (an entry written before has its line number for one): a host keeps the last it read as its watermark"},
+    "at": {"type": "string", "description": "when, ISO 8601 UTC"},
+    "kind": {"enum": ["chapter", "run", "conflict", "event", "event_error", "trigger", "callback", "command", "plugin"], "description": "command (from arbor.host 2.11): a launcher's command ran, arbor/commands.py: its name, form, program, rc, seconds and timed_out. plugin (from @since(plugins)): one of the campaign's plugins was told of an event, arbor/plugins.py: name is the plugin's, with point (the event), grade (listen), status (told, or failed with error), seq_of (the event's own seq) and iteration"},
+    "name": {"type": "string", "description": "the chapter, skill, conflict or event; the plugin's name in an entry of kind plugin"},
+    "iteration": {"type": ["integer", "null"]}
+  }
+}

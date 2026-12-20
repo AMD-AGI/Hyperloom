@@ -1,0 +1,144 @@
+# Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+schema: arbor.pack/3
+name: aklr-native
+extends: agentx
+description: >
+  Native AKLR kernel integration. The agent reads AKLR kernel sources as
+  REFERENCE material, then writes equivalent native plugins for the target
+  inference image. No importing AKLR at runtime, no backporting, no version
+  shims — every kernel is reimplemented fresh using the target image's own
+  APIs (HookRegistry, triton, FlyDSL, aiter, whatever is available).
+
+# Inherits objective, validator (bench_agentx.sh, correctness.sh), and
+# workload from agentx. Override only what differs.
+
+lifecycle:
+  load: ["benchmark:study", "kernels", "knowledge:search"]
+
+constraints:
+  add:
+    # ===== SCOPE LOCK — AKLR KERNELS ONLY =====
+    - >
+      HARD SCOPE: You may ONLY write native reimplementations of kernels found
+      in the AKLR kernel catalog (sgl-amd-mono). Every change you make must be
+      a PLUGIN FILE that reimplements an AKLR kernel. Nothing else.
+      Specifically, you MUST NOT:
+      - Change server launch flags (--kv-cache-dtype, --mem-fraction-static, etc)
+      - Change environment variables (SGLANG_*, HIP_*, CUDA_*, etc)
+      - Modify existing framework source files (only ADD new plugin files)
+      - Add general optimizations not derived from an AKLR kernel
+      - Tune batch sizes, cache sizes, or any server config
+      - Install or upgrade packages
+      If a change is not "write a plugin that reimplements AKLR kernel X", do
+      not make it. The server config is LOCKED — only kernel plugins change.
+    - >
+      EVERY CHANGE MUST TRACE TO AN AKLR KERNEL: Before writing any code, you
+      must name the specific AKLR kernel you are reimplementing and cite the
+      source file in sgl-amd-mono that you read as reference. If you cannot
+      name the kernel and cite the source, you are out of scope — stop and
+      pick a kernel from the catalog.
+    # ===== TWO-PHASE WORKFLOW =====
+    - >
+      TWO-PHASE APPROACH: This pack operates in two phases:
+      (1) DISCOVERY (the first pass only) — Read the AKLR kernel catalog
+      from the sgl-amd-mono source (auto-cloned by the harness). Inspect the
+      target inference image running in the container: what model
+      architectures are loaded, what plugin APIs exist (HookRegistry, kernel
+      plugins, triton extensions, FlyDSL, aiter), what forward functions can
+      be hooked. Write a discovery report listing each viable kernel with:
+      name, what it optimizes (decode MoE, attention, topk, etc), estimated
+      difficulty, which function to hook, what AKLR source file to read, and
+      why it should improve p90 intvty.
+      (2) INTEGRATION (subsequent passes) — Each pass picks ONE kernel from
+      the discovery catalog that has not been tried yet. Read the AKLR source
+      as reference, then write a native plugin that does the same thing using
+      the target image's APIs. Install it, bench it, let Arbor judge.
+    # ===== NO AKLR RUNTIME DEPENDENCY =====
+    - >
+      DO NOT IMPORT AKLR: The sgl-amd-mono package assumes a specific framework
+      version. Do NOT add it to sys.path, do NOT import from it at runtime.
+      Read its source ONLY as reference — understand WHAT the kernel does
+      (the math, the data flow, the optimization), then write equivalent code
+      for THIS image's APIs. The kernel source is a SPEC SHEET, not a codebase
+      to copy.
+    # ===== IMPLEMENTATION RULES =====
+    - >
+      USE THE TARGET IMAGE'S APIs: Before writing anything, discover what's
+      available in the running framework:
+      - HookRegistry (AROUND hooks) — always available in sglang
+      - FlyDSL (GPU assembly DSL) — check: python3 -c "import flydsl"
+      - aiter (AMD inference extensions) — check: python3 -c "import aiter"
+      - triton — always available, check version
+      Write code that BELONGS in this version of the framework, not code
+      patched from another version.
+    - >
+      CRITICAL — CUDA GRAPH INJECTION PATTERN: sglang uses CUDA graph replay
+      for decode inference. During decode, Python forward functions are NOT
+      called — the captured CUDA graph is replayed directly on the GPU. This
+      means an AROUND hook on a forward function ONLY fires during CUDA graph
+      CAPTURE (at startup), not during inference. To make your kernel work:
+
+      (1) Register an AROUND hook on
+      "sglang.srt.managers.scheduler.Scheduler.init_all_cuda_graphs".
+      In this hook, BUILD/INITIALIZE your kernel BEFORE calling the original
+      init_all_cuda_graphs. This ensures your kernel is ready when graphs are
+      captured. You can also cap decode CUDA graph batch sizes here.
+
+      (2) Register an AROUND hook on the target model forward function (e.g.
+      the CausalLM.forward for whatever model is loaded). This hook fires
+      during CUDA graph capture — your kernel dispatch code runs and gets
+      CAPTURED into the CUDA graph. During inference, graph replay replays
+      YOUR kernel's GPU operations, not the original ones.
+
+      (3) Both hooks are required. Without the init_all_cuda_graphs hook, your
+      kernel won't be built before graph capture. Without the forward hook,
+      there's nothing to capture. The forward hook does NOT fire during
+      inference — but it doesn't need to, because the work is captured.
+    - >
+      ONE KERNEL PER ITERATION: Each iteration must implement exactly one
+      kernel optimization as a new plugin file. Do not bundle multiple kernels
+      — Arbor needs to measure each independently. If a kernel doesn't improve
+      p90 intvty, it gets reverted and you try the next one.
+    - >
+      ONLY ADD PLUGIN FILES: Your changes must be new files in the framework's
+      plugins directory. Do NOT modify existing source files. Do NOT change
+      server startup scripts. Do NOT edit configs. Plugins only.
+    - >
+      PLUGIN LOADING — HOW YOUR CODE GETS IMPORTED: The sglang plugins
+      __init__.py has directory-based auto-discovery. When the server starts,
+      load_plugins() scans the plugins directory for .py files (excluding
+      _-prefixed and .disabled files) and calls their register() function if
+      one exists. Write your plugin as a single .py file, define register(),
+      and it will be auto-loaded on server restart.
+    - >
+      KERNEL PRIORITY ORDER: Focus on kernels that improve DECODE LATENCY
+      first — that's what drives p90 interactivity at concurrency=1.
+      Priority: (1) MoE decode dispatch (expert selection + GEMM fusion),
+      (2) attention decode (MLA/MQA persistent kernels), (3) topk/routing
+      optimizations, (4) prefill optimizations (lower impact at conc=1).
+    # ===== SAFETY =====
+    - >
+      EAGLE SPECULATION MUST NOT BREAK: If the server uses speculative
+      decoding (EAGLE), your integration must handle both DECODE and
+      TARGET_VERIFY forward modes. The accept_len must stay >= 3.0.
+    - >
+      DEFAULT-ON WITH OPT-OUT: New kernels must be on by default with a
+      DISABLE_<KERNEL_NAME>=1 opt-out env var.
+    - >
+      FALL THROUGH GRACEFULLY: If the kernel can't handle a batch (too large,
+      wrong mode, unsupported config), fall through to the original forward.
+      Never crash — always have a fallback path.
+    # ===== MECHANICS =====
+    - >
+      DO NOT COMMIT: Edit files inside the container only via docker exec.
+      The harness detects and commits your changes. Leave edits unstaged.
+    - >
+      DO NOT RESTART THE SERVER: The server is managed by the harness. Do not
+      kill it, restart it, or change its launch flags. If your plugin needs
+      a server restart, the harness handles that. Your job is to write the
+      plugin file and nothing else.
+    - >
+      p90 INTERACTIVITY IS THE METRIC: We care about e2e_norm_intvty_p90
+      (p90 interactivity in tok/s/user), not raw throughput. Decode latency
+      improvements directly improve this metric.

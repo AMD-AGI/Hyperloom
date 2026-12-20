@@ -1,0 +1,6 @@
+{
+  "name": "graphify",
+  "version": "1.0.0",
+  "description": "Pre-built code knowledge graphs for fast semantic navigation of large codebases inside the container. The harness keeps them current; this family teaches the agent to query them.",
+  "author": {"name": "Arbor"}
+}

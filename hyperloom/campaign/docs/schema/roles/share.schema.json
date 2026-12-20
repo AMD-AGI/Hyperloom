@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.share/3",
+  "title": "a share: some of a map's directions, for one worker",
+  "description": "What `arbor.roles deal --format share` and `arbor.directions split` write, and what a host's `component.plan` takes. The record carries no `schema` field. An empty list means nothing is left to deal.",
+  "type": "object",
+  "required": [
+    "directions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "directions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "a direction of the share",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "the direction's map id, m-<component>"
+          },
+          "kind": {
+            "enum": [
+              "increment",
+              "rewrite"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string",
+            "description": "what the direction is expected to give, or the evidence so far"
+          },
+          "rank": {
+            "type": "integer",
+            "description": "its place in the map, 1 the best"
+          },
+          "ceiling": {
+            "type": "string",
+            "description": "the most it could give, as the map states it"
+          },
+          "lane": {
+            "enum": [
+              "increment",
+              "kernel-plan",
+              "architectural",
+              "upstream"
+            ]
+          },
+          "plan": {
+            "type": "string",
+            "description": "a kernel-plan lane's plan: a file in the dossier"
+          },
+          "depends_on": {
+            "type": "array",
+            "description": "the directions it waits on; only those that travel with it are listed",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nodes": {
+            "type": "integer",
+            "description": "the nodes it needs, 1 or more"
+          },
+          "upstream": {
+            "type": "object",
+            "description": "an upstream lane's change: where it is, and the image it needs when it needs one",
+            "required": [
+              "repo",
+              "pr",
+              "commit"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "pr": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "image": {
+                "type": "string"
+              }
+            }
+          },
+          "ops": {
+            "type": "array",
+            "description": "the ops it works on",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tier": {
+            "enum": [
+              "config",
+              "framework",
+              "kernel",
+              "feature"
+            ]
+          },
+          "measured": {
+            "type": "boolean",
+            "description": "whether its ceiling comes from a profile of the served config"
+          }
+        }
+      }
+    }
+  }
+}

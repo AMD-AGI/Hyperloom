@@ -1,0 +1,111 @@
+# Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+schema: arbor.pack/3
+name: agentx-graphify
+extends: agentx
+description: >
+  AgentX with graphify: pre-built code knowledge graphs for sglang and aiter, kept
+  current after each commit. The agent uses `graphify query`, `graphify path`,
+  `graphify explain`, `graphify affected` and `graphify god-nodes` for fast semantic
+  navigation — replacing dozens of grep+read cycles with single queries.
+
+  Adds `graphify:navigate` to the lifecycle (the graphify tool reference and hunting
+  patterns) and the campaign discipline constraints.
+
+# ── Code knowledge graphs ──────────────────────────────────────────────────
+# Paths are inside the container. The harness runs `graphify update . --force`
+# at preflight and after each commit.
+graphs:
+  sglang: "/sgl-workspace/sglang/graphify-out/graph.json"
+  aiter: "/sgl-workspace/aiter/graphify-out/graph.json"
+
+# Add graphify:navigate to the base agentx lifecycle.
+lifecycle:
+  load:
+    add: ["graphify:navigate"]
+    drop: ["dossier:read", "dossier:directions", "dossier:discover", "dossier:measure", "dossier:update"]
+
+# ── Campaign discipline ───────────────────────────────────────────────────
+# These constraints are specific to graphify campaigns on serving workloads.
+# The base agentx constraints carry over via extends.
+constraints:
+  add:
+    - >
+      CODE ACCESS AND GRAPHIFY: The sglang and aiter codebases live INSIDE the
+      container. ALL commands must use `docker exec $CONTAINER bash -c '...'`.
+      Direct file paths like `/sgl-workspace/...` do not exist on the host.
+      You have pre-built code knowledge graphs for both codebases. USE THEM
+      HEAVILY — graphify lets you answer in one query what would take dozens
+      of greps. You MUST use graphify commands (query, path, explain, affected,
+      god-nodes) as your PRIMARY code navigation tool. grep is ONLY for exact
+      literal string matches (variable names, error messages, config keys).
+      Every iteration MUST include at least 3 graphify commands. Before editing
+      ANY code, run `graphify affected` on the symbol you are changing. Before
+      tracing ANY call chain, run `graphify path`. Before exploring ANY
+      subsystem, run `graphify query` or `graphify explain`.
+    - >
+      ACT FAST: Each iteration you must ship ONE concrete change. Pick the
+      highest-payoff direction and go deep on that ONE thing. Do not survey
+      every subsystem — breadth comes from running many focused iterations,
+      not from one exhaustive scan. Spend your budget implementing, not
+      cataloguing. Do not write dossiers, comparison tables, or summaries.
+      Just pick, dig, fix, ship.
+    - >
+      NO CIRCLING: Once you start investigating a subsystem, you MUST finish
+      it before looking at anything else. "Finish" means: (a) found a bug,
+      fixed it, and left the edit unstaged for the harness, or (b) confirmed
+      DEAD END and wrote why. You are FORBIDDEN from starting on subsystem A,
+      switching to B, then C. That wastes the iteration. Pick ONE. Fix or kill.
+    - >
+      CHECK BEHAVIOR, NOT JUST CODE: Before optimizing a feature, confirm it
+      is actually WORKING correctly on this platform. Code that LOOKS correct
+      can be wrong for THIS workload's actual parameters (temperature, top_p,
+      etc). Read the server logs from prior iterations at
+      `<session_root>/iter_<N>/server.log`. Grep for: "accept", "fallback",
+      "warning", "error", "temperature", "top_p". A feature that runs without
+      crashing but produces degenerate output is a bigger opportunity than one
+      that works but is slightly slow.
+    - >
+      GO DEEP — NO FLAG FLIPPING: You are in the FRAMEWORK tier. Do NOT waste
+      iterations on config changes, flag toggles, or server_flags edits.
+      Those are surface-level and rarely produce real gains. Instead, make
+      real code changes: fix kernel dispatch conditions, add missing
+      dtype/shape specializations, implement fused operators, uncomment or
+      enable disabled code paths, fix broken code paths, write custom
+      kernels. Use graphify to understand the code deeply enough to make
+      SURGICAL edits to the actual compute path. A one-line code fix that
+      unblocks a fast kernel is worth more than any config knob.
+    - >
+      HUNTING PATTERNS — where the wins hide on ROCm MI355X. Use graphify
+      for ALL of these, not grep:
+      (1) SILENTLY DISABLED FEATURES: graphify query "is_hip is_cuda gate"
+      finds code paths disabled on ROCm. Use graphify path to confirm the
+      gated code is on THIS model's serving path, then remove the gate.
+      Single-line fixes here have paid most.
+      (2) KERNEL FALLBACKS: Use graphify affected on dispatch functions to
+      find callers, then check if shape/dtype guards cause fallback to slow
+      generic kernels for THIS model's exact shapes (v_head_dim=256,
+      num_experts=65, topk=8, MXFP4). Missing tuned configs or wrong shape
+      checks are common.
+      (3) DISABLED CODE PATHS: graphify query "disabled optimization TODO
+      FIXME" to find commented-out or gated optimizations safe to enable.
+      (4) SPECULATIVE DECODING ON HIP: Read the server logs from prior
+      iterations at <session_root>/iter_<N>/server.log. Check accept_len,
+      fallback, draft, verify metrics. If spec decoding is underperforming
+      or features are silently off on HIP, that is a bigger win than any
+      kernel optimization. Use graphify to trace the spec decode paths.
+      (5) FUSED OPERATOR GAPS: Use graphify query to find where separate
+      allreduce+norm, attention+softmax, or MoE dispatch+compute could be
+      fused but are not on the HIP path.
+    - >
+      WRITE AND VALIDATE KERNELS: When you find a fused operator gap or a
+      slow kernel path, WRITE a new fused kernel (Triton or HIP). Before
+      wiring it into the serving path, microbenchmark it against the
+      existing kernel on THIS model's real shapes and dtypes. Only deploy
+      the new kernel if the microbenchmark proves it is faster. Do not
+      guess — measure first, then integrate.
+    - >
+      DO NOT COMMIT: All code changes go INSIDE the container only. Edit
+      files with docker exec. Do NOT run git add or git commit — the
+      harness detects your changes and commits them for you. Leave your
+      edits unstaged.

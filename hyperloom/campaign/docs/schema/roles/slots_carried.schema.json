@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.slots_carried/3",
+  "title": "what `arbor slots carry` prints: earlier workers' ledger records laid into a dealt order's session",
+  "description": "One JSON object on stdout, for a launcher that deals. A command's answer to the launcher, not a record between a master and a worker. A dealt worker runs in a session of its own, so what an earlier round's worker learned of a direction stays in that worker's session. Asked after `prepare` and before the worker starts, the command lays the FACT and DEAD_END records of every earlier dealt order that held one of this order's directions into the order's own ledger, first in the file. A record that was superseded where it was written (the last record the earlier orders wrote under its id is of another type) is not laid. Each laid record is as it was written, with `iteration` 0, without `retracts`, and with `carried_from`: `{order, session, iteration}`, the earlier order's id, its session's path below the master's session, and the record's iteration there. It changes no workspace and no other session. The same object is kept beside the order as `carried.json`.",
+  "type": "object",
+  "required": [
+    "schema",
+    "round",
+    "slot",
+    "order",
+    "records",
+    "from",
+    "ledger"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.slots_carried/3"
+    },
+    "round": {
+      "type": "integer",
+      "description": "the round the order was dealt in"
+    },
+    "slot": {
+      "type": "string",
+      "description": "the slot's name"
+    },
+    "order": {
+      "type": "string",
+      "description": "the dealt work order's id"
+    },
+    "records": {
+      "type": "integer",
+      "description": "how many ledger records were laid; 0 where no earlier order held one of the order's directions, or none wrote a FACT or a DEAD_END that still stands"
+    },
+    "from": {
+      "type": "array",
+      "description": "the earlier orders that gave records, by round and then by id",
+      "items": {
+        "type": "object",
+        "required": [
+          "order",
+          "round",
+          "records"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "type": "string",
+            "description": "the earlier order's id"
+          },
+          "round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "the round it was dealt in"
+          },
+          "records": {
+            "type": "integer",
+            "description": "how many of its records were laid"
+          }
+        }
+      }
+    },
+    "ledger": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the absolute path of the order's session ledger, where the records were laid; null where none was"
+    }
+  }
+}

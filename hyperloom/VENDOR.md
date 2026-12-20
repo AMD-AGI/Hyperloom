@@ -35,3 +35,15 @@ commit: 024443d751082943ded209a2b5704b76f98c9620
 from: d226993d38b86bdfa9888c9455fff222af0347f8
 tree: 1a72bf439409585e0be2b9afe2d9d77f9debed6a
 date: 2026-12-18
+
+## arbor
+
+The campaign engine: what searches for a better recipe.
+
+path: hyperloom/campaign
+source: https://github.com/AMD-AGI/Arbor
+exports: hyperloom-cut
+commit: e375e38202030514acf32b91d919d50538ed97f8
+from: 80b4a80bf9106ec13cfeb82ecaa01f689029dbae
+tree: e933e0bc75ac7a806acb6ba57c010437c781a7f9
+date: 2026-12-20

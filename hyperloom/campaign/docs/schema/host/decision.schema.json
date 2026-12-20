@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.decision/1",
+  "title": "decisions.jsonl: one line a decision, a choice an agent declared beside what came of it",
+  "description": "From arbor.host @since(decisions). Written by the harness once a pass, from the saved row and the turns' lines in account.jsonl, under the lock rule the journal has. An agent declares a choice with a line of its own in its text, CHOICE: and one JSON object; a turn that owes a kind and declares none gets a line the harness writes (declared false). No verdict reads a line, and a line that does not parse is written nowhere. The kinds are a closed list at a contract version: a reader passes over a kind it does not know, and over a key it does not know.",
+  "type": "object",
+  "required": [
+    "schema",
+    "at",
+    "iteration",
+    "turn",
+    "kind",
+    "chose",
+    "declared",
+    "outcome"
+  ],
+  "properties": {
+    "schema": {
+      "const": "arbor.decision/1"
+    },
+    "at": {
+      "type": "string",
+      "description": "when the line was written, ISO 8601 UTC"
+    },
+    "iteration": {
+      "type": "integer",
+      "description": "the iteration the decision belongs to"
+    },
+    "turn": {
+      "type": "string",
+      "description": "the label of the turn that made it: agent, server, bench, critic"
+    },
+    "kind": {
+      "type": "string",
+      "description": "workaround: what a measuring turn changed in how the server starts or is waited for, or how the bench runs, beyond what it was given. verdict: the critic's decision, which the row holds. pick: why this item was taken now. deviate: where a turn departed from its instruction, its plan or the map's order. A reader passes over a kind it does not know"
+    },
+    "subject": {
+      "type": "string",
+      "description": "what it is about: a direction's id, a lane item, server, bench"
+    },
+    "chose": {
+      "type": "string",
+      "description": "the choice, in the agent's words; none for a workaround that changed nothing; none given where the harness wrote the line for a turn that declared nothing; the critic's decision for a verdict"
+    },
+    "over": {
+      "type": "array",
+      "description": "what else was considered: [{option, why_not}]"
+    },
+    "because": {
+      "type": "string",
+      "description": "the reason, in the agent's words"
+    },
+    "evidence": {
+      "type": "array",
+      "description": "what it rests on: ledger ids, session files, dossier parts, knowledge citations"
+    },
+    "expects": {
+      "type": "object",
+      "description": "what the agent expected of it: {metric, gain_pct}, or {shows} for a probe"
+    },
+    "declared": {
+      "type": "boolean",
+      "description": "true: the agent's own line. false: the harness wrote it, and why says from what"
+    },
+    "why": {
+      "type": "string",
+      "description": "with declared false: what the harness wrote the line from. For a turn that owed a line and has none: none given, a CHOICE line that did not parse, or that the harness ended the turn or the turn was cut, so it had no chance to say it"
+    },
+    "row": {
+      "type": "string",
+      "description": "with kind verdict: the row's key that holds the decision and its reason, which this line does not copy"
+    },
+    "row_ts": {
+      "type": "number",
+      "description": "the saved row's own time, in seconds since the epoch: with iteration, which row the line belongs to. An iteration run again after a restore in place is another row, with lines of its own"
+    },
+    "outcome": {
+      "type": "object",
+      "description": "what the saved row says of the iteration: {verdict, cause, metric}, each when the row has it"
+    }
+  }
+}

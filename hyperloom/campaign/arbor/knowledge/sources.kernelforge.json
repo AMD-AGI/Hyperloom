@@ -1,0 +1,19 @@
+{
+ "sources": [
+  {"id": "kernels-reference", "kind": "dir", "path": "knowledge/kernelforge/kernels", "adapter": "markdown",
+   "policy": "copy", "licence": "MIT (KernelForge, curated copy of cd9c585)", "distribution": "public",
+   "trust": "curated", "targets": ["gfx950", "gfx942"], "scope": ["kernels", "languages"],
+   "stale": "knowledge/kernelforge/kernels/STALE.md", "behind_search": true,
+   "description": "curated KernelForge pages for the kernels skill: languages, AITER's operators, worked examples"},
+  {"id": "hardware-reference", "kind": "dir", "path": "knowledge/kernelforge/hardware", "adapter": "markdown",
+   "policy": "copy", "licence": "MIT (KernelForge's hardware knowledge base)", "distribution": "public",
+   "trust": "curated", "targets": ["gfx950", "gfx942"], "scope": ["hardware"], "behind_search": true,
+   "description": "reference pages for CDNA3 and CDNA4, for the hardware skill; its own SKILL.md holds the measured numbers"},
+  {"id": "kernelforge", "kind": "git", "url": "https://github.com/AMD-AGI/Hyperloom.git",
+   "commit": "951ff6706fad549c2d2722a0efa9bab3e2e6062f", "paths": ["src/kernelforge/knowledge"],
+   "adapter": "markdown", "policy": "copy", "licence": "MIT", "distribution": "public", "trust": "curated",
+   "targets": ["gfx950", "gfx942"], "scope": ["kernels", "languages", "hardware", "methods"],
+   "owner": "AMD-AGI (Hyperloom)",
+   "description": "KernelForge's knowledge base in Hyperloom: its wiki, store, PR knowledge and experience"}
+ ]
+}

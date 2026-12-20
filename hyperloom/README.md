@@ -12,7 +12,7 @@ The repository's top level is `docs/`, `examples/`, `scripts/` and this director
 
 | Folder | What belongs in it | Where that is today |
 | --- | --- | --- |
-| [`campaign/`](campaign/README.md) | What searches for a better recipe: the engine a session can give a branch to, and what it needs beside its code | not in this tree |
+| [`campaign/`](VENDOR.md) | What searches for a better recipe: the engine a session can give a branch to, and what it needs beside its code | a copy of the engine at one commit, which [`VENDOR.md`](VENDOR.md) names; nothing here edits it |
 | [`program/`](program/README.md) | What runs a session: its phases, its branches, its tests and its cards, on one node or several, in one job or a chain of them | here |
 | [`tools/`](tools/README.md) | What a session and an engine measure and look with: the bench, and a tracer | here: the bench, and a copy of the tracer at one commit ([`VENDOR.md`](VENDOR.md)) |
 | [`libs/`](libs/README.md) | What the others build on, and that depends on none of them: the shared helpers | here |

@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.addition/3",
+  "title": "addition.json: what a dealt worker kept, for the master's integration",
+  "description": "`<session>/workers/<order id>/addition.json`, written by `arbor slots addition` and read by the master when it takes a round in. Its paths are relative to the session. Written only when the worker kept something: in the workspace, in its served flags and environment, or (since arbor.host 2.82) in an editable package.",
+  "type": "object",
+  "required": [
+    "schema",
+    "order",
+    "round",
+    "slot",
+    "base",
+    "head",
+    "patch",
+    "base_config",
+    "config"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.addition/3"
+    },
+    "order": {
+      "type": "string",
+      "description": "the dealt work order's id"
+    },
+    "round": {
+      "type": "integer",
+      "description": "the round the order was dealt in"
+    },
+    "slot": {
+      "type": "string",
+      "description": "the slot the worker ran in"
+    },
+    "base": {
+      "type": "string",
+      "description": "the commit the slot's workspace started the order at: the round's base, applied on the image"
+    },
+    "head": {
+      "type": "string",
+      "description": "the commit the addition ends at: the tree the worker last kept (its session's kept.json), not wherever its workspace was left"
+    },
+    "patch": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the path, relative to the session, of the served files' diff from `base` to `head`; null (since arbor.host 2.82) when the worker kept nothing in the workspace and something in an editable package"
+    },
+    "base_config": {
+      "type": "object",
+      "description": "the workspace's `arbor/config.json` at `base`: the served flags and environment the worker started from"
+    },
+    "config": {
+      "type": "object",
+      "description": "the same at `head`: what the worker kept of them"
+    },
+    "left": {
+      "type": "object",
+      "required": [
+        "kept",
+        "workspace"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kept": {
+          "type": "string",
+          "description": "the commit the worker last kept, which the addition ends at"
+        },
+        "workspace": {
+          "type": "string",
+          "description": "the commit the slot's workspace was left at"
+        }
+      },
+      "description": "present when the slot's workspace was left at another tree than the kept one: a worker that was killed inside an iteration, whose change was never judged and is not in the addition"
+    },
+    "packages": {
+      "type": "array",
+      "description": "what the worker kept in each editable package it changed, each a patch of its own; an addition is one unit, its workspace part and every package's. Always written since arbor.host 2.82, empty when no package changed; a record without the key is one written before that, and reads as none",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "tree",
+          "base",
+          "head",
+          "patch"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the package's `name` in the config's `editable_packages`: what a reader matches a package by"
+          },
+          "path": {
+            "type": "string",
+            "description": "where the container that wrote this holds the package. Another container may hold it elsewhere"
+          },
+          "tree": {
+            "type": "string",
+            "description": "the tree hash of the package's baseline in the master's session: what the base's change to the package is against. A slot's own tree for the package has the same hash at its first commit, or the slot is refused"
+          },
+          "base": {
+            "type": "string",
+            "description": "the commit the slot's tree for the package started the order at: the round's base for it, applied on the slot's first commit"
+          },
+          "head": {
+            "type": "string",
+            "description": "the commit the patch ends at: the head the worker's kept.json names for the package, not wherever its tree was left"
+          },
+          "patch": {
+            "type": "string",
+            "description": "the path, relative to the session, of the package's diff from `base` to `head`, `workers/<order id>/addition-<name>.patch`"
+          },
+          "left": {
+            "type": "object",
+            "required": [
+              "kept",
+              "package"
+            ],
+            "additionalProperties": false,
+            "description": "present when the package's tree was left at another tree than the one the worker last kept (a worker killed inside an iteration): the patch still ends at the kept one",
+            "properties": {
+              "kept": {
+                "type": "string",
+                "description": "the commit the worker last kept in the package"
+              },
+              "package": {
+                "type": "string",
+                "description": "the commit the package's tree was left at"
+              }
+            }
+          },
+          "base_tree": {
+            "type": "string",
+            "description": "the tree hash of `base`: the package's tracked files as the worker started them, which is the round's kept tree for the package (the base's `kept_tree`) in any container. What the master holds the entry to. Since arbor.host 2.83"
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "description": "from @since(addition-sources): where each pinned source of the config (`pinned_sources`: a git checkout the served stack reads and the campaign does not change, outside the workspace and the editable packages) stood in the slot's container when the addition was taken. What the worker's candidate read and no patch carries. Always written, empty when the config names none; a record without the key is one written before that, or one a policy built, and reads as none. The master's integration holds each to the round's base",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "commit",
+          "clean"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the source's name in the config's `pinned_sources`"
+          },
+          "path": {
+            "type": "string",
+            "description": "where the container holds it: the config's path"
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the checkout's HEAD there; null where the path is no git checkout"
+          },
+          "clean": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "whether its tracked files are as that commit has them; null with no commit. A file git does not track is not looked at"
+          }
+        }
+      }
+    }
+  }
+}

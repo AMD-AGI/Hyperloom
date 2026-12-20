@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.message/1",
+  "title": "inbox/*.json: a message to a session",
+  "description": "From arbor.host 2.5. One file per message in <session>/inbox/, written to a temporary name and renamed (python3 -m arbor send does both). Each kind's body is the contract's messages.kinds; Arbor answers every message with a message event, and moves an answered one to inbox/done/<id>.json.",
+  "type": "object",
+  "required": ["schema", "id", "kind", "ts"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "arbor.message/1"},
+    "id": {"type": "string", "description": "the message's own, never empty: its answer names it, and a second message with it is a duplicate"},
+    "kind": {"enum": ["stop", "pause", "cancel", "note", "verdict", "deadline", "review", "conflict", "clear"]},
+    "ts": {"type": "string", "description": "when it was written, ISO 8601 UTC"},
+    "from": {"type": "string", "description": "who sends it"},
+    "expires": {"type": "string", "description": "ISO 8601 UTC (YYYY-MM-DDTHH:MM:SSZ): past it, it is answered expired"},
+    "body": {"type": "object", "description": "the kind's, as the contract's messages.kinds say"}
+  }
+}

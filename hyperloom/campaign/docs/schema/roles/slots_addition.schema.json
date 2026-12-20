@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "arbor.slots_addition/3",
+  "title": "what `arbor slots addition` prints: what the slot's worker kept for a dealt order",
+  "description": "One JSON object on stdout, for a launcher that deals. A command's answer to the launcher, not a record between a master and a worker. The command reads the slot's workspace and changes nothing in it; it writes the addition's patch and its record under the session, or neither when the worker kept nothing. Given again it answers the same.",
+  "type": "object",
+  "required": [
+    "schema",
+    "round",
+    "slot",
+    "order",
+    "addition",
+    "head",
+    "left"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "arbor.slots_addition/3"
+    },
+    "round": {
+      "type": "integer",
+      "description": "the round the order was dealt in"
+    },
+    "slot": {
+      "type": "string",
+      "description": "the slot's name"
+    },
+    "order": {
+      "type": "string",
+      "description": "the dealt work order's id"
+    },
+    "addition": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the absolute path of the addition's record (`arbor.addition/3`); null when the worker kept nothing, and no file is written then"
+    },
+    "head": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the commit the addition ends at, the tree the worker last kept; null without an addition"
+    },
+    "left": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "kept",
+            "workspace"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kept": {
+              "type": "string",
+              "description": "the commit the worker last kept, which the addition ends at"
+            },
+            "workspace": {
+              "type": "string",
+              "description": "the commit the slot's workspace was left at"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the kept commit and the workspace's when the slot's workspace was left at another tree than the kept one (a worker killed inside an iteration); else null"
+    },
+    "packages": {
+      "type": "array",
+      "description": "what the worker kept in each editable package it changed, as the record lists it, with absolute paths. Always written since arbor.host 2.82, empty when no package changed or the worker kept nothing",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "tree",
+          "base",
+          "head",
+          "patch"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the package's `name` in the config's `editable_packages`: what a reader matches a package by"
+          },
+          "path": {
+            "type": "string",
+            "description": "where the container that wrote this holds the package. Another container may hold it elsewhere"
+          },
+          "tree": {
+            "type": "string",
+            "description": "the tree hash of the package's baseline in the master's session: what the base's change to the package is against. A slot's own tree for the package has the same hash at its first commit, or the slot is refused"
+          },
+          "base": {
+            "type": "string",
+            "description": "the commit the slot's tree for the package started the order at: the round's base for it, applied on the slot's first commit"
+          },
+          "head": {
+            "type": "string",
+            "description": "the commit the patch ends at: the head the worker's kept.json names for the package, not wherever its tree was left"
+          },
+          "patch": {
+            "type": "string",
+            "description": "the absolute path of the package's diff from `base` to `head`"
+          },
+          "left": {
+            "type": "object",
+            "required": [
+              "kept",
+              "package"
+            ],
+            "additionalProperties": false,
+            "description": "present when the package's tree was left at another tree than the one the worker last kept (a worker killed inside an iteration): the patch still ends at the kept one",
+            "properties": {
+              "kept": {
+                "type": "string",
+                "description": "the commit the worker last kept in the package"
+              },
+              "package": {
+                "type": "string",
+                "description": "the commit the package's tree was left at"
+              }
+            }
+          },
+          "base_tree": {
+            "type": "string",
+            "description": "the tree hash of `base`: the package's tracked files as the worker started them, which is the round's kept tree for the package (the base's `kept_tree`) in any container. What the master holds the entry to. Since arbor.host 2.83"
+          }
+        }
+      }
+    }
+  }
+}

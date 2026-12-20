@@ -1,0 +1,6 @@
+{
+  "name": "arbor-launcher",
+  "version": "1.0.0",
+  "description": "For programs and people that launch or host Arbor (a scheduler, a cluster job, a host that runs Arbor as one of its components), and their coding agents; never loaded in a campaign. Integrate a launcher with Arbor's host interface (integrate), start and resume a run (launch), follow it (watch), send it messages (steer), take its results and send verdicts back (collect), act on how it ended (recover), and show many runs at once (dashboard). Each skill cites only what the host contract has; read the contract from the Arbor you run, python3 -m arbor interface --json.",
+  "author": {"name": "Arbor"}
+}
