@@ -123,7 +123,7 @@ The comment, broad-catch and literal checks are diff-only on purpose: the histor
 
 | Check | Fails when | Exempt |
 |-------|-----------|--------|
-| A1 Private name of another package | an added import, or attribute access through an imported name, of a private name (`_x`, not a dunder) or of a module under a private package, owned by another package unit. The units come from `.importlinter`: the root packages and every module a contract names as a layer or an independent module (`hyperloom.cli`, `hyperloom.scheduling`, ...); a module belongs to the longest unit that prefixes it, and `scripts/` is a unit of its own. The units are read from the merge base's contracts file, so a PR cannot redraw the units it is judged by, and moving `import-contracts` counts as loosening | same-unit use; dunders; third-party packages. Fix: make the name public in its owner, or move the caller there |
+| A1 Private name of another package | an added import, or attribute access through an imported name, of a private name (`_x`, not a dunder) or of a module under a private package, owned by another package unit. The units come from `.importlinter`: the root packages and every module a contract names as a layer or an independent module (`hyperloom.cli`, `hyperloom.scheduling`, `kernelforge.kernel_backends.hip`, ...); a module belongs to the longest unit that prefixes it, and `scripts/` is a unit of its own. The units are read from the merge base's contracts file, so a PR cannot redraw the units it is judged by, and moving `import-contracts` counts as loosening | same-unit use; dunders; third-party packages. Fix: make the name public in its owner, or move the caller there |
 | A8 Flag argument | a new function whose first statement is `if <flag>:` (or `if not <flag>:`, or a comparison of a two-value `Literal` parameter) with a branch ending in `return` or `raise`, where the flag is a `bool` (annotated, or defaulting to `True`/`False`) or two-value `Literal` parameter | `main`, click/typer commands (`@*.command`, `.group`, `.option`, ...), functions taking an `argparse.Namespace`. Fix: one function per value |
 | A9 Tuple return | a new function annotated to return `tuple[...]` (also `typing.Tuple`, and inside `Optional`/`Union`/`\|`) of more than `tuple-return-max-elements` (2) positions, or returning a tuple display that long | `tuple[X, ...]`; dunders (`__reduce__`), whose shape the protocol fixes. Fix: a dataclass or `NamedTuple` |
 | A10 Raw vocabulary comparison | an added `==`/`!=` against, `in` over a tuple/list/set display of, or `case` pattern of, a string that is the value of a member of exactly one `Enum` under `vocabulary-roots` (`src` and `hyperloom`), in a module that names that enum (imports or defines it), when the other side reads as a member: its `.value`, or a name whose words end like the enum's (`status` or `run_status` for `RunStatus`) | a value two enums share, or one compared in a module that never names its enum: that is another vocabulary using the same word; a comparison with raw input (`raw`, `v`, `str(x)`): that is the conversion to the member. Fix: compare with the member; convert outside input once, where it enters |
@@ -147,7 +147,7 @@ Neither number identifies a problem on its own. A long function can be one promp
 Measure rather than argue:
 
 ```bash
-radon cc -s -n C hyperloom/program/hyperloom
+radon cc -s -n C hyperloom/program/hyperloom hyperloom/libs/kernelforge
 ```
 
 Passing a trigger is not a merge blocker — it means the PR description says why, or the change splits. Passing the ceiling below is, and so is the `code-metrics` gate above.
@@ -203,16 +203,23 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 | Contract | Rule |
 |----------|------|
 | `hl-top-layers` | `hyperloom.cli` > `inspector` > `enablement` > `scheduling` > `session` > `specialist` > `repo` > `toolbox` > `blackboard` > `measure`, `rulegate` > `build_runtime`, `hosted` > `host_setup`, `sandbox` > `rounds` > `agents` > `contracts` > `roofline`, `trace_analysis`, `recipe_kb` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it, and not from another package of its own layer |
-| `common-is-leaf` | `hyperloom_common` imports nothing else from the project |
-| `hl-common-is-leaf` | `hyperloom.common` imports nothing from the project but `hyperloom_common` |
+| `kf-no-hyperloom` | `kernelforge` imports nothing from `hyperloom`; what the two packages share lives in `hyperloom_common` |
+| `kf-evaluation-foundation` | `kernelforge.evaluation` imports no kernelforge product or entry package |
+| `kf-tools-foundation` | `kernelforge.utils` imports no other kernelforge package |
+| `kf-mcp-servers-light` | the stdio MCP server module (`knowledge.pr_knowledge.mcp_server`) does not reach `agent_backends`, `cli` or the forge-loop beyond its roles, so a server starts without the agent runtime or the iteration loop |
+| `common-is-leaf` | `hyperloom_common` imports nothing else from the project: it is the floor both shipped packages stand on |
+| `hl-common-is-leaf` | `hyperloom.common` imports nothing from the project but `hyperloom_common`, `kernelforge` included |
+| `kf-backends-independent` | `kernelforge.kernel_backends.*` packages do not import each other |
+| `kf-entry-protected` | every `hyperloom` package but `hyperloom.cli` and `hyperloom.hosted` does not import `kernelforge` directly; those two are the way in |
+| `kf-public-interfaces` | `hyperloom` imports a kernelforge package only through what its `__init__` exports (or `kernelforge.workflows.forge_loop.api` for the loop), never one of its modules |
 | `is-only-common` | `inference_suite` imports nothing from the project but `hyperloom_common` |
 | `is-public-interface` | `hyperloom` imports `inference_suite` only through its public modules: the package root, `contracts`, `argv`, `golden`, `server_log` and `frameworks` |
 | `is-layers` | `inference_suite.__main__` > `cli` > `run` > `load`, `eval`, `profile` > `runtime` > `telemetry` > `compose`, `golden_lookup` > `recipe`, `parser_check`, `framework_version` > `framework_probe`, `staging` > `client_env` > `contracts`, `aiperf_patch` > `golden`, `frameworks`, `pins`, `server_log` > `argv`: a module imports only from layers below it, and not from another module of its own layer |
-| `acyclic` | no import cycle between sibling packages anywhere under `hyperloom`, `hyperloom_common` or `inference_suite` |
+| `acyclic` | no import cycle between sibling packages anywhere under `hyperloom`, `hyperloom_common`, `kernelforge` or `inference_suite` |
 
-Imports inside functions count; imports under `if TYPE_CHECKING:` and test code do not. A new top-level `hyperloom` package is added to its layer of `hl-top-layers` in the same PR.
+Imports inside functions count; imports under `if TYPE_CHECKING:` and test code do not. A new package under `kernelforge/kernel_backends/` is added to its independence list in the same PR, a new stdio MCP server module is added to the `kf-mcp-servers-light` sources, a new top-level kernelforge package or workflow under `kernelforge/workflows/` is added to the `kf-public-interfaces` list, and a new top-level `hyperloom` package is added to its layer of `hl-top-layers` and to the `kf-entry-protected` sources.
 
-`acyclic` carries no baseline of existing violations: its `ignore_imports` hold the tests globs alone. Do not add a line there to get a new import through: move the code to the layer it belongs in, or invert the dependency (pass a callable or a protocol down instead of importing up).
+One contract carries the violations that existed when the gate landed, as exact `importer -> imported` lines under `ignore_imports`: `acyclic` lists the imports that break today's cycles. The baseline only shrinks. The contract fails on an `ignore_imports` line that no longer matches an import, so a PR that removes one of those imports deletes its line in the same commit. Do not add a line to get a new import through: move the code to the layer it belongs in, or invert the dependency (pass a callable or a protocol down instead of importing up). The baseline is per module pair, so another import between two modules already listed is not caught; do not lean on that.
 
 Run it locally without installing the project:
 
@@ -238,7 +245,7 @@ Guidelines:
 
 ### Security (Bandit)
 
-Bandit scans production code (`hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/tools/bench-config-mgr/inference_suite` and `scripts/`) with `-c pyproject.toml`. Tests are excluded. The CI job is advisory (`continue-on-error`).
+Bandit scans production code (`hyperloom/libs/hyperloom_common`, `hyperloom/program/hyperloom`, `hyperloom/libs/kernelforge`, `hyperloom/tools/bench-config-mgr/inference_suite` and `scripts/`) with `-c pyproject.toml`, which keeps the shipped sample kernels out. Tests are excluded. The CI job is advisory (`continue-on-error`).
 
 - `B101` (assert) is skipped repo-wide — asserts are allowed in tests and invariants.
 - Fix medium-and-higher findings before merge; do not add new `nosec` comments without a security review comment in the PR.

@@ -61,7 +61,7 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
         "python -m hyperloom.tool\n",
     )
     assert check(root) == [
-        "SKILL.md:1: module runtime.cli is not a hyperloom module",
+        "SKILL.md:1: module runtime.cli is not a hyperloom/kernelforge module",
         "SKILL.md:2: module hyperloom.agents.example.cli is not runnable with -m",
         "SKILL.md:3: `hyperloom recover-session` is not a hyperloom command",
         "SKILL.md:4: `hyperloom optimize` is not a hyperloom command",
@@ -85,9 +85,9 @@ def test_a_module_is_found_in_each_folder_the_build_finds_packages_in(root: Path
         root,
         "python3 -m hyperloom.served --port 8787\n"
         "python -m hyperloom.agents.example.runtime.cli prepare\n"
-        "python -m hyperloom.absent.cli\n",
+        "python -m kernelforge.cli\n",
     )
-    assert check(root) == ["SKILL.md:3: module hyperloom.absent.cli is not runnable with -m"]
+    assert check(root) == ["SKILL.md:3: module kernelforge.cli is not runnable with -m"]
 
 
 def test_the_engine_s_own_skills_are_not_read(root: Path) -> None:
@@ -99,7 +99,7 @@ def test_the_engine_s_own_skills_are_not_read(root: Path) -> None:
     assert check(root) == []
     (root / "examples" / "one").mkdir(parents=True)
     (root / "examples" / "one" / "SKILL.md").write_text(theirs, encoding="utf-8")
-    assert check(root) == ["examples/one/SKILL.md:1: module arbor is not a hyperloom module"]
+    assert check(root) == ["examples/one/SKILL.md:1: module arbor is not a hyperloom/kernelforge module"]
 
 
 def test_repository_references_resolve() -> None:

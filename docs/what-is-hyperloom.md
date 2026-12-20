@@ -2,7 +2,7 @@
 myst:
   html_meta:
     "description": "Learn what Hyperloom is: an autonomous agentic system that optimizes LLM inference on AMD GPUs by running specialist agents on a tree of branches and keeping only the changes its measurements confirm."
-    "keywords": "Hyperloom, what is Hyperloom, LLM inference, AMD GPU, ROCm, agentic optimization, session, specialist, rule gate, judge, InferenceSuite"
+    "keywords": "Hyperloom, what is Hyperloom, LLM inference, AMD GPU, ROCm, agentic optimization, session, specialist, rule gate, judge, InferenceSuite, KernelForge"
 ---
 
 # What is Hyperloom?
@@ -14,7 +14,8 @@ configuration of that serving stack, and hands back one whose gain and correctne
 A session (`hyperloom run`) runs four phases. PRELUDE measures the baseline and profiles it, through
 [InferenceSuite](reference/inference-suite.md) benchmark rounds and Hyperloom's trace digest. EXPLORE runs
 specialist agents (Claude Code, Codex or the DeepSeek Harness) on a tree of branches: they change server
-arguments, environment variables, framework code and kernels. Every change is measured in a fresh
+arguments, environment variables, framework code and kernels, and may run
+[KernelForge](components/kernelforge/what-is-kernelforge.md) on a hot kernel. Every change is measured in a fresh
 sandbox, a rule gate decides what lands, an LLM judge decides which branches to grow or stop, and an integrator
 merges the changes that hold up together. FINAL validates the best candidates and chooses one, and CLOSE writes
 the reports and saves the chosen recipe to the Recipe KB when it beats the best one known for that scope.

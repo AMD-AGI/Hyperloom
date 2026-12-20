@@ -44,7 +44,8 @@ def build_specialist_env() -> dict[str, str]:
         allowed |= AGENT_CLI_SECRET_ENV_NAMES
     env = {key: value for key, value in os.environ.items() if key in allowed}
     # claude's bypassPermissions/--dangerously-skip-permissions refuses to start
-    # under root unless IS_SANDBOX=1 (SWSPLAT-42390). Set it so specialist authoring
+    # under root unless IS_SANDBOX=1 (SWSPLAT-42390). Mirror the kernel-agent
+    # forge tools (forge_fusion) so specialist authoring
     # subprocesses run on bare-root pods (non-Claw hosts) instead of crashing
     # immediately. setdefault only under root keeps the guard intact elsewhere.
     if hasattr(os, "geteuid") and os.geteuid() == 0:

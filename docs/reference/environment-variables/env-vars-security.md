@@ -44,7 +44,7 @@ deployments.
 Only an agent launched through the chooser is isolated: every specialist (the dispatcher and the
 agent runner), and what runs as a command of a branch's agent sandbox (`specialist/agent_sandbox.py`), which
 `choose_sandbox_isolation()` isolates: an autonomous branch's agent, and
-the commands a specialist runs in its leased sandbox (`specialist/dev_sandbox.py`). Agents
+the `python -m kernelforge.cli` commands a specialist runs in its leased sandbox (`specialist/dev_sandbox.py`). Agents
 started elsewhere run as the app and can read what it can, in a hosted run too:
 
 - the quantization agent (`agents/quantization/driver/runner.py`: Claude with `Bash`, or the DeepSeek Harness), which
@@ -77,8 +77,8 @@ WARNING: nothing else such a server reads is bound unless the confinement shows 
 `AgentLaunchSpec.readable` (a specialist's: the session's `MB-reference/<name>` directories, the
 directory its workload's model is served from, those model directories of its base launch and that
 `server_options.json`, the files its worktree links and its branch's own dev lease area,
-`branch-sandboxes/<branch>` of a local toolbox or the branch's `dev` directory of a hosted one, so it sees no other
-branch's lease); a GPU task gets `/dev/kfd` and `/dev/dri`. The paths
+`branch-sandboxes/<branch>` of a local toolbox or the branch's `dev` directory of a hosted one, so it applies a Forge
+patch from its lease's root and sees no other branch's lease); a GPU task gets `/dev/kfd` and `/dev/dri`. The paths
 `HYPERLOOM_BUILD_STORE` and `HYPERLOOM_BUILD_TRUST` name are masked wherever a bind would show them. The `claude` CLI
 runs there only with a login in its environment: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or
 `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token` prints one), or `CLAUDE_CODE_USE_BEDROCK=1` with `AWS_ACCESS_KEY_ID`

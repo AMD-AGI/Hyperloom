@@ -22,27 +22,14 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
-- **This release does not carry KernelForge.** **Breaking** for a script that runs it or an install line that
-  names its extras (see [Upgrade](reference/upgrade.md)). The package `kernelforge`, its command and
-  subcommands (`forge-loop`, `forge-fuse`, `gemm-tune` and the others), its pages and its examples are not in the
-  tree or the wheel, and the extras `forge` and `forge-profiling` are not offered. A session runs as before; the
-  instructions of a session with dev sandboxes no longer offer Forge. `install.sh` sets up nothing for it: it
-  makes no check that `kernelforge` imports or that `gemm-tune` is registered, installs no `rocprof-compute`,
-  none of its Python requirements and no analysis venv, holds no `pandas` version, does not read
-  `SKIP_FORGE_PROFILING`, and no longer warns when `openai_codex` does not import. PyYAML, which an installed
-  copy had through `forge`, is the extra `runtime`, and `install.sh` asks for `[llm,runtime]`. The probe the
-  contributor skills run to ask whether an upstream pull request is in a tree is `python scripts/pr_inclusion.py`.
-  Entries of the 1.3.0 release speak of KernelForge's own commands, files and variables (`kernelforge ...`,
-  `forge-loop`, `forge-fuse`, `gemm-tune`, `FORGE_*`, `KERNELFORGE_*`): they describe changes made before it left
-  the tree, and apply to nothing in this release. `KNOWLEDGE_STORE_MODE` is not read: a session's Recipe KB is the
-  KB Store's when `KB_STORE_URL` and `KB_STORE_TOKEN` are both set, and one alone is refused.
 - **The Experience KB is removed.** **Breaking** for a workspace that had one on, and for a script that calls its
   commands. A session reads and writes no Experience KB: a specialist's brief no longer lists other sessions' tests
   (the `prior` leads, and the lessons marked `prior` and `to re-verify`) or past sessions' learnings read from it,
   the learnings tool lists none of those, and CLOSE publishes no tests or learnings. The workspace's service, the
   commands `hyperloom-kb`, `hyperloom-kb-serve` and `hyperloom-kb-collect`,
   `python -m hyperloom.experience_kb_service`, the `hyperloom-kb` skill and the Python package `hyperloom_kb` are
-  gone, and `hyperloom-setup` deploys no service. A session keeps the RSI archive, the lesson pool with its own
+  gone, and `hyperloom-setup` deploys no service. `kernelforge export-runs` still writes its document of
+  runs, and nothing in this release collects it. A session keeps the RSI archive, the lesson pool with its own
   learnings, and the Recipe KB (PRELUDE's warm start and CLOSE's write-back). CLOSE's report still names the steps
   `experiences`, `learnings` and `multibranch_experiences`: each says `disabled` with the reason
   `no_experience_kb_configured`, as it did in a session with no Experience KB, and `skipped` where it did before,
@@ -204,8 +191,12 @@ it.
   and `hyperloom-run` skills are in `hyperloom/skills/`; and a checkout is
   installed again after it is updated. The inference suite's package is in
   `hyperloom/tools/bench-config-mgr/`, and the sealed runner's lock with it
-  (`hyperloom/tools/bench-config-mgr/inference_suite/runner.lock`). The import names, the commands and a wheel
-  install are unchanged. See [Upgrade](reference/upgrade.md).
+  (`hyperloom/tools/bench-config-mgr/inference_suite/runner.lock`). KernelForge's package is in
+  `hyperloom/libs/kernelforge/`, its packaged examples with it (`hyperloom/libs/kernelforge/examples/`), and
+  `hyperloom_common` is beside it in `hyperloom/libs/`. The folders that were at the top of `examples/` for a
+  session of the program (`custom-workload`, `multibranch-agent-launch` and the three demo skills) are in
+  `examples/program/`, and the help that named one of them names its new place. The import names, the commands
+  and a wheel install are unchanged. See [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.3.0 release
 
@@ -1523,7 +1514,7 @@ guide](reference/upgrade.md#upgrading-from-121) for migration steps.
   ended when its turn ends. **Breaking:** the `llm` extra requires `openai-codex` 0.173 or later (was 0.144), a Codex
   session can no longer run a command with a TTY, and a session whose Codex does not trust the guard does not start
   (`Codex would not run the command guard: ...`). See [KernelForge autonomous
-  loop](https://github.com/AMD-AGI/Hyperloom/blob/v1.3.0/docs/components/kernelforge/how-to/autonomous-loop.md).
+  loop](components/kernelforge/how-to/autonomous-loop.md).
 
 - **A cut hosted result download is copied again in the same sandbox before the test is rerun.** The host now makes up
   to 8 copies of a listed file, waiting 2, 4, 8, 16, 30, 30 and 30 s between them, within 15 minutes per file, and

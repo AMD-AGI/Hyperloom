@@ -22,12 +22,12 @@ _SPEC.loader.exec_module(report)
 _REPORT_TEXT = """Name                                  Stmts   Miss   Cover
 ----------------------------------------------------------
 hyperloom/program/hyperloom/example.py                  10      1  90.00%
-src/kernelforge/example.py                10      0 100.00%
+hyperloom/libs/kernelforge/example.py                10      0 100.00%
 ----------------------------------------------------------
 TOTAL                                    20      1  95.00%
 """
 _CONFIG = """[tool.coverage.run]
-source = ["hyperloom/program/hyperloom", "src/kernelforge"]
+source = ["hyperloom/program/hyperloom", "hyperloom/libs/kernelforge"]
 [tool.coverage.report]
 fail_under = 90
 precision = 2
@@ -82,7 +82,7 @@ def test_report_runs_once_and_defers_native_status(
         "| Tree | Line coverage (TOTAL) |\n"
         "|------|----------------------|\n"
         "| `hyperloom/program/hyperloom` | 90.00% |\n"
-        "| `src/kernelforge` | n/a |\n"
+        "| `hyperloom/libs/kernelforge` | n/a |\n"
     )
 
 
@@ -181,7 +181,7 @@ def test_report_parsers_preserve_path_spaces() -> None:
 ----------------------------------------
 C:/checkout with spaces/hyperloom/program/hyperloom/a.py 10 2 80.00%
 /venv/site-packages/hyperloom/b.py 10 1 90.00%
-src/kernelforge/a.py 10 0 100.00%
+hyperloom/libs/kernelforge/a.py 10 0 100.00%
 invalid row
 TOTAL 30 3 90.00%
 """

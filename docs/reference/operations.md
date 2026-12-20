@@ -152,7 +152,7 @@ find "$USER_DATA_PATH" -mindepth 2 -maxdepth 2 -type d -name 'MB-20??????T??????
 
 ## LLM gateway credential checks
 
-The specialists and the judge call the configured upstream
+The specialists, the judge and KernelForge call the configured upstream
 gateway directly with the credentials the session's environment names.
 
 Operational checks:

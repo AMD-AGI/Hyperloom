@@ -1,23 +1,25 @@
 ---
 myst:
     html_meta:
-        "description": "Understand who runs kernel optimization in a Hyperloom session. Covers the specialists, communication operators, trace analysis, installation and where the trace digest is written."
-        "keywords": "Hyperloom, kernel optimization, kernel execution, AMD GPU, ROCm, specialist, trace digest, collectives"
+        "description": "Understand who runs kernel optimization in a Hyperloom session. Covers the specialists and KernelForge, communication operators, trace analysis, installation and where the trace digest is written."
+        "keywords": "Hyperloom, kernel optimization, Forge, kernel execution, AMD GPU, ROCm, specialist, trace digest, collectives"
 ---
 
 # Hyperloom kernel optimization execution path
 
 Kernel work in Hyperloom is done by the agents a session runs: its
-specialists.
+specialists, with KernelForge's tools.
 Hyperloom's own part is the trace digest they read and the measurement their
 patches are judged by.
 
 ## Who runs kernel work
 
-A specialist does the kernel work itself, in its worktree, and submits a
-test. In the sandbox it leases from the toolbox it can check that a kernel
-runs first, as its prompt (`specialist/prompts.py`) tells it; what it times
-there never enters the gate. A trace reaches it through the
+A specialist runs the kernel tools itself, in the
+sandbox it leases from the toolbox: KernelForge's `forge-fuse`, `forge-loop`
+and `forge-rewrite-by-flydsl`, each as `python -m kernelforge.cli <command>`
+on a copy of its worktree, as its prompt (`specialist/prompts.py`) tells it.
+It applies the patch Forge publishes to its worktree and submits a test;
+Forge's own timings never enter the gate. A trace reaches it through the
 toolbox's `trace` tool (see [Trace analysis](#trace-analysis)).
 
 ## Communication operators
@@ -25,7 +27,9 @@ toolbox's `trace` tool (see [Trace analysis](#trace-analysis)).
 Collectives are ordinary rewrite targets. The trace digest lists a collective
 kernel in its op table (`ops.csv`) like any other op row, in the
 `Communication` category. A vendor RCCL/NCCL kernel has no rewritable source:
-the library is an opaque binary.
+the library is an opaque binary. A specialist that rewrites a collective runs
+`forge-loop --nproc-per-node N`, whose driver launches its own ranks; the
+options are in KernelForge's [CLI reference](../components/kernelforge/reference/cli.md).
 
 ## Trace analysis
 
@@ -64,14 +68,14 @@ with `hl_trace/` (the digest) beneath it.
   in doubt, not just some labels.
 - **Raw-trace fallback.** Every output names the raw trace it read. When the
   digest warns, or lacks what a reader needs, the model reading it (a
-  specialist) reads the raw trace itself.
+  specialist or Forge) reads the raw trace itself.
 
 ## Installation
 
-The trace tools are modules of the `hyperloom.trace_analysis` package, so
-`install.sh` installs them (see
-[Install Hyperloom](../install/install.md)). The agent CLI that specialists
-run on follows the credentials ([Authentication and credentials](authentication.md))
+The trace tools are modules of the `hyperloom.trace_analysis` package, and
+KernelForge ships inside the Hyperloom wheel, so `install.sh` installs both (see
+[Install Hyperloom](../install/install.md)). The agent CLI that specialists and
+Forge run on follows the credentials ([Authentication and credentials](authentication.md))
 unless `HYPERLOOM_AGENT_BACKEND` names one
 ([credential variables](environment-variables/env-vars-credentials.md)).
 

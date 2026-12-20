@@ -137,8 +137,8 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
 DOTENV_PREFIX_ALLOWLIST: tuple[str, ...] = (
     "AITER_",
     "FORGE_",
-    # FORGE_* and KERNELFORGE_* stay accepted, so that a .env written for a release that read them still loads;
-    # nothing in this tree reads them.
+    # Not covered by "FORGE_": KernelForge's own knobs (writable-state root, rewrite handshake, mori KB opt-in) are
+    # spelled KERNELFORGE_*, and now that forge ships inside this distribution an operator configures them here.
     "KERNELFORGE_",
     "HF_",
     "HYPERLOOM_",
@@ -176,7 +176,7 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV",
         "HYPERLOOM_FRAMEWORK_SOURCE_ROOTS",
         "INFERENCEX_PATH",
-        # Accepted as the two prefixes are; nothing in this tree reads it.
+        # KernelForge's writable-state root.
         "KERNELFORGE_PROJECT_ROOT",
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",

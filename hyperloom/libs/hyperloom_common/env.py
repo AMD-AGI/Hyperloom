@@ -143,6 +143,16 @@ def env_str(name: str, default: str = "") -> str:
     return raw.strip()
 
 
+def knowledge_store_mode(env: Mapping[str, str] | None = None) -> str:
+    """``$KNOWLEDGE_STORE_MODE`` stripped and lower-cased: ``local`` (the default when blank) or ``remote``."""
+    source = os.environ if env is None else env
+    raw_mode = (source.get("KNOWLEDGE_STORE_MODE") or "").strip()
+    mode = raw_mode.lower() or "local"
+    if mode not in ("local", "remote"):
+        raise EnvValueError(f"invalid KNOWLEDGE_STORE_MODE={raw_mode!r}; expected 'local' or 'remote'")
+    return mode
+
+
 def knowledge_local_root(env: Mapping[str, str] | None = None) -> Path:
     """``$KNOWLEDGE_LOCAL_ROOT``, else ``$USER_DATA_PATH/knowledge``, else ``<user cache>/hyperloom/knowledge``."""
     source = os.environ if env is None else env
@@ -161,4 +171,5 @@ __all__ = [
     "env_float",
     "env_str",
     "knowledge_local_root",
+    "knowledge_store_mode",
 ]

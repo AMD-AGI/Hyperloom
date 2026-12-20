@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The one reasoning-effort vocabulary every Hyperloom component speaks.
+"""The one reasoning-effort vocabulary Hyperloom and KernelForge both speak.
 
 Five names, because five is what the deeper surface can express. The Claude
 CLI's ``--effort`` takes ``low | medium | high | xhigh | max``; the
@@ -15,8 +15,8 @@ takes them but the Claude CLI does not know them, and there is no Claude level
 below ``low`` to project them onto, so they are not levels at all.
 
 Every component reads this one table. Two tables can disagree -- a
-``HYPERLOOM_REASONING_EFFORT=minimal`` that one component's calls accept and
-a Codex backend rejects. The projection lives here for the same
+``HYPERLOOM_REASONING_EFFORT=minimal`` that Hyperloom's own calls accept and
+the Forge Codex backend rejects. The projection lives here for the same
 reason: folded inside the Codex backend only, ``max`` would reach Hyperloom's
 own chat.completions unprojected and come back a 400.
 

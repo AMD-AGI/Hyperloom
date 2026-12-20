@@ -4,7 +4,7 @@
 """Guards that the packaged install resolves extras off the installed wheel.
 
 The packaged branch of ensure_inference_optimizer() names the runtime deps by
-EXTRA (`hyperloom-inference_optimizer[llm,runtime]`) so pyproject.toml stays the
+EXTRA (`hyperloom-inference_optimizer[llm,forge]`) so pyproject.toml stays the
 single source of truth. That only holds if pip can SEE the wheel it is naming.
 
 The wheel lands via `pip install --target $REPO_ROOT`, and a --target dir is not
@@ -74,6 +74,7 @@ def _harness(target_root: Path) -> str:
         "HYPERLOOM_PACKAGED_INSTALL=1",
         f'REPO_ROOT="{target_root}"',
         'PYTHON="$FAKE_PYTHON"',
+        _extract_func("_check_kernelforge_ready"),
         _extract_func("ensure_inference_optimizer"),
         "ensure_inference_optimizer",
     ]

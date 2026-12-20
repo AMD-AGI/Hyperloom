@@ -534,9 +534,8 @@ def other_node_sandboxes(
 ) -> tuple[BranchSandboxes, NodePlaces | None]:
     """``sandboxes`` with the agent of a branch placed on one of this leg's other nodes run there, and what answers
     where the next agent's branch can start and ends what a branch has on a node; ``sandboxes`` as given, and
-    ``None``, for a leg on one node
-    (:func:`~hyperloom.session.other_nodes.join_other_nodes`, which proves the nodes). Raises
-    :class:`PeersUnavailable` with the join's own words when the leg's nodes are refused as a whole."""
+    ``None``, for a leg on one node (:func:`~hyperloom.session.other_nodes.join_other_nodes`, which proves the nodes).
+    Raises :class:`PeersUnavailable` with the join's own words when the leg's nodes are refused as a whole."""
 
     from hyperloom.measure.points import CANONICAL_FILE
     from hyperloom.session.other_nodes import LegSession, NodePlaces, OtherNodesRefused, bench_reads, join_other_nodes
@@ -878,7 +877,7 @@ def specialist_env(workload: Workload, backend: AgentBackend) -> dict[str, str]:
 
 
 def _specialist_role(wiring: SessionWiring) -> str:
-    """The specialist's role, with the dev leases the session lends."""
+    """Describe the actual dev lease policy, including whether a test can interrupt Forge."""
     from hyperloom.specialist.prompts import RoleServer, role_prompt
 
     setup = wiring.setup
@@ -893,6 +892,7 @@ def _specialist_role(wiring: SessionWiring) -> str:
             setup.layout.toolbox,
             torch_profiled(framework),
             wiring.measurement.pins,
+            shared_card=limits.shared if limits else False,
         ),
         dev_leases=limits.cap if limits else 0,
         native=wiring.native,

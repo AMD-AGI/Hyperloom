@@ -192,7 +192,7 @@ def _resolve_lock_sweep_dirs(aiter_jit_dir: Path | None, unreadable: list[str] |
         candidates.extend(Path(path) for path in AITER_CPP_BUILD_PROBE_PATHS)
 
     if aiter_root and os.environ.get("AITER_JIT_DIR", ""):
-        # Both variables set: a private attempt.
+        # Forge sets both variables for a private attempt.
         return _dedupe_existing_dirs([*candidates, *_runtime_jit_dirs()], unreadable)
     override = os.environ.get("HYPERLOOM_AITER_JIT_DIR", "").strip()
     if override:

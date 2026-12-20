@@ -29,15 +29,16 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 def _excluded_package_patterns(cfg: dict) -> list[str]:
     """The packages.find exclude patterns that keep a tree out of the wheel.
 
-    Patterns naming a shipped package-data *subtree* are dropped: a tree of
-    .py reference files that must not become importable modules can still
-    ship as package data.
+    Patterns naming a shipped package-data *subtree* are dropped. KernelForge's
+    example and local-wiki trees contain .py reference files that must not
+    become importable modules, but those files still ship as package data.
 
     The skip is keyed on the subtree the globs actually name (for example,
-    a package ``pkg`` + ``examples/**/*`` -> ``pkg.examples``), not on the
-    package-data key alone.
-    A bare ``startswith("pkg.")`` would also swallow a ``pkg.tests``
-    exclusion, narrowing this check while the exclude list widened.
+    ``kernelforge`` + ``examples/**/*`` -> ``kernelforge.examples``), not on
+    the package-data key alone.
+    A bare ``startswith("kernelforge.")`` would also swallow a future
+    ``kernelforge.tests`` exclusion, narrowing this check while the exclude
+    list widened.
     """
     patterns = cfg["tool"]["setuptools"]["packages"]["find"].get("exclude", [])
     shipped = tuple(
@@ -134,6 +135,27 @@ def _check_data_files_are_present(cfg: dict, names: list[str]) -> list[str]:
     return errors
 
 
+#: Resource trees that must never ship empty. A ``package-data`` glob that
+#: silently matches nothing is caught above as a dead declaration, but a tree
+#: that lost all but one file would still pass -- and forge-loop running against
+#: an empty knowledge base produces no error, just worse kernels. Absorbed from
+#: KernelForge's deleted ``test_wheel_content.py``, which built its own wheel.
+_NON_EMPTY_TREES = {
+    "kernelforge/examples/": 40,
+    "kernelforge/knowledge/local_wiki/resources/": 120,
+    "kernelforge/roofline_ceiling/resources/": 1,
+}
+
+
+def _check_resource_trees_are_populated(names: list[str]) -> list[str]:
+    errors = []
+    for prefix, floor in sorted(_NON_EMPTY_TREES.items()):
+        count = sum(1 for n in names if n.startswith(prefix) and not n.endswith("/"))
+        if count < floor:
+            errors.append(f"{prefix} ships {count} files, below the floor of {floor}")
+    return errors
+
+
 def _check_license_metadata(zf: zipfile.ZipFile, names: list[str]) -> list[str]:
     metadata_name = next((n for n in names if n.endswith(".dist-info/METADATA")), None)
     if metadata_name is None:
@@ -156,6 +178,7 @@ def main() -> int:
             *_check_no_excluded_packages(cfg, names),
             *_check_declared_package_data_is_present(cfg, names),
             *_check_data_files_are_present(cfg, names),
+            *_check_resource_trees_are_populated(names),
             *_check_license_metadata(zf, names),
         ]
 

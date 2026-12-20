@@ -3,7 +3,7 @@
 
 """The ``model_providers`` overrides that point a Codex app-server at the OpenAI-compatible gateway.
 
-Hyperloom's Codex sessions build them here, from :func:`llm_config.resolve_openai_client_config`.
+Hyperloom's and Forge's Codex sessions both build them here, from :func:`llm_config.resolve_openai_client_config`.
 """
 
 from __future__ import annotations
