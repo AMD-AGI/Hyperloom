@@ -193,8 +193,10 @@ it.
   `hyperloom/tools/bench-config-mgr/`, and the sealed runner's lock with it
   (`hyperloom/tools/bench-config-mgr/inference_suite/runner.lock`). KernelForge's package is in
   `hyperloom/libs/kernelforge/`, its packaged examples with it (`hyperloom/libs/kernelforge/examples/`), and
-  `hyperloom_common` is beside it in `hyperloom/libs/`. The import names, the commands and a wheel
-  install are unchanged. See [Upgrade](reference/upgrade.md).
+  `hyperloom_common` is beside it in `hyperloom/libs/`. The folders that were at the top of `examples/` for a
+  session of the program (`custom-workload`, `multibranch-agent-launch` and the three demo skills) are in
+  `examples/program/`, and the help that named one of them names its new place. The import names, the commands
+  and a wheel install are unchanged. See [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.3.0 release
 

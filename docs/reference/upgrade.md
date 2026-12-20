@@ -455,10 +455,17 @@ file of the package by its path in a checkout has to name the new one:
 | `src/kernelforge/...`, the packaged examples (`src/kernelforge/examples/<task>/run_example.sh`) among them | `hyperloom/libs/kernelforge/...` |
 | `src/hyperloom_common/...` | `hyperloom/libs/hyperloom_common/...` |
 | `src/inference_suite/...` | `hyperloom/tools/bench-config-mgr/inference_suite/...` |
+| `examples/custom-workload/...`, `examples/multibranch-agent-launch/...`, `examples/hyperloom-qwen3-8b-3h/`, `examples/hyperloom-qwen3-14b-fp8-12h/` and `examples/hyperloom-custom-advanced/` | the same folders below `examples/program/` |
 
-The last three rows are the other packages of a checkout, which moved with it:
-their import names (`kernelforge`, `hyperloom_common`, `inference_suite`) and
-KernelForge's commands are unchanged too.
+The three rows before the last are the other packages of a checkout, which moved
+with it: their import names (`kernelforge`, `hyperloom_common`, `inference_suite`)
+and KernelForge's commands are unchanged too. The last row is the folders a
+session of the program is started with: a wheel install puts the three demo
+skills where it did, and the help that named `examples/multibranch-agent-launch`
+names `examples/program/multibranch-agent-launch`. KernelForge's three example
+folders at the top of `examples/` (`flydsl2asm-vector-add`,
+`triton2asm-vector-add`, `triton-softmax-forge-loop`) and
+`examples/skills/` stay where they were.
 
 The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. Install the checkout again after updating it (`pip install -e .`, or
