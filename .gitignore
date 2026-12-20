@@ -113,6 +113,3 @@ audit.md
 session-breakdown-change.md
 /core
 /session/
-
-# A checkout of the engine a developer puts at the root of a clone (see docs/how-to/engine-branch.md).
-/arbor/

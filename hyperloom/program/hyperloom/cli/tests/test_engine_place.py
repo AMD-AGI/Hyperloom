@@ -33,26 +33,30 @@ def _a_clone(clone: Path, package_in: str, monkeypatch: pytest.MonkeyPatch) -> N
 
 
 @pytest.mark.parametrize("package_in", ["src", "hyperloom/program"])
-def test_without_the_variable_the_engine_is_a_checkout_at_the_clone_s_root(
+def test_without_the_variable_the_engine_is_the_clone_s_own_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package_in: str
 ) -> None:
-    """A checkout of the engine is looked for in ``arbor`` at a clone's root, wherever the clone keeps the package;
-    a clone carries none of its own."""
+    """The engine is looked for in ``hyperloom/campaign`` of a clone, wherever the clone keeps the package. A
+    checkout in a folder ``arbor`` at the clone's root, where one was put while the tree held no engine, is not
+    asked."""
     monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
     clone = tmp_path / "clone"
     _a_clone(clone, package_in, monkeypatch)
-
-    with pytest.raises(engine_location.EngineNotFound, match="put a checkout in the folder arbor/"):
-        engine_location.engine_root()
-
     (clone / "arbor" / "arbor").mkdir(parents=True)
     (clone / "arbor" / "arbor" / "__main__.py").write_text("", encoding="utf-8")
-    assert engine_location.engine_root() == clone / "arbor"
+
+    with pytest.raises(engine_location.EngineNotFound, match="holds it in its folder hyperloom/campaign/"):
+        engine_location.engine_root()
+
+    held = clone / "hyperloom" / "campaign"
+    (held / "arbor").mkdir(parents=True)
+    (held / "arbor" / "__main__.py").write_text("", encoding="utf-8")
+    assert engine_location.engine_root() == held
 
 
 def test_an_installed_package_looks_for_no_engine_beside_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Where the package is installed there is no clone: an engine in a folder ``arbor`` near it is not taken, and
-    the variable is the one way."""
+    """Where the package is installed there is no clone: an engine in a folder ``hyperloom/campaign`` near it is not
+    taken, and the variable is the one way."""
     monkeypatch.delenv(engine_location.ENV_ENGINE_ROOT, raising=False)
     site = tmp_path / "lib" / "site-packages"
     module = site / "hyperloom" / "common" / "engine_location.py"
@@ -60,7 +64,8 @@ def test_an_installed_package_looks_for_no_engine_beside_it(tmp_path: Path, monk
     module.write_text("", encoding="utf-8")
     (site / "hyperloom" / "__init__.py").write_text("", encoding="utf-8")
     monkeypatch.setattr(engine_location, "__file__", str(module))
-    near = site.parent / "arbor"  # three folders above the module, where a count of folders would look
+    # Three folders above the module, where a count of folders would take a clone's root to be.
+    near = site.parent / "hyperloom" / "campaign"
     (near / "arbor").mkdir(parents=True)
     (near / "arbor" / "__main__.py").write_text("", encoding="utf-8")
 
@@ -69,7 +74,7 @@ def test_an_installed_package_looks_for_no_engine_beside_it(tmp_path: Path, monk
 
 
 def test_the_engine_s_page_names_the_contract_the_adapter_speaks() -> None:
-    """The tree carries no engine and pins none, so the page says which engine it works with by the host contract
-    the adapter speaks: the page and the adapter must name the same one."""
+    """The adapter works with any engine that serves its host contract, the tree's own or one the variable names, so
+    the page says which by that contract: the page and the adapter must name the same one."""
     page = checkout_of(Path(__file__).resolve().parents[2]) / "docs" / "how-to" / "engine-branch.md"
     assert f"host contract {CONTRACT_KEYS['interface']} or later" in page.read_text(encoding="utf-8")

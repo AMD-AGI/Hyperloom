@@ -47,8 +47,8 @@ it.
   engine ([Arbor](https://arxiv.org/abs/2606.12563), an optimizer with a loop of its own) runs inside the cards and
   the time the session gives it; every change it keeps is measured again by the session before it counts, committed
   on the branch and merged into the integration branch as a specialist's is. The word `engine` asks for the
-  engine's checkout: the one `HYPERLOOM_ENGINE_ROOT` names, else a checkout put in the folder `arbor/` at the root
-  of a clone. Hyperloom's tree and its wheel carry no engine, and a session asked for the engine where none is
+  engine: the checkout `HYPERLOOM_ENGINE_ROOT` names, else the one a clone of Hyperloom holds in its folder
+  `hyperloom/campaign`. An installed wheel carries no engine, and a session asked for the engine where none is
   found is refused as a usage error. Hyperloom
   now declares the engine's adapter itself (entry-point group `hyperloom_multibranch.component_agents`): before, no
   adapter was shipped, and an engine's checkout given as `--autonomous-agent PATH` was onboarded by a model, as any

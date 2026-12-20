@@ -12,7 +12,6 @@ inside the cards and the time the session gives it, and hands each change it kee
 it again before it counts.
 
 ```bash
-export HYPERLOOM_ENGINE_ROOT=/path/to/a/checkout/of/the/engine
 hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6 \
   --autonomous-agent engine
@@ -23,11 +22,13 @@ see [Run a Hyperloom session](run-multibranch.md).
 
 ## Asking for the engine
 
-- **The word `engine`** after `--autonomous-agent` asks for the engine. Hyperloom's tree carries none, and neither
-  does an installed wheel: the engine is a checkout of its own, found at the path `HYPERLOOM_ENGINE_ROOT` names,
-  else in the folder `arbor/` at the root of a clone of Hyperloom when you put a checkout there (git ignores that
-  folder). A session asked for the engine where none is found is refused as a usage error, before anything runs,
-  and the message says both ways.
+- **The word `engine`** after `--autonomous-agent` asks for the engine. A clone of Hyperloom holds it, in the
+  folder `hyperloom/campaign`, and a session started from a clone runs that one; `hyperloom/VENDOR.md` names the
+  commit it is a copy of. An installed wheel carries no engine.
+- **Another engine, or an engine for an installed wheel:** set `HYPERLOOM_ENGINE_ROOT` to a checkout of the
+  engine. The variable is asked first, so it also runs a session from a clone on another engine than the
+  clone's own. A session asked for the engine where none is found is refused as a usage error, before anything
+  runs, and the message says both ways.
 - **The session keeps the word,** not the path it stood for, so a session can be carried on from another checkout
   of the same commit.
 - **A path or a git URL** of an engine checkout works too, as for any `--autonomous-agent`; `URL@ref` names a ref.
@@ -41,8 +42,8 @@ see [Run a Hyperloom session](run-multibranch.md).
   under `interface`. An engine that serves an older one warns at its start and is not refused for that; a setting
   it lacks that changes what it runs still refuses the branch's start, as above.
 - **For a developer of Hyperloom:** the adapter's tests run against a stand-in for the engine. Those that also
-  hold it to a real engine run where a checkout is found (the variable, or the folder `arbor/`), and are skipped
-  otherwise.
+  hold it to a real engine run where one is found: in a clone always, against the clone's own or the one the
+  variable names. They are skipped in an installed copy with the variable unset.
 
 ## What the session does, and what the engine does
 

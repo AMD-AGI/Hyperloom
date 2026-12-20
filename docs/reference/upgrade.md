@@ -2637,8 +2637,9 @@ A session that uses none of these runs as before. Two of them every session now 
 
 * **A command:** `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
 * **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
-* **Variables:** `HYPERLOOM_ENGINE_ROOT` (the engine's checkout), `HYPERLOOM_NODES` (a file of a leg's other
-  nodes), `HYPERLOOM_LEG_UNTIL`, `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`.
+* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, in place of the clone's own),
+  `HYPERLOOM_NODES` (a file of a leg's other nodes), `HYPERLOOM_LEG_UNTIL`, `HYPERLOOM_LEG` and
+  `HYPERLOOM_LEG_BEFORE`.
   * **A node's own program signs in with what its entry names:** the program a node's line starts with is
     started without the session's credentials. A variable it needs that reads as a credential, other than the
     socket of an `ssh`'s agent, is named in that node's `client_env`; a node whose line cannot sign in fails its

@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Where the engine is: the checkout an engine branch of a session is started from.
+"""Where the engine is: the folder an engine branch of a session is started from.
 
-The engine is a directory that holds the package ``arbor``. It is the one ``$HYPERLOOM_ENGINE_ROOT`` names, else a
-checkout of the engine in the folder ``arbor`` at the root of a clone of Hyperloom. The tree carries no engine, and
-neither does an installed wheel.
+The engine is a directory that holds the package ``arbor``. It is the one ``$HYPERLOOM_ENGINE_ROOT`` names, else the
+folder ``hyperloom/campaign`` of a clone of Hyperloom, where the tree holds it. An installed wheel carries no engine:
+there the variable is the one way.
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ from pathlib import Path
 from hyperloom_common.checkout import checkout_of
 
 ENV_ENGINE_ROOT = "HYPERLOOM_ENGINE_ROOT"
-#: The folder at the root of a clone where a checkout of the engine is looked for.
-ENGINE_DIR = "arbor"
+#: The folder of a clone that holds the engine, from the clone's root.
+ENGINE_DIR = "hyperloom/campaign"
 #: The engine's package, in its checkout.
 ENGINE_PACKAGE = "arbor"
 #: The word that asks for the engine where an agent's source is given (``--autonomous-agent engine``).
@@ -30,8 +30,8 @@ class EngineNotFound(Exception):
 
 
 def engine_root(environ: Mapping[str, str] | None = None) -> Path:
-    """The engine's checkout; raises :class:`EngineNotFound` when ``$HYPERLOOM_ENGINE_ROOT`` names none, or, with the
-    variable unset, when this tree is no clone with a checkout of the engine in its folder ``arbor``."""
+    """The engine's folder; raises :class:`EngineNotFound` when ``$HYPERLOOM_ENGINE_ROOT`` names none, or, with the
+    variable unset, when this package is in no clone that holds the engine in its folder ``hyperloom/campaign``."""
     environ = os.environ if environ is None else environ
     given = environ.get(ENV_ENGINE_ROOT, "").strip()
     if given:
@@ -44,13 +44,13 @@ def engine_root(environ: Mapping[str, str] | None = None) -> Path:
     if clone is not None and is_engine(clone / ENGINE_DIR):
         return clone / ENGINE_DIR
     raise EngineNotFound(
-        f"the engine is not found: set ${ENV_ENGINE_ROOT} to a checkout of the engine, "
-        f"or put a checkout in the folder {ENGINE_DIR}/ at the root of a clone of Hyperloom"
+        f"the engine is not found: a clone of Hyperloom holds it in its folder {ENGINE_DIR}/, and an installed "
+        f"copy holds none; set ${ENV_ENGINE_ROOT} to a checkout of the engine"
     )
 
 
 def is_engine(root: Path) -> bool:
-    """Whether ``root`` is a checkout of the engine: its package can be run as a module from there."""
+    """Whether ``root`` holds the engine: its package can be run as a module from there."""
     return (root / ENGINE_PACKAGE / "__main__.py").is_file()
 
 
