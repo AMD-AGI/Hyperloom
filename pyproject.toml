@@ -310,6 +310,7 @@ source = [
     "hyperloom/libs/kernelforge",
     "hyperloom/tools/bench-config-mgr/inference_suite",
     "hyperloom/tools/ruppell/python/ruppell",
+    "hyperloom/campaign/arbor",
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
 # live-serving plumbing that is covered end-to-end rather than by unit tests.
@@ -605,6 +606,7 @@ files = [
     "hyperloom/program/hyperloom",
     "hyperloom/tools/bench-config-mgr/inference_suite",
     "hyperloom/tools/ruppell/python/ruppell",
+    "hyperloom/campaign/arbor",
 ]
 exclude = [
     ".*/tests/.*",

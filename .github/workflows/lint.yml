@@ -126,9 +126,10 @@ jobs:
           python-version: "3.11"
 
       - name: Byte-compile package sources
-        # The tracer's copy is given whole: its package, its adapters, its
-        # examples, its scripts and its tests.
-        run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/libs/kernelforge hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell
+        # The copies are given whole. The tracer's: its package, its adapters, its
+        # examples, its scripts and its tests. The engine's: its package with its
+        # tests, its packs, its skills' scripts and its evals.
+        run: python -m compileall -q hyperloom/libs/hyperloom_common hyperloom/libs/kernelforge hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell hyperloom/campaign
 
   bandit:
     name: bandit (medium+, production code)
@@ -170,7 +171,7 @@ jobs:
           # kernelforge/data out of the scan) is inert unless the config is
           # passed. B101 in the same table is already below --severity-level
           # medium, so the config changes nothing for the existing scan.
-          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/libs/kernelforge hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell scripts \
+          bandit -c pyproject.toml -r hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/libs/kernelforge hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell hyperloom/campaign scripts \
             -x "*/tests/*" -q --severity-level medium
 
       - name: Advisory notice when Bandit failed
@@ -235,7 +236,7 @@ jobs:
       - name: Mypy
         id: mypy
         continue-on-error: true
-        run: mypy hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell/python/ruppell
+        run: mypy hyperloom/libs/hyperloom_common hyperloom/program/hyperloom hyperloom/tools/bench-config-mgr/inference_suite hyperloom/tools/ruppell/python/ruppell hyperloom/campaign/arbor
 
       - name: Advisory notice when Mypy failed
         if: always() && steps.mypy.outcome == 'failure'
