@@ -142,7 +142,10 @@
     {:else if !narrator.open && latest.narration}
       <span class="muted peek">{headline(latest.narration.text)}</span>
     {/if}
-    <label class="auto" title="Narrate on open, on a phase change and when the clock has no narration to show">
+    <label
+      class="auto"
+      title="Narrate on open, on a phase change and when the clock has no narration to show; off until ticked, since each narration is a priced LLM call"
+    >
       <input type="checkbox" checked={narrator.auto} onchange={(e) => narrator.setAuto(e.currentTarget.checked)} />
       auto
     </label>
@@ -166,7 +169,9 @@
             >{/if}
         </p>
       {:else if narrator.status}
-        <p class="muted">No narration at this point of the session yet{narrator.auto ? "" : "; press refresh"}.</p>
+        <p class="muted">
+          No narration at this point of the session yet{narrator.auto ? "" : "; press refresh, or tick auto"}.
+        </p>
       {/if}
 
       {#if latest.answers.length || narrator.asking || narrator.explaining}

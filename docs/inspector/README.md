@@ -234,16 +234,17 @@ Its limits:
 
 With `--narrate` the command prints `Narrator: on, <model>` at start, and a panel above the graph summarizes the
 session at the clock: a headline and a few bullets on what runs, what just happened, what looks wrong and what is
-likely next. Without it the page has no narrator panel and asks for none. While the panel is open and `auto` is ticked it
-narrates when the panel opens, on a phase change and when the clock has no narration to show (a replay started over
-or scrubbed back), and on `refresh` at any time; the server hands back the last narration while nothing it describes
-has changed (the phase, the decisions and judge calls released, each test's and branch's state, the commits, and in
-replay the clock to five minutes). An automatic narration skipped for a call in flight, or refused by the server (the
-20 s gap), is asked again once: when that call ends, or after the wait the refusal names; a failed one is not. Below it a box takes questions, and a focus can be pinned for every narration.
-The drawer's **Explain** button asks the fixed question about the test, branch, commit, decision or judge call it
-shows; the answer lands in the panel, and typed questions stay about that item until it is removed. In replay only
-the entries written at or before the clock are shown. Narrations are kept in memory and are gone when the Inspector
-stops.
+likely next. Without it the page has no narrator panel and asks for none. It narrates on `refresh` at any time and,
+once the viewer ticks `auto` (off by default, since each narration is a priced LLM call; the page remembers the
+choice), while the panel is open: when it opens, on a phase change and when the clock has no narration to show (a
+replay started over or scrubbed back). The server hands back the last narration while nothing it describes has
+changed (the phase, the decisions and judge calls released, each test's and branch's state, the commits, and in replay
+the clock to five minutes). An automatic narration skipped for a call in flight, or refused by the server (the 20 s
+gap), is asked again once: when that call ends, or after the wait the refusal names; a failed one is not. Below it a
+box takes questions, and a focus can be pinned for every narration. The drawer's **Explain** button asks the fixed
+question about the test, branch, commit, decision or judge call it shows; the answer lands in the panel, and typed
+questions stay about that item until it is removed. In replay only the entries written at or before the clock are
+shown. Narrations are kept in memory and are gone when the Inspector stops.
 
 **Which LLM.** The narrator asks the model a `hyperloom run` session in this environment would use for its single
 questions (the judge's): the command fills what the process environment leaves unset from the checkout's `.env` and the

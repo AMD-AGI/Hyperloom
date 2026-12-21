@@ -34,7 +34,22 @@ async function armed(fetcher: typeof fetch): Promise<NarratorStore> {
 }
 
 describe("NarratorStore", () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  it("narrates automatically only once the viewer ticks auto, a choice the page remembers", async () => {
+    const { calls, fetcher } = server(ready());
+    const n = new NarratorStore(fetcher);
+    await n.refresh();
+    n.onPhase("explore");
+    n.onMissing(true);
+    await settle();
+    expect([n.open, n.auto, posts(calls)]).toEqual([true, false, []]);
+    const saved = new Map([["hyperloom-inspector.narrator", JSON.stringify({ auto: true })]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: () => {} });
+    expect(new NarratorStore(fetcher).auto).toBe(true);
+  });
   it("loads the status at start, asking again until the server answers", async () => {
     vi.useFakeTimers();
     let answers = 0;

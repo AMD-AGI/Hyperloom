@@ -20,7 +20,8 @@ interface Saved {
 }
 
 function load(): Saved {
-  const saved: Saved = { open: true, auto: true, focus: "" };
+  // Auto narration starts off: each narration is an LLM call that costs money, so the viewer opts in.
+  const saved: Saved = { open: true, auto: false, focus: "" };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Saved>;
     if (typeof raw.open === "boolean") saved.open = raw.open;
@@ -46,7 +47,7 @@ export class NarratorStore {
   /** A question sent and not answered yet, shown in the thread meanwhile. */
   asking = $state("");
   open = $state(true);
-  auto = $state(true);
+  auto = $state(false);
   focus = $state("");
   /** The item whose explanation is pending. */
   explaining = $state.raw<Explained | null>(null);
