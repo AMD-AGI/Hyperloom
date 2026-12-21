@@ -1202,7 +1202,7 @@ guide](reference/upgrade.md#upgrading-from-121) for migration steps.
   and `pull`, which are removed, keep their flags, output and default schema, and the setup skill generates the new
   command, so replace the old module path in a script or tooling of your own. The Recipe KB client is the
   `hyperloom.recipe_kb` package, and both log under their new module names. See
-  [Upgrade](reference/upgrade.md#required-the-recipe-kb-client-moved-out-of-the-optimizer).
+  [Upgrade](reference/upgrade.md#required-the-recipe-kb-client-and-the-workspaces-experience-kb-service-moved-out-of-the-optimizer).
 
 - **The trace analysis package is `hyperloom.trace_analysis`.** Its log lines name the logger
   `hyperloom.trace_analysis.<module>` instead of `hyperloom.orchestrator.trace_analysis.<module>`, and out-of-tree

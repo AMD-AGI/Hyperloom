@@ -338,6 +338,89 @@ prints nothing, builds nothing and exits 0 whatever it is given, where 1.3.0 pri
 GPU architecture, or exited 2 on another usage error. Drop it from scripts; before each test the runner still checks
 aiter's serving modules against the image's tables and builds, once per container, what that check moves aside.
 
+### Required: in a source checkout the `hyperloom` package is in `hyperloom/program/`
+
+Only a source checkout is concerned: a wheel install keeps every path it had.
+The package's folder moved from `src/hyperloom/` to
+`hyperloom/program/hyperloom/` with every file below it but the pages of the two
+skills, `hyperloom-setup` and `hyperloom-run`, which are in `hyperloom/skills/`.
+Its import name is still `hyperloom`, and the commands, their options, output
+and exit codes are unchanged. A script, image, prompt or document that names a
+file of the package by its path in a checkout has to name the new one:
+
+| Before | Now |
+|---|---|
+| `src/hyperloom/host_setup/assets/install.sh`, and the scripts beside it | `hyperloom/program/hyperloom/host_setup/assets/install.sh` |
+| `@src/hyperloom/skills/hyperloom-run/SKILL.md` | `@hyperloom/skills/hyperloom-run/SKILL.md` |
+| `src/hyperloom/skills/hyperloom-setup/SKILL.md` | `hyperloom/skills/hyperloom-setup/SKILL.md` |
+| any other `src/hyperloom/...` | `hyperloom/program/hyperloom/...` |
+| `src/kernelforge/...`, the packaged examples (`src/kernelforge/examples/<task>/run_example.sh`) among them | `hyperloom/libs/kernelforge/...` |
+| `src/hyperloom_common/...` | `hyperloom/libs/hyperloom_common/...` |
+| `src/inference_suite/...` | `hyperloom/tools/bench-config-mgr/inference_suite/...` |
+| `examples/custom-workload/...`, `examples/multibranch-agent-launch/...`, `examples/hyperloom-qwen3-8b-3h/`, `examples/hyperloom-qwen3-14b-fp8-12h/` and `examples/hyperloom-custom-advanced/` | the same folders below `examples/program/` |
+
+The three rows before the last are the other packages of a checkout, which moved
+with it: their import names (`kernelforge`, `hyperloom_common`, `inference_suite`)
+and KernelForge's commands are unchanged too. The last row is the folders a
+session of the program is started with: a wheel install puts the three demo
+skills where it did, and the help that named `examples/multibranch-agent-launch`
+names `examples/program/multibranch-agent-launch`. KernelForge's three example
+folders at the top of `examples/` (`flydsl2asm-vector-add`,
+`triton2asm-vector-add`, `triton-softmax-forge-loop`) and
+`examples/skills/` stay where they were.
+
+The old paths are gone, not forwarded: `bash` reports `No such file or
+directory`. Install the checkout again after updating it (`pip install -e .`, or
+the installer): an editable install made from the earlier tree does not find the
+packages. A checkout that is used without an install names the new folders on its
+import path: `PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr`.
+
+### Required: a launcher that tells a session its job's end handles exit code 75
+
+Nothing changes for a session that is told no time. A launcher that runs a session as a chain of scheduler jobs
+sets `HYPERLOOM_LEG_UNTIL` (Unix seconds) in each job, and must then read three new things (see
+[A session across several legs](../how-to/run-multibranch.md#a-session-across-several-legs)):
+
+* **Exit code 75** from `hyperloom run`, `hyperloom run --resume` and `hyperloom final-only`: the work is not over,
+  and `hyperloom run --resume SESSION_DIR` in the next job carries it on. A launcher that treats every non-zero
+  code as a failure would end the chain there. 0 still means the session ended in that job, its sweep included,
+  and 1 that it failed or left something behind.
+* **`stop_reason` `leg_time_exhausted` or `review_awaited`** in `MB-reports/MB-report.json`, with `final` null, and
+  **`outcome.status` `handed_over`** in `MB-reports/session_breakdown.json`, a fourth value beside `completed`,
+  `failed` and `aborted`. A reader that takes a report and no process for an ended session must look at the reason:
+  with these two, no FINAL and an empty `error`, the session has not ended. A leg whose time was over before
+  PRELUDE recorded the baseline hands nothing over: it exits 1 with `leg_time_exhausted`, an `error` that says so
+  and the status `failed`. With `review_awaited` a person decides the review before the next
+  job starts. The breakdown's `schema_version` stays `multibranch-2` and no key is added: a consumer that takes the
+  three values for all of them meets the fourth only where a launcher sets `HYPERLOOM_LEG_UNTIL`.
+* **Exit code 75 with a chosen commit:** a session that ended and chose in a leg whose time ran out before its
+  concurrency sweep was over exits 75 with its report as FINAL left it. The same resume runs the sweep alone.
+  A session that failed exits 1 there, with the points left, and the resume that runs its sweep alone exits 1 too.
+
+Name the legs too (`HYPERLOOM_LEG`, and from the second job on `HYPERLOOM_LEG_BEFORE`): the next leg then takes
+over the lock a killed leg left, where an unnamed one is refused with exit 3 until the lock file is deleted.
+
+### Required: uninstall an adapter package for the engine
+
+If an adapter package for the engine is installed beside Hyperloom, uninstall it. Hyperloom now declares the
+engine's adapter itself, under the entry-point group `hyperloom_multibranch.component_agents`, and with two adapters
+for one agent the one that runs is whichever sorts first by its name, not the newer. An installation with no such
+package has nothing to do.
+
+### Required: a reader of the report's FINAL table reads the renamed column
+
+In `MB-reports/MB-report.md`, the column `waived for the root` of FINAL's table is
+`waived (the root, or a record of another node)`: FINAL holds the root to none of the speed refusals, and a
+candidate whose value was recorded on another node to none of those that compare its cold start with that value.
+A tool that finds the column by its heading must look for the new one. `MB-report.json` keeps its keys and gains
+two, in every session whose FINAL runs: each FINAL candidate (`final.chosen` and `final.checks[].candidate`) has
+`node`, the node its value was recorded on, and `carried`, what its record is worth on the node FINAL ran on: the
+value the judgement that made the commit recorded, times that node's baseline over the baseline the value was read
+against. Both are null unless the session's baseline was measured more than once. In such a session the column
+`vs its record %` (`reproduction_pct`) is read against `carried`, and a cold start more than 5 % below it does
+not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
+unknown keys must accept both.
+
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
 The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's
@@ -424,6 +507,58 @@ same way). An install that passes `--no-deps` must now provide PyYAML and packag
 Python other than the one whose pip filled the workspace: PyYAML falls back to pure Python where its compiled
 extension does not load, and packaging is pure Python.
 
+### Recommended: `run --resume` goes on from where the session stood
+
+`hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed in six places:
+
+* **It enters at FINAL alone** when the session's EXPLORE had ended and its FINAL was cut. Before, it ran EXPLORE
+  again first, and ended at once with no FINAL when the deadline had passed; `final-only` was the way to finish
+  such a session, and still works.
+* **It is admitted over a session that closed after FINAL chose, when its concurrency sweep is still to run,** and runs the
+  sweep alone. Before, it was refused with exit 2 ("already chose in FINAL"), which a session that chose and whose
+  sweep is over still gets.
+* **It does not ask again for a review that was decided,** while the map and the dossier are unchanged. A launcher
+  that approved the same review at every resume can stop doing so.
+* **Component agents go on from what their last branches left,** with no second mapping when a branch of theirs
+  left a map or a plan to go on from; an agent that closed all it was given gets no branch. Before, the agents were
+  mapped again from the settings.
+* **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
+  minute apart. Before, it also got back the time between its last decision and the kill. A session that was
+  stopped is as before.
+* **A merge test an earlier run left with no answer is offered once more on its head.** A run that ends takes its
+  merge tests back. Before, each commit whose merge test was running then was not offered again on that
+  integration head, and waited for another merge to move the head with its gain never measured, or measured once
+  and never landed.
+
+A resume on another node than the one that measured the baseline measures the root and the integration head again
+there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
+What CLOSE hands on after such a move (the record it writes to the Recipe KB and the search tree)
+reads each recorded value over the baseline of the leg that recorded it, never over another node's.
+A branch's lead over the integration head, and how far a branch lies behind it, are read after such a move from
+the two as a pair: the branch's record, and the integration head as the session held it when that record was made,
+both carried to the latest baseline. So a branch an earlier leg recorded stands beside the head as that leg recorded
+it, and a branch of the later leg beside the head as the later node measured it again; a head an earlier leg
+recorded does not lead a head measured again on the later node by what the two nodes differ by. That is how the
+stranded leads the judge is told and the integrator tests once more are read, what a specialist that asks for its
+branch to follow the head is told, and the stranded leads of the session breakdown. The frontier score reads a
+branch's head as the session holds it now, carried to the latest baseline.
+
+A `final-only` on another node than the one that measured the session's latest baseline measures the root and the
+integration head again there too, before FINAL, so the gains it reports are over a baseline of its own node. This
+includes the node the session started on, once a resume measured the baseline elsewhere. A baseline that cannot be
+measured there ends the command with no FINAL and exit 1, and the session can still be finished or resumed. On
+another count of cards or from another base launch a `final-only` is not refused: FINAL reads its candidates
+against the baseline as it is recorded, and a WARNING says so.
+
+### Recommended: give a session with component agents the time one iteration needs
+
+A component agent's branch now opens only when the agent would have `--agent-share-minutes` (63 by default) before
+its cutoff, with three minutes counted for its start. In a shorter run of EXPLORE no component agent's branch
+opens, and the session says why (a SHARE decision, `too little time left for a component agent's branch`, and a
+WARNING). Before, the branch opened and the agent ended at once with nothing run, so the outcome of such a session
+is the same and its record is plainer. Give the session, or each leg of it, that time plus its baseline and three
+tests of the workload, or set `--agent-share-minutes 0` to open the branches whatever the time.
+
 ### Optional: give the specialists domain notes with `--reference`
 
 The specialist role prompt keeps the session's protocol and rules and no longer carries built-in ROCm, SGLang and
@@ -436,6 +571,34 @@ such notes, pass them as reference material with `--reference NAME=DIR`.
 benchmark per mode by hand. The session's `--compute-partition-mode` check is unchanged.
 
 ---
+
+### Optional: new commands, options, variables and files
+
+A session that uses none of these runs as before. Two of them every session now writes, and they say so:
+`MB-toolbox/baseline-environment.json` and the key `node` in `MB-report.json`.
+
+* **A command:** `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
+* **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
+* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, in place of the clone's own),
+  `HYPERLOOM_NODES` (a file of a leg's other nodes), `HYPERLOOM_LEG_UNTIL`, `HYPERLOOM_LEG` and
+  `HYPERLOOM_LEG_BEFORE`.
+  * **A node's own program signs in with what its entry names:** the program a node's line starts with is
+    started without the session's credentials. A variable it needs that reads as a credential, other than the
+    socket of an `ssh`'s agent, is named in that node's `client_env`; a node whose line cannot sign in fails its
+    proof when the leg starts, with the program's own words (see
+    [A session on several nodes](../how-to/run-multibranch.md#a-session-on-several-nodes)).
+* **Files in a session's directory:** `MB-flow/` (the session as a flow), `MB-scheduling/MB-alive` (the driver's
+  sign of life), `MB-final/` (FINAL's steps, made when
+  FINAL has one to keep: a new session's directory has no empty one),
+  `MB-toolbox/nodes/nodes.json` (a leg's other nodes and their proofs), `MB-toolbox/baseline-environment.json`
+  (what the baseline was measured on, the node among it; a session on this machine's own cards writes it,
+  and a resume and a `final-only` read it) and, under the agent plans,
+  `warm/openings.jsonl`. A session an earlier version wrote has none of them, and `run --resume` and `final-only`
+  refuse such a session as before; see
+  [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
+* **In reports:** a sweep's report marks each point left for want of time, and the session's flow record says how
+  many; a point's row names the node its test ran on; and each FINAL candidate in `MB-report.json` has `node`
+  and `carried`.
 
 ## Upgrading from 1.2.1
 
@@ -672,6 +835,13 @@ modules fails with `ModuleNotFoundError`.
   Coordinator's agents ran, is removed; a multi-branch specialist sweeps a
   compile-time kernel knob through the `knob_tune` analysis tool.
 
+* `hyperloom-kb-collect --mapping hyperloom-sbd-v6` exits 2 with
+  `hyperloom-kb-collect: cannot read collection mapping hyperloom-sbd-v6: ...`:
+  the mapping read an optimize session's `session_breakdown.json` and is no
+  longer shipped. A multi-branch session publishes its Experiences itself,
+  through a mapping that fingerprints a config change exactly as
+  `hyperloom-sbd-v6` did, so a change an optimize session already measured
+  lands in the same Repeat Group.
 * `workload_signature` moved from
   `hyperloom.inference_optimizer.breakdown.session_facts` to
   `hyperloom.blackboard.knowledge.breakdown`.
@@ -830,43 +1000,6 @@ The old paths are gone, not forwarded: `bash` reports `No such file or
 directory`. The modules behind the two commands are `hyperloom.host_setup.setup`
 and `hyperloom.host_setup.check`.
 
-### Required: in a source checkout the `hyperloom` package is in `hyperloom/program/`
-
-Only a source checkout is concerned: a wheel install keeps every path it had.
-The package's folder moved from `src/hyperloom/` to
-`hyperloom/program/hyperloom/` with every file below it but the pages of the two
-skills, `hyperloom-setup` and `hyperloom-run`, which are in `hyperloom/skills/`.
-Its import name is still `hyperloom`, and the commands, their options, output
-and exit codes are unchanged. A script, image, prompt or document that names a
-file of the package by its path in a checkout has to name the new one:
-
-| Before | Now |
-|---|---|
-| `src/hyperloom/host_setup/assets/install.sh`, and the scripts beside it | `hyperloom/program/hyperloom/host_setup/assets/install.sh` |
-| `@src/hyperloom/skills/hyperloom-run/SKILL.md` | `@hyperloom/skills/hyperloom-run/SKILL.md` |
-| `src/hyperloom/skills/hyperloom-setup/SKILL.md` | `hyperloom/skills/hyperloom-setup/SKILL.md` |
-| any other `src/hyperloom/...` | `hyperloom/program/hyperloom/...` |
-| `src/kernelforge/...`, the packaged examples (`src/kernelforge/examples/<task>/run_example.sh`) among them | `hyperloom/libs/kernelforge/...` |
-| `src/hyperloom_common/...` | `hyperloom/libs/hyperloom_common/...` |
-| `src/inference_suite/...` | `hyperloom/tools/bench-config-mgr/inference_suite/...` |
-| `examples/custom-workload/...`, `examples/multibranch-agent-launch/...`, `examples/hyperloom-qwen3-8b-3h/`, `examples/hyperloom-qwen3-14b-fp8-12h/` and `examples/hyperloom-custom-advanced/` | the same folders below `examples/program/` |
-
-The three rows before the last are the other packages of a checkout, which moved
-with it: their import names (`kernelforge`, `hyperloom_common`, `inference_suite`)
-and KernelForge's commands are unchanged too. The last row is the folders a
-session of the program is started with: a wheel install puts the three demo
-skills where it did, and the help that named `examples/multibranch-agent-launch`
-names `examples/program/multibranch-agent-launch`. KernelForge's three example
-folders at the top of `examples/` (`flydsl2asm-vector-add`,
-`triton2asm-vector-add`, `triton-softmax-forge-loop`) and
-`examples/skills/` stay where they were.
-
-The old paths are gone, not forwarded: `bash` reports `No such file or
-directory`. Install the checkout again after updating it (`pip install -e .`, or
-the installer): an editable install made from the earlier tree does not find the
-packages. A checkout that is used without an install names the new folders on its
-import path: `PYTHONPATH=hyperloom/program:hyperloom/libs:hyperloom/tools/bench-config-mgr`.
-
 ### Required: the multi-branch modules moved into `hyperloom`
 
 The `hyperloom_multibranch` package is gone: its modules are `hyperloom`'s, and the
@@ -904,7 +1037,7 @@ specialist children of a session a previous release started, whose command lines
 | `python -m hyperloom_multibranch.toolbox.build_setup` | `python -m hyperloom.toolbox.build_setup` |
 | `python -I -m hyperloom_common.bwrap probe` | `python -I -m hyperloom.common.isolation.bwrap probe` |
 | `hyperloom_multibranch.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` | `hyperloom.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` |
-| `hyperloom_multibranch.scheduling.settings`, `.reference`, `.layout`, `.clock`, `.manifest`, `.processes`, `.launch_isolation`, `.specialist_reach`, `.peers`, `.local_peers`, `.llm`, `.prelude_reader`, `.requests` | `hyperloom.session.settings` and the same module names under `hyperloom.session` |
+| `hyperloom_multibranch.scheduling.settings`, `.reference`, `.layout`, `.clock`, `.manifest`, `.processes`, `.launch_isolation`, `.specialist_reach`, `.peers`, `.local_peers`, `.llm`, `.experience_kb`, `.prelude_reader`, `.requests` | `hyperloom.session.settings` and the same module names under `hyperloom.session` |
 | `hyperloom_multibranch.scheduling.session_base`, `.session_image`, `.session_environment` | `hyperloom.session.base`, `.image`, `.environment`; the frozen `base_launch.json` is owned by `hyperloom.launch.frozen_base`, and `hyperloom.session.base` freezes it |
 | `hyperloom_multibranch.scheduling.roster.RosterCaps`, `.BranchKind` | `hyperloom.session.settings.RosterCaps`, `.BranchKind` |
 | `hyperloom_multibranch.cli` | `hyperloom.cli.session` |
@@ -1032,6 +1165,12 @@ from the module that defines it.
   `hyperloom.contracts.measurement`, `.intent`, `.judgement` and `.branch_log`.
   `hyperloom.contracts.build` is deleted: `CodeVersion` and `code_version` are
   in `hyperloom.session.manifest`.
+- `hyperloom_kb` keeps at the top level only `PACKAGED_DECLARATION`,
+  `load_declaration`, `LocalService`, `LocalServiceError`,
+  `ensure_local_service`, `ReadStatus`, `NoOpExperienceKB`, `RemoteClient`,
+  `RemoteClientError`, `RemoteConfig`, `RemoteExperienceKB`,
+  `RemoteReadResult` and `is_loopback`; every other name is imported from its
+  submodule (`hyperloom_kb.schema`, `.storage`, `.retrieval`, `.remote`, ...).
 - `hyperloom.toolbox.tools` exports nothing: import from `tools.base`,
   `tools.trace`, `tools.knob_tune` and `tools.upstream_pr`.
 - `agentx_enabled`, `prompt_dataset`, `request_lengths_from_data`,
@@ -1176,12 +1315,18 @@ flag is matched: the value after `--secret-key`, `--ssl-key` or
 `--license-key` is written as given. An already-masked `sk-...` value after a
 matched flag shows as `[REDACTED]`.
 
+Experience KB collection screens with the same rule table. It refuses nothing
+it accepted before but an Experience holding a Hugging Face token (below), and
+no longer refuses a credential flag or a signature with no value (`--api-key=`,
+`--api-key` at a line end or before another flag, `?sig=`), a special-token
+flag's value (`--eos-token </s>`) or an empty `*_CUSTOM_HEADERS=""`.
+
 The credential refusal at start-up does not use these new shapes: in an
 `--extra-env` pin, a base launch's env and a launch file's exports, an env value
 holding a token id (`GEN_ARGS='--pad-token-id 0 --image-token 32000'`),
-`--stop-token 2` or a signed URL is still accepted. One shape is new to both: a Hugging
-Face token (`hf_` and 30 or more letters and digits) is masked and refused as a
-declared value. What that refusal does refuse is in
+`--stop-token 2` or a signed URL is still accepted. One shape is new to all three: a Hugging
+Face token (`hf_` and 30 or more letters and digits) is masked, refused by
+collection and refused as a declared value. What that refusal does refuse is in
 [a launch's declared environment is recorded as written](#required-a-launchs-declared-environment-is-recorded-as-written).
 A base launch's arguments are no longer refused for the word after a
 `--flag=value` whose name before the `=` is not a credential's (`--token-map=x y`).
@@ -1194,6 +1339,30 @@ A base launch's arguments are no longer refused for the word after a
 - Attribution inherited from `*_CUSTOM_HEADERS` is parsed as the LLM clients
   parse those headers: a JSON list is not a header map, a JSON key with an empty
   name is skipped, and a line without a colon logs a warning.
+
+### Required: the Experience KB SDK publishes a complete Experience in one call
+
+The staged write of `hyperloom_kb` (`begin`, `decide`, `complete`, then
+`publish()`) is replaced by one call that takes a complete Experience and the
+local file of each `FileRef` it names. Out-of-tree Python that used a removed
+name fails with `ImportError` or `AttributeError`:
+
+| Old | New |
+|---|---|
+| `RemoteExperienceKB(...).begin(ExperienceStart(...))`, then `decide`, `complete` and `publish()` | build the complete `Experience` (with `FileRef`s, for example `hyperloom_kb.files.file_ref(path)`) and call `RemoteExperienceKB.publish(experience, {sha256: path})` |
+| `RemoteExperienceSession`, `SessionValue`, `hyperloom_kb.runtime.NoOpExperienceSession`, `NoOpExperienceKB.begin` | removed; `NoOpExperienceKB.publish` answers status `disabled` |
+| `RemoteExperienceKB.from_env(declaration, env)` | `RemoteExperienceKB(RemoteClient(RemoteConfig.from_env(env)), declaration)` or `hyperloom_kb.runtime.experience_kb_from_env` |
+| `RemoteExperienceKB.degraded`, `.reason`; `NoOpExperienceKB.degraded` | removed |
+| `CollectionTarget` | `enabled`, `schema_ref` and `publish(experience, files)` |
+| `KnowledgeReadService(..., trace_sink=...)`, `knowledge_read.ReadTrace` | `ReadResult.groups` |
+| `LocalRetrievalService.query(...)`, `.result(...)`, `retrieval.RetrievalResult` | `LocalRetrievalService.exact(...)`; the others are removed |
+| `storage.ExperienceStore`, `query_view.QueryViewStore` | `InMemoryExperienceStore`, `InMemoryQueryViewStore` |
+| `QueryView.to_dict`/`from_dict`, `QueryViewRef.to_dict`/`from_dict`, `RepeatGroup.from_dict`, `RepeatAnnotations.from_dict`, `RetrievalConfiguration.to_dict`/`from_dict` | removed |
+
+`QueryViewRef`, the read planner's `ReadRequest` and `QueryPlan`, and
+`RetrievalConfiguration` refuse a schema ref that is not `schema:sha256:`
+followed by 64 lowercase hex digits; `hyperloom_kb.schema.is_schema_ref` is the
+rule. A ref from `derive_schema_ref` passes.
 
 ### Required: `hyperloom_common` names moved or removed
 
@@ -1632,7 +1801,8 @@ Every `hyperloom-multibranch` command but `hosted run` and `review` now takes
 what its shell leaves unset from the checkout's `.env` and from the
 kernel-agent env file `install.sh` wrote, when there is one, as `hyperloom
 optimize` did; the shell still wins. A variable that was only in `.env` now
-takes effect: `KB_STORE_URL` and `KB_STORE_TOKEN` there start the Recipe KB; a
+takes effect: `HYPERLOOM_KB_URL` and `HYPERLOOM_KB_TOKEN` there start the
+Experience KB, `KB_STORE_URL` and `KB_STORE_TOKEN` the Recipe KB; a
 `HYPERLOOM_AGENTX` there must agree with `--workload` and a
 `HYPERLOOM_BENCHMARK_CONFIG` there is refused, as either is from the shell. Drop the `load_dotenv_no_clobber` step from launch scripts, or
 keep it: it changes nothing.
@@ -1740,7 +1910,19 @@ was not refused before, now is, before any point is measured:
 
 Sweep such a session under the release that wrote it.
 
-### Required: the Recipe KB client moved out of the optimizer
+### Required: the Recipe KB client and the workspace's Experience KB service moved out of the optimizer
+
+The workspace's Experience KB service is now run as
+`python -m hyperloom.experience_kb_service`; `python -m
+hyperloom.inference_optimizer.experience_kb_service` fails with `No module named
+hyperloom.inference_optimizer.experience_kb_service`. Its subcommands
+(`init-env`, `ensure`, `health`, `label`, `labels`, `restore`, `exclude`,
+`export`, ...), their flags and their output are unchanged, and `label` and
+`labels` still default to the `inference-recipe-v1` schema, now read from the
+packaged declaration instead of by loading the `hyperloom-sbd-v6` mapping. The setup skill
+generates the new command; replace the old module path in any script or `.env`
+tooling of your own. `mapping_schema_ref` is now `declaration_schema_ref`, and
+`MAPPING` is removed.
 
 The Recipe KB client is now the `hyperloom.recipe_kb` package:
 `hyperloom.orchestrator.knowledge.remote_recipe.client`, `.models` and
@@ -1756,8 +1938,9 @@ The Recipe KB client is now the `hyperloom.recipe_kb` package:
 written to and read from the KB Store is unchanged. Their log records now come
 from the `hyperloom.recipe_kb.client` and `hyperloom.recipe_kb.identity`
 loggers instead of `hyperloom.orchestrator.knowledge.remote_recipe.client` and
-`hyperloom.inference_optimizer.recipe_snapshot_constants`: update a logging
-filter that names the old ones.
+`hyperloom.inference_optimizer.recipe_snapshot_constants`, and the service's
+from `hyperloom.experience_kb_service`: update a logging filter that names the
+old ones.
 
 ### Required: the trace analysis package is `hyperloom.trace_analysis`
 
@@ -2118,7 +2301,7 @@ These names are removed:
 
 `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`, `DEEPSEEK_MODEL`, `HYPERLOOM_LLM_MODE` and `CLAUDE_CODE_USE_VERTEX` are no
 longer read: a setup configured only through them has no LLM credential and preflight stops. The OpenAI side (Codex in
-Hyperloom and Forge, one-shot OpenAI calls, the DeepSeek Harness) no longer borrows the Anthropic key,
+Hyperloom and Forge, one-shot OpenAI calls, the KB planner, the DeepSeek Harness) no longer borrows the Anthropic key,
 a `/Unified/v1` URL derived from `ANTHROPIC_BASE_URL` or `ANTHROPIC_CUSTOM_HEADERS`, and a Forge relay profile uses only
 its own provider's line.
 
@@ -2178,8 +2361,7 @@ a blank number means the default. Check the launchers and environment files that
 * `KNOWLEDGE_STORE_MODE`: `local` or `remote`, case-insensitive, in every reader (Hyperloom, Forge, the PR-monitor URL,
   the keep column; some treated another value as `local`). A blank `KNOWLEDGE_LOCAL_ROOT=` now means unset (in 1.2.1
   every Forge controller exited 1).
-* `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`: not read, so no value of them is
-  refused.
+* `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` (`nan` and `inf` refused too) and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`.
 * `FORGE_PREPARE_{MAX_ATTEMPTS,MAX_WALL,ATTEMPT_CAP,MIN_RETRY}` and
   `FORGE_PREFLIGHT_{CORRECTNESS_TIMEOUT,BENCH_TIMEOUT,GRAPH_TIMEOUT,DIAG_CHARS}` (read when the Forge module loads, so
   a bad value stops the command at start).
@@ -2198,7 +2380,7 @@ a blank number means the default. Check the launchers and environment files that
 ### Required: workspace, cache and install paths
 
 * A blank `USER_DATA_PATH` counts as unset everywhere.
-* An absolute `XDG_CACHE_HOME` replaces `~/.cache` for the KB and Forge state defaults, the DeepSeek and
+* An absolute `XDG_CACHE_HOME` replaces `~/.cache` for the KB and Forge state defaults, the KB spool, the DeepSeek and
   Codex homes and the GEMM script-probe cache.
 * Forge fusion source backups and serving-smoke logs move from `$USER_DATA_PATH/forge_fusion` (or `/tmp/forge_fusion`)
   to `<forge project root>/forge_fusion` (`KERNELFORGE_PROJECT_ROOT`).
@@ -2296,6 +2478,8 @@ like a credential (`HIPDNN_TOKEN_MAJOR_GQA_WMMA=1`), which 1.2.1 recorded as its
   variables as written (a name outside the published prefixes, a GPU mask, a host path, a credential):
   `close.kb_write_back` and the `Recipe KB write-back` line of `MB-report.md` carry `env_not_publishable: NAME, ...`.
   1.2.1 published the champion without that variable and reported `written`.
+* An Experience whose configuration change sets such a knob in `extra_envs` is collected into the Experience KB; it
+  was skipped as a `credential-shaped key`.
 
 ### Required: GPU masks are read the way ROCm reads them
 
@@ -2384,6 +2568,22 @@ The shipped pack also gains four `kernel_knob_llamacpp_*_rdna4` entries, the
 `knob_tune` knobs of llama.cpp on RDNA4 cards; a pack without them offers no
 such knob.
 
+### Required: the global Experience KB is removed
+
+Each workspace keeps only its local Experience KB. Drop `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN` and
+`HYPERLOOM_KB_DATABASE_URL` (the service is SQLite only; the `kb-service` extra that installed `psycopg` is gone).
+
+* `experience_kb_service push`/`pull` and `hyperloom-kb push`/`pull`/`rebind` exit 2 (`invalid choice`); the service
+  answers 404 to `POST /v1/push`, `/v1/pull`, `/v1/rebind` and `GET /v1/files/{sha256}`.
+* Export pages drop `after_id`, `next_cursor_id` and `state`; log lines drop `client_kb_id` and `client_name`;
+  `hyperloom_kb_sync_batches_total` is gone.
+* The first start migrates the database to version 2, dropping the push/pull tables and `writes` and keeping every
+  Experience, label and exclusion; Experiences pulled earlier now show in `list` and `export`. An earlier release
+  refuses the migrated database (`newer than this code's 1`).
+* `include` of an Experience a restore already let back answers `not_excluded` and adds no history entry.
+* `kernelforge export-runs` no longer writes the empty `raw-logs-not-collected.log` or a top-level `raw_logs`, and the
+  `kernelforge-v1` mapping links no raw log. Re-collecting a KernelForge Experience collected under 1.2.1 (which holds
+  that empty log) conflicts with HTTP 409 and leaves the stored one as it is.
 ### Required: a local sandbox's account options are removed
 
 A local sandbox's processes always run as the provider's own account: nothing
@@ -2438,6 +2638,8 @@ These options are rejected, the `kernelforge` ones with `No such option` and the
   tuner subprocesses on whatever the process could see; the mask confines them as well.
 * `hyperloom quantize --model-id`: drop it. The session runs on the Claude Agent SDK's default model, as it did
   without the option; a Python caller still names one with `QuantSkillRunOptions(model=...)`.
+* `hyperloom-kb-serve --seed-jsonl`: drop it, and write Experiences to the running service, for example with
+  `hyperloom-kb-collect`. The service imports nothing before it starts serving.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
@@ -2799,13 +3001,20 @@ the mode the cards are in (hosted: `multibranch.compute_partition_mode`):
   `amd-smi` cannot report are not refused.
 * With it, the session reads and writes the Recipe KB under the GPU type with
   the mode (`mi355x_cpx`), so recipes an earlier session on the same cards
-  filed under the bare GPU type are no longer among its warm-start leads.
+  filed under the bare GPU type are no longer among its warm-start leads, and
+  its Experiences and learnings carry `compute_partition_mode` and
+  `partitions`.
 
 `hyperloom enablement` measures through the same runners: on partitioned cards
 its tests fail with the same `preflight_mismatch` until it is given
 `--compute-partition-mode`, which it takes as `run` does.
 
-Sessions on whole cards need no option, and nothing changes for them.
+Sessions on whole cards need no option. For them one thing changes in what
+they recall from the Experience KB: an Experience or a learning recorded on
+partitioned cards is marked `compute_partition_mode differ`, the Experience as
+a lead to re-verify, where both read as recorded under the session's
+conditions before. Whole cards are one mode, whether a record names SPX or no
+mode.
 
 ### Required: a multi-branch test on part of a node with Node Power Management enabled needs `--allow-shared-npm-node`
 
@@ -2895,168 +3104,6 @@ rather than of the session. `--max-per-gpu-power-w GPU_ID W`, given once per car
 `--max-per-gpu-power-w W` that holds for every serving card of every test; the two-value form is a usage error
 (exit 2). Unlike there, the per-card ceiling is not checked against the total, and resuming takes neither option:
 `run --resume` keeps the budget the session started with.
-
-### Required: a launcher that tells a session its job's end handles exit code 75
-
-Nothing changes for a session that is told no time. A launcher that runs a session as a chain of scheduler jobs
-sets `HYPERLOOM_LEG_UNTIL` (Unix seconds) in each job, and must then read three new things (see
-[A session across several legs](../how-to/run-multibranch.md#a-session-across-several-legs)):
-
-* **Exit code 75** from `hyperloom run`, `hyperloom run --resume` and `hyperloom final-only`: the work is not over,
-  and `hyperloom run --resume SESSION_DIR` in the next job carries it on. A launcher that treats every non-zero
-  code as a failure would end the chain there. 0 still means the session ended in that job, its sweep included,
-  and 1 that it failed or left something behind.
-* **`stop_reason` `leg_time_exhausted` or `review_awaited`** in `MB-reports/MB-report.json`, with `final` null, and
-  **`outcome.status` `handed_over`** in `MB-reports/session_breakdown.json`, a fourth value beside `completed`,
-  `failed` and `aborted`. A reader that takes a report and no process for an ended session must look at the reason:
-  with these two, no FINAL and an empty `error`, the session has not ended. A leg whose time was over before
-  PRELUDE recorded the baseline hands nothing over: it exits 1 with `leg_time_exhausted`, an `error` that says so
-  and the status `failed`. With `review_awaited` a person decides the review before the next
-  job starts. The breakdown's `schema_version` stays `multibranch-2` and no key is added: a consumer that takes the
-  three values for all of them meets the fourth only where a launcher sets `HYPERLOOM_LEG_UNTIL`.
-* **Exit code 75 with a chosen commit:** a session that ended and chose in a leg whose time ran out before its
-  concurrency sweep was over exits 75 with its report as FINAL left it. The same resume runs the sweep alone.
-  A session that failed exits 1 there, with the points left, and the resume that runs its sweep alone exits 1 too.
-
-Name the legs too (`HYPERLOOM_LEG`, and from the second job on `HYPERLOOM_LEG_BEFORE`): the next leg then takes
-over the lock a killed leg left, where an unnamed one is refused with exit 3 until the lock file is deleted.
-
-### Required: uninstall an adapter package for the engine
-
-If an adapter package for the engine is installed beside Hyperloom, uninstall it. Hyperloom now declares the
-engine's adapter itself, under the entry-point group `hyperloom_multibranch.component_agents`, and with two adapters
-for one agent the one that runs is whichever sorts first by its name, not the newer. An installation with no such
-package has nothing to do.
-
-### Required: a reader of the report's FINAL table reads the renamed column
-
-In `MB-reports/MB-report.md`, the column `waived for the root` of FINAL's table is
-`waived (the root, or a record of another node)`: FINAL holds the root to none of the speed refusals, and a
-candidate whose value was recorded on another node to none of those that compare its cold start with that value.
-A tool that finds the column by its heading must look for the new one. `MB-report.json` keeps its keys and gains
-two, in every session whose FINAL runs: each FINAL candidate (`final.chosen` and `final.checks[].candidate`) has
-`node`, the node its value was recorded on, and `carried`, what its record is worth on the node FINAL ran on: the
-value the judgement that made the commit recorded, times that node's baseline over the baseline the value was read
-against. Both are null unless the session's baseline was measured more than once. In such a session the column
-`vs its record %` (`reproduction_pct`) is read against `carried`, and a cold start more than 5 % below it does
-not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
-unknown keys must accept both.
-
-### Required: the Experience KB is removed
-
-A session reads and writes no Experience KB, and the workspace's service and its commands are gone.
-
-A workspace that had the Experience KB on no longer has:
-
-* **In a specialist's brief:** the tests of other sessions (the `prior` leads, and the lessons marked `prior` and
-  `to re-verify`) and past sessions' learnings read from the Experience KB. The learnings tool lists none of those
-  either.
-* **At CLOSE:** the publication of the session's tests and learnings.
-* **The service and its commands:** the workspace's own service, which `hyperloom-setup` deployed and a session
-  started; the commands `hyperloom-kb`, `hyperloom-kb-serve` and `hyperloom-kb-collect`;
-  `python -m hyperloom.experience_kb_service`; and the `hyperloom-kb` skill. A script that calls one of them fails
-  (`command not found`, `No module named`), and Python that imports `hyperloom_kb` fails with `ImportError`.
-* **The collection of KernelForge's runs:** `kernelforge export-runs` still writes its document of runs, without
-  the empty `raw-logs-not-collected.log` and the top-level `raw_logs` that 1.2.1 wrote.
-  `hyperloom-kb-collect --mapping kernelforge-v1`, which collected that document, is gone with the other commands.
-
-It keeps the RSI archive, the lesson pool with the session's own learnings, which the briefs and the learnings
-tool read as before, and the Recipe KB: PRELUDE's warm start and CLOSE's write-back.
-
-A reader of CLOSE's report meets no new name or value. The steps `experiences`, `learnings` and
-`multibranch_experiences` are still named, under `close.knowledge` in `MB-reports/session_breakdown.json` and
-`exports.knowledge` in `MB-reports/MB-report.json`, and in `MB-reports/MB-report.md`. Each says `disabled` with the
-reason `no_experience_kb_configured`, as it did in a session with no Experience KB, and `skipped` where it did
-before.
-
-`HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` and `HYPERLOOM_KB_HOME` are no longer read. A session that finds
-`HYPERLOOM_KB_URL` set logs one WARNING, `HYPERLOOM_KB_URL is set and is no longer read`, and runs. Remove the
-three lines from `.env` and from launchers, and with them `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN`
-and `HYPERLOOM_KB_DATABASE_URL`, which 1.2.1 read and nothing reads now, and `LOCAL_KB_PLANNER_MODEL`,
-`LOCAL_KB_PLANNER_TIMEOUT_SECONDS` and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`, which only the Experience KB read.
-The data home a workspace stored
-(`$HYPERLOOM_KB_HOME`, or `experience-kb` under `USER_DATA_PATH`) is not read again. No option of a command
-changes.
-
-### Recommended: `run --resume` goes on from where the session stood
-
-`hyperloom run --resume SESSION_DIR` takes the same arguments. What it does with a session changed in six places:
-
-* **It enters at FINAL alone** when the session's EXPLORE had ended and its FINAL was cut. Before, it ran EXPLORE
-  again first, and ended at once with no FINAL when the deadline had passed; `final-only` was the way to finish
-  such a session, and still works.
-* **It is admitted over a session that closed after FINAL chose, when its concurrency sweep is still to run,** and runs the
-  sweep alone. Before, it was refused with exit 2 ("already chose in FINAL"), which a session that chose and whose
-  sweep is over still gets.
-* **It does not ask again for a review that was decided,** while the map and the dossier are unchanged. A launcher
-  that approved the same review at every resume can stop doing so.
-* **Component agents go on from what their last branches left,** with no second mapping when a branch of theirs
-  left a map or a plan to go on from; an agent that closed all it was given gets no branch. Before, the agents were
-  mapped again from the settings.
-* **A killed session gets back the time it was down, and at most a minute more:** its driver writes its clock a
-  minute apart. Before, it also got back the time between its last decision and the kill. A session that was
-  stopped is as before.
-* **A merge test an earlier run left with no answer is offered once more on its head.** A run that ends takes its
-  merge tests back. Before, each commit whose merge test was running then was not offered again on that
-  integration head, and waited for another merge to move the head with its gain never measured, or measured once
-  and never landed.
-
-A resume on another node than the one that measured the baseline measures the root and the integration head again
-there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
-What CLOSE hands on after such a move (the record it writes to the Recipe KB and the search tree)
-reads each recorded value over the baseline of the leg that recorded it, never over another node's.
-A branch's lead over the integration head, and how far a branch lies behind it, are read after such a move from
-the two as a pair: the branch's record, and the integration head as the session held it when that record was made,
-both carried to the latest baseline. So a branch an earlier leg recorded stands beside the head as that leg recorded
-it, and a branch of the later leg beside the head as the later node measured it again; a head an earlier leg
-recorded does not lead a head measured again on the later node by what the two nodes differ by. That is how the
-stranded leads the judge is told and the integrator tests once more are read, what a specialist that asks for its
-branch to follow the head is told, and the stranded leads of the session breakdown. The frontier score reads a
-branch's head as the session holds it now, carried to the latest baseline.
-
-A `final-only` on another node than the one that measured the session's latest baseline measures the root and the
-integration head again there too, before FINAL, so the gains it reports are over a baseline of its own node. This
-includes the node the session started on, once a resume measured the baseline elsewhere. A baseline that cannot be
-measured there ends the command with no FINAL and exit 1, and the session can still be finished or resumed. On
-another count of cards or from another base launch a `final-only` is not refused: FINAL reads its candidates
-against the baseline as it is recorded, and a WARNING says so.
-
-### Recommended: give a session with component agents the time one iteration needs
-
-A component agent's branch now opens only when the agent would have `--agent-share-minutes` (63 by default) before
-its cutoff, with three minutes counted for its start. In a shorter run of EXPLORE no component agent's branch
-opens, and the session says why (a SHARE decision, `too little time left for a component agent's branch`, and a
-WARNING). Before, the branch opened and the agent ended at once with nothing run, so the outcome of such a session
-is the same and its record is plainer. Give the session, or each leg of it, that time plus its baseline and three
-tests of the workload, or set `--agent-share-minutes 0` to open the branches whatever the time.
-
-### Optional: new commands, options, variables and files
-
-A session that uses none of these runs as before. Two of them every session now writes, and they say so:
-`MB-toolbox/baseline-environment.json` and the key `node` in `MB-report.json`.
-
-* **A command:** `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
-* **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
-* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, in place of the clone's own),
-  `HYPERLOOM_NODES` (a file of a leg's other nodes), `HYPERLOOM_LEG_UNTIL`, `HYPERLOOM_LEG` and
-  `HYPERLOOM_LEG_BEFORE`.
-  * **A node's own program signs in with what its entry names:** the program a node's line starts with is
-    started without the session's credentials. A variable it needs that reads as a credential, other than the
-    socket of an `ssh`'s agent, is named in that node's `client_env`; a node whose line cannot sign in fails its
-    proof when the leg starts, with the program's own words (see
-    [A session on several nodes](../how-to/run-multibranch.md#a-session-on-several-nodes)).
-* **Files in a session's directory:** `MB-flow/` (the session as a flow), `MB-scheduling/MB-alive` (the driver's
-  sign of life), `MB-final/` (FINAL's steps, made when
-  FINAL has one to keep: a new session's directory has no empty one),
-  `MB-toolbox/nodes/nodes.json` (a leg's other nodes and their proofs), `MB-toolbox/baseline-environment.json`
-  (what the baseline was measured on, the node among it; a session on this machine's own cards writes it too now,
-  where only a hosted session did, and a resume and a `final-only` read it) and, under the agent plans,
-  `warm/openings.jsonl`. A session an earlier version wrote has none of them, and `run --resume` and `final-only`
-  refuse such a session as before; see
-  [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
-* **In reports:** a sweep's report marks each point left for want of time, and the session's flow record says how
-  many; a point's row names the node its test ran on; and each FINAL candidate in `MB-report.json` has `node`
-  and `carried`.
 
 ## Upgrading from 1.2.0
 
