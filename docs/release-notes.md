@@ -241,6 +241,15 @@ it.
   branches and the plans, and `warm/openings.jsonl` under the session's agent plans records which agent each
   branch is for.
 
+- **A map a mapping branch's dossier pass made outlives its leg.** The session records how the pass ended, in
+  `warm/pass.json` under its agent plans, before the map is reviewed or split. A mapping branch that opens in a
+  later run, while that map is still to hand out, runs no pass again: it hands the map out, with one SHARE
+  decision, `agent map: the dossier pass of an earlier run is used`. So a leg that holds the pass and too little
+  time for a share after it leaves the map to the next leg, which opens the shares at once; and a review of the
+  map that a person decided between two legs is the one the next leg reads. A review still pending is asked for
+  again with that leg's clock. A pass that the end of its leg cut short before it set a map is not kept: the next
+  leg runs it again. Once the map was handed out, a mapping branch that opens later maps again.
+
 - **A session that was killed is given back the time it was down, and at most a minute more.** A resume moves the deadline by
   the time the session was down. While a session runs, its driver now writes its clock each minute to
   `MB-scheduling/MB-alive`, and the time down is reckoned from the later of that and the last decision. Before, a

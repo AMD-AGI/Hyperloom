@@ -836,7 +836,10 @@ the profile and the root commit are the ones the first PRELUDE recorded.
     of the directions the session was given, or, where a mapping branch made the map, on the share that branch's
     split wrote for it, which `warm/openings.jsonl` keeps with the share's branch. The map was reviewed when it
     was made, so nobody reviews again and the agent maps nothing. When no branch of any agent left a map or a
-    plan, all of them are opened as at the session's start.
+    plan, all of them are opened as at the session's start. Where that start is a mapping branch and the dossier
+    pass of an earlier run ended with its map still to hand out, the branch runs no pass again: it hands that map
+    out, and reads a review of it that was decided since (`warm/pass.json` under the session's agent plans keeps
+    how the pass ended).
   - **A direction a run closed in its last iteration** may be dealt again at the take-up; the notes every agent's
     branch is given say what the session has merged.
 - **Claw session:** a session started with `CLAW_SESSION_ID` records it as the top-level `claw_session_id` of

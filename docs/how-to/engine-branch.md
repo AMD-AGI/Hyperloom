@@ -114,7 +114,11 @@ took, so a leg that should see the map's work begin needs the map's time on top.
 once. In a leg too short for it the engine's branch is not opened, and a mapping branch is not either. The session
 says why, in its log and as a decision (`too little time left for a component agent's branch`, with the minutes
 the agent would have had, the floor and the option's name); the slots go to the session's other branches, and the
-next leg asks again. The floor is `--agent-share-minutes` before the agent's cutoff, with three minutes counted
+next leg asks again. A dossier pass that had its time is run once, whichever leg it falls in: a leg that had the
+pass and too little time left for a share (`agent map: too little time left for the shares`) leaves the map to the
+next leg, whose mapping branch hands it out with no second pass (`agent map: the dossier pass of an earlier run is
+used`). A pass that the leg's end cut short before it set a map made nothing, and the next leg runs it again; one
+so cut that had set its map is kept. The floor is `--agent-share-minutes` before the agent's cutoff, with three minutes counted
 for the engine's start; with the option at 0 nothing is held. A leg taken up on another node measures the baseline
 again, out of the same time. It holds for every leg: an engine that goes on in a new leg is a new engine, and
 starts its count again.

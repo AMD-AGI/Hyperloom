@@ -30,7 +30,10 @@ waits until a person approves or rejects that map and its dossier, holding no GP
     why, and the leg after it asks again.
   - **A decision stands.** A session taken up again with `run --resume` does not ask again for a review that was
     decided, while the map and the dossier are what the session read when a run of it first read the decision; a
-    file edited after that is asked about again.
+    file edited after that is asked about again. That holds for a map the session made too: when a leg ends while
+    its mapping branch waits for you, decide before the next leg, and that leg hands the map out with no second
+    dossier pass and no second request. A request that is still pending then is written again with that leg's
+    clock; what the files were when it was first asked stays, so an edit of yours is still named as changed.
   - **The map of a further round** (`--max-rounds`) is made by a mapping branch in EXPLORE too, from the
     integration head, and waits for its own decision the same way: a session of N map rounds may ask N times.
 - **Never:** with `--no-review-gate`, or with `--stop-after-map`. The latter's stop is the review point: it keeps

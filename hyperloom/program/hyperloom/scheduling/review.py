@@ -19,7 +19,10 @@ does not count against ``--max-hours`` (EXPLORE ends that much later), and a rej
 ``review_rejected``. The map a mapping branch makes, the dossier pass's or one generated from the root's shares, is
 reviewed in EXPLORE, where only that branch waits: the other branches go on, the clock runs, and a rejection opens no
 share branch. That page has a clock: when EXPLORE ends, and by when a decision still leaves each share the time a
-component agent needs for one iteration; ``show`` says how long is left.
+component agent needs for one iteration; ``show`` says how long is left. A run that ends while that branch waits
+leaves the request: the mapping branch of the run that takes the session up hands the same map out
+(:mod:`.made_map`) and reads the decision taken meanwhile (:func:`standing`), and a request still pending then is
+written anew with that run's clock, keeping what the files were when it was first asked (:func:`request`).
 
 A session that stops after its map (``--stop-after-map``) does not pause: its stop is the review point, and its map is
 reviewed offline, then given to a second run (``--agent-directions``, ``--agent-dossier``).
@@ -174,15 +177,20 @@ def directions(map_file: Path | None) -> list[Mapping[str, Any]]:
     return [entry for entry in listed if isinstance(entry, Mapping)] if isinstance(listed, list) else []
 
 
-def request(directory: Path, session: Path, shown: Reviewed, now: float) -> dict[str, Any]:
+def request(
+    directory: Path, session: Path, shown: Reviewed, now: float, renewed: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """Ask for a review of what ``shown`` names, for the session in ``session``: write ``REVIEW.md`` and a pending
-    ``review.json`` in ``directory``; the state written."""
+    ``review.json`` in ``directory``; the state written. ``renewed`` is the pending review of the same files that an
+    earlier run asked for and this one asks for anew, with a page and a clock of its own: when it was first asked,
+    and what the files were then, stay, so a file a person edited since is still named as changed."""
 
     make_shared_dirs(directory)
     write_shared_text(directory / REVIEW_PAGE, _page(session, shown, now))
+    first = renewed or {}
     state = {
         "status": PENDING,
-        "requested_at_iso": _iso(now),
+        "requested_at_iso": first.get("requested_at_iso") or _iso(now),
         "explore_end_iso": None if shown.explore_end is None else _iso(shown.explore_end),
         "open_by_iso": None if shown.open_by is None else _iso(shown.open_by),
         "decided_at_iso": None,
@@ -191,7 +199,7 @@ def request(directory: Path, session: Path, shown: Reviewed, now: float) -> dict
         "map": _text(shown.map_file),
         "dossier": _text(shown.dossier),
         "made_by": shown.made_by,
-        "requested_digests": digests(shown.map_file, shown.dossier),
+        "requested_digests": first.get("requested_digests") or digests(shown.map_file, shown.dossier),
         "changed": [],
         READ_DIGESTS: None,
     }
