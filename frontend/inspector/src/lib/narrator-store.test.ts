@@ -46,9 +46,21 @@ describe("NarratorStore", () => {
     n.onMissing(true);
     await settle();
     expect([n.open, n.auto, posts(calls)]).toEqual([true, false, []]);
-    const saved = new Map([["hyperloom-inspector.narrator", JSON.stringify({ auto: true })]]);
-    vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: () => {} });
+    const saved = new Map<string, string>();
+    const setItem = (k: string, v: string) => void saved.set(k, v);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem });
+    const ticking = new NarratorStore(fetcher);
+    ticking.setFocus("memory");
+    ticking.setAuto(true);
+    expect(JSON.parse(saved.get("hyperloom-inspector.narrator")!)).toEqual({ open: true, auto: true, focus: "memory" });
     expect(new NarratorStore(fetcher).auto).toBe(true);
+    ticking.setAuto(false);
+    expect(JSON.parse(saved.get("hyperloom-inspector.narrator")!)).toEqual({
+      open: true,
+      auto: false,
+      focus: "memory",
+    });
+    expect(new NarratorStore(fetcher).auto).toBe(false);
   });
   it("loads the status at start, asking again until the server answers", async () => {
     vi.useFakeTimers();
