@@ -189,7 +189,7 @@ def test_a_torn_json_file_shown_as_text_is_masked_by_key(session_dir):
 _STRUCTURED_SECRETS = {
     "ANTHROPIC_CUSTOM_HEADERS": {"X-Gateway-Auth": "gw-HEADERVALUE"},
     "credentials": ["LISTVALUE1", "LISTVALUE2"],
-    "db_password": 31415926535,
+    "db_password": "31415926535",
 }
 
 

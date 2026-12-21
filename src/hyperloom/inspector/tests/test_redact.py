@@ -149,17 +149,29 @@ def test_hyperloom_secret_names_are_masked_as_keys_anywhere():
     assert redact({"task": {"AWS_ACCESS_KEY_ID": "AKIAEXAMPLE"}})["task"]["AWS_ACCESS_KEY_ID"] == MASK
 
 
-def test_a_secret_key_masks_whatever_it_holds():
+def test_a_secret_key_masks_any_text_list_or_mapping_it_holds():
     out = redact(
         {
             "token": ["a", "b"],
             "credentials": {"user": "u", "pw": "p"},
-            "api_key": 12345,
+            "api_key": "12345",
             "password": "",
             "secret": None,
         }
     )
     assert out == {"token": MASK, "credentials": MASK, "api_key": MASK, "password": "", "secret": None}
+
+
+def test_a_number_or_a_flag_under_a_secret_looking_key_stays_visible():
+    metrics = {
+        "joules_per_input_token": 0.12,
+        "joules_per_output_token": 1.5,
+        "joules_per_total_token": 0.4,
+        "max_token": 8192,
+        "use_token": True,
+        "api_token": "abc",
+    }
+    assert redact(metrics) == {**metrics, "api_token": MASK}
 
 
 def test_masking_time_is_linear_in_the_length_of_a_run():

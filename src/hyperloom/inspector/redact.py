@@ -149,8 +149,8 @@ def _redact(value: Any, names_secret: Callable[[str], bool]) -> Any:
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if isinstance(k, str) and names_secret(k) and v is not None and v != "":
-                # Whatever it holds: a list or dict under a secret key is credentials as a whole, not a document.
+            if isinstance(k, str) and names_secret(k) and _may_hold_a_secret(v):
+                # A list or dict under a secret key is credentials as a whole, not a document.
                 out[k] = MASK
             else:
                 out[k] = _redact(v, _is_secret_env_name if is_env_field(k) else is_secret_key)
@@ -158,3 +158,9 @@ def _redact(value: Any, names_secret: Callable[[str], bool]) -> Any:
     if isinstance(value, (list, tuple)):
         return [_redact(v, names_secret) for v in value]
     return value
+
+
+def _may_hold_a_secret(value: Any) -> bool:
+    """Whether *value*, under a key that names a secret, is masked: text, a list or a dict, unless empty; a number or a
+    flag is a figure such as ``joules_per_output_token``, never a credential."""
+    return value is not None and value != "" and not isinstance(value, (bool, int, float))
