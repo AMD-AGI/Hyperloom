@@ -205,9 +205,10 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   narration and `POST /api/ask` (JSON `{question, focus, item}`) asks a question, about `item` when given:
   `{"kind": "test" | "branch" | "commit" | "decision" | "judge_call", "id": ...}`, where the id is the request id,
   the branch, the commit id, or the decision's or judge call's number. A malformed body or item is a 400, an item the
-  view at the clock does not hold a 404, a call while one is in flight (or a narration less than 20 s after the last,
-  or in replay before a poll has read the blackboard at the clock) a 429 whose `retry_after_sec` says how long to wait,
-  a failed LLM call a 502 with the masked error, and either route without `--narrate` a 503.
+  view at the clock does not hold a 404, a call while one is in flight (or a narration less than 20 s after the last
+  one written, a failed call starting no gap, or in replay before a poll has read the blackboard at the clock) a 429
+  whose `retry_after_sec` says how long to wait, a failed LLM call a 502 with the masked error, and either route
+  without `--narrate` a 503.
 
 ### Replay
 

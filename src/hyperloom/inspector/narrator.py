@@ -160,7 +160,7 @@ class _Call:
 
 class Narrator:
     """Narrations and answers for one watcher; thread-safe. One LLM call at a time, and at least
-    :data:`MIN_NARRATION_GAP_SEC` between generated narrations."""
+    :data:`MIN_NARRATION_GAP_SEC` between narrations written (a failed call starts no gap)."""
 
     def __init__(self, watcher: Watcher, call: SingleCall) -> None:
         self.watcher = watcher
@@ -259,8 +259,6 @@ class Narrator:
         finally:
             with self._lock:
                 self._busy = False
-                if call.operation is Operation.NARRATE:
-                    self._last_narration = time.monotonic()
         text = redact_text(reply.text.strip()) or "(the model returned no text)"
         if reply.stop_reason == STOPPED_AT_MAX_TOKENS:
             text += "\n[cut off at the token limit]"
@@ -281,6 +279,8 @@ class Narrator:
         with self._lock:
             self._entries.append(entry)
             del self._entries[:-_MAX_ENTRIES]
+            if entry.kind is EntryKind.NARRATION:
+                self._last_narration = time.monotonic()
         return NarratorReply(entry, reused=False)
 
 

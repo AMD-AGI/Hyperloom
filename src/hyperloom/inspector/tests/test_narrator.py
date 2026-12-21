@@ -146,6 +146,16 @@ def test_an_explanation_carries_the_items_facts_and_a_narration_in_flight_refuse
     assert 0 < refused.value.retry_after_sec <= narrator_mod.MIN_NARRATION_GAP_SEC
 
 
+def test_a_failed_narration_does_not_start_the_minimum_gap(ran_session, model):
+    narrator = Narrator(_live(ran_session), SingleCall(MODEL))
+    model.failure = CompletionFailed("narrate call failed: HTTPError: 503")
+    with pytest.raises(CompletionFailed):
+        narrator.narrate(force=True, focus="")
+    model.failure = None
+
+    assert not narrator.narrate(force=True, focus="").reused
+
+
 def test_a_replay_shows_only_the_entries_written_at_or_before_its_clock(ran_session, model):
     watcher = _replay_at(ran_session, float("inf"))
     narrator = Narrator(watcher, SingleCall(MODEL))
