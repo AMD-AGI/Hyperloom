@@ -298,7 +298,9 @@ def _reusable(entries: list[NarratorEntry], item: explain.ItemRef, question: str
 
 
 def _clean(text: str, limit: int) -> str:
-    return " ".join(text.split())[:limit]
+    """The viewer's *text*, whitespace collapsed and masked before it is cut, so a secret the cut runs through is still
+    recognised: it goes to the LLM and is served back."""
+    return redact_text(" ".join(text.split()))[:limit]
 
 
 def _fingerprint(view: Mapping, focus: str, replay: bool) -> str:

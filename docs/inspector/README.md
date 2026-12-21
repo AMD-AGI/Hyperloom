@@ -276,9 +276,9 @@ and source; the last five narrations and answers; the focus and the question. An
 
 The session data sent is masked as the page is (a log line by line, before it is cut), and capped: the digest at
 24,000 characters, an item's facts at 6,000, of which the log's tail gets what the other facts leave, filled from its
-newest line back (its header says how many lines it holds). The viewer's question and focus are not masked: they are
-sent as typed, their whitespace collapsed and cut to 500 and 300 characters, so a secret typed into them reaches the
-LLM.
+newest line back (its header says how many lines it holds). The viewer's question and focus are masked too, their
+whitespace collapsed, before they are cut to 500 and 300 characters: in what is sent and in the entries the page is
+served back.
 
 **What it writes.** Without `--narrate` the Inspector writes nothing. With it, it writes nothing into the session
 directory or anywhere else of its own; with an OAuth-only Claude credential the call goes through the Claude CLI (the

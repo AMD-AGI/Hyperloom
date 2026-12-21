@@ -202,6 +202,14 @@ def _post(httpd, path: str, body: object, headers: dict | None = None) -> tuple[
     return status, data
 
 
+def _get(httpd, path: str) -> str:
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+    conn.request("GET", path, headers={"Host": "127.0.0.1"})
+    body = conn.getresponse().read().decode()
+    conn.close()
+    return body
+
+
 def _serve(watcher, narrator):
     httpd = InspectorServer(("127.0.0.1", 0), watcher, narrator)
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -288,6 +296,17 @@ def test_an_explanation_is_served_and_a_failed_call_is_a_masked_bad_gateway(serv
     assert (failed, FAKE_KEY in error["error"], "401" in error["error"]) == (502, False, True)
 
 
+def test_a_secret_typed_into_a_question_or_a_focus_is_masked_before_it_is_sent_or_served(served, model):
+    typed = {"question": f"is key {FAKE_KEY} valid?", "focus": f"the key {FAKE_KEY}"}
+
+    assert _post(served, "/api/ask", typed)[0] == 200
+    assert _post(served, "/api/narrate?force=1", {"focus": typed["focus"]})[0] == 200
+    status = _get(served, "/api/narrator")
+
+    assert len(model.asked) == 2 and [user for _, _, user in model.asked if FAKE_KEY in user] == []
+    assert FAKE_KEY not in status and "is key " in status
+
+
 def test_a_call_while_another_is_in_flight_is_a_429_naming_the_wait_rounded_up(served, model, monkeypatch):
     monkeypatch.setattr(narrator_mod, "MIN_NARRATION_GAP_SEC", 0.01)
     model.answer.clear()
@@ -307,10 +326,7 @@ def test_without_narrate_the_narrator_is_off_and_calls_nothing(ran_session, mode
     httpd = _serve(_live(ran_session), None)
     try:
         status, reply = _post(httpd, "/api/ask", {"question": "why?"})
-        conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
-        conn.request("GET", "/api/narrator", headers={"Host": "127.0.0.1"})
-        off = json.loads(conn.getresponse().read())
-        conn.close()
+        off = json.loads(_get(httpd, "/api/narrator"))
     finally:
         _stop(httpd)
     assert (status, off["available"], off["reason"]) == (503, False, NARRATOR_OFF)
