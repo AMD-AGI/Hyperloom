@@ -11,7 +11,6 @@ import {
   MIN_WIDTH,
   playAction,
   progress,
-  seekTarget,
   segments,
   SPEEDS,
   speedOptions,
@@ -118,11 +117,5 @@ describe("chapter segments", () => {
     expect(chapterAtPx(chs, 499, px)?.phase).toBe("final");
     expect(chapterAtPx(chs, 503, px)?.phase).toBe("final");
     expect(chapterAtPx(chs, 700, px)?.phase).toBe("close");
-  });
-  it("seeks a click to the chapter start, a drag or a key to the exact time", () => {
-    expect(seekTarget(chs, 73.4, { x: 700, px })).toBe(50.2);
-    expect(seekTarget(chs, 50.1, { x: 501, px })).toBe(50);
-    expect(seekTarget(chs, 73.4, null)).toBe(73.4);
-    expect(seekTarget([], 73.4, { x: 700, px })).toBe(73.4);
   });
 });

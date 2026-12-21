@@ -70,8 +70,6 @@ export function chapterAt(chs: Chapter[], f: number): Chapter | undefined {
 export const GAP = 4;
 /** The narrowest a chapter is drawn, so a short phase can still be seen and hovered. */
 export const MIN_WIDTH = 6;
-/** How far the pointer may move between press and release for the release to count as a click, not a drag. */
-export const CLICK_SLOP = 4;
 
 /** A chapter's box on a scrubber *px* wide. */
 export interface Segment {
@@ -112,12 +110,4 @@ export function chapterAtPx(chs: Chapter[], x: number, px: number): Chapter | un
   const segs = segments(chs, px);
   const i = segs.findIndex((s) => s.widened && x >= s.left && x <= s.left + s.width);
   return i >= 0 ? chs[i] : chapterAt(chs, px > 0 ? x / px : 0);
-}
-
-/**
- * Where a release on the scrubber seeks: a click goes to the start of the chapter under it, a drag or a key to
- * the exact time *t* the input reports.
- */
-export function seekTarget(chs: Chapter[], t: number, click: { x: number; px: number } | null): number {
-  return (click && chapterAtPx(chs, click.x, click.px)?.start) ?? t;
 }
