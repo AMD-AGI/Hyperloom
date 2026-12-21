@@ -3,8 +3,8 @@
 <!--
   The narrator: a short summary of what the run is doing at the clock, written by the LLM the run asks, with a
   question box and a pinned focus. Branch names in the text are chips that filter the views like a graph click. Auto
-  mode (its rules are the store's) asks for a narration when the panel opens, on a phase change and when the clock has
-  none to show; the server answers with the latest one when nothing material changed. Explained items head their answers in the thread, the pending one
+  mode (off until the viewer ticks it; its rules are the store's) asks for a narration when the panel opens, on a phase
+  change and when the clock has none to show; the server answers with the latest one when nothing material changed. Explained items head their answers in the thread, the pending one
   scrolls the card into view, and the item last explained rides along with typed questions until removed.
 -->
 <script lang="ts">

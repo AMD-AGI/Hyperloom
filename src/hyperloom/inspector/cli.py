@@ -89,7 +89,8 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="Turn the narrator on: it asks the LLM a run in this environment would use (the environment filled from the "
         "checkout's .env and the kernel-agent env file, as a run fills it) to summarize the session at the clock, "
         "explain a test, branch, commit, decision or judge call, and answer questions; the page asks for a summary "
-        "when its panel opens and on a phase change. What it sends is masked. Off by default: without it the "
+        "on refresh and, once the viewer ticks auto, when its panel opens and on a phase change. The session data it "
+        "sends is masked; the viewer's question and focus are sent as typed. Off by default: without it the "
         "Inspector reads no LLM setting and calls no LLM.",
     )
     insp.add_argument("--verbose", "-v", action="count", default=0, help="Verbose logging (-v INFO, -vv DEBUG)")
