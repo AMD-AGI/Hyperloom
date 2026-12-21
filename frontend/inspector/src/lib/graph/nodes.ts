@@ -66,6 +66,10 @@ export function writerFacts(writer: Writer, view: View, decisions: number): stri
   }
 }
 
+/** The time a quiet log is counted to: the page's running clock *now*, so it grows between views, or the view's
+ *  clock where that is later. */
+export const quietUntil = (view: View, now: number): number => Math.max(view.clock.now, now);
+
 /** How long, at *now*, an open branch's specialist has written neither its process log nor its dsh session log. */
 export const logQuiet = (b: Branch, now: number): string =>
   b.last_output_at == null ? "" : `log quiet for ${fmtDur(now - b.last_output_at)}`;
@@ -99,9 +103,11 @@ function branchTip(b: Branch, tests: Test[], now: number): string {
     .join("\n");
 }
 
-/** Every node of the graph, writers first; *decisions* is how many decisions have been released. */
-export function graphNodes(view: View, decisions: number): RunNode[] {
+/** Every node of the graph, writers first; *decisions* is how many decisions have been released and *now* is the
+ *  page's running clock. */
+export function graphNodes(view: View, decisions: number, now: number): RunNode[] {
   const depth = forkDepths(view.graph);
+  const at = quietUntil(view, now);
   const writers = view.graph.writers.map((w): RunNode => ({
     id: writerId(w),
     row: 0,
@@ -117,8 +123,8 @@ export function graphNodes(view: View, decisions: number): RunNode[] {
       id: branchId(b.branch),
       row: 1 + (depth.get(b.branch) ?? 1),
       label: b.branch,
-      sub: branchLine(b, tests, view.clock.now),
-      tip: branchTip(b, tests, view.clock.now),
+      sub: branchLine(b, tests, at),
+      tip: branchTip(b, tests, at),
       tone: branchTone(b),
       pick: { kind: "branch", branch: b.branch },
     };

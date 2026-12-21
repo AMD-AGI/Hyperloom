@@ -39,7 +39,7 @@ const view = {
 describe("graph nodes", () => {
   it("puts the writers on top, the root below them and each fork a row below its source", () => {
     expect(Object.fromEntries(forkDepths(view.graph))).toEqual({ integration: 0, b01: 1, b03: 2 });
-    const rows = Object.fromEntries(graphNodes(view, 0).map((n) => [n.id, n.row]));
+    const rows = Object.fromEntries(graphNodes(view, 0, 100).map((n) => [n.id, n.row]));
     expect(rows).toMatchObject({ "writer:gate": 0, "branch:integration": 1, "branch:b01": 2, "branch:b03": 3 });
   });
   it("shows a branch's stop reason, probations and tests", () => {
@@ -48,6 +48,12 @@ describe("graph nodes", () => {
     );
     expect(branchLine(branch("b04", { last_output_at: 20 }), [], 395)).toBe("open · log quiet for 6m15s · 0 tests");
     expect(branchLine(branch("b05", { stopped_at: 1, crashed_out: true }), [], 100)).toBe("crashed out · 0 tests");
+  });
+  it("counts a quiet log to the page's running clock, or to the view's clock where that is later", () => {
+    const quiet = { ...view, graph: { ...view.graph, branches: [branch("b04", { last_output_at: 20 })] } } as View;
+    const line = (now: number) => graphNodes(quiet, 0, now).find((n) => n.id === "branch:b04")?.sub;
+    expect(line(395)).toBe("open · log quiet for 6m15s · 0 tests");
+    expect(line(50)).toBe("open · log quiet for 1m20s · 0 tests");
   });
   it("counts what each writer wrote: judgements on the root are the integrator's, the others the gate's", () => {
     expect(writerFacts("gate", view, 3)).toBe("1 judged");
