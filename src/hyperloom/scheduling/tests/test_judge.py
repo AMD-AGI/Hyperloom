@@ -709,6 +709,18 @@ def test_an_open_object_outranks_a_stop_only_object() -> None:
     assert parse_decision(reply) == JudgeDecision(open_count=1)
 
 
+def test_a_decision_is_read_though_prose_with_braces_that_are_no_json_follows_it() -> None:
+    reply = json.dumps({"open": 1}) + "\nThe others {b01, b02} can wait."
+
+    assert parse_decision(reply) == JudgeDecision(open_count=1)
+
+
+def test_a_decision_is_read_though_prose_with_braces_that_are_no_json_precedes_it() -> None:
+    reply = "The others {b01, b02} can wait.\n" + json.dumps({"open": 1})
+
+    assert parse_decision(reply) == JudgeDecision(open_count=1)
+
+
 @pytest.mark.parametrize(
     "reply",
     [

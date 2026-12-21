@@ -94,23 +94,26 @@ def test_a_specialist_the_runner_starts_under_bubblewrap_is_recorded_so_and_not_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _runner_gives(monkeypatch, BwrapIsolation(ON_PATH_PROBE, ("running them as an account: not set",)))
+    _choosers_give(monkeypatch, confined=True)
 
     isolation = launch_isolation()
 
     assert isolation.specialists == BWRAP
     assert "specialists" not in isolation.problems()
+    assert isolation.reasons == (), "the runner's notes are no reason a launch is not isolated"
 
 
 def _choosers_give(monkeypatch: pytest.MonkeyPatch, *, confined: bool) -> None:
-    """The sandbox and test choosers give bubblewrap (``confined``), else unconfined with their reasons."""
+    """The sandbox and test choosers give bubblewrap with their notes (``confined``), else unconfined with their
+    reasons."""
 
     def sandbox() -> BwrapIsolation | NoIsolation:
-        return BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ())) if confined else NoIsolation(SANDBOX_WHY)
+        return BwrapIsolation(ON_PATH_PROBE, SANDBOX_WHY[:1]) if confined else NoIsolation(SANDBOX_WHY)
 
     monkeypatch.setattr(launch_isolation_module, "choose_sandbox_isolation", sandbox)
 
     def test() -> BwrapIsolation | NoIsolation:
-        return BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ())) if confined else NoIsolation(TEST_WHY)
+        return BwrapIsolation(ON_PATH_PROBE, TEST_WHY[:1]) if confined else NoIsolation(TEST_WHY)
 
     monkeypatch.setattr(launch_isolation_module, "choose_test_isolation", test)
 

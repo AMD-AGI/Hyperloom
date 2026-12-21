@@ -22,7 +22,7 @@ import pytest
 
 from hyperloom_common import proctree
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
-from hyperloom.sandbox import local_sandbox, reaper
+from hyperloom.sandbox import local, local_sandbox, reaper
 from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
 from hyperloom.sandbox.gpu_pool import GpuPool
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate
@@ -400,6 +400,17 @@ def test_a_failed_create_returns_its_cards_and_repeats_its_error(make) -> None:
         _create(provider, "broken", "measurement", metadata=meta)
     assert again.value is first.value
     assert provider.find({}, role="measurement") == []
+
+
+def test_a_create_that_fails_before_its_sandbox_exists_returns_its_cards(make, monkeypatch) -> None:
+    def no_key(_directory: Path) -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(local, "generate_signing_identity", no_key)
+    provider = make([_runner("pass", gpus=1, signing=True)], gpus=[0])
+    with pytest.raises(SandboxUnavailable, match="No space left on device"):
+        _create(provider, "runner", "measurement")
+    assert provider.pool.free_cards() == (0,)
 
 
 # -- process-tree reaping ---------------------------------------------------------

@@ -85,6 +85,7 @@ from hyperloom.scheduling.budget import (
     DEFAULT_MAX_HOURS,
 )
 from hyperloom.session.clock import Clock
+from hyperloom.session.environment import EnvironmentIncomplete, require_writable_storage
 from hyperloom.scheduling.decisions import Decision, DecisionKind, DecisionLog
 from hyperloom.scheduling.prelude import BASELINE_ESTABLISHED
 from hyperloom.scheduling import review
@@ -2376,6 +2377,18 @@ def test_an_rsi_archive_that_is_not_a_writable_directory_fails_loudly_before_cre
     captured = capsys.readouterr()
     assert ARCHIVE_ENV in captured.err and "no-such-archive" in captured.err
     assert not any(tmp_path.iterdir())
+
+
+def test_every_storage_directory_this_account_cannot_write_is_named_in_one_message(tmp_path: Path) -> None:
+    """Called directly: before it runs, ``run`` makes the runner cache, so no unwritable one reaches it there."""
+    blocker = tmp_path / "a-file"
+    blocker.write_text("")
+    cache, archive = blocker / "runner-cache", tmp_path / "no-such-archive"
+
+    with pytest.raises(EnvironmentIncomplete) as refused:
+        require_writable_storage({"HYPERLOOM_RUNNER_CACHE": str(cache), ARCHIVE_ENV: str(archive)})
+
+    assert str(cache) in str(refused.value) and str(archive) in str(refused.value)
 
 
 def test_importing_the_command_and_the_session_loads_no_stateful_round_module() -> None:

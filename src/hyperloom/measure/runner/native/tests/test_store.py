@@ -151,15 +151,30 @@ def test_the_key_lock_is_not_opened_through_another_accounts_link_on_its_way(
     assert build.calls == 0 and list(elsewhere.iterdir()) == []
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="a mode refuses nothing to root; this needs a lock it cannot write")
+def test_a_key_lock_this_account_cannot_open_for_writing_is_refused_not_taken_read_only(
+    store: BuildStore, key, tmp_path: Path
+) -> None:
+    lock = store.lock_path(INPUTS)
+    lock.parent.mkdir(parents=True)
+    lock.write_text("")
+    lock.chmod(0o444)
+    build = FakeBuild(tmp_path / "count")
+    with pytest.raises(BuildInfraError, match=f"cannot open the build lock {lock} for writing"):
+        ensure_build(store, INPUTS, build, Signer(key))
+    assert build.calls == 0
+
+
 @pytest.mark.parametrize("mode", [0o755, 0o2755, 0o2777, 0o1777], ids=["0755", "2755", "2777", "1777"])
+@pytest.mark.parametrize("umask", [0o022, 0o077], ids=["umask-022", "umask-077"])
 def test_the_key_lock_stays_private_in_a_store_not_set_up_to_be_shared(
-    store: BuildStore, key, tmp_path: Path, mode: int
+    store: BuildStore, key, tmp_path: Path, mode: int, umask: int
 ) -> None:
     (tmp_path / "store").mkdir()
     (tmp_path / "store").chmod(mode)
-    with umasked(0o022):
+    with umasked(umask):
         _publish(store, key, tmp_path)
-    assert stat.S_IMODE(store.lock_path(INPUTS).stat().st_mode) == 0o644
+    assert stat.S_IMODE(store.lock_path(INPUTS).stat().st_mode) == 0o666 & ~umask
 
 
 def test_an_infra_failure_stores_nothing_and_the_next_request_builds(store: BuildStore, key, tmp_path: Path) -> None:

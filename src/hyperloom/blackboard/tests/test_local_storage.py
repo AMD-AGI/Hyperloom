@@ -153,6 +153,16 @@ def test_a_row_this_version_cannot_read_is_skipped_with_a_warning(
     assert "from_the_future" in caplog.text
 
 
+def test_a_line_that_is_not_utf8_is_skipped_and_the_rest_still_reads(tmp_path: Path) -> None:
+    writer = SegmentWriter(tmp_path, "a.h.1.0000")
+    writer.append(_entry(writer.writer, START + 1))
+    with writer.path.open("ab") as handle:
+        handle.write(b"\xff\xfe\n")
+    writer.append(_entry(writer.writer, START + 2))
+
+    assert [entry.seq for entry in SegmentReader(tmp_path).entries()] == [1, 2]
+
+
 async def test_an_entry_the_blackboard_cannot_decode_is_skipped_and_the_rest_still_reads(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
