@@ -73,24 +73,23 @@ def test_narrate_with_an_incomplete_environment_ends_with_its_reason_before_anyt
     assert capsys.readouterr().err == f"inspect: cannot narrate, {failure}\n"
 
 
-class _Reads(dict):
-    """An environment that remembers which names were read."""
+def _recording(env, read: set[str]) -> dict:
+    """A copy of *env* that adds each name looked up in it to *read*."""
 
-    def __init__(self, env) -> None:
-        super().__init__(env)
-        self.read: set[str] = set()
+    class Reads(dict):
+        def __getitem__(self, key):
+            read.add(key)
+            return super().__getitem__(key)
 
-    def __getitem__(self, key):
-        self.read.add(key)
-        return super().__getitem__(key)
+        def get(self, key, default=None):
+            read.add(key)
+            return super().get(key, default)
 
-    def get(self, key, default=None):
-        self.read.add(key)
-        return super().get(key, default)
+        def __contains__(self, key) -> bool:
+            read.add(key)
+            return super().__contains__(key)
 
-    def __contains__(self, key) -> bool:
-        self.read.add(key)
-        return super().__contains__(key)
+    return Reads(env)
 
 
 _LLM_SETTING = re.compile(r"^(ANTHROPIC|OPENAI|CLAUDE|CODEX|DEEPSEEK)_|AGENT_BACKEND")
@@ -99,8 +98,8 @@ _LLM_SETTING = re.compile(r"^(ANTHROPIC|OPENAI|CLAUDE|CODEX|DEEPSEEK)_|AGENT_BAC
 def test_without_narrate_no_llm_setting_is_loaded_or_read_and_no_narrator_is_announced(
     ran_session, monkeypatch, capsys
 ):
-    environ = _Reads(os.environ)
-    monkeypatch.setattr(os, "environ", environ)
+    read: set[str] = set()
+    monkeypatch.setattr(os, "environ", _recording(os.environ, read))
     monkeypatch.setattr(cli, "load_operator_env", lambda: pytest.fail("the operator's environment was loaded"))
     monkeypatch.setattr(cli, "single_call", lambda env: pytest.fail("an LLM was configured"))
     monkeypatch.setattr(InspectorServer, "serve_forever", lambda self, poll_interval=0.5: None)
@@ -108,4 +107,4 @@ def test_without_narrate_no_llm_setting_is_loaded_or_read_and_no_narrator_is_ann
     assert cli.main(_inspect(ran_session)) == 0
     assert "Narrator" not in capsys.readouterr().out
     # The PATH lookup of a shelled-out tool reads bytes names (b"PATH"); none of them names an LLM setting.
-    assert sorted(name for name in environ.read if isinstance(name, str) and _LLM_SETTING.search(name)) == []
+    assert sorted(name for name in read if isinstance(name, str) and _LLM_SETTING.search(name)) == []
