@@ -22,9 +22,11 @@ import pytest
 
 from hyperloom.blackboard.knowledge.recipe_writeback import GAIN_METRIC, KB_METRIC
 from hyperloom.blackboard.rsi.archive import tree_from_snapshot
+from hyperloom.blackboard.rsi.stranded import stranded_leads
 from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role
+from hyperloom.contracts.blackboard.vocab import FAILED_MERGES
 from hyperloom.contracts.measurement import Purpose, TestResult
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.toolbox import RequestRejected
@@ -49,6 +51,7 @@ from hyperloom.scheduling.tests.peer_fakes import (
 )
 from hyperloom.session.manifest import read_manifest
 from hyperloom.session.settings import RunSettings
+from hyperloom.specialist.following import _lead
 from hyperloom.tests.test_skeleton import (  # noqa: F401
     AGENTX,
     CONC,
@@ -56,9 +59,11 @@ from hyperloom.tests.test_skeleton import (  # noqa: F401
     EXPLORED,
     SCRIPTS,
     SETTINGS,
+    VIRTUAL_POLL_SECONDS,
     Stage,
     _decisions,
     FINAL_TEST_SECONDS,
+    _judge_state,
     _recovery,
     _resumed,
     _signalling,
@@ -88,6 +93,8 @@ HEAD_AT_THE_END = 990.0
 BRANCH_HEAD: frozenset[str] = frozenset({"c2"})
 #: The recipe a branch of a second leg commits.
 SECOND_LEG_HEAD: frozenset[str] = frozenset({"c3"})
+#: The recipe a branch of a second leg commits on the head the first leg merged.
+ON_THE_MERGED_HEAD: frozenset[str] = MERGED | SECOND_LEG_HEAD
 
 
 @pytest.fixture(autouse=True)
@@ -646,3 +653,163 @@ async def test_the_best_single_branch_of_heads_from_two_nodes_is_the_one_that_ga
     assert (best.branch, best.commit, best.node, best.carried) == ("b03", c3, OTHER, pytest.approx(990.0))
     anchor = await session_anchor(stage.handle(Role.OBSERVER), progress, GRADED_OUTPUT)
     assert anchor.carried[c2] == pytest.approx(954.0), "1060 over the first node's 1000, where the root reads 900"
+
+
+#: What ``b02``'s commit is recorded at on the first node where its lead is under the merge bar: 0.38 % over the
+#: merged head's 1040.
+UNDER_THE_BAR = 1044.0
+#: And where its lead is over the bar: 1.0 % over the merged head's 1040.
+OVER_THE_BAR = 1050.4
+
+
+def _told(leg: Stage) -> list[str]:
+    """Every stranded lead the judge of the leg ``leg`` was told, in the order of its calls."""
+
+    return [lead for _system, said in leg.judge.calls for lead in _judge_state(said)["stranded_leads"]]
+
+
+async def _stopped_once_its_merge_was_refused(
+    tmp_path: Path, recorded: float = UNDER_THE_BAR
+) -> tuple[Stage, str, str]:
+    """A session on :data:`FIRST` that merged ``c1`` at 1040 over a root at 1000 and recorded ``c2`` on ``b02`` at
+    ``recorded``, stopped by the operator in EXPLORE once ``c2``'s merge test refused it: its stage, the merged
+    head and ``c2``."""
+
+    stage = _stage(tmp_path)
+
+    async def stopped_once_refused(_branch: str, head: str) -> None:
+        observer = stage.handle(Role.OBSERVER)
+        while True:
+            committed = (await observer.snapshot()).committed
+            merged = any(commit.merged_into is not None for commit in committed if commit.branch == "b01")
+            last = next((commit.last_merge for commit in committed if commit.commit_id == head), None)
+            if merged and last is not None and last.outcome in FAILED_MERGES:
+                break
+            await stage.time.sleep(VIRTUAL_POLL_SECONDS)
+        stage.signalled_at = stage.time.now()
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    stage.toolbox_type, stage.scripts = _on(FIRST), SCRIPTS
+    stage.explored = {**CURVES, BRANCH_HEAD: {MAIN_POINT: recorded}}
+    stage.steps = {"b02": stage.once_committed(stopped_once_refused)}
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    return stage, await stage.repo.head(INTEGRATION_BRANCH), await stage.repo.head("b02")
+
+
+@pytest.mark.parametrize(
+    ("node", "reads"),
+    [(FIRST, 1.0), (OTHER, 1.0), (OTHER, 0.98), (OTHER, 0.9)],
+    ids=["the same node", "another name for it", "a node 2 % lower", "a node 10 % lower"],
+)
+async def test_a_lead_under_the_bar_where_both_heads_were_recorded_is_no_lead_on_the_node_the_session_is_carried_to(
+    tmp_path: Path, node: str, reads: float
+) -> None:
+    """``b02``'s head leads the merged head by 0.38 % on the node that recorded both, under the merge bar. A leg on
+    a node that reads 2 % lower measures the merged head again at 1019.2; by the two values as they are recorded
+    ``b02`` would then lead by 2.4 %, a lead no node measured. Read as both records are worth there, it is still
+    0.38 %: the judge is told of no stranded lead, the integrator does not test that merge once more, and a
+    specialist that asks for its branch to follow the head is not told its head leads it."""
+
+    stage, head, c2 = await _stopped_once_its_merge_was_refused(tmp_path)
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    resumed.toolbox_type = _on(node)
+    resumed.measured, resumed.explored = _reading(CURVES, reads), _reading(stage.explored, reads)
+
+    outcome = await resumed.resume(persisted.ended)
+
+    assert outcome.error == "" and resumed.judge.calls, "the leg explored, and its judge was asked"
+    snapshot = await stage.handle(Role.OBSERVER).snapshot()
+    assert _told(resumed) == [] and stranded_leads(snapshot, GRADED_OUTPUT) == ()
+    [attempts] = [commit.merge_attempts for commit in snapshot.committed if commit.commit_id == c2]
+    assert attempts == 1, "the one test the first node ran of it"
+    assert await stage.repo.head(INTEGRATION_BRANCH) == head and _lead(snapshot, c2, head) == ""
+
+
+@pytest.mark.parametrize("reads", [1.0, 1.02, 0.9], ids=["the same values", "1.02x", "0.9x"])
+async def test_a_lead_over_the_bar_where_both_heads_were_recorded_is_that_lead_on_the_node_the_session_is_carried_to(
+    tmp_path: Path, reads: float
+) -> None:
+    """The other way. ``b02``'s head leads the merged head by 1.0 % on the node that recorded both, over the merge
+    bar, and its merge test refused it. A leg on a node that reads 2 % higher measures the merged head again at
+    1060.8, over ``b02``'s record: by the two values as they are recorded the lead is gone there, and on a node
+    that reads 10 % lower it is 12.2 %. Read as both records are worth there, it is 1.0 % on every node: the judge
+    of that leg is told so, and a specialist that asks for its branch to follow the head is told its head leads
+    it by that much."""
+
+    stage, head, c2 = await _stopped_once_its_merge_was_refused(tmp_path, OVER_THE_BAR)
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    resumed.toolbox_type = _on(OTHER)
+    resumed.measured, resumed.explored = _reading(CURVES, reads), _reading(stage.explored, reads)
+
+    outcome = await resumed.resume(persisted.ended)
+
+    assert outcome.error == "" and resumed.judge.calls, "the leg explored, and its judge was asked"
+    told = _told(resumed)
+    assert told and all(line.startswith("b02 (stopped) leads integration by +1.0% on") for line in told)
+    snapshot = await stage.handle(Role.OBSERVER).snapshot()
+    [lead] = stranded_leads(snapshot, GRADED_OUTPUT)
+    assert (lead.branch, lead.head_commit, lead.lead_pct) == ("b02", c2, pytest.approx(1.0))
+    assert "+1.00% above the integration head" in _lead(snapshot, c2, head)
+
+
+@pytest.mark.parametrize("reads", [1.0, 1.02, 1.1, 0.9], ids=["the same values", "1.02x", "1.1x", "0.9x"])
+async def test_a_lead_that_strands_on_the_node_a_session_was_carried_to_is_reported_over_that_node_s_root(
+    tmp_path: Path, reads: float
+) -> None:
+    """Nothing merged on the first node, whose root read 1000. On the node the session is carried to, ``b03``
+    commits ``c3`` 6.0 % over that node's root, and its merge test refuses it. That leg's judge is told a lead of
+    6.0 %, and CLOSE's breakdown reports the span at that peak. Over the root as the first node read it, the peak
+    would be 16.6 % on a node that reads 1.1x, and there would be no span on one that reads 0.9x."""
+
+    stage = await _left_on_the_first_node(tmp_path)
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    resumed.toolbox_type, resumed.scripts = _on(OTHER), {"b03": (tagged("c3"),)}
+    resumed.measured = {**_reading(CURVES, reads), SECOND_LEG_HEAD: {MAIN_POINT: ROOT_VALUE * reads}}
+    resumed.explored = {**_reading(EXPLORED, reads), SECOND_LEG_HEAD: {MAIN_POINT: 1.06 * ROOT_VALUE * reads}}
+
+    outcome = await resumed.resume(persisted.ended)
+
+    assert outcome.error == ""
+    told = _told(resumed)
+    assert told and all(line.startswith("b03 leads integration by +6.0% on output_throughput") for line in told)
+    [span] = json.loads((stage.layout.reports / "session_breakdown.json").read_text())["close"]["stranded"]
+    assert (span["branch"], span["peak_lead_pct"]) == ("b03", pytest.approx(6.0))
+    said = _lead(await stage.handle(Role.OBSERVER).snapshot(), await resumed.repo.head("b03"), await stage.root())
+    assert "+6.00% above the integration head" in said
+    assert "the two as the session held them when your head was recorded, carried to its latest baseline" in said
+
+
+async def test_a_branch_of_the_later_leg_is_read_beside_the_head_as_that_node_measured_it_again(tmp_path: Path) -> None:
+    """The merged head does not reproduce its record on the node the session is carried to: its record, 1040 over a
+    root at 1000, is worth 1019.2 against that node's root at 980, and that node measures it again at 1010. ``b03``
+    then commits ``c3`` on it at 1017 there, and its merge test refuses it. Both values are that node's own: the
+    lead is 0.69 %, over the bar, and the judge of that leg is told so; beside the head's record carried there it
+    would be no lead. ``b02``, which the first node recorded 0.38 % over the head it recorded, is no lead on either
+    node, whatever the later node measured the head at."""
+
+    stage, head, c2 = await _stopped_once_its_merge_was_refused(tmp_path)
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    resumed.toolbox_type, resumed.scripts = _on(OTHER), {"b03": (tagged("c3"),)}
+    again = {MERGED: dict.fromkeys(CURVES[MERGED], 1010.0), ON_THE_MERGED_HEAD: {MAIN_POINT: 1010.0}}
+    resumed.measured = {**_reading(CURVES, 0.98), **again}
+    resumed.explored = {**_reading(stage.explored, 0.98), ON_THE_MERGED_HEAD: {MAIN_POINT: 1017.0}}
+
+    outcome = await resumed.resume(persisted.ended)
+
+    assert outcome.error == ""
+    told = _told(resumed)
+    assert told and all(line.startswith("b03 leads integration by +0.7% on") for line in told), told
+    snapshot = await stage.handle(Role.OBSERVER).snapshot()
+    [lead] = stranded_leads(snapshot, GRADED_OUTPUT)
+    assert (lead.branch, lead.lead_pct) == ("b03", pytest.approx(0.693, abs=0.001))
+    assert (lead.head_value, lead.integration_value) == (pytest.approx(1017.0), pytest.approx(1010.0))
+    spans = json.loads((stage.layout.reports / "session_breakdown.json").read_text())["close"]["stranded"]
+    peaks = {span["branch"]: span["peak_lead_pct"] for span in spans}
+    # ``b02``'s span is the first node's: its commit stood 4.4 % over the root there until ``c1`` merged.
+    assert peaks == {"b02": pytest.approx(4.4), "b03": pytest.approx(0.693, abs=0.001)}
+    assert await stage.repo.head(INTEGRATION_BRANCH) == head and _lead(snapshot, c2, head) == ""
+    assert "+0.69% above the integration head" in _lead(snapshot, await resumed.repo.head("b03"), head)

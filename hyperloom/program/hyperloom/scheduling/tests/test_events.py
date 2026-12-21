@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from hyperloom.blackboard.tests.two_nodes import CarriedOn, OneNode
 from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.measure.failures import PROFILER_DIED
@@ -113,10 +114,35 @@ def test_each_running_specialist_branch_is_shown_how_far_it_lies_behind_the_inte
         _row("b04", None),
     )
 
-    behind = behind_integration_pct(progress, {METRIC: 1200.0}, {METRIC: 1000.0}, METRIC)
+    one_node: Any = OneNode()
+
+    behind = behind_integration_pct(one_node, progress, {METRIC: 1000.0}, METRIC)
 
     assert behind == {"b01": pytest.approx(10.0), "b02": pytest.approx(-5.0)}
-    assert behind_integration_pct(progress, {}, {METRIC: 1000.0}, METRIC) == {}
+    assert behind_integration_pct(one_node, progress[1:], {METRIC: 1000.0}, METRIC) == {}
+    assert behind_integration_pct(one_node, progress, {}, METRIC) == {}
+
+
+def test_a_branch_an_earlier_node_recorded_lies_behind_the_head_by_what_the_two_gained_not_by_the_nodes() -> None:
+    """The session began where its root read 1000 and was carried on to a node that reads 2 % lower, which measured
+    the merged head again at 1010: under what its record is worth there, 1019.2. ``b01``'s head, recorded at 1030 on
+    the first node, was 1 % of the root behind the head's 1040 there, and still is; by the two values as they are
+    recorded it would lead by 2 %. ``b02``'s head, recorded on the later node at 1000, lies behind the head as that
+    node measured it, and not behind the head's record carried there."""
+
+    moved: Any = CarriedOn(
+        1000.0,
+        980.0,
+        {"c-integration": 1040.0, "c-b01": 1030.0, "c-b02": 1000.0},
+        frozenset({"c-integration", "c-b01"}),
+        {"c-integration": 1010.0},
+    )
+    progress = (_row(INTEGRATION_BRANCH, 1010.0), _row("b01", 1030.0), _row("b02", 1000.0))
+
+    behind = behind_integration_pct(moved, progress, {METRIC: 980.0}, METRIC)
+
+    assert behind == {"b01": pytest.approx(1.0), "b02": pytest.approx((1010.0 - 1000.0) / 980.0 * 100.0)}
+    assert (1010.0 - 1030.0) / 980.0 * 100.0 == pytest.approx(-2.04, abs=0.01)
 
 
 @dataclass(frozen=True)

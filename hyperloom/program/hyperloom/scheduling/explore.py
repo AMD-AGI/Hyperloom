@@ -493,7 +493,7 @@ class Explorer:
             widening=await self._widening.signals(),
             own_change=await self._own_changes.of_running(snapshot.lineage),
             events=self._events.hand_over(),
-            behind_integration_pct=behind_integration_pct(progress, integration_value, root.values, self._metric),
+            behind_integration_pct=behind_integration_pct(snapshot, progress, root.values, self._metric),
             stranded_leads=stranded_leads(snapshot, self._metric),
             profile_running=self._events.profiling,
             gpu_hours_used=spent_gpu_seconds(progress) / SECONDS_PER_HOUR,

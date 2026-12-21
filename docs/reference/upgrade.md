@@ -3005,6 +3005,14 @@ A resume on another node than the one that measured the baseline measures the ro
 there first, and is refused (exit 1) in another image, on another count of cards or from another base launch.
 What CLOSE hands on after such a move (the record it writes to the Recipe KB and the search tree)
 reads each recorded value over the baseline of the leg that recorded it, never over another node's.
+A branch's lead over the integration head, and how far a branch lies behind it, are read after such a move from
+the two as a pair: the branch's record, and the integration head as the session held it when that record was made,
+both carried to the latest baseline. So a branch an earlier leg recorded stands beside the head as that leg recorded
+it, and a branch of the later leg beside the head as the later node measured it again; a head an earlier leg
+recorded does not lead a head measured again on the later node by what the two nodes differ by. That is how the
+stranded leads the judge is told and the integrator tests once more are read, what a specialist that asks for its
+branch to follow the head is told, and the stranded leads of the session breakdown. The frontier score reads a
+branch's head as the session holds it now, carried to the latest baseline.
 
 A `final-only` on another node than the one that measured the session's latest baseline measures the root and the
 integration head again there too, before FINAL, so the gains it reports are over a baseline of its own node. This

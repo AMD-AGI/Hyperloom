@@ -11,6 +11,14 @@ only its first failure and its last merge, so a retry between two failures count
 each value holds from the commit that recorded it until the next one on its branch, so :func:`stranded_spans` adds up
 the minutes such a lead held, until the snapshot was taken, and finds when it peaked: a lead can stay stranded for
 hours.
+
+Each lead is read from a pair (:func:`~hyperloom.blackboard.carried.beside`): the branch's commit by its record, and
+integration's commit as the session held it when the branch's was made, both worth against the session's latest
+baseline; the root is that baseline. A session carried on to another node measures its baseline again there, and
+its integration head: a commit of the later leg over the root as the first node read it, or a commit of the earlier
+leg over a head measured again on the later node, is a lead no node measured. Read as a pair, a commit of the
+earlier leg stands beside the head as that leg recorded it, and a commit of the later leg beside the head as the
+later node measured it.
 """
 
 from __future__ import annotations
@@ -19,6 +27,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from hyperloom.blackboard.carried import beside, worth
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot, CommittedCommit
 from hyperloom.contracts.blackboard.vocab import FAILED_MERGES
@@ -45,33 +54,49 @@ class StrandedSpan:
 
 @dataclass(frozen=True)
 class _Values:
-    """Each branch's head value on the metric, by when the commit that recorded it was made, the earliest first."""
+    """Each branch's commits with a value on the metric, by when each was made, the earliest first, each with the
+    value the judgement that made it recorded; and how a branch's head reads beside integration's at a time."""
 
-    by_branch: Mapping[str, Sequence[tuple[float, float]]]
+    snapshot: BlackboardSnapshot
+    metric: str
+    by_branch: Mapping[str, Sequence[tuple[float, str, float]]]
     root: float
 
-    def at(self, branch: str, t: float) -> float | None:
-        """The value of ``branch``'s latest commit by ``t``: before its first, integration's root value, and none for
-        another branch."""
+    def head(self, branch: str, t: float) -> tuple[str, float] | None:
+        """The latest commit of ``branch`` by ``t`` and its recorded value; none before its first."""
 
-        found = self.root if branch == INTEGRATION_BRANCH else None
-        for when, value in self.by_branch.get(branch, ()):
+        found = None
+        for when, commit, recorded in self.by_branch.get(branch, ()):
             if when > t:
                 break
-            found = value
+            found = (commit, recorded)
         return found
 
+    def lead_pct(self, branch: str, t: float) -> float | None:
+        """How far ``branch``'s head led integration's at ``t``, in percent of integration's: the two read as a pair
+        (:func:`~hyperloom.blackboard.carried.beside`), and integration's root value before its first commit.
+        ``None`` before the branch's first commit, and where either has no value."""
+
+        head, base = self.head(branch, t), self.head(INTEGRATION_BRANCH, t)
+        if head is None:
+            return None
+        if base is None:
+            value, against = worth(self.snapshot, head[0], self.metric, head[1]), self.root
+        else:
+            value, against = beside(self.snapshot, head[0], base[0], self.metric, (head[1], base[1]))
+        return (value / against - 1.0) * _PERCENT if value and against else None
+
     def times(self, branch: str) -> set[float]:
-        return {when for when, _ in self.by_branch.get(branch, ())}
+        return {when for when, _commit, _recorded in self.by_branch.get(branch, ())}
 
 
 def _values(snapshot: BlackboardSnapshot, metric: str, root: float) -> _Values:
-    found: dict[str, list[tuple[float, float]]] = {}
+    found: dict[str, list[tuple[float, str, float]]] = {}
     for node in sorted(snapshot.lineage.commits, key=lambda item: item.at):
-        value = snapshot.value_of(node.commit_id, node.at).get(metric)
-        if value:
-            found.setdefault(node.branch, []).append((node.at, value))
-    return _Values(found, root)
+        recorded = snapshot.value_of(node.commit_id, node.at).get(metric)
+        if recorded:
+            found.setdefault(node.branch, []).append((node.at, node.commit_id, recorded))
+    return _Values(snapshot, metric, found, root)
 
 
 def _failed(commit: CommittedCommit, snapshot: BlackboardSnapshot) -> tuple[float, float] | None:
@@ -104,8 +129,7 @@ def _span(
     for when, following in zip(events, [*events[1:], end]):
         if not any(since <= when < until for since, until in failed):
             continue
-        head, base = values.at(branch, when), values.at(INTEGRATION_BRANCH, when)
-        lead = (head / base - 1.0) * _PERCENT if head and base else None
+        lead = values.lead_pct(branch, when)
         if lead is None or lead <= bar:
             continue
         first = when if first is None else first

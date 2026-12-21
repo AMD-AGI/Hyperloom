@@ -29,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
+from hyperloom.blackboard.carried import carried_value
 from hyperloom.contracts.blackboard import Blackboard
 from hyperloom.contracts.blackboard.interfaces import NotRecorded
 from hyperloom.contracts.blackboard.records import BaselineRecord, BlackboardSnapshot, BranchProgress
@@ -62,7 +63,7 @@ async def session_anchor(blackboard: Blackboard, progress: Sequence[BranchProgre
     baselines = await blackboard.baselines()
     if len(baselines) < 2:
         return Anchor(await blackboard.baseline())
-    carried = _carried(await blackboard.snapshot(), progress, metric, baselines[-1].values[metric])
+    carried = _carried(await blackboard.snapshot(), progress, metric)
     nodes: dict[str, str] = {}
     for row in progress:
         try:
@@ -75,24 +76,19 @@ async def session_anchor(blackboard: Blackboard, progress: Sequence[BranchProgre
     return Anchor(baselines[-1], nodes, carried)
 
 
-def _carried(
-    snapshot: BlackboardSnapshot, progress: Sequence[BranchProgress], metric: str, latest: float
-) -> dict[str, float]:
-    """What the record of each head of ``progress`` is worth against the baseline ``latest``: the value the judgement
-    that made the head recorded, as the session held it when the commit was made, times ``latest`` over the baseline
-    that value was read against. Where the tests do not tell which baseline that was, it is the latest, and the
-    record is carried as it is. The root has no entry: it is the reference."""
+def _carried(snapshot: BlackboardSnapshot, progress: Sequence[BranchProgress], metric: str) -> dict[str, float]:
+    """What the record of each head of ``progress`` is worth against the latest baseline, by the one reading every
+    comparison of two heads takes (:func:`~hyperloom.blackboard.carried.carried_value`). The root has no entry: it
+    is the reference; neither has a head whose record nothing carries."""
 
     found: dict[str, float] = {}
     for row in progress:
         made = snapshot.lineage.commit(row.head_commit)
         if made is None or made.origin is CommitOrigin.ROOT:
             continue
-        value = snapshot.value_of(row.head_commit, made.at).get(metric)
-        own = snapshot.baseline_of(row.head_commit, made.at)
-        against = own.values.get(metric) if own is not None else None
-        if value and against:
-            found[row.head_commit] = value * latest / against
+        value = carried_value(snapshot, row.head_commit, metric)
+        if value is not None:
+            found[row.head_commit] = value
     return found
 
 

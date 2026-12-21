@@ -47,7 +47,9 @@ from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import Purpose, TestKind, Validity
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.interfaces import RecordSearch, SnapshotQuery
+from hyperloom.blackboard.carried import heads_beside
 from hyperloom.contracts.blackboard.records import (
+    BlackboardSnapshot,
     BranchProgress,
     EnvironmentChange,
     OpShares,
@@ -183,23 +185,34 @@ def no_measurement_cards(capacity: MeasurementCapacity, cards_per_test: int) -> 
 
 
 def behind_integration_pct(
+    snapshot: BlackboardSnapshot,
     progress: Iterable[BranchProgress],
-    integration_value: Mapping[str, float],
     root_value: Mapping[str, float],
     metric: str,
 ) -> dict[str, float]:
-    """How far each running specialist branch's recorded head value lies below the integration head's, in percent of
-    the root's value; a branch whose head has no value in ``metric`` is not in it, and neither is any when the
-    integration head or the root has none."""
+    """How far each running specialist branch's head value lies below the integration head's, in percent of the
+    root's value; a branch whose head has no value in ``metric`` is not in it, and neither is any when the
+    integration head or the root has none.
 
-    lead, root = integration_value.get(metric), root_value.get(metric)
-    if lead is None or not root:
+    Each branch's head and the integration head are read as a pair, both worth against the latest baseline of
+    ``snapshot`` (:func:`~hyperloom.blackboard.carried.heads_beside`), which ``root_value`` is: the values as they are
+    recorded in a session of one baseline. In a session carried on to another node, a branch the later node recorded
+    stands beside the integration head as that node measured it again, and a branch an earlier leg recorded beside
+    the head as that leg recorded it: it is behind by what the two gained, and not by what the nodes differ by."""
+
+    rows = tuple(progress)
+    integration = next((row for row in rows if row.branch == INTEGRATION_BRANCH), None)
+    root = root_value.get(metric)
+    if integration is None or not root:
         return {}
-    return {
-        row.branch: (lead - row.head_value[metric]) / root * 100.0
-        for row in progress
-        if row.running and row.branch != INTEGRATION_BRANCH and metric in row.head_value
-    }
+    behind: dict[str, float] = {}
+    for row in rows:
+        if not row.running or row.branch == INTEGRATION_BRANCH:
+            continue
+        value, lead = heads_beside(snapshot, row, integration, metric)
+        if value is not None and lead is not None:
+            behind[row.branch] = (lead - value) / root * 100.0
+    return behind
 
 
 @dataclass(frozen=True)

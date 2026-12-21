@@ -39,10 +39,13 @@ from hyperloom.contracts.blackboard.records import (
 )
 from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH, CommitOrigin, LineageKind, MergeOutcome
 from hyperloom.contracts.repo import BranchMoved, ExperimentRepo, RepoMerge
+from hyperloom.blackboard.carried import beside
 from hyperloom.blackboard.changes import describe_change
 
 #: Opens the branch-log entry with which a specialist asks for its branch to follow the integration head.
 REROOT = "REROOT"
+#: Said of the two values of a lead in a session that measured its baseline more than once.
+_CARRIED = ", the two as the session held them when your head was recorded, carried to its latest baseline"
 #: Merged commits a listing names, the latest last: a long session merges a few dozen, and older ones are what every
 #: branch opened since holds anyway.
 MERGED_SHOWN = 40
@@ -143,20 +146,27 @@ async def follow(
 def _lead(snapshot: BlackboardSnapshot, head: str, onto: str) -> str:
     """How the branch head ``head`` leads the integration head ``onto``, empty when it does not: its recorded value is
     above the integration head's by more than the session's bar on a metric the baseline sets one on, and a specialist
-    commit of it is not merged. A head whose commits are all merged holds nothing the integration head lacks."""
+    commit of it is not merged. A head whose commits are all merged holds nothing the integration head lacks.
+
+    The two values are read as a pair (:func:`~hyperloom.blackboard.carried.beside`): the head's record, and the
+    integration head as the session held it when that record was made, both worth against the session's latest
+    baseline, which the line says of a session that measured its baseline more than once. A head recorded on one
+    node is not above a head measured again on another by what the nodes differ by, and a head recorded on the later
+    node stands beside the integration head as that node measured it."""
 
     unmerged = set(snapshot.lineage.ancestry(head)) - set(snapshot.lineage.ancestry(onto))
     if not _specialist_commits(snapshot, unmerged):
         return ""
     bars = snapshot.baseline.threshold_pct if snapshot.baseline is not None else {}
     own, integration = snapshot.value_of(head), snapshot.value_of(onto)
+    carried = _CARRIED if len(snapshot.baselines) > 1 else ""
     for metric, bar in bars.items():
-        value, base = own.get(metric), integration.get(metric)
+        value, base = beside(snapshot, head, onto, metric, (own.get(metric), integration.get(metric)))
         if value and base and (value / base - 1.0) * 100.0 > bar:
             return (
                 f"your head {head} is recorded at {value:.4g} {metric}, {(value / base - 1.0) * 100.0:+.2f}% above the "
-                f"integration head {onto} at {base:.4g} (the bar is {bar:.2f}%), and holds a commit of yours that is "
-                "not merged"
+                f"integration head {onto} at {base:.4g}{carried} (the bar is {bar:.2f}%), and holds a commit of yours "
+                "that is not merged"
             )
     return ""
 

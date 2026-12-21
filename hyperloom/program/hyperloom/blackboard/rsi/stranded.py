@@ -10,12 +10,20 @@ lower base, for hours at times.
 
 :func:`stranded_leads` reads them off a snapshot, the largest lead first, each with the commits that did not merge, how
 many merges each took part in, and why its last one failed.
+
+A branch's head and the integration head are read as a pair (:func:`~hyperloom.blackboard.carried.heads_beside`):
+the branch's record, and the integration head as the session held it when that record was made, both worth against
+the session's latest baseline. In a session carried on to another node the integration head is measured again there
+while a branch an earlier leg left keeps its own node's record, and the two values differ by what the nodes differ
+by: a lead read from them is one no node measured. Read as a pair, a branch of the earlier leg stands beside the
+head as that leg recorded it, and a branch of the later leg beside the head as the later node measured it.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from hyperloom.blackboard.carried import head_worth, heads_beside
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import SHORT_COMMIT, CommittedCommit, BlackboardSnapshot
 from hyperloom.contracts.blackboard.vocab import FAILED_MERGES, MergeOutcome
@@ -51,7 +59,9 @@ class StrandedCommit:
 @dataclass(frozen=True)
 class StrandedLead:
     """A branch whose head value leads integration's by ``lead_pct`` on ``metric``, over the merge bar ``bar_pct``,
-    with ``commits`` of its own that did not merge."""
+    with ``commits`` of its own that did not merge. The two values are the pair's, each worth against the session's
+    latest baseline (:func:`~hyperloom.blackboard.carried.heads_beside`): the values as they are recorded, in a
+    session of one baseline."""
 
     branch: str
     running: bool
@@ -79,9 +89,8 @@ def stranded_leads(snapshot: BlackboardSnapshot, metric: str) -> tuple[StrandedL
 
     rows = {row.branch: row for row in snapshot.progress}
     integration = rows.get(INTEGRATION_BRANCH)
-    base = integration.head_value.get(metric) if integration is not None else None
     bar = snapshot.baseline.threshold_pct.get(metric) if snapshot.baseline is not None else None
-    if not base or bar is None:
+    if integration is None or bar is None or not head_worth(snapshot, integration, metric):
         return ()
     failed: dict[str, list[CommittedCommit]] = {}
     for commit in snapshot.committed:
@@ -91,8 +100,8 @@ def stranded_leads(snapshot: BlackboardSnapshot, metric: str) -> tuple[StrandedL
     leads = []
     for branch, commits in failed.items():
         row = rows.get(branch)
-        value = row.head_value.get(metric) if row is not None else None
-        if row is None or not value or (value / base - 1.0) * 100.0 <= bar:
+        value, base = heads_beside(snapshot, row, integration, metric) if row is not None else (None, None)
+        if row is None or not value or not base or (value / base - 1.0) * 100.0 <= bar:
             continue
         stranded = tuple(_stranded(commit) for commit in commits)
         lead_pct = (value / base - 1.0) * 100.0
