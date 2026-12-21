@@ -10,11 +10,11 @@ import type { NarratorEntry } from "./types";
 export type Block = { kind: "p"; text: string } | { kind: "list"; items: string[] };
 
 const BULLET = /^\s*(?:[-*•]|\d+[.)])\s+/;
-/** Bold or code marks as a pair around a span; a lone `**` or backtick (a glob, a power) is not one. */
-const BOLD = /(?<![\w*])\*\*(?=\S)(.+?)(?<=\S)\*\*(?![\w*])/g;
-const CODE = /`([^`\n]+)`/g;
 
-/** Paragraphs and bullet lists; bold, code and heading marks are dropped, since the text isn't rendered. */
+/**
+ * Paragraphs and bullet lists, heading marks dropped. Other marks stay as written: the prompts ask for plain text, and
+ * no pattern tells a bold from a glob or `**kwargs`.
+ */
 export function blocks(text: string): Block[] {
   const out: Block[] = [];
   let para: string[] = [];
@@ -23,10 +23,7 @@ export function blocks(text: string): Block[] {
     para = [];
   };
   for (const raw of text.split("\n")) {
-    const line = raw
-      .replace(BOLD, "$1")
-      .replace(CODE, "$1")
-      .replace(/^\s*#+\s*/, "");
+    const line = raw.replace(/^\s*#+\s*/, "");
     if (!line.trim()) {
       flush();
     } else if (BULLET.test(line)) {

@@ -7,19 +7,22 @@ import { asked, blocks, chipper, current, explainHead } from "./narrator";
 import type { NarratorEntry } from "./types";
 
 describe("blocks", () => {
-  it("splits paragraphs and bullet lists and drops Markdown marks", () => {
+  it("splits paragraphs and bullet lists and drops heading marks", () => {
     const text = "## **b01** is testing\n\n- commit `09c621a`\n* test 3\n  of 5\n1. next: merge\nTail.";
     expect(blocks(text)).toEqual([
-      { kind: "p", text: "b01 is testing" },
-      { kind: "list", items: ["commit 09c621a", "test 3 of 5", "next: merge"] },
+      { kind: "p", text: "**b01** is testing" },
+      { kind: "list", items: ["commit `09c621a`", "test 3 of 5", "next: merge"] },
       { kind: "p", text: "Tail." },
     ]);
   });
-  it("drops emphasis only as a pair of marks around text, so paths, globs and powers stay whole", () => {
-    const text = "**Memory** leads: see vllm/engine/__init__.py, src/**/tests and 2**10 for `max_num_seqs`";
-    expect(blocks(text)).toEqual([
-      { kind: "p", text: "Memory leads: see vllm/engine/__init__.py, src/**/tests and 2**10 for max_num_seqs" },
-    ]);
+  it("keeps emphasis and code marks as written, so paths, globs, powers and arguments stay whole", () => {
+    const lines = [
+      "**Memory** leads: see vllm/engine/__init__.py, src/**/tests and 2**10 for `max_num_seqs`",
+      "Tests under src/**/tests pass; **memory** leads",
+      "passes `**kwargs` on, **not** `*args`",
+      "src/**/a and lib/**/b",
+    ];
+    expect(lines.map((line) => blocks(line))).toEqual(lines.map((text) => [{ kind: "p", text }]));
   });
   it("keeps HTML as text", () => {
     expect(blocks("<img src=x onerror=alert(1)>")).toEqual([{ kind: "p", text: "<img src=x onerror=alert(1)>" }]);
