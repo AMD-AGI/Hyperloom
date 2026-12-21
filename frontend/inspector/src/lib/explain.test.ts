@@ -45,4 +45,10 @@ describe("labelFor and questionFor", () => {
     expect(questionFor(ref, rec)).toBe(questionFor(ref, rec));
     expect(questionFor(ref, rec)).toMatch(/^Explain branch b02: /);
   });
+  it("end a decision's label with a full stop, so a reason ending in a credential's name does not read as one", () => {
+    const own: Records = { view: null, streams: { decision: [decision("judge: regressed time to first token")] } };
+    expect(questionFor({ kind: "decision", id: "0" }, own)).toBe(
+      "Explain the scheduler's decision stop: judge: regressed time to first token. What did it decide, and why?",
+    );
+  });
 });

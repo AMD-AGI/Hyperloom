@@ -307,6 +307,24 @@ def test_a_secret_typed_into_a_question_or_a_focus_is_masked_before_it_is_sent_o
     assert FAKE_KEY not in status and "is key " in status
 
 
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "judge: regressed time to first token",
+        "judge: the gateway refused the credentials",
+        "judge: waiting on auth",
+        "judge: spent its budget on the wrong secret",
+    ],
+)
+def test_the_pages_explain_question_for_a_decision_is_asked_and_stored_as_the_page_wrote_it(ran_session, model, reason):
+    question = f"Explain the scheduler's decision stop: {reason}. What did it decide, and why?"
+
+    entry = Narrator(_live(ran_session), SingleCall(MODEL)).ask(question, "", ItemRef(ItemKind.DECISION, "0")).entry
+
+    [(_, _, user)] = model.asked
+    assert entry.question == question and user.endswith(f"## Question\n{question}")
+
+
 def test_an_unforced_narration_is_handed_back_until_its_focus_changes_and_a_forced_one_is_always_new(
     served, model, monkeypatch
 ):

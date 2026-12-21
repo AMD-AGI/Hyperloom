@@ -72,7 +72,8 @@ export function questionFor(ref: ItemRef, rec: Records): string {
     case "commit":
       return `Explain ${label}: what did it gain over its parent, did it merge, and why?`;
     case "decision":
-      return `Explain the scheduler's decision ${label}: what did it decide, and why?`;
+      // A full stop, not a colon: the server masks `name: value` shapes, and a reason can end in such a name.
+      return `Explain the scheduler's decision ${label}. What did it decide, and why?`;
     case "judge_call":
       return `Explain ${label}: what was the judge asked, what did it decide, and what came of it?`;
   }
