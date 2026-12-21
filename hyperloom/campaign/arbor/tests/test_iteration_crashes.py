@@ -72,7 +72,7 @@ def _trip(monkeypatch, cur: dict, step: str, how: str) -> None:
         monkeypatch.setattr(claude_loop.judge, "_safe_revert", once(claude_loop.judge._safe_revert))
         monkeypatch.setattr(kept, "after_pass", once(kept.after_pass))
     else:                       # the tree is done; the pass's last bookkeeping is not
-        from arbor import revisit
+        from arbor.directions import revisit
         monkeypatch.setattr(revisit, "close", once(revisit.close))
 
 

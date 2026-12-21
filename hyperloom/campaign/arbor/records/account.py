@@ -23,7 +23,7 @@ and they are where its judgement is, so the session keeps all of them, and nothi
   holds the rest;
 - ``chars`` (the blocks' characters) and ``tool_calls`` (the turn's own calls: what it did is the trace's, not this
   record's);
-- ``asked``: the kinds of choice the turn's prompt asked the agent to state (arbor/decisions.py), when it asked for
+- ``asked``: the kinds of choice the turn's prompt asked the agent to state (arbor/records/decisions.py), when it asked for
   any. It is read from the prompt that was sent, so it is the turn's, however often the turn was started;
 - ``not_asked``: on an iteration's agent turn whose prompt asked for no pick, why (the loop's reason: the harness
   named the work, or there was nothing to choose among). Without it a turn that was not asked reads like a line
@@ -122,7 +122,7 @@ class Said:
         self.blocks: list[dict] = []
         self.tool_calls, self.model = 0, None
         self.sessions: list[str] = []
-        self.asked: list[str] = []       # the kinds of choice the turn's prompt asked for (arbor/decisions.py)
+        self.asked: list[str] = []       # the kinds of choice the turn's prompt asked for (arbor/records/decisions.py)
         self.not_asked: str | None = None    # why it asked for none, where it could have (the loop's reason)
 
     def saw(self, message) -> None:

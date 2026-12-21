@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The kernel lane's parts, one by one, in this process: the KernelForge adapter's task, its call and its report
 (arbor/forge_adapters/kernelforge.py), and the plan section a campaign is given for directions it did not map
-(arbor/stages.py ``render_host_plan``). test_forge_adapter.py runs the adapter whole, as a script, on a stand-in
+(arbor/stages/ ``render_host_plan``). test_forge_adapter.py runs the adapter whole, as a script, on a stand-in
 KernelForge; this file holds the exact numbers, words and arguments."""
 
 from __future__ import annotations

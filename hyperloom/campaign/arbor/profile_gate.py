@@ -22,7 +22,7 @@ iteration just ended, and waits for its capture record.
   session are reachable.
 
 **A set map that waits too long stops the campaign for a person** (``map_profile_wait_iters`` passes,
-arbor/directions.py), with the missing profile as the reason: a campaign that never profiles does not run on
+arbor/directions/), with the missing profile as the reason: a campaign that never profiles does not run on
 without a map.
 
 **The capture record** (the stamp's ``capture``), which the profiler writes once its capture is done::
@@ -52,7 +52,7 @@ map like any other: it waits for a profile of what the fork serves (``directions
 **The opt-out:** ``profile_before_map: false`` in the pack or the config, with ``profile_before_map_reason``. A
 ``false`` without a reason is refused at the start (:func:`refusals`).
 
-**Unmeasured directions** (``arbor/directions.py``): a direction ranked without measured evidence carries
+**Unmeasured directions** (``arbor/directions/``): a direction ranked without measured evidence carries
 ``"measured": false``; every direction of a map that started without a profile does. :func:`arrived` names a profile
 of the served config that came after the round's start, on which the map asks for them to be ranked again.
 """

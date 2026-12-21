@@ -14,7 +14,8 @@ import time
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
-from arbor import checkpoints, component, directions, lifecycle, rounds, triggers
+from arbor import checkpoints, component, directions, lifecycle, triggers
+from arbor.launcher import rounds
 from arbor.policy.claude_loop import KNOWLEDGE_SKILL
 from arbor.state import CampaignState
 
@@ -68,7 +69,7 @@ class Session:
 
     @property
     def scene(self) -> lifecycle.Scene:
-        """Where this session's campaign runs, for an event or a work order (arbor/lifecycle.py)."""
+        """Where this session's campaign runs, for an event or a work order (arbor/lifecycle/__init__.py)."""
         return lifecycle.Scene(self.campaign, self.session_dir, self.arbor_root, self.config_path)
 
     def time_left(self) -> float | None:
@@ -142,7 +143,7 @@ class Session:
 
     def limits(self) -> dict:
         """What bounds the run, for a work order (arbor/roles.py)."""
-        from arbor.worker import iso
+        from arbor.launcher.worker import iso
         return {"max_iters": self.args.max_iters or None, "time_budget_minutes": self.time_budget,
                 "started": iso(self.start_time),
                 "deadline": iso(getattr(self.comp, _DEADLINE_ATTR, None)) if self.comp else None}

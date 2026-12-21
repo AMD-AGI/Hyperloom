@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""An agent turn that owes a skill (arbor/owed.py): its hooks, its hold, and what an unpaid turn books."""
+"""An agent turn that owes a skill (arbor/lifecycle/owed.py): its hooks, its hold, and what an unpaid turn books."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from arbor import outcome as oc
-from arbor import owed
+from arbor.lifecycle import owed
 from arbor.policy import claude_loop
 from arbor.tests.test_iteration_exits import (INVALID, NOTHING, REVERT, Booked, Turn, after_a_clean_serve, rows, run,
                                               state, stub, world)
@@ -113,7 +113,7 @@ def _refusal(said) -> str | None:
 def test_a_read_of_the_code_waits_for_the_skill_and_passes_once_it_is_invoked():
     owes = _owes(BEFORE, checked=True)
     before, (used, stop) = claude_loop._owed_gate(owes), claude_loop._owed_callbacks(owes)
-    assert _call(before, tool_name="Read", tool_input={"file_path": "/repo/arbor/owed.py"}) == {}
+    assert _call(before, tool_name="Read", tool_input={"file_path": "/repo/arbor/lifecycle/owed.py"}) == {}
     assert _call(before, tool_name="Bash", tool_input={"command": "ls /tmp"}) == {} and not owes.reads
     said = _refusal(_call(before, **READS))
     assert said == owed.denial(BEFORE) and "`/tips`" in said and owes.reads == {"tips"}

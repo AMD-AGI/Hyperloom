@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The bench starts on a cold prefix cache (arbor/policy/claude_loop.py, ``_cold_cache``): the framework's flush
+"""The bench starts on a cold prefix cache (arbor/policy/claude_loop/, ``_cold_cache``): the framework's flush
 endpoint when it answers, else a restart of the same tree; ``bench_cache: warm`` keeps today's warm server."""
 
 from __future__ import annotations

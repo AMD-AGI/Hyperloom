@@ -186,7 +186,7 @@ def apply_output(run: Run, output: str, iteration: int, scope: dict | None = Non
         events.append(_take_map(doc, p, iteration))
     by_id = {d["id"]: d for d in doc["directions"]}
     cap = knob("map_round_additions", campaign, state)
-    from arbor import subfloor
+    from arbor.directions import subfloor
     sub_on = campaign is not None and subfloor.enabled(campaign, state)
     mem, sub, _ = subfloor.parse(output) if sub_on else ({}, {}, [])
     check = partial(subfloor.check_close, mem=mem, sub=sub, campaign=campaign, state=state) if sub_on else None
@@ -227,7 +227,7 @@ def _set_entry(doc: dict, pend: dict, e: dict, replaced: dict) -> dict:
          "added_at": pend.get("iteration"), **first, "worked": [], "keeps": [], "flagged": False}
     d.update({k: e[k] for k in LANE_KEYS + (_EVIDENCE,) if k in e})
     d["closed_at"] = pend.get("iteration") if d["status"] in CLOSED else None
-    # What the kernel lane has judged for a rewrite (arbor/stretch.py ``lane_state``) is the harness's record,
+    # What the kernel lane has judged for a rewrite (arbor/stretch/ ``lane_state``) is the harness's record,
     # not the map's text: a map that replaces this one keeps it for a rewrite of the same id, whatever plan the
     # new entry names. The next stretch then starts from it, and an item the new plan states as it was keeps
     # its verdict. Dropped here, every update sent a started rewrite back to its first stage.

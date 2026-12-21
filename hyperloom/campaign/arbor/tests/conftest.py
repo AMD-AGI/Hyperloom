@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from arbor import review
+from arbor.cli import review
 
 # What the driver exports, for a pass, to its agents' shells through os.environ (arbor/driver.py, _run_pass). A test
 # that runs a pass would leave them set for every later test, the trace hooks' tests (evals/) included, which would
@@ -21,7 +21,7 @@ from arbor import review
 _PASS_ENV = ("ARBOR_SESSION_DIR", "ARBOR_KNOWLEDGE_SESSION", "ARBOR_KNOWLEDGE_ITERATION", "ARBOR_KNOWLEDGE_CONFIG",
              "ARBOR_KNOWLEDGE_LOADED", "ARBOR_AGENT_MODEL",
              # the chapter and the turn a knowledge call is made from, which the pass clears and the loop says for
-             # each turn (arbor/driver.py _run_pass, arbor/policy/claude_loop.py; read by arbor/knowledge/search.py)
+             # each turn (arbor/driver.py _run_pass, arbor/policy/claude_loop/; read by arbor/knowledge/search.py)
              "ARBOR_KNOWLEDGE_CHAPTER", "ARBOR_KNOWLEDGE_TURN",
              # a split run names its own invocation record to the commands it starts (arbor/cli/payload.py)
              "ARBOR_INVOKED_BY")
@@ -48,7 +48,7 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture(autouse=True)
 def _no_review_gate(monkeypatch):
-    """The review gate (arbor/review.py) is on by default and waits for a human; the suite
+    """The review gate (arbor/cli/review.py) is on by default and waits for a human; the suite
     starts its campaigns without it, as `run --no-review-gate` does. test_review_gate.py
     turns it on where it is the subject."""
     monkeypatch.setenv(review.ENV, "0")

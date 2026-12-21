@@ -26,10 +26,10 @@ def _say(msg: str) -> None:
 
 
 def _book_decisions(session) -> None:
-    """The catch-all for the session's decisions (arbor/decisions.py): a verdict row saved by a path that no pass
+    """The catch-all for the session's decisions (arbor/records/decisions.py): a verdict row saved by a path that no pass
     follows (a master's integration, a command's last row) has its lines written at the command's end. It never
     raises."""
-    from arbor import decisions
+    from arbor.records import decisions
     decisions.book_saved(session)
 
 
@@ -99,7 +99,7 @@ def _waiting_fields(session: Path) -> dict:
     for a measurement. Neither read may fail an exit record."""
     out = {}
     try:        # a dealt round the master has not finished taking in, for the launcher of the next start
-        from arbor import intake
+        from arbor.launcher import intake
         round_waits = intake.pending(session)
         if round_waits:
             out["intake"] = round_waits
@@ -107,7 +107,7 @@ def _waiting_fields(session: Path) -> dict:
         # No logger here or below: SIGTERM's handler writes this record too, so these run inside a signal's handler.
         _raw_log("a round's intake could not be read for an exit record", exc_info=exc)
     try:        # the changes that still wait for a measurement, for whoever takes the session on
-        from arbor import revisit
+        from arbor.directions import revisit
         waiting = revisit.left(session)
         if waiting:
             out["revisit"] = waiting

@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from arbor import owed as _owed
+from arbor.lifecycle import owed as _owed
 from arbor.state import CampaignState
 
 from arbor.policy.claude_loop.values import _DEFAULT_THRESHOLD_REL
@@ -108,7 +108,7 @@ class _Asks:
     """What an agent turn asks beside its prompt, its working directory, its tools and its label (``_run_claude``):
     the ``skills`` it may use and the ``plugins`` that hold a family's; ``dirs``, the directories it may write in
     beside its working directory; ``owed``, what the turn owes (``_Owes``), which the turn fills; ``uses``, the
-    iteration's record of the skills its own turns used (arbor/usage.py ``Turns``); and ``not_asked``, why the turn
+    iteration's record of the skills its own turns used (arbor/records/usage.py ``Turns``); and ``not_asked``, why the turn
     is asked for no pick (``_not_asked``), None where it is asked or the pick is no question of this turn's."""
 
     skills: list[str] | None = None
@@ -145,7 +145,7 @@ class _SetUp:
 class _Reads:
     """What each message of a turn's stream is read with (``_read_message``): the turn's ``label``; what the turn
     ``asks`` (``_Asks``: its skills, its dues, its record of uses); ``pinned``, the agents' model when the config
-    pins one, else None; the turn's ``meter`` (arbor/turn_metrics.py), None for a bare start; and its ``reach``
+    pins one, else None; the turn's ``meter`` (arbor/records/turn_metrics.py), None for a bare start; and its ``reach``
     (``_Reach``), None for a turn under no bound of its own."""
 
     label: str
@@ -249,7 +249,7 @@ class _Prompted:
     ``program``, each with a revisit's brief in front where the iteration is one; ``not_asked``, why the turn is
     asked for no pick (``_not_asked``), read from the prompt before the brief; the lifecycle's ``scene``; the
     ``plugins`` that hold a family's skills; ``uses``, the iteration's record of the skills its own turns use
-    (arbor/usage.py ``Turns``); and ``note_fire``, the function that fires a delivered note's trigger."""
+    (arbor/records/usage.py ``Turns``); and ``note_fire``, the function that fires a delivered note's trigger."""
 
     context: _Turn
     chapter: str | None

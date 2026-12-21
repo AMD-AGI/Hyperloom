@@ -421,7 +421,7 @@ def test_a_node_whose_temporary_directory_is_gone_starts_no_agent_and_ends_the_r
 
 def test_each_end_of_a_pass_writes_what_it_booked_to_the_session_s_metrics(tmp_path, monkeypatch):
     """A pass ends in two places (arbor/driver.py): as it usually does, and where a failure that ends the run takes
-    it out. Each writes the session's rows to its metrics (arbor/row_metrics.py).
+    it out. Each writes the session's rows to its metrics (arbor/records/row_metrics.py).
 
     Held by what the file holds when the run's own end comes. The exit record writes the same rows a moment later,
     so a test that read the file after the run passed with both calls gone, and one that asked who had called
@@ -511,9 +511,9 @@ LOST = "the server hung or died under this change"
 
 
 def test_an_iteration_names_where_its_turns_metrics_go(tmp_path, monkeypatch):
-    """``run_iteration`` tells the turn meter the session and the iteration (arbor/turn_metrics.py ``into``). With
+    """``run_iteration`` tells the turn meter the session and the iteration (arbor/records/turn_metrics.py ``into``). With
     that line gone every turn's metrics would be written nowhere, and no test said so."""
-    from arbor import turn_metrics
+    from arbor.records import turn_metrics
 
     cfg, session, ws = world(tmp_path)
     stub(monkeypatch, ws, session, [CLEAN, CLEAN])
@@ -1574,7 +1574,7 @@ DEAD = 'LEDGER: {"id": "d-quick", "type": "DEAD_END", "claim": "quick-reduce doe
 
 
 def _ledger(session: Path) -> dict:
-    from arbor import ledger
+    from arbor.knowledge import ledger
     return {f.id: f for f in ledger.current(ledger.load(ledger.ledger_path(session)))}
 
 
@@ -1719,7 +1719,7 @@ def test_a_stop_the_map_wrote_before_the_agent_ran_books_nothing(tmp_path, monke
 
 def test_a_pending_round_end_books_nothing_standalone(tmp_path, monkeypatch):
     cfg, session, _ws = _one_iteration(tmp_path, monkeypatch)
-    monkeypatch.setattr("arbor.rounds.pending", lambda root: {"detail": "target reached"})
+    monkeypatch.setattr("arbor.launcher.rounds.pending", lambda root: {"detail": "target reached"})
 
     got = claude_loop.run_iteration(str(cfg), str(tmp_path / "arbor"), str(session), 2)
 
@@ -1740,7 +1740,7 @@ def test_a_revisit_that_no_longer_applies_books_nothing(tmp_path, monkeypatch):
 
     def gone(*a, **k):
         raise RuntimeError("the change no longer applies")
-    monkeypatch.setattr("arbor.revisit.apply", gone)
+    monkeypatch.setattr("arbor.directions.revisit.apply", gone)
 
     got = claude_loop.run_iteration(str(cfg), str(tmp_path / "arbor"), str(session), 2)
 

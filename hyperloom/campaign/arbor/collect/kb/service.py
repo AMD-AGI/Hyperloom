@@ -21,7 +21,8 @@ import shlex
 import sys
 from pathlib import Path
 
-from arbor import commands, component, triggers
+from arbor import component, triggers
+from arbor.measure import commands
 
 KEY = "kb"
 #: Whether a config without ``kb`` collects. The suite turns it off (arbor/tests/conftest.py).

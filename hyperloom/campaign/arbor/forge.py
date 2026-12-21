@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""A forge: an external kernel optimizer that does S2 and S3 of a kernel lane's item (arbor/stages.py).
+"""A forge: an external kernel optimizer that does S2 and S3 of a kernel lane's item (arbor/stages/).
 
 In a kernel lane the agent writes the kernel. With a forge, a command does it: before the agent's turn of an
 iteration whose next open item is an S2 or an S3, the loop runs the forge once, on one card, with a bound; the forge
@@ -8,7 +8,7 @@ writes a report in the plan's own terms; the report is pinned in the session; an
 pinned report, not from what the agent then declares. S1, S4 and S5 are unchanged.
 
 **This module runs the command and pins what it left. It books nothing:** no row, no map, no ``stages.json``. The
-loop and the lane (arbor/policy/claude_loop.py, arbor/stages.py) call it and do the rest.
+loop and the lane (arbor/policy/claude_loop/, arbor/stages/) call it and do the rest.
 
 **Several rewrites at once.** ``run_wave`` forges several items together, one card each, as the ``kf_loop`` policy
 forges its tasks: a lane whose rewrites have each passed their reference stage forges them in one wave, and each
@@ -321,7 +321,7 @@ def carried(session_dir, task: dict | None) -> str | None:
     """Why no forge starts from the rewrite's directory in this session, or None: a fork carried it from its parent.
 
     No checkpoint records a forge's workspace, so a fork holds the parent's as it was when the fork was made, less
-    the files written after the checkpoint (arbor/checkpoints.py ``_mark_carried_forges``): another run's later
+    the files written after the checkpoint (arbor/checkpoints/ ``_mark_carried_forges``): another run's later
     campaigns in part, and a ``.git`` that is no repository. A forge started there exited at once, and a call that
     only reads would read the parent's later result. The fork marks the directory; with the mark no forge starts
     from it and the agent does the stage, and with the directory removed a forge starts from the reference stage's
@@ -329,7 +329,7 @@ def carried(session_dir, task: dict | None) -> str | None:
 
     The reason is read by the turn that does the stage (its prompt), by the row and by the log. It says nothing of
     how to forge afresh: that is for the person who made the fork, and the fork's own last lines say it
-    (arbor/checkpoints.py ``fork_says``). Told "remove <the directory> and a forge starts", a turn removed it."""
+    (arbor/checkpoints/ ``fork_says``). Told "remove <the directory> and a forge starts", a turn removed it."""
     reference = (task or {}).get("reference")
     if not reference:
         return None

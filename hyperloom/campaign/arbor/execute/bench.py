@@ -139,7 +139,7 @@ def point_env(config: dict, server_env: dict | None = None) -> dict[str, str]:
     """The operating point every bench of a campaign is told, by one rule: the config's own keys (``concurrency``,
     ``num_prompts``, ``isl``, ``osl``) where it states them, and the server's env over them.
 
-    An iteration's bench (arbor/policy/claude_loop.py ``_bench_env``) and the bench of an A/B's arm or of a round
+    An iteration's bench (arbor/policy/claude_loop/ ``_bench_env``) and the bench of an A/B's arm or of a round
     end's reading (``run_bench``) both take it. They did not: the A/B's set the lengths and the concurrency from
     the config's top-level keys AFTER the server's env, with defaults of its own (1024, 1024, 64), so a campaign
     that states its point in ``server_env``, as the shipped templates do, had its iterations at one input length
@@ -244,7 +244,7 @@ def run_bench(
     # served launch does not make is not run (arbor/measure/scope.py), here for an A/B's arms and a round's benches as
     # for an iteration's.
     from arbor.measure import scope as _scope
-    # A campaign whose own config is off (refused at a start, arbor/master.py) gets no bench here either.
+    # A campaign whose own config is off (refused at a start, arbor/master/) gets no bench here either.
     own_off = _scope.own_config_off(config)
     off = own_off or _scope.layout_mismatch(env, _scope.served_layout(config, _scope.effective_in(session_dir)))
     if off:

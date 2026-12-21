@@ -75,7 +75,7 @@ def check_evidence(root, lessons, close: dict, upto: int, need_keep: bool = Fals
         elif row is None:
             why.append(f"iteration {it} has no verdict in session.json")
     if ev.get("ledger"):
-        from arbor import ledger
+        from arbor.knowledge import ledger
         known = {f.id for f in ledger.load(ledger.ledger_path(root))}
         missing = [x for x in ev["ledger"] if x not in known]
         if missing:

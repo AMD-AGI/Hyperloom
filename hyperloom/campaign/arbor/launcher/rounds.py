@@ -5,12 +5,12 @@
 The target is not a STOP: it triggers an A/B and the next round of optimization, and
 so does the "every plan item has a verdict" trigger. An early-exit target would stop a
 campaign while its last KEEP still gains, on a number that is the chained first-node
-scale (arbor/rebaseline.py), each KEEP's single replay carried forward: an upper bound.
+scale (arbor/measure/rebaseline.py), each KEEP's single replay carried forward: an upper bound.
 
 A round ends on either trigger:
 
 - ``target``: the best on the bar's scale reaches the target (arbor/driver.py);
-- ``map``: every direction on the map is closed (arbor/directions.py).
+- ``map``: every direction on the map is closed (arbor/directions/).
 
 Then, before the next iteration:
 
@@ -29,7 +29,7 @@ Then, before the next iteration:
    Arbor's own (``builtin``: arbor/ab.py, for a campaign it can measure).
 2. **Confirmed:** the current tree's A/B mean becomes the bar on this node, the base
    tree's the baseline, and the chained scale starts again from them (a ``ROUND_AB``
-   lesson; arbor/rebaseline.py resets there). The next target is 1.40x that bar. With
+   lesson; arbor/measure/rebaseline.py resets there). The next target is 1.40x that bar. With
    map rounds on, the dossier update round follows and a new map starts the next round.
 3. **Not confirmed** (the gain is within noise, below the base, or GSM8K fails): the
    campaign stops for the operator (``STOP``, ``ROUND_STOP.md`` with the evidence).
@@ -45,7 +45,7 @@ end left pending when a launch has no hook stops for the operator.
 
 State lives in ``<session>/round_end.json``; only the harness writes it.
 
-A round of several workers (arbor/dealer.py) is the same loop, faster: its round ends
+A round of several workers (arbor/launcher/dealer.py) is the same loop, faster: its round ends
 when every worker has reported and nothing is left to deal; its integration is the A/B,
 and the next round maps the integrated tree. A worker runs no round end of its own.
 
@@ -243,7 +243,7 @@ def builtin(campaign=None) -> list[str] | None:
 
 def hook(campaign=None):
     """The A/B command template, or None: the launcher's env first (a string), then the config's
-    ``round_ab.command``, in any of the forms of arbor/commands.py (a list, a string, a declared
+    ``round_ab.command``, in any of the forms of arbor/measure/commands.py (a list, a string, a declared
     shell line), then Arbor's own (``builtin``).
 
     None under a host that gates and merges every KEEP (``component.host_gates``), whatever any
@@ -383,11 +383,11 @@ def out_dir(root, n: int, attempt: int = 1) -> Path:
 def run_ab(campaign, root, deadline: float, timeout_s: float | None = None) -> dict:
     """Run the hook for the pending end; its summary, or an ``incomplete`` one on failure.
 
-    The hook is a command template (arbor/commands.py): ``{out}`` is this attempt's directory,
+    The hook is a command template (arbor/measure/commands.py): ``{out}`` is this attempt's directory,
     ``{deadline}`` the epoch second by which its last measured pair must end. Its status is journaled
     (kind ``command``, ``round_ab``).
     """
-    from arbor import commands
+    from arbor.measure import commands
     doc = load(root)
     pend = doc.get("pending")
     if not pend:
@@ -406,7 +406,7 @@ def run_ab(campaign, root, deadline: float, timeout_s: float | None = None) -> d
     values = {"out": str(out), "deadline": int(deadline)}
     filled = commands.fill_hook(cmd, values, say=log)
     if filled is None:
-        return {"verdict": _INCOMPLETE, "reason": f"the hook {cmd!r} is not a command (arbor/commands.py FORMS)",
+        return {"verdict": _INCOMPLETE, "reason": f"the hook {cmd!r} is not a command (arbor/measure/commands.py FORMS)",
                 "out": str(out), "rc": None, "minutes": 0.0}
     left = commands.unfilled(filled, values)
     if left:
@@ -415,7 +415,7 @@ def run_ab(campaign, root, deadline: float, timeout_s: float | None = None) -> d
     env = None
     if is_builtin(campaign):
         # Arbor's own A/B is this Arbor's: found wherever the campaign was started from.
-        here = str(Path(__file__).resolve().parent.parent)
+        here = str(Path(__file__).resolve().parent.parent.parent)
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (here, os.environ.get("PYTHONPATH")) if p)}
     ran = commands.run(filled, name="round_ab", session=root, process=commands.Process(
         timeout=timeout_s or max(60.0, deadline - time.time() + 900), env=env))
@@ -725,7 +725,7 @@ def _set_aside(end: _End, code: str, why: str) -> str:
     stay, the row keeps what was read and why it was set aside, and the next round starts. Nothing is stopped:
     the measurement says nothing against the campaign. At a reached target the next target is set from the bar
     as it stands, since the same target would ask for a round end again at once."""
-    from arbor import rebaseline
+    from arbor.measure import rebaseline
     state, doc, pend, summary = end.state, end.doc, end.pend, end.summary
     n, metric = pend["end"], summary.get("metric")
     reading = summary.get("current_mean")
@@ -786,7 +786,7 @@ def _apply_reading(end: _End) -> str:
     A full A/B whose base arm was not the campaign's base (arbor/ab.py ``untold``) is booked this way too. When
     a reached target asked for that round end, the next target is set from the new bar, as a confirmed A/B sets
     it: left where it was, the same target would ask for a round end again at once."""
-    from arbor import rebaseline
+    from arbor.measure import rebaseline
     state, doc, pend, summary = end.state, end.doc, end.pend, end.summary
     n, metric = pend["end"], summary.get("metric")
     reading, reading_sec = summary["current_mean"], summary.get("current_secondary_mean")

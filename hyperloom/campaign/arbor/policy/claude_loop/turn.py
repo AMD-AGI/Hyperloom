@@ -20,8 +20,8 @@ import traceback
 from pathlib import Path
 from arbor import checkpoints, component
 from arbor import outcome as oc
-from arbor import decisions as _decisions
-from arbor import turn_metrics as _turn_metrics
+from arbor.records import decisions as _decisions
+from arbor.records import turn_metrics as _turn_metrics
 
 from arbor.policy.claude_loop.values import (
     _AGENT,
@@ -347,7 +347,7 @@ def _turn_dirs(session_dir, workspace: str) -> list[str]:
 async def _run_claude(prompt: str, cwd: str, allowed_tools: list[str], label: str = _AGENT,
                       asks: _Asks = _ASKS_NOTHING) -> str:
     """One agent turn (``_run_claude_starts``), metered: what it spent over all its starts is written to the
-    session's metrics when it ends, however it ends (arbor/turn_metrics.py). The meter reads the turn's messages
+    session's metrics when it ends, however it ends (arbor/records/turn_metrics.py). The meter reads the turn's messages
     and changes nothing of the turn. ``asks``: what the turn asks beside its prompt (``_Asks``); a keyword that is
     not a parameter of this function is refused, as Python refuses one."""
     meter, token = _turn_metrics.begin(label)
@@ -373,7 +373,7 @@ async def _run_claude_starts(prompt: str, cwd: str, allowed_tools: list[str], la
     ``asks.owed``: what the turn owes (``_Owes``), which the turn fills: its Skill and Read calls, and how often its
     end was held. The turn's output stays a string, as every caller and stub of this function expects.
 
-    ``asks.uses``: the iteration's record of the skills its own turns used (arbor/usage.py ``Turns``), which the turn
+    ``asks.uses``: the iteration's record of the skills its own turns used (arbor/records/usage.py ``Turns``), which the turn
     adds to from the main agent's tool calls as they are read.
 
     ``asks.dirs``: directories the turn may write in beside ``cwd`` (the SDK's ``add_dirs``): the session's, and for
@@ -446,11 +446,11 @@ async def _set_up_turn(options_cls, cwd: str, allowed_tools: list[str], label: s
     # processes are listed now, and what is new when the turn ends is stopped there.
     box = turns.CONTAINER if label not in turns.KEPT else None
     before = await asyncio.to_thread(turns.container_procs, box) if box else None
-    # The agents' model, when the config pins one (`agent_model`, arbor/prompts.py); else the CLI's default.
-    from arbor import prompts as _prompts
+    # The agents' model, when the config pins one (`agent_model`, arbor/policy/prompts.py); else the CLI's default.
+    from arbor.policy import prompts as _prompts
     pinned = _prompts.agent_model()
     pin = pinned if pinned and "model" in getattr(options_cls, _DATACLASS_FIELDS, {}) else None
-    # A turn that owes skills (arbor/owed.py): its Skill and Read calls are recorded, and its end is held while one
+    # A turn that owes skills (arbor/lifecycle/owed.py): its Skill and Read calls are recorded, and its end is held while one
     # is unused.
     hooks = _owed_hooks(owed, options_cls)
     options = options_cls(
@@ -471,7 +471,7 @@ async def _set_up_turn(options_cls, cwd: str, allowed_tools: list[str], label: s
 def _note_message_model(message, reads: _Reads, stream: _Stream) -> None:
     """Tell the turn's meter of a message of its stream and, where a model wrote the message, the turn's reach;
     note that model's name for the iteration's row, and say once a name when it is not the pinned model."""
-    from arbor import prompts as _prompts
+    from arbor.policy import prompts as _prompts
     label, pinned, meter, reach, warned = reads.label, reads.pinned, reads.meter, reads.reach, stream.warned
     if meter is not None:
         meter.saw(message)
@@ -631,7 +631,7 @@ def _turn_output(stream: _Stream, label: str) -> str:
 
 async def _run_claude_once(prompt: str, cwd: str, allowed_tools: list[str], label: str, asks: _Asks) -> str:
     owed = asks.owed
-    meter = _turn_metrics.current()      # the turn's account (arbor/turn_metrics.py); None for a bare start
+    meter = _turn_metrics.current()      # the turn's account (arbor/records/turn_metrics.py); None for a bare start
     reach = _REACH.get()                 # the proposing turn's, under the config's bound on one turn; else None
     if meter is not None:
         meter.start()

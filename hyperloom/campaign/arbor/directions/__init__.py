@@ -31,7 +31,7 @@ How it works:
   dossier skill's update round (re-profile, lessons, re-ranked directions) as
   LEARNs with the LEARN cap waived. Its new map starts round K+1 in the same
   session, with the streak counters reset: the campaign continues like new.
-- With a round-end A/B hook (arbor/rounds.py) a closed map
+- With a round-end A/B hook (arbor/launcher/rounds.py) a closed map
   ends the round the way a reached target does: the map waits ``verifying``
   while the driver runs a same-node A/B of the campaign's base against its
   current tree, and the update round begins once the A/B confirms the gain. A
@@ -87,7 +87,7 @@ no DIRECTIONS list, reopens nothing, sends a direction the agent adds to
         line or list (a dossier's part 11)
     python3 -m arbor.directions generate --profile PROFILE --out MAP [--min-share PCT]
         a map without a dossier pass: the host's root profile's op families, ranked
-        by share, framed by a serving roadmap (arbor/mapgen.py); exit 1 when
+        by share, framed by a serving roadmap (arbor/directions/mapgen.py); exit 1 when
         the profile cannot be used
 """
 
@@ -381,7 +381,7 @@ def activate(campaign, state) -> bool:
 
 def advance(campaign, state, root) -> str | None:
     """Move the map on before an iteration. "stop" when the campaign stops for the operator; "round_end" when the
-    round's A/B runs first; "revisit" when every direction is closed and the iteration is a revisit (arbor/revisit.py).
+    round's A/B runs first; "revisit" when every direction is closed and the iteration is a revisit (arbor/directions/revisit.py).
 
     Never raises: a map that cannot be read or moved is reported and skipped,
     and the campaign goes on as it did before map rounds.
@@ -392,7 +392,7 @@ def advance(campaign, state, root) -> str | None:
             from arbor import stretch
             if not stretch.running(doc):
                 return _advance_lane(campaign, state, Path(root), doc)
-            # A kernel stretch (arbor/stretch.py): the lane is the campaign's own for a few iterations. It settles
+            # A kernel stretch (arbor/stretch/): the lane is the campaign's own for a few iterations. It settles
             # as a lane does; when it is over the campaign's map is the session's again and moves on below.
             doc = stretch.step(campaign, state, root, doc)
             if doc is None:
@@ -504,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "split":
         return _split_main(argv[1:])
     if argv and argv[0] == "generate":
-        from arbor import mapgen
+        from arbor.directions import mapgen
         return mapgen.main(argv[1:])
     if not argv or argv[0] != "check":
         print(__doc__[__doc__.index("    python3 -m arbor.directions"):].rstrip())

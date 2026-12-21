@@ -38,9 +38,9 @@ COMPONENTS: dict[str, Component] = {
     "loop": Component(
         "the run: its start, its passes, its end; the master and the worker; the phases, the watchdog, the exit "
         "record and the journal",
-        ("arbor/__init__.py", "arbor/__main__.py", "arbor/driver.py", "arbor/master/*", "arbor/worker.py",
-         "arbor/roles.py", "arbor/component.py", "arbor/component_parts/*.py", "arbor/lifecycle.py",
-         "arbor/dry_run.py", "arbor/rawline.py"),
+        ("arbor/__init__.py", "arbor/__main__.py", "arbor/records/__init__.py", "arbor/driver.py", "arbor/master/*", "arbor/launcher/worker.py",
+         "arbor/roles.py", "arbor/component.py", "arbor/component_parts/*.py", "arbor/lifecycle/__init__.py",
+         "arbor/cli/dry_run.py", "arbor/rawline.py"),
         ("test_change_hands.py", "test_clock.py", "test_component_keeps.py", "test_component_mode.py",
          "test_component_robustness.py", "test_document.py", "test_ends.py", "test_events_fired.py",
          "test_harness_bounds.py", "test_harness_claims_e2e.py", "test_host_reads_text.py", "test_integration.py",
@@ -52,22 +52,22 @@ COMPONENTS: dict[str, Component] = {
          "arbor/tests/gpu/test_gpu_iteration.py")),
     "launcher": Component(
         "the default host: commands run in turn, restarts, rolls; the CLI's check, makeup, plan and payload",
-        ("arbor/launcher/*", "arbor/cli/*", "arbor/base_launch.py", "arbor/caller.py", "arbor/check.py",
-         "arbor/makeup.py", "arbor/plan.py"),
+        ("arbor/launcher/*", "arbor/cli/*", "arbor/base_launch.py", "arbor/cli/caller.py", "arbor/cli/check.py",
+         "arbor/lifecycle/makeup.py", "arbor/cli/plan.py"),
         ("test_base_launch.py", "test_caller.py", "test_check_as_launched.py", "test_check_split.py",
          "test_check_status.py", "test_iterate.py",
          "test_launcher.py", "test_launcher_round.py", "test_launcher_units.py", "test_makeup.py", "test_payload.py",
          "test_plan.py", "test_trace_mark.py")),
     "rounds": Component(
         "rounds of workers: slots, the dealer, the round's A/B hook and verdict, intake, the rolling hand-off",
-        ("arbor/rounds.py", "arbor/dealer.py", "arbor/slots/*", "arbor/intake.py", "arbor/cluster/*"),
+        ("arbor/launcher/rounds.py", "arbor/launcher/dealer.py", "arbor/slots/*", "arbor/launcher/intake.py", "arbor/cluster/*"),
         ("test_chunk_lib.py", "test_dealer.py", "test_delivered.py", "test_handoff.py", "test_handoff_time.py",
          "test_intake.py", "test_rounds.py", "test_rounds_builtin.py", "test_slots.py", "test_slots_carry.py", "test_slots_command.py",
          "test_slots_packages.py", "test_without_cluster.py")),
     "integrate": Component(
         "the workspace and its trees: commits, reverts, the kept tree, builds, packages, merging workers' changes, "
         "retractions",
-        ("arbor/integrate.py", "arbor/retraction.py", "arbor/execute/__init__.py", "arbor/execute/workspace.py",
+        ("arbor/launcher/integrate.py", "arbor/records/retraction.py", "arbor/execute/__init__.py", "arbor/execute/workspace.py",
          "arbor/execute/trees.py", "arbor/execute/kept.py", "arbor/execute/builds.py", "arbor/execute/packages.py",
          "arbor/execute/outside.py", "arbor/execute/flag_keeps.py"),
         ("test_builds.py", "test_integrate.py", "test_integrate_merge.py", "test_integrate_units.py", "test_kept.py",
@@ -75,7 +75,7 @@ COMPONENTS: dict[str, Component] = {
          "test_trees.py", "test_trees_excludes.py", "test_workspace.py")),
     "ab": Component(
         "the same-node A/B of two trees, its arms and flag sets, the measured noise bar and the cross-node scale",
-        ("arbor/ab.py", "arbor/noise.py", "arbor/rebaseline.py", "arbor/execute/arms.py",
+        ("arbor/ab.py", "arbor/measure/noise.py", "arbor/measure/rebaseline.py", "arbor/execute/arms.py",
          "arbor/execute/flagsets.py"),
         ("test_ab.py", "test_ab_arms.py", "test_ab_judge.py", "test_arms.py", "test_flagsets.py", "test_noise.py",
          "test_rebaseline.py")),
@@ -83,7 +83,7 @@ COMPONENTS: dict[str, Component] = {
         "taking a reading: the bench and correctness runs, the server's checks (arm, company, guards, scope, "
         "integrity, accuracy, switches, stability) and the validator's pin",
         ("arbor/measure/*", "arbor/execute/bench.py", "arbor/execute/preflight.py", "arbor/benchmarks.py",
-         "arbor/host_platform.py", "arbor/repin.py"),
+         "arbor/measure/host_platform.py", "arbor/cli/repin.py"),
         ("test_accuracy_gate.py", "test_aiter_tables.py", "test_armcheck.py", "test_bench_read.py", "test_bench_run.py",
          "test_benchmark_plugin.py", "test_bundles.py", "test_cold_cache.py", "test_company.py",
          "test_correctness_check.py", "test_guards.py", "test_integrity.py", "test_keep_checks.py", "test_live.py",
@@ -101,42 +101,42 @@ COMPONENTS: dict[str, Component] = {
          "test_secondary_bar_suspect.py")),
     "objective": Component(
         "what is optimized and the bar: the objective, the sub-floor bundles",
-        ("arbor/objective.py", "arbor/subfloor.py"),
+        ("arbor/objective.py", "arbor/directions/subfloor.py"),
         ("test_objective.py", "test_objective_bar.py", "test_subfloor.py")),
     "state": Component(
         "the session's record: session.json and its rules, the ledger, usage, status, the metrics file and what a "
         "turn writes to it, what the session's rows write to it, the account of what the agents said and the "
         "choices they declared",
-        ("arbor/state.py", "arbor/ledger.py", "arbor/usage.py", "arbor/status.py", "arbor/metrics.py",
-         "arbor/turn_metrics.py", "arbor/row_metrics.py", "arbor/account.py", "arbor/decisions.py"),
+        ("arbor/state.py", "arbor/knowledge/ledger.py", "arbor/records/usage.py", "arbor/cli/status.py", "arbor/metrics.py",
+         "arbor/records/turn_metrics.py", "arbor/records/row_metrics.py", "arbor/records/account.py", "arbor/records/decisions.py"),
         ("test_account.py", "test_barren.py", "test_decisions.py", "test_ledger.py", "test_ledger_file.py",
          "test_metrics.py", "test_probe_outcome.py", "test_row_metrics.py", "test_state.py",
          "test_state_record.py",
          "test_turn_metrics.py", "test_usage.py")),
     "checkpoints": Component(
         "checkpoints, restore, pause, fork, the session's lock, resume, and the queue of changes to measure again",
-        ("arbor/checkpoints/*", "arbor/revisit.py"),
+        ("arbor/checkpoints/*", "arbor/directions/revisit.py"),
         ("test_checkpoint_crashes.py", "test_checkpoints.py", "test_checkpoints_units.py", "test_resume_shared.py",
          "test_revisit.py")),
     "inbox": Component(
         "what a host may tell a running session, and the triggers, callbacks and plugins a session's events reach",
-        ("arbor/inbox.py", "arbor/triggers.py", "arbor/plugins.py"),
+        ("arbor/records/inbox.py", "arbor/triggers.py", "arbor/plugins.py"),
         ("test_inbox.py", "test_inbox_process.py", "test_triggers.py", "test_plugins.py")),
     "directions": Component(
         "the map: directions, map rounds, lanes, the map from a profile, the profile gate, the knob catalogue",
-        ("arbor/directions/*", "arbor/mapgen.py", "arbor/profile_gate.py", "arbor/knobs.py"),
+        ("arbor/directions/*", "arbor/directions/mapgen.py", "arbor/profile_gate.py", "arbor/measure/knobs.py"),
         ("test_direction_ops.py", "test_directions.py", "test_directions_length.py", "test_directions_provenance.py",
          "test_directions_split.py", "test_knobs_json.py", "test_lane_brief.py", "test_lane_plan.py",
          "test_map_pending.py", "test_mapgen.py", "test_profile_gate.py", "test_profile_gate_strict.py",
          "test_seeded_baseline.py", "test_upstream_survey.py")),
     "review": Component(
         "the review gate: a new session waits for a person's approval",
-        ("arbor/review.py",),
+        ("arbor/cli/review.py",),
         ("test_review_gate.py", "test_review_roadmap.py")),
     "skills": Component(
         "skills: the session's plugins, owed skills, conflicts, chapters, prompts, and the skills' own scripts",
-        ("arbor/skills.py", "arbor/skillcheck.py", "arbor/owed.py", "arbor/conflicts.py", "arbor/chapters.py",
-         "arbor/prompts.py"),
+        ("arbor/skills.py", "arbor/skillcheck.py", "arbor/lifecycle/owed.py", "arbor/lifecycle/conflicts.py", "arbor/chapters.py",
+         "arbor/policy/prompts.py"),
         ("test_aiter_new_kernels.py", "test_architecture_skill.py", "test_chapters.py", "test_ci_gap.py",
          "test_conflicts.py", "test_dossier_rules.py", "test_image_drift.py", "test_kbench.py", "test_kernel_tasks.py",
          "test_owed_pack_finding.py", "test_owed_skills.py", "test_owed_turn.py", "test_skill_families.py",
@@ -185,7 +185,7 @@ COMPONENTS: dict[str, Component] = {
         ("test_aklr_worker.py",)),
     "host": Component(
         "the host contract and its client: the interface, its pages and changes, the commands a launcher hands Arbor",
-        ("arbor/interface*.py", "arbor/host/*.py", "arbor/commands.py", "arbor/contract.py"),
+        ("arbor/interface*.py", "arbor/host/*.py", "arbor/measure/commands.py", "arbor/contract.py"),
         ("test_commands.py", "test_component_job.py", "test_contract.py", "test_declared_interface.py",
          "test_host.py", "test_host_end.py", "test_interface.py", "test_interface_changes.py",
          "test_interface_guide.py", "test_interface_states.py", "test_journal_seq.py", "test_schema_shapes.py")),

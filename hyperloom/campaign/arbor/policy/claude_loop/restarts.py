@@ -59,7 +59,7 @@ def _switches_landed(at: _Pass, work: _Work, git_diff: str,
                      pair: tuple[dict, dict] | None) -> tuple[dict, list, dict, dict]:
     """What the change lands (``switches.landed``), read against the arm's settings and the campaign's launch env:
     ``(found, refusals, settings, launch_env)``. A switch the turn declared on by default is said."""
-    from arbor import knobs
+    from arbor.measure import knobs
     from arbor.execute.workspace import run_in
     from arbor.measure import switches as _switches
     config, container = at.config, at.container

@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""What the next pass must clear (arbor/master.py ``before_pass``), in its order: STOP, then a pause, then ABORTED.md,
+"""What the next pass must clear (arbor/master/ ``before_pass``), in its order: STOP, then a pause, then ABORTED.md,
 then a retraction conflict; then the iteration limit and the time budget; then a pending round end before the target.
 The order is the behaviour: a run with STOP and a pause both asked ends as stopped, not paused, and a host reads the
 difference (the exit record's reason). The end-to-end tests reach a few of these orders; this file holds all of them,
@@ -15,7 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import checkpoints, master, retraction, rounds
+from arbor import checkpoints, master
+from arbor.launcher import rounds
+from arbor.records import retraction
 from arbor.state import CampaignState
 
 #: The early ladder, in its order: what each leaves as the exit's reason ("done" when the step says nothing).

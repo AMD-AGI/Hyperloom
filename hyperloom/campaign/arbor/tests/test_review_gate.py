@@ -18,7 +18,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from arbor import component, driver, review
+from arbor import component, driver
+from arbor.cli import review
 from arbor.state import CampaignState
 from arbor.tests.test_component_mode import BLOCK, SERVE_PACK, _exit, _fake_iterations, _world
 
@@ -31,7 +32,7 @@ def gate_on(monkeypatch):
 def _human(monkeypatch, session: Path, decide):
     """The gate's sleep calls ``decide(session)`` once, as a human acting while it waits.
 
-    Only the gate's: arbor/review.py's ``time`` becomes a copy whose sleep is this one. Patching ``time.sleep`` itself
+    Only the gate's: arbor/cli/review.py's ``time`` becomes a copy whose sleep is this one. Patching ``time.sleep`` itself
     counted every sleep in the process, subprocess's among them: its wait for a git child with a timeout sleeps in a
     loop, which a sleep returning at once turns into a spin, so under load the count passed 50 with the decision long
     seen (three failures in one full run on a loaded laptop)."""

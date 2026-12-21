@@ -162,7 +162,7 @@ def forge_least_s(lessons, config: dict | None = None) -> float:
 
 def next_kind(campaign, state, session_dir, arbor_root) -> str | None:
     """Whether the next iteration is a chapter's own (``CHAPTER_KIND``), one that carries a kernel lane's forge
-    (``FORGE_KIND``: the lane's next item is the forge's, arbor/stages.py ``forge_item``) or an ordinary one
+    (``FORGE_KIND``: the lane's next item is the forge's, arbor/stages/ ``forge_item``) or an ordinary one
     (``ITERATION_KIND``), for its estimate; None when it cannot be told, and the estimate is then from every iteration.
 
     A map that waits to start (``pending``) starts at the next iteration's begin, so that iteration is the round's
@@ -202,7 +202,7 @@ def next_kind(campaign, state, session_dir, arbor_root) -> str | None:
 
 def map_counts(session_dir) -> dict | None:
     """The session's map (directions.json) as counts, or None when it has none. During a kernel stretch
-    (arbor/stretch.py) the file holds a rewrite's items with the campaign's map parked in it: the counts are the
+    (arbor/stretch/) the file holds a rewrite's items with the campaign's map parked in it: the counts are the
     campaign's map's, which is what a reader of the campaign's state means.
 
     ``pending``: the directions of a map that is written and waits to start (the dossier's first map before its

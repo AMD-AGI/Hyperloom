@@ -216,7 +216,7 @@ def _barren_lists(campaign, state, k: int) -> list[str]:
     # "older than k" is a serviceable proxy for "nothing here has cited it".
     uncited = []
     if campaign.session_root:
-        from arbor import ledger as _ledger
+        from arbor.knowledge import ledger as _ledger
         try:
             _all = _ledger.current(
                 _ledger.load(_ledger.ledger_path(campaign.session_root)))
@@ -339,7 +339,7 @@ def _render_skills(skills: list[str], arbor_root: Path) -> str:
 
 def _render_bundles(campaign) -> str:
     """The catalog's bundles for this framework, when the pack allows claiming one."""
-    from arbor import knobs
+    from arbor.measure import knobs
     from arbor.measure.bundles import members
     rows = knobs.bundles((campaign.config.get("framework") or "").lower() or None)
     if not rows:
@@ -602,7 +602,7 @@ def _ledger_sections(campaign, scope: dict | None) -> list[str]:
     # Rendered before history on purpose: what is known and what is still open
     # matters more to the next decision than the order things were tried in.
     if campaign.session_root:
-        from arbor import ledger as _ledger
+        from arbor.knowledge import ledger as _ledger
         findings = _ledger.load(_ledger.ledger_path(campaign.session_root))
         if findings:
             rendered = _ledger.render(findings, campaign.config, scope=scope)
@@ -733,7 +733,7 @@ def render_program(campaign, state, arbor_root: str | Path,
     sections += _skill_sections(campaign, state, arbor_root)
     sections += _escalation_sections(escalation)
 
-    # The map (arbor/directions.py): the directions this round has explored, or
+    # The map (arbor/directions/): the directions this round has explored, or
     # the instruction to write or update the map.
     from arbor import directions as _directions
     _map = _directions.current(campaign, state)

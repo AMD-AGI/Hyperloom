@@ -14,7 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import component, master, prompts, triggers
+from arbor import component, master, triggers
+from arbor.policy import prompts
 from arbor.collect.kb import install, service
 from arbor.tests.test_iteration_safety import Turn, run, stub, world
 
@@ -89,7 +90,7 @@ def test_the_copys_default_schema_is_arbors_own():
 
 
 def test_importing_arbor_loads_none_of_the_copy():
-    code = ("import sys, arbor.driver, arbor.master, arbor.component, arbor.triggers, arbor.check, arbor.interface, "
+    code = ("import sys, arbor.driver, arbor.master, arbor.component, arbor.triggers, arbor.cli.check, arbor.interface, "
             "arbor.collect.kb; "
             "print(sorted(m for m in sys.modules if m.split('.')[0] == 'hyperloom_kb'))")
 

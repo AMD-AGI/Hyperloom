@@ -161,7 +161,7 @@ def owes_lookups(campaign, state=None) -> bool:
     (``knowledge:search`` among the iterate chapter's skills), unless the run turns owed skills off
     (``"skills_owed": false``). Left to itself an agent in a lane does not search: a campaign with the search
     loaded ran its lane's stages without one call."""
-    from arbor import owed as skills_owed
+    from arbor.lifecycle import owed as skills_owed
     from arbor.knowledge import owed
     config = getattr(campaign, _CONFIG_ATTR, None) or {}
     said = str((config.get("knowledge") or {}).get(owed.KEY) or "").strip().lower()
@@ -170,7 +170,8 @@ def owes_lookups(campaign, state=None) -> bool:
     if skills_owed.off(config):
         return False
     try:
-        from arbor import lifecycle, makeup
+        from arbor import lifecycle
+        from arbor.lifecycle import makeup
         return makeup.SEARCH in (lifecycle.turn_skills(campaign, state)[1] or [])
     except Exception:  # a lane without owed lookups runs as it always did
         _logger.debug("whether the lane's turns owe lookups was not read", exc_info=True)

@@ -195,7 +195,7 @@ def knob(name: str, campaign=None, state=None) -> int:
 
 def enabled(campaign, state=None) -> bool:
     """Map rounds run for a campaign that maps, outside document workloads: its agent has the dossier skill, or its
-    pack loads a skill that runs in one of the map's chapters (arbor/lifecycle.py). A skill any chapter's agent may
+    pack loads a skill that runs in one of the map's chapters (arbor/lifecycle/__init__.py). A skill any chapter's agent may
     use does not make a campaign map."""
     try:
         from arbor import lifecycle

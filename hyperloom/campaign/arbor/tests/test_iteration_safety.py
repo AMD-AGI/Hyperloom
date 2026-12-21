@@ -249,7 +249,7 @@ def test_a_sigterm_after_the_commit_is_not_kept_and_waits_for_its_revisit(tmp_pa
     [row] = booked(session, 1)
     assert row["change"] == "x = 2" and row["claim_class"] != "PROBE" and "SIGTERM" in row["reason"]
     assert (ws / "serve.py").read_text() == "x = 2\n"           # the stop left it; the next start takes it out
-    # Not the run's last iterations: with no map round to close, those would measure it again (arbor/revisit.py).
+    # Not the run's last iterations: with no map round to close, those would measure it again (arbor/directions/revisit.py).
     monkeypatch.setattr("arbor.master.passes._last_that_fit", lambda *a, **k: False)
     assert run(cfg, 2) == 0 and decision(session, 2) == "REVERT"
     assert (ws / "serve.py").read_text() == "x = 1\n"

@@ -14,22 +14,22 @@ checkout and refuse one it cannot drive:
 - ``commands``: what ``python3 -m arbor`` accepts. ``master`` and ``worker`` from ``cli`` 2.
 - ``interfaces``: each interface's version, raised whenever it changes in a way an old caller would break on:
   - ``cli``: the commands and their flags. 2 adds ``master``, ``worker`` and ``run --split``; 3 adds ``run --split
-    workers`` (a config's ``workers`` block, ``arbor/dealer.py``) and ``master --deal``; 4 adds ``--opt-objective``
+    workers`` (a config's ``workers`` block, ``arbor/launcher/dealer.py``) and ``master --deal``; 4 adds ``--opt-objective``
     and the config's ``opt_objective``, described in ``objective`` (``arbor/objective.py``); 5 adds ``--payload`` on
     every command and ``python3 -m arbor.directions``, the ``schema`` and ``directions`` commands, and
     ``<session>/invocation.json``, described in ``payload`` (``arbor/cli/payload.py``); 6 adds ``restore``, ``pause``
-    (exit 76 for a paused run) and ``checkpoint list|show|verify|create|fork`` (``arbor/checkpoints.py``); 7 adds
+    (exit 76 for a paused run) and ``checkpoint list|show|verify|create|fork`` (``arbor/checkpoints/``); 7 adds
     ``interface`` (``arbor/interface.py``); 8 adds ``run --exit-at-handover`` (a host deals each worker report); 9 adds
-    ``send``, a message into a session's inbox (``arbor/inbox.py``); 10 adds ``check`` (what a start would meet) and
-    ``status`` (where a session is) (``arbor/check.py``, ``arbor/status.py``); 11 adds the start's own flags to
+    ``send``, a message into a session's inbox (``arbor/records/inbox.py``); 10 adds ``check`` (what a start would meet) and
+    ``status`` (where a session is) (``arbor/cli/check.py``, ``arbor/cli/status.py``); 11 adds the start's own flags to
     ``check`` (``--review-gate``, ``--no-review-gate``, ``--opt-objective``, ``--skill-conflicts``), as ``run`` reads
     them; 12 keeps each command's invocation record (``invocations/NNNN-<command>.json``, ``arbor.invocation/1``),
     which names the command that started it; 13 adds ``repin``, which pins a session's moved validators again
-    (``arbor/repin.py``); 14 adds ``pack`` (``check``, ``table``, ``stamp``, ``diff``: a pack against its definition,
+    (``arbor/cli/repin.py``); 14 adds ``pack`` (``check``, ``table``, ``stamp``, ``diff``: a pack against its definition,
     ``arbor/pack/``), which ``python3 -m arbor.pack`` already was; 15 adds ``pack show``, a pack as it is loaded over
     the pack it extends; 16 adds ``launch``, the default launcher (``arbor/launcher/``): a campaign run as a host's,
     the master and each worker in turn; 17 adds ``usage``, what each iteration of a session used beside its verdict
-    (``arbor/usage.py``); 18 adds ``metrics``, a session's metrics file read, and the names this Arbor writes
+    (``arbor/records/usage.py``); 18 adds ``metrics``, a session's metrics file read, and the names this Arbor writes
     (``arbor/metrics.py``);
   - ``pack``: ``pack.yaml``'s skills. 1 is ``v0.9.x`` (``skills:``, ``plugins:``, per-chapter ``lifecycle:``); 2 is
     ``lifecycle.load``, each skill placed by its own metadata; 3 is the first a pack states, as its first key
@@ -37,7 +37,7 @@ checkout and refuse one it cannot drive:
     cannot read or run on and one that states a later number, and warns about one that states none;
   - ``component``: the config's component block, its keys in ``component_keys``, and the exit record's reasons in
     ``exit_reasons`` (``arbor/component.py``). 2 adds the reasons ``ordered`` and ``reported``; 3 adds the reason
-    ``retraction_conflict`` and a KEEP snapshot's ``retracts`` (``arbor/retraction.py``); 4 adds ``bench_read``, the
+    ``retraction_conflict`` and a KEEP snapshot's ``retracts`` (``arbor/records/retraction.py``); 4 adds ``bench_read``, the
     metrics read by path from the host client's report; 5 adds the reason ``paused`` (``arbor pause``); 6 adds
     ``interface``, the host contract the host speaks: one this Arbor does not serve is a warning at the start; 7 adds
     ``critic``, and changes what a host sees without it: a KEEP whose critic could not review it no longer lands
@@ -45,14 +45,14 @@ checkout and refuse one it cannot drive:
   - ``roles``: the master's work order, the worker's report and a command's ``role_exit.json``, their schemas in
     ``records`` (``arbor/roles.py``). 2 gives the order an ``id``, which the report names, and adds ``role_exit``; 3
     lets a worker of its own session end ``spent``, its spent directions closed ``killed`` with ``spent`` set;
-  - ``session``: the session's own format, what a checkpoint holds (``arbor/checkpoints.py``). 0 is a session with no
+  - ``session``: the session's own format, what a checkpoint holds (``arbor/checkpoints/``). 0 is a session with no
     checkpoint; 1 adds ``checkpoints/`` and ``restore``; 2 makes a checkpoint immutable and verified (its ``id``), and
     adds the workspace's exact history, the prompts, the dossier, the fingerprint, the bars, named checkpoints,
     ``pause`` and ``fork`` (``fork.json``).
 - ``continues``: the range of each format this Arbor continues, ``{"session": [low, high]}``. ``run``, ``master`` and
   ``worker`` refuse a session outside it, and ``restore`` a checkpoint outside it. A new format raises ``high``; ``low``
   moves only when an Arbor can no longer read the oldest format, which its release notes say.
-- ``chapters`` and ``events``: the lifecycle's (``arbor/lifecycle.py``); ``roles``: which side runs each chapter.
+- ``chapters`` and ``events``: the lifecycle's (``arbor/lifecycle/__init__.py``); ``roles``: which side runs each chapter.
 - ``objective``: how a caller names the metric to optimize in place of the pack's, checked before it writes it: the
   config key, the flag, the variable, the metric keys and names Arbor knows, and the record a run writes.
 - ``payload``: a command's parameters as one JSON or YAML document (``--payload FILE``): the format's version, the

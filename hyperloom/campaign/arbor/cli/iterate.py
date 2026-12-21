@@ -164,7 +164,7 @@ def _seed_workspace(campaign, container: str, workspace: str) -> None:
 
 def _pin_validators(campaign, state, session_dir: Path, container: str) -> None:
     """Record the digests of the pack's protected files in ``state``, and keep their content under the session: what
-    ``arbor repin`` diffs a moved one against (arbor/repin.py)."""
+    ``arbor repin`` diffs a moved one against (arbor/cli/repin.py)."""
     from arbor.measure.integrity import snapshot_digests
     from arbor.pack.loader import protected_paths
 
@@ -172,7 +172,7 @@ def _pin_validators(campaign, state, session_dir: Path, container: str) -> None:
     paths = protected_paths(campaign.pack, campaign.config.get("bench_script", ""))
     state.validator_digests = snapshot_digests(container, paths)
     try:
-        from arbor import repin
+        from arbor.cli import repin
         repin.keep(session_dir, container, state.validator_digests)
     except Exception as exc:  # the pins are the digests; the copies only serve a later diff
         log.debug("the pinned validators' content was not kept", exc_info=True)
@@ -188,7 +188,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     session_dir.mkdir(parents=True, exist_ok=True)
 
     state = CampaignState.from_campaign(campaign)
-    from arbor import review
+    from arbor.cli import review
     state.review = review.summary(session_dir)   # the approval, when the review gate ran
 
     container = campaign.config.get("docker_container", "")
@@ -238,12 +238,12 @@ def _map_ends_begin(moved, state, session_dir: Path) -> bool:
         print("[arbor] Map: every direction of the host's share is closed; the worker hands it back", file=sys.stderr)
         return True
     if moved == "round_end":
-        # The map closed its round (arbor/rounds.py): the driver runs the A/B first.
+        # The map closed its round (arbor/launcher/rounds.py): the driver runs the A/B first.
         state.save(session_dir / _SESSION_FILE)
         print("[arbor] Map: the round ends; its A/B runs before the next iteration", file=sys.stderr)
         return True
     if moved == "revisit":
-        # Every direction is closed, and this iteration measures a NOT MEASURED change once more (arbor/revisit.py).
+        # Every direction is closed, and this iteration measures a NOT MEASURED change once more (arbor/directions/revisit.py).
         print("[arbor] Map: every direction closed; this iteration is a revisit", file=sys.stderr)
     return False
 
@@ -254,7 +254,7 @@ def _escalate(args: argparse.Namespace, campaign, state, session_dir: Path, arbo
     from arbor import directions
 
     levels = campaign.space.get("levels", [])
-    # A map round starts where its top-ranked direction works (arbor/directions.py), not at config by default.
+    # A map round starts where its top-ranked direction works (arbor/directions/), not at config by default.
     key_before = state.map_tier_key
     started = directions.start_tier(campaign, state, levels or None)
     if started:
@@ -296,7 +296,7 @@ def cmd_begin(args: argparse.Namespace) -> int:
     session_dir = Path(args.session_dir).resolve()
     state = _require_state(session_dir)
 
-    # The map first (arbor/directions.py): a new map round resets the streaks
+    # The map first (arbor/directions/): a new map round resets the streaks
     # escalation reads, and a map that stops the campaign stops it here.
     from arbor import directions
     if _map_ends_begin(directions.advance(campaign, state, session_dir), state, session_dir):

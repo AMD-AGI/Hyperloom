@@ -19,8 +19,8 @@ from arbor.tests.test_iteration_exits import CLEAN, Turn, rows, run, stub, world
 
 ROOT = Path(arbor.__file__).resolve().parent
 #: The modules an iteration runs through. A command without a bound in one of them can hang a run.
-HARNESS = ["driver.py", "component.py", "revisit.py", "repin.py",
-           "retraction.py", "integrate.py", *sorted(f"master/{p.name}" for p in (ROOT / "master").glob("*.py")),
+HARNESS = ["driver.py", "component.py", "directions/revisit.py", "cli/repin.py",
+           "records/retraction.py", "launcher/integrate.py", *sorted(f"master/{p.name}" for p in (ROOT / "master").glob("*.py")),
            # The loop is a package: its commands are held in every file of it, as the one module's were.
            *sorted(f"policy/claude_loop/{p.name}" for p in (ROOT / "policy" / "claude_loop").glob("*.py")),
            *sorted(f"execute/{p.name}" for p in (ROOT / "execute").glob("*.py")),
@@ -105,7 +105,7 @@ def test_an_iteration_starts_only_if_it_fits_the_time_budget(tmp_path, monkeypat
     assert record["reason"] == "done"
     assert "does not fit the time budget" in record["detail"], "a run with work left says why it ended"
     # A dealer tells a worker that ended for its time from one that finished by these words (``done`` is both).
-    from arbor import intake
+    from arbor.launcher import intake
     assert intake.out_of_time({"ended": record["reason"], "detail": record["detail"]})
     config["time_budget_minutes"] = 0.0001      # spent before anything starts
     cfg.write_text(json.dumps(config))

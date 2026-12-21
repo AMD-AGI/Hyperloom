@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Decisions: the choices an agent declares, kept as a record of the session beside what then happened.
 
-The account (arbor/account.py) keeps everything an agent said. Most of it is narration. A few sentences are
+The account (arbor/records/account.py) keeps everything an agent said. Most of it is narration. A few sentences are
 choices that an auditor asks about afterwards: what a server turn worked around, why a critic upheld a result, why
 this item was taken now. This module keeps those, one line each, in ``<session>/decisions.jsonl``
 (``arbor.decision/1``), written by the harness from the saved row after an iteration's pass.
@@ -18,7 +18,7 @@ this item was taken now. This module keeps those, one line each, in ``<session>/
   ``"chose": "none"``). An iteration's agent turn that chose its own work is asked for a ``pick``: which item, over
   which others, why now, expecting what. It is not asked where the harness named the work (a lane, a revisit, a
   due bundle, a chapter's own turn) or where there was nothing to choose among (no map, fewer than two open
-  directions), and the loop decides that, not this module (``_work_named``, arbor/policy/claude_loop.py). What was
+  directions), and the loop decides that, not this module (``_work_named``, arbor/policy/claude_loop/). What was
   asked is on the turn's account line (``asked``), read from the prompt that was sent (``asked_in``); a line
   without the key is read by the turn's label (``OWED``). A turn that owes a kind and declares none gets a line
   the harness writes, ``declared: false`` with ``why: "none given"``. That is noted, never refused.
@@ -297,7 +297,7 @@ def owes(turn: dict) -> list[str]:
 
 def worked(row: dict, ids) -> list[str]:
     """The ids of the map that the row's change and findings cite: what the iteration worked, as the map counts
-    it (arbor/directions.py)."""
+    it (arbor/directions/)."""
     from arbor import directions
 
     text = " ".join([str(row.get("change") or "")] + [str(f) for f in (row.get("findings") or [])])
@@ -342,7 +342,7 @@ def _strayed(picked: list[str], did: list[str]) -> bool:
 
 
 def lines(row: dict, turns: list[dict], now: float | None = None, ids=()) -> list[dict]:
-    """An iteration's decision lines, from its saved ``row`` and its turns' account lines (arbor/account.py), in
+    """An iteration's decision lines, from its saved ``row`` and its turns' account lines (arbor/records/account.py), in
     the order the turns ended: each declared choice; a line of the harness's for a turn that owed a kind and
     declared none of it; a ``deviate`` for a pick the change names none of (``ids``: the map's); and the pointer
     to the critic's decision when the row has one.
@@ -459,7 +459,7 @@ def book_saved(session_dir) -> int:
             # Once a pass, and only when a row is to be booked. A row that has no lines (a probe with no measuring
             # turn, a row from before the account) is looked at again every pass: read for each such row, a long
             # campaign's account cost seconds a pass.
-            from arbor import account
+            from arbor.records import account
             turns = account.read(session_dir)
             ids = map_ids(session_dir)                 # the map's, for what a row worked: once a pass too
         written += book(session_dir, row, done, turns, ids)
@@ -483,7 +483,8 @@ def book(session_dir, row: dict, done: set | None = None, turns: list[dict] | No
     """Write the decision lines of a saved ``row``, once: how many were written. A row already written is left as
     it is. ``turns`` is the session's account when the caller has read it. Never raises: lines that cannot be
     written are said once in the process's life."""
-    from arbor import account, lifecycle
+    from arbor import lifecycle
+    from arbor.records import account
 
     try:
         iteration = row.get("iteration")
@@ -502,7 +503,7 @@ def book(session_dir, row: dict, done: set | None = None, turns: list[dict] | No
             locked = lifecycle._lock(fh.fileno())
             try:
                 if account.torn(fh.name):
-                    fh.write("\n")                  # after half a line (arbor/account.py): these stay readable
+                    fh.write("\n")                  # after half a line (arbor/records/account.py): these stay readable
                 fh.write(text)
                 fh.flush()
             finally:
@@ -525,7 +526,7 @@ def read(session_dir, iteration: int | None = None, kind: str | None = None) -> 
         text = (Path(session_dir) / FILE).read_text(encoding=_UTF8, errors="replace")
     except (OSError, TypeError):
         return out
-    for raw in text.split("\n"):                # not splitlines: a value may hold U+2028 raw (arbor/account.py)
+    for raw in text.split("\n"):                # not splitlines: a value may hold U+2028 raw (arbor/records/account.py)
         try:
             rec = json.loads(raw)
         except ValueError:

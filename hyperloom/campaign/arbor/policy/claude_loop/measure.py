@@ -14,7 +14,7 @@ import traceback
 from pathlib import Path
 from arbor import checkpoints, component, secret_env
 from arbor import outcome as oc
-from arbor import decisions as _decisions
+from arbor.records import decisions as _decisions
 from arbor.policy import waits as _turn_waits
 
 from arbor.policy.claude_loop.values import (
@@ -323,7 +323,7 @@ def _iter_bench_prompt(it: _Iter, edited: _Edited, served: _Served) -> _BenchRun
     # launch serves would raise the per-GPU figure with nothing served differently. One the served launch (the live
     # process, else its flags) does not make is not run, and the iteration is not measured, as bench_divisor does.
     # The host's own bench command is told none of these (the pack's bench is): nothing of it is held.
-    # A campaign whose OWN config is off is refused at its start (arbor/master.py). Where one runs all the same,
+    # A campaign whose OWN config is off is refused at its start (arbor/master/). Where one runs all the same,
     # none of its iterations is measured, whatever the live config says by then: its bar was set on the config's
     # scale, and a count the agent corrected in the live config would be read on another, a gain of that factor
     # with nothing served differently. The reason asks the person who wrote the config, not the agent.

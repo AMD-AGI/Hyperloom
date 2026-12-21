@@ -76,8 +76,8 @@ def _between(state, rows: list[dict]) -> str:
 
 def _moved_stop(moved: dict[str, tuple[str, str]]) -> str:
     """ABORTED.md's message for pinned validators that moved, each with its pinned digest and the one it has now. Its
-    first words are the mark ``arbor repin`` and the next start know it by (arbor/repin.py)."""
-    from arbor import repin
+    first words are the mark ``arbor repin`` and the next start know it by (arbor/cli/repin.py)."""
+    from arbor.cli import repin
     files = "; ".join(f"{path}: pinned {old[:12]}, now {new[:12]}" for path, (old, new) in sorted(moved.items()))
     return (f"{repin.ABORT_MARKS[0]}, so no iteration can be measured until it is restored or pinned again "
             f"({files}). Restore it and start the same command again; or, when its new content is the one to judge "
@@ -190,7 +190,7 @@ def _open_leads(campaign, finding_ids: list[str], note: dict) -> list[str]:
     as an open question, so the next prompt does not show the idea as closed on one sample. The ids filed again."""
     from dataclasses import replace
 
-    from arbor import ledger as _ledger
+    from arbor.knowledge import ledger as _ledger
     if not finding_ids or not campaign.session_root:
         return []
     lpath = _ledger.ledger_path(campaign.session_root)
@@ -223,7 +223,7 @@ def _persist_findings(campaign, agent_output: str, iteration: int,
     gets the iteration's image and operating point (arbor/measure/scope.py),
     unless the agent gave its own.
     """
-    from arbor import ledger as _ledger
+    from arbor.knowledge import ledger as _ledger
 
     findings = _ledger.parse_agent_blocks(agent_output)
     if not findings or not campaign.session_root:
@@ -265,7 +265,7 @@ def _synthesize_dead_end(campaign, rejected: _Rejected, scope: dict | None = Non
     A reverted bundle (arbor/measure/bundles.py) is one dead end, named for the
     bundle: its members were tried together, and none of them alone.
     """
-    from arbor import ledger as _ledger
+    from arbor.knowledge import ledger as _ledger
 
     iteration, change, reason = rejected.iteration, rejected.change, rejected.reason
     gate, claim_class = rejected.gate, rejected.claim_class

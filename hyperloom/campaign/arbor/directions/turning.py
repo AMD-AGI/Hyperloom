@@ -119,10 +119,10 @@ def _after_verify(run: Run, doc: dict):
     if doc["phase"] != _VERIFYING:
         return _ON
     state, root = run.state, run.root
-    # A round end's A/B (arbor/rounds.py) runs before any iteration; the driver
+    # A round end's A/B (arbor/launcher/rounds.py) runs before any iteration; the driver
     # runs it while one is pending. Without one (it was confirmed, or the
     # operator cleared it), the update round begins.
-    from arbor import rounds
+    from arbor.launcher import rounds
     if rounds.pending(root):
         save(root, doc)
         return "round_end"
@@ -138,7 +138,7 @@ def _lane_turn(run: Run, doc: dict, nxt: int):
     if doc["phase"] != _ACTIVE:
         return _ON
     campaign, state, root = run.campaign, run.state, run.root
-    # The kernel lane's turn (arbor/stretch.py): a stretch on a ready planned rewrite, when one is due. With
+    # The kernel lane's turn (arbor/stretch/): a stretch on a ready planned rewrite, when one is due. With
     # none left, what a map with no open increment owed while the lane had work (a fresh start, or the
     # rewrite round after one) happens now.
     from arbor import stretch
@@ -155,15 +155,15 @@ def _round_over(run: Run, doc: dict, nxt: int):
     if not (doc["phase"] == _ACTIVE and exhausted(doc)):
         return _ON
     campaign, state, root = run.campaign, run.state, run.root
-    # A revisit the master armed (arbor/revisit.py) runs first: the round closes after it.
-    from arbor import revisit
+    # A revisit the master armed (arbor/directions/revisit.py) runs first: the round closes after it.
+    from arbor.directions import revisit
     if revisit.hold(root, nxt):
         save(root, doc)
         return "revisit"
     keeps, ran, stop = _close_round(doc, state)
     if stop:
         return _stop(state, root, doc, stop)
-    from arbor import rounds
+    from arbor.launcher import rounds
     if rounds.hook(campaign):
         # Unified with the target: an explored map ends the
         # round like a reached target does, with a same-node A/B first.
@@ -235,7 +235,7 @@ def _close_round(doc: dict, state, ended_by: str = _BY_MAP) -> tuple[int, int, s
 
 
 def after_round_end(campaign, state, root, trigger: str) -> str | None:
-    """After a confirmed round-end A/B (arbor/rounds.py): the dossier update round begins.
+    """After a confirmed round-end A/B (arbor/launcher/rounds.py): the dossier update round begins.
 
     An explored map was left ``verifying``; a reached target ends the active round here,
     open directions and all, recorded as ended by the target. "stop" when that round

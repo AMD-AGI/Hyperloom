@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""A group of rewrites in a kernel lane with a forge (arbor/stretch.py ``_next``, ``wave_peers``): the stages before
+"""A group of rewrites in a kernel lane with a forge (arbor/stretch/ ``_next``, ``wave_peers``): the stages before
 the tree are taken together, a turn each a round, so one wave forges every member."""
 
 from __future__ import annotations
@@ -119,7 +119,7 @@ def test_the_round_s_first_forged_turn_forges_every_member_in_one_wave_and_the_o
     assert got["forged"] and state.iteration_notes["forge"]["wave"] == {"m-y.c.s2": "done", "m-z.c.s2": "done"}
     note = state.iteration_notes["forge"]
     assert note["cost"] == {"usd": 5.0, "calls": 20} and set(note["wave_cost"]) == {"m-y.c.s2", "m-z.c.s2"}
-    from arbor import usage
+    from arbor.records import usage
     assert usage._forged({"forge": note})["usd"] == 15.0, "the wave's whole cost is the iteration's that spent it"
     s.lessons.append({"iteration": 13, "forge": state.iteration_notes["forge"]})
     _pass(w, 13, "m-x.c.s2", GOOD)
@@ -241,7 +241,8 @@ def test_the_plan_and_the_map_s_brief_say_the_group(world):
 
 def test_usage_shows_a_forged_iteration_and_sums_the_forges_that_ran(tmp_path):
     import json
-    from arbor import interface, usage
+    from arbor import interface
+    from arbor.records import usage
     session = tmp_path / "s"
     session.mkdir()
     rows = [{"iteration": 1, "decision": "PROBE", "verdict": "LEARNED"},
@@ -292,7 +293,7 @@ def test_one_ready_rewrite_takes_the_lane_as_it_always_did(tmp_path, monkeypatch
 def test_a_forge_s_cost_reaches_the_row_from_the_module_itself(tmp_path, monkeypatch):
     """arbor/forge.py as it is, a shell script as the forge: what its report says it cost is on the row's forge."""
     from arbor import forge as real
-    from arbor import usage
+    from arbor.records import usage
     from arbor.tests.test_forge_lane import _lane_at_s2
     root, c, s = _lane_at_s2(tmp_path)
     c.config["policy"]["kernel_forge"] = "auto"
@@ -461,7 +462,7 @@ def test_the_fit_check_foresees_a_forge_that_starts_with_the_next_iteration(worl
 
 # ── in a fork, a stage the agent does is a turn to every rule of the lane ────────────────────────────────────────────
 # A fork carries a rewrite's forge directory from its parent, no forge starts there, and the agent does the
-# rewrite's forged stages (arbor/stages.py ``forge_carried``). The forge's own step knew; the lane's rules did not.
+# rewrite's forged stages (arbor/stages/ ``forge_carried``). The forge's own step knew; the lane's rules did not.
 # In a real fork the stretch ended to wait for a job long enough for a forge, no stretch started, and the fit check
 # gave the next iteration a forge's estimate: a job of two hours handed off after fifteen minutes, the stage not
 # started.

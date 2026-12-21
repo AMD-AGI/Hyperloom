@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Checkpoints, restore, pause and fork (arbor/checkpoints.py), against the design's acceptance criteria:
+"""Checkpoints, restore, pause and fork (arbor/checkpoints/), against the design's acceptance criteria:
 1. a restore reproduces the workspace's HEAD, its config, the session's state and the prompts' digests;
 2. two forks of one checkpoint share no mutable path;
 3. an exact fork starts at the parent's next iteration with the same bars and counters;
@@ -19,7 +19,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import checkpoints, component, master, prompts, version
+from arbor import checkpoints, component, master, version
+from arbor.policy import prompts
 from arbor.execute import workspace as ws
 from arbor.pack import load_campaign
 

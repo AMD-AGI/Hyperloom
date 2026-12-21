@@ -265,7 +265,8 @@ def repin(session_dir, container: str, asked: Asked, run: Run = PLAIN) -> dict:
     ``{files: {path: [old, new]}, left: [...], set_aside, refused: [...]}``. The caller holds the session lock.
     ``asked`` and ``run`` say what their fields mean; with ``run.unanswered``, ``container`` is this host in the
     campaign's container's place."""
-    from arbor import ledger, lifecycle
+    from arbor import lifecycle
+    from arbor.knowledge import ledger
     from arbor.state import CampaignState
 
     reason, files, by = asked.reason, asked.files, asked.by
@@ -369,7 +370,7 @@ def _root_of(config_path: Path, session_dir: Path | None) -> tuple[Path, str | N
     found = _packs_above(Path(own) if own else config_path)
     if found is not None:
         return found, None
-    here = Path(__file__).resolve().parents[1]
+    here = Path(__file__).resolve().parents[2]
     return here, (f"no `packs/` is above {own or config_path}, so the campaign's pack is read from the checkout "
                   f"this command runs in, {here}. If the campaign was launched from another, name it: "
                   f"ARBOR_ROOT=<that checkout>")

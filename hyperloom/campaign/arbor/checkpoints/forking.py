@@ -322,7 +322,7 @@ def _profile_into(prompt_profile, dst: Path) -> None:
     """The fork's own prompt profile, when it was given one, copied into its session."""
     if not prompt_profile:
         return
-    from arbor import prompts
+    from arbor.policy import prompts
     prof = Path(prompt_profile)
     if not prof.is_dir():
         raise Refused(f"--prompt-profile {prompt_profile} is not a directory")
@@ -354,7 +354,8 @@ def _objects_from(made: _Fork) -> None:
 def _lineage(made: _Fork, asked: Asked, branch: str, copied: dict, changes: dict) -> dict:
     """The fork's record of where it comes from (``fork.json``): its parent's checkpoint, what it left out and
     carried, what its policy changed, its prompt, and the Arbor that made it."""
-    from arbor import prompts, version
+    from arbor import version
+    from arbor.policy import prompts
     doc, prompt_profile = made.doc, asked.prompt_profile
     lineage = {"schema": FORK_SCHEMA, "branch_id": branch,
                "parent": {"session": str(made.src), "checkpoint": made.number, "checkpoint_id": doc.get("id"),

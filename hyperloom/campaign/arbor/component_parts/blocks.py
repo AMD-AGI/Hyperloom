@@ -197,8 +197,8 @@ def _bench_require_wrong(require) -> bool:
 
 
 def fill_bench(command: str, port, out) -> str:
-    """The host's bench command, a shell line (arbor/commands.py), with ``{port}`` and ``{out}``
+    """The host's bench command, a shell line (arbor/measure/commands.py), with ``{port}`` and ``{out}``
     filled and quoted for the shell, nothing else changed: any other braces in it (a JSON
     argument) stay as they are."""
-    from arbor import commands
+    from arbor.measure import commands
     return commands.fill(commands.Command(commands.SHELL, line=command), {"port": port, "out": out}).line

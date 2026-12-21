@@ -1,13 +1,14 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The steps of a dealt round taken into the master's session (arbor/intake.py): each safe to give twice."""
+"""The steps of a dealt round taken into the master's session (arbor/launcher/intake.py): each safe to give twice."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from arbor import directions, intake, roles
+from arbor import directions, roles
+from arbor.launcher import intake
 from arbor.state import CampaignState
 
 

@@ -26,7 +26,7 @@ A pack only says which skills it loads, in ``pack.yaml``: ``lifecycle: {load: [.
 each chapter's and each event's skills). A pack without ``lifecycle:`` reads as before chapters, its ``skills:`` used
 in every chapter (``from_pack``).
 
-"Chapter", because "stage" (kernel-plan items, ``arbor/stages.py``) and "phase" (map, controller and component phases)
+"Chapter", because "stage" (kernel-plan items, ``arbor/stages/``) and "phase" (map, controller and component phases)
 are taken. "Trigger", because YAML reads a bare ``on`` as the boolean true. Design: docs/skills.md and
 docs/skill-integration.md.
 """
@@ -43,7 +43,7 @@ _UTF8 = "utf-8"
 
 #: The chapters in order, each with what happens in it. A dot marks a sub-chapter.
 CHAPTERS: tuple[tuple[str, str], ...] = (
-    ("review", "a person reviews the campaign before anything runs (arbor/review.py); a fresh session only"),
+    ("review", "a person reviews the campaign before anything runs (arbor/cli/review.py); a fresh session only"),
     ("init", "the validators are pinned, the workspace seeded and a recorded baseline taken"),
     ("benchmark", "the benchmark is studied: its rules, its reference and what to measure (benchmarks/<name>/)"),
     ("accuracy", "the root's accuracy is measured once (component mode's full GSM8K)"),
@@ -72,9 +72,9 @@ EVENTS: tuple[tuple[str, str], ...] = (
     ("agent_failed", "the agent's own turn raised (one that timed out is booked INVALID instead)"),
     ("round_end", "a round's end is booked: its A/B's outcome"),
     ("deadline_near", "the last iteration that fits a host's deadline begins: the estimate says the next would not"),
-    ("stretch_end", "a worker's stretch ends: its report is written (arbor/worker.py)"),
-    ("message", "a message in the inbox answered: applied, refused, expired or pending (arbor/inbox.py)"),
-    ("repin", "a person pinned the session's moved validators again, between two commands (arbor/repin.py)"),
+    ("stretch_end", "a worker's stretch ends: its report is written (arbor/launcher/worker.py)"),
+    ("message", "a message in the inbox answered: applied, refused, expired or pending (arbor/records/inbox.py)"),
+    ("repin", "a person pinned the session's moved validators again, between two commands (arbor/cli/repin.py)"),
     ("end", "a command's end, after its exit record: once for every start that fired session_start, its outcome "
             "saying whether the campaign ended"),
 )
@@ -292,12 +292,13 @@ def loaded(campaign) -> list[str] | None:
 def declared(campaign, root=None) -> Lifecycle | None:
     """Where the campaign's skills take part (``place`` on ``loaded``), ``None`` when its pack declares no
     ``lifecycle:``. ``root`` is the Arbor checkout whose skills it reads, the pack's by default. The session's
-    conflict decisions apply (``arbor/conflicts.py``): a dropped skill is out, a merged one in place of the one it
+    conflict decisions apply (``arbor/lifecycle/conflicts.py``): a dropped skill is out, a merged one in place of the one it
     keeps."""
 
     from pathlib import Path
 
-    from arbor import conflicts, skillcheck
+    from arbor import skillcheck
+    from arbor.lifecycle import conflicts
 
     names = loaded(campaign)
     if names is None:
@@ -322,7 +323,7 @@ def session_of(campaign):
 #: three, the chapter ``map``.
 MAP = "map"
 MAP_CHAPTERS: tuple[str, ...] = ("map.discover", "map.measure", "map.directions")
-#: The map's phases (arbor/directions.py) in which the agent writes the dossier and its map, by chapter: a first map
+#: The map's phases (arbor/directions/) in which the agent writes the dossier and its map, by chapter: a first map
 #: (``bootstrap``, and ``unmapped`` once it is late) is ``map``; an update round or a fresh start is ``round_end``.
 #: Every other phase, and a campaign without map rounds, is ``iterate``.
 PHASE_CHAPTERS = {"bootstrap": MAP, "unmapped": MAP, "updating": _ROUND_END, "fresh": _ROUND_END}
@@ -372,7 +373,7 @@ def turn_skills(campaign, state=None) -> tuple[str, list[str] | None]:
     without one gives ``agent_skills``, the same in every chapter, as before chapters; ``None`` when it declares no
     skills at all. ``run`` skills are not the agent's: Arbor runs them in turns of their own."""
 
-    from arbor import conflicts
+    from arbor.lifecycle import conflicts
     from arbor.pack.loader import agent_skills
 
     chapter = chapter_of(campaign, state)
@@ -388,12 +389,13 @@ def turn_skills(campaign, state=None) -> tuple[str, list[str] | None]:
 def plugin_paths(campaign, arbor_root, session_dir) -> list[str]:
     """The families of the skills the pack loads, each built as a Claude Code plugin for the session
     (``arbor/skills.py``), for the SDK's ``plugins``, with the session's merged skills in them
-    (``arbor/conflicts.py``). A family for developing Arbor or for launching it is never one of them, whatever the pack
+    (``arbor/lifecycle/conflicts.py``). A family for developing Arbor or for launching it is never one of them, whatever the pack
     says (validate_pack refuses such a pack first); a pack without ``lifecycle:`` loads flat skills only."""
 
     from pathlib import Path
 
-    from arbor import conflicts, skillcheck
+    from arbor import skillcheck
+    from arbor.lifecycle import conflicts
 
     outside = skillcheck.outside_families(Path(arbor_root))
     plan = declared(campaign, arbor_root)            # the load list as the session's decisions leave it
@@ -422,7 +424,7 @@ JOURNAL = "lifecycle.jsonl"
 KIND_CHAPTER, KIND_EVENT, KIND_TRIGGER = "chapter", "event", "trigger"
 #: The journal's kinds of entry: a chapter entered, a skill run in it, a skill conflict decided, an event fired, an
 #: event's error, a trigger skill started or finished, a host's callback called, a launcher's command run to its end
-#: (arbor/commands.py), a plugin's listener told of an event (arbor/plugins.py). Each entry carries ``schema``
+#: (arbor/measure/commands.py), a plugin's listener told of an event (arbor/plugins.py). Each entry carries ``schema``
 #: (``arbor.event/1``, arbor/interface.py).
 KINDS: tuple[str, ...] = (KIND_CHAPTER, "run", "conflict", KIND_EVENT, "event_error", KIND_TRIGGER, "callback",
                           "command", "plugin")

@@ -43,7 +43,7 @@ The campaign engine: what searches for a better recipe.
 path: hyperloom/campaign
 source: https://github.com/AMD-AGI/Arbor
 exports: hyperloom-cut
-commit: e375e38202030514acf32b91d919d50538ed97f8
-from: 80b4a80bf9106ec13cfeb82ecaa01f689029dbae
-tree: e933e0bc75ac7a806acb6ba57c010437c781a7f9
+commit: c38a2cae7afb1b18ce40cf5b571d4c57fecf4a0e
+from: 7785f9014dc0e948e7f7f35dfd9dd86cb2db1d2d
+tree: 4fdfa01a55ee57cbfe5505b4925a38af0c2a731a
 date: 2026-12-20

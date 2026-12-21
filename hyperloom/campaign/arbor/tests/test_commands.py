@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""One way to run a command a launcher hands Arbor (arbor/commands.py, ``arbor.host`` 2.11): three forms, one
+"""One way to run a command a launcher hands Arbor (arbor/measure/commands.py, ``arbor.host`` 2.11): three forms, one
 placeholder syntax, a timeout, and the status journaled, never the arguments; an A/B hook written for str.format read
 as before for one release."""
 
@@ -12,8 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from arbor import commands, host, interface, lifecycle
-from arbor.commands import ARGV, SHELL, STRING, Command
+from arbor import host, interface, lifecycle
+from arbor.measure import commands
+from arbor.measure.commands import ARGV, SHELL, STRING, Command
 
 
 def test_a_command_is_a_list_a_string_split_as_a_shell_would_or_a_declared_shell_line():

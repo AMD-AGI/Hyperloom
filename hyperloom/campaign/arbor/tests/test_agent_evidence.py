@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""What the harness reads beside a reading and a change (arbor/policy/claude_loop.py): a per-GPU metric booked as
+"""What the harness reads beside a reading and a change (arbor/policy/claude_loop/): a per-GPU metric booked as
 the server's total (``_per_gpu_mismatch``, ``_gpus_and_per_gpu``), and the files a turn wrote outside the git
 workspace, which the critic is shown and the iteration keeps (``_out_of_tree_artifacts``,
 ``_render_out_of_tree_block``, ``_archive_out_of_tree``). On files in a temporary directory."""

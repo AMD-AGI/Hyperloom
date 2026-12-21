@@ -38,7 +38,7 @@ why nothing here compares baselines. A reader
 matches a package by its ``name``; its ``path`` is where that container holds it. ``prepare`` builds nothing: where
 a package's libraries could be stale it removes them, for the worker's server to build from the base's sources, and
 it refuses a package that only an explicit ``rebuild`` command builds. The one process's dealer
-(arbor/dealer.py) carries the workspace alone.
+(arbor/launcher/dealer.py) carries the workspace alone.
 """
 
 from __future__ import annotations
@@ -168,7 +168,7 @@ def reserve(config: dict, campaign=None) -> dict:
     campaign, whose pack may state or declare the A/B's time; without it the config alone is read."""
     from types import SimpleNamespace
 
-    from arbor import rounds
+    from arbor.launcher import rounds
 
     who = campaign if campaign is not None else SimpleNamespace(config=config or {}, pack=None)
     ab_s = 60.0 * rounds.ab_minutes(who)
@@ -290,7 +290,7 @@ def answer_base(config_path: str, round_no: int) -> dict:
     :func:`sources`; an empty list when the config names none): the commit an addition of this round is held to.
     Given again for a round that has its base it answers with the recorded one and writes nothing; refused when
     the master's tree has moved since, because workers prepared from the first base must not find a second."""
-    from arbor import integrate
+    from arbor.launcher import integrate
 
     raw, _campaign_, session = _campaign(config_path)
     out = integrate.where(session, round_no) / _BASE_DIR
@@ -347,7 +347,7 @@ def _dealt_order(order_path: str) -> dict:
 
 def _round_base(session: Path, round_no: int) -> dict:
     """The round's base, as ``arbor slots base`` exported it; refused where the round has none."""
-    from arbor import integrate
+    from arbor.launcher import integrate
 
     base = _read(integrate.where(session, round_no) / _BASE_DIR / _BASE_FILE)
     if base is None:
@@ -551,7 +551,7 @@ def answer_addition(config_path: str, place: Place, order_id: str) -> dict:
 
     Refused: a slot whose last worker is alive; an order that is not the one the slot was last prepared for; a
     round with no base. Given again it writes the same files and answers the same."""
-    from arbor import integrate
+    from arbor.launcher import integrate
 
     raw, _campaign_, session = _campaign(config_path)
     slot = _slot_named(raw, place.slot_name)
@@ -616,7 +616,7 @@ def _own_records(folder: Path) -> list[tuple]:
     the loop reads it and shows it."""
     from collections.abc import Hashable
 
-    from arbor import ledger
+    from arbor.knowledge import ledger
 
     path = ledger.ledger_path(folder / _SESSION_DIR)
     if not path.is_file():
@@ -674,7 +674,8 @@ def answer_carry(config_path: str, place: Place, order_id: str) -> dict:
     (its session is there): records are laid first or not at all. Asked again before the worker starts, it answers
     as it did and writes nothing twice. With no earlier order for the directions it lays nothing and says so
     (``records`` 0)."""
-    from arbor import ledger, roles
+    from arbor import roles
+    from arbor.knowledge import ledger
 
     raw, _campaign_, session = _campaign(config_path)
     slot = _slot_named(raw, place.slot_name)

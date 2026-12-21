@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Tests for arbor.rounds: a round end's same-node A/B, then the next round.
+"""Tests for arbor.launcher.rounds: a round end's same-node A/B, then the next round.
 
 The target is not a STOP: it triggers the A/B and the next round of optimization, and the
 "every plan item has its verdict" trigger does the same. A rolling campaign's target is
@@ -18,7 +18,9 @@ from pathlib import Path
 import pytest
 
 from arbor import directions as d
-from arbor import host, rebaseline, rounds
+from arbor import host
+from arbor.launcher import rounds
+from arbor.measure import rebaseline
 from arbor.execute.workspace import landed_pathspec
 from arbor.state import CampaignState
 from arbor.tests.test_directions import MAP3, _campaign, _lesson, _state

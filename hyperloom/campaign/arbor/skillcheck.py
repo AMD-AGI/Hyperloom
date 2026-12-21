@@ -14,12 +14,12 @@ Claude Code finds a skill one directory deep only, so it finds the flat skills i
 hands a family to the agent as a Claude Code plugin it builds for the session (``arbor/skills.py``). Claude Code reads
 a skill's front matter; a missing or unparseable one loads the skill with no fields, so Arbor refuses it.
 
-Arbor's own key is ``metadata.arbor`` (``arbor/lifecycle.py``):
+Arbor's own key is ``metadata.arbor`` (``arbor/lifecycle/__init__.py``):
 
 - **``type``:** ``runtime`` (the default), ``development`` or ``launcher``;
 - **how a runtime skill takes part:** ``modes`` (``use`` alone when it names none), and where: ``chapter`` for ``run``,
   ``chapters`` for ``use`` (every chapter when it names none), ``triggers`` and ``blocking`` for ``trigger``;
-  ``owed`` and ``unpaid`` for a ``use`` skill the agent must use at set turns (arbor/owed.py);
+  ``owed`` and ``unpaid`` for a ``use`` skill the agent must use at set turns (arbor/lifecycle/owed.py);
 - **its order in a chapter:** ``after`` and ``before``;
 - **what it writes and needs:** ``produces``, ``reuse_key`` and ``gpu``.
 
@@ -294,8 +294,8 @@ def _flag_errors(arbor: dict, where: str) -> list[str]:
 
 
 def _owed_errors(arbor: dict, where: str) -> list[str]:
-    """When the agent of its chapters must use the skill (arbor/owed.py), and what a turn that did not costs."""
-    from arbor import owed
+    """When the agent of its chapters must use the skill (arbor/lifecycle/owed.py), and what a turn that did not costs."""
+    from arbor.lifecycle import owed
 
     errors: list[str] = []
     if owed.KEY in arbor:
@@ -400,8 +400,10 @@ def _flags(p) -> set[str]:
 def command_flags() -> dict[str, set[str]]:
     """Each Arbor command's flags, from the parsers the commands build (``--payload`` with each)."""
 
-    from arbor import check as check_cmd
-    from arbor import inbox, interface, repin, status, usage
+    from arbor.cli import check as check_cmd
+    from arbor import interface
+    from arbor.cli import repin, status
+    from arbor.records import inbox, usage
     from arbor.cli import payload
 
     found: dict[str, set[str]] = {}

@@ -139,7 +139,7 @@ def _order(items: list[dict]) -> list[str]:
 
 
 def _group(campaign_map) -> str | None:
-    """The lane's group, as the campaign's map records it (arbor/stretch.py, with a forge): the rewrites that take
+    """The lane's group, as the campaign's map records it (arbor/stretch/, with a forge): the rewrites that take
     their stages up to S3 together, in turn order, and which of them had their turn in the round that runs. None
     without one. A map a person has edited may hold anything: what does not read as a group gives nothing."""
     from arbor import stretch
@@ -190,7 +190,7 @@ def _found_lines(rec: dict) -> list[str]:
 
 
 def _parked(root) -> str | None:
-    """A lane that takes turns with its campaign (arbor/stretch.py), between two stretches: the campaign's map is
+    """A lane that takes turns with its campaign (arbor/stretch/), between two stretches: the campaign's map is
     back, and the stretch's own files went with it. What the lane has found for each rewrite stays in
     ``<session>/kernel_lane/``, and is shown from there, with the lane's group when the map has one; None when
     there is nothing."""

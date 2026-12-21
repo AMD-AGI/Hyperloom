@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import component, host, interface, lifecycle, master, review, skillcheck, triggers
+from arbor import component, host, interface, lifecycle, master, skillcheck, triggers
+from arbor.cli import review
 from arbor.state import CampaignState
 from arbor.tests.test_component_mode import _fake_iterations, _world
 from arbor.tests.test_component_mode import _run as _run_component

@@ -35,7 +35,7 @@ _META_ATTR = "arbor"
 KEY, UNPAID_KEY = "owed", "unpaid"
 FIRST, AFTER, EVERY, STREAK = "first", "after", "every", "streak"
 #: Owed in the first turn of a kernel lane only: each stretch a campaign gives a planned rewrite
-#: (arbor/stretch.py), and a lane's own session. ``first`` fires there too, and at every other round's start.
+#: (arbor/stretch/), and a lane's own session. ``first`` fires there too, and at every other round's start.
 LANE = "lane"
 #: The condition that is owed inside a turn: before it reads the campaign's code. ``read`` is its only word.
 BEFORE, READ = "before", "read"
@@ -223,7 +223,7 @@ def listing(names, found: dict) -> list[dict]:
 def never_paid(names, found: dict) -> list[dict]:
     """The owed skills of ``names`` that no turn can pay, as ``listing`` gives them: each is used only in chapters
     where no agent takes a turn. A chapter has an agent's turn when it is the iteration's, or when a loaded ``run``
-    skill runs in it (arbor/lifecycle.py ``place``). A skill used in every chapter (no ``chapters``) is always
+    skill runs in it (arbor/lifecycle/__init__.py ``place``). A skill used in every chapter (no ``chapters``) is always
     payable: every campaign iterates."""
     from arbor import lifecycle
     names = [n for n in names or () if isinstance(n, str)]

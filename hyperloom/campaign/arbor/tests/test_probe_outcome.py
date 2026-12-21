@@ -189,7 +189,7 @@ def _campaign(tmp_path, config=None):
 
 
 def test_persist_findings_stamps_iteration_and_fingerprint(tmp_path):
-    from arbor import ledger
+    from arbor.knowledge import ledger
     from arbor.policy.claude_loop import _persist_findings
 
     out = (
@@ -215,7 +215,7 @@ def test_persist_findings_is_a_noop_without_records(tmp_path):
 
 def test_findings_survive_a_reject(tmp_path):
     """F2: the ledger is written before the gate, so a REVERT keeps the record."""
-    from arbor import ledger
+    from arbor.knowledge import ledger
     from arbor.policy.claude_loop import _persist_findings
 
     out = 'LEDGER: {"id":"moe-knee","type":"FACT","claim":"knee at M=192"}\nDONE: tried X\n'

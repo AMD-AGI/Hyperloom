@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from arbor import check, plan, rounds
+from arbor.cli import check, plan
+from arbor.launcher import rounds
 from arbor.tests.test_dealer import _world
 
 AB = 60.0 * rounds.KNOBS["round_ab_minutes"]

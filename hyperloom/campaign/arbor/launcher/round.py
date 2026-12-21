@@ -138,7 +138,7 @@ def drop(session, delivered, by: str = "") -> Path:
         entry["dropped"] = True
         # In the order's own folder too (arbor.dropped/3), so the session says a person dropped it, not only that
         # it was in no delivery: the master reads it when it takes the round in again, and its `undelivered` note
-        # says such an order's work was set aside (arbor/intake.py ``dropped``).
+        # says such an order's work was set aside (arbor/launcher/intake.py ``dropped``).
         mine = Path(str(entry.get("session") or "")).parent
         if entry.get("session") and mine.is_dir():
             _write(mine / "dropped.json", {"schema": "arbor.dropped/3", "order": entry["order"], "round": n,
@@ -167,7 +167,7 @@ def round_gone(session, delivered) -> tuple[bool, str]:
     return False, f"the deliveries are of round {mine}, which the session's order still waits for"
 
 
-#: What the master's refusal says when it had begun taking in other deliveries for the round (arbor/intake.py):
+#: What the master's refusal says when it had begun taking in other deliveries for the round (arbor/launcher/intake.py):
 #: a delivery is final, so no second file for that round is taken, and a drop cannot free it.
 FINAL = "with other deliveries"
 

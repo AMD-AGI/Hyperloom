@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 """Arbor's lifecycle (chapters, events, the run/trigger/use modes), a pack's load list and how each skill's metadata
-places it, and the skill and family checker (arbor/lifecycle.py, arbor/skillcheck.py)."""
+places it, and the skill and family checker (arbor/lifecycle/__init__.py, arbor/skillcheck.py)."""
 
 from __future__ import annotations
 

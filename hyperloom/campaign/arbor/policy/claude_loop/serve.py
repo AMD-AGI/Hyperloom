@@ -14,7 +14,7 @@ import traceback
 from dataclasses import replace
 from arbor import checkpoints, component, frameworks, secret_env
 from arbor import outcome as oc
-from arbor import decisions as _decisions
+from arbor.records import decisions as _decisions
 from arbor.policy import waits as _turn_waits
 
 from arbor.policy.claude_loop.values import (

@@ -31,8 +31,8 @@ def _host_records_last() -> list:
     """The last of the records a host reads (the list is cut in three for its length alone)."""
     from arbor import checkpoints
     from arbor import component
-    from arbor import inbox
-    from arbor import review
+    from arbor.records import inbox
+    from arbor.cli import review
     return [
         (f"{component.OUTBOX}/NNNN/{component.KEEP_FILE}", KEEP_SCHEMA, "keep",
          f"each KEEP; {component.OUTBOX}/{component.LATEST} names the newest", [component.COMPONENT]),
@@ -52,9 +52,9 @@ def _host_records_last() -> list:
 
 def _host_records_next() -> list:
     """The next of the records a host reads (the list is cut in three for its length alone)."""
-    from arbor import account
+    from arbor.records import account
     from arbor import component
-    from arbor import decisions
+    from arbor.records import decisions
     from arbor import lifecycle
     from arbor import metrics
     return [
@@ -116,7 +116,7 @@ def _other_records_last() -> list:
 
 def _other_records_next() -> list:
     """The next of the records beside a host's (the list is cut in three for its length alone)."""
-    from arbor import host_platform
+    from arbor.measure import host_platform
     from arbor import objective
     from arbor.cli import payload
     return [

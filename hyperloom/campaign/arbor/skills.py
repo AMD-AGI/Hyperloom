@@ -65,7 +65,7 @@ def _built(out: Path, source: str) -> bool:
 def build(family: Path, out: Path, overlay: dict[str, Path] | None = None) -> Path:
     """Build the family at ``family`` as a Claude Code plugin at ``out``, unless ``out`` is already that build; ``out``.
     ``overlay`` puts a folder in place of a skill of the family, by the skill's name: a session's merged skill
-    (``arbor/conflicts.py``).
+    (``arbor/lifecycle/conflicts.py``).
 
     Several processes may build one session's plugin at once (a trigger skill's, the main agent's): each builds in a
     folder of its own and moves it into place, and one that finds the same build there already keeps it."""

@@ -278,7 +278,7 @@ class Keep:
     """What a KEEP's snapshot is told of its KEEP: its ``number`` (the count a host polls, with this KEEP), its
     ``iteration``, ``metric``, ``change`` and ``intent``, and the snapshot's time (``now``).
 
-    ``retracts`` (``{iteration, keep, finding}``) makes it a retraction's snapshot (arbor/retraction.py): the
+    ``retracts`` (``{iteration, keep, finding}``) makes it a retraction's snapshot (arbor/records/retraction.py): the
     tree with an earlier KEEP's change reverted, which no gate measured. It goes into keep.json, and the
     iteration's own check records stay out: they are of the iteration's candidate, not of this tree."""
     number: int

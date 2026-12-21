@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """A kernel stretch: a campaign carries out a planned rewrite's stages itself, a few iterations at a time.
 
-A campaign writes kernel plans (a rewrite closed ``plan``), and the staged lane that carries one out (arbor/stages.py)
+A campaign writes kernel plans (a rewrite closed ``plan``), and the staged lane that carries one out (arbor/stages/)
 ran only in a session a person seeded from a plan. A rewrite opened only when an update map and then a fresh start
 both found no increment, which a fresh start nearly always does: plans were priced again at every update and never
 started.
@@ -43,7 +43,7 @@ where the plan is, the LEARN waiver, the stage gates). So a stretch swaps the se
   update may write the rewrite a new plan file, and the map that replaces the old one keeps what the lane judged
   (``directions._start_set``). An update only adds: an item a stretch has judged (done, or killed) keeps its
   verdict whatever the new plan writes into its entry, and what the update adds after it is open.
-- **What it owes:** the ``kernels`` and ``hardware`` skills in its first turn (their own metadata, arbor/owed.py),
+- **What it owes:** the ``kernels`` and ``hardware`` skills in its first turn (their own metadata, arbor/lifecycle/owed.py),
   and knowledge lookups where the campaign's turns have the search (``owes_lookups``). With a forge the lookup
   before a design is the reference stage's: what it finds goes into the task the forge reads (``stages.builds``).
 - **While it runs** nothing is new: the lane's close rule, the stage gates and the lane's section of the prompt run

@@ -185,7 +185,7 @@ def _order(monkeypatch, order):
 
 def test_the_declared_cap_is_held_to_the_card_the_lease_runs_on(monkeypatch) -> None:
     """Put back on the device number, this asks amd-smi about cards 0 and 1 while the server runs on 3 and 0."""
-    from arbor import host_platform
+    from arbor.measure import host_platform
     _order(monkeypatch, [3, 0, 2, 1])
     assert host_platform.gpu_ids_of({"gpu_ids": "0,1"}) == {3, 0}
 

@@ -56,7 +56,7 @@ def plan_entries(config) -> tuple[list[dict], list[str]]:
 def seed_plan(config, session_dir) -> str | None:
     """The session's map from ``component.plan``, once: a lane of the host's directions.
 
-    A lane's map (arbor/directions.py) is the shape: on whatever the pack's skills, no
+    A lane's map (arbor/directions/) is the shape: on whatever the pack's skills, no
     bootstrap or update round, no DIRECTIONS restatement, a direction the agent adds goes to
     ``proposals`` (for the host), each closes on checked evidence (a done increment needs a
     KEEP that cites it), and when all are closed the campaign stops (``done``). A session that

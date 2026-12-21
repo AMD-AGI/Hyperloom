@@ -5,7 +5,8 @@ direction goes."""
 
 from __future__ import annotations
 
-from arbor import directions, mapgen
+from arbor import directions
+from arbor.directions import mapgen
 
 
 def _line(*entries) -> str:

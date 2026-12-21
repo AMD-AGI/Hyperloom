@@ -51,7 +51,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from arbor import knobs
+from arbor.measure import knobs
 
 FULL_GSM8K = 1319
 # The pack's eval settings: its size, its floor, and how many prompts go in one request (for a
@@ -204,7 +204,7 @@ def takes_kept_reference(config: dict, policy, iteration: int) -> bool:
 @dataclass(frozen=True)
 class Server:
     """How a check's own server is started, waited for and stopped: the harness's own server helpers
-    (arbor/policy/claude_loop.py). In component mode they start and stop only the server Arbor launched, by its
+    (arbor/policy/claude_loop/). In component mode they start and stop only the server Arbor launched, by its
     PID file, and set no GPU masks."""
 
     start: Callable[[dict], int]

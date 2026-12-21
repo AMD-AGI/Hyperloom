@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""One agent turn through the SDK (arbor/policy/claude_loop.py ``_run_claude_once``), on the shared fake SDK
+"""One agent turn through the SDK (arbor/policy/claude_loop/ ``_run_claude_once``), on the shared fake SDK
 (fake_agent.py): what the turn is given, what of the stream is the agent's output, and how a failed turn reads.
 test_agent_connect_retry.py holds the retries around it; test_usage.py the skill calls a turn makes."""
 
@@ -10,7 +10,7 @@ import asyncio
 
 import pytest
 
-from arbor import prompts
+from arbor.policy import prompts
 from arbor.execute import turns
 from arbor.policy import claude_loop
 from arbor.tests.fake_agent import FakeSDK, Msg, Tool, error_result, init

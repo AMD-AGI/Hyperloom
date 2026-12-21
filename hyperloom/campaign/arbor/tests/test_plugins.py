@@ -13,7 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import check, interface, lifecycle, makeup, master, review, plugins, triggers, version
+from arbor import interface, lifecycle, master, plugins, triggers, version
+from arbor.cli import check, review
+from arbor.lifecycle import makeup
 from arbor.launcher import prepare as launcher_prepare
 from arbor.pack import load_campaign
 from arbor.tests.test_component_mode import _fake_iterations, _run, _world

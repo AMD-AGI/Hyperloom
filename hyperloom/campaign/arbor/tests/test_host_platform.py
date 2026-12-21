@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from arbor import host_platform as platform
+from arbor.measure import host_platform as platform
 
 
 def _sysfs(tmp_path, *, smt="1", governor="performance", boost="1", sockets=2, nodes=2,

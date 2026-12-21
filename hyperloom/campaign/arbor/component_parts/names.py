@@ -63,9 +63,9 @@ EXIT_HANDOFF = 75
 EXIT_ROLL_CONFIG = 78
 
 #: <session>/: the Arbor time a standalone session has spent (``spent_s``), which a resume counts against its
-#: time budget (arbor/master.py writes it).
+#: time budget (arbor/master/ writes it).
 CLOCK_FILE = "clock.json"
-#: What the detail of a standalone run that ended for its time budget says (arbor/master.py): such a run ends
+#: What the detail of a standalone run that ended for its time budget says (arbor/master/): such a run ends
 #: ``done``, as one that finished does, so a reader that must tell the two apart reads these words.
 BUDGET_SAID = "the time budget"
 STATE_FILE = "component.json"        # {mode, host, first_start, deadline_epoch, ...}
@@ -97,8 +97,8 @@ NOTES_RULE = ("The host has already measured and merged the following; never red
 
 # "ordered" and "reported": the master's and a worker's commands (arbor master, arbor worker; arbor/roles.py) handed
 # over: a work order is ready, a worker has reported. Component interface 2. "retraction_conflict": a KEEP the
-# agent found invalid that could not be reverted (arbor/retraction.py). Component interface 3.
-# "paused": `arbor pause` stopped the run at a pass boundary, its checkpoint written (arbor/checkpoints.py); the
+# agent found invalid that could not be reverted (arbor/records/retraction.py). Component interface 3.
+# "paused": `arbor pause` stopped the run at a pass boundary, its checkpoint written (arbor/checkpoints/); the
 # process exits 76. Component interface 5.
 # "handed_off": the host's hand-off time (``component.handoff``) is what stopped the next iteration: this job hands
 # the session over, and the host's next job continues it. The process exits 75, as a rolling job's does.
@@ -128,7 +128,7 @@ MASK_KEYS = ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICE
 
 # component.review: who reviews the campaign before it runs. "host": the host does, before it
 # starts this run (MB pauses after its dossier pass, holding no lease), so the review gate
-# (arbor/review.py) passes at once and records that the host reviewed.
+# (arbor/cli/review.py) passes at once and records that the host reviewed.
 REVIEW_BY = (_HOST,)
 
 # component.critic: what becomes of a KEEP whose critic could not review it (its turn failed or ran past its cap, or
@@ -150,10 +150,10 @@ KEEPS = (KEEPS_HOST, KEEPS_CAMPAIGN)
 #: What follows who owns the KEEPs, and where each is decided: a behaviour of this kind is added here on purpose
 #: (a test holds each site to ``host_gates``).
 KEEPS_SITES: dict[str, tuple[str, ...]] = {
-    "the round's end": ("arbor/rounds.py", "arbor/master/passes.py", "arbor/master/__init__.py",
+    "the round's end": ("arbor/launcher/rounds.py", "arbor/master/passes.py", "arbor/master/__init__.py",
                         "arbor/policy/claude_loop/propose.py"),
     "the kept tree's check at a resume": ("arbor/execute/kept.py",),
-    "a KEEP's snapshot": ("arbor/policy/claude_loop/judge.py", "arbor/retraction.py"),
+    "a KEEP's snapshot": ("arbor/policy/claude_loop/judge.py", "arbor/records/retraction.py"),
     "the user's settings.env": ("arbor/pack/loader.py",),
     "each turn's default cap": ("arbor/component_parts/phases.py",),
     "a pack's kernel lane": ("arbor/stretch/modes.py",),

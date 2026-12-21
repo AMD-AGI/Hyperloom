@@ -71,10 +71,10 @@ def begin(campaign, state, root, doc: dict, nxt: int) -> bool:
             return False
         # A stretch parks a campaign's own map. A map that is itself a lane has none to park: a dealt worker's is
         # its order's lane (it is a process of its own, which the master's ``dealing`` never reaches), and so is a
-        # lane's own session. Its config says the lane is off (arbor/slots.py); this holds without it.
+        # lane's own session. Its config says the lane is off (arbor/slots/); this holds without it.
         if directions.is_lane(doc):
             return False
-        from arbor import revisit
+        from arbor.directions import revisit
         if revisit.armed(root, nxt):
             return False          # the revisit's iteration runs on the campaign's map
         if not has_bar(state):
@@ -213,7 +213,7 @@ def _why_over(state, root: Path, lane: dict, result: str | None) -> str | None:
         if ran == parked["limit"]:
             print(f"[arbor] kernel lane: the rewrite is past S3, so the stretch goes on past its "
                   f"{parked['limit']} iterations, until its items are judged", file=sys.stderr)
-    from arbor import revisit
+    from arbor.directions import revisit
     if revisit.armed(root, state.iteration + 1):
         return "a revisit is armed for the next iteration, which runs on the campaign's map"
     return None
@@ -299,7 +299,7 @@ def _judged_whole(items: list, done: list) -> tuple[str, str]:
     under = next((d for d in items if d.get("status") == _BELOW_FLOOR
                   and (d.get("evidence") or {}).get("under_bar")), None)
     if under is not None:
-        # Its booked stage served a faster kernel under the campaign's bar (arbor/stages.py ``under_bar``): the
+        # Its booked stage served a faster kernel under the campaign's bar (arbor/stages/ ``under_bar``): the
         # rewrite's measured ceiling is under the gate. Not killed: it is kept for the sub-floor bundle.
         return _BELOW_FLOOR, (f"{under['id']} ({under.get('stage')}) read under the bar: "
                                f"{str(under.get('why') or '')[:300]}")
@@ -309,14 +309,14 @@ def _judged_whole(items: list, done: list) -> tuple[str, str]:
 
 def _join_bundle(run: Run, lane: dict, did: str, ended: int) -> str:
     """A rewrite that closed ``below_floor`` on its booked stage joins the campaign's sub-floor bundle
-    (arbor/subfloor.py), where the campaign keeps one (``subfloor_bundle_pct``): the mean of its served readings
+    (arbor/directions/subfloor.py), where the campaign keeps one (``subfloor_bundle_pct``): the mean of its served readings
     above the kept tree's, and what ships, its kernel in the tree behind the switch its tree stage kept. A mean
     inside the noise band the readings were taken against stays out: it is not a gain the campaign measured, and
     a bundle that adds it up would be due on noise. So does one whose rows named no band. What happened, for the
     rewrite's ``why``. Never raises."""
     campaign, state, root = run.campaign, run.state, run.root
     try:
-        from arbor import subfloor
+        from arbor.directions import subfloor
         item = next((d for d in lane.get("directions") or [] if (d.get("evidence") or {}).get("under_bar")), None)
         if item is None:
             return ""
@@ -378,7 +378,7 @@ def _ships(state, lane: dict, did: str, item: dict, iterations: list[int]) -> st
 
 
 def second_sample(root, of: int, outcome: dict) -> str | None:
-    """A revisit closed iteration ``of`` (arbor/revisit.py ``close``): where that iteration was one of the served
+    """A revisit closed iteration ``of`` (arbor/directions/revisit.py ``close``): where that iteration was one of the served
     readings a rewrite joined the sub-floor bundle on, its entry follows the second sample. What was done, or None
     when it concerns no entry. Never raises.
 
@@ -393,7 +393,7 @@ def second_sample(root, of: int, outcome: dict) -> str | None:
     try:
         import json
 
-        from arbor import subfloor
+        from arbor.directions import subfloor
         root = Path(root)
         at = outcome.get("iteration")
         state = json.loads((root / _SESSION_FILE).read_text())

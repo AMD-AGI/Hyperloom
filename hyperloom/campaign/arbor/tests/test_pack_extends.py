@@ -226,7 +226,7 @@ def test_the_pins_cover_a_derived_pack_s_own_files_and_its_base_s(tmp_path):
 
 
 def test_a_session_s_records_hold_the_base_too(tmp_path):
-    from arbor import prompts
+    from arbor.policy import prompts
 
     root = _root(tmp_path)
     derived = _derived(root, {}, {"knowledge/own.md": "own"})

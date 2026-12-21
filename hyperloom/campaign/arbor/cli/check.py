@@ -3,7 +3,7 @@
 """``python3 -m arbor check --config C`` (``arbor.host`` 2.7): what a start of C would meet, without starting it, and
 what the campaign is made of (``makeup``, 2.21), and what it does before its first iteration (``plan``, 2.36).
 
-It runs the start's own checks (arbor/master.py ``start_refusals``), the skill conflicts and the review gate's, and
+It runs the start's own checks (arbor/master/ ``start_refusals``), the skill conflicts and the review gate's, and
 writes nothing in the session: a start that is refused clears the exit record of the run before it, a check never does.
 It judges the config that ``arbor run`` would run: a campaign's own config that the launcher runs (``runs_under``
 ``launcher``) is judged as the launcher starts it, a host's config with the launcher as its host, so the check and
@@ -52,10 +52,10 @@ FIELDS: dict[str, str] = {
                   "`ARBOR_STANDALONE=1`, `ARBOR_ROLL=1`, `--split processes`; and with `--exit-at-handover`, which "
                   "a check does not take), or `host` (a config in component mode); null when the config does not "
                   "read",
-    "makeup": "what the campaign is made of (arbor/makeup.py, the contract's `queries.check.makeup`): the pack, its "
+    "makeup": "what the campaign is made of (arbor/lifecycle/makeup.py, the contract's `queries.check.makeup`): the pack, its "
               "skills and where each takes part, the dossier, the map, the profiler, the knowledge skills, the gates, "
               "and what a serving campaign `lacks`; null when the config does not load",
-    "plan": "what the campaign does before its first iteration (arbor/plan.py, the contract's `queries.check.plan`): "
+    "plan": "what the campaign does before its first iteration (arbor/cli/plan.py, the contract's `queries.check.plan`): "
             "the turns in order with what each writes and whether it needs a GPU, what is served and profiled, the "
             "limits, and what cannot be known yet; what a new session's REVIEW.md shows a person. Null when the "
             "config does not load, or the plan cannot be computed",
@@ -94,7 +94,8 @@ def check(config_path, flags: Flags | None = None) -> dict:
 
     import yaml
 
-    from arbor import checkpoints, component, makeup, objective
+    from arbor import checkpoints, component, objective
+    from arbor.lifecycle import makeup
     from arbor.cli.iterate import _find_arbor_root
     from arbor.launcher import prepare as launcher_prepare
     from arbor.pack import load_campaign
@@ -119,7 +120,7 @@ def check(config_path, flags: Flags | None = None) -> dict:
     out.update(session=str(session), mode=component.mode_of(campaign.config),
                makeup=makeup.of(campaign, arbor_root, flags.review_gate))
     try:
-        from arbor import plan
+        from arbor.cli import plan
         out["plan"] = plan.of(campaign, arbor_root, session, plan.How(flags.review_gate, runs, deals))
     except Exception:  # a plan that cannot be computed is null; what refuses the start is said below
         log.debug("the plan could not be computed", exc_info=True)
@@ -181,7 +182,7 @@ def _judged(campaign, session, runs):
 
 
 def _start_says(judged, session, allow_results: bool, deals: bool, under: list[str]):
-    """What a start of ``judged`` refuses and what it warns of: the start's own checks (arbor/master.py
+    """What a start of ``judged`` refuses and what it warns of: the start's own checks (arbor/master/
     ``start_refusals``, nothing written), after ``under`` (what the launcher refuses), then the editable packages'
     notes, the dealing's, and the kernel lane's words."""
     from arbor import master
@@ -193,7 +194,7 @@ def _start_says(judged, session, allow_results: bool, deals: bool, under: list[s
         more, notes = _dealing(judged, session)
         refused += [r for r in more if r not in refused]
         warnings += notes
-    # Planned rewrites on the session's map that no kernel lane will start (arbor/stretch.py ``says``): a start
+    # Planned rewrites on the session's map that no kernel lane will start (arbor/stretch/ ``says``): a start
     # warns of them too. The lane's own state is in the plan (``bounds.kernel_lane``).
     try:
         from arbor import stretch
@@ -209,7 +210,9 @@ def _start_says(judged, session, allow_results: bool, deals: bool, under: list[s
 def _add_waits(out: dict, judged, arbor_root, review_gate, skill_conflicts) -> None:
     """Into the answer ``out``: what a start would wait for (a new session's review, skill conflicts a person
     decides), and what open conflicts add otherwise: a warning where an agent merges them, a refusal under a host."""
-    from arbor import component, conflicts, review
+    from arbor import component
+    from arbor.cli import review
+    from arbor.lifecycle import conflicts
 
     session = Path(out["session"])
     gate_on, _said = review.decision(judged.config, review_gate)
@@ -271,7 +274,8 @@ WORKERS = "workers"
 
 def _dealing(campaign, session) -> tuple[list[str], list[str]]:
     """What a start whose master deals its map (``--split workers``) is refused for, and what it is warned of."""
-    from arbor import plan, slots, stretch
+    from arbor import slots, stretch
+    from arbor.cli import plan
 
     config = campaign.config
     if not slots.enabled(config):
@@ -310,7 +314,7 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python3 -m arbor check",
                                 description="What a start of a config would meet, without starting it: one JSON "
                                             "object; exit 0, or 2 when the start would be refused.")
-    from arbor import conflicts
+    from arbor.lifecycle import conflicts
     p.add_argument("--config", required=True, help="the campaign config a start would run")
     p.add_argument(PACK_RESULTS_FLAG, dest="allow_pack_results", action="store_true",
                    help="as `arbor run` takes it: a pack's results/ directory is kept, not refused")
@@ -337,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     for reason in doc["refused"]:
         print(f"[arbor] check: a start would be refused: {reason}", file=sys.stderr, flush=True)
     if doc["makeup"] and sys.stderr.isatty():           # for a person at a terminal; a host reads the object
-        from arbor import makeup
+        from arbor.lifecycle import makeup
         print(makeup.table(doc["makeup"], doc["arbor"]), file=sys.stderr, flush=True)
     print(json.dumps(doc))
     return 0 if doc["ok"] else 2

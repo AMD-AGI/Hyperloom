@@ -286,7 +286,7 @@ def _judge_evidence(case: _Judged) -> _Gathered | dict:
     """The judge's first stage: the evidence, everything worked out before the gate is asked. Where a server was
     lost under the change and its control found a server that did not stop, the settled result (``_settle``): the
     iteration ends there."""
-    from arbor import revisit as _revisit_mod
+    from arbor.directions import revisit as _revisit_mod
     from arbor.measure import armcheck, scope as _scope
 
     campaign, at = case.turn.campaign, case.turn.at
@@ -366,7 +366,7 @@ def _judge_accuracy_trigger(case: _Judged, seen: _Gathered) -> tuple[list, bool]
     """What asks for the full eval set, and whether the gate would refuse the arm before reading it
     (``(by, refused)``): the numerics knobs the change moved, the switches it turned on and what the turn said;
     refused after a moved validator, a failed correctness check, or a refused arm or bundle."""
-    from arbor import knobs as _knobs
+    from arbor.measure import knobs as _knobs
     from arbor.measure import accuracy as _accuracy
     from arbor.measure import switches as _switches
 
@@ -498,7 +498,7 @@ def _judge_critic_prompt(case: _Judged, seen: _Gathered, ruling: _Ruling) -> str
     """The critic's prompt for the iteration (``_build_critic_prompt``): what it is shown of the evidence, what the
     harness decided before it is asked, and the form. Built before the critic's turn, outside what guards the turn:
     a template that cannot be read ends the iteration, where a turn that fails is a critic that could not be run."""
-    from arbor import prompts as _prompts
+    from arbor.policy import prompts as _prompts
     from arbor.measure import armcheck
 
     campaign, at = case.turn.campaign, case.turn.at

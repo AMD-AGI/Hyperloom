@@ -12,7 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import component, makeup, master, rounds
+from arbor import component, master
+from arbor.launcher import rounds
+from arbor.lifecycle import makeup
 from arbor.execute import kept
 from arbor.pack.loader import load_campaign, validate_campaign
 from arbor.tests.test_component_mode import _world

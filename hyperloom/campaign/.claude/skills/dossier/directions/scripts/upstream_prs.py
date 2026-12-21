@@ -644,7 +644,7 @@ def campaign_map(doc):
     """The campaign's own map in a map file's document, or None for a lane worker's map (one direction's stages).
 
     While a kernel stretch runs (``policy.kernel_lane: turns``) the session's directions.json is the lane's map with
-    the campaign's parked inside (arbor/stretch.py ``campaign_map``): that parked map is the one to survey."""
+    the campaign's parked inside (arbor/stretch/ ``campaign_map``): that parked map is the one to survey."""
     if isinstance(doc, dict) and doc.get("scope") == "lane":
         parked = doc.get("parked")
         inner = parked.get("map") if isinstance(parked, dict) else None

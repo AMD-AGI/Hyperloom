@@ -26,7 +26,7 @@ plots it reads the file, when it likes.
   whoever registers a metric, held by review: the file takes any short string as a label.
 - **Emitting never fails a run:** a write that fails is counted, and said once on the command's own output. A
   session whose storage is full then has no metrics, and nothing in the session says so: the command's log does.
-- **The lock is the journal's** (arbor/lifecycle.py), and like the journal's it has no timeout: a reader that
+- **The lock is the journal's** (arbor/lifecycle/__init__.py), and like the journal's it has no timeout: a reader that
   holds a lock on the file holds a turn's end as it would hold a journal entry.
 
 ``python3 -m arbor metrics --session D [--name N] [--json]`` reads a session's file; ``--names`` prints the registry
@@ -138,9 +138,9 @@ class Metric:
 
 _TURN = (_ITERATION_LABEL, "role", "model")
 _ROW = (_ITERATION_LABEL, "order", "chapter")
-_ROW_FROM = "the session's saved rows, after they are booked (arbor/row_metrics.py)"
-_STATE_FROM = "the campaign's saved state (arbor/row_metrics.py); the campaign's session only, not a worker's"
-_TURN_FROM = "the agent's CLI, as its SDK reports the turn (arbor/policy/claude_loop.py)"
+_ROW_FROM = "the session's saved rows, after they are booked (arbor/records/row_metrics.py)"
+_STATE_FROM = "the campaign's saved state (arbor/records/row_metrics.py); the campaign's session only, not a worker's"
+_TURN_FROM = "the agent's CLI, as its SDK reports the turn (arbor/policy/claude_loop/)"
 #: Every metric Arbor writes. ``since`` is the ``arbor.host`` version that first wrote it.
 REGISTRY: dict[str, Metric] = {
     m.name: m

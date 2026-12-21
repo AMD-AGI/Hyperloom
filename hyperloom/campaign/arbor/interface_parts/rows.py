@@ -50,14 +50,14 @@ def _row_forge() -> dict:
 
 def _row_notes() -> dict:
     """A gate row's fields for a chapter's own iteration, and the rows a message, a turn's use and a dealt round book."""
-    from arbor import usage
+    from arbor.records import usage
     return {
         "chapter": "the chapter whose own iteration this was (`map`, `round_end`): its skills ran in turns of "
                    "their own. Absent on any other iteration, and on a row written before the field",
         "cleared": "on the NOTE row a `clear` message books: {cause, by, reason, message, from, aborted}, the "
                    "stop a person cleared (its `cause` and `by`, null when ABORTED.md named none), why, the "
                    "message, and the name ABORTED.md was set aside under",
-        "used": "what the iteration's own turns used (arbor/usage.py): {skills, knowledge}. `skills`: the "
+        "used": "what the iteration's own turns used (arbor/records/usage.py): {skills, knowledge}. `skills`: the "
                 "skills the main agent used in the proposing turn, or a chapter's own turns, by the names the "
                 "pack loads, each once, in order of first use; used as an owed skill is paid (a Skill call "
                 "that names it, or a read of one of its files), owed or not, and a sub-agent's calls do not "
@@ -77,7 +77,7 @@ def _row_notes() -> dict:
                   "and `left`, {kept, workspace}, when its workspace was left at another tree than the one it "
                   "kept (an iteration was cut before it was judged; the addition is what it kept). Absent on "
                   "any other row",
-        "integration": "on the row of an addition the master integrated or could not (arbor/integrate.py), "
+        "integration": "on the row of an addition the master integrated or could not (arbor/launcher/integrate.py), "
                        "one row an addition: {order, outcome, commit, verdict, ab, because, package, source}, each "
                        "present when it applies. `order`: the dealt order's id. `outcome`: the integration "
                        "record's (`arbor.integration/3`): `kept` on a KEEP row; `dropped` on a REVERT row; "
@@ -104,7 +104,7 @@ def _row_notes() -> dict:
 
 def _row_measured() -> dict:
     """A gate row's fields for how the iteration was measured: its time, what was not carried or built, and what its turns were."""
-    from arbor import owed
+    from arbor.lifecycle import owed
     return {
         "wall_s": "the iteration's wall time in seconds, start to verdict",
         "submodules": "on a row whose cause is `change_uncarried`: [{tree, submodule, change, files}], the "
@@ -145,7 +145,7 @@ def _row_measured() -> dict:
         "company": "on a booked row whose bench ran while another tenant's work held the node's other cards: "
                    "{when (`before`, `during`, or `before and during`), cards ({<card index>: GB held})}. The "
                    "reading was taken on a shared node; nothing was refused. Absent otherwise, and under a host",
-        "skills_owed": "when the iteration's turns owed a `use` skill (arbor/owed.py): [{skill, why, state}]. `why`, "
+        "skills_owed": "when the iteration's turns owed a `use` skill (arbor/lifecycle/owed.py): [{skill, why, state}]. `why`, "
                        "the condition that made it owed: one of " + ", ".join(f"`{w}`" for w in owed.WHYS)
                        + ". `state`: " + ", ".join(f"`{s}`" for s in owed.STATES) + ". `unpaid`: the turn ended "
                        "without using it, and unless the skill says `unpaid: note` the proposing turn's change "

@@ -10,7 +10,7 @@ iteration's row now says what its own turns used (``used``), so a session's rows
 
 - **``skills``:** the skills the main agent used in the iteration's own turns (the proposing turn; a chapter's own
   turns for a chapter's row), by the name the pack loads them under, each once, in order of first use. Used is a
-  call of the Skill tool that names it, or a read of one of its files, as an owed skill is paid (arbor/owed.py).
+  call of the Skill tool that names it, or a read of one of its files, as an owed skill is paid (arbor/lifecycle/owed.py).
   Read from the turn's tool calls as the loop sees them, so it needs no hook and no owed condition. A call inside a
   sub-agent is not counted.
 - **``knowledge``:** the iteration's calls of the knowledge search by verb, and how many were refused for the
@@ -110,7 +110,7 @@ class Turns:
 
     def saw(self, tool, given) -> None:
         """One tool call of the main agent: counted as an owed skill's use is (``owed.pays``)."""
-        from arbor import owed
+        from arbor.lifecycle import owed
         if tool not in (owed.SKILL_TOOL, owed.READ_TOOL):
             return
         call = [{"tool": tool, "input": given if isinstance(given, dict) else {}}]

@@ -10,7 +10,7 @@ plugin cannot make one. The three grades:
   - **hold**: the function answers before a step goes on (a check a start must pass).
   - **replace**: the function does a step in core's place.
 
-Every lifecycle event (arbor/lifecycle.py ``EVENTS``) is a listen point. No point of the other two grades is declared
+Every lifecycle event (arbor/lifecycle/__init__.py ``EVENTS``) is a listen point. No point of the other two grades is declared
 yet: each arrives with the code that calls it and its first user.
 
 A **plugin** is a Python module with one object in it, ``PLUGIN``, a ``Plugin``: a name, a version, and for
@@ -31,7 +31,7 @@ malformed, a module that does not import or holds no ``PLUGIN``, a point that do
 allow, a key on a point without keys (or none on a point with them), two plugins of one name, and a replace point
 (or one key of a keyed one) taken twice: which code ran a step must not depend on an order nobody chose.
 
-What the session keeps: each start's make-up (arbor/makeup.py) lists the campaign's plugins with a hash of their
+What the session keeps: each start's make-up (arbor/lifecycle/makeup.py) lists the campaign's plugins with a hash of their
 files, and the journal has one ``plugin`` entry for each listener told.
 """
 
@@ -60,7 +60,7 @@ OLD_KEY = "extensions"
 LISTEN, HOLD, REPLACE = "listen", "hold", "replace"
 GRADES = (LISTEN, HOLD, REPLACE)
 
-#: The journal's kind for a listener that was told (arbor/lifecycle.py ``record``), and its two statuses.
+#: The journal's kind for a listener that was told (arbor/lifecycle/__init__.py ``record``), and its two statuses.
 JOURNAL_KIND = "plugin"
 TOLD, FAILED = "told", "failed"
 
@@ -78,7 +78,7 @@ class Point:
 
 
 #: What a listener at a lifecycle event is given.
-EVENT_SAYS = ("one argument, a dict: the event's journal entry (arbor/lifecycle.py: `seq`, `at`, `name`, "
+EVENT_SAYS = ("one argument, a dict: the event's journal entry (arbor/lifecycle/__init__.py: `seq`, `at`, `name`, "
               "`iteration` and the event's own fields), with `session`, the session's directory. Its return is "
               "ignored")
 
@@ -135,7 +135,7 @@ class Active:
     sha256: str | None = None
 
     def record(self) -> dict:
-        """What a start's make-up says of it (arbor/makeup.py ``FIELDS``)."""
+        """What a start's make-up says of it (arbor/lifecycle/makeup.py ``FIELDS``)."""
         return {"name": self.plugin.name, "version": self.plugin.version, "module": self.module,
                 "points": [{"point": u.point, "grade": u.grade, "key": u.key} for u in self.plugin.uses],
                 "files": len(self.files), "sha256": self.sha256}

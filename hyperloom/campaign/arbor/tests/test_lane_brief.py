@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""What the map's chapters are told when a kernel lane will run (arbor/stretch.py ``lane_text``)."""
+"""What the map's chapters are told when a kernel lane will run (arbor/stretch/ ``lane_text``)."""
 
 from __future__ import annotations
 

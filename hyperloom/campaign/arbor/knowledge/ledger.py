@@ -25,7 +25,7 @@ deleted — the file is the audit trail; ``current()`` is the view.
 
 A ``FACT`` or ``DEAD_END`` that shows an earlier KEEP's change invalid names that
 KEEP's iteration in ``retracts``; the harness then takes the change back
-(arbor/retraction.py). A record without one is written without the key.
+(arbor/records/retraction.py). A record without one is written without the key.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ class Finding:
     # stamped by the harness on DEAD_END and FACT records.
     scope: dict | None = None
     # The iteration of an earlier KEEP this FACT or DEAD_END shows invalid, which the
-    # harness then reverts (arbor/retraction.py); None for every other record.
+    # harness then reverts (arbor/records/retraction.py); None for every other record.
     retracts: int | None = None
 
     def __post_init__(self) -> None:
@@ -280,7 +280,7 @@ def regime_mark(f: Finding, op_knobs) -> str:
     (serving-playbook amd-knobs.md §0 rule 7): a kill at one point is a row of
     a table, not a verdict on the knob.
     """
-    from arbor.knobs import named_in
+    from arbor.measure.knobs import named_in
     keys = f.config_keys if isinstance(f.config_keys, list) else []
     if not named_in(f"{f.claim} {' '.join(map(str, keys))}", op_knobs):
         return ""
@@ -328,7 +328,7 @@ def _dead_lines(dead: list[Finding], scope: dict | None, max_records: int) -> li
     """The view's section of dead ends, each flagged where its kill may not hold now; nothing when there is none."""
     if not dead:
         return []
-    from arbor import knobs
+    from arbor.measure import knobs
     op_knobs = knobs.op_dependent()
     lines = ["### Dead ends — do not retry without the stated condition\n"]
     for f in dead[:max_records]:

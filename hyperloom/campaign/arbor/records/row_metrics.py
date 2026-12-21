@@ -17,7 +17,7 @@ listed.
   bar, the compounded gain, the baseline, the objective, the map. A worker's KEEP is a row in its session and the
   integration's verdict in the master's, and counting both would count it twice.
 - **Readings are said as booked,** on the node that measured them. A gain against the baseline goes through the
-  row's ``scale`` (arbor/rebaseline.py), which puts it on the scale the baseline was set on, and a ``min``
+  row's ``scale`` (arbor/measure/rebaseline.py), which puts it on the scale the baseline was set on, and a ``min``
   objective turns its sign: a gain is positive when the reading is better.
 - **The map's counts** are the campaign's map's (``component.map_counts``), also during a kernel stretch, when the
   session's file holds a rewrite's items. Three of them: open, waiting to start, closed. Whether the map is
@@ -31,7 +31,7 @@ listed.
   older session or at the exit record, is not set against a baseline from after it. A session with no BASELINE
   row has its first KEEP's reading for one, from that row on: a row before it has no gain, and that KEEP's is 0.
 - **The file and the mark travel together.** A checkpoint keeps the metrics file's length, as it does the
-  journal's, and the mark's content, as it does the state's (arbor/checkpoints.py ``LOGS``, ``STATE_FILES``): a
+  journal's, and the mark's content, as it does the state's (arbor/checkpoints/ ``LOGS``, ``STATE_FILES``): a
   fork gets the file cut back to its checkpoint with the mark of that moment, so it neither repeats a row nor
   skips one. A restore in place leaves the file as it is: iterations run again are new rows with a new time, and
   the file then holds both runs of those iteration numbers, told apart by ``at``.
@@ -107,7 +107,7 @@ def _in_force(row: dict, in_force: float | None) -> float | None:
     """The baseline in force once ``row`` is read: the BASELINE row's reading, a confirmed round end's base, or,
     where there was none yet, the first KEEP's reading; else the one that was in force. It writes nothing and calls
     no logger: an exit record reads the rows through it."""
-    from arbor import rebaseline
+    from arbor.measure import rebaseline
 
     decision = row.get("decision")
     if decision == "BASELINE" and _number(row.get("metric")) is not None:
@@ -135,7 +135,7 @@ class _Session(NamedTuple):
 def _records(row: dict, baseline: float | None, of: _Session) -> list[tuple]:
     """One verdict row's records: its verdict, its cause and who decided, its reading with its gain against the
     baseline in force, and its wall time. It writes nothing and calls no logger."""
-    from arbor import rebaseline
+    from arbor.measure import rebaseline
 
     chapter = row.get("chapter") if isinstance(row.get("chapter"), str) else None
     labels = {"iteration": row.get("iteration") if isinstance(row.get("iteration"), int) else None,
@@ -201,7 +201,8 @@ def _map_records(counts: dict | None, said: dict) -> list[tuple]:
 def campaign(session_dir, state: dict, mark: dict) -> list[tuple]:
     """The campaign's own records, for the campaign's session: each is written when it is learned and again when it
     changes (``mark`` holds the last said)."""
-    from arbor import component, rebaseline
+    from arbor import component
+    from arbor.measure import rebaseline
 
     said, out = mark.setdefault("said", {}), []
     unit = str(state.get("metric_unit") or "") or None

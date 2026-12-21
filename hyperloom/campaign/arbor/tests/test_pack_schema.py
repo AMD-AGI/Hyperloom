@@ -388,7 +388,7 @@ def test_pack_is_a_command_of_arbor_and_the_module_form_is_the_same_command():
 def test_skills_that_do_not_resolve_give_no_owed_finding_and_are_recorded_at_debug_level(tmp_path, monkeypatch, caplog):
     import logging
 
-    from arbor import owed
+    from arbor.lifecycle import owed
 
     def broken(*args, **kwargs):
         raise RuntimeError("the skills do not read")

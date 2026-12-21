@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The kernel lane in a campaign's plan before its first iteration (``bounds.kernel_lane``; arbor/stretch.py
+"""The kernel lane in a campaign's plan before its first iteration (``bounds.kernel_lane``; arbor/stretch/
 ``plan``), on the stretch tests' own world."""
 
 from __future__ import annotations

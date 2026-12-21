@@ -22,7 +22,7 @@ on any node; ``pause`` stops a campaign at the next boundary; ``fork`` starts an
   - ``history``: the root commit's raw object and a bundle of ``root..HEAD``, so ``restore`` rebuilds the exact
     ``HEAD``, commit for commit, in another container made from the same image;
   - ``prompts``: the campaign config (secrets redacted), ``pack.yaml``, the agent's and critic's templates in use
-    (``arbor/prompts.py``), and their digests;
+    (``arbor/policy/prompts.py``), and their digests;
   - ``dossier``: the dossier's files, which live in the Arbor checkout and are campaign state all the same;
   - ``fingerprint`` (model, framework, image, point, pack, objective, root tree, agent model, and the host:
     its CPU tuning, kernel and ``amdgpu`` driver, so a checkpoint resumed or forked elsewhere can be told from

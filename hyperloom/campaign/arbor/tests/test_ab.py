@@ -11,7 +11,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from arbor import ab, integrate, master
+from arbor import ab, master
+from arbor.launcher import integrate
 from arbor.execute import workspace
 from arbor.pack import load_campaign
 from arbor.tests.test_component_mode import _git, _world
@@ -131,7 +132,7 @@ def test_named_trees_are_compared_and_a_failed_restore_is_flagged(tmp_path, monk
 
 
 def test_a_reading_serves_the_current_tree_once_and_judges_nothing(tmp_path, monkeypatch):
-    """A round end at a closed map (arbor/rounds.py): one more reading of the kept tree, no base arm, no warm-up
+    """A round end at a closed map (arbor/launcher/rounds.py): one more reading of the kept tree, no base arm, no warm-up
     round, no GSM8K, and the workspace where it was."""
     cfg, ws, _base, current, served = _ab_world(tmp_path, monkeypatch, {"base": 100.0, "current": 108.0})
     monkeypatch.setattr("arbor.execute.bench.run_correctness",
@@ -149,7 +150,7 @@ def test_a_reading_serves_the_current_tree_once_and_judges_nothing(tmp_path, mon
 
 def test_the_summary_says_the_operating_point_the_current_tree_was_measured_at(tmp_path, monkeypatch):
     """What books the summary holds it to the campaign's own point before a mean of it becomes a bar
-    (arbor/rounds.py ``aside``): the point is the bench's own word, from its output."""
+    (arbor/launcher/rounds.py ``aside``): the point is the bench's own word, from its output."""
     cfg, _ws, _base, _current, _served = _ab_world(tmp_path, monkeypatch, {"base": 100.0, "current": 108.0})
     assert "point" not in ab.run(str(cfg), tmp_path / "none", time.time() + 3600, ab.Asked(reading=True))[0], (
         "a bench that says no point is held to none")

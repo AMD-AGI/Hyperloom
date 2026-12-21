@@ -86,10 +86,10 @@ STEERING: tuple[str, ...] = ("send", _PAUSE, _RESTORE, _CHECKPOINT, _REVIEW, _CO
 COMMANDS = (_RUN, "master", "worker", _REVIEW, _CONFLICTS, _RESTORE, _PAUSE, _CHECKPOINT, "iterate", "version",
             _DIRECTIONS, "slots")
 DIRECTIONS_ACTIONS = ("generate", "split")
-#: ``checkpoint``'s actions (arbor/checkpoints.py), each with its own parser, as ``directions``'s.
+#: ``checkpoint``'s actions (arbor/checkpoints/), each with its own parser, as ``directions``'s.
 CHECKPOINT_ACTIONS = ("list", "show", "verify", "create", "fork")
 #: The commands whose payload names an ``action``, and what each takes.
-#: ``slots``'s verbs (arbor/slots.py), for a launcher that deals.
+#: ``slots``'s verbs (arbor/slots/), for a launcher that deals.
 SLOTS_ACTIONS = ("plan", "base", "prepare", "addition")
 ACTIONS = {"directions": DIRECTIONS_ACTIONS, "checkpoint": CHECKPOINT_ACTIONS, "slots": SLOTS_ACTIONS}
 
@@ -123,15 +123,15 @@ def parser(command: str, *, dry_run: bool = False, action: str | None = None) ->
     """The argparse parser of ``command``, built as the command builds it, without parsing anything."""
     if command in (_RUN, "master", "worker"):
         if command == _RUN and dry_run:
-            from arbor import dry_run as _dry
+            from arbor.cli import dry_run as _dry
             return _dry.parser()
         from arbor import driver
         return driver.parser(f"arbor {command}")
     if command == _REVIEW:
-        from arbor import review
+        from arbor.cli import review
         return review.parser()
     if command == _CONFLICTS:
-        from arbor import conflicts
+        from arbor.lifecycle import conflicts
         return conflicts.parser()
     if command == _RESTORE:
         from arbor import checkpoints
@@ -152,7 +152,7 @@ def parser(command: str, *, dry_run: bool = False, action: str | None = None) ->
         return version.parser()
     if command == _DIRECTIONS:
         if action == "generate":
-            from arbor import mapgen
+            from arbor.directions import mapgen
             return mapgen.parser()
         if action == "split":
             from arbor import directions
@@ -410,12 +410,13 @@ def record(session_dir: Path, args: argparse.Namespace, command: str = _RUN, lau
     """How this command was asked for: ``<session>/invocations/NNNN-<command>.json``, its own and never overwritten,
     and its copy as ``<session>/invocation.json``; the record, with its ``path``. Without a payload, its argv; a
     command another Arbor command started names that one's record in ``by``, and its payload's keys count as its own.
-    ``caller``: who ran it, as far as its process can tell (arbor/caller.py).
+    ``caller``: who ran it, as far as its process can tell (arbor/cli/caller.py).
     ``launch``: for a command that starts a campaign, who launched it and the makeup it started with
-    (arbor/makeup.py ``launch``).
+    (arbor/lifecycle/makeup.py ``launch``).
     ``copy``: False for a command that steers a run and starts none (``steered``): ``invocation.json`` stays the
     last starting command's, which is what a reader of it asks for."""
-    from arbor import caller, version
+    from arbor import version
+    from arbor.cli import caller
     params = {k: (str(v) if isinstance(v, Path) else v) for k, v in sorted(vars(args).items())
               if not k.startswith("_") and k != "started"}
     inv = INVOKED or {"command": command, "argv": sys.argv[1:], "payload": None, "flags": sys.argv[1:]}

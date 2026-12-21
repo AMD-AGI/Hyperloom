@@ -72,7 +72,7 @@ if cmd == "version":
 
 if cmd == "run":
     if "--dry-run" in sys.argv:
-        from arbor.dry_run import main
+        from arbor.cli.dry_run import main
         rest = [a for a in sys.argv[2:] if a != "--dry-run"]
         sys.exit(main(rest))
     from arbor.driver import main
@@ -99,11 +99,11 @@ if cmd == "worker":
     sys.exit(main_worker(sys.argv[2:]))
 
 if cmd == "review":
-    from arbor.review import main
+    from arbor.cli.review import main
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "conflicts":
-    from arbor.conflicts import main
+    from arbor.lifecycle.conflicts import main
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "iterate":
@@ -123,19 +123,19 @@ if cmd == "interface":
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "send":
-    from arbor.inbox import main
+    from arbor.records.inbox import main
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "check":
-    from arbor.check import main
+    from arbor.cli.check import main
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "status":
-    from arbor.status import main
+    from arbor.cli.status import main
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "usage":
-    from arbor.usage import main
+    from arbor.records.usage import main
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "metrics":
@@ -147,7 +147,7 @@ if cmd == "slots":
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "repin":
-    from arbor.repin import main
+    from arbor.cli.repin import main
     sys.exit(main(sys.argv[2:]))
 
 if cmd == "pack":

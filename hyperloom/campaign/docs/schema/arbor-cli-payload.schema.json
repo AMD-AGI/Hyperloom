@@ -149,7 +149,7 @@
             "boolean",
             "null"
           ],
-          "description": "true: --review-gate, a fresh session waits for a human's approval before it runs anything (the default; arbor/review.py); false: --no-review-gate, start without the review (also ARBOR_REVIEW_GATE=0, or \"review_gate\": false in the config); null or absent: the default"
+          "description": "true: --review-gate, a fresh session waits for a human's approval before it runs anything (the default; arbor/cli/review.py); false: --no-review-gate, start without the review (also ARBOR_REVIEW_GATE=0, or \"review_gate\": false in the config); null or absent: the default"
         },
         "skill_conflicts": {
           "type": "string",
@@ -157,7 +157,7 @@
             "pause",
             "merge"
           ],
-          "description": "two loaded skills that write the same thing: pause for a person to decide (the default), or merge them with an agent, without a pause (also ARBOR_SKILL_CONFLICTS, or \"skill_conflicts\" in the config; arbor/conflicts.py)"
+          "description": "two loaded skills that write the same thing: pause for a person to decide (the default), or merge them with an agent, without a pause (also ARBOR_SKILL_CONFLICTS, or \"skill_conflicts\" in the config; arbor/lifecycle/conflicts.py)"
         },
         "dry_run": {
           "type": "boolean",
@@ -222,7 +222,7 @@
             "boolean",
             "null"
           ],
-          "description": "true: --review-gate, a fresh session waits for a human's approval before it runs anything (the default; arbor/review.py); false: --no-review-gate, start without the review (also ARBOR_REVIEW_GATE=0, or \"review_gate\": false in the config); null or absent: the default"
+          "description": "true: --review-gate, a fresh session waits for a human's approval before it runs anything (the default; arbor/cli/review.py); false: --no-review-gate, start without the review (also ARBOR_REVIEW_GATE=0, or \"review_gate\": false in the config); null or absent: the default"
         },
         "skill_conflicts": {
           "type": "string",
@@ -230,7 +230,7 @@
             "pause",
             "merge"
           ],
-          "description": "two loaded skills that write the same thing: pause for a person to decide (the default), or merge them with an agent, without a pause (also ARBOR_SKILL_CONFLICTS, or \"skill_conflicts\" in the config; arbor/conflicts.py)"
+          "description": "two loaded skills that write the same thing: pause for a person to decide (the default), or merge them with an agent, without a pause (also ARBOR_SKILL_CONFLICTS, or \"skill_conflicts\" in the config; arbor/lifecycle/conflicts.py)"
         }
       },
       "required": [
@@ -281,7 +281,7 @@
             "pause",
             "merge"
           ],
-          "description": "two loaded skills that write the same thing: pause for a person to decide (the default), or merge them with an agent, without a pause (also ARBOR_SKILL_CONFLICTS, or \"skill_conflicts\" in the config; arbor/conflicts.py)"
+          "description": "two loaded skills that write the same thing: pause for a person to decide (the default), or merge them with an agent, without a pause (also ARBOR_SKILL_CONFLICTS, or \"skill_conflicts\" in the config; arbor/lifecycle/conflicts.py)"
         }
       },
       "required": [

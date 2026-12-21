@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from arbor import checkpoints, component
 from arbor import outcome as oc
-from arbor import turn_metrics as _turn_metrics
+from arbor.records import turn_metrics as _turn_metrics
 
 from arbor.policy.claude_loop.values import _AGENT, _MINUTE_S, _MINUTE_WHOLE_S
 from arbor.policy.claude_loop.shapes import _Watch
@@ -228,10 +228,10 @@ def _turn_bound_says(bound_s: float) -> str:
 
 def _said_last(session_dir, iteration: int, limit: int = SAID_LAST_CHARS) -> str:
     """The last words of the iteration's proposing turn that was cut, from the session's account
-    (arbor/account.py); "" when the account holds none (a turn that said nothing, an agent whose turns write no
+    (arbor/records/account.py); "" when the account holds none (a turn that said nothing, an agent whose turns write no
     account). Never raises."""
     try:
-        from arbor import account
+        from arbor.records import account
         cut = [r for r in account.read(session_dir, iteration, _AGENT) if r.get("ended") == account.CUT]
         said = "\n".join(str(b.get("text") or "") for b in (cut[-1].get("blocks") or [])
                          if isinstance(b, dict) and not b.get("sub")) if cut else ""

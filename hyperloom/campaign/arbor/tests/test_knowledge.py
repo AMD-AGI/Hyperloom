@@ -383,7 +383,7 @@ def test_a_call_says_where_it_was_made_and_each_chapter_has_a_budget_of_its_own(
 
 
 def test_a_call_that_failed_is_logged_with_why_and_counts_toward_no_budget(tmp_path, monkeypatch, capsys) -> None:
-    from arbor import usage
+    from arbor.records import usage
     reg, _ = _world(tmp_path)
     session = tmp_path / "session"
     config = tmp_path / "campaign.json"
@@ -904,7 +904,7 @@ def test_a_changed_exclude_rebuilds_the_index_at_the_same_pin_and_find_follows(t
 
 
 def test_the_make_up_lists_an_opt_in_source_only_under_a_config_that_names_it(monkeypatch) -> None:
-    from arbor import makeup
+    from arbor.lifecycle import makeup
 
     amd = registry.entry(_dir_entry("amd", Path("/a")))[0]
     inner = registry.entry(_dir_entry("inner", Path("/i"), opt_in=True))[0]

@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: MIT
 """A dealt round taken into the master's session: what its workers reported and kept.
 
-A round's work is dealt to workers, each in a slot with a session of its own (arbor/slots.py, ``roles.deal``). When
+A round's work is dealt to workers, each in a slot with a session of its own (arbor/slots/, ``roles.deal``). When
 they have ended, the master's session takes the round in: each worker's report is folded into the master's map, its
 stretch is booked as a NOTE, the directions the round left open are closed, the additions are integrated
-(arbor/integrate.py), and the round's own report answers the master's order.
+(arbor/launcher/integrate.py), and the round's own report answers the master's order.
 
 These are the steps, as functions of the master's session. The dealer that runs the workers itself
-(arbor/dealer.py, ``arbor run --split workers``) calls them as each worker ends; a master that is given a round's
+(arbor/launcher/dealer.py, ``arbor run --split workers``) calls them as each worker ends; a master that is given a round's
 deliveries by a launcher calls the same ones, so the two cannot drift.
 
 Each step is safe to give twice: a master that takes a round in may be started again after a kill, with the same
@@ -26,7 +26,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from arbor import component, integrate, roles
+from arbor import component, roles
+from arbor.launcher import integrate
 from arbor.state import CampaignState
 
 _SESSION_FILE = "session.json"
@@ -38,7 +39,7 @@ _ADDITION = "addition"
 
 def out_of_time(report: dict) -> bool:
     """Whether a worker's report says its time ended its stretch: under a host its deadline (``deadline``), and
-    alone its own time budget, which ends ``done`` and says so in its detail (arbor/master.py). Its time is the
+    alone its own time budget, which ends ``done`` and says so in its detail (arbor/master/). Its time is the
     round's, so nothing more is dealt in that round."""
     ended = report.get("ended")
     return ended == "deadline" or (ended == "done" and component.BUDGET_SAID in str(report.get("detail") or ""))
@@ -136,7 +137,7 @@ def round_report(session_dir, reported: Reported, additions, doc: dict, ended: s
 #: it in.
 DELIVERED, RECORD = "delivered.json", "intake.json"
 SCHEMA, RECORD_SCHEMA = "arbor.deliveries/3", "arbor.intake/3"
-SCHEMA_FILE = Path(__file__).resolve().parent.parent / "docs" / "schema" / "roles" / "deliveries.schema.json"
+SCHEMA_FILE = Path(__file__).resolve().parent.parent.parent / "docs" / "schema" / "roles" / "deliveries.schema.json"
 #: Why the launcher stopped dealing the round. ``drained`` is the only one after which the directions the round left
 #: open are closed by the round's rule: with any other, nobody tried them.
 DRAINED = "drained"
@@ -619,8 +620,8 @@ def take(config_path, session_dir, path, bounds: Bounds | None = None, ab_run=No
                                time.time() + left if left is not None else time.time() + 365 * 86400,
                                ab_run=ab_run, rounds=bounds.rounds))
     # What the round booked in this session (each stretch, each integration's verdict) is saved by now: written to
-    # the session's metrics, once (arbor/row_metrics.py).
-    from arbor import row_metrics
+    # the session's metrics, once (arbor/records/row_metrics.py).
+    from arbor.records import row_metrics
     row_metrics.emit_rows(session)
     if result.get("restore_failed"):
         return {**out, "state": TAKING, "restore_failed": True}

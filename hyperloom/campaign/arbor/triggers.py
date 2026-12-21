@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Arbor fires its lifecycle's events (arbor/lifecycle.py ``EVENTS``): each is journaled, the pack's ``trigger`` skills
+"""Arbor fires its lifecycle's events (arbor/lifecycle/__init__.py ``EVENTS``): each is journaled, the pack's ``trigger`` skills
 for it run, and a host's callbacks for it are called. None of them holds the session up, unless a skill says
 ``blocking: true``.
 
@@ -21,7 +21,7 @@ for it run, and a host's callbacks for it are called. None of them holds the ses
   - **Where:** a top-level ``callbacks`` block, read in any mode (a standalone campaign's own commands, such as
     ``python3 -m arbor.collect kb`` at ``end``), and a host's component block, read in component mode. Under a host
     both apply, the component block's commands first. Each block is checked when the config loads.
-  - **A command** is one of arbor/commands.py's forms: a string (split as a shell would, never run by one), a list of
+  - **A command** is one of arbor/measure/commands.py's forms: a string (split as a shell would, never run by one), a list of
     arguments, or ``{"shell": "<line>"}``, a line bash runs. ``{event}``, ``{session}`` and ``{seq}`` in it are filled
     (arbor.host 2.11); any other text, other braces included, is kept.
   - **How it runs:** started without waiting for it, with ``ARBOR_EVENT``, ``ARBOR_SESSION`` and ``ARBOR_EVENT_JSON``
@@ -50,12 +50,14 @@ import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
-from arbor import checkpoints, commands, conflicts, lifecycle, rawline
+from arbor import checkpoints, lifecycle, rawline
+from arbor.lifecycle import conflicts
+from arbor.measure import commands
 
 #: Named so because a function here has a ``log`` of its own (a skill's log file).
 _logger = logging.getLogger(__name__)
 
-#: The journal's kinds this module writes (arbor/lifecycle.py ``KINDS``).
+#: The journal's kinds this module writes (arbor/lifecycle/__init__.py ``KINDS``).
 _EVENT, _TRIGGER = lifecycle.KIND_EVENT, lifecycle.KIND_TRIGGER
 #: Events the driver fires: every one of ``lifecycle.EVENT_NAMES`` (since arbor.host 2.11).
 FIRED = ("session_start", "review_decided", "map_set", "map_exhausted", "iteration_start", "keep", "revert", "probe",
@@ -108,7 +110,7 @@ def _blocks(config: dict) -> list[tuple[str, dict]]:
 
 
 def callbacks(config: dict, event: str) -> list[commands.Command]:
-    """The commands for ``event`` (arbor/commands.py), from each block ``_blocks`` names, in its order."""
+    """The commands for ``event`` (arbor/measure/commands.py), from each block ``_blocks`` names, in its order."""
 
     return [cmd for _where, block in _blocks(config or {})
             for cmd in (commands.parse(c) for c in block.get(event) or []) if cmd is not None]
@@ -276,7 +278,7 @@ def run_skill(config_path, arbor_root, session_dir, fired: Fired, run_agent=None
     invoke = conflicts.dispatch(session_dir, skill)    # a merged flat skill is the session's merged:<name>
     try:
         if run_agent is None:
-            from arbor import turn_metrics
+            from arbor.records import turn_metrics
             from arbor.policy.claude_loop import _Asks, _run_claude
             # The trigger's turn is not the iteration's own: its metrics name the session and the event's iteration.
             with turn_metrics.metered(session_dir, iteration):

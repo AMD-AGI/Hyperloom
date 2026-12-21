@@ -323,7 +323,7 @@ def _active_text(shown: _Shown) -> str:
     k = doc.get("map_round", 0)
     dirs = doc.get("directions") or []
     if exhausted(doc):
-        # Only a revisit holds a closed map in its round (arbor/revisit.py): its brief leads the prompt.
+        # Only a revisit holds a closed map in its round (arbor/directions/revisit.py): its brief leads the prompt.
         return (f"## The map — round {k}: every direction is closed\n\n"
                 "This iteration is a revisit: measure the change the brief above names, as it is. Do not reopen "
                 "or add a direction; the round closes when the revisits are done, and the dossier update round "

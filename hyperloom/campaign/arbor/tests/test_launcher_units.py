@@ -3,7 +3,7 @@
 """The iteration commands a launcher drives (arbor/cli/iterate.py ``begin``, ``gate`` and their dispatch) on a real
 @host git workspace and the real gate, with the campaign and the gate's measurement as stand-ins; and the launcher's
 small pieces beside them: the payload schema's ``write`` and command (arbor/cli/payload.py), who ran a command
-(arbor/caller.py ``_user``, ``who``), and the lines a person types at the launcher's review (arbor/launcher/ask.py).
+(arbor/cli/caller.py ``_user``, ``who``), and the lines a person types at the launcher's review (arbor/launcher/ask.py).
 The loop's tests reach ``begin`` and ``gate`` through whole iterations; this file holds their own branches."""
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import caller, directions
+from arbor import directions
+from arbor.cli import caller
 from arbor import outcome as oc
 from arbor.cli import iterate, payload
 from arbor.execute import workspace

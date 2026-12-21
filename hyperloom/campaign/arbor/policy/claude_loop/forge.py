@@ -42,7 +42,7 @@ def _forge_step(campaign, state, config: dict, session_dir: Path, iteration: int
     turn. At S4 the turn is told where the forged kernel is. The row carries ``forge`` either way: the item, and
     ``done``, ``failed``, ``timeout``, ``stuck``, or ``skipped`` with why, in which case the agent does the stage as
     it does without a forge: the forge cannot run where the campaign's work runs, the lane's S1 left it nothing to
-    start from, or its forges of this item left nothing to judge (arbor/stages.py ``forge_item``). A result a
+    start from, or its forges of this item left nothing to judge (arbor/stages/ ``forge_item``). A result a
     forge pinned that no attempt has judged is read (``pinned``: the iteration it is from), and nothing is forged
     again. A turn whose forge was skipped is told so, and why (``block``, with no ``forged``)."""
     try:
@@ -69,7 +69,7 @@ def _forge_step(campaign, state, config: dict, session_dir: Path, iteration: int
         # A task no forge can start from (arbor/forge.py ``startable``) is a forge skipped, not a forge that failed:
         # it would fail in seconds, every time.
         # A rewrite whose forge directory a fork carried from its parent is the agent's too, and ``forge_item`` has
-        # said so above (arbor/stages.py ``forge_carried``).
+        # said so above (arbor/stages/ ``forge_carried``).
         startable = getattr(forge, "startable", None)
         skip = skip or (startable(config, session_dir, task) if startable else
                         "the lane's S1 left no artifact for the forge to start from" if task is None else None) \
@@ -162,7 +162,7 @@ def _forge_step(campaign, state, config: dict, session_dir: Path, iteration: int
         carried = _stages.rewrite_snr_db(plan)
         if carried is not None:
             given["rewrite_snr_db"] = carried
-        # A group's turn (arbor/stretch.py): the wave forges the group's other rewrites ahead, a card each, and
+        # A group's turn (arbor/stretch/): the wave forges the group's other rewrites ahead, a card each, and
         # each of their turns then reads its pinned result.
         from arbor import stretch as _stretch
         # A call that will only read its rewrite's earlier result takes no wave along: a wave is a forge's hours,

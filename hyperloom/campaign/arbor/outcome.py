@@ -85,7 +85,7 @@ INTERRUPTED = "interrupted"                 # the process died without a word; f
 HARNESS_ERROR = "harness_error"             # Arbor's own code raised during the iteration
 AGENT_UNREACHABLE, AGENT_FAILED, AGENT_TURN_CAP = "agent_unreachable", "agent_failed", "agent_turn_cap"
 AGENT_FAULTS = (AGENT_UNREACHABLE, AGENT_FAILED, AGENT_TURN_CAP)
-#: The proposing turn ended with an owed skill unused, after it was held and told so (arbor/owed.py): its change is
+#: The proposing turn ended with an owed skill unused, after it was held and told so (arbor/lifecycle/owed.py): its change is
 #: not taken. The agent's doing, as its faults are, though its turn ran.
 SKILL_UNPAID = "skill_unpaid"
 NO_CHANGE = "no_change"                     # the agent ran and changed nothing
@@ -281,7 +281,7 @@ def _forge_left_nothing(o: Obs, s: str) -> Outcome | None:
     # known of the stage, which has no attempt, and the agent's turn did not run. The tool's, which the harness
     # runs: it counts as the harness's faults do. What keeps a forge that fails every time from ending a campaign,
     # or from being run for its whole life, is the lane's: after two for one item the agent does that stage itself
-    # (arbor/stages.py ``forge_item``).
+    # (arbor/stages/ ``forge_item``).
     if s in (FORGE_FAILED, FORGE_TIMEOUT):
         return _nothing(o, s, HARNESS, PLUS)
     # The forge does not act on its stop and keeps its card. As for a server: nothing harder is sent, nothing more

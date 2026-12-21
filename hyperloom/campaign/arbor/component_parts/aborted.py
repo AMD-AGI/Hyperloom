@@ -54,7 +54,7 @@ def another_node_may_serve(session_dir) -> bool:
 
 def clearable(session_dir) -> tuple[bool, str]:
     """Whether a ``clear`` message would set this session's ABORTED.md aside, and when it would not, why: the way
-    back that stop already has. One function for both who ask: the message's handler (arbor/master.py), and the
+    back that stop already has. One function for both who ask: the message's handler (arbor/master/), and the
     exit record of an ``aborted`` end (``clearable``), so the record never says yes where the message is refused.
 
     It takes a stop whose cause is the agent's, the harness's or the node's, and one that names no cause. It refuses

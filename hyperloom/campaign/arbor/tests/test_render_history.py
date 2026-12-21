@@ -125,7 +125,7 @@ def test_a_ledger_that_does_not_read_leaves_the_drought_s_notice_without_its_lis
     import logging
     from types import SimpleNamespace
 
-    from arbor import ledger
+    from arbor.knowledge import ledger
     from arbor.pack import render
 
     def broken(*args, **kwargs):

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """A run continued after a stop it never saw (a kill, a crash, a lost node), possibly under another account of the
 host's group: the iteration that was in flight booked NOT MEASURED, the umask the group's, and the session lock
-taken through a read-only descriptor when the lock file is another account's (arbor/master.py, arbor/checkpoints.py).
+taken through a read-only descriptor when the lock file is another account's (arbor/master/, arbor/checkpoints/).
 """
 
 from __future__ import annotations

@@ -102,7 +102,7 @@ def _ledger_missing(root, ev: dict) -> list[str]:
     has them all, or none is cited."""
     if not ev.get("ledger"):
         return []
-    from arbor import ledger
+    from arbor.knowledge import ledger
     known = {f.id for f in ledger.load(ledger.ledger_path(root))}
     missing = [x for x in ev["ledger"] if x not in known]
     return ["not in the session's ledger: " + ", ".join(missing)] if missing else []

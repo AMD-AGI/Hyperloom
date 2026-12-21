@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import checkpoints, component, directions, master, prompts
+from arbor import checkpoints, component, directions, master
+from arbor.policy import prompts
 from arbor.policy import claude_loop
 from arbor.state import CampaignState, Recorded
 from arbor.tests.fake_agent import FakeSDK, Msg

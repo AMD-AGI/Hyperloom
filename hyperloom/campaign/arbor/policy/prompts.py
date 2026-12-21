@@ -53,8 +53,8 @@ def model_matches(pinned: str | None, used: str) -> bool:
     return not name or name in str(used).lower()
 
 ROLES = ("main", "critic")
-BUILTIN = {"main": Path(__file__).parent / "policy" / "claude_loop_prompt.md",
-           "critic": Path(__file__).parent / "policy" / "critic_prompt.md"}
+BUILTIN = {"main": Path(__file__).parent / "claude_loop_prompt.md",
+           "critic": Path(__file__).parent / "critic_prompt.md"}
 #: A profile directory's file for each role: the built-in's own name, so a profile starts as a copy of the built-ins.
 PROFILE_FILES = {role: path.name for role, path in BUILTIN.items()}
 #: <session>/: a fork's own profile.
@@ -150,7 +150,7 @@ def config_digest(config: dict | None) -> str:
 
 def arbor_commit(root=None) -> str | None:
     """The Arbor checkout's commit, with ``-dirty`` when it has changes; None outside a git checkout."""
-    root = Path(root) if root else Path(__file__).resolve().parent.parent
+    root = Path(root) if root else Path(__file__).resolve().parent.parent.parent
     try:
         head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True,
                               timeout=10)

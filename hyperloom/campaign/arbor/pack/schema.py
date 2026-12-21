@@ -549,7 +549,7 @@ LANE_SKILL = "kernels"
 
 
 def lane_findings(doc: dict) -> list[Finding]:
-    """A pack whose policy asks for a kernel lane (arbor/stretch.py) and whose ``lifecycle.load`` has no
+    """A pack whose policy asks for a kernel lane (arbor/stretch/) and whose ``lifecycle.load`` has no
     ``kernels``: a pack that extends one with the lane and states a load list of its own gets the lane without the
     skill. A pack in the older ``skills:`` form, or one that names no skills, is not found, as ``search_findings``
     leaves it: only a load list says what a chapter's agent is given."""
@@ -570,14 +570,15 @@ def lane_findings(doc: dict) -> list[Finding]:
 
 
 def owed_findings(pack_dir, doc: dict) -> list[Finding]:
-    """A skill the pack loads that the agent must use (arbor/owed.py) only in chapters where no agent takes a turn in
+    """A skill the pack loads that the agent must use (arbor/lifecycle/owed.py) only in chapters where no agent takes a turn in
     this pack. The skills are the checkout's the pack is in (``<root>/packs/<name>``); a pack elsewhere, or skills
     that do not read, give nothing: the start reports those."""
     stated = doc.get("lifecycle")
     load = stated.get("load") if isinstance(stated, dict) else None
     if not isinstance(load, list) or not load:
         return []
-    from arbor import owed, skillcheck
+    from arbor import skillcheck
+    from arbor.lifecycle import owed
     try:
         lost = owed.never_paid(load, skillcheck.find(Path(pack_dir).resolve().parent.parent))
     except Exception:  # skills that do not resolve are the start's to refuse, not this finding's

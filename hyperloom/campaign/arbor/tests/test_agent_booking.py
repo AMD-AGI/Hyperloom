@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""How an iteration that ended before the gate is booked (arbor/policy/claude_loop.py): ``_not_measured``,
+"""How an iteration that ended before the gate is booked (arbor/policy/claude_loop/): ``_not_measured``,
 ``_settle``, ``_control_says``, the critic's verdict line (``_parse_critic_decision``), a node that failed its control
 (``_alarm``), and dead ends filed again as open (``_open_leads``). On a plain CampaignState and a session of files;
 the loop's own tests reach these through whole iterations."""
@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import ledger
+from arbor.knowledge import ledger
 from arbor import outcome as oc
 from arbor.execute import kept
 from arbor.policy import claude_loop

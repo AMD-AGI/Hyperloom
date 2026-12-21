@@ -4,7 +4,7 @@
 
 Two uses:
 
-- **A round end's hook** (arbor/rounds.py): the config's ``round_ab.command``, or ``ARBOR_ROUND_AB``, set to
+- **A round end's hook** (arbor/launcher/rounds.py): the config's ``round_ab.command``, or ``ARBOR_ROUND_AB``, set to
   ``python3 -m arbor.ab --config <config> --out {out} --deadline {deadline}``. The base is the campaign's start, the
   commit every KEEP's diff is taken from (arbor/execute/workspace.py ``base_commit``: a host's ``component.root``,
   else the workspace's first commit), the current tree its HEAD.
@@ -30,10 +30,10 @@ pack's bench script; the current arm's full GSM8K, by the pack's correctness scr
     (arbor/measure/scope.py).
 
 **The tree is put back** however the A/B ends: the workspace returns to the commit it started on. When that fails,
-``restore_failed`` is set and arbor/rounds.py stops the campaign. A workspace with uncommitted changes is refused: a
+``restore_failed`` is set and arbor/launcher/rounds.py stops the campaign. A workspace with uncommitted changes is refused: a
 checkout would lose them.
 
-The summary goes to ``<out>/summary.json``, in the fields arbor/rounds.py reads, and ``<out>/summary.md``; every
+The summary goes to ``<out>/summary.json``, in the fields arbor/launcher/rounds.py reads, and ``<out>/summary.md``; every
 measured row to ``<out>/results.jsonl``.
 
 **Every start of an arm's server leaves what it was,** in that start's own directory ``<out>/r<round>_<arm>/``, beside
@@ -510,7 +510,7 @@ def _run_arm(st: _State, rnd: int, arm: str, full_gsm8k: bool) -> dict | None:
 
 
 def _one_reading(st: _State, summary: dict, deadline: float, pair_minutes: float) -> None:
-    """One more reading of the current tree, for a round end at a closed map (arbor/rounds.py): no base arm, no
+    """One more reading of the current tree, for a round end at a closed map (arbor/launcher/rounds.py): no base arm, no
     warm-up round (the bench warms itself), no GSM8K (each KEEP had its checks). Nothing is judged."""
     metric, direction, secondary = st.axes.metric, st.axes.direction, st.axes.secondary
     if time.time() + _MINUTE_S * pair_minutes * 0.65 > deadline:
@@ -573,7 +573,7 @@ def _say_untold(st: _State, summary: dict) -> None:
     mean = summary.get("current_mean")
     if summary.get("verdict") == NOT_CONFIRMED and isinstance(mean, (int, float)):
         # Nothing was compared with the campaign's base, so nothing is refuted: the current arm's mean
-        # stands as one more reading of the kept tree (arbor/rounds.py books it so, and stops nothing).
+        # stands as one more reading of the kept tree (arbor/launcher/rounds.py books it so, and stops nothing).
         summary.update(verdict="reading", judged=NOT_CONFIRMED,
                        reason=f"{said}, so nothing was compared with the base: the current arm's mean, "
                               f"{mean}, stands as one more reading of the kept tree. Against that base "
@@ -595,7 +595,7 @@ def _put_back(st: _State, summary: dict) -> int:
         summary["arms"] = st.had
     if st.points.get(CURRENT):
         # Where the current tree was measured, as its bench says: what books the summary holds it to the
-        # campaign's own point before a mean of it becomes a bar (arbor/rounds.py).
+        # campaign's own point before a mean of it becomes a bar (arbor/launcher/rounds.py).
         summary["point"] = st.points[CURRENT]
     if st.starts:
         summary.update(starts=len(st.starts), poll_s=st.starts[-1].get("poll_s"))
@@ -741,7 +741,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-gsm8k", action="store_true", help="skip the current arm's full GSM8K (a pack with no "
                                                             "accuracy check)")
     ap.add_argument("--reading", action="store_true", help="one more reading of the current tree and no A/B: a "
-                                                           "round end at a closed map (arbor/rounds.py)")
+                                                           "round end at a closed map (arbor/launcher/rounds.py)")
     a = ap.parse_args(argv)
     _summary, rc = run(a.config, Path(a.out), a.deadline, Asked(
         a.base, a.current, a.rounds, a.min_rounds, a.pair_minutes, not a.no_gsm8k, reading=a.reading))

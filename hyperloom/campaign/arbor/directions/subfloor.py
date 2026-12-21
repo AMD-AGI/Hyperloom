@@ -236,7 +236,7 @@ class Measured:
 
 def join(root, campaign, state, measured: Measured, iteration: int) -> bool:
     """File an entry the harness measured (``Measured``), not one an agent's ``SUBFLOOR`` line estimated: a
-    kernel lane's rewrite whose booked stage served a faster kernel under the bar (arbor/stretch.py). True when
+    kernel lane's rewrite whose booked stage served a faster kernel under the bar (arbor/stretch/). True when
     it joined; False where the campaign keeps no bundle, or the id is in it."""
     did, speed_pct, ships, basis = measured.did, measured.speed_pct, measured.ships, measured.basis
     iterations, readings, band_pct = measured.iterations, measured.readings, measured.band_pct

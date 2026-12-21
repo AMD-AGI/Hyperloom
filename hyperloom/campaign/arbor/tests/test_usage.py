@@ -9,7 +9,8 @@ import json
 import types
 from pathlib import Path
 
-from arbor import interface, usage, version
+from arbor import interface, version
+from arbor.records import usage
 from arbor.policy import claude_loop
 from arbor.tests.fake_agent import FakeSDK, Msg, Tool
 from arbor.tests.test_iteration_exits import CLEAN, Turn, rows, run, stub, world

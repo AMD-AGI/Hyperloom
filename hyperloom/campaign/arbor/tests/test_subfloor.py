@@ -1,13 +1,13 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Tests for arbor.subfloor: sub-floor ideas priced with their memory, and served as one bundle."""
+"""Tests for arbor.directions.subfloor: sub-floor ideas priced with their memory, and served as one bundle."""
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 
 from arbor import directions as d
-from arbor import subfloor as sf
+from arbor.directions import subfloor as sf
 from arbor.policy import claude_loop
 from arbor.state import Policy
 from arbor.tests.test_directions import _campaign, _state

@@ -346,16 +346,17 @@ def _judge_apply(case: _Judged, seen: _Gathered, ruling: _Ruling, metric_value) 
 
 def _judge_retractions(case: _Judged, finding_ids: list) -> list[dict]:
     """The judge's last stage, retractions: a KEEP this iteration's ledger shows invalid, taken back
-    (arbor/retraction.py). What was retracted; where the step failed, what it still owes is written down."""
+    (arbor/records/retraction.py). What was retracted; where the step failed, what it still owes is written down."""
     campaign, at = case.turn.campaign, case.turn.at
     state, container, session_dir_p, iteration = at.state, at.container, at.session_dir_p, at.iteration
     workspace = case.work.workspace
-    # After the verdict, on the tree it left (arbor/retraction.py). A retraction that
+    # After the verdict, on the tree it left (arbor/records/retraction.py). A retraction that
     # cannot be made ends the run; one that fails some other way must not pass as
     # made either, so it ends the run the same way.
     retracted: list[dict] = []
     if finding_ids and campaign.session_root:
-        from arbor import ledger as _ledger, retraction
+        from arbor.knowledge import ledger as _ledger
+        from arbor.records import retraction
         mine: list = []
         try:
             ids = set(finding_ids)

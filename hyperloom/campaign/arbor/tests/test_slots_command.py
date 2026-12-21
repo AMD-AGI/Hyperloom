@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""``python3 -m arbor slots plan|base|prepare`` (arbor/slots.py): what a launcher that deals asks of the slots. Each
+"""``python3 -m arbor slots plan|base|prepare`` (arbor/slots/): what a launcher that deals asks of the slots. Each
 verb prints one JSON object; a request it cannot carry out prints ``{"error", "key"}`` and exits 2. Git is real
 (``@host`` workspaces); the iterations are the dealer tests' fakes."""
 
@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from arbor import driver, host, integrate, interface, roles, slots
+from arbor import driver, host, interface, roles, slots
+from arbor.launcher import integrate
 from arbor.tests.test_dealer import RUN, _launched, _world
 from arbor.tests.test_slots import _git
 

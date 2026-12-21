@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Tests for arbor.rebaseline: a rolling campaign's numbers on its first node's scale.
+"""Tests for arbor.measure.rebaseline: a rolling campaign's numbers on its first node's scale.
 
 The lessons below have the shape of a rolling campaign's REBASELINE lessons as
 rebase_bar.py wrote them before they carried `bar_before` (the step is in the
@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import rebaseline
+from arbor.measure import rebaseline
 from arbor.driver import _best_text, _target_reached
 from arbor.state import CampaignState
 

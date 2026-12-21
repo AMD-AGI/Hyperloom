@@ -113,7 +113,7 @@ OBJ = {"kind": "maximize_perf", "metric": "tput", "direction": "max",
 
 
 def _gate(bench):
-    """The gate as the loop calls it, with the guards already checked (arbor/policy/claude_loop.py)."""
+    """The gate as the loop calls it, with the guards already checked (arbor/policy/claude_loop/)."""
     from arbor.measure.gate import Evidence, Kept, Reading, run_gate
     return run_gate(OBJ, Reading(bench, {"passed": True}, True), Kept(100.0),
                     evidence=Evidence(guards=guards.check(OBJ["measurement"], bench, {}, None)))

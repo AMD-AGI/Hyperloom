@@ -6,7 +6,7 @@ A fresh session stops once its config and pack are loaded, before ``cmd_init`` p
 validators, seeds ``arbor/config.json`` or starts an agent, a server or a bench. It writes
 ``<session>/REVIEW.md`` (what the campaign will do and which files say so) and
 ``<session>/review.json`` (``pending``), and waits. REVIEW.md opens with the plan
-(arbor/plan.py): the turns that run before the first iteration, which of them serve the model
+(arbor/cli/plan.py): the turns that run before the first iteration, which of them serve the model
 and profile it on the GPUs, what each writes, and the limits. A human reviews and edits the pack, its
 knowledge, its roadmap and the config, then approves:
 
@@ -39,7 +39,7 @@ import sys
 import time
 from pathlib import Path
 
-from arbor.conflicts import Waiting
+from arbor.lifecycle.conflicts import Waiting
 
 _logger = logging.getLogger(__name__)
 
@@ -244,7 +244,7 @@ def _commands(session_dir) -> str:
 def _plan(campaign, arbor_root, session_dir) -> str:
     """The plan before the first iteration, as REVIEW.md's section. It never keeps the gate from asking: a plan that
     cannot be computed says so, and the rest of the document stands."""
-    from arbor import plan
+    from arbor.cli import plan
     try:
         return plan.text(plan.of(campaign, arbor_root, session_dir), arbor_root)
     except Exception as exc:  # the review still shows the campaign; the start reports a broken pack
@@ -325,7 +325,8 @@ def _runs_lines(campaign) -> list[str]:
 def _rules_lines(campaign, session_dir) -> list[str]:
     """REVIEW.md: the rules (the pack's constraints, the config's directives), the skills with their conflicts,
     and the policy's overrides."""
-    from arbor import conflicts, lifecycle
+    from arbor import lifecycle
+    from arbor.lifecycle import conflicts
     from arbor.pack.loader import agent_skills
 
     pack, cfg = campaign.pack, campaign.config
@@ -396,9 +397,9 @@ def wait(session_dir, waiting: Waiting | None = None) -> str:
     ``<session>/STOP`` appears; ``deadline`` when the host's deadline less its margin passes.
     SIGTERM interrupts the sleep through the caller's handler (component.Terminated).
 
-    ``waiting`` (arbor/conflicts.py ``Waiting``) bounds and paces it: the deadline is read at each poll (a host's
+    ``waiting`` (arbor/lifecycle/conflicts.py ``Waiting``) bounds and paces it: the deadline is read at each poll (a host's
     deadline message moves it), and its ``on_poll`` runs first at each poll: the inbox's messages
-    (arbor/inbox.py), a review among them."""
+    (arbor/records/inbox.py), a review among them."""
     from arbor import component
 
     waiting = waiting or Waiting()

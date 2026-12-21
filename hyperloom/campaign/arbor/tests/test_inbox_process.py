@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The inbox's processing (arbor/inbox.py ``process``), on its own: order, a message that waits for its moment, a
+"""The inbox's processing (arbor/records/inbox.py ``process``), on its own: order, a message that waits for its moment, a
 handler that raises, and a message delivered twice. test_inbox.py holds the message and the run's boundaries; this
 file holds what ``process`` promises a host: each message answered once, oldest first, never a crash."""
 
@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 
-from arbor import checkpoints, inbox, lifecycle
+from arbor import checkpoints, lifecycle
+from arbor.records import inbox
 
 T0 = 1_800_000_000.0
 

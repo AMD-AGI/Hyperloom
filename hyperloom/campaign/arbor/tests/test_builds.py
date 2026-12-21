@@ -312,7 +312,7 @@ def test_a_kept_point_moved_by_an_integration_does_not_keep_what_was_rewritten_e
     # The master's integration moves the kept point to a keep's commits, under the verdict KEEP, once its A/B's
     # arms are put back, and does so again when a round is taken up after a kill: no gate has just measured the
     # server on what stands then.
-    from arbor import integrate
+    from arbor.launcher import integrate
     config, _ws, tree, session = _world(tmp_path)
     listed = json.loads((session / builds.FILE).read_text())["trees"][str(tree)]
     (tree / "aiter" / "jit" / "module_gemm.so").write_text("rewritten where it stood")
@@ -852,7 +852,7 @@ def test_a_package_named_by_a_directory_inside_a_larger_repository_is_said(tmp_p
 def test_arbor_check_lists_what_a_start_would_say_of_the_packages(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from arbor import check
+    from arbor.cli import check
 
     config = {"docker_container": HOST, "workspace_root": "/w", "editable_packages": [{"name": "a", "path": "/a"}]}
     monkeypatch.setattr(builds, "notes", lambda container, cfg: ["a (/a) is a directory inside ..."])

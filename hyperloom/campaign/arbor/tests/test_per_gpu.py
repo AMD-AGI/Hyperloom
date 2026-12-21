@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""A per-GPU metric booked as the server's total is not measured (arbor/policy/claude_loop.py, ``_per_gpu_mismatch``).
+"""A per-GPU metric booked as the server's total is not measured (arbor/policy/claude_loop/, ``_per_gpu_mismatch``).
 
 The shape is an AgentX client's report: ``num_gpus`` at its top and ``request_metrics.throughput.per_gpu``."""
 

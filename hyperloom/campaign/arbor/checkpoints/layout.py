@@ -46,11 +46,11 @@ STATE_FILES = (_SESSION_FILE, "directions.json", "stages.json", "round_end.json"
                "work_order.json", "worker_report.json", "landed.patch", _SCRATCH_PATCH,
                "workspace_config.json", "outside.json", "landed_packages.json", "review.json", "objective.json",
                "kept.json", "invalids.json", "trees.json", "subfloor.json", "noise.json",
-               # What the metrics file holds of the session's rows (arbor/row_metrics.py ``MARK``): with the file
+               # What the metrics file holds of the session's rows (arbor/records/row_metrics.py ``MARK``): with the file
                # itself among the logs, a fork gets the two as they were together.
                "metrics.rows.json")
 #: The session's append-only logs: a checkpoint keeps each one's length, so a fork can cut it back. The account
-#: (arbor/account.py) is one, and so are the decisions written from it (arbor/decisions.py): a fork must not carry
+#: (arbor/records/account.py) is one, and so are the decisions written from it (arbor/records/decisions.py): a fork must not carry
 #: what the parent's agents said or chose after the checkpoint.
 LOGS = ("ledger.jsonl", "lifecycle.jsonl", "metrics.jsonl", "account.jsonl", "decisions.jsonl")
 #: A fork never copies these: markers that end or hold a run, a run's own process records, its clock, its lineage,

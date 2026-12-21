@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""What the harness asks a server it started (arbor/policy/claude_loop.py): whether it still runs in its container
+"""What the harness asks a server it started (arbor/policy/claude_loop/): whether it still runs in its container
 (``_container_server_alive``) or on the host (``_server_alive``), whether it is healthy within a bound
 (``_poll_healthy``), its cache flushed (``_flush_cache``), the prompt tokens it served (``_served_prompt_tokens``),
 and the line each wait leaves (``_note_wait``). curl, ``docker exec`` and the clock are stand-ins: nothing listens,

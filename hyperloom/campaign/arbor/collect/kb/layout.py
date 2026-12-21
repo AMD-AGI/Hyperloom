@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from arbor import directions as _directions
-from arbor import retraction as _retraction
+from arbor.records import retraction as _retraction
 from arbor.measure import intents as _intents
 
 FORMAT = "arbor-kb-export.v1"
@@ -31,7 +31,7 @@ GATE = tuple(sorted({_intents.legacy_decision(i, v) for i in _intents.REGISTRY f
 #: Rows that are no record (``arbor.directions.ANNOTATIONS``): kept verbatim in the manifest, their text in notes under
 #: the row's name in lower case; BASELINE is campaign_baseline instead.
 ANNOTATIONS = {row: row.lower() for row in sorted(_directions.ANNOTATIONS - {"BASELINE"})}
-#: Rows that set both bars to their own readings (``arbor.retraction``).
+#: Rows that set both bars to their own readings (``arbor.records.retraction``).
 SETS_BAR = tuple(_retraction._SETS_BAR)  # Arbor's own table, read where it is kept
 #: Intents whose non-frontier KEEP rebases both bars to its readings (``pareto_exempt`` in ``arbor.measure.intents``).
 REBASING_INTENTS = tuple(i.name for i in _intents.REGISTRY if i.pareto_exempt)

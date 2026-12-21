@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""What a session booked, as metrics (arbor/row_metrics.py): read from the saved state, each row once."""
+"""What a session booked, as metrics (arbor/records/row_metrics.py): read from the saved state, each row once."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from arbor import component, interface, metrics, row_metrics
+from arbor import component, interface, metrics
+from arbor.records import row_metrics
 
 
 @pytest.fixture(autouse=True)

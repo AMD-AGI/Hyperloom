@@ -89,7 +89,7 @@ class _Asked:
 
 
 def dealing(deals: bool) -> None:
-    """Tell the lane whether this run's master deals its map (arbor/master.py, at a start)."""
+    """Tell the lane whether this run's master deals its map (arbor/master/, at a start)."""
     _DEALS[0] = bool(deals)
 
 

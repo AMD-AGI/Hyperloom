@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The profile gate, tightened: a set map that waits too long stops the campaign and says why, a map handed to a
 fork is a set map, a stamp that does not record its stack cannot be matched, a lane records who answers for its
-profile, and unmeasured directions rank below measured ones (arbor/profile_gate.py, arbor/directions.py)."""
+profile, and unmeasured directions rank below measured ones (arbor/profile_gate.py, arbor/directions/)."""
 
 from __future__ import annotations
 

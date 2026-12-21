@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The master and its workers: which side runs each pass, the work order and the worker report a
 worker's stretch starts and ends with, ``arbor run`` writing them, and the two sides as commands of their own,
-``arbor master`` and ``arbor worker`` (arbor/roles.py, arbor/worker.py, arbor/master.py, arbor/driver.py)."""
+``arbor master`` and ``arbor worker`` (arbor/roles.py, arbor/launcher/worker.py, arbor/master/, arbor/driver.py)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from arbor import component, directions, interface, lifecycle, roles, rounds, worker
+from arbor import component, directions, interface, lifecycle, roles
+from arbor.launcher import rounds, worker
 from arbor.lifecycle import MASTER, WORKER
 from arbor.state import CampaignState
 from arbor.tests.test_directions import _campaign
@@ -840,7 +841,7 @@ def test_exit_at_handover_is_the_loop_split_s(tmp_path: Path, monkeypatch, capsy
 def _lane_world(tmp_path: Path, monkeypatch, ran: list):
     """A host's campaign with a plan of two directions, whose fake iterations work the lane as the real ones do: each
     works its first open direction, and that close is settled at the next iteration's start, by the map's own advance
-    (arbor/directions.py), which also hands the share back or closes the lane. (config, session)"""
+    (arbor/directions/), which also hands the share back or closes the lane. (config, session)"""
     from arbor.pack import load_campaign
     from arbor.tests.test_component_mode import PLAN, _fake_iterations, _plan_cfg
 

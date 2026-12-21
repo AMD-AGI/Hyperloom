@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""A dealt round given to the master by a launcher (arbor/intake.py ``refusals``, ``take``, ``pending``):
+"""A dealt round given to the master by a launcher (arbor/launcher/intake.py ``refusals``, ``take``, ``pending``):
 ``python3 -m arbor master --delivered FILE``."""
 
 from __future__ import annotations
@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from arbor import directions, intake, integrate, roles, slots
+from arbor import directions, roles, slots
+from arbor.launcher import intake, integrate
 from arbor.state import CampaignState
 from arbor.tests.test_intake import _dealt, _order, _session
 
@@ -90,10 +91,11 @@ def test_a_round_is_taken_in_as_the_dealer_takes_it(world):
 
 
 def test_a_round_taken_in_writes_what_it_booked_to_the_session_s_metrics(world):
-    """The master's intake (arbor/intake.py ``take``) writes the session's rows to its metrics once the round's
+    """The master's intake (arbor/launcher/intake.py ``take``) writes the session's rows to its metrics once the round's
     integration has booked. Held by what the file holds after it: the session has a verdict row that nothing has
     written yet, and nothing but the intake's call writes it in this test."""
-    from arbor import metrics, row_metrics
+    from arbor import metrics
+    from arbor.records import row_metrics
 
     session, cfg, ran = world
     state = json.loads((session / "session.json").read_text())

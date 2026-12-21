@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The account (arbor/account.py): what an agent said in a turn, one line a turn in the session."""
+"""The account (arbor/records/account.py): what an agent said in a turn, one line a turn in the session."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ from types import SimpleNamespace as Msg
 
 import pytest
 
-from arbor import account, interface, metrics, turn_metrics
+from arbor import interface, metrics
+from arbor.records import account, turn_metrics
 from arbor.policy import claude_loop
 
 

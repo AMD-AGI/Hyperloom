@@ -13,7 +13,7 @@ import json
 
 from arbor import component
 from arbor import directions as d
-from arbor import mapgen
+from arbor.directions import mapgen
 
 # A large MoE model's root profile as MB writes it (root_profile), percent of GPU time per op.
 PROFILE = {

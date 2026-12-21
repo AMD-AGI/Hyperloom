@@ -15,7 +15,8 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from arbor import component, lifecycle, retraction
+from arbor import component, lifecycle
+from arbor.records import retraction
 from arbor.state import CampaignState
 
 from arbor.master.layout import _ABORTED_FILE, _BASH, _EVENT_KIND, _GROUP_WRITE, _STAMP, _UTF8
@@ -25,10 +26,10 @@ _logger = logging.getLogger("arbor.master")
 
 
 def _print_makeup(campaign, arbor_root, review_gate) -> dict | None:
-    """What the campaign is made of, at the top of the start's log (arbor/makeup.py): the same block ``arbor check``
+    """What the campaign is made of, at the top of the start's log (arbor/lifecycle/makeup.py): the same block ``arbor check``
     gives, as lines for a person; and the start's ``launch`` block, for its invocation record. It never stops a
     start: None when it could not be read."""
-    from arbor import makeup
+    from arbor.lifecycle import makeup
     from arbor.version import provenance
     try:
         block = makeup.of(campaign, arbor_root, review_gate)
@@ -219,7 +220,7 @@ def recover_tree(campaign, session_dir: Path, state_path: Path) -> None:
     try:
         recover_orphaned_commit(container, workspace, state.iteration)
         # A retraction the last run began and did not book is finished first: read before it, its revert reads as a
-        # tree to adopt (arbor/retraction.py ``repair``).
+        # tree to adopt (arbor/records/retraction.py ``repair``).
         retraction.repair(retraction.Run(state, campaign, container=container, workspace=workspace,
                                          session_dir=session_dir),
                           save=lambda: state.save(state_path))
@@ -315,8 +316,8 @@ def book_without_verdict(campaign, session_dir: Path, state_path: Path, it: Unfi
 def _agent_model_line(config: dict) -> str | None:
     """The agents' model at start: the config's ``agent_model`` pins it for every turn (through ``ARBOR_AGENT_MODEL``,
     which the turns read), else that variable, else the CLI's default. Said once, and recorded on every lesson row
-    (arbor/prompts.py); before, which model ran was only in the transcripts."""
-    from arbor import prompts
+    (arbor/policy/prompts.py); before, which model ran was only in the transcripts."""
+    from arbor.policy import prompts
     pinned = str(config.get("agent_model") or "").strip()
     if pinned:
         os.environ[prompts.MODEL_ENV] = pinned

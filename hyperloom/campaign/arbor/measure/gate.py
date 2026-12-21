@@ -149,7 +149,7 @@ class GateResult:
     # reading, the band and the bar. The sample settles nothing (``symptom`` is then ``inconclusive``).
     inconclusive: dict | None = None
     # A REVERT by the metric rule alone of a claim that read above the kept tree's: faster, and too little for the
-    # bar. The reading, the bar and the band, for what collects such changes (a kernel lane's S5, arbor/stages.py).
+    # bar. The reading, the bar and the band, for what collects such changes (a kernel lane's S5, arbor/stages/).
     under_bar: dict | None = None
 
     # ── Legacy views ────────────────────────────────────────────────────────

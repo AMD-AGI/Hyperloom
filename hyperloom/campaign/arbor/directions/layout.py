@@ -165,7 +165,7 @@ def upstream_text(campaign=None) -> str:
 
 
 def _lane_text(campaign=None) -> str:
-    """What the map's chapters are told of a kernel lane (arbor/stretch.py ``lane_text``), after the map's length;
+    """What the map's chapters are told of a kernel lane (arbor/stretch/ ``lane_text``), after the map's length;
     ``""`` when no lane runs."""
     from arbor import stretch
     said = stretch.lane_text(campaign)

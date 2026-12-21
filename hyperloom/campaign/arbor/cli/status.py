@@ -45,7 +45,8 @@ def _iso(epoch: float) -> str:
 
 def status(session_dir, now: float | None = None) -> dict:
     """Where the session is (``FIELDS``)."""
-    from arbor import checkpoints, component, inbox, interface, lifecycle
+    from arbor import checkpoints, component, interface, lifecycle
+    from arbor.records import inbox
     from arbor.version import provenance
 
     session = Path(session_dir)

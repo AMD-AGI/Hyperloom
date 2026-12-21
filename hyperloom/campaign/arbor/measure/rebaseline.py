@@ -16,7 +16,7 @@ and the agent keep comparing like with like.
 
 The chained value is the product of the gains the gate booked. A KEEP books one
 replay, so the chain carries that replay's noise forward; a same-node A/B is what
-backs a claim. A round end's confirmed A/B (arbor/rounds.py, a ROUND_AB lesson) makes
+backs a claim. A round end's confirmed A/B (arbor/launcher/rounds.py, a ROUND_AB lesson) makes
 its node's A/B mean the bar, so the chain starts again there at 1.0: from then on
 "the first node's scale" is that A/B node's.
 """

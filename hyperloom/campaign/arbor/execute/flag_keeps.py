@@ -8,7 +8,7 @@ the config, and its first iteration there would run without the flags its KEEPs 
 mirrored to the session (``workspace_config.json``, beside ``landed.patch``), and a start in a fresh container
 puts the mirror back, unless the operator changed the seed meanwhile.
 
-Every run in a container uses this, rolling or not (arbor/driver.py after a KEEP, arbor/master.py at a start).
+Every run in a container uses this, rolling or not (arbor/driver.py after a KEEP, arbor/master/ at a start).
 """
 from __future__ import annotations
 

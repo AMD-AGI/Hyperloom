@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from arbor import ledger
+from arbor.knowledge import ledger
 from arbor.cli.iterate import cmd_init
 from arbor.execute.workspace import HOST
 from arbor.measure import scope as _scope

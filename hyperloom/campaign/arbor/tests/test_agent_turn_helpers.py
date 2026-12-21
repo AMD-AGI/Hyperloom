@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The helpers around an iteration's agent turns (arbor/policy/claude_loop.py ``run_iteration``): the turn's bound
+"""The helpers around an iteration's agent turns (arbor/policy/claude_loop/ ``run_iteration``): the turn's bound
 (``_run_phase``), the directories it writes in, the waits it adds to the row, what it owes and how the row names it,
 its DONE line, and the commits an agent made itself (``_turn_start``, ``_fold_agent_commits``, on a real @host
 repository). The loop's own tests reach these through whole iterations."""
@@ -128,7 +128,8 @@ def test_a_turn_with_no_skills_owes_nothing():
 
 
 def test_a_family_s_owed_skill_is_read_from_the_plugin_built_for_the_session(monkeypatch):
-    from arbor import owed, skillcheck
+    from arbor import skillcheck
+    from arbor.lifecycle import owed
     seen = {}
 
     def owes(names, found, so_far, config=None):

@@ -48,7 +48,7 @@ This module is the part of the fix that is not the serving path:
 The serving path on "@host" is in arbor/frameworks/base.py (the launch, in its own
 process group, without GPU masks, its PID and log in ``<session>/server/``),
 arbor/execute/preflight.py (stopping that group by its PID file, and nothing
-else) and arbor/policy/claude_loop.py (no docker, no VRAM kills).
+else) and arbor/policy/claude_loop/ (no docker, no VRAM kills).
 """
 
 from __future__ import annotations
@@ -454,9 +454,9 @@ def exit_record(session_dir, reason: str, ended: Ended | None = None) -> dict:
     rec.update(_aborted_fields(session, reason))
     rec.update(_waiting_fields(session))
     rec["arbor"] = provenance()
-    # The catch-all for the session's metrics (arbor/row_metrics.py): a row booked by a path that did not write it
+    # The catch-all for the session's metrics (arbor/records/row_metrics.py): a row booked by a path that did not write it
     # itself is written here, at the command's end. It never raises.
-    from arbor import row_metrics
+    from arbor.records import row_metrics
     row_metrics.emit_rows(session)
     for name in (EXIT_RECORD, *((EXIT_FILE,) if hosted else ())):
         try:
@@ -496,7 +496,7 @@ def stuck(session_dir, was: dict) -> None:
     crash ends, with EXIT_STUCK: no exit record and no ``end``, and a host starts it again, a bounded number of times.
 
     Our own server's group gets SIGTERM, and ``iter_N/stuck.json`` says what was stuck, which the next start cites when
-    it books the iteration NOT MEASURED (arbor/master.py ``_book_unfinished``). It runs on the heartbeat's thread while
+    it books the iteration NOT MEASURED (arbor/master/ ``_book_unfinished``). It runs on the heartbeat's thread while
     the loop is stuck: nothing here waits on the loop, and the process is gone within STUCK_EXIT_S whatever blocks."""
     end = EXIT                     # bound now: the hard exit below ends the process this call was asked to end
     hard = threading.Timer(STUCK_EXIT_S, end, args=(EXIT_STUCK,))
@@ -524,7 +524,7 @@ def stuck(session_dir, was: dict) -> None:
 
 
 def guard_of(held: dict) -> "Stoppable | None":
-    """The run's guard in ``held``: a host's ``Run``, else a ``Standalone`` (``arbor/master.py`` ``prepare``)."""
+    """The run's guard in ``held``: a host's ``Run``, else a ``Standalone`` (``arbor/master/`` ``prepare``)."""
     return held.get("comp") or held.get("standalone")
 
 

@@ -8,8 +8,8 @@ workspaces, or to merge what two workers kept onto one base, they are read as ma
 merged key by key (``merge_flag_sets``), and written back (``flags_to_workspace``). A key both sides changed to
 different values is a conflict, a result and not an error (``FlagConflict``).
 
-The integration merges with these (arbor/integrate.py), and a slot compares a worker's config with its base's
-(arbor/slots.py).
+The integration merges with these (arbor/launcher/integrate.py), and a slot compares a worker's config with its base's
+(arbor/slots/).
 """
 
 from __future__ import annotations

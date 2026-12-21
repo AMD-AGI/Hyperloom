@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""What an agent's turn spent (arbor/turn_metrics.py), read from the SDK's messages and written when the turn ends."""
+"""What an agent's turn spent (arbor/records/turn_metrics.py), read from the SDK's messages and written when the turn ends."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ from types import SimpleNamespace as Msg
 
 import pytest
 
-from arbor import interface, metrics, turn_metrics
+from arbor import interface, metrics
+from arbor.records import turn_metrics
 from arbor.policy import claude_loop
 
 

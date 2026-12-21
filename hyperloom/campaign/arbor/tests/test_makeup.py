@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""What a campaign is made of (arbor/makeup.py, ``arbor.host`` 2.21): the ``makeup`` block of ``arbor check``, the
+"""What a campaign is made of (arbor/lifecycle/makeup.py, ``arbor.host`` 2.21): the ``makeup`` block of ``arbor check``, the
 warning a start gives a serving pack that says nothing about its skills, the table a start prints, and the ``launch``
 block of a start's invocation record (2.25): who launched it and the makeup it started with."""
 
@@ -12,7 +12,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from arbor import check, interface, makeup, master
+from arbor import interface, master
+from arbor.cli import check
+from arbor.lifecycle import makeup
 from arbor.pack import load_campaign
 from arbor.tests.test_component_mode import _fake_iterations, _run, _world
 
@@ -262,11 +264,11 @@ def test_knowledge_sources_that_do_not_read_are_recorded_only_through_the_redact
         raise RuntimeError("the source at https://host/x.git?" + shaped + " does not read")
 
     monkeypatch.setattr(registry, "resolve", broken)
-    with caplog.at_level(logging.DEBUG, logger="arbor.makeup"):
+    with caplog.at_level(logging.DEBUG, logger="arbor.lifecycle.makeup"):
         block = makeup._knowledge({"loaded": [makeup.SEARCH]}, {})
 
     assert block == {"skills": [makeup.SEARCH], "sources": []}
-    records = [r for r in caplog.records if r.name == "arbor.makeup"]
+    records = [r for r in caplog.records if r.name == "arbor.lifecycle.makeup"]
     said = "\n".join(r.getMessage() for r in records)
     assert "the knowledge sources were not read for the make-up" in said and "RuntimeError" in said
     assert shaped not in said and checkpoints.REDACTED in said

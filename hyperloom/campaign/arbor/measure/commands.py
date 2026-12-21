@@ -33,7 +33,7 @@ FORMS: dict[str, str] = {
     STRING: "a string, split as a shell would split it, never run by one",
     SHELL: "{\"shell\": \"<line>\"}: a line bash runs, declared as one",
 }
-#: The journal's kind for a command's status (arbor/lifecycle.py ``KINDS``).
+#: The journal's kind for a command's status (arbor/lifecycle/__init__.py ``KINDS``).
 KIND = "command"
 
 #: Each command a launcher hands Arbor: where it is set, the forms it takes, its placeholders, its timeout, whether

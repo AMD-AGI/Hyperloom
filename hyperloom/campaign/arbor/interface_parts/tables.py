@@ -121,14 +121,14 @@ LAUNCHER_KEYS: dict[str, str] = {
                  "campaign's own kernel lane, which owes them where the search is loaded; any other value refuses "
                  "the start (since 2.65). `arbor check`'s makeup lists each source with where it came `from`: "
                  "`registry` or `config`",
-    "bar": "a bar measured on the node, in place of the pack's `threshold_rel` and `noise_band_pct` (arbor/noise.py): "
+    "bar": "a bar measured on the node, in place of the pack's `threshold_rel` and `noise_band_pct` (arbor/measure/noise.py): "
            "`{\"from\": \"spread\", \"screens\": 3, \"factor\": 3, \"min_pct\": 0.3}`, `true` for those defaults, "
            "or `false` to turn off one the pack asks for. The root baseline is then measured `screens` times, each on "
            "a server of its own, and the bar is `factor` times their spread, never under `min_pct`: "
            "`<session>/noise.json`. A host's own bar (`opt_objective`'s `bar_pct`) stays. A malformed value refuses "
            "the start. From 2.86 the record's `guards` holds each band guard's readings over the screens, their "
            "spread and whether the guard's `band_pct` is `under` it, and the start warns for each that is",
-    "skills_owed": "false: every owed skill is off for this run (arbor/owed.py). A `use` skill's own metadata says "
+    "skills_owed": "false: every owed skill is off for this run (arbor/lifecycle/owed.py). A `use` skill's own metadata says "
                    "when the agent must use it; this is the one override, for a comparison with and without. `false` "
                    "is its only value: any other refuses the start. `arbor check`'s makeup lists what the skills owe "
                    "(`skills.owed`) and says when the run turns it off (`skills.owed_off`)",
@@ -208,8 +208,10 @@ def callbacks_protocol() -> dict:
 
 
 def queries() -> dict:
-    """What a host asks without starting or touching a run (arbor/check.py, arbor/status.py)."""
-    from arbor import check, makeup, plan, status, usage
+    """What a host asks without starting or touching a run (arbor/cli/check.py, arbor/cli/status.py)."""
+    from arbor.cli import check, plan, status
+    from arbor.lifecycle import makeup
+    from arbor.records import usage
     return {
         "check": {"command": "python3 -m arbor check --config C [the start's flags]", "schema": CHECK_SCHEMA,
                   "exit": "0 when nothing refuses the start, 2 when it would be refused",
@@ -233,7 +235,7 @@ def client() -> dict:
 
 
 def skills() -> dict:
-    """The launcher skills: for whoever launches or hosts Arbor, never loaded by a campaign (arbor/lifecycle.py)."""
+    """The launcher skills: for whoever launches or hosts Arbor, never loaded by a campaign (arbor/lifecycle/__init__.py)."""
     from arbor import lifecycle, skillcheck
     return {"type": lifecycle.LAUNCHER, "families": sorted(skillcheck.launcher_families(ROOT)),
             "build": "python3 -m arbor.skills plugin <family>: a Claude Code plugin, loaded with claude --plugin-dir",
@@ -431,8 +433,9 @@ BY_SAYS: dict[str, str] = {
 
 def attribution() -> dict:
     """What an iteration's row and an exit record say about why: the one classifier's words (arbor/outcome.py),
-    and what ends a run and is no iteration's outcome (arbor/intake.py ``ROUND_CAUSES``)."""
-    from arbor import intake, outcome
+    and what ends a run and is no iteration's outcome (arbor/launcher/intake.py ``ROUND_CAUSES``)."""
+    from arbor import outcome
+    from arbor.launcher import intake
 
     return {
         "verdicts": list(outcome.VERDICTS),
@@ -448,8 +451,8 @@ def attribution() -> dict:
 
 
 def caller() -> dict:
-    """What every invocation record says of who ran the command (arbor/caller.py, arbor/cli/payload.py)."""
-    from arbor import caller as _caller
+    """What every invocation record says of who ran the command (arbor/cli/caller.py, arbor/cli/payload.py)."""
+    from arbor.cli import caller as _caller
     from arbor.cli import payload
     return {"record": f"{payload.RECORDS_DIR}/NNNN-<command>.json", "key": "caller", "fields": dict(_caller.FIELDS),
             "named_env": _caller.NAMED_ENV,
@@ -457,8 +460,8 @@ def caller() -> dict:
 
 
 def launch() -> dict:
-    """What a start's invocation record says of the launch (arbor/makeup.py, arbor/cli/payload.py)."""
-    from arbor import makeup
+    """What a start's invocation record says of the launch (arbor/lifecycle/makeup.py, arbor/cli/payload.py)."""
+    from arbor.lifecycle import makeup
     from arbor.cli import payload
     return {"record": f"{payload.RECORDS_DIR}/NNNN-<command>.json", "key": "launch",
             "launcher": dict(makeup.LAUNCHER),
@@ -467,7 +470,9 @@ def launch() -> dict:
 
 def timing() -> dict:
     """The numbers a host plans by, from the code's constants."""
-    from arbor import component, conflicts, review, triggers
+    from arbor import component, triggers
+    from arbor.cli import review
+    from arbor.lifecycle import conflicts
 
     est = {k: component.ESTIMATOR[k] for k in ("est_default_min", "est_floor_min", "est_window", "est_quantile",
                                                "est_factor")}

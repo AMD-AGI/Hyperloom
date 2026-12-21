@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The bookkeeping around an agent's turn (arbor/policy/claude_loop.py): the ledger records a turn writes and the
+"""The bookkeeping around an agent's turn (arbor/policy/claude_loop/): the ledger records a turn writes and the
 DEAD_END a REVERT owes (``_persist_findings``, ``_synthesize_dead_end``), an earlier attempt's files set aside, the
 agent's prompt, the /tmp probe before a turn, the revert of an iteration (``_safe_revert``, ``_lost_revert``), the
 servers left after a stop (``_own_server_processes``) and the arm check's read (``_arm_check``). On temporary
@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import component, ledger
+from arbor import component
+from arbor.knowledge import ledger
 from arbor.execute import trees, workspace
 from arbor.execute.workspace import HOST
 from arbor.measure import armcheck
@@ -140,7 +141,8 @@ def test_an_earlier_attempt_s_files_are_set_aside_before_this_attempt_reads_any(
 # ── the agent's prompt ───────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_prompt_is_the_program_the_iteration_the_template_the_place_and_the_notes(tmp_path, monkeypatch):
-    from arbor import prompts, subfloor
+    from arbor.directions import subfloor
+    from arbor.policy import prompts
     template = tmp_path / "main.md"
     template.write_text("Make it faster.")
     monkeypatch.setattr(prompts, "template", lambda *a, **k: template)

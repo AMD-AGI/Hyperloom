@@ -25,19 +25,19 @@ the bench's, silently: the one place that held both numbers dropped the
 difference. Now ``served_tp`` reads what the server ran with (the live process
 when the arm check read it, else the launch's flags), ``divisor`` says when the
 bench reports another, and such a reading is not booked: the iteration is NOT
-MEASURED with the cause ``bench_divisor`` (arbor/policy/claude_loop.py), an
-A/B's arm fails (arbor/ab.py), and the root is not measured (arbor/master.py).
+MEASURED with the cause ``bench_divisor`` (arbor/policy/claude_loop/), an
+A/B's arm fails (arbor/ab.py), and the root is not measured (arbor/master/).
 A bench that reports no TP is not checked, and neither is a launch that names
 none.
 
 **The layout a bench is told is the served launch's, before it runs.** The pack's
 bench is told its layout from the workspace's live config (``LAYOUT_ENV``,
-arbor/policy/claude_loop.py), so that a KEEP that serves on more cards is divided
+arbor/policy/claude_loop/), so that a KEEP that serves on more cards is divided
 by them. The live config is the agent's: ``layout_mismatch`` holds ``GPU_COUNT``,
 ``TP``, ``DP_SIZE``, ``PP_SIZE`` and ``PCP_SIZE`` to ``served_layout`` (the live
 process, else the command line the launch builds), and a bench told another is
 not run: the same cause, with ``layout`` on the row. A campaign whose OWN config
-is off (``own_config_off``) is refused at its start (arbor/master.py): its root's
+is off (``own_config_off``) is refused at its start (arbor/master/): its root's
 bar would be on one scale, and a count corrected in the live config on another.
 """
 
@@ -366,7 +366,7 @@ def layout_mismatch(bench_env: dict, served: dict | None) -> dict | None:
 def own_config_off(config: dict) -> dict | None:
     """``layout_mismatch``'s answer for the campaign's OWN config, read with no workspace and no server: the layout
     its ``server_env`` tells the bench, against the layout the launch its own flags build serves. A start asks it
-    (arbor/master.py): such a config's root would set a bar on one scale, its iterations would not be measured, and
+    (arbor/master/): such a config's root would set a bar on one scale, its iterations would not be measured, and
     an agent that then changed the count in the live config would be measured on another scale, its first reading a
     gain of that factor. None when the two agree, when the bench is told no layout, or when the bench is the host's
     own command, which Arbor tells nothing (``component.bench_command``)."""

@@ -19,7 +19,8 @@ from __future__ import annotations
 import calendar
 import time
 
-from arbor import directions, lifecycle, roles, rounds
+from arbor import directions, lifecycle, roles
+from arbor.launcher import rounds
 from arbor.state import CampaignState
 
 

@@ -19,7 +19,7 @@ import traceback
 from pathlib import Path
 
 from arbor import checkpoints
-from arbor import owed as _owed
+from arbor.lifecycle import owed as _owed
 from arbor.pack.schema import EMPTY, LOADED, NOT_PROVIDED
 
 log = logging.getLogger(__name__)
@@ -118,7 +118,7 @@ def _skills(campaign, arbor_root) -> dict:
 
 
 def _owes(names, arbor_root) -> list[dict]:
-    """What the loaded skills owe (arbor/owed.py ``listing``); ``[]`` when the skills cannot be read."""
+    """What the loaded skills owe (arbor/lifecycle/owed.py ``listing``); ``[]`` when the skills cannot be read."""
     from arbor import skillcheck
     try:
         return _owed.listing(names, skillcheck.find(Path(arbor_root)))
@@ -201,7 +201,7 @@ def _knowledge(skills: dict, config: dict | None = None) -> dict:
 
 
 def _gates(campaign, review_gate) -> dict:
-    from arbor import review
+    from arbor.cli import review
 
     pack = campaign.pack
     objective = getattr(pack, "objective", None) or {}
@@ -307,7 +307,8 @@ LAUNCHER: dict[str, str] = {
 
 def launcher(config: dict | None, environ=None) -> dict:
     """Who launched this start (``LAUNCHER``), as far as the environment says."""
-    from arbor import caller, component
+    from arbor import component
+    from arbor.cli import caller
 
     env = os.environ if environ is None else environ
     agent, job, tty = caller.agent(env), caller.job(env), caller.tty()

@@ -10,7 +10,9 @@ from __future__ import annotations
 import os
 import sys
 import yaml
-from arbor import component, conflicts, review
+from arbor import component
+from arbor.cli import review
+from arbor.lifecycle import conflicts
 from arbor.execute import flag_keeps
 from arbor.pack import load_campaign
 from arbor.pack.loader import config_problems
@@ -30,7 +32,7 @@ def _start_hold(start: Start) -> int | None:
     campaign, session_dir = start.campaign, start.session_dir
     from arbor import checkpoints
     from arbor import objective as _objective
-    # One driver per session (arbor/checkpoints.py): the session lock, exclusive, once the config is accepted (a refusal
+    # One driver per session (arbor/checkpoints/): the session lock, exclusive, once the config is accepted (a refusal
     # touches nothing but its record) and before the session's own records are written. A second driver waits a minute
     # for one that is ending (a rolling chunk's predecessor, a host's restart), then exits 73, lease_held; checkpoint
     # create, restore and fork refuse while a driver holds it.
@@ -58,8 +60,8 @@ def _start_hold(start: Start) -> int | None:
             print(f"[arbor] could not write {_objective.FILE}: {exc}", file=sys.stderr, flush=True)
         # The host this start ran on, and how it was tuned: an A/B only attributes its delta to the
         # code under test if both readings were taken on a machine in the same state, and a de-tuned
-        # one reads as a code regression (arbor/host_platform.py). Recorded, and said; never refused.
-        from arbor import host_platform as _platform
+        # one reads as a code regression (arbor/measure/host_platform.py). Recorded, and said; never refused.
+        from arbor.measure import host_platform as _platform
         try:
             plat = _platform.record(
                 session_dir, config=campaign.config,
@@ -122,13 +124,13 @@ def _start_review(start: Start) -> int | None:
     """The review gate on a fresh session: its wait, and what a rejection, a stop or a time bound ends."""
     args, held, campaign, session_dir = start.args, start.held, start.campaign, start.session_dir
     config_path, arbor_root = start.config_path, start.arbor_root
-    # The review gate (arbor/review.py): a fresh session waits here for a human's approval,
+    # The review gate (arbor/cli/review.py): a fresh session waits here for a human's approval,
     # before cmd_init pins the validators or seeds the workspace and before any agent, server
     # or bench runs. Approved, the campaign is loaded again, so the reviewed files are the
     # ones that run. In component mode the host's clock, heartbeat and SIGTERM cover the wait.
     state_path = session_dir / "session.json"
     # Skill conflicts are recorded first, so the review document names them and a reviewer can
-    # decide them in the same pause (arbor/conflicts.py); they are settled after the review.
+    # decide them in the same pause (arbor/lifecycle/conflicts.py); they are settled after the review.
     conflicts.check(campaign, arbor_root, session_dir)
     gate_on, gate_why = review.decision(campaign.config, args.review_gate)
     if not state_path.exists() and not gate_on and review.status(session_dir) != review.APPROVED:
@@ -143,7 +145,7 @@ def _start_review(start: Start) -> int | None:
         doc = review.request(campaign, config_path, arbor_root, session_dir)
         print(f"[arbor] Review gate: nothing has run; review {doc}")
         comp = held.get("comp")
-        # The inbox while it waits (arbor/inbox.py): a review message decides it, a stop or a deadline acts.
+        # The inbox while it waits (arbor/records/inbox.py): a review message decides it, a stop or a deadline acts.
         outcome = review.wait(session_dir, conflicts.Waiting(
             deadline=(lambda: _bound(comp, session_dir)[0]) if comp else None, margin=component.DEADLINE_MARGIN_S,
             on_poll=_while_waiting(campaign, config_path, arbor_root, session_dir, comp)))

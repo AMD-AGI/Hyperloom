@@ -20,7 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import component, directions, integrate, interface, lifecycle, roles, version, worker
+from arbor import component, directions, interface, lifecycle, roles, version
+from arbor.launcher import integrate, worker
 from arbor.lifecycle import MASTER, WORKER
 from arbor.tests.conftest import role_record_faults
 from arbor.tests.test_roles import _map, _session

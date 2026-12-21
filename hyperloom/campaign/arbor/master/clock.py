@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 from arbor import component
-from arbor.rebaseline import current as rebase_scale
+from arbor.measure.rebaseline import current as rebase_scale
 from arbor.state import CampaignState
 
 from arbor.master.layout import CLOCK_FILE, _ABORTED_FILE, _DEADLINE_ATTR, _MAXIMIZE, _MINIMIZE
@@ -86,7 +86,7 @@ def _target_reached(state: CampaignState, target, direction: str) -> bool:
     if not isinstance(target, (int, float)) or isinstance(target, bool):
         return False
     # The target was set on the first node's bar; after a rebase best_metric is
-    # this node's, so compare on the first node's scale (arbor/rebaseline.py).
+    # this node's, so compare on the first node's scale (arbor/measure/rebaseline.py).
     best = state.best_metric * rebase_scale(state.lessons)[0]
     if direction == _MINIMIZE:
         return best <= target

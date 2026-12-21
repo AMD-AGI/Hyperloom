@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Checkpoints and revisits, piece by piece (arbor/checkpoints.py, arbor/revisit.py): the commands ``arbor checkpoint``
+"""Checkpoints and revisits, piece by piece (arbor/checkpoints/, arbor/directions/revisit.py): the commands ``arbor checkpoint``
 (list, show, verify), ``arbor pause`` and ``arbor restore`` as a person runs them, who holds the session lock, a pause
 whose stop or checkpoint fails, what a fork copies of its parent's session, and a revisit that is not armed or does
 not apply. test_checkpoints.py holds the design's acceptance criteria end to end; this file the parts it skips."""
@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import checkpoints, revisit
+from arbor import checkpoints
+from arbor.directions import revisit
 from arbor.execute import kept
 from arbor.execute import trees as _trees
 

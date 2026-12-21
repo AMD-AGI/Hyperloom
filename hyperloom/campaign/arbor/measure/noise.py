@@ -12,7 +12,7 @@ ask for a measured bar instead::
 (the config's top-level ``bar`` wins over the pack's; ``false`` there turns the pack's off; ``true`` takes the
 defaults).
 
-- **The screens.** The root baseline (arbor/master.py ``_root_baseline``) is measured ``screens`` times, each on a
+- **The screens.** The root baseline (arbor/master/ ``_root_baseline``) is measured ``screens`` times, each on a
   server of its own. That is how the gate measures a candidate, so the spread between screens is the gate's own
   noise; replays on one held server read tighter, and a bar set from them books noise as wins.
 - **The baseline** is the mean of the screens.

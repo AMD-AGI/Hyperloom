@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 """A kernel lane's forged stages, on the lane's side: the loop runs the forge before the turn at S2 and S3, and the
-stage is judged by the forge's pinned report (arbor/policy/claude_loop.py ``_forge_step``, arbor/stages.py
+stage is judged by the forge's pinned report (arbor/policy/claude_loop/ ``_forge_step``, arbor/stages/
 ``_forged``). The forge itself (arbor/forge.py) is stood in for by a fake here."""
 
 from __future__ import annotations

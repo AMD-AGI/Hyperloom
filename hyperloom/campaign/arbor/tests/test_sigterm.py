@@ -114,7 +114,9 @@ def test_what_an_exit_record_cannot_read_is_one_raw_line_each_and_never_a_logger
     """SIGTERM's handler writes the exit record, so what that record's writer catches on the way runs inside a
     signal's handler: each says one unbuffered line with where its error came from, no logger is called, and the
     record is written all the same."""
-    from arbor import directions, intake, revisit
+    from arbor import directions
+    from arbor.directions import revisit
+    from arbor.launcher import intake
 
     def gone(*_args, **_kwargs):
         raise RuntimeError("cannot be read")

@@ -33,7 +33,7 @@ with nothing staged, three iterations in a row. What that leaves untracked is sa
   iteration, and credited to whatever came next;
 - **at the next start** the record is the one the run stopped with (``ensure``'s ``hold_submodules``), never a fresh
   look: a fresh look would take the content that stopped the run for content the image shipped. The stop is set aside
-  there once no submodule holds other content than recorded (arbor/master.py ``clear_uncarried``).
+  there once no submodule holds other content than recorded (arbor/master/ ``clear_uncarried``).
 
 A submodule whose commit moved is the tree's change, as any other. A campaign that means to work in such a library
 gives it a checkout of its own that no outer repository tracks as a submodule, named as an editable package. Naming a

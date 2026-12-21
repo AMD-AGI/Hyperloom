@@ -66,7 +66,7 @@ STATUSES = {
 VERDICTS = ("confirmed", "merged", "refused", "invalid")
 REVIEW_DECISIONS = ("approve", "reject")
 CONFLICT_CHOICES = ("pick", "merge")
-#: The event each message is answered by (arbor/lifecycle.py ``EVENTS``).
+#: The event each message is answered by (arbor/lifecycle/__init__.py ``EVENTS``).
 EVENT = "message"
 
 #: Each kind: its body (key: (required, what)), what it does, and when it acts.
@@ -480,7 +480,7 @@ def contract() -> dict:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python3 -m arbor send",
-                                description="Write a message into a session's inbox, atomically (arbor/inbox.py).")
+                                description="Write a message into a session's inbox, atomically (arbor/records/inbox.py).")
     where = p.add_mutually_exclusive_group(required=True)
     where.add_argument("--session", help="the session directory")
     where.add_argument("--config", help="the campaign config whose session it is")

@@ -9,8 +9,8 @@ A session is a master and its workers (``arbor/roles.py``). The master:
 - **clears each pass** (``before_pass``): STOP, an abort, the iteration and time limits, a pending round end, the
   target, a rolling chunk's switch, a host's dossier pass whose map is set, and the host's deadline; then, with the
   map's directions all closed and time for one more iteration, arms a revisit of a NOT MEASURED change
-  (``arbor/revisit.py``);
-- **ends a round** (``round_end``): its same-node A/B, booked (``arbor/rounds.py``);
+  (``arbor/directions/revisit.py``);
+- **ends a round** (``round_end``): its same-node A/B, booked (``arbor/launcher/rounds.py``);
 - **ends the campaign** (``finish``): the ``end`` event and, under a host, the exit record.
 
 The map's and the update round's own passes are iterations like a worker's: ``arbor/driver.py`` runs each pass under
@@ -27,7 +27,9 @@ import sys
 import time
 from pathlib import Path
 import yaml
-from arbor import checkpoints, component, conflicts, rounds, version
+from arbor import checkpoints, component, version
+from arbor.launcher import rounds
+from arbor.lifecycle import conflicts
 from arbor.cli.iterate import _find_arbor_root, cmd_init
 from arbor.pack import load_campaign
 from arbor.pack.loader import PACK_RESULTS_CONCERNS, PACK_RESULTS_DIR, PACK_RESULTS_FLAG
@@ -43,12 +45,12 @@ from dataclasses import dataclass as dataclass
 from dataclasses import field as field
 from dataclasses import replace as replace
 from arbor import directions as directions
-from arbor import inbox as inbox
+from arbor.records import inbox as inbox
 from arbor import lifecycle as lifecycle
 from arbor import rawline as rawline
-from arbor import retraction as retraction
-from arbor import review as review
-from arbor import revisit as revisit
+from arbor.records import retraction as retraction
+from arbor.cli import review as review
+from arbor.directions import revisit as revisit
 from arbor import roles as roles
 from arbor import triggers as triggers
 from arbor.execute import flag_keeps as flag_keeps
@@ -223,8 +225,8 @@ _logger = logging.getLogger("arbor.master")
 
 def _merge_turn(prompt: str, label: str, arbor_root, session_dir) -> str:
     """The turn that merges two skills in conflict, before any iteration: its metrics name the session
-    (arbor/turn_metrics.py) and no iteration."""
-    from arbor import turn_metrics
+    (arbor/records/turn_metrics.py) and no iteration."""
+    from arbor.records import turn_metrics
 
     with turn_metrics.metered(session_dir):
         return asyncio.run(_run_claude(prompt, arbor_root, allowed_tools=["Bash", "Read", "Edit"], label=label,
@@ -248,7 +250,7 @@ def _start_campaign(start: Start) -> int | None:
               file=sys.stderr, flush=True)
 
     refused, warnings = start_refusals(campaign, session_dir, args.allow_pack_results)
-    # A kernel lane (arbor/stretch.py) runs where the worker's passes run in the master's session. A master that
+    # A kernel lane (arbor/stretch/) runs where the worker's passes run in the master's session. A master that
     # deals its map has workers with sessions of their own, where a stretch's items would run without their gates.
     from arbor import stretch as _stretch
     _stretch.dealing(bool(getattr(args, _DEAL_OPTION, False)))
@@ -280,7 +282,7 @@ def _start_conflicts(start: Start) -> int | None:
     """Skill conflicts settled, by a person or an agent's merge; then the knowledge the campaign searches."""
     args, held, campaign, session_dir = start.args, start.held, start.campaign, start.session_dir
     config_path, arbor_root = start.config_path, start.arbor_root
-    # Skill conflicts (arbor/conflicts.py): two loaded skills that write the same thing, or say
+    # Skill conflicts (arbor/lifecycle/conflicts.py): two loaded skills that write the same thing, or say
     # they overlap. Standalone, a person decides each (one side, or an agent's merge); auto-merge
     # lets an agent merge them without a pause; under a host, nothing waits for a person. Under a
     # host, the run starts before a merge's agent turn, as before the review gate's wait, so the
@@ -399,7 +401,7 @@ def _start_clearings(start: Start) -> int | None:
               f"{moved}, and the not-measured streak starts again")
     # A run that a moved validator ended, started again with every pinned file as it was pinned (a person restored
     # it): the stop is over, as after `arbor repin`. One still moved keeps the stop, and the run ends again at once.
-    from arbor import repin as _repin
+    from arbor.cli import repin as _repin
     restored = _repin.clear_restored(session_dir, campaign.config.get("docker_container", ""))
     if restored:
         print(f"[arbor] Every pinned validator matches again: ABORTED.md is now {restored}, and the run goes on")
@@ -439,7 +441,7 @@ def _start_root(start: Start) -> int | None:
         _root_baseline(campaign, state_path, comp, session_dir)
         _root_accuracy(campaign, state_path, comp, changed_from=held.get("changed_from"))
     elif _map_set_at_start(session_dir) or _measures_bar(campaign):
-        # Standalone with a measured bar (arbor/noise.py): its screens are the root's. Or with its map already set (a lane seeded by `arbor.stages seed`, or a map handed in): no map pass
+        # Standalone with a measured bar (arbor/measure/noise.py): its screens are the root's. Or with its map already set (a lane seeded by `arbor.stages seed`, or a map handed in): no map pass
         # will measure the root, so measure it here as a host's run does, or the first served iteration becomes the
         # bar with nothing to compare it to.
         _root_baseline(campaign, state_path, comp, session_dir)
@@ -473,7 +475,7 @@ def _start_lines(start: Start) -> int | None:
               f"[arbor] Target: {how}, a number once the baseline is measured")
     if rounds.hook(campaign):
         print("[arbor] Round ends: a reached target or an explored map runs a same-node A/B, "
-              "then the next round (arbor/rounds.py)"
+              "then the next round (arbor/launcher/rounds.py)"
               + (f": Arbor's own. A closed map takes one more reading of the kept tree, about "
                  f"{rounds.ab_minutes(campaign, 'map'):.0f} min; a reached target the full A/B, about "
                  f"{rounds.ab_minutes(campaign, 'target'):.0f} min (\"round_ab\": false in the config turns both "

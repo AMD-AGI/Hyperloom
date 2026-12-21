@@ -8,7 +8,7 @@ import json
 import shutil
 
 from arbor import directions as d
-from arbor import revisit
+from arbor.directions import revisit
 from arbor.execute import kept
 from arbor.execute.workspace import HOST
 from arbor.tests.test_directions import MAP3, _campaign, _state

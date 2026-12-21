@@ -12,7 +12,12 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from arbor import component, conflicts, directions, inbox, lifecycle, retraction, review, revisit, rounds, triggers
+from arbor import component, directions, lifecycle, triggers
+from arbor.cli import review
+from arbor.directions import revisit
+from arbor.launcher import rounds
+from arbor.lifecycle import conflicts
+from arbor.records import inbox, retraction
 from arbor.pack import load_campaign
 from arbor.state import CampaignState
 
@@ -47,7 +52,7 @@ def _next_kind(s, state) -> str | None:
 
 
 def _round_end(campaign, session_dir: Path, state_path: Path, roll) -> str:
-    """Run the pending round end's A/B and book it (arbor/rounds.py).
+    """Run the pending round end's A/B and book it (arbor/launcher/rounds.py).
 
     "next" (confirmed: the next round starts), "pending" (incomplete: try again),
     "stop" (STOP written for the operator), "handoff" (too little time left in a
@@ -149,7 +154,7 @@ def _reload_measurement(s: Session) -> None:
         print(f"[arbor] pack reload failed ({e}) — keeping the loaded measurement block")
 
 
-# ── the inbox (arbor/inbox.py): what each message does here ───────────────────
+# ── the inbox (arbor/records/inbox.py): what each message does here ───────────────────
 
 def _signed(m: dict) -> str:
     return f"message {m['id']}" + (f" from {m['from']}" if m.get("from") else "")
@@ -321,7 +326,7 @@ def _stop_asked(s: Session) -> Step | None:
         print("[arbor] STOP file — exiting.")
         return Step(_STEP_EXIT)
 
-    # `arbor pause` (arbor/checkpoints.py): at this boundary, the driver's loop stops the server, writes the checkpoint
+    # `arbor pause` (arbor/checkpoints/): at this boundary, the driver's loop stops the server, writes the checkpoint
     # pause-NNNN and exits 76; `arbor run` with the same config continues.
     from arbor import checkpoints
     asked = checkpoints.pause_requested(s.session_dir)
@@ -339,7 +344,7 @@ def _stop_asked(s: Session) -> Step | None:
         s.exit_reason, s.exit_detail = _aborted_exit(s.session_dir)
         return Step(_STEP_EXIT)
 
-    # A KEEP the agent found invalid that could not be taken back (arbor/retraction.py):
+    # A KEEP the agent found invalid that could not be taken back (arbor/records/retraction.py):
     # the run ends, exit 0, saying so, with the finding as the detail. A host retires the
     # branch rather than import a tree that holds the invalid change.
     conflict = s.session_dir / retraction.CONFLICT_FILE
@@ -382,7 +387,7 @@ def _budget_stop(s: Session, state: CampaignState, iteration: int) -> Step | Non
 
 def _arm_revisit(s: Session, state: CampaignState, iteration: int) -> None:
     """Arm the revisit of a NOT MEASURED change for this iteration, where one is due and fits."""
-    # The revisit phase (arbor/revisit.py): with every direction closed and time for one more iteration, a NOT
+    # The revisit phase (arbor/directions/revisit.py): with every direction closed and time for one more iteration, a NOT
     # MEASURED change is measured once more before the round closes. Under a host or a rolling job the deadline was
     # checked above; a standalone run checks its time budget here.
     cfg = s.campaign.config
@@ -401,7 +406,7 @@ def _arm_revisit(s: Session, state: CampaignState, iteration: int) -> None:
 
 
 def before_pass(s: Session) -> Step:
-    """What the next pass must clear, in the order the loop has always checked it, the inbox first (arbor/inbox.py):
+    """What the next pass must clear, in the order the loop has always checked it, the inbox first (arbor/records/inbox.py):
     a stop or pause message acts at this boundary through its alias."""
     s.map_set()
     _read_inbox(s)
@@ -417,7 +422,7 @@ def before_pass(s: Session) -> Step:
     if stop is not None:
         return stop
 
-    # A round end (arbor/rounds.py) runs its A/B before any iteration. Never under a host
+    # A round end (arbor/launcher/rounds.py) runs its A/B before any iteration. Never under a host
     # that gates and merges every KEEP (component.host_gates): rounds.hook is None there.
     owns = not component.host_gates(s.campaign)
     if owns and rounds.pending(s.session_dir):

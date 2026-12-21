@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""``arbor run --split workers`` (arbor/dealer.py): the master maps and starts its map, the dealer hands
+"""``arbor run --split workers`` (arbor/launcher/dealer.py): the master maps and starts its map, the dealer hands
 each slot an order, the workers run in sessions of their own, their reports fold into the master's map, what they kept
 is integrated, and the round's report lets the master take the map on. The commands run in this process; the
 iterations and the A/B are fakes; git is real (``@host`` workspaces)."""
@@ -11,7 +11,8 @@ import json
 import shutil
 from pathlib import Path
 
-from arbor import dealer, directions, integrate, roles
+from arbor import directions, roles
+from arbor.launcher import dealer, integrate
 from arbor.execute.workspace import HOST
 from arbor.state import CampaignState
 from arbor.tests.test_component_mode import MAP, _dossier_world
@@ -512,7 +513,8 @@ def test_a_round_deals_nothing_more_once_a_worker_ended_for_its_time(tmp_path: P
     two such hand-backs the round read as drained and closed what it had left, for lack of time."""
     import time
 
-    from arbor import component, intake
+    from arbor import component
+    from arbor.launcher import intake
 
     spent = f"the next iteration (est 20 min) does not fit {component.BUDGET_SAID} (170 of 180 min spent)"
     r, todo, closed = _stub_round(tmp_path / "a", monkeypatch, time.time() + 36000, "done", spent)

@@ -54,7 +54,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from arbor import rebaseline
+from arbor.measure import rebaseline
 
 #: Three: several thresholds below are each three and mean different things.
 _THREE = 3
@@ -148,14 +148,14 @@ class Policy:
     barren_notice: int = BARREN_NOTICE
     barren_act: int = BARREN_ACT
     learn_budget_barren: int = LEARN_BUDGET_BARREN
-    # Map rounds (arbor/directions.py, which documents them); map_rounds 0 turns them off.
+    # Map rounds (arbor/directions/, which documents them); map_rounds 0 turns them off.
     map_rounds: int = 1
     map_worked_flag: int = _FOUR
     map_update_max_iters: int = _EIGHT
     map_bootstrap_waiver: int = 2
     map_round_additions: int = _THREE
     map_profile_wait_iters: int = _EIGHT
-    # A kernel lane inside the campaign (arbor/stretch.py, which documents them and reads them from the config's
+    # A kernel lane inside the campaign (arbor/stretch/, which documents them and reads them from the config's
     # and the pack's policy by name): "off" or "turns"; a stretch's length; the iterations between two stretches.
     kernel_lane: str = "off"
     kernel_lane_iterations: int = _FOUR
@@ -163,7 +163,7 @@ class Policy:
     # A forge for a kernel lane's S2 and S3 (arbor/forge.py, which documents it and reads it from the config's and
     # the pack's policy by name): "off" or "auto".
     kernel_forge: str = "off"
-    # Sub-floor ideas and their memory (arbor/subfloor.py); 0 is off.
+    # Sub-floor ideas and their memory (arbor/directions/subfloor.py); 0 is off.
     count_memory: int = 0
     mem_gain_pct_per_gib: float = 0.0
     subfloor_bundle_pct: float = 0.0
@@ -396,7 +396,7 @@ class CampaignState:
     tier: str = _CONFIG_TIER
     null_streak: int = 0
     tier_iters: int = 0
-    # The map round whose start set the tier (arbor/directions.py, start_tier): "<round>@<its start>", so a round's
+    # The map round whose start set the tier (arbor/directions/, start_tier): "<round>@<its start>", so a round's
     # start sets it once, and a resume does not set it again.
     map_tier_key: str = ""
     probe_streak: int = 0
@@ -417,7 +417,7 @@ class CampaignState:
     barren_streak: int = 0
     # When the iteration being recorded started (set by run_iteration, used once by
     # _lesson): every gate row carries its own wall time, which the map sums per
-    # direction (arbor/directions.py). 0 when nothing set it.
+    # direction (arbor/directions/). 0 when nothing set it.
     iteration_started: float = 0.0
     # What the iteration being recorded adds to its row (the arm check, ...), set by
     # run_iteration and used once by _lesson, like iteration_started.
@@ -440,7 +440,7 @@ class CampaignState:
     # from before modes recorded none: it loads as standalone, and the driver records
     # whichever mode first resumes it.
     mode: str = "standalone"
-    # The human's approval at the review gate (arbor/review.py): who, when, the note and the
+    # The human's approval at the review gate (arbor/cli/review.py): who, when, the note and the
     # files changed since the request. Empty when the campaign started without the gate.
     review: dict[str, Any] = field(default_factory=dict)
     # What this node has shown about serving, which says whose fault a serving failure is (arbor/outcome.py):
@@ -576,7 +576,7 @@ class CampaignState:
         })
 
     def apply_map_tier(self, tier: str, direction: str, key: str) -> None:
-        """A map round starts at the tier its top-ranked open direction works at (arbor/directions.py, start_tier):
+        """A map round starts at the tier its top-ranked open direction works at (arbor/directions/, start_tier):
         up or down the ladder, its counter at zero. Escalation then runs from it as from any tier."""
         before = self.tier
         self.map_tier_key = key
@@ -592,7 +592,7 @@ class CampaignState:
         })
 
     def apply_map_round(self, round_no: int, phase: str, change: str) -> None:
-        """A map-round event (arbor/directions.py), as an annotation row.
+        """A map-round event (arbor/directions/), as an annotation row.
 
         ``start`` begins a new map like a new campaign: the streaks that measure
         how long this map has gone without an advance start again. The tier,
@@ -731,7 +731,7 @@ class CampaignState:
         # from session.json alone, without re-deriving it from the bars.
         kw.setdefault("barren", self.barren_streak)
         # And the factors that put this row's numbers on the campaign's first node's
-        # scale (arbor/rebaseline.py): a rolling chunk rebases the bar on its node, and
+        # scale (arbor/measure/rebaseline.py): a rolling chunk rebases the bar on its node, and
         # the dashboard reads every row on one scale. The collector ships to the login
         # node as one ssh command, with no room left to compute them there.
         kw["scale"], kw["secondary_scale"] = rebaseline.current(self.lessons)
@@ -949,7 +949,7 @@ class CampaignState:
         bar: float | None = None,
         secondary_bar: float | None = None,
     ) -> None:
-        """A KEEP of this campaign taken back, its change reverted (arbor/retraction.py).
+        """A KEEP of this campaign taken back, its change reverted (arbor/records/retraction.py).
 
         ``retracts`` is ``{iteration, keep, finding}``: the KEEP's iteration, its number in
         the KEEP count, and the ledger record that found it invalid. The row is a KEEP, so a

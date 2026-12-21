@@ -10,7 +10,8 @@ import json
 
 import pytest
 
-from arbor import check, component, interface, lifecycle
+from arbor import component, interface, lifecycle
+from arbor.cli import check
 from arbor.tests.test_component_mode import BLOCK, _fake_iterations, _run, _world
 
 MAJOR, MINOR = interface.VERSION

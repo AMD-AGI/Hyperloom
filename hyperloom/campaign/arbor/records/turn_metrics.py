@@ -3,7 +3,7 @@
 """What an agent's turn spent, read from the messages its SDK yields: the registry's ``agent.*`` metrics
 (arbor/metrics.py), one record of each for a turn, written when the turn ends.
 
-The turn loop (arbor/policy/claude_loop.py) tells a ``Meter`` two things: that a start began (``start``), and each
+The turn loop (arbor/policy/claude_loop/) tells a ``Meter`` two things: that a start began (``start``), and each
 message of a start as it is read (``saw``). Nothing here changes what a turn does or how it ends: no option of the
 turn is touched, and nothing here raises into one.
 
@@ -30,7 +30,7 @@ turn is touched, and nothing here raises into one.
   iteration (a trigger skill's, a skill conflict's merge) runs under ``metered`` with its session and carries no
   iteration unless its caller knows one.
 - **What the turn said** goes the same way: the meter hands every message to the turn's account
-  (arbor/account.py), and the turn's end writes its line to ``account.jsonl`` beside the metrics.
+  (arbor/records/account.py), and the turn's end writes its line to ``account.jsonl`` beside the metrics.
 """
 
 from __future__ import annotations
@@ -43,7 +43,8 @@ import re
 import sys
 import time
 
-from arbor import account, metrics
+from arbor import metrics
+from arbor.records import account
 
 log = logging.getLogger(__name__)
 
@@ -125,7 +126,7 @@ class Meter:
         self.start_models: dict[str, dict[str, float]] | None = None
         self.start_plain: dict[str, float] = {}
         self.start_api_ms = 0.0
-        self.said = account.Said(self.label)     # what the turn says (arbor/account.py)
+        self.said = account.Said(self.label)     # what the turn says (arbor/records/account.py)
         # An exception a caller was already handling when the turn began is not what ends the turn (``end``).
         self.outer = sys.exc_info()[1]
 

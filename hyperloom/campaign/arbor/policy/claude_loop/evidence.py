@@ -36,7 +36,7 @@ def _settings_pair(container: str, workspace: str, config: dict) -> tuple[dict, 
     """The arm's settings before and after its commit (knobs.settings): arbor/config.json
     at HEAD~1 and HEAD over the campaign config. A file absent at HEAD~1 (re-seeded
     after a revert) reads as the campaign's own."""
-    from arbor import knobs
+    from arbor.measure import knobs
     from arbor.execute.workspace import config_at
     return (knobs.settings(config, config_at(container, workspace, _PARENT)),
             knobs.settings(config, config_at(container, workspace, _HEAD)))

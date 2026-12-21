@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The control after a serving failure (arbor/policy/claude_loop.py ``_control``): the kept tree served again on this
+"""The control after a serving failure (arbor/policy/claude_loop/ ``_control``): the kept tree served again on this
 node to tell a change that broke serving from a node that no longer serves; what the classifier is given beside the
 failure (``_serving_evidence``); whose the cards held after a stop are (``_stuck``); the one-token asks
 (``_asked``); and the cold cache's restart under a host. The server, its lease, the kept tree and the clock are

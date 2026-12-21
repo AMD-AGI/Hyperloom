@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Who ran a command (arbor/caller.py), on every invocation record, and a steering command's own record."""
+"""Who ran a command (arbor/cli/caller.py), on every invocation record, and a steering command's own record."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ import argparse
 import json
 from pathlib import Path
 
-from arbor import caller, interface, makeup
+from arbor import interface
+from arbor.cli import caller
+from arbor.lifecycle import makeup
 from arbor.cli import payload
 
 
@@ -151,7 +153,8 @@ def test_a_steering_record_counts_its_own_payload_and_a_cancel_of_nothing_record
 
 
 def test_a_message_sent_and_a_review_decided_leave_their_own_records(tmp_path, monkeypatch, capsys):
-    from arbor import inbox, review
+    from arbor.cli import review
+    from arbor.records import inbox
 
     monkeypatch.setattr(payload, "INVOKED", None)
     session = tmp_path / "s"
@@ -172,7 +175,8 @@ def test_a_message_sent_and_a_review_decided_leave_their_own_records(tmp_path, m
 def test_a_record_that_cannot_be_written_never_fails_the_steering_command(tmp_path, monkeypatch, capsys):
     """A person steers another person's session on shared storage and may not create a file in its ``invocations``:
     the pause and the message must still go through, and the command says that its record was not written."""
-    from arbor import checkpoints, inbox
+    from arbor import checkpoints
+    from arbor.records import inbox
 
     monkeypatch.setattr(payload, "INVOKED", None)
     session = tmp_path / "s"

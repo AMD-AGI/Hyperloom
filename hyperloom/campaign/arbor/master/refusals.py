@@ -50,9 +50,9 @@ def _add_each(into: list[str], found: list[str]) -> None:
 
 
 def _prompt_refusals(campaign, session_dir) -> list[str]:
-    """A prompt profile or override that names a file that is not there (arbor/prompts.py): refused now, not at the
+    """A prompt profile or override that names a file that is not there (arbor/policy/prompts.py): refused now, not at the
     first agent turn, and never a silent fall back to the built-in instructions."""
-    from arbor import prompts
+    from arbor.policy import prompts
 
     refused = []
     for role in prompts.ROLES:
@@ -124,7 +124,7 @@ def _mount_refusal(campaign, session_dir) -> str | None:
 def start_refusals(campaign, session_dir, allow_results: bool = False,
                    write: bool = True) -> tuple[list[str], list[str]]:
     """Why a start of ``campaign`` is refused before it touches the session, and the warnings it gives: (refused,
-    warnings). ``prepare`` acts on them; ``arbor check`` (arbor/check.py) asks for them without starting, with
+    warnings). ``prepare`` acts on them; ``arbor check`` (arbor/cli/check.py) asks for them without starting, with
     ``write`` False: no ``host_launch.json``, which a host reads as a start's."""
     # The mode (arbor/component.py; docs/component-mode.md decision 3): an unknown mode,
     # a component config without a deadline or session_root, off "@host" or under
@@ -136,9 +136,9 @@ def start_refusals(campaign, session_dir, allow_results: bool = False,
     # allow, refuses the start in either mode.
     from arbor import plugins
     _add_new(refused, plugins.refusals(campaign.config))
-    # A callback on a retired event, which never fired (arbor/lifecycle.py RETIRED_EVENTS): a warning, this release.
+    # A callback on a retired event, which never fired (arbor/lifecycle/__init__.py RETIRED_EVENTS): a warning, this release.
     warnings: list[str] = triggers.callback_warnings(campaign.config)
-    # A session written in a format this Arbor does not continue (arbor/checkpoints.py, version.CONTINUES).
+    # A session written in a format this Arbor does not continue (arbor/checkpoints/, version.CONTINUES).
     from arbor import checkpoints
     _add_new(refused, checkpoints.refusals(session_dir))
     refused += _prompt_refusals(campaign, session_dir)
@@ -172,9 +172,9 @@ def start_refusals(campaign, session_dir, allow_results: bool = False,
         said = _interface_warning(campaign)
         if said:
             warnings.append(said)
-    # What the campaign is made of (arbor/makeup.py): a serving pack that says nothing about its skills gives its
+    # What the campaign is made of (arbor/lifecycle/makeup.py): a serving pack that says nothing about its skills gives its
     # agent no dossier, no map and no profiler, in either mode.
-    from arbor import makeup
+    from arbor.lifecycle import makeup
     try:
         warnings += makeup.warnings(makeup.of(campaign, lifecycle.arbor_root(campaign)))
     except Exception as exc:  # the table never stops a start
@@ -184,11 +184,11 @@ def start_refusals(campaign, session_dir, allow_results: bool = False,
     from arbor import objective as _objective
     _add_said(refused, _objective.problem(campaign, session_dir))
     # The cards' power cap, performance level and partition, where the config declared them
-    # (arbor/host_platform.py). A cap that did not take is not a quality problem but a correctness one:
+    # (arbor/measure/host_platform.py). A cap that did not take is not a quality problem but a correctness one:
     # the config declares 900 W, the cards are at 1400, and every number the session books
     # carries a cap nobody held it to. Declaring nothing asserts nothing, and the state is recorded
     # either way; it is the gap between what was declared and what is true that refuses a start.
-    from arbor import host_platform as _platform
+    from arbor.measure import host_platform as _platform
     if _platform.declares(campaign.config):          # declaring nothing reads no card at all
         _add_each(refused, _platform.declared_problems(_platform.gpus_for(campaign.config), campaign.config))
     _add_each(warnings, _power_guard_warnings(campaign))

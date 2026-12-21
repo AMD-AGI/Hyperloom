@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""A kernel stage's reading against its plan's reference (arbor/stages.py ``judge``): within the tolerance, the edge
+"""A kernel stage's reading against its plan's reference (arbor/stages/ ``judge``): within the tolerance, the edge
 included, passes; past it fails, on either side of the reference. The values are exact in binary (25%: 125.0 and
 75.0 from 100.0). test_stages.py holds the stages' rules; a reading on the edge read as off still passed it (a
 mutation probe)."""

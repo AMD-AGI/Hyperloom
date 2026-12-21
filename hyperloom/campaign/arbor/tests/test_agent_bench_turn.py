@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The bench turn's end and the server's start (arbor/policy/claude_loop.py), and a kernel lane's forge before the
+"""The bench turn's end and the server's start (arbor/policy/claude_loop/), and a kernel lane's forge before the
 agent's turn: ``_forge_step`` (each way it ends: no forge, a wired stage, skipped, a pinned result read, forged alone
 or in a wave, cut by a host's bound, failed), ``_until_done`` (a turn that ends inside its grace, a wait for a
 detached bench that the campaign's own work cuts short), the bench's ``ps`` pattern, the launch command, the server

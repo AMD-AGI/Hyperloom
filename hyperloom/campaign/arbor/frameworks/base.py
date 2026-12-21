@@ -4,7 +4,7 @@
 
 The harness launches a server, finds its process, reads its log, stops it and
 probes its health, and each of those named vLLM or SGLang where it was done:
-the launch in arbor/policy/claude_loop.py, the process and log patterns in
+the launch in arbor/policy/claude_loop/, the process and log patterns in
 arbor/measure/armcheck.py, the stop sweep in arbor/execute/preflight.py. An
 adapter holds one framework's half of each, so a third framework is one module
 in this package rather than an edit at every site.

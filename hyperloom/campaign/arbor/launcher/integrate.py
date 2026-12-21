@@ -219,7 +219,7 @@ def cannot_for_sources(base: dict, add: dict, now: dict | None = None) -> dict |
 
 def _sources_now(config: dict, container: str) -> dict:
     """The master's pinned sources as its container holds them at this moment: ``{name: {name, path, commit,
-    clean}}`` (arbor/slots.py ``sources``)."""
+    clean}}`` (arbor/slots/ ``sources``)."""
     from arbor import slots
 
     return {str(s.get("name")): s for s in slots.sources(config, container)}
@@ -247,7 +247,7 @@ def cannot(config: dict, session_dir, round_no: int, add: dict, now: dict | None
     command, so the candidate arm would serve libraries built from the kept sources and be measured as the
     change.
 
-    A pinned source the addition read (its ``sources``, arbor/slots.py ``sources``) is held to the round's base the
+    A pinned source the addition read (its ``sources``, arbor/slots/ ``sources``) is held to the round's base the
     same way and, with ``now``, to where the master's container holds it at this moment; the answer then names it
     as ``source``: :func:`cannot_for_sources`."""
     from arbor import slots

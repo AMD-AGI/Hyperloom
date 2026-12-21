@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The master's own small parts (arbor/master.py) that the loop's tests reach only through whole runs: what a
+"""The master's own small parts (arbor/master/) that the loop's tests reach only through whole runs: what a
 message does at a pass boundary and while a start waits for a person (``_read_inbox``, ``_while_waiting``), the
 target read from a config and compared on the first node's scale, ABORTED.md's detail for the exit record, and the
 root baseline's helpers for a bench in the campaign's container (``_as_mounted``, ``_container_bench``,
@@ -16,7 +16,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import checkpoints, conflicts, forge, inbox, master, review
+from arbor import checkpoints, forge, master
+from arbor.cli import review
+from arbor.lifecycle import conflicts
+from arbor.records import inbox
 from arbor.state import CampaignState
 
 T0 = 1_800_000_000.0

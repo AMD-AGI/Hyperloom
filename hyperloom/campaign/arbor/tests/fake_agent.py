@@ -20,7 +20,7 @@ import sys
 import types
 from typing import Any
 
-#: Every option Arbor may pass to ``ClaudeAgentOptions`` (arbor/policy/claude_loop.py ``_run_claude_once``). An SDK
+#: Every option Arbor may pass to ``ClaudeAgentOptions`` (arbor/policy/claude_loop/ ``_run_claude_once``). An SDK
 #: without some of them is made with ``FakeSDK(without=...)``: Arbor then runs the turn as an older SDK allows.
 OPTIONS = ("cwd", "allowed_tools", "permission_mode", "stderr", "add_dirs", "disallowed_tools", "setting_sources",
            "skills", "plugins", "env", "model", "hooks")

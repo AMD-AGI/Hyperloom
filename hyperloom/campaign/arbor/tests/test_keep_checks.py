@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import component, makeup
+from arbor import component
+from arbor.lifecycle import makeup
 from arbor.measure import accuracy
 from arbor.pack import render
 from arbor.pack.loader import load_campaign, validate_campaign

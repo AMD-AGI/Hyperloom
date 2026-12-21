@@ -81,7 +81,7 @@ def _stop_bench_inside(cfg: dict) -> list[int]:
 
 
 def _measures_bar(campaign) -> bool:
-    from arbor import noise
+    from arbor.measure import noise
     return noise.asked(campaign) is not None
 
 
@@ -240,7 +240,7 @@ def _root_screen(bench: _RootBench, out: Path) -> list[dict] | None:
 
 def _root_start(bench: _RootBench) -> Path:
     """Make the folder the root's files go to, say what is about to be served and benched, and give the folder."""
-    from arbor import noise
+    from arbor.measure import noise
 
     campaign, repeats = bench.campaign, bench.repeats
     out = bench.session_dir / "root_baseline"
@@ -283,7 +283,7 @@ def _say_no_screen(campaign) -> None:
 
 
 def _add_screen(bench: _RootBench, got: _RootReadings, held: list, good: list[dict], at: tuple) -> None:
-    """Add one screen of a measured bar (arbor/noise.py: each screen on a server of its own, as the gate measures a
+    """Add one screen of a measured bar (arbor/measure/noise.py: each screen on a server of its own, as the gate measures a
     candidate) to the readings: its replays, its folder, each held guard's mean and its own mean, which is said.
     ``at``: the screen's number, how many there are, and its folder."""
     k, of, where = at
@@ -303,7 +303,7 @@ def _say_root_failed(runs: list[dict], campaign) -> None:
 
 def _held_guards(meas: dict) -> list:
     """The metrics of the pack's band guards, each once, in the pack's order. Each one's metric is read over the
-    root's readings (arbor/noise.py ``guards``): a screen's mean each, or each replay when the root is served
+    root's readings (arbor/measure/noise.py ``guards``): a screen's mean each, or each replay when the root is served
     once."""
     return list(dict.fromkeys(g.get("metric") for g in meas.get("guards") or [] if "band_pct" in g and g.get("metric")))
 
@@ -327,7 +327,7 @@ def _root_into_state(state: CampaignState, bench: _RootBench, got: _RootReadings
     """Put the root's measurement into ``state``: the bar and the second axis, the root's per-request records, a
     clean serve of this node and the row's notes. The bar's value and the guards' reduction, for what is said
     after the state is saved."""
-    from arbor import noise
+    from arbor.measure import noise
     from arbor.policy import claude_loop
 
     cfg, metric = bench.cfg, bench.metric
@@ -361,7 +361,7 @@ def _say_root(bench: _RootBench, got: _RootReadings, state: CampaignState, said:
               wanted: dict | None) -> None:
     """After the state is saved: the measured bar, written and applied where every screen measured (``wanted``:
     what the campaign asked of a measured bar, or nothing), and the lines that say the root's bar and its guards."""
-    from arbor import noise
+    from arbor.measure import noise
     from arbor.policy import claude_loop
 
     campaign, session_dir, cfg, metric = bench.campaign, bench.session_dir, bench.cfg, bench.metric
@@ -417,7 +417,7 @@ def _root_baseline(campaign, state_path: Path, comp, session_dir: Path) -> None:
             _say_layout_off(campaign, layout_off, bool(_scope.own_config_off(cfg)))
             return
     meas = campaign.pack.objective.get("measurement") or {}
-    from arbor import noise
+    from arbor.measure import noise
     from arbor.pack import schema as pack_schema
     bench = replace(bench, repeats=pack_schema.bench_repeats(meas, cfg))
     out = _root_start(bench)

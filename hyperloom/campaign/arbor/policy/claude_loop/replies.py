@@ -26,7 +26,7 @@ def _note_critic(state, decision: str, reason) -> None:
     and lost, and an override's was only inside the row's ``reason``, behind words of the harness's: the row is
     where a reader asks what reviewed a KEEP and what it said. The reason is the critic's free text, and the row
     is collected and shared: a credential-shaped value in it is taken out, as from every record that leaves the
-    node (arbor/checkpoints.py ``redact``).
+    node (arbor/checkpoints/ ``redact``).
 
     It is cleaned whole and cut after: cut first, a credential that crossed the cut was left too short for its
     pattern, and most of it stayed in the row. An exception with no message is named by its type, so that the

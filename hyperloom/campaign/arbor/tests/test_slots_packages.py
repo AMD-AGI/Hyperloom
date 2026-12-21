@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Editable packages cross between the master and a slot (arbor/slots.py, arbor.host 2.82): the base carries each
+"""Editable packages cross between the master and a slot (arbor/slots/, arbor.host 2.82): the base carries each
 package's kept changes, ``prepare`` applies them in the slot's own tree, and an addition carries what the worker
 kept there. Git is real (``@host`` trees)."""
 

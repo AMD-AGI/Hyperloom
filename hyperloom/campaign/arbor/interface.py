@@ -344,7 +344,7 @@ def declared_mismatch(declared) -> str | None:
 def _contract_head() -> dict:
     """The contract's first keys: what it is, the commands, the config, the messages, the outcomes and the exits."""
     from arbor import component
-    from arbor import inbox
+    from arbor.records import inbox
     from arbor import version
     return {
         "interface": ID,
@@ -368,7 +368,8 @@ def _contract_head() -> dict:
 
 def contract() -> dict:
     """The contract, as ``interface --json`` prints it."""
-    from arbor import (commands, component, lifecycle, triggers)
+    from arbor import component, lifecycle, triggers
+    from arbor.measure import commands
 
     fired = set(triggers.FIRED)
     host_records = _host_records()

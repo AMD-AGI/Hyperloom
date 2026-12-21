@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""A kernel stretch (arbor/stretch.py): a campaign carries out a planned rewrite's stages, a few iterations at a
+"""A kernel stretch (arbor/stretch/): a campaign carries out a planned rewrite's stages, a few iterations at a
 time, by swapping its session's map for a lane and back."""
 
 from __future__ import annotations
@@ -216,7 +216,7 @@ def test_without_the_lane_a_new_map_with_no_increment_starts_fresh_as_before(tmp
 
 
 def test_a_revisit_armed_for_the_next_iteration_runs_on_the_campaign_s_map(tmp_path, monkeypatch):
-    from arbor import revisit
+    from arbor.directions import revisit
     world = root, c, s = _world(tmp_path)
     armed = {"at": 2}
     monkeypatch.setattr(revisit, "armed", lambda session, iteration=None: {"iteration": iteration}
@@ -642,7 +642,7 @@ def _to_two_reverts_under_the_bar(world, readings=(0.9, 1.3)):
 def test_a_rewrite_whose_served_kernel_is_faster_and_under_the_bar_joins_the_sub_floor_bundle(tmp_path):
     """It closed `killed` with the rewrites that lost, and its kernel, correct and in the tree behind its switch, was
     never served again. The only forged gain a long campaign kept came from a bundle of such changes."""
-    from arbor import subfloor
+    from arbor.directions import subfloor
     world = root, c, s = _world(tmp_path, subfloor_bundle_pct=2.0)
     rw = _to_two_reverts_under_the_bar(world)
     assert rw["status"] == "below_floor" and rw["closed_at"] == 7
@@ -664,7 +664,7 @@ def test_a_rewrite_whose_served_kernel_is_faster_and_under_the_bar_joins_the_sub
 def test_a_mean_reading_inside_the_noise_band_stays_out_of_the_bundle(tmp_path):
     """Two readings above the kept tree's that average inside the band are not a gain the campaign measured: a
     bundle that added them up would be due on noise."""
-    from arbor import subfloor
+    from arbor.directions import subfloor
     world = root, c, s = _world(tmp_path, subfloor_bundle_pct=2.0)
     rw = _to_two_reverts_under_the_bar(world, readings=(0.4, 0.6))
     assert rw["status"] == "below_floor", "it did not lose: it is not killed"
@@ -685,7 +685,7 @@ def test_a_mean_reading_inside_the_noise_band_stays_out_of_the_bundle(tmp_path):
 
 
 def test_without_a_bundle_such_a_rewrite_closes_below_floor_and_says_it_ends_there(tmp_path):
-    from arbor import subfloor
+    from arbor.directions import subfloor
     world = root, c, s = _world(tmp_path)
     rw = _to_two_reverts_under_the_bar(world)
     assert rw["status"] == "below_floor" and "the campaign keeps no sub-floor bundle, so it ends here" in rw["why"]
@@ -711,7 +711,7 @@ def _second(world, of, at, decision, mean):
 
 
 def _joined(tmp_path, readings=(1.6, 1.8)):
-    from arbor import subfloor
+    from arbor.directions import subfloor
     world = _world(tmp_path, subfloor_bundle_pct=4.0)
     assert _to_two_reverts_under_the_bar(world, readings=readings)["status"] == "below_floor"
     [entry] = subfloor.open_entries(world[0])
@@ -721,7 +721,7 @@ def _joined(tmp_path, readings=(1.6, 1.8)):
 def test_an_entry_follows_its_second_sample(tmp_path):
     """A reading close under the bar is queued for a second sample, and the lane's stage counts its REVERT at
     once: the rewrite joined on a sample the gate says settles nothing, and nothing touched the entry after."""
-    from arbor import subfloor
+    from arbor.directions import subfloor
     # Kept: the change is in the kept tree. Left open, the entry counted toward a bundle of what is already served.
     (tmp_path / "kept").mkdir()
     world, entry = _joined(tmp_path / "kept")
@@ -757,7 +757,7 @@ def test_an_entry_follows_its_second_sample(tmp_path):
 
 
 def test_a_revisit_s_close_carries_the_second_sample_to_the_bundle(tmp_path):
-    from arbor import revisit, subfloor
+    from arbor.directions import revisit, subfloor
     world, _ = _joined(tmp_path)
     root, _c, s = world
     s.lessons.append(_row(9, "KEEP", "WIN", "m-x.c.s5 — the switch on", booked=True,
@@ -785,7 +785,7 @@ def test_a_plan_with_no_tree_stage_ships_its_change_and_one_sample_is_said(tmp_p
     lane = {"directions": [{"id": "m-x.c.s5", "stage": "S5", "status": "below_floor",
                             "evidence": {"iterations": [6], "under_bar": [1.6], "band_pct": 1.0}}]}
     root, c, s = _world(tmp_path, subfloor_bundle_pct=4.0)
-    from arbor import subfloor
+    from arbor.directions import subfloor
     said = stretch._join_bundle(stretch.Run(c, s, root), lane, "m-x", 6)
     [entry] = subfloor.open_entries(root)
     assert "the change of m-x.c.s5, reverted at iteration 6" in entry["ships"] and "behind its switch" not in said
@@ -796,7 +796,7 @@ def test_a_rewrite_whose_booked_stage_is_stopped_after_one_reading_under_the_bar
     """S5 reads +12.34 % against a 25 % bar, the turn spends no second attempt and declares the stage stopped, and
     the item would close `killed` and the rewrite with it. The kernel is in the tree behind its switch, and the
     turn's own text calls it a sub-floor bundle member. A stop after such a reading files it."""
-    from arbor import subfloor
+    from arbor.directions import subfloor
     from arbor.tests.test_stages import SERVED_ON
     world = root, c, s = _world(tmp_path, subfloor_bundle_pct=25.0)
     d.advance(c, s, root)

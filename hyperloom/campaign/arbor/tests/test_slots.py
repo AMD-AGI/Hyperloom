@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The worker slots (arbor/slots.py): the slots a config's ``workers`` block gives, the config each dealt order's
+"""The worker slots (arbor/slots/): the slots a config's ``workers`` block gives, the config each dealt order's
 worker runs from, and the trees that cross between the master's workspace and a slot's. Git is real (``@host``
 workspaces, each a copy of one image)."""
 
@@ -157,7 +157,7 @@ def test_the_reserve_is_one_ab_a_slot_unless_the_config_states_it():
     one or two A/Bs of a short bench and for none of a long one, and the round found out after its workers ran."""
     from types import SimpleNamespace
 
-    from arbor import rounds
+    from arbor.launcher import rounds
 
     two = {**CONFIG, "workers": {"count": 2}}
     ab = 60.0 * rounds.KNOBS["round_ab_minutes"]

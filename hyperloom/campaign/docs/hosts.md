@@ -179,7 +179,7 @@ the file it gives Arbor as `component.profile`, `{"unit": "percent", "shares": {
 - **Kernel names map too,** for a host whose profile has no op decomposition (MB's profile of a
   graph-captured run gives kernel shares): hipBLASLt's `Cijk_` GEMMs, vLLM's
   `wvSplitK`, `reshape_and_cache` and `_fwd_kernel` are placed as well; copies and memcpys are not.
-- **Each is framed by a hand-written serving roadmap** (`arbor/mapgen.py`), its title naming the gap
+- **Each is framed by a hand-written serving roadmap** (`arbor/directions/mapgen.py`), its title naming the gap
   that roadmap names, model-independent.
 - **Rank** follows the family's share, largest first. **Ceiling** is its Amdahl ceiling, the most
   the run could gain with the family's time at zero. A family under `--min-share` percent is left
@@ -483,7 +483,7 @@ schemas, the exit table and the timing are the contract, `interface.md` (`python
   (`interface.md`): read `outcome`, not the code alone.
 - **Why it never started:** `<session>/refused.json` and `component_refused.json`, the same record,
   `{schema, reasons, ts, arbor}`, written before every exit 2 whose config names a session.
-- **The lifecycle:** `<session>/lifecycle.jsonl`, one JSON object a line (`arbor/lifecycle.py`). It
+- **The lifecycle:** `<session>/lifecycle.jsonl`, one JSON object a line (`arbor/lifecycle/__init__.py`). It
   is the feed a host follows for where the session is.
   - **Its watermark:** each entry's `seq`, its line number from 1 (`arbor.host` 2.6). Keep the last you read, and read
     the lines after it.

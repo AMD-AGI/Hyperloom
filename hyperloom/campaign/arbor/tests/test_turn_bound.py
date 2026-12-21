@@ -16,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from arbor import account, component, inbox, interface, lifecycle
+from arbor import component, interface, lifecycle
+from arbor.records import account, inbox
 from arbor.execute import turns
 from arbor.policy import claude_loop
 from arbor.tests.fake_agent import FakeSDK, Msg, error_result, init
@@ -499,7 +500,7 @@ def test_a_third_turn_holds_the_notes_of_both_ended_turns_and_the_last_words_of_
                            envelope=inbox.Envelope(msg_id=f"n{n}", sender="host"))
                 try:
                     await asyncio.sleep(LONG_S)
-                finally:      # what the real turn's meter writes as the turn is cut (arbor/turn_metrics.py)
+                finally:      # what the real turn's meter writes as the turn is cut (arbor/records/turn_metrics.py)
                     _line(session, 1, "agent", account.CUT, f"turn {n} got as far as step {n}")
         return await fake(prompt, cwd, allowed_tools, label=label, asks=asks)
 
@@ -868,7 +869,7 @@ def test_a_host_s_deadline_nearer_than_the_bound_is_not_the_phase_s_cap_and_says
 
 
 def test_arbor_check_gives_the_key_s_warnings_before_a_start_standalone_and_under_a_host(tmp_path, monkeypatch):
-    from arbor import check
+    from arbor.cli import check
     cfg, session, ws = world(tmp_path)
 
     def warned() -> list[str]:

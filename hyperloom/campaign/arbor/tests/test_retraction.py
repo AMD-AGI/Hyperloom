@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""A KEEP the campaign's own agent later finds invalid, taken back (arbor/retraction.py)."""
+"""A KEEP the campaign's own agent later finds invalid, taken back (arbor/records/retraction.py)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import component, ledger, master, retraction
+from arbor import component, master
+from arbor.knowledge import ledger
+from arbor.records import retraction
 from arbor.execute import kept
 from arbor.execute.workspace import HOST
 from arbor.state import CampaignState

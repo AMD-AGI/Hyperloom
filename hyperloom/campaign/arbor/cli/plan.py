@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """What a campaign does before its first iteration, read from its pack and config: the plan a person approves.
 
-A new session stops at the review gate before anything runs (arbor/review.py). The gate showed what the campaign is:
+A new session stops at the review gate before anything runs (arbor/cli/review.py). The gate showed what the campaign is:
 its goal, its bar, its rules, its skills. It did not show what happens next: which steps gather what, which of them
 serve the model and profile it on the GPUs, what each writes, and how long each may take. That is the plan.
 
@@ -150,7 +150,8 @@ def _bounds(campaign) -> dict:
         except Exception:  # a bound that cannot be read is not shown; the start reports the config
             log.debug("a turn's bound was not read for the plan", exc_info=True)
             turns[phase] = None
-    from arbor import noise, rounds
+    from arbor.launcher import rounds
+    from arbor.measure import noise
     return {"mode": campaign.mode,
             "bar": noise.describe(campaign),
             "round_ab_minutes": (round(rounds.ab_minutes(campaign, "target"), 1)
@@ -164,7 +165,7 @@ def _bounds(campaign) -> dict:
 
 
 def _lane(campaign, session_dir, deals: bool | None = None) -> dict | None:
-    """The kernel lane, when the campaign's policy turns it on (arbor/stretch.py ``plan``). ``deals``: whether the
+    """The kernel lane, when the campaign's policy turns it on (arbor/stretch/ ``plan``). ``deals``: whether the
     run's master deals its map to workers (``--split workers``), where a pack's lane does not run."""
     from arbor import stretch
     try:
@@ -261,7 +262,8 @@ class How:
 def of(campaign, arbor_root, session_dir, how: How | None = None) -> dict:
     """The plan of ``campaign`` before its first iteration (``FIELDS``). ``how``: what the caller knows of the run
     (``How``); a run's own plan gives none."""
-    from arbor import component, directions, makeup, profile_gate
+    from arbor import component, directions, profile_gate
+    from arbor.lifecycle import makeup
 
     review_gate, runs_under, deals = dataclasses.astuple(how or How())
     config = campaign.config

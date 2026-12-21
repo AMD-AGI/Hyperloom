@@ -603,7 +603,7 @@ def _fake_iterations(monkeypatch, ran: list, wall_s: float | None = None):
         ran.append(iteration)
         return {"decision": "REVERT", "change": "x", "metric": None}
     monkeypatch.setattr("arbor.driver.run_iteration", fake)
-    # The root's bar (arbor/master.py) is a measurement too: none with stub iterations, and no server is booted.
+    # The root's bar (arbor/master/) is a measurement too: none with stub iterations, and no server is booted.
     monkeypatch.setattr("arbor.master._root_baseline", lambda *a, **k: None)
 
 
@@ -676,7 +676,7 @@ def test_a_stop_file_is_done(tmp_path, monkeypatch):
 
 
 def test_a_retraction_that_could_not_be_made_ends_the_run_naming_its_finding(tmp_path, monkeypatch):
-    from arbor import retraction
+    from arbor.records import retraction
     ran: list = []
     _fake_iterations(monkeypatch, ran)
     cfg, _, session, _ = _world(tmp_path)
@@ -713,7 +713,7 @@ def test_standalone_writes_no_component_files(tmp_path, monkeypatch):
 # ── the target and round ends: off, the host gates and merges ─────────────────
 
 def test_the_round_end_hook_is_off_whatever_the_env_and_the_config_say(tmp_path, monkeypatch):
-    from arbor import rounds
+    from arbor.launcher import rounds
     from arbor.tests.test_directions import _campaign
     monkeypatch.setenv(rounds.ENV_HOOK, "echo ab")
     c = _campaign(tmp_path)
@@ -725,7 +725,7 @@ def test_the_round_end_hook_is_off_whatever_the_env_and_the_config_say(tmp_path,
 
 def test_an_explored_map_goes_straight_to_its_update_round(tmp_path, monkeypatch):
     from arbor import directions as d
-    from arbor import rounds
+    from arbor.launcher import rounds
     from arbor.tests.test_directions import _campaign, _state
     from arbor.tests.test_rounds import _close_all, _mapped
     monkeypatch.delenv(rounds.ENV_HOOK, raising=False)
@@ -738,7 +738,7 @@ def test_an_explored_map_goes_straight_to_its_update_round(tmp_path, monkeypatch
 
 
 def test_a_reached_target_and_a_pending_round_end_are_not_read(tmp_path, monkeypatch, capsys):
-    from arbor import rounds
+    from arbor.launcher import rounds
     ran: list = []
     _fake_iterations(monkeypatch, ran)
     monkeypatch.setenv(rounds.ENV_HOOK, "false")

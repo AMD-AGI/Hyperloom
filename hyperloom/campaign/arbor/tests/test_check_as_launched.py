@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from arbor import check, driver
+from arbor import driver
+from arbor.cli import check
 from arbor.execute import workspace
 from arbor.launcher import prepare, run
 from arbor.tests.test_component_mode import _git, _world

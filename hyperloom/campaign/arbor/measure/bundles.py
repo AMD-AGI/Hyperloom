@@ -26,7 +26,7 @@ cannot be read off the live server (no capture) is NOT_MEASURED too, because
 
 from __future__ import annotations
 
-from arbor import knobs
+from arbor.measure import knobs
 from arbor.measure.armcheck import same_value
 
 

@@ -4,7 +4,7 @@
 
 Initializes if needed, then loops: policy picks a candidate, harness gates it.
 State persists across iterations via session.json. Stop conditions: target,
-time budget, STOP file, max iterations. With a round-end A/B hook (arbor/rounds.py)
+time budget, STOP file, max iterations. With a round-end A/B hook (arbor/launcher/rounds.py)
 the target is not a stop: it ends the round, like an explored map does.
 
 In component mode (arbor/component.py, docs/component-mode.md) a host owns the
@@ -17,9 +17,9 @@ that fired ``session_start``, a rolling hand-off's and a host's SIGTERM's includ
 A session is a master and its workers. Each
 pass is one side's (arbor/roles.py):
 
-- the master's (arbor/master.py): the setup, the map's and the update round's
+- the master's (arbor/master/): the setup, the map's and the update round's
   passes, a round end, and the campaign's end;
-- a worker's (arbor/worker.py): the passes in which the map is active. A worker's
+- a worker's (arbor/launcher/worker.py): the passes in which the map is active. A worker's
   stretch starts with a work order and ends with a report, both in the session.
 
 Three commands run them, over one loop (``_loop``):
@@ -28,7 +28,7 @@ Three commands run them, over one loop (``_loop``):
   commands below in turn instead, each a process of its own; ``--split workers``
   runs the master, then several workers at once, each in a session and a slot of
   its own: under Arbor's launcher (arbor/launcher/round.py), or in this process
-  with ``ARBOR_STANDALONE=1`` (arbor/dealer.py);
+  with ``ARBOR_STANDALONE=1`` (arbor/launcher/dealer.py);
 - ``arbor master --config``: the master's passes, until a work order is ready or
   the campaign ends;
 - ``arbor worker --order``: one worker's stretch, until its report is written.
@@ -53,8 +53,12 @@ from pathlib import Path
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(line_buffering=True)
 
-from arbor import (checkpoints, component, conflicts, decisions, lifecycle, master, objective, retraction, review,
-                   revisit, roles, row_metrics, triggers, worker)
+from arbor import checkpoints, component, lifecycle, master, objective, roles, triggers
+from arbor.cli import review
+from arbor.directions import revisit
+from arbor.launcher import worker
+from arbor.lifecycle import conflicts
+from arbor.records import decisions, retraction, row_metrics
 from arbor.execute import flag_keeps, kept
 from arbor.execute.workspace import recover_orphaned_commit
 from arbor.master import (  # noqa: F401 - their old home, which callers and tests import from
@@ -107,7 +111,7 @@ def _iteration_runner(campaign, session_dir=None):
     if name == policies.LOOP:
         return run_iteration
     wrong = policies.refusal(config)
-    if wrong:                       # the start refuses it first (arbor/master.py); this is for a caller that did not
+    if wrong:                       # the start refuses it first (arbor/master/); this is for a caller that did not
         raise ValueError(wrong)
     policy = importlib.import_module(policies.POLICIES[name])
     return policy.run_iteration if policy.ready(config, session_dir) else run_iteration
@@ -147,7 +151,7 @@ def main(argv: list[str] | None = None, command=None) -> int:
             guard.abort()
         raise
     finally:
-        # The session lock (arbor/checkpoints.py) and a standalone run's guard (its heartbeat and SIGTERM handler), let
+        # The session lock (arbor/checkpoints/) and a standalone run's guard (its heartbeat and SIGTERM handler), let
         # go when the command ends: in its own process the exit would, and a caller that runs commands in its process
         # (the tests, a host's in-process run) starts the next.
         from arbor import checkpoints
@@ -239,14 +243,14 @@ def _add_shared_flags(parser: argparse.ArgumentParser, prog: str) -> None:
         gate = parser.add_mutually_exclusive_group()
         gate.add_argument("--review-gate", dest="review_gate", action=_STORE_TRUE, default=None,
                           help="a fresh session waits for a human's approval before it runs "
-                               "anything (the default; arbor/review.py)")
+                               "anything (the default; arbor/cli/review.py)")
         gate.add_argument("--no-review-gate", dest="review_gate", action="store_false",
                           help=f"start without the review (also {review.ENV}=0, or "
                                f"\"review_gate\": false in the config)")
     parser.add_argument("--skill-conflicts", choices=conflicts.POLICIES, default=None,
                         help="two loaded skills that write the same thing: pause for a person to decide (the "
                              "default), or merge them with an agent, without a pause (also "
-                             f"{conflicts.ENV}, or \"skill_conflicts\" in the config; arbor/conflicts.py)")
+                             f"{conflicts.ENV}, or \"skill_conflicts\" in the config; arbor/lifecycle/conflicts.py)")
 
 
 def parser(prog: str = _RUN_PROG) -> argparse.ArgumentParser:
@@ -305,7 +309,7 @@ def _loop(s: master.Session, stretch: worker.Stretch, sides: tuple[str, ...] = B
 
 
 def _checkpoint(s: master.Session) -> None:
-    """The session's checkpoint at this pass boundary (arbor/checkpoints.py); never fails the run."""
+    """The session's checkpoint at this pass boundary (arbor/checkpoints/); never fails the run."""
     from arbor import checkpoints
 
     try:
@@ -318,7 +322,7 @@ def _checkpoint(s: master.Session) -> None:
 
 def _pause(s: master.Session) -> None:
     """``arbor pause`` at this boundary: the server stopped, the tree checked committed, the checkpoint pause-NNNN
-    written, ``paused.json`` recorded (arbor/checkpoints.py)."""
+    written, ``paused.json`` recorded (arbor/checkpoints/)."""
     from arbor import checkpoints
     from arbor.policy import claude_loop
 
@@ -410,7 +414,7 @@ def _main(argv: list[str] | None, held: dict) -> int:
     if args.split == "processes":
         return _split(argv, args)
     if args.split == _SPLIT_WORKERS:                 # in this process: ARBOR_STANDALONE=1, or the older rolling
-        from arbor import dealer
+        from arbor.launcher import dealer
         return dealer.run(argv, args)
     s = master.prepare(args, held)
     if not isinstance(s, master.Session):
@@ -478,7 +482,7 @@ def _master(argv: list[str] | None, held: dict) -> int:
     args = _parse(argv, "arbor master")
     if args.delivered:
         # Refused before the session is touched, so a refusal is a start's: refused.json, exit 2.
-        from arbor import intake
+        from arbor.launcher import intake
         try:
             raw = json.loads(Path(args.config).read_text(encoding=_UTF8))
             session_dir = master.session_of(args.config)
@@ -512,7 +516,7 @@ def _master(argv: list[str] | None, held: dict) -> int:
         if args.deal:
             # A dealt round is kept under a number the session counts, not under the map's round: a map round
             # that is dealt a second time (a direction was left open) is a new round, with a base of its own.
-            from arbor import intake
+            from arbor.launcher import intake
             dealt = intake.next_round(s.session_dir)
         stretch.start(step.state, dealt)
         return master.hand_over(s, roles.ORDERED, s.session_dir / roles.ORDER_FILE)
@@ -522,13 +526,14 @@ def _master(argv: list[str] | None, held: dict) -> int:
 
 def _take_in(s: master.Session, path) -> int | None:
     """``arbor master --delivered FILE``: the round a launcher dealt, taken into the session before any pass
-    (arbor/intake.py ``take``). None when it is taken in and the master goes on to its passes. Else the command's
+    (arbor/launcher/intake.py ``take``). None when it is taken in and the master goes on to its passes. Else the command's
     exit code: the integration does not fit before a job's hand-off time, so the round stays pending and the run
     ends ``handed_off``, the exit record naming the round and its deliveries for the next start; or the integration
     could not put the master's tree back, and the run is ``aborted``; or this is the third round in a row whose
     workers left no report, and the run is ``aborted`` with the cause ``workers_unreported``. At the campaign's own
     deadline the integration is begun with the time that is left."""
-    from arbor import intake, slots
+    from arbor import slots
+    from arbor.launcher import intake
 
     raw = s.campaign.config
     try:
@@ -777,7 +782,7 @@ def _keep_traceback(session_dir: Path) -> None:
 
 
 def _words(error: BaseException) -> str:
-    """An error's kind and words, as a line or a record may hold them: redacted (arbor/checkpoints.py)."""
+    """An error's kind and words, as a line or a record may hold them: redacted (arbor/checkpoints/)."""
     return checkpoints.redact(f"{type(error).__name__}: {error}")
 
 
@@ -841,7 +846,7 @@ def _tree_before_pass(s: master.Session, iteration: int, state: CampaignState) -
         recover_orphaned_commit(container, workspace, state.iteration)
         # The tree now is the kept one (arbor/execute/kept.py): what the harness committed since the last pass (an
         # integration of the workers' KEEPs) is kept too, and an iteration the session never kept goes. A retraction
-        # the last run cut before booking it is finished first (arbor/retraction.py ``repair``).
+        # the last run cut before booking it is finished first (arbor/records/retraction.py ``repair``).
         try:
             retraction.repair(retraction.Run(state, campaign, container=container, workspace=workspace,
                                              session_dir=session_dir),
@@ -888,7 +893,7 @@ def _after_verdict(s: master.Session, iteration: int, result: dict) -> None:
         except Exception as exc:   # bookkeeping must not cost the verdict
             log.debug("the kept tree was not restored or recorded after a pass", exc_info=True)
             print(f"[arbor] WARNING: the kept tree was not restored or recorded: {exc}")
-    # A revisit's verdict on the change it measured again (arbor/revisit.py).
+    # A revisit's verdict on the change it measured again (arbor/directions/revisit.py).
     try:
         closed = revisit.close(session_dir, iteration, result)
         if closed:
@@ -943,8 +948,8 @@ def _close_pass(s: master.Session, iteration: int, t_iter: float, guard) -> None
     _between(guard)
     state = CampaignState.load(s.state_path)
     # The pass's rows are saved and final: the kept point and the revisit have had them. The choices its turns
-    # declared are written beside what came of them (arbor/decisions.py), and what was booked is written to the
-    # session's metrics (arbor/row_metrics.py), each once.
+    # declared are written beside what came of them (arbor/records/decisions.py), and what was booked is written to the
+    # session's metrics (arbor/records/row_metrics.py), each once.
     decisions.book_saved(session_dir)
     row_metrics.emit_rows(session_dir)
     if roll:
@@ -966,7 +971,7 @@ def _close_pass(s: master.Session, iteration: int, t_iter: float, guard) -> None
 
 
 def _run_pass(s: master.Session, iteration: int, state: CampaignState) -> str:
-    """One pass, the master's or a worker's: an iteration (arbor/policy/claude_loop.py) and its bookkeeping.
+    """One pass, the master's or a worker's: an iteration (arbor/policy/claude_loop/) and its bookkeeping.
 
     "next" after its cooldown; "again" when the map stopped the campaign or ended its round before the agent ran;
     "exit" on an interrupt or an abort."""
@@ -989,8 +994,8 @@ def _run_pass(s: master.Session, iteration: int, state: CampaignState) -> str:
         _after_verdict(s, iteration, result)
         if result.get("decision") in ("STOPPED", "ROUND_END", "SKIPPED", "HANDED_BACK"):
             # The map stopped the campaign, or ended its round, before the agent
-            # ran (arbor/directions.py), or a revisit's change no longer applied
-            # (arbor/revisit.py), or a host's share is worked out (--exit-at-handover): no iteration to time; the
+            # ran (arbor/directions/), or a revisit's change no longer applied
+            # (arbor/directions/revisit.py), or a host's share is worked out (--exit-at-handover): no iteration to time; the
             # loop's STOP check exits, its round-end check runs the A/B, the next revisit arms, or the worker hands
             # its share back.
             return "again"

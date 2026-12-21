@@ -105,7 +105,7 @@ def _arbor(name: str):
 
 
 def check_items(path: str) -> dict:
-    """A kernel plan's `ITEMS:` block, as a lane reads it (arbor/stages.py)."""
+    """A kernel plan's `ITEMS:` block, as a lane reads it (arbor/stages/)."""
     row = {"part": "plan items (ITEMS:)", "file": path, "ok": True}
     stages = _arbor("stages")
     if stages is None:
@@ -124,7 +124,7 @@ def check_items(path: str) -> dict:
 
 
 def check_map(path: str, required: bool) -> dict:
-    """Part 11's `## Map` line, as an Arbor campaign reads it (arbor/directions.py)."""
+    """Part 11's `## Map` line, as an Arbor campaign reads it (arbor/directions/)."""
     row = {"part": "map (DIRECTIONS:)", "file": path or "11*.md", "ok": not required}
     if not path or not os.path.isfile(path):
         row["why"] = "no part 11"

@@ -331,7 +331,8 @@ def test_a_dropped_round_is_dealt_again_and_its_old_orders_are_not_delivered(mon
     assert record["drops"][0]["by"] == "someone" and record["delivered"] == again
     marked = json.loads((world.session / "workers" / "o-d1" / "dropped.json").read_text())
     assert (marked["round"], marked["by"]) == (1, "someone"), "the order's own folder says a person dropped it"
-    from arbor import interface, intake
+    from arbor import interface
+    from arbor.launcher import intake
     assert interface.check_record("dropped", marked) == [] and marked["order"] == "o-d1"
     assert intake.dropped(world.session, "o-d1", 1) == marked, "as the master reads it"
     assert not (world.session / "workers" / "o-d1.2" / "dropped.json").exists()

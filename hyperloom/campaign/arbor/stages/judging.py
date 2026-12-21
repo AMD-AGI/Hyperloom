@@ -186,7 +186,7 @@ def under_bar(attempts: list[dict]) -> list[float] | None:
 def under_bar_band(attempts: list[dict]) -> float | None:
     """The noise band those readings were taken against, in %: the widest of the failed attempts' rows, or None
     when no row said one. A mean reading inside it is not a gain the campaign measured, and neither is one with
-    no band to compare it with (arbor/stretch.py)."""
+    no band to compare it with (arbor/stretch/)."""
     bands = [(a.get("under_bar") or {}).get("band_pct") for a in attempts or [] if a.get("harness") == _FAIL]
     bands = [float(b) for b in bands if _num(b) and b >= 0]
     return max(bands) if bands else None

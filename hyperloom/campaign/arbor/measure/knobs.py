@@ -22,7 +22,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-CATALOG = Path(__file__).resolve().parent.parent / ".claude" / "skills" / "serving-playbook" / "knobs.json"
+CATALOG = Path(__file__).resolve().parent.parent.parent / ".claude" / "skills" / "serving-playbook" / "knobs.json"
 
 
 @lru_cache(maxsize=4)

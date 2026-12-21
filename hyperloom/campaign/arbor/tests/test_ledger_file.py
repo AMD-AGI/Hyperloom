@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The ledger's file (arbor/ledger.py): what ``append`` writes, ``load`` reads back, record by record, and what a
+"""The ledger's file (arbor/knowledge/ledger.py): what ``append`` writes, ``load`` reads back, record by record, and what a
 crash in the middle of an append leaves. test_ledger.py holds the records' rules; this file holds the file."""
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ import json
 
 import pytest
 
-from arbor import ledger
-from arbor.ledger import Finding
+from arbor.knowledge import ledger
+from arbor.knowledge.ledger import Finding
 
 
 def _record(kind: str, n: int, **kw) -> Finding:

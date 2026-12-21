@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""A checkpoint write cut at each of its steps (arbor/checkpoints.py ``write``): whatever step the process dies at, the
+"""A checkpoint write cut at each of its steps (arbor/checkpoints/ ``write``): whatever step the process dies at, the
 checkpoint the session names (``LATEST``) is whole, every manifest under a real name is whole, and the next write goes
 on as if nothing happened.
 

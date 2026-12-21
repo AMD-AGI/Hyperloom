@@ -95,7 +95,7 @@ def _iter_demoted(it: _Iter, edited: _Edited) -> str:
             file=sys.stderr, flush=True,
         )
         claim_class = "B"
-    from arbor import subfloor
+    from arbor.directions import subfloor
     if (claim_class == _PROBE and subfloor.due(session_dir_p, campaign, state)
             and not _directions.waives_learn_cap(map_doc, campaign, state)):
         print(f"[arbor] PROBE declared but the sub-floor bundle is due "
@@ -360,7 +360,7 @@ def _iter_admit(it: _Iter, edited: _Edited, trees_changed: list[str]) -> dict | 
     change that claims the metric and serves nothing new (``_iter_unserved``); and a document, whose validators
     the harness runs (``_iter_document``) before the judge. The iteration's result where it ends in one of them.
     Else None, once the sub-floor ideas the turn says it served are marked."""
-    from arbor import subfloor
+    from arbor.directions import subfloor
 
     campaign, workspace, iter_dir = it.campaign, it.workspace, it.iter_dir
     session_dir_p, iteration, iter_start_ts, scope = it.session_dir_p, it.iteration, it.iter_start_ts, it.scope

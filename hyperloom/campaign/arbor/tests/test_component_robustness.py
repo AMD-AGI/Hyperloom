@@ -182,7 +182,7 @@ def test_the_root_is_not_measured_where_it_cannot_or_need_not_be(tmp_path: Path,
 
 def test_a_root_that_was_not_measured_says_the_kernel_lane_waits_when_the_lane_is_on(tmp_path: Path, monkeypatch,
                                                                                         capsys) -> None:
-    # No stretch starts while the session has no bar (arbor/stretch.py ``has_bar``). The start's own line on the lane
+    # No stretch starts while the session has no bar (arbor/stretch/ ``has_bar``). The start's own line on the lane
     # is printed before the root is measured, so the line that says the root was not measured carries it.
     waits = "iteration 1's measurement is the bar; the kernel lane waits for that measurement"
     off = _campaign(tmp_path / "off", component={"bench_command": "true {out} {port}"}, bench_script="unused")

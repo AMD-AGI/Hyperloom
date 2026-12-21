@@ -10,7 +10,7 @@ dealing, kept for one release behind ``ARBOR_STANDALONE=1``.
 **A round:**
 1. **The master maps** (``arbor master --deal``): the setup, the dossier, the map, which it starts itself. It exits
    ``ordered``, its work order listing the map's open directions.
-2. **Dealing:** each free slot (arbor/slots.py) gets an order of a few open directions (``roles.deal``: by rank, as
+2. **Dealing:** each free slot (arbor/slots/) gets an order of a few open directions (``roles.deal``: by rank, as
    their dependencies allow, none a running worker holds). The slot's workspace is reset to the round's base first.
 3. **The workers run at once,** each ``arbor worker --order W --config C`` in a session of its own, its output in
    ``<session>/workers/<order>/worker.log``. Its budget ends the integration's reserve before the run's. No order
@@ -23,12 +23,12 @@ dealing, kept for one release behind ``ARBOR_STANDALONE=1``.
    on one that was: it is closed ``killed``, saying so, and the next map may bring it back. One whose worker exited
    without a report stays open: a worker that died settled nothing. When the time left is the reserve, they all stay
    open: the master ends the campaign instead of a round.
-6. **Integration** (arbor/integrate.py): the additions by rank, each A/B'd on this node against the tree so far.
+6. **Integration** (arbor/launcher/integrate.py): the additions by rank, each A/B'd on this node against the tree so far.
 7. **The round's report** answers the master's order (``worker_report.json`` in its session), so its next command takes
    the map on: the update round, then the next round.
 
 Each worker's stretch is a NOTE in the master's session, at an iteration of its own, and each measured addition a KEEP
-or a REVERT (arbor/integrate.py): the round's record (``directions._close_round``) counts both.
+or a REVERT (arbor/launcher/integrate.py): the round's record (``directions._close_round``) counts both.
 
 A SIGTERM goes on to every running command; nothing starts after it, and the round is not integrated.
 """
@@ -45,7 +45,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from arbor import component, intake, integrate, roles, slots
+from arbor import component, roles, slots
+from arbor.launcher import intake, integrate
 
 #: Named so because functions here have a ``log`` of their own (a worker's log file).
 _logger = logging.getLogger(__name__)

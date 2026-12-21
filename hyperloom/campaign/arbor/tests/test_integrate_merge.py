@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""One worker's addition merged onto the master's tree (arbor/integrate.py ``merge``), on an ``@host`` workspace: a
+"""One worker's addition merged onto the master's tree (arbor/launcher/integrate.py ``merge``), on an ``@host`` workspace: a
 patch that applies and flags that agree are committed; a patch that does not apply, or flags that clash, are refused
 with what clashed, and the master's tree is left exactly as it was, clean. test_integrate.py runs the whole
 integration with its A/B; a merge that refused without putting the tree back, or merged a flag clash, still passed it
@@ -13,7 +13,7 @@ import subprocess
 
 import pytest
 
-from arbor import integrate
+from arbor.launcher import integrate
 from arbor.execute import workspace as ws
 from arbor.execute.workspace import HOST
 

@@ -117,7 +117,7 @@ def resolve_deadline(config, session_dir, now: float | None = None) -> dict:
     first = _first_start(session, rec, now)
     deadline, source = _config_deadline(config, b, first)
     config_deadline = deadline
-    # A host's deadline message (arbor/inbox.py, ``move_deadline``) holds across a restart while the config's own
+    # A host's deadline message (arbor/records/inbox.py, ``move_deadline``) holds across a restart while the config's own
     # deadline is the one it moved; a config that names another deadline since wins.
     moved = _moved_by_message(rec, config_deadline)
     if moved:
@@ -140,7 +140,7 @@ def resolve_deadline(config, session_dir, now: float | None = None) -> dict:
 
 
 def move_deadline(session_dir, epoch: float, by: str, now: float | None = None) -> dict:
-    """A host's ``deadline`` message (arbor/inbox.py): the run's deadline is ``epoch`` from now on, in component.json,
+    """A host's ``deadline`` message (arbor/records/inbox.py): the run's deadline is ``epoch`` from now on, in component.json,
     where every phase cap reads it; ``resolve_deadline`` keeps it across a restart until the config's own deadline
     changes. The record."""
     session = Path(session_dir)

@@ -3,7 +3,7 @@
 """A KEEP the campaign's own agent later finds invalid, taken back.
 
 The agent says so in its ledger: a ``FACT`` or ``DEAD_END`` whose ``retracts`` names the KEEP's
-iteration (arbor/ledger.py). After the iteration that wrote it, :func:`after_iteration`:
+iteration (arbor/knowledge/ledger.py). After the iteration that wrote it, :func:`after_iteration`:
 
 1. reverts that iteration's ``iter-N:`` commits in the workspace, as a REVERT verdict reverts its
    own, so the tree's history says ``Revert "iter-N: ..."`` (:func:`revert`);
@@ -18,7 +18,7 @@ No gate measures the reverted tree: a retraction is slower by construction. A ho
 errors and consistency, not for speed. A revert that does not apply, such as
 when a later KEEP builds on the change, leaves the tree as it was and writes :data:`CONFLICT_FILE`.
 The loop then ends the run with :data:`CONFLICT_REASON`, the file's first line as its detail
-(arbor/master.py). Remove the file to run the campaign on.
+(arbor/master/). Remove the file to run the campaign on.
 
 A run cut between the first step and the row's save is finished at the next start, before the kept
 tree is read (:func:`repair`): the revert commit is the durable mark, and each step runs once.
@@ -32,7 +32,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from arbor import component, ledger, rebaseline
+from arbor import component
+from arbor.knowledge import ledger
+from arbor.measure import rebaseline
 
 _logger = logging.getLogger(__name__)
 
@@ -45,7 +47,7 @@ CONFLICT_FILE = "RETRACTION_CONFLICT.md"
 CONFLICT_REASON = "retraction_conflict"
 # The ledger types that can retract: settled ones, not beliefs (ASSUMPTION) or gaps (UNKNOWN).
 RETRACTING_TYPES = ("FACT", "DEAD_END")
-# Rows that set the bar outright rather than ratchet it (arbor/state.py, arbor/rebaseline.py).
+# Rows that set the bar outright rather than ratchet it (arbor/state.py, arbor/measure/rebaseline.py).
 _SETS_BAR = ("BASELINE", "REBASELINE", "ROUND_AB")
 
 
@@ -147,7 +149,7 @@ def bar_before(lessons, iteration: int, direction: str = _MAXIMIZE,
     The rows before that KEEP are replayed as CampaignState ratchets them: a BASELINE, REBASELINE or
     ROUND_AB sets the bar, a KEEP that is no frontier trade and no retraction moves it, and a KEEP
     retracted since does not count. Each reading goes onto the campaign's first node's scale first
-    (arbor/rebaseline.py), so the nodes a rolling campaign moved across compare. ``(None, None)``
+    (arbor/measure/rebaseline.py), so the nodes a rolling campaign moved across compare. ``(None, None)``
     when the KEEP is not on record, or a round end's A/B came after it: that A/B measured a tree
     holding the retracted change, and started the scale again.
     """

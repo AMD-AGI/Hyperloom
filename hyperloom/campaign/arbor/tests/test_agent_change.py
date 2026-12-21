@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""How the harness reads what an iteration changed (arbor/policy/claude_loop.py), on real git in @host temporary
+"""How the harness reads what an iteration changed (arbor/policy/claude_loop/), on real git in @host temporary
 repositories and stand-ins for the server: what of the served tree a commit changed (``_served_change``), its
 weights' precision (``_weight_precision_changes``), the switch check's own steps at a KEEP (``_check_switches``,
 with the switch module's readings given), the host's bench run detached (``_host_bench_steps``), the KV trace kept

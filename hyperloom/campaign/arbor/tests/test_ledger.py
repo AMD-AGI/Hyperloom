@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import json
 
-from arbor import ledger
-from arbor.ledger import Finding
+from arbor.knowledge import ledger
+from arbor.knowledge.ledger import Finding
 
 
 def test_roundtrip_append_and_load(tmp_path):

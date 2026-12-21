@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 """Two loaded skills that write the same thing, or say they overlap: detected, recorded, decided by a person (one side,
-or an agent's merge) or merged without a pause, refused under a host, and applied to the session (arbor/conflicts.py)."""
+or an agent's merge) or merged without a pause, refused under a host, and applied to the session (arbor/lifecycle/conflicts.py)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import yaml
 
-from arbor import chapters, conflicts, lifecycle, skillcheck
+from arbor import chapters, lifecycle, skillcheck
+from arbor.lifecycle import conflicts
 from arbor.pack import load_pack, validate_pack
 from arbor.tests.test_lifecycle import _family, _flat, _pack, _run_skill
 

@@ -161,7 +161,7 @@ def test_a_standalone_campaign_runs_its_top_level_callbacks_at_the_event(tmp_pat
 
 
 def test_a_callback_takes_a_declared_shell_line_and_its_placeholders_are_filled(tmp_path):
-    """arbor.host 2.11 (arbor/commands.py): a shell line declared as one runs under bash; {event}, {session} and
+    """arbor.host 2.11 (arbor/measure/commands.py): a shell line declared as one runs under bash; {event}, {session} and
     {seq} are filled, any other braces kept, as in every launcher's command."""
     session = tmp_path / "session"
     config = {"callbacks": {"keep": [{"shell": "notify {event} {seq} >> {session}/n.log; echo '{\"a\": 1}'"},

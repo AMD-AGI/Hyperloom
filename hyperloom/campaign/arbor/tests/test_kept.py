@@ -269,7 +269,7 @@ def test_a_host_s_tree_and_a_session_with_nothing_to_compare_start_as_before(tmp
 
 
 def test_arbor_check_says_what_a_start_would_refuse(tmp_path):
-    from arbor import check
+    from arbor.cli import check
     from arbor.tests.test_component_mode import _world as _standalone
 
     cfg, _root, session, _ws = _standalone(tmp_path, mode=None, component=None)

@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The inbox, as ``arbor.host`` 2.5 says (arbor/inbox.py): a message per file, ``arbor send`` to write one, each
+"""The inbox, as ``arbor.host`` 2.5 says (arbor/records/inbox.py): a message per file, ``arbor send`` to write one, each
 answered by a ``message`` event; a stop and a pause through their aliases at the next boundary; a cancel, an expired
 message, a duplicate and a file that is not a message; a host's verdict booked; a host's deadline moved; a note in the
 next prompt; the review gate and a skill conflict decided by message while the start waits."""
@@ -15,7 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from arbor import component, conflicts, host, inbox, interface, lifecycle, master, review, triggers
+from arbor import component, host, interface, lifecycle, master, triggers
+from arbor.cli import review
+from arbor.lifecycle import conflicts
+from arbor.records import inbox
 from arbor.state import CampaignState
 from arbor.tests.test_component_mode import _exit, _fake_iterations, _run, _world
 

@@ -38,7 +38,7 @@ _TMP_SUFFIX = ".json.tmp"
 _SESSION_DIR = "session"
 
 KEY = "workers"
-#: Where a container sees the parent of a session when the config does not say (arbor/master.py).
+#: Where a container sees the parent of a session when the config does not say (arbor/master/).
 SESSION_MOUNT = "/workspace/sessions"
 BASE_PREFIX = "arbor base:"
 #: The key for editable packages: an explicit slot's own paths, and the list on a base and on an addition.

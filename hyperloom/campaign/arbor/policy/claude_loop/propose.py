@@ -16,8 +16,8 @@ from dataclasses import replace
 from pathlib import Path
 from arbor import chapters, checkpoints, component, frameworks, lifecycle
 from arbor import outcome as oc
-from arbor import owed as _owed
-from arbor import turn_metrics as _turn_metrics
+from arbor.lifecycle import owed as _owed
+from arbor.records import turn_metrics as _turn_metrics
 from arbor.pack import load_campaign, render_program
 from arbor.state import CampaignState
 
@@ -215,17 +215,17 @@ def _iter_no_turn(it: _Iter) -> dict | None:
     nothing booked: the map stopped the campaign, a round end is pending, or the host's share is worked out. None
     where the agent runs."""
     session_dir_p, config, iteration = it.session_dir_p, it.config, it.iteration
-    # The map stopped the campaign in cmd_begin (arbor/directions.py): no agent
+    # The map stopped the campaign in cmd_begin (arbor/directions/): no agent
     # runs, and the driver's STOP check ends the loop.
     if (session_dir_p / "STOP").exists():
         print("[arbor] STOP written before the agent ran -- not running iteration "
               f"{iteration}", file=sys.stderr, flush=True)
         return {"iteration": iteration, "decision": "STOPPED", "metric": None,
                 "change": (session_dir_p / "STOP").read_text(errors=_REPLACE).strip()[:200]}
-    # The map ended its round in cmd_begin (arbor/rounds.py): no agent runs, and the
+    # The map ended its round in cmd_begin (arbor/launcher/rounds.py): no agent runs, and the
     # driver runs the round-end A/B before the next iteration. Under a host that gates
     # and merges there are no round ends, so one left pending is not waited on.
-    from arbor import rounds as _rounds
+    from arbor.launcher import rounds as _rounds
     if _rounds.pending(session_dir_p) and not component.host_gates(config):
         print(f"[arbor] a round end is pending -- not running iteration {iteration}", file=sys.stderr, flush=True)
         return {"iteration": iteration, "decision": "ROUND_END", "metric": None,
@@ -274,14 +274,14 @@ def _iter_begin(it: _Iter, at: _Pass) -> _Begun | dict:
     from arbor.execute import trees as _node_trees
     state.node_at(_node_trees.node_id(container), iteration)   # what this node has shown about serving
     # What produced this iteration's verdict: the prompts' templates, the pack, the config and Arbor, as digests
-    # (arbor/prompts.py), so a verdict after a fork or a prompt change names the instructions it ran under.
-    from arbor import prompts as _prompts
+    # (arbor/policy/prompts.py), so a verdict after a fork or a prompt change names the instructions it ran under.
+    from arbor.policy import prompts as _prompts
     state.iteration_notes["provenance"] = _prompts.provenance(campaign, session_dir_p, arbor_root)
     # And the models its turns run on, filled in as they run (_run_claude_once): the row says what ran, pinned or not.
     state.iteration_notes["agent_models"] = _new_turn_models()
     # And what its turns wait for a model that is out of reach, added as they wait (``_run_claude``).
     _waits_into(state.iteration_notes)
-    # And where what its turns spend is written (``metrics.jsonl``, arbor/turn_metrics.py).
+    # And where what its turns spend is written (``metrics.jsonl``, arbor/records/turn_metrics.py).
     _turn_metrics.into(session_dir_p, iteration)
     ended = _iter_no_turn(it)
     if ended is not None:
@@ -294,14 +294,14 @@ def _iter_begin(it: _Iter, at: _Pass) -> _Begun | dict:
 
 
 def _iter_revisit(it: _Iter, prompt: str, program: str) -> tuple[str, str] | dict:
-    """A revisit's change put back into the trees (arbor/revisit.py), where this iteration is one: the turn's prompt
+    """A revisit's change put back into the trees (arbor/directions/revisit.py), where this iteration is one: the turn's prompt
     and the program, each with the revisit's brief in front (``(prompt, program)``), or as they were where the
     iteration is none. Where the change does not apply, the iteration's result: it is skipped, and nothing is
     booked."""
     config, container, workspace = it.config, it.container, it.workspace
     session_dir_p, iteration = it.session_dir_p, it.iteration
     if container and workspace:
-        from arbor import revisit as _revisit
+        from arbor.directions import revisit as _revisit
         try:
             again = _revisit.apply(container, config, session_dir_p, iteration)
         except Exception as e:  # the entry is closed; the next pass arms another or ends the round
@@ -335,7 +335,7 @@ def _iter_prompt(it: _Iter, begun: _Begun) -> _Prompted | dict:
         return _settle(_outcome(state, _AT_PROPOSE, oc.NODE_TMP, candidate=False), at,
                        _Said(f"iteration {iteration} (the node's temporary directory is gone)", reason,
                              claim_class=_PROBE, findings=[]))
-    # The turn's chapter and its skills (arbor/lifecycle.py); entering a chapter is
+    # The turn's chapter and its skills (arbor/lifecycle/__init__.py); entering a chapter is
     # journaled, the feed a host follows.
     chapter, turn_skills = lifecycle.turn_skills(campaign, state)
     if lifecycle.enter(session_dir_p, chapter, iteration, turn_skills):
@@ -348,13 +348,14 @@ def _iter_prompt(it: _Iter, begun: _Begun) -> _Prompted | dict:
     # Nothing between the two commits today (the inbox, the triggers and a revisit's patch do not).
     turn_start = _turn_start(container, workspace, config)
     print("[arbor] Running agent...", file=sys.stderr, flush=True)
-    # The inbox's notes (arbor/inbox.py): in this prompt, then each answered applied.
-    from arbor import inbox, triggers
+    # The inbox's notes (arbor/records/inbox.py): in this prompt, then each answered applied.
+    from arbor import triggers
+    from arbor.records import inbox
     held_notes = inbox.notes(session_dir_p)
     # The proposing turn's context, made once: ``at`` holds the state loaded again after Step 1, and neither it nor
     # the state is bound again below.
     context = _Turn(campaign, at, arbor_root, map_doc)
-    # The pick (arbor/decisions.py) is asked only of a turn that chooses its item among the map's open directions.
+    # The pick (arbor/records/decisions.py) is asked only of a turn that chooses its item among the map's open directions.
     named = _work_named(context, chapter)
     prompt = _build_agent_prompt(program, campaign, at, notes=inbox.note_block(held_notes),
                                  pick="" if named else _pick_lines())
@@ -366,15 +367,15 @@ def _iter_prompt(it: _Iter, begun: _Begun) -> _Prompted | dict:
         return triggers.fire(scene, event, iteration, budget_s=0, **kw)
 
     inbox.delivered(session_dir_p, held_notes, fire=_note_fire)
-    # A revisit (arbor/revisit.py): a NOT MEASURED change goes back into the trees, and the turn measures it as it is.
+    # A revisit (arbor/directions/revisit.py): a NOT MEASURED change goes back into the trees, and the turn measures it as it is.
     revisited = _iter_revisit(it, prompt, program)
     if isinstance(revisited, dict):
         return revisited
     prompt, program = revisited
     plugins = lifecycle.plugin_paths(campaign, arbor_root, session_dir_p)
-    # What the iteration's own turns use (arbor/usage.py): the skills, from their tool calls, and the knowledge
+    # What the iteration's own turns use (arbor/records/usage.py): the skills, from their tool calls, and the knowledge
     # calls, from the search's log. On the row as ``used``, whatever its verdict.
-    from arbor import usage as _usage
+    from arbor.records import usage as _usage
     uses = _usage.Turns(folders=_usage.folders_of(arbor_root, plugins))
     return _Prompted(
         context=context, chapter=chapter, turn_skills=turn_skills, turn_start=turn_start, prompt=prompt,
@@ -382,9 +383,9 @@ def _iter_prompt(it: _Iter, begun: _Begun) -> _Prompted | dict:
 
 
 def _iter_note_used(at: _Pass, uses) -> None:
-    """What the iteration's own turns used so far (arbor/usage.py ``note``), put on the iteration's row as ``used``,
+    """What the iteration's own turns used so far (arbor/records/usage.py ``note``), put on the iteration's row as ``used``,
     whatever its verdict. Asked again in the same iteration, the later answer stands."""
-    from arbor import usage as _usage
+    from arbor.records import usage as _usage
 
     state, session_dir_p, iteration = at.state, at.session_dir_p, at.iteration
     used = _usage.note(uses.skills, session_dir_p, iteration)
@@ -397,7 +398,7 @@ def _iter_agent_turns(it: _Iter, prompted: _Prompted, chapter_owes: list[_Owes])
     one agent turn in the agent phase, and a chapter's own turn, which is that turn with what it owes. Both run
     on what the turn was prompted with (``_Prompted``); what each of a chapter's own turns owes is added to
     ``chapter_owes``."""
-    from arbor import inbox
+    from arbor.records import inbox
 
     arbor_root, config, workspace = it.arbor_root, it.config, it.workspace
     session_dir_p, iteration = it.session_dir_p, it.iteration
@@ -447,7 +448,7 @@ def _iter_agent_turns(it: _Iter, prompted: _Prompted, chapter_owes: list[_Owes])
         return _run_phase(_turns_within(one, text, bound_s, again), _AGENT, config)
 
     def _chapter_turn(text: str, skills: list[str] | None, label: str) -> str:
-        # A chapter's own turn owes the skills owed before the code is read (arbor/owed.py): the call that reads
+        # A chapter's own turn owes the skills owed before the code is read (arbor/lifecycle/owed.py): the call that reads
         # it says so, so the turn's prompt (a skill's command line) stays as it is.
         mine = _turn_owes(context, skills, plugins, proposing=False)
         if mine is not None:
@@ -458,7 +459,7 @@ def _iter_agent_turns(it: _Iter, prompted: _Prompted, chapter_owes: list[_Owes])
 
 
 def _iter_proposing_turn(prompted: _Prompted, forged: dict, agent_turn) -> tuple[_Owes | None, str]:
-    """The proposing turn of the main agent, after the forge's step: what it owes (arbor/owed.py), said in its
+    """The proposing turn of the main agent, after the forge's step: what it owes (arbor/lifecycle/owed.py), said in its
     prompt beside what the forge left and the bound on one turn, and the turn itself (``agent_turn``). What the
     turn owes, None for nothing, and what it said (``(owes, agent_output)``)."""
     context, turn_skills, plugins, prompt = prompted.context, prompted.turn_skills, prompted.plugins, prompted.prompt
@@ -507,7 +508,7 @@ def _iter_turn(it: _Iter, prompted: _Prompted) -> _Edited | dict:
             state.iteration_notes["chapter"] = chapter
             agent_output = chapters.run_turns(scene, chapter, iteration, program, _chapter_turn)
         else:
-            # The proposing turn's owed skills (arbor/owed.py): said in its prompt, checked from its tool calls, and
+            # The proposing turn's owed skills (arbor/lifecycle/owed.py): said in its prompt, checked from its tool calls, and
             # its end held while one is unused.
             # A kernel lane's forge (arbor/forge.py): at S2 and S3 the harness runs it before the turn, and the turn
             # is told what it left. One that left nothing to judge ends the iteration here, with no turn; one a

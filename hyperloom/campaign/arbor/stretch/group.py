@@ -176,7 +176,7 @@ def next_forge(campaign, state, root, doc: dict, nxt: int) -> dict | None:
         if (mode(campaign, state) != TURNS or not doc or doc.get("phase") != _ACTIVE or directions.is_lane(doc)
                 or not forge_on(campaign, state) or not has_bar(state)):
             return None
-        from arbor import revisit
+        from arbor.directions import revisit
         if revisit.armed(root, nxt):
             return None
         doc = copy.deepcopy(doc)
@@ -231,7 +231,7 @@ def _peer_card(item: dict, entries: list[dict], task) -> dict:
     """What a forge is given of a peer's item: the item with its plan's gate and its ``forge_task``."""
     from arbor import stages
     spec = item["spec"]
-    # With the rewrite's first SNR bar, as its own turn's forge is given it (arbor/stages.py ``rewrite_snr_db``).
+    # With the rewrite's first SNR bar, as its own turn's forge is given it (arbor/stages/ ``rewrite_snr_db``).
     carried = stages.rewrite_snr_db([e.get("spec") for e in entries if isinstance(e.get("spec"), dict)])
     return {"id": item["id"], "stage": item["stage"], "after": item["after"], "title": spec.get("title"),
             **{k: spec[k] for k in ("gate", "stop", "attempts") if spec.get(k) is not None},

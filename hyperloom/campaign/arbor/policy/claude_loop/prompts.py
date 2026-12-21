@@ -12,7 +12,7 @@ import logging
 import shlex
 from pathlib import Path
 from arbor import chapters, component, frameworks
-from arbor import decisions as _decisions
+from arbor.records import decisions as _decisions
 from arbor.measure.intents import fill as _fill_intents, resolve
 from arbor.policy import waits as _turn_waits
 from arbor.state import CampaignState
@@ -47,7 +47,7 @@ NO_PLACE = "template"
 def _work_named(context: _Turn, chapter) -> str | None:
     """Why this iteration's agent turn has no item of the map to choose, or None when it chooses one.
 
-    The turn's prompt asks for its pick (arbor/decisions.py, the ``pick`` line: which direction, over which
+    The turn's prompt asks for its pick (arbor/records/decisions.py, the ``pick`` line: which direction, over which
     others, why now) only where the agent chose. It did not where the harness named the work: a chapter's own
     turn (a skill's command line), a kernel lane's stretch, a seeded lane or a dealt order (the map is a lane),
     a revisit's iteration (a change put back to be measured as it is) and a due sub-floor bundle (the prompt
@@ -60,7 +60,8 @@ def _work_named(context: _Turn, chapter) -> str | None:
             return "chapter"
         if not isinstance(map_doc, dict):
             return "no map"
-        from arbor import directions, revisit, subfloor
+        from arbor import directions
+        from arbor.directions import revisit, subfloor
         if directions.is_lane(map_doc):
             return "lane"
         if revisit.armed(session_dir, iteration):
@@ -75,7 +76,7 @@ def _work_named(context: _Turn, chapter) -> str | None:
 
 
 def _not_asked(named: str | None, prompt: str) -> str | None:
-    """Why the iteration's agent turn is asked for no pick, for its account line (arbor/account.py,
+    """Why the iteration's agent turn is asked for no pick, for its account line (arbor/records/account.py,
     ``not_asked``): the loop's reason (``_work_named``), or ``NO_PLACE`` where the loop would have asked and the
     campaign's own template has no place for the lines. None where the prompt asks."""
     return named or (None if _decisions.PICK in _decisions.asked_in(prompt) else NO_PLACE)
@@ -96,15 +97,15 @@ def _pick_lines() -> str:
 
 def _build_agent_prompt(program: str, campaign, at: _Pass, notes: str = "", pick: str = "") -> str:
     """The agent's prompt; ``at``, the iteration at hand, of which the state and the number are read; ``notes``, the
-    inbox's notes for this iteration (arbor/inbox.py), in either mode, before the host's rules; ``pick``, the lines
+    inbox's notes for this iteration (arbor/records/inbox.py), in either mode, before the host's rules; ``pick``, the lines
     that ask for the turn's pick (``_pick_lines``), or nothing where the harness named the work (``_work_named``)."""
     state, iteration = at.state, at.iteration
     config = campaign.config
     container = config.get("docker_container", "")
     workspace = config.get("workspace_root", "")
 
-    # The template: the built-in, or the campaign's prompt profile (arbor/prompts.py).
-    from arbor import prompts
+    # The template: the built-in, or the campaign's prompt profile (arbor/policy/prompts.py).
+    from arbor.policy import prompts
     prompt_file = prompts.template(config, "main", campaign.session_root, prompts.base_dir(campaign))
     instructions = _fill_intents(prompt_file.read_text()) if prompt_file.exists() else ""
     # A template of a prompt profile that has no placeholder asks for no pick, and the record then owes none.
@@ -119,7 +120,7 @@ def _build_agent_prompt(program: str, campaign, at: _Pass, notes: str = "", pick
         blocks = (component.dossier_pass_block(config), component.turn_block(config),
                   component.profile_block(config), component.notes_block(config))
         rules = "".join(f"\n{b}" for b in blocks if b) + f"\n{_component_rules(config)}"
-    from arbor import subfloor
+    from arbor.directions import subfloor
     sub = subfloor.block(campaign.session_root, campaign, state)
     if sub:
         instructions = f"{sub}\n{instructions}"
@@ -181,7 +182,7 @@ def _bounded(text: str, limit: int, whole: str) -> str:
 def _critic_instructions(template: Path | None) -> str:
     """The critic's instructions, read from ``template`` (None: the built-in one) with the intents filled in: ""
     where the file is not there."""
-    # The built-in template, or the campaign's prompt profile's (arbor/prompts.py).
+    # The built-in template, or the campaign's prompt profile's (arbor/policy/prompts.py).
     critic_template = template or Path(__file__).parent.parent / "critic_prompt.md"
     return _fill_intents(critic_template.read_text()) if critic_template.exists() else ""
 

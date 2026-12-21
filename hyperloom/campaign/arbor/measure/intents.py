@@ -32,7 +32,7 @@ WHY ``NOT_MEASURED`` IS. A bench that never ran, a server that never came up, a
 404 from the wrong wire name, a moved instrument — none of these say anything
 about the change. They are not a REVERT, they are the absence of a
 measurement: the counters do not move, the tree goes back to the last one kept, and
-the change is noted for a revisit (arbor/execute/kept.py, arbor/revisit.py).
+the change is noted for a revisit (arbor/execute/kept.py, arbor/directions/revisit.py).
 """
 
 from __future__ import annotations
@@ -281,9 +281,9 @@ def tolerance(intent: Intent, measurement: dict) -> float:
 #   NOTE      written BY HAND by the campaign owner, to correct the record —
 #             e.g. "this iteration's REVERT was a HARNESS failure, not a verdict".
 #   REBASELINE  written by a launcher's rebase script, the bar on a new node
-#   MAP_ROUND   written by apply_map_round (arbor/directions.py), a map round's event
-#   ROUND_END   written by arbor/rounds.py, a round end's request, incomplete A/B or stop
-#   ROUND_AB    written by arbor/rounds.py, a confirmed round-end A/B: the bar on its node
+#   MAP_ROUND   written by apply_map_round (arbor/directions/), a map round's event
+#   ROUND_END   written by arbor/launcher/rounds.py, a round end's request, incomplete A/B or stop
+#   ROUND_AB    written by arbor/launcher/rounds.py, a confirmed round-end A/B: the bar on its node
 
 # They must never be re-derived from an (intent, verdict) pair, because that
 # round trip cannot reproduce them: every one of them would come back as a

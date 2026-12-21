@@ -1,13 +1,14 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The pack check's finding for an owed skill (arbor/owed.py) that no agent turn of the pack can pay."""
+"""The pack check's finding for an owed skill (arbor/lifecycle/owed.py) that no agent turn of the pack can pay."""
 
 from __future__ import annotations
 
 import textwrap
 from pathlib import Path
 
-from arbor import owed, skillcheck
+from arbor import skillcheck
+from arbor.lifecycle import owed
 from arbor.pack import schema
 
 ROOT = Path(__file__).resolve().parents[2]

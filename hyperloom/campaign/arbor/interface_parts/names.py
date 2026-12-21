@@ -40,20 +40,20 @@ REFUSED_SCHEMA = "arbor.refused/1"
 HEARTBEAT_SCHEMA = "arbor.heartbeat/1"
 EVENT_SCHEMA = "arbor.event/1"
 KEEP_SCHEMA = "arbor.keep/1"
-#: A message a host or a person writes into the inbox (arbor/inbox.py): the one record Arbor reads, not writes.
+#: A message a host or a person writes into the inbox (arbor/records/inbox.py): the one record Arbor reads, not writes.
 MESSAGE_SCHEMA = "arbor.message/1"
-#: What ``arbor check`` and ``arbor status`` print (arbor/check.py, arbor/status.py): documents, not files.
+#: What ``arbor check`` and ``arbor status`` print (arbor/cli/check.py, arbor/cli/status.py): documents, not files.
 CHECK_SCHEMA = "arbor.check/1"
 STATUS_SCHEMA = "arbor.status/1"
-#: What ``arbor usage --json`` prints (arbor/usage.py ``SCHEMA``): a document too.
+#: What ``arbor usage --json`` prints (arbor/records/usage.py ``SCHEMA``): a document too.
 USAGE_SCHEMA = "arbor.usage/1"
 #: A record of the session's metrics file (arbor/metrics.py ``SCHEMA``), one a line.
 METRIC_SCHEMA = "arbor.metric/1"
-#: A turn's line in the session's account (arbor/account.py ``SCHEMA``): what the agent said.
+#: A turn's line in the session's account (arbor/records/account.py ``SCHEMA``): what the agent said.
 ACCOUNT_SCHEMA = "arbor.account/1"
-#: A line of the session's decisions (arbor/decisions.py ``SCHEMA``): a choice an agent declared.
+#: A line of the session's decisions (arbor/records/decisions.py ``SCHEMA``): a choice an agent declared.
 DECISION_SCHEMA = "arbor.decision/1"
-#: The review gate's record (arbor/review.py): what a launcher reads to show a pending review.
+#: The review gate's record (arbor/cli/review.py): what a launcher reads to show a pending review.
 REVIEW_SCHEMA = "arbor.review/1"
 #: A session's checkpoint (arbor/checkpoints.py): what a launcher checks before it continues a campaign from one.
 CHECKPOINT_SCHEMA = "arbor.checkpoint/2"
@@ -62,7 +62,7 @@ SCHEMAS = {"exit": EXIT_SCHEMA, "refused": REFUSED_SCHEMA, "heartbeat": HEARTBEA
            "review": REVIEW_SCHEMA, "checkpoint": CHECKPOINT_SCHEMA, "usage": USAGE_SCHEMA,
            "metric": METRIC_SCHEMA, "account": ACCOUNT_SCHEMA, "decision": DECISION_SCHEMA}
 
-#: The records that cross between the master, its workers and whoever runs them (arbor/roles.py, arbor/integrate.py);
+#: The records that cross between the master, its workers and whoever runs them (arbor/roles.py, arbor/launcher/integrate.py);
 #: each has its file, ``<ROLE_SCHEMA_DIR>/<name>.schema.json``. The first three carry their id as ``schema``. A share,
 #: the line ``arbor.roles deal`` prints and the integration's record carry none: the id is their schema file's. The
 #: last three are a command's answers to the launcher (``python3 -m arbor slots``, arbor/slots.py), not records that

@@ -411,12 +411,12 @@ def _update(session_dir, ident: str, errors: list[str], dest: Path) -> None:
 @dataclass(frozen=True)
 class Waiting:
     """How a wait for a person is bounded and paced, for this module's ``wait`` and the review gate's
-    (arbor/review.py).
+    (arbor/cli/review.py).
 
     ``deadline`` is epoch seconds, or a function giving them, read at each poll; the wait ends ``margin`` seconds
     before it. ``clock`` and ``sleep`` stand in for the time and the pause (a test's). ``poll_s`` and ``remind_s``
     are None where they are not said: each ``wait`` then takes its own module's. ``on_poll`` runs first at each
-    poll: the inbox's messages (arbor/inbox.py)."""
+    poll: the inbox's messages (arbor/records/inbox.py)."""
 
     deadline: float | Callable[[], float | None] | None = None
     margin: float = 0.0
@@ -582,7 +582,7 @@ def summary_lines(session_dir) -> list[str]:
 def parser() -> argparse.ArgumentParser:
     """The command's parser, built without parsing (arbor/cli/payload.py makes its argv and schema)."""
     parser = argparse.ArgumentParser(prog="python3 -m arbor conflicts",
-                                     description="Decide a session's skill conflicts (arbor/conflicts.py).")
+                                     description="Decide a session's skill conflicts (arbor/lifecycle/conflicts.py).")
     parser.add_argument("--session", required=True, type=Path, help="the campaign's session directory")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("show", help="list the conflicts and their decisions")
@@ -595,7 +595,7 @@ def parser() -> argparse.ArgumentParser:
     for each in (pick, merge):
         each.add_argument("--note", default="", help="why, for the record")
         each.add_argument("--by", help="who decides (default: the login name)")
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent,
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent.parent,
                         help="the Arbor checkout (default: this one)")
     return parser
 

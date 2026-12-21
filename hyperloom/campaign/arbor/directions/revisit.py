@@ -325,7 +325,7 @@ def close(session_dir, iteration: int, result: dict) -> dict | None:
     _close_entry(session_dir, doc["of"], outcome, also=iteration)
     (Path(session_dir) / FILE).unlink(missing_ok=True)
     # A kernel lane's rewrite may have joined the sub-floor bundle on this iteration's first sample: its entry
-    # follows the second (arbor/stretch.py). Bookkeeping, after the verdict: it never raises.
+    # follows the second (arbor/stretch/). Bookkeeping, after the verdict: it never raises.
     from arbor import stretch
     stretch.second_sample(session_dir, doc["of"], outcome)
     return outcome

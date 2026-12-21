@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 """The iteration's prompt asks for the turn's pick only where the agent chose its item (the loop's side of the
-``pick`` line, arbor/decisions.py): ``_work_named`` says when the harness named the work, and the template takes the
+``pick`` line, arbor/records/decisions.py): ``_work_named`` says when the harness named the work, and the template takes the
 lines at its placeholder."""
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from arbor import account, decisions, interface, revisit, subfloor, turn_metrics
+from arbor import interface
+from arbor.directions import revisit, subfloor
+from arbor.records import account, decisions, turn_metrics
 from arbor.policy import claude_loop
 from arbor.policy.claude_loop import (PICK_PLACEHOLDER, _build_agent_prompt, _not_asked, _pick_lines,
                                       _work_named)

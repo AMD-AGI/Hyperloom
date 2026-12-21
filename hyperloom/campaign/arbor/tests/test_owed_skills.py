@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""A ``use`` skill that is owed (arbor/owed.py): its conditions, when a turn owes it, what pays, and where a
+"""A ``use`` skill that is owed (arbor/lifecycle/owed.py): its conditions, when a turn owes it, what pays, and where a
 campaign's make-up lists it."""
 
 from __future__ import annotations
@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import makeup, owed, skillcheck
+from arbor import skillcheck
+from arbor.lifecycle import makeup, owed
 
 
 def _skill(root: Path, name: str, arbor: str) -> None:
@@ -362,7 +363,7 @@ def test_the_prompt_says_a_read_will_wait(tmp_path):
 
 
 def test_a_misspelt_lookups_value_is_refused_where_it_was_silently_off():
-    from arbor import owed as skills_owed
+    from arbor.lifecycle import owed as skills_owed
     assert skills_owed.config_errors({"knowledge": {"lookups": "owed"}}) == []
     assert skills_owed.config_errors({"knowledge": {"lookups": "off"}}) == []
     assert skills_owed.config_errors({"knowledge": {"packages": []}}) == []

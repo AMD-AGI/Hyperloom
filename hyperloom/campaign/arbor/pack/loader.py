@@ -64,7 +64,7 @@ class Pack:
     # as it did before packs declared skills.
     skills: list[str] | None = None
     opt_out_skills: list[str] | None = None
-    # The skills the pack loads, {load: [...]}, each placed by its own metadata (arbor/lifecycle.py).
+    # The skills the pack loads, {load: [...]}, each placed by its own metadata (arbor/lifecycle/__init__.py).
     # None when the pack does not declare it, as every older pack.
     lifecycle: dict | None = None
     # v0.9.2's keys, read only to refuse them: families now resolve by a skill's name, and a
@@ -74,7 +74,7 @@ class Pack:
     # pack.yaml has a key YAML read as true: an `on:` meant as `triggers:`.
     on_key: bool = False
     # What changes under a host (component mode): its `lifecycle.load` replaces the pack's
-    # (arbor/lifecycle.py loaded).
+    # (arbor/lifecycle/__init__.py loaded).
     component: dict | None = None
     # Pre-built code knowledge graphs (graphify): {name: path_to_graph.json}.
     # The harness keeps these current with `graphify update` after each commit.
@@ -186,7 +186,7 @@ class Campaign:
     # Why the asked objective (arbor/objective.py) could not be read; the start refuses it. "" otherwise.
     objective_error: str = ""
     # The config file this campaign was loaded from: relative paths in the config (prompt_profile) resolve against
-    # its directory (arbor/prompts.py). "" for a campaign built in memory.
+    # its directory (arbor/policy/prompts.py). "" for a campaign built in memory.
     config_path: str = ""
 
 
@@ -278,8 +278,8 @@ def load_campaign(config_path: str | Path, arbor_root: str | Path) -> Campaign:
             pack.objective = _objective.apply(pack.objective, text)
         except ValueError as exc:
             objective_error = str(exc)
-    # A bar the session measured on its node (arbor/noise.py), for every load, like the objective above.
-    from arbor import noise as _noise
+    # A bar the session measured on its node (arbor/measure/noise.py), for every load, like the objective above.
+    from arbor.measure import noise as _noise
     _noise.apply(pack.objective, config)
     return Campaign(
         pack=pack,
@@ -441,7 +441,7 @@ def _retired_problems(pack: Pack) -> list[tuple[str, str]]:
 
 
 def lifecycle_problems(pack: Pack) -> list[tuple[str, str]]:
-    """What is wrong with the skills the pack loads (arbor/lifecycle.py), each as (kind, what it says): the section's
+    """What is wrong with the skills the pack loads (arbor/lifecycle/__init__.py), each as (kind, what it says): the section's
     shape, the keys it replaced, and skills that are not there, are for developing Arbor, or cannot be placed by their
     metadata. A loaded skill's own errors (arbor/skillcheck.py) count as the pack's."""
     from arbor import lifecycle, skillcheck
@@ -530,10 +530,10 @@ def config_problems(campaign: Campaign) -> list[str]:
     # A launcher's knowledge packages (the config's knowledge.packages): a malformed one, or one that is not there.
     from arbor.knowledge import registry as _knowledge
     errors.extend(_knowledge.config_errors(campaign.config))
-    from arbor import noise as _noise
+    from arbor.measure import noise as _noise
     errors.extend(_noise.errors(campaign))
-    # The switch that turns every owed skill off for a run (arbor/owed.py): false is its only value.
-    from arbor import owed as _owed
+    # The switch that turns every owed skill off for a run (arbor/lifecycle/owed.py): false is its only value.
+    from arbor.lifecycle import owed as _owed
     errors.extend(_owed.config_errors(campaign.config))
     # The two checks on every KEEP of a host's run (arbor/component.py ``keep_checks``): false, or an object.
     errors.extend(component.keep_checks_errors(campaign.config))

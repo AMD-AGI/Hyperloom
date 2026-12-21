@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import knobs, ledger
+from arbor.knowledge import ledger
+from arbor.measure import knobs
 from arbor.execute.workspace import HOST
 from arbor.measure import bundles
 from arbor.measure.gate import Evidence, Kept, Reading, run_gate

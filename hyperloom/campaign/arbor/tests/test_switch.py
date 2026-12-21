@@ -71,7 +71,7 @@ def test_the_workers_split_goes_to_the_launcher_with_its_flag(tmp_path, seen, mo
     """Since arbor.host 2.79 `arbor run --split workers` on a campaign's own config is the launcher's, as the
     default split is: the flag goes on to it, and the command says who deals. `ARBOR_STANDALONE=1` and the older
     rolling keep the one process's dealer."""
-    from arbor import dealer
+    from arbor.launcher import dealer
 
     dealt = []
     monkeypatch.setattr(dealer, "run", lambda argv, args: dealt.append(list(argv)) or 9)
@@ -125,7 +125,7 @@ def test_the_check_says_that_the_command_refuses_a_policy_of_its_own_under_the_l
     would run: until then it said so in a warning, and passed); in one process nothing is said."""
     from pathlib import Path
 
-    from arbor import check
+    from arbor.cli import check
     from arbor.tests.test_no_deadline import _world
 
     monkeypatch.delenv(driver.STANDALONE_ENV, raising=False)
@@ -147,7 +147,7 @@ def test_the_check_says_what_the_launchers_start_would_refuse(tmp_path, monkeypa
     """`arbor check` asks the same rule as the command (``prepare.runs_under_launcher``). A campaign's own config
     with no time budget is refused by `arbor run`, and the check refuses it too (it judges the config the command
     would run: until then it passed the check, with a warning)."""
-    from arbor import check
+    from arbor.cli import check
     from arbor.launcher import prepare
     from arbor.tests.test_no_deadline import _world
 
@@ -175,7 +175,8 @@ def test_the_check_says_what_the_launchers_start_would_refuse(tmp_path, monkeypa
 def test_the_check_says_how_the_campaign_would_be_run(tmp_path, monkeypatch):
     """`runs_under` (arbor.host 2.59): one word for how `python3 -m arbor run` would run the config, by the config
     and the environment; the plan's bounds say the same, and its text has a line for it."""
-    from arbor import check, interface, plan
+    from arbor import interface
+    from arbor.cli import check, plan
     from arbor.launcher import prepare
     from arbor.tests.test_no_deadline import _world
 

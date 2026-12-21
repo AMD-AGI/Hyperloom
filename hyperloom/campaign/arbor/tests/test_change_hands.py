@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from arbor import component, master, plan
+from arbor import component, master
+from arbor.cli import plan
 from arbor.pack.loader import load_campaign
 from arbor.tests.test_component_mode import _world
 

@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Decisions (arbor/decisions.py): the choices an agent declares, one line each, beside what then happened."""
+"""Decisions (arbor/records/decisions.py): the choices an agent declares, one line each, beside what then happened."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ import json
 
 import pytest
 
-from arbor import account, decisions, interface
+from arbor import interface
+from arbor.records import account, decisions
 
 
 @pytest.fixture(autouse=True)

@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""``python3 -m arbor slots carry`` (arbor/slots.py): the ledger records earlier workers wrote on a dealt order's
+"""``python3 -m arbor slots carry`` (arbor/slots/): the ledger records earlier workers wrote on a dealt order's
 directions, laid into the order's own session before its worker starts. A dealt worker runs in a session of its
 own, so without this a direction that is dealt again starts from an empty ledger. Git is real (``@host``
 workspaces); the iterations are the dealer tests' fakes."""
@@ -12,7 +12,8 @@ import subprocess
 
 import pytest
 
-from arbor import host, interface, ledger, roles, slots
+from arbor import host, interface, roles, slots
+from arbor.knowledge import ledger
 from arbor.tests.test_slots_command import _ask, _mapped, _ran
 
 

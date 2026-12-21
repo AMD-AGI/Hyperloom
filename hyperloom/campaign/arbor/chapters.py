@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Arbor runs a chapter's ``run`` skills, each in an agent turn of its own (arbor/lifecycle.py, mode ``run``).
+"""Arbor runs a chapter's ``run`` skills, each in an agent turn of its own (arbor/lifecycle/__init__.py, mode ``run``).
 
 A turn in a chapter whose pack lists ``run`` skills is not the main agent's: Arbor runs the skills in order. For
 ``map``, that is the benchmark's, then ``map.discover``'s, ``map.measure``'s and ``map.directions``'s. For
@@ -40,7 +40,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from arbor import conflicts, lifecycle
+from arbor import lifecycle
+from arbor.lifecycle import conflicts
 
 #: A campaign's attribute that holds its config.
 _CONFIG_ATTR = "config"
@@ -169,7 +170,7 @@ def _record_path(session_dir, skill: str) -> Path:
     return Path(session_dir) / RUNS_DIR / f"{skill.replace(':', '__')}.json"
 
 
-#: The chapters whose run skills write the directions, and so are told the map's length (arbor/directions.py).
+#: The chapters whose run skills write the directions, and so are told the map's length (arbor/directions/).
 LENGTH_CHAPTERS = ("map.directions", "round_end")
 
 

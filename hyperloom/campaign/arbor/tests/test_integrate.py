@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""The integration (arbor/integrate.py): a round's additions stacked onto the master's tree, each A/B'd against the
+"""The integration (arbor/launcher/integrate.py): a round's additions stacked onto the master's tree, each A/B'd against the
 tree so far, and booked in the master's session. Git is real (``@host`` workspaces, each a copy of one image); the A/B
 is a fake that answers by the tree it is handed."""
 
@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from arbor import integrate, interface, slots
+from arbor import interface, slots
+from arbor.launcher import integrate
 from arbor.execute.workspace import HOST
 from arbor.state import CampaignState
 from arbor.tests.test_slots import _container, _git, _image, _keep

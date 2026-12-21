@@ -37,7 +37,7 @@ verdict in session.json:
   KEEP whose DONE line cites the item, and ``attempts`` REVERTs kill it, unless every one of them read above the
   kept tree's and under the bar (the row's ``under_bar``): that closes it ``below_floor``, a kernel that is faster
   and too small to keep alone, which the stretch's end files in the campaign's sub-floor bundle when its mean
-  reading is outside the noise band (arbor/stretch.py);
+  reading is outside the noise band (arbor/stretch/);
 - a stop from a ``stops_plan`` item kills every later item.
 
 A lane seeded with ``--lookups owed`` also owes a search of the knowledge packages before a design is built and

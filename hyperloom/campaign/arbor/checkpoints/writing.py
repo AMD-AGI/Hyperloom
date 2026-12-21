@@ -163,7 +163,7 @@ def _tree(config: dict, objects: Path, previous: dict | None) -> tuple[dict | No
 
 def _prompts(campaign, session_dir: Path, arbor_root, objects: Path) -> dict:
     """The instructions the campaign runs under: the config (redacted), the pack's manifest, both templates."""
-    from arbor import prompts
+    from arbor.policy import prompts
 
     config = getattr(campaign, "config", None) or {}
     files, digests = {}, {}
@@ -214,13 +214,13 @@ def _fingerprint(campaign, config: dict, tree: dict | None) -> dict:
             "root_tree": (tree or {}).get("root_tree"),
             "agent_model": _agent_model(config),
             # The host and its tuning, so a checkpoint resumed or forked onto another machine can be
-            # compared with where its numbers were taken (arbor/host_platform.py).
+            # compared with where its numbers were taken (arbor/measure/host_platform.py).
             "platform": _platform_fingerprint()}
 
 
 def _platform_fingerprint() -> dict:
     """The host fields worth comparing across machines; the whole record is in platform.json."""
-    from arbor import host_platform as platform
+    from arbor.measure import host_platform as platform
     p = platform.current()
     if p.get("status") != "ok":
         return {"status": p.get("status")}
@@ -233,7 +233,7 @@ def _platform_fingerprint() -> dict:
 
 
 def _agent_model(config: dict) -> str | None:
-    from arbor import prompts
+    from arbor.policy import prompts
     return prompts.agent_model(config)
 
 

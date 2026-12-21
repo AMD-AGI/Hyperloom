@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Each journal entry's ``seq`` (``arbor.host`` 2.6, arbor/lifecycle.py ``record``): its line number in the journal,
+"""Each journal entry's ``seq`` (``arbor.host`` 2.6, arbor/lifecycle/__init__.py ``record``): its line number in the journal,
 from 1, taken under a lock, so the processes that write one journal never share a number, and a host keeps the last it
 read as its watermark."""
 

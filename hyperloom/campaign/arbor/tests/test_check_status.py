@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""``arbor check`` and ``arbor status`` (``arbor.host`` 2.7, arbor/check.py, arbor/status.py): what a start of a config
+"""``arbor check`` and ``arbor status`` (``arbor.host`` 2.7, arbor/cli/check.py, arbor/cli/status.py): what a start of a config
 would meet, said without starting it or touching its session; and where a session is, read from its records."""
 
 from __future__ import annotations
@@ -11,7 +11,9 @@ import sys
 import time
 from pathlib import Path
 
-from arbor import check, checkpoints, component, inbox, interface, lifecycle, review, status
+from arbor import checkpoints, component, interface, lifecycle
+from arbor.cli import check, review, status
+from arbor.records import inbox
 from arbor.tests.test_component_mode import _fake_iterations, _run, _world
 
 REPO = Path(__file__).resolve().parents[2]
@@ -72,7 +74,7 @@ def test_check_names_what_a_start_waits_for(tmp_path, monkeypatch):
 
 
 def test_check_refuses_skill_conflicts_under_a_host_without_recording_them(tmp_path, monkeypatch):
-    from arbor import conflicts
+    from arbor.lifecycle import conflicts
     from arbor.tests.test_conflicts import _driver_world
 
     cfg, _root, session = _driver_world(tmp_path, monkeypatch)

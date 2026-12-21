@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
-from arbor import owed as _owed
+from arbor.lifecycle import owed as _owed
 
 from arbor.policy.claude_loop.values import _DATACLASS_FIELDS, _THREE
 from arbor.policy.claude_loop.shapes import _Owes, _Turn
@@ -21,7 +21,7 @@ from arbor.policy.claude_loop.shapes import _Owes, _Turn
 _logger = logging.getLogger("arbor.policy.claude_loop")
 
 
-#: How often a turn that ends with an owed skill unused is held and told so, before it is left unpaid (arbor/owed.py).
+#: How often a turn that ends with an owed skill unused is held and told so, before it is left unpaid (arbor/lifecycle/owed.py).
 OWED_HOLDS = 2
 #: How often a call that reads the campaign's code is refused while a skill owed before that read is unused; the
 #: next one passes, and the skill stays owed.
@@ -152,7 +152,7 @@ def _add_plugin_folders(entries: list[dict], plugins) -> None:
 
 
 def _turn_owes(context: _Turn, names, plugins, proposing: bool = True, forged: bool = False) -> _Owes | None:
-    """What an agent turn owes (arbor/owed.py): None when it owes nothing, so the turn runs as it always did. Each
+    """What an agent turn owes (arbor/lifecycle/owed.py): None when it owes nothing, so the turn runs as it always did. Each
     entry's folders gain the copy the turn sees: a family's skill is in the plugin built for the session, not in the
     repository. A skill's metadata never stops an iteration: an error here owes nothing.
 

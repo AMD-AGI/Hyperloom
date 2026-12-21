@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import json
 
-from arbor import ab, rounds
+from arbor import ab
+from arbor.launcher import rounds
 from arbor.execute import arms
 from arbor.measure import armcheck
 from arbor.state import CampaignState

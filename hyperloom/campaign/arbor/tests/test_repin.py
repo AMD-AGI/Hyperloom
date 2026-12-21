@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""``arbor repin`` (arbor/repin.py, ``arbor.host`` 2.13): a session's moved validators pinned again, to their content
+"""``arbor repin`` (arbor/cli/repin.py, ``arbor.host`` 2.13): a session's moved validators pinned again, to their content
 now. It shows what moved (a diff, from the content the session kept), refuses while a driver holds the session, records
 the reason in the ledger and a ``repin`` event, and sets a moved validator's ABORTED.md aside so the run goes on."""
 
@@ -10,7 +10,9 @@ import hashlib
 import json
 from pathlib import Path
 
-from arbor import checkpoints, host, interface, ledger, lifecycle, repin, triggers
+from arbor import checkpoints, host, interface, lifecycle, triggers
+from arbor.cli import repin
+from arbor.knowledge import ledger
 from arbor.state import CampaignState
 from arbor.tests.test_iteration_safety import Turn, decision, run, stub, world
 
@@ -196,7 +198,7 @@ def test_the_checkout_as_the_last_resort_is_said(tmp_path, monkeypatch, capsys):
     from the checkout this command runs in, which may not be the one the campaign was launched from."""
     monkeypatch.delenv("ARBOR_ROOT", raising=False)
     found, said = repin._root_of(tmp_path / "elsewhere" / "launcher" / "config.json", None)
-    assert found == Path(repin.__file__).resolve().parents[1]
+    assert found == Path(repin.__file__).resolve().parents[2]
     assert "read from the checkout this command runs in" in said and "ARBOR_ROOT=<that checkout>" in said
 
 

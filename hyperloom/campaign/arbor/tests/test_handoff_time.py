@@ -194,7 +194,7 @@ def test_a_review_the_hand_off_time_ends_is_handed_over_not_ended(tmp_path, monk
     rec = _exit(session)
     assert (rec["reason"], rec["outcome"]) == ("handed_off", "handed_over")
     assert "awaiting review" in rec["detail"]
-    from arbor import review
+    from arbor.cli import review
     assert review.status(session) == review.PENDING, "nothing was decided: the next job finds it pending"
 
 

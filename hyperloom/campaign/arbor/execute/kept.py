@@ -16,7 +16,7 @@ KEEP and PROBE (``record``), and any commit the harness made between passes (``r
 each editable tree's commit beside the workspace's (arbor/execute/trees.py). After every REVERT and
 every NOT MEASURED iteration, the driver restores that tree (``restore``): one commit per repository, made only when the
 tree differs, that sets it to the kept commit's tree. History stays. An INVALID iteration's committed change is noted
-in ``<session>/invalids.json`` first (``note_invalid``), for the revisit phase (arbor/revisit.py).
+in ``<session>/invalids.json`` first (``note_invalid``), for the revisit phase (arbor/directions/revisit.py).
 
 A note names the change's commits, and keeps the change itself as patches under ``<session>/revisit/`` (``PATCHES``):
 a commit lasts only as long as its repository, and an editable tree's is made again in a new container.
@@ -169,7 +169,7 @@ def record(container: str, config: dict, session_dir: str | Path, point: Point =
 
 def move(container: str, config: dict, session_dir: str | Path, point: Point) -> dict | None:
     """Record the tree as it is now under a kept point's name (``point``) where no gate has just measured it: a point recorded again at a pass's start, with the verdict it
-    had (``refresh``), and one moved to the commits of an integration's keep (arbor/integrate.py). The record is
+    had (``refresh``), and one moved to the commits of an integration's keep (arbor/launcher/integrate.py). The record is
     the one ``record`` writes. Its libraries are held to their list as at any kept point that is not a KEEP,
     whatever the verdict says: what a KEEP's gate measured is what stood then, and not what was built again or
     rewritten since."""
@@ -249,7 +249,7 @@ def refresh(container: str, config: dict, session_dir: str | Path, iteration: in
 
 _KEEP, _PROBE, _REVERT, _INVALID = "KEEP", "PROBE", "REVERT", "INVALID"
 #: A gate row's decisions (arbor/measure/intents.py, ``legacy_decision``), and the two that keep a tree. Every other
-#: decision is an annotation (arbor/directions.py, ``ANNOTATIONS``).
+#: decision is an annotation (arbor/directions/, ``ANNOTATIONS``).
 GATE_DECISIONS = (_KEEP, _PROBE, _REVERT, _INVALID)
 KEPT_DECISIONS = (_KEEP, _PROBE)
 
@@ -523,7 +523,7 @@ def restore(container: str, config: dict, session_dir: str | Path, iteration: in
 class Invalid:
     """An iteration to note for the revisit: its number; its ``result`` (the change, the intent and the reason); and
     ``extra``, what else the note carries (``inconclusive``: a reverted change whose one reading settled nothing, with
-    that reading, which is measured once more after the NOT MEASURED ones: arbor/revisit.py)."""
+    that reading, which is measured once more after the NOT MEASURED ones: arbor/directions/revisit.py)."""
 
     iteration: int
     result: dict

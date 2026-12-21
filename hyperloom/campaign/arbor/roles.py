@@ -108,7 +108,8 @@ def role_of(campaign, state, session_dir) -> str:
     - **Without a map:** a campaign without map rounds is a worker's after its setup; a document campaign is the
       master's throughout."""
 
-    from arbor import directions, rounds
+    from arbor import directions
+    from arbor.launcher import rounds
 
     if rounds.pending(session_dir):
         return lifecycle.MASTER
@@ -182,11 +183,12 @@ def work_order(scene: lifecycle.Scene, state, limits: dict | None = None, target
                dealt: int | None = None) -> dict:
     """The work order for a worker's stretch that starts at the next iteration, where the campaign runs
     (``scene``). ``dealt``: on the order of a master that deals its map, the number its dealt round is kept under
-    (``<session>/integrate/round-<n>/``), which the session counts (arbor/intake.py ``next_round``). The order's
+    (``<session>/integrate/round-<n>/``), which the session counts (arbor/launcher/intake.py ``next_round``). The order's
     ``round`` is then that number, and ``map_round`` the map's own round: a map round whose first deal left a
     direction open is dealt again as a new round, from a base of its own."""
 
-    from arbor import chapters, directions, rebaseline
+    from arbor import chapters, directions
+    from arbor.measure import rebaseline
     from arbor.pack.loader import agent_skills
     from arbor.version import VERSION
 
@@ -464,7 +466,7 @@ class RoleExit:
     wrote for the next command when there is one, and for an end its reason and detail.
 
     The writer's side of ``role_exit.json``. A host's client reads the same record under the same name
-    (arbor/host.py ``RoleExit``, which also carries what the reader works out): the two are kept apart on
+    (arbor/host/ ``RoleExit``, which also carries what the reader works out): the two are kept apart on
     purpose, since the host's library imports nothing of the engine."""
 
     side: str
@@ -514,7 +516,7 @@ def _left_for_revisit(session_dir):
     """What a stretch leaves unmeasured, or measured once close under the bar: the master's to deal again. None
     where the queue does not read."""
     try:
-        from arbor import revisit
+        from arbor.directions import revisit
         return revisit.left(session_dir)
     except Exception:  # a report must not fail on the queue
         log.debug("the revisit queue was not read for a worker's report", exc_info=True)
@@ -525,7 +527,8 @@ def worker_report(state, session_dir, order: dict, ended: str, detail: str = "")
     """What a worker's stretch did, from the session: its rows of ``session.json`` from the order's first iteration
     on, and the map as it stands."""
 
-    from arbor import directions, rebaseline
+    from arbor import directions
+    from arbor.measure import rebaseline
     from arbor.version import VERSION
 
     first = int(order.get("start_iteration") or 1)

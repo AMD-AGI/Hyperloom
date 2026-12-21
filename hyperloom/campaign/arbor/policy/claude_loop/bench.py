@@ -143,7 +143,7 @@ LAYOUT_ENV = ("GPU_COUNT", "TP", "DP_SIZE", "EP_SIZE", "PP_SIZE", "PCP_SIZE", "D
 
 def _bench_env(config: dict, port, bench_output_path: str) -> dict[str, str]:
     """The pack's bench's variables, as every measurement passes them: the iteration's bench, and in component mode the
-    root's baseline (arbor/master.py), so the bar and the candidates run the same bench. The server's env follows, as
+    root's baseline (arbor/master/), so the bar and the candidates run the same bench. The server's env follows, as
     the bench script may read it; in component mode without GPU masks (the host's hold). A redacted value is not
     here: the bench takes it from Arbor's environment (arbor/secret_env.py).
 
