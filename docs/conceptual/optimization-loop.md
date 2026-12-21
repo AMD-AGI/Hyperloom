@@ -230,7 +230,7 @@ Paths are relative to the session directory, `MB-<UTC>-<id>` under
 | `MB-scheduling/MB-judge.jsonl` | Every judge call: its prompt, the reply and any error. |
 | `MB-scheduling/MB-roster.json` | The branches, where each started, its K and why it stopped. |
 | `MB-scheduling/MB-alive` | The driver's sign of life, written each minute while the session runs; a resume reckons the time a killed session was down from it. |
-| `MB-flow/` | The session as a flow of its phases: which phase it is in, and how each one ended; in a session that is to be swept, one block more after `final`, `sweep`, pending while the sweep has points left. `hyperloom workflow status --planner hyperloom.scheduling.session_flow MB-flow/flow.json` prints it. A session an earlier version wrote has none. |
+| `MB-flow/` | The session as a flow of its phases: which phase it is in, and how each one ended; in a session that is to be swept, one block more after `final`, `sweep`, pending while the sweep has points left. `hyperloom workflow status --planner hyperloom.scheduling.session_flow MB-flow/flow.json` prints it. Its `closed.json` is the last close CLOSE reported: how the session ended then, whether FINAL chose, and where the flow stood; a run that goes on from that close removes the file, and its own CLOSE writes the next. A session an earlier version wrote has no `MB-flow/`. |
 | `MB-integration/MB-merges.jsonl` | One line per merge attempt: the candidate, the head, the outcome and the overridden values. |
 | `MB-branches/<branch>/` | Each branch's worktree, its specialist's session and its dev sandboxes. |
 | `MB-toolbox/` | The frozen base launch (`base_launch.json`) and every test's output. |

@@ -24,6 +24,11 @@ nothing about a session. This module is the flow's planner.
   It is not a phase: the session's own drive ends before it (:func:`sweep_is_next`), the session closes, and the
   command that ran the session runs the sweep over the closed session, as that block's job. A sweep that left
   points for want of time hands itself over, so the block stays pending and the next run goes on with it alone.
+- **A close is booked too**, once CLOSE has written its report (:func:`leave_closed`): how the session ended,
+  whether FINAL chose, and where the flow stood then. A run that goes on from a close withdraws it before it does
+  anything else (:func:`withdraw_closed`), and its own CLOSE books the next. So a run that is killed inside CLOSE
+  leaves no close of where the flow stands (:func:`closed`), whatever report an earlier run left beside it: the
+  session did not close.
 
 The PHASE rows of the decision log stay the session's own log: each phase writes its row itself.
 """
@@ -54,6 +59,8 @@ SPEC_FILE = "flow.json"
 NODE = "session"
 #: What a phase leaves in its folder: that it ended the session, or why EXPLORE ended.
 RESULT = "result.json"
+#: What CLOSE leaves in the folder of the flow's record once it has written its report (:func:`leave_closed`).
+CLOSED = "closed.json"
 ENDED, FAILED = "ended", "failed"
 #: The bound of each kind of job, which the runner reads from its planner by this name. A session bounds its phases
 #: itself, by its deadline, and a sweep its points: the runner stops none of them.
@@ -73,6 +80,16 @@ class Standing(NamedTuple):
 
     next: str | None
     explored: str | None
+
+
+class Closed(NamedTuple):
+    """A close of the session as CLOSE booked it in the flow: how many of the flow's blocks were booked when it
+    wrote its report, which says where the flow stood then; the stop reason the report gives (its value); and
+    whether FINAL chose."""
+
+    booked: int
+    ended: str
+    chose: bool
 
 
 def open_flow(directory: Path, swept: bool = False) -> steps.Flow:
@@ -137,6 +154,39 @@ def leave_swept(out: Path, status: str, left: int = 0) -> None:
     """Leave in the sweep's folder how a run of the sweep ended (its report's status, or why it did not run), and
     how many points it ``left`` for want of time."""
     steps.write_text(out / RESULT, json.dumps({"swept": status, "left": left}) + "\n")
+
+
+def leave_closed(directory: Path, ended: str, chose: bool) -> None:
+    """Book in the flow whose record is in ``directory`` that the session closed as the flow stands now: CLOSE has
+    written its report, of a session that ended for ``ended`` (a stop reason's value) and whose FINAL chose, or
+    did not. Each close replaces the one before it. Where no flow is recorded there, nothing is booked."""
+    if (directory / SPEC_FILE).is_file():
+        booked = steps.latest_state(open_flow(directory))[0]
+        steps.write(directory / CLOSED, {"booked": booked, "ended": ended, "chose": chose})
+
+
+def withdraw_closed(directory: Path) -> None:
+    """Withdraw the close booked in the flow whose record is in ``directory``: a run of the session goes on from
+    it, so the session is not closed again until that run's own CLOSE has booked the next.
+
+    Not every run that goes on books a block before its CLOSE: a ``final-only`` over a round that ended with
+    nothing chosen runs FINAL again, and the flow stands where it stood. The count of blocks a close holds would
+    not tell that run's kill inside CLOSE from the close before it; the withdrawal does."""
+    (directory / CLOSED).unlink(missing_ok=True)
+
+
+def closed(flow: steps.Flow) -> Closed | None:
+    """The close booked in ``flow``, when it is the close of where the flow stands now (:func:`leave_closed`).
+
+    ``None`` where no close is booked: none was yet, or a run went on from it (:func:`withdraw_closed`) and wrote
+    no report of its own. ``None`` too where the record cannot be read, and where a block was booked after it. The
+    session is then not closed as it stands. Reads only."""
+    try:
+        record = steps.read(flow.workdir / CLOSED)
+        close = Closed(int(record["booked"]), str(record["ended"]), bool(record["chose"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return close if close.booked == steps.latest_state(flow)[0] else None
 
 
 def _block_id(name: str, number: int) -> str:
@@ -270,6 +320,7 @@ def render(st: dict, title: str = "") -> str:
 
 
 __all__ = [
+    "CLOSED",
     "EXPLORE",
     "FINAL",
     "JOB_HOURS",
@@ -278,13 +329,17 @@ __all__ = [
     "PHASES",
     "PRELUDE",
     "SWEEP",
+    "Closed",
     "Standing",
     "add_round",
+    "closed",
     "final_is_next",
+    "leave_closed",
     "leave_ending",
     "leave_explored",
     "leave_swept",
     "open_flow",
     "standing",
     "sweep_is_next",
+    "withdraw_closed",
 ]

@@ -50,6 +50,8 @@ RESUME_READER = "resume-check"
 SWEEP_ALONE = "this run goes on with the sweep alone"
 #: And of a resume over a session whose EXPLORE had ended and whose FINAL was cut.
 FINAL_ALONE = "this run goes on with FINAL alone"
+#: The stop reasons of a session a leg handed over, as a close booked in the flow gives them: by their values.
+_HANDED_OVER = frozenset(reason.value for reason in HANDED_OVER_REASONS)
 
 
 @dataclass(frozen=True)
@@ -195,14 +197,19 @@ def only_sweep_left(layout: SessionLayout) -> bool:
     """Whether all the session in ``layout`` has left to run is its conc sweep: it closed, its flow's phases are
     over, and the sweep the command runs once a session closed is still to run, or left points for want of time.
 
-    A session with no report did not close. FINAL's block is booked in the flow before CLOSE writes the report, so
-    a session killed between the two stands at its sweep too, and it is no session that has only its sweep left: a
-    run over it takes it up as killed (:func:`persisted_run`). Reads only."""
+    That it closed is read from the close CLOSE books in the flow once it has written its report
+    (:func:`~hyperloom.scheduling.session_flow.closed`), and not from a report being there. A run that goes on
+    from a close withdraws it, and FINAL's block is booked in the flow before CLOSE writes the report: a run killed
+    inside CLOSE leaves the flow at its sweep beside the report of whatever run closed before it, or beside none.
+    Such a session did not close as it stands, and a run over it takes it up (:func:`persisted_run`). A close that
+    handed the session over with nothing chosen in FINAL is no end either: the session goes on. Reads only."""
 
     spec = layout.flow / session_flow.SPEC_FILE
     if not spec.is_file() or not layout.report.is_file():
         return False
-    return session_flow.sweep_is_next(session_flow.open_flow(layout.flow))
+    flow = session_flow.open_flow(layout.flow)
+    close = session_flow.closed(flow) if session_flow.sweep_is_next(flow) else None
+    return close is not None and (close.chose or close.ended not in _HANDED_OVER)
 
 
 def sweep_left(root: Path) -> PersistedRun | None:

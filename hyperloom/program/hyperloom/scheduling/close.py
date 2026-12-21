@@ -26,6 +26,7 @@ from hyperloom.contracts.recipe import RecipeError
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
 from hyperloom.blackboard.codec import encode
 from hyperloom.session.clock import Clock
+from hyperloom.scheduling import session_flow
 from hyperloom.scheduling.exports import CloseExports, SessionExports, step_lines
 from hyperloom.scheduling.final import FinalChoice
 from hyperloom.session.launch_isolation import LaunchIsolation
@@ -275,12 +276,20 @@ class Closer:
         return report
 
     def write_report(self, report: CloseReport) -> None:
-        """Write ``MB-report.json`` and ``MB-report.md``; the session writes a CLOSE it cut short through here."""
+        """Write ``MB-report.json`` and ``MB-report.md``, then book the close in the session's flow; the session
+        writes a CLOSE it cut short through here.
+
+        The booking says that this report is the close of where the flow stands now
+        (:func:`~hyperloom.scheduling.session_flow.leave_closed`). It comes after the report: a process that dies
+        between the two leaves a session that reads as not closed, which a later run takes up again, and never one
+        that reads as closed with no report of its close."""
 
         session_id, isolation = self._layout.session_id, self._agent_isolation
         document = report_document(report, session_id, self._clock.now(), isolation)
         atomic_write_json(self._layout.report, document, options=SHARED)
         atomic_write_text(self._layout.report_markdown, report_markdown(report, session_id, isolation), options=SHARED)
+        chose = report.final is not None and report.final.chosen is not None
+        session_flow.leave_closed(self._layout.flow, report.stop_reason.value, chose)
 
 
 __all__ = [

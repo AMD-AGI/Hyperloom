@@ -62,7 +62,7 @@ from hyperloom.blackboard.knowledge.reference_leads import (
 from hyperloom.blackboard.rsi.frontier import FrontierPolicy, FrontierScoring
 from hyperloom.blackboard.rsi.archive import longest_root_test_seconds, named_archive
 from hyperloom.blackboard.rsi.archive import archived_history
-from hyperloom.scheduling import agent_lines
+from hyperloom.scheduling import agent_lines, session_flow
 from hyperloom.scheduling.agent_map import SharedMap
 from hyperloom.scheduling.agent_plans import (
     AGENT_SOURCES_UNREAD,
@@ -520,10 +520,15 @@ class Session(SessionPhases):
         self, work: Awaitable[SessionOutcome], ending: SessionOutcome, budget: SessionBudget, hard_stop: HardStop
     ) -> SessionOutcome:
         """Run ``work``, then CLOSE whatever became of it; ``ending`` is how the session ends when ``work`` raises
-        instead of reporting an outcome of its own."""
+        instead of reporting an outcome of its own.
+
+        A close an earlier run booked in the session's flow is withdrawn first: this run goes on from it, and the
+        session is closed again once this run's CLOSE has written its report
+        (:func:`~hyperloom.scheduling.session_flow.withdraw_closed`)."""
 
         self._signals.install()
         try:
+            session_flow.withdraw_closed(self._layout.flow)
             ending = await self._until_stopped(work, budget, hard_stop)
         except BaseException as exc:
             ending = replace(ending, error=f"{type(exc).__name__}: {exc}")

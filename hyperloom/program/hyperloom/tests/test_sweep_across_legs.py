@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from hyperloom.cli import session as cli
-from hyperloom.scheduling import final, session_flow
+from hyperloom.scheduling import final, lifecycle, session_flow
 from hyperloom.scheduling.budget import LEG_UNTIL_ENV, SessionBudget, leg_work_end
 from hyperloom.scheduling.phases import NOT_SWEPT
 from hyperloom.scheduling.resumption import (
@@ -35,10 +35,20 @@ from hyperloom.scheduling.resumption import (
     sweep_left,
 )
 from hyperloom.scheduling.session_types import SessionOutcome
-from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStopReason
+from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStatus, SessionStopReason
 from hyperloom.session.layout import SessionLayout
 from hyperloom.tests.test_session_as_a_flow import FailingRegressionSet, _flow, _taken_up
-from hyperloom.tests.test_skeleton import SETTINGS, START, Stage, _as_another_pod, _recovery, _slow_final, _stage
+from hyperloom.tests.test_session_in_legs import SHORT_LEG, _final_rows, _handed_over, _leg
+from hyperloom.tests.test_skeleton import (
+    SETTINGS,
+    START,
+    Stage,
+    _as_another_pod,
+    _recovery,
+    _resumed,
+    _slow_final,
+    _stage,
+)
 from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import Awaited
 
@@ -230,7 +240,8 @@ def test_run_resume_over_a_session_whose_sweep_is_left_runs_the_sweep_alone(
 def _phases_over(layout: SessionLayout) -> None:
     """The flow's record of a session that is to be swept and ran its four phases to its end, as the session's own
     drive leaves it: FINAL ended the session, and the drive stopped before the sweep. With it, what CLOSE's report
-    says of how that session ended: it ran its course, FINAL chose, and the stop left nothing behind."""
+    says of how that session ended: it ran its course, FINAL chose, and the stop left nothing behind; and the close
+    CLOSE books in the flow once the report is written."""
 
     ran_its_course = {
         "stop_reason": SessionStopReason.TIME_EXHAUSTED.value,
@@ -250,6 +261,7 @@ def _phases_over(layout: SessionLayout) -> None:
     jobs = Awaited({name: partial(phase, name) for name in session_flow.PHASES})
     drive = driver.passes(flow, jobs, None, partial(session_flow.sweep_is_next, flow))
     assert asyncio.run(jobs.drive(partial(driver.more, drive))) == driver.EXIT_STOPPED
+    session_flow.leave_closed(layout.flow, SessionStopReason.TIME_EXHAUSTED.value, chose=True)
 
 
 async def test_a_session_that_failed_keeps_its_exit_code_though_its_sweep_left_points_and_once_a_later_run_ended_it(
@@ -315,6 +327,7 @@ async def test_a_session_killed_inside_close_is_taken_up_as_killed_and_not_as_on
 
     stage = await _closed(tmp_path)
     stage.layout.report.unlink()  # the kill came before CLOSE wrote it, and the session's processes are gone
+    (stage.layout.flow / session_flow.CLOSED).unlink()  # nor did CLOSE book its close, which comes after the report
     _as_another_pod(stage.layout.pids)
     assert session_flow.standing(_flow(stage)) == (SWEEP, None), "FINAL is booked: the flow stands at the sweep"
 
@@ -330,3 +343,207 @@ async def test_a_session_killed_inside_close_is_taken_up_as_killed_and_not_as_on
     assert [block["id"] for block in flow.blocks][-4:] == ["map-2", "explore-2", "final-2", "sweep-2"]
     assert steps.latest_state(flow)[1]["phases"][SWEEP] == {"rc": 0, "swept": NOT_SWEPT, "left": 0}
     assert only_sweep_left(stage.layout), "it closed now, and the sweep of the round it ran is the one left"
+
+
+class Killed(BaseException):
+    """The session's process is killed: nothing of it runs after this."""
+
+
+async def _dies_as_close_begins(self: lifecycle.Session, *_: object) -> SessionOutcome:
+    """CLOSE in a process that is killed as it begins. What the session started dies with it, and nothing of CLOSE
+    is written: neither the report nor the close in the flow."""
+
+    await self._stopper.release(lifecycle.TOOLBOX_CLOSE_SECONDS)
+    raise Killed
+
+
+async def _killed_in_close(stage: Stage, extend_hours: float | None = None) -> None:
+    """A ``run --resume`` over the session of ``stage`` whose process is killed as CLOSE begins."""
+
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root, extend_hours)
+    resumed = _resumed(stage, persisted.settings)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(lifecycle.Session, "_close", _dies_as_close_begins)
+        with pytest.raises(Killed):
+            await resumed.resume(persisted.ended, extend_hours=extend_hours)
+    _as_another_pod(stage.layout.pids)
+
+
+def _chose(stage: Stage) -> bool:
+    """Whether the last FINAL the session ran chose a commit, by its decision."""
+
+    detail: Any = _final_rows(stage)[-1]["detail"]
+    return detail["chosen"] is not None
+
+
+def _reported(stage: Stage) -> dict[str, Any]:
+    return json.loads(stage.layout.report.read_text(encoding="utf-8"))
+
+
+async def test_close_books_in_the_flow_which_standing_it_closed_and_only_that_close_says_the_sweep_is_what_is_left(
+    tmp_path: Path,
+) -> None:
+    stage = await _closed(tmp_path)
+    record = stage.layout.flow / session_flow.CLOSED
+    booked = len(session_flow.PHASES)
+
+    assert session_flow.closed(_flow(stage)) == (booked, SessionStopReason.TIME_EXHAUSTED.value, True)
+    assert only_sweep_left(stage.layout)
+
+    # A process that died between the report and the booking: the session reads as not closed, never the reverse.
+    kept = record.read_text(encoding="utf-8")
+    record.unlink()
+    assert session_flow.closed(_flow(stage)) is None and not only_sweep_left(stage.layout)
+    record.write_text(kept[: len(kept) // 2], encoding="utf-8")  # a record that cannot be read says nothing
+    assert session_flow.closed(_flow(stage)) is None and not only_sweep_left(stage.layout)
+    # The close of an earlier standing: the flow has booked a block since.
+    record.write_text(json.dumps({**json.loads(kept), "booked": booked - 1}), encoding="utf-8")
+    assert session_flow.closed(_flow(stage)) is None and not only_sweep_left(stage.layout)
+    record.write_text(kept, encoding="utf-8")
+    assert only_sweep_left(stage.layout)
+
+    # A session with no flow recorded has nothing to book a close in, and none is made for it; nor is there one to
+    # withdraw.
+    session_flow.leave_closed(tmp_path / "no-flow", SessionStopReason.TIME_EXHAUSTED.value, chose=True)
+    session_flow.withdraw_closed(tmp_path / "no-flow")
+    assert not (tmp_path / "no-flow").exists()
+
+    stage.layout.report.unlink()  # a report that is gone: nothing says how the session ended for the sweep's code
+    assert not only_sweep_left(stage.layout)
+
+
+async def test_a_leg_killed_inside_close_after_final_chose_is_taken_up_by_the_next_leg_and_not_swept_alone(
+    tmp_path: Path,
+) -> None:
+    """Three legs with no person between them. The first hands the session over. The second explores, FINAL
+    chooses, and its process is killed as CLOSE begins: FINAL's block is booked, so the flow stands at its sweep,
+    and the report beside it is still the first leg's, of a session that was handed over. The session did not
+    close as it stands. The third leg takes it up; it does not run the sweep alone over a choice no report has."""
+
+    stage = _stage(tmp_path)
+    stage.settings = SWEPT
+    _, first = await _leg(stage, START + 1000.0)
+    assert _handed_over(first)
+    handed_over = stage.layout.report.read_bytes()
+
+    await _killed_in_close(stage)
+
+    assert session_flow.standing(_flow(stage)) == (SWEEP, None), "FINAL is booked: the flow stands at the sweep"
+    assert _chose(stage) and stage.layout.report.read_bytes() == handed_over, "FINAL chose, and no report says so"
+    assert session_flow.closed(_flow(stage)) is None, "the close booked is the first leg's: the flow has gone on"
+    assert not only_sweep_left(stage.layout)
+    assert await asyncio.to_thread(sweep_left, stage.layout.root) is None
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    assert persisted.ended is SessionStopReason.LEG_TIME_EXHAUSTED, "as the last report says: it was handed over"
+
+    _, outcome = await _taken_up(stage)
+
+    assert outcome.exit_code == 0 and outcome.final is not None and outcome.final.chosen is not None
+    assert _reported(stage)["final"]["chosen"]["commit"] == outcome.final.chosen.commit
+    assert only_sweep_left(stage.layout), "it closed now, with its choice in the report: the sweep is what is left"
+
+
+async def test_a_final_only_that_chose_nothing_over_a_session_handed_over_leaves_it_for_the_next_run_to_take_up(
+    tmp_path: Path,
+) -> None:
+    """A leg hands the session over inside FINAL, and a ``final-only`` then chooses nothing. It ends as the session
+    it finished: handed over, exit 75. Its FINAL is booked, so the flow of a session that is to be swept stands at
+    its sweep, and the close says the session was handed over with nothing chosen. That is no session with only
+    its sweep left: the next plain ``run --resume`` takes it up and explores again, as it does with the sweep
+    off."""
+
+    for name, settings in (("swept", SWEPT), ("not-swept", SETTINGS)):
+        stage = _stage(tmp_path / name)
+        stage.settings, stage.regression = settings, FailingRegressionSet()
+        _, first = await _leg(stage, SHORT_LEG)
+        assert _handed_over(first) and session_flow.final_is_next(stage.layout.flow)
+        persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+        recovery = _recovery(stage, persisted.settings)
+        recovery.regression = FailingRegressionSet()
+
+        finished = await recovery.finish(persisted.ended)
+
+        assert finished.final is not None and finished.final.chosen is None
+        assert (finished.status, finished.exit_code) == (SessionStatus.HANDED_OVER, EXIT_HANDED_OVER)
+        flow = _flow(stage)
+        assert session_flow.standing(flow).next == (SWEEP if settings.conc_sweep else None), name
+        assert session_flow.closed(flow) == (
+            len(session_flow.PHASES),
+            SessionStopReason.LEG_TIME_EXHAUSTED.value,
+            False,
+        )
+        assert not only_sweep_left(stage.layout), name
+        assert await asyncio.to_thread(sweep_left, stage.layout.root) is None, name
+
+        _, outcome = await _taken_up(stage)
+
+        assert outcome.error == "", name
+        assert "explore-2" in steps.latest_state(_flow(stage))[1]["phases"], f"{name}: it explored again"
+
+
+async def test_a_later_round_killed_inside_close_is_not_closed_by_the_report_of_the_round_before(
+    tmp_path: Path,
+) -> None:
+    """A report of a session that ended says nothing of a later round either. The first round ends with nothing
+    chosen, and its sweep is what is left. ``run --resume --extend-hours`` runs a round more, FINAL chooses in it,
+    and the process is killed as CLOSE begins: the report is the first round's, of a session that ran its course,
+    and the flow stands at the second round's sweep. The next run takes the session up."""
+
+    stage = _stage(tmp_path)
+    stage.settings, stage.regression = SWEPT, FailingRegressionSet()
+    first = await stage.run()
+    assert first.final is not None and first.final.chosen is None and only_sweep_left(stage.layout)
+    ended = stage.layout.report.read_bytes()
+
+    await _killed_in_close(stage, extend_hours=1.0)
+
+    flow = _flow(stage)
+    assert [block["id"] for block in flow.blocks][-1] == "sweep-2" and session_flow.standing(flow) == (SWEEP, None)
+    assert _chose(stage) and stage.layout.report.read_bytes() == ended, "FINAL chose, and no report says so"
+    assert not only_sweep_left(stage.layout)
+    assert await asyncio.to_thread(sweep_left, stage.layout.root) is None
+
+    _, outcome = await _taken_up(stage, extend_hours=1.0)
+
+    assert outcome.error == "" and outcome.final is not None and outcome.final.chosen is not None
+    assert _reported(stage)["final"]["chosen"]["commit"] == outcome.final.chosen.commit
+    assert only_sweep_left(stage.layout)
+
+
+async def test_a_final_only_killed_inside_close_over_a_round_that_chose_nothing_withdrew_that_round_s_close(
+    tmp_path: Path,
+) -> None:
+    """A run can go on from a close and book no block. A round ends with nothing chosen, and its sweep is what is
+    left. A ``final-only`` runs FINAL again over it, which a FINAL that chose nothing does not keep it from; FINAL
+    chooses, and the process is killed as CLOSE begins. The flow stands where it stood, at the same sweep with
+    the same blocks booked, and the report is the first round's. The ``final-only`` withdrew that round's close
+    when it began: the session is not one with only its sweep left, and a second ``final-only`` ends it."""
+
+    stage = _stage(tmp_path)
+    stage.settings, stage.regression = SWEPT, FailingRegressionSet()
+    first = await stage.run()
+    assert first.final is not None and first.final.chosen is None and only_sweep_left(stage.layout)
+    ended = stage.layout.report.read_bytes()
+    booked = steps.latest_state(_flow(stage))[0]
+    persisted = await asyncio.to_thread(persisted_run, stage.layout.root)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(lifecycle.Session, "_close", _dies_as_close_begins)
+        with pytest.raises(Killed):
+            await _recovery(stage, persisted.settings).finish(persisted.ended)
+    _as_another_pod(stage.layout.pids)
+
+    flow = _flow(stage)
+    assert session_flow.standing(flow) == (SWEEP, None) and steps.latest_state(flow)[0] == booked
+    assert _chose(stage) and stage.layout.report.read_bytes() == ended, "FINAL chose, and no report says so"
+    assert session_flow.closed(flow) is None, "the run that went on from the first round's close withdrew it"
+    assert not only_sweep_left(stage.layout)
+    assert await asyncio.to_thread(sweep_left, stage.layout.root) is None
+
+    again = await asyncio.to_thread(persisted_run, stage.layout.root)
+    finished = await _recovery(stage, again.settings).finish(again.ended)
+
+    assert finished.final is not None and finished.final.chosen is not None
+    assert _reported(stage)["final"]["chosen"]["commit"] == finished.final.chosen.commit
+    assert session_flow.closed(_flow(stage)) == (booked, SessionStopReason.TIME_EXHAUSTED.value, True)
+    assert only_sweep_left(stage.layout), "it closed now, with its choice in the report: the sweep is what is left"
