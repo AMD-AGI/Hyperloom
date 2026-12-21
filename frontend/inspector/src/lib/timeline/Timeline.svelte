@@ -119,7 +119,7 @@
       e.preventDefault();
       const base = user ?? range.target;
       const at = Math.max(r.t0, Math.min(r.t1, sc.T(svgX(e.clientX))));
-      ui.setZoom(zoomAbout(base, at, e.deltaY > 0 ? 1.25 : 0.8));
+      ui.setZoom(zoomAbout(base, at, e.deltaY > 0 ? 1.25 : 0.8, fit.t1 - fit.t0));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);

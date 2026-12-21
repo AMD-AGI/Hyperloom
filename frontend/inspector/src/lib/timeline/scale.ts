@@ -148,9 +148,13 @@ export function lanes(branches: Branch[]): string[] {
     .map((b) => b.branch);
 }
 
-/** The range zoomed by *k* (above 1 zooms out) about time *at*, which keeps its place. */
-export function zoomAbout(r: Range, at: number, k: number): Range {
+/**
+ * The range zoomed by *k* (above 1 zooms out) about time *at*, which keeps its place; null, meaning the fit, once it
+ * would span *fit* seconds or more, so zooming out stops at the whole run.
+ */
+export function zoomAbout(r: Range, at: number, k: number, fit: number): Range | null {
   const frac = (at - r.t0) / (r.t1 - r.t0);
   const span = Math.max(MIN_SPAN, (r.t1 - r.t0) * k);
+  if (span >= fit) return null;
   return { t0: at - frac * span, t1: at + (1 - frac) * span };
 }
