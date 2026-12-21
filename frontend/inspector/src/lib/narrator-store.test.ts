@@ -203,10 +203,8 @@ describe("NarratorStore", () => {
     expect(calls).toEqual(["api/ask", "api/narrate?force=0"]);
   });
   it("asks once more after the wait the second of two triggers for one seek, refused by the gap", async () => {
-    const gap: Reply = [
-      429,
-      { error: "a narration was written 4s ago; the minimum gap is 20s", retry_after_sec: 0.01 },
-    ];
+    vi.useFakeTimers();
+    const gap: Reply = [429, { error: "a narration was written 4s ago; the minimum gap is 20s", retry_after_sec: 16 }];
     const replies: Reply[] = [gap, gap, [200, {}]];
     const calls: string[] = [];
     let n: NarratorStore | undefined;
@@ -219,15 +217,15 @@ describe("NarratorStore", () => {
     }) as typeof fetch;
     n = await armed(fetcher);
     n.onPhase("explore", 10);
-    await settle(80);
+    await vi.advanceTimersByTimeAsync(15_999);
+    expect(calls).toEqual(["api/narrate?force=0", "api/narrate?force=0"]);
+    await vi.advanceTimersByTimeAsync(1);
     expect(calls).toEqual(["api/narrate?force=0", "api/narrate?force=0", "api/narrate?force=0"]);
     expect(replies).toEqual([]);
   });
   it("asks once more after the wait a trigger held behind a narration and refused by the gap", async () => {
-    const gap: Reply = [
-      429,
-      { error: "a narration was written 0s ago; the minimum gap is 20s", retry_after_sec: 0.01 },
-    ];
+    vi.useFakeTimers();
+    const gap: Reply = [429, { error: "a narration was written 0s ago; the minimum gap is 20s", retry_after_sec: 20 }];
     const replies: Reply[] = [[200, {}], gap, [200, {}]];
     let release = () => {};
     const gate = new Promise<void>((r) => (release = r));
@@ -243,12 +241,25 @@ describe("NarratorStore", () => {
     }) as typeof fetch;
     const n = await armed(fetcher);
     n.onPhase("baseline", 0);
-    await settle();
+    await vi.advanceTimersByTimeAsync(0);
     n.onPhase("explore", 10);
     release();
-    await settle(80);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(calls).toEqual(["api/narrate?force=0", "api/narrate?force=0"]);
+    await vi.advanceTimersByTimeAsync(1);
     expect(calls).toEqual(["api/narrate?force=0", "api/narrate?force=0", "api/narrate?force=0"]);
     expect(replies).toEqual([]);
+  });
+  it("drops the retry of a refused narration when auto is unticked during the wait", async () => {
+    vi.useFakeTimers();
+    const gap: Reply = [429, { error: "a narration was written 0s ago; the minimum gap is 20s", retry_after_sec: 20 }];
+    const { calls, fetcher } = server(ready(), [gap, [200, {}]]);
+    const n = await armed(fetcher);
+    n.onPhase("explore", 10);
+    await vi.advanceTimersByTimeAsync(10_000);
+    n.setAuto(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(posts(calls)).toEqual(["api/narrate?force=0"]);
   });
   it.each(["phase", "gap"])(
     "drops a trigger held behind a narration that answers it, at a page load with auto saved (%s first)",
