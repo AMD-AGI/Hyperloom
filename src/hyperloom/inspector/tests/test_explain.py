@@ -137,3 +137,17 @@ def test_a_judge_call_is_explained_with_the_decisions_up_to_the_next_call_stampe
     followed = [d for d in stamped_later if first["at"] <= d["at"] < second["at"]]
     shown = found.split("Decisions that followed")[1].splitlines()[1:]
     assert followed and shown == ["  " + decision_line(d, clock_of(view)) for d in followed]
+
+
+def test_a_judge_call_s_decisions_start_at_its_own_stamp_and_end_before_the_next_call_s(ran_session):
+    watcher = _live(ran_session)
+    view = watcher.snapshot()
+    first, second = view["judge_calls"][:2]
+    template = view["streams"]["decision"][0]
+    at_this = {**template, "at": first["at"], "reason": "stamped with this call"}
+    at_next = {**template, "at": second["at"], "reason": "stamped with the next call"}
+    view = {**view, "streams": {**view["streams"], "decision": [at_this, at_next]}}
+
+    found = explain.facts(watcher, view, ItemRef(ItemKind.JUDGE_CALL, "0")).text
+
+    assert "stamped with this call" in found and "stamped with the next call" not in found

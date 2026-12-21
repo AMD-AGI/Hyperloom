@@ -17,6 +17,7 @@ from hyperloom.inspector import digest
 from hyperloom.inspector import narrator as narrator_mod
 from hyperloom.inspector.explain import ItemKind, ItemRef
 from hyperloom.inspector.narrator import (
+    MAX_QUESTION,
     SYSTEM_EXPLAIN,
     SYSTEM_NARRATE,
     Narrator,
@@ -24,6 +25,7 @@ from hyperloom.inspector.narrator import (
     NarratorReply,
     Operation,
 )
+from hyperloom.inspector.redact import MASK
 from hyperloom.inspector.server import NARRATOR_OFF, InspectorServer
 from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
 from hyperloom.inspector.tests.test_server import _stop
@@ -220,7 +222,10 @@ def _tests_line(text: str) -> str:
     return next(line for line in text.splitlines() if line.startswith("Tests: "))
 
 
-def test_a_narration_right_after_a_replay_seek_describes_the_blackboard_at_the_sought_clock(ran_session, model):
+@pytest.mark.parametrize(("route", "body"), [("/api/narrate", {}), ("/api/ask", {"question": "what runs?"})])
+def test_a_narration_or_question_right_after_a_replay_seek_describes_the_blackboard_at_the_sought_clock(
+    ran_session, model, route, body
+):
     sought = max(t["requested_at"] for t in _live(ran_session).snapshot()["tests"]) + 1.0
     expected = _tests_line(digest.build(_replay_at(ran_session, sought).snapshot()))
     watcher = Watcher(ran_session, WatchOptions(replay=True, poll_sec=1.0))
@@ -228,7 +233,7 @@ def test_a_narration_right_after_a_replay_seek_describes_the_blackboard_at_the_s
     httpd = _serve(watcher, Narrator(watcher, SingleCall(MODEL)))
     try:
         assert _post(httpd, f"/api/replay?t={sought}&paused=1", {})[0] == 200
-        status, _ = _post(httpd, "/api/narrate", {})
+        status, _ = _post(httpd, route, body)
     finally:
         watcher.stop()
         _stop(httpd)
@@ -237,13 +242,17 @@ def test_a_narration_right_after_a_replay_seek_describes_the_blackboard_at_the_s
     assert status == 200 and _tests_line(user) == expected != "Tests: none"
 
 
-def test_a_replay_narration_is_refused_while_no_poll_has_read_the_sought_clock(ran_session, model):
+def test_a_replay_narration_is_refused_while_no_poll_has_read_the_sought_clock_naming_a_poll_period(ran_session, model):
     watcher = _replay_at(ran_session, float("inf"))
-    watcher.poll_sec = 0.05
+    watcher.poll_sec = 0.25
     watcher.seek(watcher.clock.start, paused=True)
+    httpd = _serve(watcher, Narrator(watcher, SingleCall(MODEL)))
+    try:
+        refused = _post(httpd, "/api/narrate?force=1", {})
+    finally:
+        _stop(httpd)
 
-    with pytest.raises(NarratorBusy, match="still loading"):
-        Narrator(watcher, SingleCall(MODEL)).narrate(force=True, focus="")
+    assert refused == (429, {"error": "the replay is still loading this moment; try again", "retry_after_sec": 0.3})
     assert model.asked == []
 
 
@@ -323,6 +332,16 @@ def test_the_pages_explain_question_for_a_decision_is_asked_and_stored_as_the_pa
 
     [(_, _, user)] = model.asked
     assert entry.question == question and user.endswith(f"## Question\n{question}")
+
+
+def test_a_secret_the_cut_of_a_question_runs_through_is_still_masked(ran_session, model):
+    # Cut before the mask, the question would keep the key's first 12 characters, too few for the key's pattern.
+    filler = "why " * ((MAX_QUESTION - 12) // 4)
+
+    entry = Narrator(_live(ran_session), SingleCall(MODEL)).ask(filler + FAKE_KEY, "", None).entry
+
+    [(_, _, user)] = model.asked
+    assert entry.question == filler + MASK and "sk-ant" not in user
 
 
 def test_an_unforced_narration_is_handed_back_until_its_focus_changes_and_a_forced_one_is_always_new(

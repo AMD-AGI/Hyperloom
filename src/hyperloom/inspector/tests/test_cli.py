@@ -90,12 +90,20 @@ def test_narrate_fills_the_environment_then_serves_a_narrator_on_the_runs_model(
         conn.close()
         httpd.shutdown()
 
-    monkeypatch.setattr(cli, "load_operator_env", lambda: steps.append("load"))
-    monkeypatch.setattr(cli, "single_call", lambda env: steps.append("single_call") or SingleCall("a-model"))
+    def fill() -> None:
+        monkeypatch.setenv("INSPECT_TEST_FILLED", "by the loader")
+        steps.append("load")
+
+    def configure(env) -> SingleCall:
+        steps.append(f"single_call on an environment filled {env.get('INSPECT_TEST_FILLED')}")
+        return SingleCall("a-model")
+
+    monkeypatch.setattr(cli, "load_operator_env", fill)
+    monkeypatch.setattr(cli, "single_call", configure)
     monkeypatch.setattr(InspectorServer, "serve_forever", answer_once)
 
     assert cli.main(_inspect(ran_session, "--narrate")) == 0
-    assert steps == ["load", "single_call"]
+    assert steps == ["load", "single_call on an environment filled by the loader"]
     assert [(s["available"], s["model"]) for s in served] == [(True, "a-model")]
     assert "Narrator: on, a-model\n" in capsys.readouterr().out
 
