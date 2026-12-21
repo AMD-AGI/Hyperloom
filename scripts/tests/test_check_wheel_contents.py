@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The Inspector page check in scripts/check_wheel_contents.py: self-contained, no inline scripts."""
+"""The Inspector page checks in scripts/check_wheel_contents.py: shipped with its script, self-contained, no inline
+scripts."""
 
 from __future__ import annotations
 
@@ -63,6 +64,16 @@ def test_an_inline_script_fails(tmp_path, tag):
     assert "inline <script>" in errors[0]
 
 
-def test_a_missing_page_is_left_to_the_required_files_check(tmp_path):
-    assert _errors(tmp_path, None) == []
-    assert check._INSPECTOR_PAGE in check._REQUIRED_FILES
+def _inspector_errors(names: list[str]) -> list[str]:
+    return [e for e in check._check_resource_trees_are_populated(names) if check._INSPECTOR_DIR in e]
+
+
+def test_a_wheel_without_the_page_or_its_script_is_refused(tmp_path):
+    script = check._INSPECTOR_DIR + "assets/index-QPjJ1TBn.js"
+    assert _inspector_errors([check._INSPECTOR_PAGE, script]) == []
+    [no_script] = _inspector_errors([check._INSPECTOR_PAGE])
+    assert "ships no script" in no_script
+    no_page = _inspector_errors([script])
+    assert no_page == [f"{check._INSPECTOR_PAGE} is declared but missing from the wheel"]
+    assert len(_inspector_errors([])) == 2
+    assert _errors(tmp_path, None) == [], "the page check leaves a missing page to the required files"
