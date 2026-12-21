@@ -73,7 +73,7 @@ export function chipper(branches: string[]): (text: string) => Segment[] {
   };
 }
 
-/** The newest narration, and the answers written since the one before it, oldest first. */
+/** The last narration and the last six answers listed (the server lists them by session time), oldest first. */
 export function current(entries: NarratorEntry[]): { narration: NarratorEntry | null; answers: NarratorEntry[] } {
   const narration = [...entries].reverse().find((e) => e.kind === "narration") ?? null;
   return { narration, answers: entries.filter((e) => e.kind === "answer").slice(-6) };

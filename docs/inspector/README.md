@@ -257,8 +257,10 @@ its masked error in the panel. Each call is tagged `inspector` with the operatio
 the gateway's attribution; it is not recorded on the session's blackboard, so it is not part of the run's spend.
 
 **What is sent.** A system prompt that says what a run is and how to answer, then a digest of the view at the clock,
-which holds nothing later than the clock: the session id, workload, metric, start, deadline and caps; the scheduler's
-state and the run's end; the phase, the spend, the baseline and the badges; each branch (origin, head, stop and its
+which holds no event later than the clock (the only later times it names are the deadline and, in replay, the end of
+the replay's range): the session id, workload, metric, start, deadline and caps, and in replay the range it runs over;
+the scheduler's state, the run's end and when the report was written (its close); the phase, the spend, the baseline,
+the badges and how many times the container's OOM killer fired; each branch (origin, head, stop and its
 reason, crashes, stalls, and when its specialist last wrote its process or `dsh` session log); the tests by state and
 health, those in flight (said to be queued or running, which the session does not record), those the run's end left
 unfinished, and the last 12 ended (branch, kind, purpose, health, failure or withdrawal reason, conclusion); each

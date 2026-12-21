@@ -3,8 +3,8 @@
 
 // State for the narrator panel: the server's status and entries, the call in flight, the viewer's choices (panel
 // open, auto narration, pinned focus), which persist in localStorage when it is there, and the rules of automatic
-// narration. One store serves the page: the drawer and the views explain items through it, and the answers land in
-// the narrator's thread.
+// narration. One store serves the page: the drawer's Explain button explains items through it, and the answers land
+// in the narrator's thread.
 
 import { ApiError, fetchNarrator, postAsk, postNarrate, type Fetcher } from "./api";
 import { current } from "./narrator";
@@ -145,7 +145,7 @@ export class NarratorStore {
   }
 
   /**
-   * Explain one item: the action behind the drawer's Explain button and the context menus. Opens the panel, asks the
+   * Explain one item: the action behind the drawer's Explain button. Opens the panel, asks the
    * fixed question about the item (after a call in flight, as `ask` does) and, once answered, keeps the item for
    * follow-up questions. A press on the item already pending is ignored; one on another item waits its turn and
    * shows as the pending one. The pinned focus is left alone: the question is about the item, not the focus.
