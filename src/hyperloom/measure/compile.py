@@ -401,7 +401,10 @@ def _package_path(path: str, prefix: str, patch: str) -> str:
 
 def _place(path: str, layout: ComponentLayoutSpec, patch: str) -> PlacedPath:
     _safe_parts(path, patch)
-    pattern = layout.refused_by(path) or layout.native_by(path)
+    refused = layout.refused_by(path)
+    if refused and layout.source_base == TREE_BASE:
+        raise PatchApplyError(f"{patch}: {path!r} is a fixed input ({refused}) of the {layout.import_name} snapshot")
+    pattern = refused or layout.native_by(path)
     if pattern is not None:
         raise PatchApplyError(
             f"{patch}: {path!r} is a native or binary file ({pattern}) of {layout.import_name}; a patch changes its "

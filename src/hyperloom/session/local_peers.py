@@ -22,10 +22,9 @@ voids. A specialist declares a correctness fix with the MCP service's ``fix_case
 runner the regression set uses. The runtime's specialist sessions come from a
 :data:`SpecialistSessions`: :func:`model_backed_sessions` runs each branch's specialist as an agent CLI in a worktree of
 its own, briefed by the session's :class:`SessionBriefs`, whose warm-start leads the session binds once PRELUDE has read
-them and which reads the repository for a replay's branch head. :func:`load_peers` reads the measurement host, checks
-the workload's model is a directory here, that the image holds the framework package those worktrees branch off and
-resolves that CLI first, and refuses when any cannot be had, so the command line fails before it creates a session
-directory.
+them and which reads the repository for a replay's branch head. :func:`load_peers` checks the workload's local model
+and cards before a session directory exists. It resolves the host, framework source and agent CLI then too, except
+when the stack depends on a snapshot the session has yet to take.
 
 A test of an AgentX workload may run for its trace window and the boot and warmup around it
 (:func:`attempt_timeout_sec`).
@@ -204,6 +203,7 @@ class LocalCards:
     ) -> RealToolbox:
         from hyperloom.measure.framework.base import image_configs
         from hyperloom.measure.runner import suite_publish
+        from hyperloom.measure.user_tree import USER_TREE_DIR
         from hyperloom.toolbox.local_hosted import (
             LocalOptions,
             LocalSession,
@@ -227,7 +227,8 @@ class LocalCards:
             timeout_sec=attempt_timeout_sec(setup.workload) * setup.test_points,
             boot_budget_sec=setup.workload.boot_budget_sec,
             framework_configs=str(image_configs()),
-            operator_reads=None if operator is None else operator.host_reads(),
+            user_tree=layout.toolbox / USER_TREE_DIR if setup.workload.uses_user_tree else None,
+            operator_reads=_source_reads(setup.workload, layout.toolbox),
             operator_checkout=None if operator is None else operator.framework_path,
         )
         try:
@@ -253,6 +254,22 @@ class MeasurementHost:
     backend: LocalCards
     image: ActiveImage
     inferencex: InferenceXCheckout
+
+
+def _source_reads(workload: Workload, toolbox: Path) -> Mapping[str, str] | None:
+    """The checkout's host reads, or the files behind nested links in a model package.
+
+    A confined runner already binds the model's top-level links. A parameter archive can itself be a link
+    into a separate store; bind the individual file through the same path checks as the operator's inputs.
+    """
+    if workload.operator is not None:
+        return workload.operator.host_reads()
+    if not workload.uses_user_tree:
+        return None
+    from hyperloom.session.image import hold_user_tree
+
+    tree = hold_user_tree(toolbox, "--model package")
+    return {str((tree.path / name).resolve()): name for name in tree.linked if (tree.path / name).is_symlink()}
 
 
 def workload_environment(workload: Workload) -> Mapping[str, str]:
@@ -1029,7 +1046,15 @@ def load_peers(workload: Workload) -> PeerFactory:
 
     require_local_model(workload)
     require_ready_cards(workload, cards := machine_cards())
-    return peers_on(measurement_host(os.environ, LocalCards(cards)), workload)
+    backend = LocalCards(cards)
+    if not workload.uses_user_tree:
+        return peers_on(measurement_host(os.environ, backend), workload)
+
+    def build(setup: PeerSetup) -> Peers:
+        # The CLI pins this stack only after the session has taken its snapshot.
+        return peers_on(measurement_host(os.environ, backend), workload)(setup)
+
+    return build
 
 
 def require_local_model(workload: Workload) -> None:

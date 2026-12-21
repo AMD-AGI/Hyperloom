@@ -585,7 +585,9 @@ def role_prompt(
     sections = (
         _native(native or {}),
         _checkouts(checkouts, server.test_outputs),
-        "".join(_TREE.format(component=component) for component in _laid_over(server.components, TREE_BASE)),
+        "".join(
+            _TREE_PROMPTS.get(name, _TREE).format(component=name) for name in _laid_over(server.components, TREE_BASE)
+        ),
         "" if server.profiled else _UNPROFILED,
         _references(references or {}),
         _base(server.base),
@@ -599,6 +601,14 @@ def _laid_over(components: Sequence[str], base: str) -> tuple[str, ...]:
     """Those of ``components`` whose source lies over ``base``."""
     return tuple(name for name in components if COMPONENT_LAYOUTS[name].source_base == base)
 
+
+_TREE_PROMPTS = {
+    "loom": """
+Your worktree root is the Loom model package. Use component "loom" for worktree_check and worktree_patch.
+Each test runs loom-serve on its own patched copy. Inspect program/*.loom and the active preset in model.json:
+rows, context_capacity, prefill_capacity and draft_depth are package edits, not flags. Keep the model identity,
+weights, tokenizer, generation_config.json, preset selection, request and workload objects and max_tokens fixed."""
+}
 
 _TREE = """
 {component}'s source: your worktree's root holds the operator's own checkout of the framework, at the commit the session took its snapshot of, as the component named {component}: every file there outside another component's tree is {component}'s, so pass component "{component}" to worktree_check and worktree_patch. Each test runs a copy of that snapshot with your change laid over it, and no build of the checkout exists, so only Python takes effect: a change to a compiled file, a C, C++, CUDA, HIP or Cython source or a build definition is refused."""

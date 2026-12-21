@@ -16,6 +16,7 @@ from hyperloom.common.agentx_early_stop import EarlyStopMode, early_stop_mode
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.common.workload_defaults import DEFAULT_EP
 from hyperloom.frameworks.framework_paths import framework_root_env_names
+from hyperloom.frameworks.framework_registry import serves_model_package
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom_common.fs_utils import lies_within
 from hyperloom.contracts.toolbox import WorkloadKind
@@ -146,6 +147,11 @@ class Workload:
     def operator(self) -> OperatorScript | None:
         """The operator's own script the workload runs; ``None`` for the script a framework ships and for a server."""
         return None if self.scriptable is None else self.scriptable.operator
+
+    @property
+    def uses_user_tree(self) -> bool:
+        """Whether this session takes its editable source from a local checkout or model package."""
+        return self.operator is not None or serves_model_package(self.framework)
 
     @property
     def pinned_envs(self) -> frozenset[str]:

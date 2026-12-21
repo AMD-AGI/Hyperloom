@@ -502,12 +502,12 @@ def _announce_new(
     announce: SessionAnnouncer, pinned: PinnedImage | None, layout: SessionLayout, workload: Workload
 ) -> None:
     """``announce`` a new session, once the stack a session measured on this machine's cards runs on is recorded in
-    it: for the operator's own checkout, a stack pinned only now, on the snapshot of the checkout taken first. A new
+    it: for a local source tree, a stack pinned only now, on the snapshot taken first. A new
     session whose snapshot or pin fails leaves no directory behind."""
 
-    if workload.operator is not None:
+    if workload.uses_user_tree:
         try:
-            take_user_tree(layout, workload.operator, workload.framework)
+            take_user_tree(layout, workload)
             pinned = pin_local_image(workload.framework, None)
         except BaseException:
             shutil.rmtree(layout.root, ignore_errors=True)
@@ -519,13 +519,13 @@ def _announce_new(
 
 def _local_image(workload: Workload, taken_up: SessionLayout | None) -> PinnedImage | None:
     """The image a session measured on this machine's cards runs on, pinned now (``taken_up`` is the session taken up
-    again, ``None`` for a new one); ``None`` for a new session of the operator's own checkout, whose stack is pinned
+    again, ``None`` for a new one); ``None`` for a new session of a local source tree, whose stack is pinned
     once its snapshot is taken (:func:`_announce_new`). One taken up again first names the snapshot it took."""
 
-    if workload.operator is not None:
+    if workload.uses_user_tree:
         if taken_up is None:
             return None
-        hold_user_tree(taken_up.toolbox)
+        hold_user_tree(taken_up.toolbox, "--framework-path checkout" if workload.operator else "--model package")
     return pin_local_image(workload.framework, taken_up)
 
 

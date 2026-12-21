@@ -162,7 +162,8 @@ from hyperloom.measure.runner.native.server_options import OptionInventory, Serv
 from hyperloom.measure.runner.suite_publish import SuitePublishError
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.measure.tests._user_trees import snapshot
-from hyperloom.measure.user_tree import USER_TREE_ENV, load_snapshot
+from hyperloom.measure.loom_package import take_loom_snapshot
+from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom.session.tests.framework_checkout import framework_checkout
 from hyperloom.specialist.launch.launch_env import LaunchPlace, specialist_confinement
 from hyperloom.specialist.launch.tests.test_model_dirs import shown
@@ -367,6 +368,22 @@ def _custom_at(tree: Path, monkeypatch: pytest.MonkeyPatch) -> Workload:
         monkeypatch.delenv(name)
     assert CUSTOM.operator is not None
     return replace(CUSTOM, scriptable=ScriptableShape(operator=replace(CUSTOM.operator, framework_path=str(tree))))
+
+
+def test_a_loom_runner_can_read_a_nested_weight_link_without_binding_the_store(tmp_path, monkeypatch):
+    package = tmp_path / "model"
+    weight = tmp_path / "store" / "blob"
+    weight.parent.mkdir()
+    weight.write_bytes(b"fixed")
+    (package / "program").mkdir(parents=True)
+    (package / "program/llm.loom").write_text("program")
+    (package / "model.json").write_text("{}")
+    (package / "parameter").mkdir()
+    (package / "parameter/model.gguf").symlink_to(weight)
+    take_loom_snapshot(package, tmp_path / USER_TREE_DIR, COMPONENT_LAYOUTS["loom"])
+    monkeypatch.setenv(USER_TREE_ENV, "")
+    workload = replace(WORKLOAD, framework="loom", model=str(package))
+    assert local_peers_module._source_reads(workload, tmp_path) == {str(weight): "parameter/model.gguf"}
 
 
 def test_a_custom_workload_names_its_snapshot_checkout_and_scripts_directory_and_its_pins_only_in_their_blob(

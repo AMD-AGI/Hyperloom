@@ -376,7 +376,7 @@ def test_a_worker_spawned_by_the_server_imports_the_farms_aiter_and_the_check_pa
     envs = place_farm(_point(tmp_path, image), farm, {})
 
     assert _serve_with_a_worker(tmp_path, image, envs) == ["patched", "patched"]
-    assert refine_imports(dict(_ENDED_WELL), farm) == _ENDED_WELL
+    assert refine_imports(dict(_ENDED_WELL), farm, tmp_path) == _ENDED_WELL
     assert {note.package for note in read_import_notes(farm)} == {"aiter"} and len(read_import_notes(farm)) == 2
 
 
@@ -388,7 +388,7 @@ def test_told_the_images_checkout_as_meta_directory_the_worker_imports_the_image
     envs = {**place_farm(_point(tmp_path, image), farm, {}), "AITER_META_DIR": str(image.meta)}
 
     assert _serve_with_a_worker(tmp_path, image, envs) == ["patched", "image"]
-    refined = refine_imports(dict(_ENDED_WELL), farm)
+    refined = refine_imports(dict(_ENDED_WELL), farm, tmp_path)
 
     assert refined["failure_class"] == "infra" and refined["returncode"] != 0
     assert refined["failure_reason"].startswith(f"{INERT_PATCH}: process ")
@@ -418,22 +418,22 @@ def test_the_import_watch_and_the_merge_hook_each_run_once_whichever_is_first_an
     assert len(read_import_notes(farm)) == 2 and (view.hook / aiter_merge_hook.STARTED_NOTE).is_file()
 
 
-def test_a_server_that_failed_before_importing_is_not_called_inert_but_one_that_ended_well_is(farm):
+def test_a_server_that_failed_before_importing_is_not_called_inert_but_one_that_ended_well_is(farm, tmp_path):
     failed = {**_ENDED_WELL, "returncode": 1, "failure_class": "unclear"}
 
-    assert refine_imports(dict(failed), farm) == failed
-    refined = refine_imports(dict(_ENDED_WELL), farm)
+    assert refine_imports(dict(failed), farm, tmp_path) == failed
+    refined = refine_imports(dict(_ENDED_WELL), farm, tmp_path)
     assert (
         refined["failure_class"] == "infra"
         and "no process of the server noted importing aiter" in refined["failure_reason"]
     )
 
 
-def test_an_unreadable_note_is_an_import_from_an_unknown_place(farm):
+def test_an_unreadable_note_is_an_import_from_an_unknown_place(farm, tmp_path):
     import_notes(farm).mkdir()
     (import_notes(farm) / "41-aiter.json").write_text("{", encoding="utf-8")
 
-    refined = refine_imports(dict(_ENDED_WELL), farm)
+    refined = refine_imports(dict(_ENDED_WELL), farm, tmp_path)
 
     assert (
         refined["failure_class"] == "infra"

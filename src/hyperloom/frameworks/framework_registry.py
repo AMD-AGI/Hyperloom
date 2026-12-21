@@ -36,6 +36,8 @@ class FrameworkSpec:
     # The server option that sets the engine's random seed; ``None`` when it takes none. sglang draws a fresh one at
     # every start when it is not given.
     seed_flag: str | None = None
+    # Server flags that select the workload and must stay at the base launch's value, including unset.
+    pinned_server_args: tuple[str, ...] = ()
 
 
 SCRIPTABLE = FrameworkKind.SCRIPTABLE.value
@@ -105,13 +107,13 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         source_root=None,
         native_component="llamacpp",
     ),
-    # The server is the installed hrx-loom SDK's loom-serve; what a session changes lives in the model package, the
-    # checkout ``FRAMEWORK_REPO_PATH`` names.
+    # The server is the installed hrx-loom SDK's loom-serve; a session changes the model package named by --model.
     Framework.LOOM.value: FrameworkSpec(
         name=Framework.LOOM.value,
         extra_args_env="EXTRA_LOOM_ARGS",
         repo_url="https://github.com/ROCm/hrx-system.git",
         source_root=None,
+        pinned_server_args=("preset",),
     ),
     Framework.CUSTOM.value: FrameworkSpec(
         name=Framework.CUSTOM.value,
@@ -180,6 +182,11 @@ def python_package(framework: str) -> str | None:
 def source_root(framework: str) -> str | None:
     """Return the image's default checkout of ``framework``, or ``None`` when it has none."""
     return _registered_spec(framework).source_root
+
+
+def serves_model_package(framework: str | None) -> bool:
+    """Whether the framework serves a package with a model card and editable program sources."""
+    return _facts(_spec_or_default(framework)).model_card is not None
 
 
 def reads_hf_checkpoint(framework: str | None) -> bool:

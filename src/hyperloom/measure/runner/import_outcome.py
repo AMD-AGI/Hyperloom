@@ -25,6 +25,9 @@ file of the copy and import the patched module from elsewhere, or not at all; a 
 or a patch that only deletes files, must have opened some file of the copy. A baseline that fails so stops the session
 in its prelude, rather than every candidate failing later.
 
+A native server loads its model package without Python. Its evidence is the launch every round records: the model
+flag must name the test's copy, or the deployment document in it, including on the round that boots a sweep.
+
 The notes are read after the run rather than polled at readiness: the processes write them when they import, which is
 before the server answers, and the file read is the same. The runner's own processes write them too (its check of the
 farm imports each native module the farm laid, and with it the module's package), so the runner clears them with
@@ -51,7 +54,10 @@ from hyperloom.measure.runner.import_origin_hook import (
     WATCHED,
 )
 from hyperloom.measure.runner.jit_outcome import failed_outcome
+from hyperloom.rounds.grid.grid_base import grid_run_dirs
+from hyperloom.rounds.round_folder import read_round_launch
 from hyperloom_common.fs_utils import path_aliases
+from inference_suite.frameworks import framework_facts
 
 __all__ = [
     "INERT_PATCH",
@@ -87,14 +93,15 @@ def install_import_watch(farm: Farm) -> None:
     """Make every Python process started with the farm on its path note where it imports each rebuilt package from,
     and, when the farm lays a copy of the operator's checkout, the first file it opens of the checkout or its snapshot
     and the first of the copy."""
-    if not farm.packages and farm.tree is None:
+    tree = farm.watched_tree
+    if not farm.packages and tree is None:
         return
     farm.site.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(import_origin_hook.__file__), farm.site / _HOOK_FILE)
     watch = {
         import_origin_hook.PACKAGES_KEY: list(farm.packages),
         import_origin_hook.NOTES_KEY: str(import_notes(farm)),
-        **({} if farm.tree is None else _watched(farm.tree)),
+        **({} if tree is None else _watched(tree)),
     }
     (farm.site / import_origin_hook.WATCH_FILE).write_text(json.dumps(watch), encoding="utf-8")
 
@@ -164,10 +171,32 @@ def _read_beside_copy(tree: TreeCopy | None, notes: list[ImportNote]) -> str | N
     )
 
 
-def _never_read(farm: Farm, notes: list[ImportNote]) -> str | None:
+def _unserved_model(tree: TreeCopy, files: Path) -> str | None:
+    """A successful native round must have launched on the package the farm laid."""
+    facts = framework_facts(tree.framework)
+    assert facts.server_flags is not None
+    flag = facts.server_flags.model
+    expected = facts.served_model(str(tree.path))
+    runs = grid_run_dirs(files)
+    if not runs:
+        return f"{INERT_PATCH}: no round recorded a launch on {expected}"
+    for run in runs:
+        try:
+            launch = read_round_launch(run)
+        except (OSError, ValueError) as exc:
+            return f"{INERT_PATCH}: cannot read the launch in {run}: {exc}"
+        models = [arg.values for arg in launch.args if arg.flag == flag] if launch else []
+        if models != [(expected,)]:
+            return f"{INERT_PATCH}: {run} recorded {flag} {models}, expected {expected}"
+    return None
+
+
+def _never_read(farm: Farm, notes: list[ImportNote], files: Path) -> str | None:
     tree = farm.tree
     if tree is None:
         return None
+    if tree.is_model:
+        return _unserved_model(tree, files)
     read = {n.package for n in notes}
     ran = "the patch never ran" if tree.patched else "the test did not measure the operator's checkout"
     if WATCHED not in read:
@@ -201,7 +230,7 @@ def _never_imported(farm: Farm, notes: list[ImportNote]) -> str | None:
     )
 
 
-def refine_imports(document: dict[str, Any], farm: Farm | None) -> dict[str, Any]:
+def refine_imports(document: dict[str, Any], farm: Farm | None, files: Path) -> dict[str, Any]:
     """``document`` (the outcome the runner reports) as an ``inert_patch`` infrastructure failure when the patch did not
     run in the server, or as it was. A package no process imported, or a copy of the operator's checkout no process
     shows it ran (:func:`_never_read`), counts only for a test that otherwise ended well: a server that failed may have
@@ -209,7 +238,7 @@ def refine_imports(document: dict[str, Any], farm: Farm | None) -> dict[str, Any
     if farm is None or not (farm.packages or farm.tree):
         return document
     notes = read_import_notes(farm)
-    reason = _misplaced(farm, notes) or _read_beside_copy(farm.tree, notes)
+    reason = _misplaced(farm, notes) or _read_beside_copy(farm.watched_tree, notes)
     if reason is None and document["failure_class"] is None and document["returncode"] == 0:
-        reason = _never_imported(farm, notes) or _never_read(farm, notes)
+        reason = _never_imported(farm, notes) or _never_read(farm, notes, files)
     return document if reason is None else failed_outcome(document, FailureClass.INFRA, reason)

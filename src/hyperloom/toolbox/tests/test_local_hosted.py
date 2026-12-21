@@ -152,15 +152,17 @@ def test_a_measured_runner_pins_its_server_to_the_cpus_the_host_names(
     assert SERVER_CPUS_ENV not in _measured_template(session, template, LocalOptions(), {}).envs
 
 
-def test_a_measured_runner_of_a_custom_session_reads_its_snapshot_of_the_checkout_and_never_the_checkout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("custom", [True, False], ids=["checkout", "model-package"])
+def test_a_measured_runner_reads_its_own_session_snapshot_without_exposing_an_operator_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, custom: bool
 ) -> None:
     session, checkout = LocalSession(tmp_path / "session", "run-1", [0]), tmp_path / "checkout"
     snapshot = tmp_path / "session" / "user-tree"
     template = _runner_template(session, LocalOptions(), {})
-    monkeypatch.setenv(USER_TREE_ENV, str(snapshot))
+    monkeypatch.setenv(USER_TREE_ENV, str(tmp_path / "other-session"))
 
-    measured = _measured_template(session, template, LocalOptions(operator_checkout=str(checkout)), {})
+    options = LocalOptions(operator_checkout=str(checkout) if custom else None, user_tree=snapshot)
+    measured = _measured_template(session, template, options, {})
     plan = runner_plan(tmp_path / "session", None, measured.envs, "/usr/bin/python3")
 
     assert measured.envs[USER_TREE_ENV] == str(snapshot) and USER_TREE_ENV not in template.envs

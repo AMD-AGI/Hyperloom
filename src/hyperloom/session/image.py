@@ -17,8 +17,8 @@ An image the launcher names is its statement that the environment is that image'
 handed over after it installed packages in place says otherwise (:func:`require_image_names_environment`): the
 session's compiled-code cache, native builds and RSI cases would be kept under an image the environment no longer is.
 
-The stack of a session of the operator's own checkout (``--framework custom``) holds the session's snapshot of that
-checkout (:mod:`~hyperloom.measure.user_tree`): a new session takes it as its directory is made, before its stack is
+The stack of a session of the operator's own checkout or a Loom model package holds the session's snapshot of that
+tree (:mod:`~hyperloom.measure.user_tree`): a new session takes it as its directory is made, before its stack is
 pinned (:func:`take_user_tree`), and every later start of the session only loads it, refused when it is gone
 (:func:`hold_user_tree`); either names it in this process, which everything after reads instead of the checkout. The
 session's process then names what the operator's script runs (:func:`export_operator`).
@@ -48,7 +48,7 @@ from hyperloom.measure.pins import (
 from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, UserTree, UserTreeError, load_snapshot
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.peers import PeersUnavailable
-from hyperloom.session.settings import OperatorScript
+from hyperloom.session.settings import OperatorScript, Workload
 from inference_suite.contracts import BaseLaunch
 
 log = logging.getLogger(__name__)
@@ -133,22 +133,30 @@ def _changed(recorded: Mapping[str, str], now: Mapping[str, str]) -> list[str]:
     return sorted(name for name in recorded.keys() | now.keys() if recorded.get(name) != now.get(name))
 
 
-def take_user_tree(layout: SessionLayout, operator: OperatorScript, framework: str) -> None:
-    """Snapshot the checkout ``operator`` runs into the new session in ``layout`` and name it in this process; raises
-    :class:`PeersUnavailable` when the checkout cannot be snapshotted. Blocks: it copies the checkout."""
+def take_user_tree(layout: SessionLayout, workload: Workload) -> None:
+    """Snapshot the local source a new session runs before pinning its stack."""
 
+    from hyperloom.common.model_paths import resolve_serving_model_path
     from hyperloom.common.outside_facts import component_layouts
     from hyperloom.measure.user_tree import take_snapshot
 
     directory = layout.toolbox / USER_TREE_DIR
+    source = component_layouts()[workload.framework]
+    operator = workload.operator
     try:
-        take_snapshot(Path(operator.framework_path), directory, component_layouts()[framework])
+        if operator is not None:
+            take_snapshot(Path(operator.framework_path), directory, source)
+        else:
+            from hyperloom.measure.loom_package import take_loom_snapshot
+
+            take_loom_snapshot(Path(resolve_serving_model_path(workload.model)), directory, source)
     except UserTreeError as exc:
-        raise PeersUnavailable(f"the checkout --framework-path names cannot be snapshotted: {exc}") from exc
+        origin = "checkout --framework-path" if operator else "package --model"
+        raise PeersUnavailable(f"the {origin} names cannot be snapshotted: {exc}") from exc
     os.environ[USER_TREE_ENV] = str(directory)
 
 
-def hold_user_tree(toolbox: Path) -> UserTree:
+def hold_user_tree(toolbox: Path, source: str = "--framework-path checkout") -> UserTree:
     """The snapshot of the operator's checkout the session with the toolbox directory ``toolbox`` took as it started,
     named in this process; raises :class:`PeersUnavailable` when it is gone or unreadable: a session never takes it
     again."""
@@ -157,7 +165,7 @@ def hold_user_tree(toolbox: Path) -> UserTree:
         tree = load_snapshot(toolbox / USER_TREE_DIR)
     except UserTreeError as exc:
         raise PeersUnavailable(
-            f"the session has no snapshot of its --framework-path checkout to run on ({exc}); a session never takes it"
+            f"the session has no snapshot of its {source} to run on ({exc}); a session never takes it"
             " again: start a new session"
         ) from exc
     os.environ[USER_TREE_ENV] = str(tree.directory)

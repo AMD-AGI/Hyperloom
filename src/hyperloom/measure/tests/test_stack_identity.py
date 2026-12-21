@@ -107,6 +107,24 @@ def test_a_framework_run_from_the_operator_s_checkout_is_identified_by_its_snaps
         stack_identity("custom")
 
 
+def test_the_loom_stack_pins_both_the_package_and_the_installed_sdk(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = snapshot(operator_checkout(tmp_path / "model", {"model.json": "{}"}), tmp_path / "tree")
+    monkeypatch.setenv(USER_TREE_ENV, str(tree.directory))
+    monkeypatch.setitem(PROVIDED, "hrx-loom", "loom")
+    sdk = _install(site, "hrx-loom", "0.3.0")
+    stack = stack_identity("loom")
+    assert stack.ref == "hyperloom-stack/loom-tree"
+    assert stack.facts["loom.tree"] == tree.sha256 and stack.facts["hrx-loom.version"] == "0.3.0"
+    (sdk / "RECORD").write_text("bin/loom-serve,sha256=BBBB,0\n")
+    changed = stack_identity("loom")
+    assert changed.digest != stack.digest
+    monkeypatch.setitem(PROVIDED, "another-sdk", "loom")
+    _install(site, "another-sdk", "1.0")
+    assert stack_identity("loom").digest != changed.digest
+
+
 def test_an_editable_install_is_identified_by_its_tree_head_diff_and_untracked_files(
     site: Path, tmp_path: Path
 ) -> None:
@@ -188,17 +206,19 @@ def test_a_stack_missing_a_component_or_its_rocm_is_not_identified(
     with pytest.raises(StackProbeError, match=r"no installed distribution provides xfuser"):
         stack_identity("xdit")
 
-    _rocm_tools(tmp_path / "bare" / "bin", tmp_path / "bare")
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bare' / 'bin'}:/usr/bin:/bin")
+    # A Radeon host can also have hipconfig and hipcc in /usr/bin.
+    tools = tmp_path / "bare" / "bin"
+    _rocm_tools(tools, tmp_path / "bare")
+    monkeypatch.setenv("PATH", str(tools))
     with pytest.raises(
         StackProbeError, match=r"hipconfig --rocmpath printed '.*/bare', which holds no ROCm version file"
     ):
         stack_identity("vllm")
 
-    (tmp_path / "bare" / "bin" / "hipconfig").unlink()
+    (tools / "hipconfig").unlink()
     with pytest.raises(StackProbeError, match="no hipconfig is on PATH"):
         stack_identity("vllm")
 
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    (tools / "hipcc").unlink()
     with pytest.raises(StackProbeError, match="no hipcc is on PATH"):
         stack_identity("vllm")

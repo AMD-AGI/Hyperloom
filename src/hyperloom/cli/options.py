@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
+from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env, serves_model_package
 from hyperloom.frameworks.framework_registry import names as framework_names
 from hyperloom.common.perf_metric import add_latency_budget_argument
 from hyperloom.common.benchmark_config import DATASET_PATH_ENV
@@ -718,11 +718,12 @@ def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
 
 
 def _workload_model(args: argparse.Namespace) -> str:
-    """``--model``, an agentx workload's model directory by its resolved path: the benchmark the session writes for it
-    pins the directory so."""
+    """Resolve local paths that a generated AgentX benchmark or a model package snapshot must pin across restarts."""
 
     directory = Path(args.model).expanduser()
-    if WorkloadKind(args.workload) is WorkloadKind.AGENTX and directory.is_dir():
+    if (
+        WorkloadKind(args.workload) is WorkloadKind.AGENTX or serves_model_package(args.framework)
+    ) and directory.is_dir():
         return str(directory.resolve())
     return args.model
 

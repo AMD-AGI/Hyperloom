@@ -219,6 +219,30 @@ nothing in its log, so once the server has logged its ready line the round asks
 `GET /v1/status` every 5 s and stops as `server_model_failed` on a model it
 reports `failed`, with the server's own error.
 
+For a local `hyperloom run --framework loom`, pass the package directory as
+`--model`. No Git checkout, `--framework-path` or Loom Skills installation is
+needed. The session snapshots `model.json`, the `program/*.loom` sources and
+the other package files before pinning the stack. A specialist edits component
+`loom` at the root of its worktree. Each test, including the baseline, serves
+its own copy with the recipe's patches applied. The runner checks the recorded
+launch against that copy. Resume, FINAL and the concurrency sweep reuse the
+session snapshot.
+
+Keep the package available for the session. The session hashes the archives
+under `parameter/` once and shares them in place. The directory or its archive
+files may be symlinks. A changed timestamp triggers a content check, so a
+permission change or another hard link does not invalidate the snapshot.
+Replacing an archive or changing its bytes does.
+
+Tokenizer files and `generation_config.json` are fixed. The client sends
+temperature 0 and `max_tokens=OSL`. To keep other defaults fixed too, each
+test must preserve `model.id`, the preset names, their `request` and `workload`
+objects, and `max_tokens` in preset `execution` or deployment `definition`.
+The session pins `--preset` and the deployment's model selection. You can
+still tune `rows`, `context_capacity`, `prefill_capacity`, `draft_depth` and
+`pending_requests`. Use package-relative paths in the model and deployment
+documents; `deployment.json` must name `model.json`.
+
 ## Launch layers
 
 A round's launch is composed in a fixed order, and `launch.json` records the layer

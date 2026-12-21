@@ -390,7 +390,8 @@ class LocalOptions:
     path by what names it (:meth:`~hyperloom.session.settings.OperatorScript.host_reads`), to which
     :func:`build_local_toolbox` adds the directories the native builds read; a confined
     runner reads each that exists, as :func:`runner_plan` allows; ``None`` for none. ``operator_checkout`` is that
-    script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none. An interruptible
+    script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none. ``user_tree``
+    is the session snapshot each test reads, of that checkout or of a served model package. An interruptible
     lease borrows the only card at TP=1 when no measurement needs it where ``HYPERLOOM_SHARE_MEASUREMENT_CARDS`` in
     the host environment says so; the default is off.
     """
@@ -412,6 +413,7 @@ class LocalOptions:
     card_memory: Callable[[Sequence[int]], CardReading] = read_listed
     operator_reads: Mapping[str, str] | None = None
     operator_checkout: str | None = None
+    user_tree: Path | None = None
 
 
 def _attach_local_leases(toolbox: LocalHostedToolbox, leases: BranchLeases, session: LocalSession) -> None:
@@ -722,7 +724,7 @@ def _measured_template(
     guard = {CARD_GUARD_ENV: card_guard_of(options).value}
     named = os.environ.get(SERVER_CPUS_ENV, "").strip()
     cpus = {SERVER_CPUS_ENV: named} if named else {}
-    tree = {} if options.operator_checkout is None else {USER_TREE_ENV: os.environ[USER_TREE_ENV]}
+    tree = {} if options.user_tree is None else {USER_TREE_ENV: str(options.user_tree)}
     return replace(
         template, envs={**template.envs, **framework, **shared_dirs, **guard, **cpus, **tree, **(base_bins or {})}
     )

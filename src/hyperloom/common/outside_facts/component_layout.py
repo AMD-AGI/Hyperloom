@@ -8,8 +8,9 @@ image: each *section* is an upstream path prefix, the base it lies over (the ins
 directory), and the directory inside that base the section starts at. A path belongs to the section with the longest
 matching prefix; a path outside every section cannot be applied to the image. A layout also lists the files whose change
 the measured install cannot show, in two lists. ``refuse`` names the files no patch can change in any session: a
-compiled file (``*.so``, ``*.co``) is what a build makes, never a source of one. ``native`` names the component's native
-sources and build definition, which only a build of the component measures: the package layout refuses them, because
+compiled file (``*.so``, ``*.co``) is what a build makes, never a source of one, and a model package's weights and
+tokenizer are fixed inputs. ``native`` names the component's native sources and build definition, which only a build
+of the component measures: the package layout refuses them, because
 laying a changed C++ file beside the package that runs the old binary would measure old bits, and a native build, where
 one is configured, compiles them. A patch is refused naming the pattern. A pattern without a slash names files wherever
 they lie; one with a slash names them only below a directory, for a source that is native only where the component's
@@ -19,7 +20,7 @@ A component no image installs as a package lies over the pinned checkout of its 
 every section: its sections are the directories a patch may change, and a ``native`` pattern ``<prefix>/*`` names every
 file of each, since only a build of the checkout measures any of them. Everything outside the sections is refused.
 
-A framework the operator runs from a checkout of their own lies over the session's snapshot of that checkout (the
+A framework the operator runs from their own checkout or model package lies over the session's snapshot (the
 ``tree`` base, :mod:`hyperloom.measure.user_tree`) in every section; no build of it exists, so its ``native`` patterns
 are refused like ``refuse``.
 

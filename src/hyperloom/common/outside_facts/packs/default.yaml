@@ -10,7 +10,7 @@
 #   log_regex     a pattern for a log line; every examples.match line must match it, every examples.no_match line must not
 #   env_default   an environment variable and the value a launch sets
 #   component_layout  where a component's upstream paths lie in the image (sections), the files no patch can change in
-#                 any session (refuse: compiled files, which a build makes), the files only a native build of the
+#                 any session (refuse: compiled files or fixed model inputs), the files only a native build of the
 #                 component measures (native: its native sources and build definition, refused unless native builds
 #                 are configured), each a pattern of a file's name, or with a slash of its upstream path, where *
 #                 also matches a slash, and the package directories its runtime writes builds into (generated); every
@@ -939,6 +939,60 @@ facts:
         - "convert_hf_to_gguf.py"
         - "docs/build.md"
         - "ggml/src/libggml-hip.a"
+
+  component_layout_loom:
+    kind: component_layout
+    project: AMD Loom
+    reason: >-
+      loom-serve reads a model package from --model, not an installed Python module. The session snapshots the
+      package from its top so the model card, deployment document and programs keep their relative paths. Weights,
+      generation settings and tokenizer files are fixed inputs, never patch targets.
+    import_name: loom
+    sections:
+      - {prefix: ., base: tree}
+    refuse:
+      - "parameter"
+      - "parameter/*"
+      - "*.gguf"
+      - "*.irpa"
+      - "*.safetensors"
+      - "*.bin"
+      - "*.pt"
+      - "*.pth"
+      - "config.json"
+      - "generation_config.json"
+      - "tokenizer*"
+      - "tokenizer/*"
+      - "vocab.*"
+      - "merges.txt"
+      - "added_tokens.json"
+      - "special_tokens_map.json"
+      - "chat_template*"
+      - "chat_templates/*"
+      - "spiece.model"
+      - "sentencepiece*"
+      - "*.tiktoken"
+      - "processor_config.json"
+      - "preprocessor_config.json"
+      - "*.so"
+      - "*.so.*"
+      - "*.co"
+      - "*.hsaco"
+    native: []
+    generated: []
+    examples:
+      place:
+        - "model.json -> tree:model.json"
+        - "deployment.json -> tree:deployment.json"
+        - "program/decode.loom -> tree:program/decode.loom"
+      refuse:
+        - "parameter/shards/weights.gguf"
+        - "parameter/data"
+        - "tokenizer.json"
+        - "tokenizer_config.json"
+        - "config.json"
+        - "tokenizer/normalizer.json"
+        - "chat_template.jinja"
 
   component_layout_custom:
     kind: component_layout
