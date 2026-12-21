@@ -48,7 +48,7 @@ from inference_suite.contracts import RunLayout
 #: The variant slots ``run_grid`` makes in a test's landed directory (:func:`variant_slot`).
 _SLOT_GLOB = "variant_*"
 #: The slots of a held test's rounds that do not measure: its warm-up round's and its evaluation round's.
-_UNMEASURED_SLOTS = frozenset(variant_slot(Path(), 0, role).name for role in (ROLE_WARMUP, ROLE_EVAL))
+_UNMEASURED_SLOTS = frozenset(variant_slot(Path(), role).name for role in (ROLE_WARMUP, ROLE_EVAL))
 #: The baseline's mean prompt tokens per second and completed requests, as its measured rounds report them.
 INPUT_THROUGHPUT, COMPLETED_REQUESTS = "input_throughput", "completed_requests"
 #: Where ``kv_metrics.json`` keeps the prefix-cache counters' increments over the round's measured phase, each under

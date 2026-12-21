@@ -39,7 +39,7 @@ from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.contracts.blackboard.vocab import CommitOrigin, LineageKind
 from hyperloom.blackboard.learning_search import fit_lines
 from hyperloom.blackboard.rsi.archive import SearchTree, TreeBranch, tree_from_snapshot
-from hyperloom.blackboard.rsi.similarity import TaskConditions, workload_kind
+from hyperloom.blackboard.rsi.similarity import workload_kind
 
 #: How many judged tests past a stall, or into a new branch, the odds look for a commit in.
 HORIZON_TESTS = 4
@@ -101,8 +101,7 @@ class StallOdds:
     """The odds a session's stop rule rests on.
 
     ``hazard`` maps a test position past the last commit to ``h``'s odds, ``new_branch`` the test position of a branch
-    opened mid-session to ``g``'s, and ``opening_branch`` that of a branch of the opening batch to the same odds,
-    which only a replay reads. ``first_commit_minutes`` is the weighted median time from a mid-session branch's
+    opened mid-session to ``g``'s. ``first_commit_minutes`` is the weighted median time from a mid-session branch's
     opening to its first commit, and ``stall_tests`` the stop bar; ``sessions`` and ``same_model`` say how many
     archived sessions counted, and how many of this model type, and ``session_tests`` how many judged tests of the
     running session.
@@ -112,7 +111,6 @@ class StallOdds:
     same_model: int
     hazard: Mapping[int, Odds] = field(default_factory=dict)
     new_branch: Mapping[int, Odds] = field(default_factory=dict)
-    opening_branch: Mapping[int, Odds] = field(default_factory=dict)
     first_commit_minutes: float | None = None
     stall_tests: int = DEFAULT_STALL_TESTS
     session_tests: int = 0
@@ -205,7 +203,6 @@ def opened_with(tree: SearchTree) -> float:
 class _Tally:
     hazard: dict[int, Odds] = field(default_factory=dict)
     new_branch: dict[int, Odds] = field(default_factory=dict)
-    opening_branch: dict[int, Odds] = field(default_factory=dict)
     first_commits: list[tuple[float, float]] = field(default_factory=list)
 
     def add(self, tree: SearchTree, weight: float) -> None:
@@ -216,12 +213,9 @@ class _Tally:
             for position, committed in hazard_observations(branch):
                 self.hazard = _added(self.hazard, position, Odds(weight * committed, weight))
             mid_session = branch.opened_s > opening
-            for position, committed in new_branch_observations(branch):
-                seen = Odds(weight * committed, weight)
-                if mid_session:
-                    self.new_branch = _added(self.new_branch, position, seen)
-                else:
-                    self.opening_branch = _added(self.opening_branch, position, seen)
+            if mid_session:
+                for position, committed in new_branch_observations(branch):
+                    self.new_branch = _added(self.new_branch, position, Odds(weight * committed, weight))
             minutes = first_commit_minutes(branch)
             if mid_session and minutes is not None and branch.origin is not LineageKind.ROOT:
                 self.first_commits.append((minutes, weight))
@@ -230,7 +224,6 @@ class _Tally:
         return _Tally(
             {position: odds.capped(PRIOR_TESTS) for position, odds in self.hazard.items()},
             {position: odds.capped(PRIOR_TESTS) for position, odds in self.new_branch.items()},
-            {position: odds.capped(PRIOR_TESTS) for position, odds in self.opening_branch.items()},
             list(self.first_commits),
         )
 
@@ -238,7 +231,6 @@ class _Tally:
         return _Tally(
             _sum(self.hazard, other.hazard),
             _sum(self.new_branch, other.new_branch),
-            _sum(self.opening_branch, other.opening_branch),
             [
                 *self.first_commits,
                 *other.first_commits,
@@ -278,31 +270,28 @@ def stall_bar(hazard: Mapping[int, Odds], new_branch: Mapping[int, Odds]) -> int
     return MAX_STALL_TESTS
 
 
-def stall_odds(history: Sequence[SearchTree], task: TaskConditions, *, session: SearchTree | None = None) -> StallOdds:
-    """The odds for a session on ``task`` from the archived ``history``, with the running ``session``'s own tree in
-    full when given; an archived tree of the session itself is left out."""
+def stall_odds(history: Sequence[SearchTree], session: SearchTree) -> StallOdds:
+    """The odds for the running ``session`` from the archived ``history``, with its own tree in full; an archived tree
+    of the session itself is left out."""
 
-    model_type, kind = task.labels.get(MODEL_TYPE_LABEL), workload_kind(task)
+    model_type, kind = session.task.labels.get(MODEL_TYPE_LABEL), workload_kind(session.task)
     archived = _Tally()
     sessions = same_model = 0
     for tree in history:
-        if (session is not None and tree.session_id == session.session_id) or workload_kind(tree.task) != kind:
+        if tree.session_id == session.session_id or workload_kind(tree.task) != kind:
             continue
         same = model_type is not None and tree.task.labels.get(MODEL_TYPE_LABEL) == model_type
         archived.add(tree, 1.0 if same else OTHER_MODEL_WEIGHT)
         sessions += 1
         same_model += same
-    tally = archived.capped()
     own = _Tally()
-    if session is not None:
-        own.add(session, 1.0)
-        tally = tally.plus(own)
+    own.add(session, 1.0)
+    tally = archived.capped().plus(own)
     return StallOdds(
         sessions=sessions,
         same_model=same_model,
         hazard=dict(sorted(tally.hazard.items())),
         new_branch=dict(sorted(tally.new_branch.items())),
-        opening_branch=dict(sorted(tally.opening_branch.items())),
         first_commit_minutes=_weighted_median(tally.first_commits),
         stall_tests=stall_bar(tally.hazard, tally.new_branch),
         session_tests=round(sum(odds.seen for odds in own.hazard.values())),
@@ -317,7 +306,7 @@ def session_stall_odds(snapshot: BlackboardSnapshot, history: Sequence[SearchTre
         tree = tree_from_snapshot(snapshot, metric)
     except (NotRecorded, ValueError):
         return None
-    return stall_odds(history, tree.task, session=tree)
+    return stall_odds(history, tree)
 
 
 def _share(rate: float | None) -> str:
@@ -367,8 +356,8 @@ def _lines(odds: StallOdds) -> list[str]:
 
 def judge_history(snapshot: BlackboardSnapshot, history: Sequence[SearchTree], metric: str) -> str:
     """The stall odds the stop rule rests on, for the judge this round, in at most :data:`MAX_CHARS`: from the archived
-    sessions and this one's own branches so far; empty before the session has a profile and a baseline, and without
-    archived sessions, so a session that reads no archive is judged as one without the RSI.
+    sessions and this one's own branches so far; empty before the session has a profile and a baseline, and while the
+    archive holds no session.
 
     Pass the scoring's own history, so the archive is read once a session. The odds count judged tests, not shares of
     the budget.

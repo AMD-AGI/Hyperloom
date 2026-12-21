@@ -62,7 +62,8 @@ class TestEntrypointAndCheckout:
             "run", "--workload", "scriptable", "--framework", "custom", "--model", "/models/custom",
             "--precision", "bf16", "--framework-path", str(checkout), "--benchmark-scripts-dir", str(scripts), *gpu_flags,
         ])  # fmt: skip
-        workload = cli_options.settings_from(args, tests_that_fit=lambda _: 1).workload
+        monkeypatch.setattr(cli_options, "machine_parallel_tests", lambda _: 1)
+        workload = cli_options.settings_from(args).workload
         launch = freeze_session_base(tmp_path / "toolbox", workload, "").launch
         assert workload.gpu_type == expected
         assert launch.script == str(scripts / f"custom_{expected}.sh")

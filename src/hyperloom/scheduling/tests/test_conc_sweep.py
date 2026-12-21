@@ -53,7 +53,6 @@ def _settings(
         0.0,
         0.0,
         caps,
-        60.0,
         conc_sweep=True,
         conc_sweep_concs=concs,
         conc_sweep_parallel=sweep_parallel,
@@ -159,7 +158,6 @@ def test_a_session_that_closed_with_no_final_has_no_baseline_to_sweep(tmp_path: 
     layout = _no_final(tmp_path)
 
     assert final.sweep_plan(layout, _settings()) == final.NO_OPTIMIZATION
-    assert not final.sweep_unfinished(layout, _settings())
 
 
 def test_the_plan_sweeps_the_chosen_commit_over_the_recipes_points_with_the_workloads_conc(
@@ -425,16 +423,6 @@ def test_a_stop_signal_takes_the_tests_back_and_keeps_what_landed(tmp_path: Path
     assert measured == [WORKLOAD.conc]
 
 
-@pytest.mark.parametrize("chosen", [CHOSEN, None], ids=["chose", "chose_none"])
-def test_a_closed_session_whose_sweep_did_not_settle_is_swept_again(tmp_path: Path, chosen: FinalCandidate | None):
-    layout = _layout(tmp_path, chosen)
-
-    assert final.sweep_unfinished(layout, _settings())
-    final.write_skipped(layout, WORKLOAD, final.NO_SWEEP_POINTS)
-    assert not final.sweep_unfinished(layout, _settings())
-    assert not final.sweep_unfinished(layout, replace(_settings(), conc_sweep=False))
-
-
 @pytest.mark.parametrize(
     ("stop", "held", "swept"),
     [
@@ -456,7 +444,7 @@ def test_a_new_session_sweeps_once_closed_unless_a_signal_stopped_it_or_another_
         def __init__(self, *_: object) -> None:
             pass
 
-        async def run(self, cap: object) -> SimpleNamespace:
+        async def run(self) -> SimpleNamespace:
             return SimpleNamespace(stop_reason=stop, exit_code=0)
 
     async def sweep_closed(layout: SessionLayout, *_: object) -> None:

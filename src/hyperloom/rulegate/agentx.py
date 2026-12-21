@@ -203,11 +203,6 @@ def trailed(ruling: AgentxCheckpointRuling, request_id: str, objective: AgentXOb
     )
 
 
-def partial_window(judgement: Judgement) -> bool:
-    """Whether ``judgement``'s gain covers the checkpoint's window only, not a full measurement."""
-    return CHECKPOINT_TRAILED in judgement.refused_by
-
-
 def confirm(
     first: Judgement, retest: Mapping[str, float], against: Against, request_id: str, objective: AgentXObjective
 ) -> Judgement:
@@ -238,6 +233,5 @@ __all__ = [
     "SPEED_GATES",
     "compare",
     "confirm",
-    "partial_window",
     "trailed",
 ]

@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable
 
 from hyperloom_common.llm import llm_config
-from hyperloom.agents.quantization.driver.result_collector import CollectedArtifacts, collect_artifacts
+from hyperloom.agents.quantization.driver.eval import DEFAULT_ACCEPTABLE_GAP
+from hyperloom.agents.quantization.driver.result_collector import collect_artifacts
 from hyperloom.common.deepseek_task import DeepSeekTaskRequest, OwedArtifact, run_deepseek_task
 from hyperloom_common.llm.llm_attribution import sdk_env_overlay
 
@@ -44,7 +45,7 @@ class AttemptContext:
     quark_root: Path
     attempt_number: int = 1
     acceptable_eval_gap: float | None = None
-    interactive: bool | None = None
+    interactive: bool = False
     previous_outcome: str | None = None
 
 
@@ -79,11 +80,10 @@ def _iter_message_text(message: Any) -> Iterable[str]:
     yield from (fragment for fragment in message_text(message) if fragment)
 
 
-def resolve_skill_path(package_root: Path | None = None) -> Path:
+def resolve_skill_path() -> Path:
     """Return the on-disk path of the quantization agent's ``SKILL.md``."""
     # SKILL.md lives one level up from this module, at the package root.
-    root = package_root if package_root is not None else Path(__file__).resolve().parent.parent
-    return root / SKILL_RELATIVE_PATH
+    return Path(__file__).resolve().parent.parent / SKILL_RELATIVE_PATH
 
 
 def _cleanup_quark_py310_compat(compat_dir: Path) -> None:
@@ -130,15 +130,11 @@ def build_attempt_prompt(attempt: AttemptContext, *, skill_path: Path, fix_hypot
     acceptable_eval_gap = attempt.acceptable_eval_gap
     attempt_number = attempt.attempt_number
     previous_outcome = attempt.previous_outcome
-    interactive_str = (
-        "auto (use stdin if a tty is attached)"
-        if interactive is None
-        else ("on (always relay checkpoints to operator)" if interactive else "off (batch / non-interactive)")
-    )
+    interactive_str = "on (relay checkpoints to the operator)" if interactive else "off (batch / non-interactive)"
     threshold_str = (
         f"{acceptable_eval_gap:.4f} (caller-supplied)"
         if acceptable_eval_gap is not None
-        else "see SKILL.md §Eval (caller did not override; resolve from eval_gap_threshold.txt or default 0.03)"
+        else f"not set by the caller (the prompt's gap per SKILL.md §5.4, else {DEFAULT_ACCEPTABLE_GAP})"
     )
     retry_block = ""
     if attempt_number > 1 and previous_outcome:
@@ -186,22 +182,9 @@ def _attempt_child_env() -> dict[str, str]:
     return env
 
 
-def attempt_ended(artifacts: CollectedArtifacts) -> bool:
-    """Whether the attempt has an end the classifier can judge: blocked, an eval report, or why eval was skipped.
-
-    ``last_phase.txt`` is written when a phase starts, so reaching eval is not an end. The owed-end check and the retry
-    loop both read this, so a session is continued exactly when its attempt would otherwise be judged unfinished.
-    """
-    return (
-        artifacts.blocked_reason is not None
-        or artifacts.eval_report_present
-        or artifacts.eval_skipped_reason is not None
-    )
-
-
 def _attempt_finished(workspace: Path) -> bool:
-    """:func:`attempt_ended` on the files ``workspace`` holds now."""
-    return attempt_ended(collect_artifacts(workspace))
+    """Whether the attempt working in ``workspace`` has written its end."""
+    return collect_artifacts(workspace).ended
 
 
 def _owed_attempt_end(workspace: Path) -> OwedArtifact:
@@ -210,8 +193,8 @@ def _owed_attempt_end(workspace: Path) -> OwedArtifact:
         done=lambda: _attempt_finished(workspace),
         continuation_prompt=(
             "The quantization workflow is not finished: there is no blocked.md, eval_report.json or "
-            "eval_skipped.txt. A tool call written out as text in a reply is not executed. Continue from the phase "
-            "last_phase.txt names, calling tools directly, and write blocked.md if you cannot go on."
+            "eval_skipped.txt. A tool call written out as text in a reply is not executed. Continue from where the "
+            "workflow stopped, calling tools directly, and write blocked.md if you cannot go on."
         ),
     )
 
@@ -245,7 +228,6 @@ async def _run_attempt_on_deepseek(
 async def run_one_attempt(
     attempt: AttemptContext,
     *,
-    skill_path: Path | None = None,
     model: str | None = None,
     sdk: ClaudeAgentSdk | None = None,
     log: Callable[[str], None] | None = None,
@@ -256,7 +238,7 @@ async def run_one_attempt(
     quark_root = Path(attempt.quark_root)
     attempt_number = attempt.attempt_number
 
-    skill_path = skill_path or resolve_skill_path()
+    skill_path = resolve_skill_path()
     if not skill_path.is_file():
         raise FileNotFoundError(f"SKILL.md not found at {skill_path}")
 

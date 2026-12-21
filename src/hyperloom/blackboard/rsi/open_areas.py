@@ -6,17 +6,16 @@
 :func:`open_areas` lists the ops of the integration head's profile, or of the nearest commit it builds on that was
 profiled, with the largest Amdahl ceilings, leaving out the ops a running branch works on (its focus, an op a direction
 of the agent map it holds names, or an op of the family of a claim it holds or of its last explore test, which is all a
-branch opened without a focus shows) and the spent ones: those the playbook's ``failed_op_limit`` branches opened on
+branch opened without a focus shows) and the spent ones: those :data:`FAILED_OP_LIMIT` branches opened on
 the integration head as it stands were focused on and stopped without a commit, whoever stopped them, and those a
 branch focused on them gave up on at that head, its give-up quoting an EXHAUSTED record that finds no ceiling above the
 bar or every idea tested or claimed there; a commit of the integration head's recipe counts as that head. A branch whose
 specialist gave up after crashes before any test of it was judged explored nothing of its op and counts only toward
-twice the limit. A record alone spends nothing, nor does one
+:data:`CRASHED_OUT_FACTOR` times the limit. A record alone spends nothing, nor does one
 that waits on a tool or a capability, nor one of a branch the judge or the session's end stopped: only a give-up quoting
 it does. A spent op
 opens again once the integration head moves, and an op of a direction of the map once its agent branch stops. With too
-little of EXPLORE left for a new branch's first commit, the playbook's ``last_open_minutes`` or else the median time a
-new branch took to it, it says that no branch should open. Shares taken from a commit the head builds on are named as that commit's, beside
+little of EXPLORE left for a new branch's first commit, the median time a new branch took to it, it says that no branch should open. Shares taken from a commit the head builds on are named as that commit's, beside
 the head's. Without shares, a head (or a commit it builds on) whose recipe a PROFILE test measured reads as unknown,
 not as unprofiled: neither is a profile out of ops. The direction families' odds are the specialists' menu
 (:mod:`rsi.menu`), not the judge's: a family has too few tests to rank ops by.
@@ -42,10 +41,15 @@ from hyperloom.blackboard.families import record_family
 from hyperloom.blackboard.rsi.archive import SearchTree
 from hyperloom.blackboard.rsi.history import session_stall_odds
 from hyperloom.blackboard.rsi.menu import profiled_commit
-from hyperloom.blackboard.rsi.playbook import CRASHED_OUT_FACTOR, H0, Playbook
 
 #: How many ops the open areas list at most.
 OPEN_OPS = 5
+#: How many branches focused on an op, opened on the integration head as it stands, that ended without a commit and
+#: did not crash out, spend the op.
+FAILED_OP_LIMIT = 2
+#: How many times :data:`FAILED_OP_LIMIT` branches that crashed out (their specialist gave up after crashes before any
+#: test of them was judged) spend their focus op: they explored nothing of it.
+CRASHED_OUT_FACTOR = 2
 _MINUTE = 60.0
 #: The reasons of an EXHAUSTED record that, quoted by a focused branch's give-up, say its op is done on the record's head.
 _DONE = frozenset({ExhaustedWhy.NO_CEILING_ABOVE_BAR, ExhaustedWhy.ALL_TESTED_OR_CLAIMED})
@@ -274,11 +278,10 @@ def _crashed_out(snapshot: BlackboardSnapshot, ended: Sequence[BranchNode]) -> l
     return [node for node in ended if node.crashed_out and node.branch not in judged]
 
 
-def _spent(
-    snapshot: BlackboardSnapshot, op: str, focused: Sequence[BranchNode], head: str, limit: int
-) -> FocusHistory | None:
+def _spent(snapshot: BlackboardSnapshot, op: str, focused: Sequence[BranchNode], head: str) -> FocusHistory | None:
     """The history of the ``focused`` branches of ``op`` when one gave up on it on a commit of ``head``'s recipe, or
-    ``limit`` of those opened on one stopped without a commit, or twice ``limit`` of them crashed out, else ``None``.
+    :data:`FAILED_OP_LIMIT` of those opened on one stopped without a commit, or :data:`CRASHED_OUT_FACTOR` times that
+    many of them crashed out, else ``None``.
     A branch crashed out when its specialist gave up after crashes before any test of it was judged: it explored
     nothing of ``op``, so it counts only toward the higher limit, which keeps a session whose specialists crash at every
     launch from refilling the same op until EXPLORE ends."""
@@ -299,7 +302,7 @@ def _spent(
     crashed = _crashed_out(snapshot, ended)
     bare = [node for node in ended if node not in crashed]
     here = [sum(1 for node in nodes if lineage.same_recipe(node.start_commit, head)) for nodes in (bare, crashed)]
-    if record is None and here[0] < limit and here[1] < CRASHED_OUT_FACTOR * limit:
+    if record is None and here[0] < FAILED_OP_LIMIT and here[1] < CRASHED_OUT_FACTOR * FAILED_OP_LIMIT:
         return None
     branches = {node.branch for node in focused}
     gains = [commit.gain_pct for commit in snapshot.committed if commit.branch in branches]
@@ -311,13 +314,10 @@ def open_areas(
     *,
     seconds_left: float,
     first_commit_minutes: float | None,
-    playbook: Playbook = H0,
 ) -> OpenAreas:
     """The open areas of the session as it stands, with ``seconds_left`` of EXPLORE: ``first_commit_minutes`` is the
-    median time a new branch took to its first commit, which the ``playbook``'s ``last_open_minutes`` overrides when it
-    sets one."""
+    median time a new branch took to its first commit."""
 
-    numbers = playbook.numbers
     integration = next((node for node in snapshot.lineage.branches if node.branch == INTEGRATION_BRANCH), None)
     head = integration.head_commit if integration is not None else ""
     profiled = profiled_commit(snapshot, head) if head else ""
@@ -333,13 +333,12 @@ def open_areas(
         running = {node.branch for node in nodes if node.stopped_at is None} | working.get(item.family or "", set())
         if covering := _covering(item.op, running, held):
             covered[item.op] = covering
-        elif (history := _spent(snapshot, item.op, nodes, head, numbers.failed_op_limit)) is not None:
+        elif (history := _spent(snapshot, item.op, nodes, head)) is not None:
             spent[item.op] = history
     left = max(0.0, seconds_left) / _MINUTE
-    needed = numbers.last_open_minutes if numbers.last_open_minutes is not None else first_commit_minutes
     open_ops = tuple(item for item in ops if item.op not in covered and item.op not in spent)[:OPEN_OPS]
     unanalysed = _unanalysed(snapshot, head) if head and not profiled else ""
-    return OpenAreas(profiled, open_ops, covered, spent, left, needed, head, unanalysed)
+    return OpenAreas(profiled, open_ops, covered, spent, left, first_commit_minutes, head, unanalysed)
 
 
 def judge_open_areas(
@@ -348,20 +347,20 @@ def judge_open_areas(
     metric: str,
     *,
     seconds_left: float,
-    playbook: Playbook = H0,
 ) -> OpenAreas:
-    """Where a new branch could open this round, for the judge of a session that plays ``playbook``
-    (:mod:`rsi.open_areas`), and whether one should open at all in the ``seconds_left`` of EXPLORE: the time a new
-    branch takes to its first commit is the playbook's ``last_open_minutes``, else the median the stall odds of the
-    archived ``history`` read, and unknown without either. Pass the scoring's own history, as to
+    """Where a new branch could open this round, for the judge (:mod:`rsi.open_areas`), and whether one should open at
+    all in the ``seconds_left`` of EXPLORE: the time a new branch takes to its first commit is the median the stall
+    odds of the archived ``history`` read, and unknown without it. Pass the scoring's own history, as to
     :func:`judge_history`."""
 
     odds = session_stall_odds(snapshot, history, metric) if history else None
     first_commit = odds.first_commit_minutes if odds is not None else None
-    return open_areas(snapshot, seconds_left=seconds_left, first_commit_minutes=first_commit, playbook=playbook)
+    return open_areas(snapshot, seconds_left=seconds_left, first_commit_minutes=first_commit)
 
 
 __all__ = [
+    "CRASHED_OUT_FACTOR",
+    "FAILED_OP_LIMIT",
     "FocusHistory",
     "OPEN_OPS",
     "OpenAreas",

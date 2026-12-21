@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import multiprocessing
 import os
@@ -26,6 +27,7 @@ from hyperloom.measure.runner.native.tests._native import BUILDER_IMAGE, OTHER_I
 from hyperloom.measure.jit.store import BLOBS_DIR
 from hyperloom.measure.tests._recipes import IMAGE
 from hyperloom_common.tests.fs_modes import umasked
+from hyperloom_common.tests.shared_accounts import theirs
 
 INPUTS = BuildInputs(IMAGE, BUILDER_IMAGE, "fakepkg", "gfx942", "e" * 64, "fake/1")
 PAYLOAD = b"\x7fELF payload"
@@ -97,6 +99,23 @@ def test_concurrent_requests_of_one_key_build_once(store: BuildStore, key, tmp_p
     assert ensure_build(store, INPUTS, build, Signer(key)).reused is True
 
 
+def test_a_request_that_cannot_get_the_key_lock_in_time_fails_and_builds_nothing(
+    store: BuildStore, key, tmp_path: Path
+) -> None:
+    lock = store.lock_path(INPUTS)
+    lock.parent.mkdir(parents=True)
+    holder = os.open(lock, os.O_RDWR | os.O_CREAT)
+    fcntl.flock(holder, fcntl.LOCK_EX)
+    build = FakeBuild(tmp_path / "count")
+    try:
+        with pytest.raises(BuildInfraError, match="another build still holds .*after 0 s"):
+            ensure_build(store, INPUTS, build, Signer(key), lock_timeout_sec=0.3)
+    finally:
+        os.close(holder)
+    assert build.calls == 0
+    assert store.read(INPUTS) is None
+
+
 def test_the_key_lock_is_the_runner_caches_lock_writable_by_the_group_and_never_opened_through_a_link(
     store: BuildStore, key, tmp_path: Path
 ) -> None:
@@ -115,6 +134,21 @@ def test_the_key_lock_is_the_runner_caches_lock_writable_by_the_group_and_never_
     with pytest.raises(BuildInfraError, match=f"cannot open the build lock {lock} for writing"):
         ensure_build(store, other, build, Signer(key))
     assert build.calls == 0
+
+
+def test_the_key_lock_is_not_opened_through_another_accounts_link_on_its_way(
+    store: BuildStore, key, tmp_path: Path, monkeypatch
+) -> None:
+    """The store directory is another account's link (below ``/tmp``, which every account can write): the lock goes
+    the walk's way, so it is not made where the link points."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (tmp_path / "store").symlink_to(elsewhere)
+    theirs(tmp_path / "store", monkeypatch)
+    build = FakeBuild(tmp_path / "count")
+    with pytest.raises(BuildInfraError, match=f"cannot open the build lock {store.lock_path(INPUTS)} for writing"):
+        ensure_build(store, INPUTS, build, Signer(key))
+    assert build.calls == 0 and list(elsewhere.iterdir()) == []
 
 
 @pytest.mark.parametrize("mode", [0o755, 0o2755, 0o2777, 0o1777], ids=["0755", "2755", "2777", "1777"])

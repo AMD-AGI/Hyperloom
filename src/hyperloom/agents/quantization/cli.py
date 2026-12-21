@@ -8,6 +8,7 @@ import json
 import sys
 from typing import Any
 
+from .driver.eval import DEFAULT_ACCEPTABLE_GAP
 from .driver.retry import QuantSkillRunOptions, quantize_via_prompt
 
 
@@ -57,14 +58,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         metavar="FLOAT",
         help="Max relative quality gap (e.g. 0.03 = 3%%). "
-        "Falls back to the gap the prompt states (eval_gap_threshold.txt in the run directory) or 0.03 if unset.",
+        "Falls back to the gap the prompt states (eval_gap_threshold.txt in the run directory), "
+        f"else {DEFAULT_ACCEPTABLE_GAP}.",
     )
     p.add_argument(
         "--max-requantize-attempts",
         type=int,
         default=1,
         metavar="N",
-        help="Upper bound on Python-driven retries for Ask-class outcomes (#3/#6/#16/#26) and #30. Default 1.",
+        help="How many times the run may quantize again after a failed attempt whose agent wrote a fix hypothesis. "
+        "Default 1.",
     )
     p.add_argument(
         "--verbose",

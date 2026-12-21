@@ -66,7 +66,7 @@ class RealClock:
 
 
 def result(name: str, slot: Path, **fields: Any) -> VariantResult:
-    defaults: dict[str, Any] = {"extra_server_args": "", "extra_envs": {}, "status": "succeeded", "returncode": 0}
+    defaults: dict[str, Any] = {"status": "succeeded", "returncode": 0}
     return VariantResult(name=name, workspace=str(slot), **{**defaults, **fields})
 
 
@@ -113,13 +113,6 @@ class Rounds:
     def _spend(self, seconds: float) -> None:
         self.clock.advance(seconds * self.scale)
 
-    def vllm_log(self) -> str:
-        """What a vLLM server says of its boot: the weights took 40 s, the compile 10 s, the graphs 12 s."""
-        return (
-            f"Loading weights took {40.0 * self.scale:.4f} seconds\ntorch.compile takes {10.0 * self.scale:.4f} s in total\n"
-            f"Graph capturing finished in {12.0 * self.scale:.4f} secs, took 0.5 GiB\n{READY_ONLY_LOG}"
-        )
-
     def graded(self) -> dict[str, Script]:
         """A graded InferenceX test: a warmup round that boots and warms up, a measured round, then a round that only
         evaluates, all on the server the warmup booted."""
@@ -135,7 +128,7 @@ class Rounds:
 
     def _warmup(self, slot: Path, kwargs: dict[str, Any]) -> VariantResult:
         self._spend(8.0)
-        run = Run(self.clock, slot).boot(82.0 * self.scale, log=self.vllm_log()).end(60.0 * self.scale)
+        run = Run(self.clock, slot).boot(82.0 * self.scale).end(60.0 * self.scale)
         self._spend(5.0)
         return result("warmup", run.directory)
 
@@ -163,7 +156,7 @@ class Rounds:
         self._spend(1000.0)
         slot.mkdir(parents=True, exist_ok=True)
         (slot / "server.log").write_text("[aiter] tuning gemm 17/4096\n", encoding="utf-8")
-        name = kwargs["grid"][0].name
+        name = kwargs["variant"].name
         return result(name, slot, status="failed", returncode=1, error="server died", error_class="x")
 
 
@@ -173,6 +166,6 @@ class StagedGrid:
     def __init__(self, scripts: dict[str, Script]) -> None:
         self.scripts = scripts
 
-    async def __call__(self, **kwargs: Any) -> list[VariantResult]:
-        name = kwargs["grid"][0].name
-        return [self.scripts[name](variant_slot(Path(kwargs["output_root"]), 0, name), kwargs)]
+    async def __call__(self, **kwargs: Any) -> VariantResult:
+        name = kwargs["variant"].name
+        return self.scripts[name](variant_slot(Path(kwargs["output_root"]), name), kwargs)

@@ -30,21 +30,17 @@ CASE_TIMEOUT_SEC = 2.0
 BOOT_FAILURE_LOG = "ModuleNotFoundError: No module named 'sglang_kernel'\n"
 
 
-async def fake_run_grid(
-    *, grid: list[Any], output_root: Path, recipe: GridRecipe, **kwargs: Any
-) -> list[VariantResult]:
-    name = grid[0].name
+async def fake_run_grid(*, variant: Any, output_root: Path, recipe: GridRecipe, **kwargs: Any) -> VariantResult:
+    name = variant.name
     workspace = Path(output_root) / name / "suite_run_0"
     workspace.mkdir(parents=True)
     envs = (yaml.safe_load(Path(recipe.base_yaml_path).read_text()).get("benchmark") or {}).get("envs") or {}
     if envs.get("FAKE_BOOT") == "fail":
         log = workspace / "server.log"
         log.write_text(BOOT_FAILURE_LOG)
-        return [
-            result(name, workspace, status="failed", returncode=1, server_log_path=str(log), error=BOOT_FAILURE_LOG)
-        ]
+        return result(name, workspace, status="failed", returncode=1, server_log_path=str(log), error=BOOT_FAILURE_LOG)
     assert kwargs["launch"].lifecycle_boot_only is True, "a repro test boots the server and measures nothing"
-    return [result(name, workspace, note="server_lifecycle_boot_only")]
+    return result(name, workspace, note="server_lifecycle_boot_only")
 
 
 def main() -> int:

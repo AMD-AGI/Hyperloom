@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A later leg of a hosted run may be another account of the run's group: it builds the real peers of the session an
+"""A later leg over a session may be another account of the session's group: it builds the real peers of the session an
 earlier leg of one account left on shared storage, which reads back what that leg froze in ``MB-toolbox``, and it reads
 and adds to what that leg's toolbox wrote there: the shared tool-job ledger and the jobs' results, the archived bundles
 of its tests and their landed files."""
@@ -49,7 +49,6 @@ from hyperloom.toolbox.hosted_executor import OUTPUTS_DIR
 from hyperloom.toolbox.leased_toolbox import session_tools
 from hyperloom.toolbox.tools.base import RESULT_FILE, ToolJobs, ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.shared_jobs import SHARED_JOBS_FILE
-from hyperloom.tests.fakes import RefusingCritic
 
 MODEL = "meta-llama/Llama-3-8B"
 
@@ -69,7 +68,6 @@ def build_peers(workspace: str, root: str | None, agentx: bool) -> dict[str, str
         BENCHMARK_CONFIG_ENV,
         ENV_CURRENT_SESSION_DIR,
         "GPU_TYPE",
-        "HYPERLOOM_KB_URL",
     ):
         os.environ.pop(name, None)
     os.environ["HL_MODEL_BASE"] = str(Path(workspace) / "models")
@@ -88,7 +86,6 @@ def build_peers(workspace: str, root: str | None, agentx: bool) -> dict[str, str
         desk,
         ProcessRegistry(layout.pids, clock),
         LocalBlobStore(layout.blobs),
-        RefusingCritic(),
         {"notes": layout.reference / "notes"},
         0,
         (),

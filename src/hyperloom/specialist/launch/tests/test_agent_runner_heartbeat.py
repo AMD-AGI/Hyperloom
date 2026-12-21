@@ -10,7 +10,7 @@ import os
 import time
 from pathlib import Path
 
-from hyperloom.hosted.mcp_server import McpServer
+from hyperloom.mcp.server import McpServer
 from hyperloom.specialist.launch.agent_runner import LOST_AFTER_SEC
 from hyperloom.specialist.backends.base import McpEndpoint
 from hyperloom.specialist.launch.tests._agent_fixtures import TOKEN_ENV, make_runner, make_spec

@@ -778,19 +778,30 @@ async def test_llm_spend_is_recorded_only_by_whoever_spent_it(
         await open_as(role, branch).record_llm_usage(usage)
 
 
-async def test_the_scheduler_records_the_rule_gates_fix_critic_with_its_own_spend(open_as: Open) -> None:
-    scheduler = open_as(Role.SCHEDULER)
-
-    await scheduler.record_llm_usage(LlmUsage("", UsageSource.CRITIC, 0.25))
-    snapshot = await scheduler.snapshot()
-
-    assert ([record.usage.source for record in snapshot.llm_usage], snapshot.llm_usd) == ([UsageSource.CRITIC], 0.25)
-
-
 @pytest.mark.parametrize("cost", [-0.01, float("nan"), float("inf")])
 def test_an_llm_cost_is_a_finite_amount(cost: float) -> None:
     with pytest.raises(ValueError):
         LlmUsage("s1", UsageSource.SPECIALIST, cost)
+
+
+@pytest.mark.parametrize(
+    ("stored", "source"),
+    [
+        ("curator", UsageSource.CURATOR),
+        ("scorer", UsageSource.AUTHOR),
+        ("critic", UsageSource.CRITIC),
+    ],
+)
+async def test_spend_an_earlier_release_recorded_for_an_llm_this_one_no_longer_runs_reads_back(
+    open_as: Open, root: Path, stored: str, source: UsageSource
+) -> None:
+    await open_as(Role.SCHEDULER).record_llm_usage(LlmUsage("", UsageSource.JUDGE, 0.25))
+    (segment,) = (root / "segments").glob("*.jsonl")
+    segment.write_text(segment.read_text().replace('"source": "judge"', f'"source": "{stored}"'))
+
+    snapshot = await open_as(Role.SCHEDULER).snapshot()
+
+    assert ([record.usage.source for record in snapshot.llm_usage], snapshot.llm_usd) == ([source], 0.25)
 
 
 def _ran_on(request_id: str, node: str, **facts: object) -> TestResult:

@@ -92,7 +92,7 @@ def test_off_shared_storage_the_journal_stays_owner_only_whatever_the_umask(tmp_
     assert stat.S_IMODE(journal.path.stat().st_mode) == 0o600
 
 
-def test_a_sent_line_written_before_the_cache_offer_was_recorded_still_reads(tmp_path) -> None:
+def test_a_sent_line_reads_back_with_what_it_says(tmp_path) -> None:
     journal = MeasurementJournal(tmp_path)
     journal.path.write_text(
         '{"attempt":1,"output_dir":"/out","request_id":"r1","sandbox_id":"sbx-1","state":"sent",'
@@ -102,4 +102,4 @@ def test_a_sent_line_written_before_the_cache_offer_was_recorded_still_reads(tmp
     (record,) = journal.records()
 
     assert (record.state, record.sandbox_id, record.extra) == (STATE_SENT, "sbx-1", {"submitted_unix": 1.5})
-    assert "jit_offered" not in record.extra and journal.latest("r1") == record
+    assert journal.latest("r1") == record

@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
@@ -153,8 +153,6 @@ class SandboxPool:
         run_id: The run's id, the first part of every idempotency key and the value of the ``hyperloom.run-id`` metadata
             every sandbox of the pool carries.
         limits: The slot cap and the two waits, see :class:`PoolLimits`.
-        create_envs: The environment every sandbox is created with (``CreateOptions.envs``); a sealed template refuses
-            the names it does not accept, so the service's runner template must list them.
     """
 
     def __init__(
@@ -164,7 +162,6 @@ class SandboxPool:
         *,
         run_id: str,
         limits: PoolLimits = PoolLimits(),
-        create_envs: Mapping[str, str] | None = None,
     ) -> None:
         max_parallel_tests = limits.max_parallel_tests
         if max_parallel_tests < 1:
@@ -174,7 +171,6 @@ class SandboxPool:
         self._provider = provider
         self._templates = {int(count): name for count, name in templates.items()}
         self._run_id = run_id
-        self._create_envs = dict(create_envs or {})
         self._max = max_parallel_tests
         self._slack = limits.timeout_slack_sec
         self._request_timeout = limits.request_timeout_sec
@@ -288,25 +284,6 @@ class SandboxPool:
         finally:
             self._forget(runner.sandbox_id)
 
-    def sweep(self, keep: Iterable[str]) -> list[str]:
-        """Close the run's ``measurement`` sandboxes other than ``keep`` (those an unfinished attempt of the journal
-        names), as a start does: a sandbox an earlier process made and never journalled would otherwise hold its GPUs
-        and a slot until its own lifetime ends. Returns the ids it closed; a list that cannot be read is logged and
-        closes nothing."""
-        kept = set(keep)
-        try:
-            found = [info.sandbox_id for info in self._provider.find(self._scope(), role=MEASUREMENT_ROLE)]
-        except SandboxError:
-            log.exception("the run's measurement sandboxes could not be listed; none was closed at start")
-            return []
-        closed = sorted(sandbox_id for sandbox_id in found if sandbox_id not in kept)
-        for sandbox_id in closed:
-            log.info(
-                "sandbox %s of an earlier process of the run is closed: no unfinished attempt names it", sandbox_id
-            )
-            self.discard(sandbox_id)
-        return closed
-
     def discard(self, sandbox_id: str) -> None:
         """Close a ``measurement`` sandbox this pool does not hold, as one an earlier process left behind; a sandbox
         that is already gone is fine."""
@@ -410,7 +387,7 @@ class SandboxPool:
                         role=MEASUREMENT_ROLE,
                         timeout_sec=lifetime,
                         metadata=keyed,
-                        options=CreateOptions(envs=self._create_envs or None, wait_sec=create_wait),
+                        options=CreateOptions(wait_sec=create_wait),
                     )
             except SandboxGone:
                 spent += 1

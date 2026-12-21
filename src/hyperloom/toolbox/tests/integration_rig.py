@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.hosted.mcp_server import McpServer
+from hyperloom.mcp.server import McpServer
 from hyperloom.measure.compile import EnvironmentCompiler, LocalBlobStore, PackageLocator, locate_installed_package
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.points import CanonicalMeasurement

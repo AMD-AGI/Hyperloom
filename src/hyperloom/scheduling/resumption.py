@@ -6,9 +6,8 @@ resumed (:meth:`~hyperloom.scheduling.lifecycle.Session.resume`), and the deadli
 it up to.
 
 ``run --resume`` admits it with :func:`resumable_run` and gives back the time it was down, and what ``--extend-hours``
-adds (:func:`resume_deadline`); a hosted restart admits it with
-:func:`~hyperloom.scheduling.hosted_run.hosted_resume_deadline` and gives nothing back. Both refuse with
-:class:`ResumeRefused`, which leaves the session to be finished instead.
+adds (:func:`resume_deadline`); it refuses with :class:`ResumeRefused`, which leaves the session to be finished
+instead.
 """
 
 from __future__ import annotations
@@ -146,20 +145,14 @@ def require_resumable(persisted: PersistedRun) -> None:
 
 def resumable_run(root: Path, extend_hours: float | None = None) -> PersistedRun:
     """:func:`persisted_run` for ``run --resume``, given ``--extend-hours`` or not; raises what
-    :func:`require_resumable` raises, and ResumeRefused too when the session was measured in a grant's sandboxes,
-    which a resume on this machine does not lease again: a hosted restart resumes it instead, or when
-    ``extend_hours`` is given to a session ``--max-hours 0`` set no time limit. Writes nothing."""
+    :func:`require_resumable` raises, and ResumeRefused too when ``extend_hours`` is given to a session
+    ``--max-hours 0`` set no time limit. Writes nothing."""
 
     persisted = persisted_run(root)
     require_resumable(persisted)
     if extend_hours is not None and not persisted.settings.max_hours:
         raise ResumeRefused(
             f"the session in {root} has no time limit (--max-hours 0), so --extend-hours has nothing to extend"
-        )
-    if persisted.layout.runner_source.exists():
-        raise ResumeRefused(
-            f"the session in {root} was measured in a grant's sandboxes and a resume measures on this machine's cards;"
-            " start a new session"
         )
     return persisted
 

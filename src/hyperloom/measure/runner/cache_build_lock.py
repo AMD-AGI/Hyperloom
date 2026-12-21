@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The lock the builders of one commit into a runner cache exclude each other with, and the error a build ends with.
+"""The lock the builders of one key into a build cache exclude each other with, and the error a build ends with.
 
-Builders of one commit take an exclusive ``flock`` on ``<cache>/.<sha>.flock`` (:func:`build_lock`); the one that waits
-gives up after its timeout. In a cache directory set up to be shared the lock is ``0664``, so every account of the
-group can take it after the one that made it; anywhere else it is made under the builder's own umask.
+Builders of one key take an exclusive ``flock`` on a lock file (:func:`exclusive`); the one that waits gives up after
+its timeout. In a cache directory set up to be shared the lock is ``0664``, so every account of the group can take it
+after the one that made it; anywhere else it is made under the builder's own umask.
 """
 
 from __future__ import annotations
@@ -19,25 +19,22 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from hyperloom_common.shared_storage import current_umask, ownership, shared_parent
-from hyperloom.measure.runner.cache_layout import CacheError
 
 __all__ = [
-    "DEFAULT_LOCK_TIMEOUT_SEC",
     "CacheBuildError",
-    "build_lock",
     "exclusive",
     "shared_umask",
 ]
 
-DEFAULT_LOCK_TIMEOUT_SEC = 1800.0
 _LOCK_POLL_SEC = 0.1
 #: How a lock is opened: for writing, which ``flock`` over NFS needs, and never through a link.
 _LOCK_FLAGS = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
 _ALL_FILE_BITS = 0o666
 
 
-class CacheBuildError(CacheError):
-    """The cache cannot be built; the message says why. A campaign that gets it does not start."""
+class CacheBuildError(Exception):
+    """The cache cannot be built; the message says why. The native build store reports it as an infrastructure failure
+    of the build."""
 
 
 def shared_umask() -> int:
@@ -75,12 +72,6 @@ def _open_lock(path: Path) -> int:
             f"cannot open the build lock {path} for writing: {exc.strerror}{ownership(path)}; every account that builds "
             "into this cache must be able to"
         ) from None
-
-
-def build_lock(cache_root: Path, sha: str) -> Path:
-    """The lock the builders of commit ``sha`` into ``cache_root`` take. Named apart from the ``.<sha>.lock`` of builders
-    whose locks were ``0644``, which another account cannot open for writing."""
-    return cache_root / f".{sha}.flock"
 
 
 @contextmanager

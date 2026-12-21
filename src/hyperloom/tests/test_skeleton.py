@@ -53,7 +53,7 @@ from hyperloom.contracts.measurement import (
     Validity,
 )
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import McpServer
+from hyperloom.mcp.server import McpServer
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.tests.session_fixtures import MI355X_CARD, publish_card
 from hyperloom.contracts.fork import AdmissionStatus, ForkAdmission, ForkRequest, RepairRequest
@@ -63,7 +63,6 @@ from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
-from hyperloom.contracts.blackboard.interfaces import UsageSink
 from hyperloom.contracts.blackboard.records import (
     LeaseStart,
     LlmUsage,
@@ -86,15 +85,8 @@ from hyperloom.contracts.blackboard.vocab import (
 from hyperloom.contracts.toolbox import CancelOutcome, MeasurementCapacity
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
-from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED, TreeArchive
+from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED
 from hyperloom.blackboard.rsi.briefing import SessionBriefs
-from hyperloom.blackboard.rsi.decisions import decision_calls
-from hyperloom.blackboard.rsi.playbook import (
-    FALLBACK_KEY,
-    H0,
-    PLAYBOOK_KEY,
-)
-from hyperloom.blackboard.rsi.authoring import NO_ARCHIVE
 from hyperloom.blackboard.rsi.frontier import (
     SETTLED_TESTS,
     FrontierPolicy,
@@ -104,13 +96,7 @@ from hyperloom.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom.blackboard.rsi.lessons import LessonPool, LessonRevision, lesson_id_for, revision_id_for
 from hyperloom.blackboard.rsi.similarity import TaskConditions
 from hyperloom.blackboard.tests.factories import delta, intent, request
-from hyperloom.rulegate.critic import (
-    FixReview,
-    FixReviewer,
-    LlmCritic,
-    ReproVerdicts,
-)
-from hyperloom.rulegate.fix_case import FIX_CASE_ID, FixCase
+from hyperloom.rulegate.fix_case import FIX_CASE_ID
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate import regression
 from hyperloom.rulegate.inferencex import BASELINE_TESTS
@@ -126,26 +112,31 @@ from hyperloom.scheduling.events import PROFILE_UNAVAILABLE, PROFILED
 from hyperloom.scheduling.explore import (
     EXPLORE_TICK_SECONDS,
     FORK_NOT_LANDED,
+    JUDGE_INTERVAL_SECONDS,
     OPEN_CUT_REASON,
 )
 from hyperloom.scheduling.exports import ARCHIVED_BEFORE
 from hyperloom.scheduling.final import INTEGRATION_LABEL, PRIMARY_POINT_ONLY
 from hyperloom.scheduling import judge
 from hyperloom.scheduling.judge import GRACE_KEY, HoldReason
-from hyperloom.scheduling.judge_prompt import JUDGE_PROMPT_VERSION, LAUNCH_CONFIG_ONLY
+from hyperloom.scheduling.judge_prompt import (
+    JUDGE_PROMPT_VERSION,
+    JUDGE_SYSTEM_PROMPT,
+    LAUNCH_CONFIG_ONLY,
+    SCHEDULING_RULES,
+)
 from hyperloom.scheduling.integrator import ADOPTING_LEAD, EXPLORATION_ENDED
 from hyperloom.session.launch_isolation import LaunchIsolation
-from hyperloom.scheduling.hosted_run import prelude_landed
 from hyperloom.session.layout import SessionLayout, create_session
 from hyperloom.scheduling import lifecycle
 from hyperloom.scheduling.lifecycle import CUT_SHORT, LESSONS_KEY, NO_BASELINE, NO_CARDS_LEFT, Session
 from hyperloom.session.local_peers import workload_rule
 from hyperloom.session.manifest import read_manifest
 from hyperloom.scheduling.resumption import (
-    PersistedRun,
     ResumeDeadline,
     ResumeRefused,
     persisted_run,
+    recorded_baseline,
     resumable_run,
     resume_deadline,
 )
@@ -196,7 +187,7 @@ from hyperloom.scheduling.tests.peer_fakes import (
 from hyperloom.session.tests.framework_checkout import framework_checkout
 from hyperloom.scheduling.tests.model_checkout import model_checkout
 from hyperloom.session.processes import SCHEDULER_BRANCH
-from hyperloom.tests.fakes import RecordingVerifier, RefusingCritic
+from hyperloom.tests.fakes import RecordingVerifier
 from hyperloom.toolbox.attempts import TestJob
 from hyperloom.toolbox.tests.fake_model import DEFAULT_BASELINE, FakeToolboxConfig, Fate
 from hyperloom.toolbox.tools.base import JobStatus
@@ -257,7 +248,6 @@ SETTINGS = RunSettings(
     max_gpu_hours=0.0,
     max_llm_usd=0.0,
     caps=RosterCaps(3, 2, 2),
-    judge_interval_seconds=600.0,
     review_gate=False,
     agent_share_minutes=0.0,  # these sessions are shorter than the time one iteration of a component agent needs
 )
@@ -277,7 +267,7 @@ llama3-bf16-mi355x-sglang:
     fixed-seq-len:
     - { isl: 1024, osl: 1024, search-space: [{ tp: 1, conc-start: 4, conc-end: 64 }] }
 """
-#: Where the hosted toolbox keeps its submit log inside the session's toolbox directory.
+#: Where the toolbox keeps its submit log inside the session's toolbox directory.
 SUBMISSIONS = "submissions.jsonl"
 STEP_SECONDS = 30.0
 CLAIM_TTL_SECONDS = 1e6
@@ -328,7 +318,6 @@ def _reply(document: dict[str, object]) -> str:
     return json.dumps(document)
 
 
-AUTHOR_MODEL = "author-model"
 RESOLVER_MODEL = "resolver-model"
 OPENING = _reply({"open": 2, "branches": [{"branch": INTEGRATION_BRANCH, "k": 2}], "stop": []})
 STEER = _reply({"open": 0, "branches": [{"branch": "b01", "k": 7}], "stop": [{"branch": "b02", "reason": STOP_REASON}]})
@@ -355,7 +344,7 @@ def no_branch_grace(monkeypatch: pytest.MonkeyPatch) -> None:
     """The scripted branches end fewer explore tests than a grace lasts, so the judge's grace would refuse the stops
     these sessions script; the test of the grace sets it back."""
 
-    monkeypatch.setattr(judge, "SETTLED_TESTS", 0)
+    monkeypatch.setattr(judge, "GRACE_TESTS", 0)
 
 
 def _measured(repo: Path, explored_curves: Curves, measured_curves: Curves) -> Callable[[TestRequest], float]:
@@ -444,8 +433,6 @@ class Stage:
     toolbox_type: type[RecordingToolbox] = LeasingToolbox
     settings: RunSettings = SETTINGS
     repo_type: type[HeldGitRepo] = HeldGitRepo
-    critic: Callable[[UsageSink], FixReviewer] = lambda _usage: RefusingCritic()
-    author: ScriptedCompletion = field(default_factory=ScriptedCompletion)
     learnings: LessonRecall | None = None
     isolation: LaunchIsolation = ISOLATION
     dossier_pass: DossierPass | None = None
@@ -587,12 +574,11 @@ class Stage:
         with self._polls_on_virtual_time():
             return await self._session().run()
 
-    async def finish(self, ended: SessionStopReason, *, restart: bool = False) -> SessionOutcome:
-        """FINAL and CLOSE alone over the session directory this stage was built on, as ``final-only`` runs them, and
-        with ``restart`` as the restart of a hosted run does."""
+    async def finish(self, ended: SessionStopReason) -> SessionOutcome:
+        """FINAL and CLOSE alone over the session directory this stage was built on, as ``final-only`` runs them."""
 
         with self._polls_on_virtual_time():
-            return await self._session().finish(ended, restart=restart)
+            return await self._session().finish(ended)
 
     async def resume(
         self, ended: SessionStopReason, deadline: float | None = None, extend_hours: float | None = None
@@ -627,9 +613,6 @@ class Stage:
                 self.judge,
                 ScriptedCompletion(),
                 self.recipe_kb,
-                self.critic,
-                self.author,
-                AUTHOR_MODEL,
                 RESOLVER_MODEL,
             ),
         )
@@ -705,7 +688,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     [fingerprint] = (await observer.snapshot()).fingerprints
     assert fingerprint.policy_versions["judge_prompt"] == JUDGE_PROMPT_VERSION
     assert fingerprint.policy_versions["scheduling"] == policy_version(SCHEDULING_POLICY)
-    assert fingerprint.policy_versions[GRACE_KEY] == str(judge.session_grace(None))
+    assert fingerprint.policy_versions[GRACE_KEY] == str(SETTLED_TESTS)
     assert fingerprint.policy_versions[LESSONS_KEY] == ""
     [policy] = [row for row in _decisions(stage) if row["kind"] == "prelude" and row["reason"] == "scheduling policy"]
     assert policy["detail"] == {"values": dict(SCHEDULING_POLICY)}
@@ -952,36 +935,17 @@ async def test_the_judge_reads_the_headroom_to_the_ceiling_prelude_modelled_for_
     assert integration["headroom_pct"] == pytest.approx((ceiling[GRADED_OUTPUT] - value) / ceiling[GRADED_OUTPUT] * 100)
 
 
-async def test_close_asks_no_llm_for_a_playbook_change_without_an_archive_and_records_why(tmp_path: Path) -> None:
-    stage = _stage(tmp_path)
-    _script(stage)
-
-    outcome = await stage.run()
-
-    assert outcome.exit_code == 0 and stage.author.calls == []
-    breakdown = json.loads((stage.layout.reports / "session_breakdown.json").read_text())
-    playbook = breakdown["close"]["knowledge"]["playbook"]
-    assert (playbook["status"], playbook["reason"]) == (SKIPPED, NO_ARCHIVE)
-
-
-async def test_a_session_with_an_rsi_archive_plays_the_champion_playbook_and_close_keeps_the_judges_calls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    archive = tmp_path / "rsi"
-    monkeypatch.setenv(ARCHIVE_ENV, str(archive))
+async def test_a_session_s_judge_reads_the_scheduling_rules_and_the_open_areas_every_round(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     _script(stage)
 
     outcome = await stage.run()
 
     assert outcome.exit_code == 0
-    [fingerprint] = (await stage.handle(Role.OBSERVER).snapshot()).fingerprints
-    assert fingerprint.policy_versions[PLAYBOOK_KEY] == H0.label and FALLBACK_KEY not in fingerprint.policy_versions
-    [chosen] = [row for row in _decisions(stage) if row["reason"] == "scheduling playbook"]
-    assert chosen["detail"] == {"playbook": H0.label, "champion": H0.label, "challenger": False}
     prompts = _judge_prompts(stage)
-    assert prompts and all("Scheduling playbook h0:" in prompt for prompt in prompts)
-    assert len(decision_calls(TreeArchive(archive), stage.layout.session_id)) == len(prompts)
+    assert prompts and all("Open areas for a new branch" in prompt for prompt in prompts)
+    assert {system for system, _user in stage.judge.calls} == {JUDGE_SYSTEM_PROMPT}
+    assert SCHEDULING_RULES in JUDGE_SYSTEM_PROMPT
 
 
 async def test_the_manifest_names_the_lesson_pool_as_the_specialists_recall_read_it(tmp_path: Path) -> None:
@@ -1421,17 +1385,19 @@ async def test_a_judge_that_never_answers_gives_up_at_the_explore_deadline_and_o
     ]
 
 
-async def test_no_judge_round_starts_when_too_little_of_explore_is_left_to_start_a_branch(tmp_path: Path) -> None:
+async def test_no_judge_round_starts_when_too_little_of_explore_is_left_to_start_a_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     interval = 500.0
+    monkeypatch.setattr(explore, "JUDGE_INTERVAL_SECONDS", interval)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, judge_interval_seconds=interval)
     stage.judge = SlowModel([OPENING, STEER], clock=stage.time, seconds=100.0)
 
     outcome = await stage.run()
 
     assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
-    [explore] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"]
-    explore_end = float(str(explore["detail"]["explore_end"]))
+    [phase] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"]
+    explore_end = float(str(phase["detail"]["explore_end"]))
     steered = stage.judge.asked[1:]
     assert steered and all(explore_end - at >= branches.SPECIALIST_START_SECONDS for at in steered)
     assert explore_end - branches.SPECIALIST_START_SECONDS < steered[-1] + interval < explore_end
@@ -1478,11 +1444,12 @@ async def test_spent_gpu_hours_end_explore_as_a_completed_session_that_still_run
     assert spend["explore_gpu_hours"] == round(explore_gpu_seconds(TINY_GPU_HOURS) / SECONDS_PER_HOUR, 3)
 
 
-async def test_card_time_a_lease_holds_ends_explore_on_the_gpu_hours_and_final_still_runs(tmp_path: Path) -> None:
+async def test_card_time_a_lease_holds_ends_explore_on_the_gpu_hours_and_final_still_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(explore, "JUDGE_INTERVAL_SECONDS", LEASED_JUDGE_INTERVAL_SECONDS)
     stage = _stage(tmp_path)
-    stage.settings = replace(
-        SETTINGS, max_gpu_hours=LEASED_GPU_HOURS, judge_interval_seconds=LEASED_JUDGE_INTERVAL_SECONDS
-    )
+    stage.settings = replace(SETTINGS, max_gpu_hours=LEASED_GPU_HOURS)
 
     async def hold_cards(branch: str) -> None:
         cards = tuple(range(LEASED_CARDS))
@@ -1552,37 +1519,6 @@ async def test_the_judge_s_own_llm_dollars_count_against_the_llm_budget(tmp_path
     snapshot = await stage.handle(Role.OBSERVER).snapshot()
     assert snapshot.llm_usd == LAUNCH_USD
     assert [record.usage.source for record in snapshot.llm_usage] == [UsageSource.JUDGE]
-
-
-async def test_the_fix_critic_s_llm_dollars_count_against_the_llm_budget_as_the_scheduler_s(tmp_path: Path) -> None:
-    stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, max_llm_usd=SMALL_LLM_USD)
-    stage.judge = ScriptedCompletion([OPENING])
-
-    async def critic_model(system: str, user: str) -> CompletionReply:
-        return CompletionReply(
-            json.dumps({"reachable": True, "reason": "the workload sends it"}), JUDGE_TOKENS, LAUNCH_USD
-        )
-
-    stage.critic = lambda usage: LlmCritic(critic_model, usage)
-    fixed = Judgement(
-        Verdict.REGRESSED, -2.0, 2.0, ("fix-1",), {GRADED_OUTPUT: 980.0}, AccuracyVerdict.PASSED, fixes_correctness=True
-    )
-    review = FixReview(
-        delta(), {}, FixCase("exit 0\n", "a defect"), "the workload", fixed, ReproVerdicts(REPRODUCED, NOT_REPRODUCED)
-    )
-
-    async def review_a_fix(branch: str) -> None:
-        await stage.setup.critic.review(review)
-
-    stage.steps = {"b01": review_a_fix}
-
-    outcome = await stage.run()
-
-    assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.LLM_BUDGET_EXHAUSTED, "", 0)
-    snapshot = await stage.handle(Role.OBSERVER).snapshot()
-    critic = [record.usage for record in snapshot.llm_usage if record.usage.source is UsageSource.CRITIC]
-    assert critic == [LlmUsage("", UsageSource.CRITIC, LAUNCH_USD, JUDGE_TOKENS)]
 
 
 async def test_a_judge_soft_stop_ends_explore_early_and_still_runs_final(tmp_path: Path) -> None:
@@ -2208,101 +2144,6 @@ def _local_schedulers(pids: Path) -> list[int]:
     return [row["pid"] for row in rows if row["branch"] == SCHEDULER_BRANCH and row["owner_scope"] != ANOTHER_POD]
 
 
-async def _killed_before_final(tmp_path: Path) -> tuple[Stage, PersistedRun]:
-    """A session whose deadline passed before FINAL and that was then killed with its machine before CLOSE could write
-    its report, as a host's preemption leaves it, read back; and the stage it ran on."""
-    stage = _stage(tmp_path)
-    stage.scripts = SCRIPTS
-    stage.toolbox_type = StuckStopToolbox
-    await stage.run()
-    stage.layout.report.unlink()
-    _as_another_pod(stage.layout.pids)
-    persisted = persisted_run(stage.layout.root)
-    assert persisted.ended is SessionStopReason.KILLED
-    return stage, persisted
-
-
-async def test_a_hosted_restart_whose_final_chooses_finishes_the_preempted_session_after_the_restart(
-    tmp_path: Path,
-) -> None:
-    stage, persisted = await _killed_before_final(tmp_path)
-
-    recovery = _recovery(stage, persisted.settings)
-    outcome = await recovery.finish(persisted.ended, restart=True)
-
-    assert outcome.final is not None and outcome.final.chosen is not None
-    assert outcome.final.chosen.commit == await stage.repo.head(INTEGRATION_BRANCH)
-    assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.FINISHED_AFTER_RESTART, "", 0)
-    report = json.loads(stage.layout.report.read_text())
-    assert report["stop_reason"] == SessionStopReason.FINISHED_AFTER_RESTART.value == "finished_after_restart"
-    assert report["final"]["chosen"]["commit"] == outcome.final.chosen.commit
-    # The tests the earlier start left are withdrawn for how it ended; CLOSE withdraws and records for how this one did.
-    ended = [SessionStopReason.KILLED.value, SessionStopReason.FINISHED_AFTER_RESTART.value]
-    assert recovery.toolbox.withdrawals == ended
-    closes = [row["detail"] for row in _decisions(stage) if (row["kind"], row["reason"]) == ("phase", "close")]
-    assert closes[-1]["stop_reason"] == SessionStopReason.FINISHED_AFTER_RESTART.value
-    with pytest.raises(ValueError, match="already chose"):
-        persisted_run(stage.layout.root)
-
-
-async def test_a_hosted_restart_whose_final_is_stopped_still_fails(tmp_path: Path) -> None:
-    stage, persisted = await _killed_before_final(tmp_path)
-    recovery = _recovery(stage, persisted.settings)
-    recovery.toolbox_type = _slow_final(recovery, interrupt=True)
-
-    outcome = await recovery.finish(persisted.ended, restart=True)
-
-    assert (outcome.stop_reason, outcome.final, outcome.exit_code) == (SessionStopReason.SIGNAL, None, 1)
-    assert json.loads(stage.layout.report.read_text())["stop_reason"] == SessionStopReason.SIGNAL.value
-
-
-class FailingRegressionSet(FakeRegressionCheck):
-    """A regression set every commit fails, so FINAL finds no eligible candidate and chooses nothing."""
-
-    async def check_every_case(self, commit: str) -> RegressionOutcome:
-        self.every_case.append(commit)
-        return RegressionOutcome(False, "every case failed", 1)
-
-
-async def test_a_hosted_restart_whose_final_chooses_nothing_keeps_the_reason_the_session_ended_for(
-    tmp_path: Path,
-) -> None:
-    stage, persisted = await _killed_before_final(tmp_path)
-    recovery = _recovery(stage, persisted.settings)
-    recovery.regression = FailingRegressionSet()
-
-    outcome = await recovery.finish(persisted.ended, restart=True)
-
-    assert recovery.regression.every_case, "FINAL checked the candidates"
-    assert outcome.final is not None and outcome.final.chosen is None
-    assert (outcome.stop_reason, outcome.exit_code) == (SessionStopReason.KILLED, 1)
-    assert json.loads(stage.layout.report.read_text())["stop_reason"] == SessionStopReason.KILLED.value
-
-
-async def test_a_hosted_restart_whose_final_fails_reports_the_reason_the_session_ended_for(tmp_path: Path) -> None:
-    stage, persisted = await _killed_before_final(tmp_path)
-    recovery = _recovery(stage, persisted.settings)
-    recovery.regression = NoRegressionSet()
-
-    with pytest.raises(LookupError, match=REGRESSION_SET_GONE):
-        await recovery.finish(persisted.ended, restart=True)
-
-    report = json.loads(stage.layout.report.read_text())
-    assert (report["stop_reason"], report["final"]) == (SessionStopReason.KILLED.value, None)
-
-
-async def test_a_hosted_restart_keeps_a_reason_a_session_that_ran_its_course_ends_for(tmp_path: Path) -> None:
-    stage = _stage(tmp_path)
-    stage.scripts = SCRIPTS
-    stage.toolbox_type = StuckStopToolbox
-    await stage.run()
-    persisted = persisted_run(stage.layout.root)
-
-    outcome = await _recovery(stage, persisted.settings).finish(persisted.ended, restart=True)
-
-    assert (outcome.stop_reason, outcome.exit_code) == (SessionStopReason.TIME_EXHAUSTED, 0)
-
-
 class KilledInPreludeToolbox(LeasingToolbox):
     """A toolbox whose process dies, as a machine that is lost kills it, the moment it has accepted the first root
     test: no test it accepted ever measures, so nothing lands and PRELUDE records no baseline. It prints where the
@@ -2376,7 +2217,8 @@ async def test_a_finish_over_a_session_killed_before_its_baseline_ends_with_no_c
     _as_another_pod(layout.pids)
     persisted = persisted_run(root)
     assert persisted.ended is SessionStopReason.KILLED
-    assert not await asyncio.to_thread(prelude_landed, root), "the rule gate wrote no baseline"
+    observer = LocalBlackboard(layout.blackboard, Writer(Role.OBSERVER, Role.OBSERVER.value))
+    assert await recorded_baseline(observer) is None, "the rule gate wrote no baseline"
 
     time = VirtualClock(float(str(left["now"])))
     recovery = Stage(layout, time, HeldRegistry(layout.pids, time), ScriptedCompletion(), [], settings=SETTINGS)
@@ -2405,7 +2247,7 @@ def _leave_before_final(workspace: Path) -> dict[str, object]:
 
     framework = framework_checkout(workspace)
     os.environ[GENERIC_FRAMEWORK_ROOT_ENV] = str(framework)
-    judge.SETTLED_TESTS = 0
+    judge.GRACE_TESTS = 0
     stage = _stage(workspace)
     stage.scripts = SCRIPTS
     stage.toolbox_type = StuckStopToolbox
@@ -2418,7 +2260,7 @@ def _finish_as_final_only(left: Mapping[str, object]) -> dict[str, object]:
     the account this process is: how it ended and the commit it chose."""
 
     os.environ[GENERIC_FRAMEWORK_ROOT_ENV] = str(left["framework"])
-    judge.SETTLED_TESTS = 0
+    judge.GRACE_TESTS = 0
     persisted = persisted_run(Path(str(left["root"])))
     time = VirtualClock(float(str(left["now"])))
     registry = HeldRegistry(persisted.layout.pids, time)
@@ -2539,7 +2381,7 @@ async def test_a_resume_after_a_stop_signal_continues_explore_on_new_branches_an
     report = json.loads(stage.layout.report.read_text())
     knowledge = report["exports"]["knowledge"]
     assert {(step["status"], step["reason"]) for step in knowledge.values()} == {(SKIPPED, ARCHIVED_BEFORE)}
-    assert tree.read_bytes() == archived and resumed.author.calls == []
+    assert tree.read_bytes() == archived
 
     with pytest.raises(ValueError, match="already chose"):
         await asyncio.to_thread(resumable_run, stage.layout.root)
@@ -2642,7 +2484,7 @@ async def test_a_second_resume_after_a_stopped_resume_archives_nothing_again_eit
     assert outcome.final is not None and outcome.final.chosen is not None
     knowledge = json.loads(stage.layout.report.read_text())["exports"]["knowledge"]
     assert {(step["status"], step["reason"]) for step in knowledge.values()} == {(SKIPPED, ARCHIVED_BEFORE)}
-    assert tree.read_bytes() == archived and resumed.author.calls == [] and again.author.calls == []
+    assert tree.read_bytes() == archived
 
 
 async def test_a_resume_after_a_close_whose_exports_failed_once_it_archived_archives_nothing_again(
@@ -2665,7 +2507,7 @@ async def test_a_resume_after_a_close_whose_exports_failed_once_it_archived_arch
     assert outcome.final is not None and outcome.final.chosen is not None
     knowledge = json.loads(stage.layout.report.read_text())["exports"]["knowledge"]
     assert {(step["status"], step["reason"]) for step in knowledge.values()} == {(SKIPPED, ARCHIVED_BEFORE)}
-    assert tree.read_bytes() == archived and resumed.author.calls == []
+    assert tree.read_bytes() == archived
 
 
 async def test_a_session_records_the_rsi_archive_it_uses_and_a_resume_the_one_it_is_given(
@@ -2887,8 +2729,7 @@ async def _loses_its_heartbeat(branch: str) -> None:
 def _judged_rows(prompt: str) -> dict[str, dict[str, Any]]:
     """The branch rows of the session state a judge ``prompt`` shows, by branch."""
 
-    state = json.loads(prompt[prompt.index("{") : prompt.index("\n\nReply with")])
-    return {row["branch"]: row for row in state["branches"]}
+    return {row["branch"]: row for row in _judge_state(prompt)["branches"]}
 
 
 async def test_two_agents_each_start_at_the_root_on_the_share_of_the_session_s_directions_split_after_prelude(
@@ -3459,7 +3300,7 @@ USER_DIRECTION = "Fuse the MoE gate into the router kernel."
 async def test_a_user_branch_opens_first_at_the_root_and_the_judge_neither_stops_a_branch_in_its_grace_nor_reopens_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(judge, "SETTLED_TESTS", SETTLED_TESTS)
+    monkeypatch.setattr(judge, "GRACE_TESTS", SETTLED_TESTS)
     stage = _stage(tmp_path)
     stage.settings = replace(SETTINGS, user_directions=(USER_DIRECTION,))
     stops = [{"branch": "b01", "reason": STOP_REASON}, {"branch": "b02", "reason": STOP_REASON}]
@@ -3707,7 +3548,7 @@ def _judged_within_a_tick_of(stage: Stage, freed_at: float) -> None:
 
     times = _judge_times(stage)
     assert any(freed_at <= at <= freed_at + EXPLORE_TICK_SECONDS for at in times), (freed_at, times)
-    assert freed_at + EXPLORE_TICK_SECONDS < times[0] + SETTINGS.judge_interval_seconds
+    assert freed_at + EXPLORE_TICK_SECONDS < times[0] + JUDGE_INTERVAL_SECONDS
 
 
 async def test_a_repair_stopped_at_its_time_limit_has_the_judge_asked_at_the_next_tick(
@@ -3836,7 +3677,7 @@ async def test_a_dequeued_repair_that_fails_to_start_has_the_judge_asked_at_the_
     freed_at = float(str(stop["at"]))
     steered_at = _judge_times(stage)[1]
     assert any(freed_at <= at <= freed_at + EXPLORE_TICK_SECONDS for at in _judge_times(stage))
-    assert freed_at + EXPLORE_TICK_SECONDS < steered_at + SETTINGS.judge_interval_seconds
+    assert freed_at + EXPLORE_TICK_SECONDS < steered_at + JUDGE_INTERVAL_SECONDS
 
 
 class NoRefillRuntime(RefusingRuntime):
@@ -3865,7 +3706,7 @@ async def test_a_branch_the_judge_opens_that_fails_to_start_does_not_have_the_ju
     assert failed and all(str(row["reason"]).startswith(StopCause.START_FAILED.value) for row in failed)
     times = _judge_times(stage)
     assert len(times) > 2
-    assert all(later - earlier >= SETTINGS.judge_interval_seconds for earlier, later in zip(times, times[1:]))
+    assert all(later - earlier >= JUDGE_INTERVAL_SECONDS for earlier, later in zip(times, times[1:]))
 
 
 async def test_a_repair_admitted_while_a_refill_starts_cuts_the_refill_and_the_session_goes_on(tmp_path: Path) -> None:
@@ -3894,22 +3735,22 @@ async def test_a_repair_admitted_while_a_refill_starts_cuts_the_refill_and_the_s
     assert (cut["reason"], cut["detail"]) == (OPEN_CUT_REASON, {"requested": 2, "opened": 1, "open_cut": 1})
 
 
-async def test_a_whole_node_quarantine_is_shown_to_the_judge_at_once_and_explore_goes_on(tmp_path: Path) -> None:
+async def test_lost_cards_are_shown_to_the_judge_at_once_and_explore_goes_on(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     stage.judge = ScriptedCompletion([_reply({"open": 1, "branches": [], "stop": []})])
 
-    async def quarantine(branch: str) -> None:
-        event = QuarantineEvent("node-0", QuarantineAction.QUARANTINE, "the sandbox was lost")
+    async def lose_cards(branch: str) -> None:
+        event = QuarantineEvent("node-0", QuarantineAction.QUARANTINE, "the sandbox was kept", (1,))
         await stage.handle(Role.TOOLBOX).record_quarantine(event)
 
-    stage.steps = {"b01": quarantine}
+    stage.steps = {"b01": lose_cards}
 
     outcome = await stage.run()
 
     assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.TIME_EXHAUSTED, "", 0)
     assert outcome.final is not None
     [event] = [row for row in _decisions(stage) if row["kind"] == "event"]
-    assert (event["reason"], event["detail"]["event"]) == ("node node-0 quarantined", "environment_changed")
+    assert (event["reason"], event["detail"]["event"]) == ("cards 1 of node node-0 lost", "environment_changed")
     at = float(str(event["at"]))
     _judged_within_a_tick_of(stage, at)
     calls = [json.loads(line) for line in stage.layout.judge.read_text().splitlines()]
@@ -4022,7 +3863,7 @@ async def test_a_large_merge_profiles_the_integration_head_without_holding_the_j
     assert moved["detail"]["event"] == "integration_moved"
     calls = [json.loads(line) for line in stage.layout.judge.read_text().splitlines()]
     running = [call["at"] for call in calls if '"profile_running": true' in call["prompt"]]
-    assert len(running) >= 2 and running[1] - running[0] == SETTINGS.judge_interval_seconds
+    assert len(running) >= 2 and running[1] - running[0] == JUDGE_INTERVAL_SECONDS
     assert request_id in stage.toolbox.taken_back
     assert [row["detail"]["commit"] for row in _decisions(stage) if row["kind"] == "profile"] == [root]
 
@@ -4063,5 +3904,5 @@ async def test_an_agentx_large_merge_leaves_the_head_unprofiled_until_the_judge_
     [moved] = [row for row in _decisions(stage) if row["kind"] == "event"]
     calls = [json.loads(line) for line in stage.layout.judge.read_text().splitlines()]
     running = [(call["at"], '"profile_running": true' in call["prompt"]) for call in calls]
-    after = moved["at"] + SETTINGS.judge_interval_seconds
+    after = moved["at"] + JUDGE_INTERVAL_SECONDS
     assert running[:3] == [(calls[0]["at"], False), (moved["at"], False), (after, True)]

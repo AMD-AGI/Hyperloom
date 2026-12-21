@@ -10,7 +10,7 @@ a failure surfaces, not by file size or churn.
 | 1 | `session/layout.py` | The one source of every path in a session directory, which resume, `final-only` and readers outside the repo open |
 | 1 | `hyperloom/cli/main.py`, `hyperloom/cli/options.py`, `hyperloom/cli/session.py` | The `hyperloom` entry point, the options of `run` and their checks, and the session command. A fault stops every session before its directory exists |
 | 2 | `rounds/workload/workload_envs.py`, `workload/agentx_switch.py`, `workload/framework_runtime.py` | Single source of the rendered point YAML that `rounds/suite/config.py` turns into the round's inference_suite launch (`launch.json`, layered on the session's frozen `base_launch.json`); `seal_server_argv` settles the arg string. Divergence invalidates the A/B while both runs look healthy |
-| 2 | `rounds/grid/grid_runner.py`, `grid/capability_probe.py`, `grid/round_report.py`, `grid/variant_rows.py` | Shared by explore and sweep |
+| 2 | `rounds/grid/grid_runner.py`, `grid/round_report.py`, `grid/variant_rows.py` | Shared by explore and sweep |
 | 2 | `hyperloom_common/llm/llm_config.py`, `common/perf_metric.py` | Gateway env resolution and client construction for every role; `graded_axes_of` is what the gain math and the session breakdown grade against |
 | 2 | `hyperloom/frameworks/framework_paths.py` | Three non-interchangeable resolvers. Patches land in the wrong tree, or the session optimizes a tree it is not measuring |
 | 2 | `kernelforge/cli/`, `kernelforge/config/` | Dispatched as `python -m kernelforge.cli` — a subprocess contract |

@@ -6,78 +6,11 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hyperloom_kb import RemoteClientError, RemoteReadResult
-from hyperloom_kb.schema import RenderedRef
-
 SEARCH_PAGE = 2
-
-
-def experience_summary(
-    experience_id: str,
-    identity: Mapping[str, Any],
-    *,
-    decision: str = "keep",
-    outcome: float = 1100.0,
-    change: str = "--kv-cache-dtype fp8",
-) -> dict[str, Any]:
-    """One Experience as the Experience KB's read summaries carry it, measured against a 1000 tokens/s baseline."""
-
-    return {
-        "experience_id": experience_id,
-        "source_run_id": "run-old",
-        "identity": dict(identity),
-        "change_summary": change,
-        "decision": decision,
-        "baseline_value": 1000.0,
-        "outcome_value": outcome,
-    }
-
-
-def completed_read(*experiences: dict[str, Any]) -> RemoteReadResult:
-    refs = tuple(RenderedRef(item["experience_id"], "representative") for item in experiences)
-    return RemoteReadResult("read-1", "completed", "=== block ===", refs, (), experiences)
-
-
-class FakeExperienceReader:
-    """Answers every read with ``result`` and records what was asked."""
-
-    def __init__(self, result: RemoteReadResult) -> None:
-        self.result = result
-        self.calls: list[tuple[str, Mapping[str, Any], int | None]] = []
-
-    def read(self, decision: str, context: Mapping[str, Any], *, limit: int | None = None) -> RemoteReadResult:
-        self.calls.append((decision, context, limit))
-        return self.result
-
-
-@dataclass(frozen=True)
-class ExportPage:
-    items: tuple[dict[str, Any], ...]
-    next_cursor: int
-    has_more: bool
-
-
-@dataclass
-class FakeExport:
-    """A service's export in write order, ``page`` records at a time; ``failing`` makes every page fail."""
-
-    records: list[dict[str, Any]] = field(default_factory=list)
-    page: int = 2
-    failing: bool = False
-    afters: list[int] = field(default_factory=list)
-
-    def export_page(self, *, after: int = 0, limit: int = 100, schema_ref: str | None = None) -> ExportPage:
-        self.afters.append(after)
-        if self.failing:
-            raise RemoteClientError("the Experience KB service is unreachable")
-        chunk = self.records[after : after + min(limit, self.page)]
-        items = tuple({"sequence": after + n + 1, "experience": record} for n, record in enumerate(chunk))
-        return ExportPage(items, after + len(chunk), after + len(chunk) < len(self.records))
 
 
 @dataclass

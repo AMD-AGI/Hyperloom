@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+import yaml
+
 from hyperloom_common.env import env_bool
 from hyperloom_common.jsonio import read_json
 
@@ -23,12 +25,11 @@ _TOKENIZER_FILES = (
 )
 
 _BLOCKED = "blocked.md"
-_LAST_PHASE = "last_phase.txt"
 _EVAL_REPORT = "eval_report.json"
 _EVAL_SKIPPED = "eval_skipped.txt"
-#: The per-attempt markers ``collect_artifacts`` reads: where the attempt stopped and how it ended. Every attempt of
-#: one run shares the run directory, so the retry loop archives these before each attempt.
-ATTEMPT_MARKER_FILES = (_BLOCKED, _LAST_PHASE, _EVAL_REPORT, _EVAL_SKIPPED)
+#: The per-attempt markers ``collect_artifacts`` reads: how the attempt ended. Every attempt of one run shares the run
+#: directory, so the retry loop archives these before each attempt.
+ATTEMPT_MARKER_FILES = (_BLOCKED, _EVAL_REPORT, _EVAL_SKIPPED)
 
 
 @dataclass(frozen=True)
@@ -43,20 +44,13 @@ class ValidationSteps:
 
 @dataclass(frozen=True)
 class CollectedArtifacts:
+    """What one run directory holds: the model the manifest names, the validator's report and how the attempt
+    ended."""
+
     workspace: Path
-    strict_validation: bool
 
-    # Manifest + resolution
-    manifest_present: bool
-    manifest_parse_error: str | None
+    # The model directory run_manifest.yaml names, when it resolves inside the workspace.
     quantized_model_dir: Path | None
-
-    # SHOULD-have planning artifacts
-    model_analysis_present: bool
-    quant_plan_present: bool
-
-    # MUST-have on quantized_model_dir
-    quantized_dir_exists: bool
     has_config_json: bool
     has_weights: bool
     has_tokenizer: bool  # any tokenizer file present
@@ -70,9 +64,16 @@ class CollectedArtifacts:
     eval_report_data: dict | None  # parsed eval_report.json (or None)
     eval_skipped_reason: str | None  # contents of eval_skipped.txt if present
 
-    # SKILL.md control-plane files
-    last_phase: str | None  # contents of last_phase.txt
     blocked_reason: str | None  # contents of blocked.md
+
+    @property
+    def ended(self) -> bool:
+        """Whether the attempt wrote an end: blocked, an eval report, or why eval was skipped.
+
+        The owed-end check and the judge both read this, so a session is continued exactly when its attempt would
+        otherwise be judged unfinished.
+        """
+        return self.blocked_reason is not None or self.eval_report_present or self.eval_skipped_reason is not None
 
 
 # parsing helpers
@@ -109,44 +110,26 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
-def _resolve_quantized_dir(workspace: Path) -> tuple[Path | None, bool, str | None]:
-    """Read ``run_manifest.yaml`` and pull ``outputs.quantized_model_dir``."""
+def _resolve_quantized_dir(workspace: Path) -> Path | None:
+    """``outputs.quantized_model_dir`` of ``run_manifest.yaml``, resolved; ``None`` when the manifest is absent or
+    unreadable, names none, or names one outside the workspace."""
 
     manifest = workspace / "run_manifest.yaml"
-    if not manifest.is_file():
-        return None, False, None
-
-    try:
-        import yaml
-    except ImportError:
-        return None, True, "pyyaml_missing"
-
     try:
         data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-    except OSError as exc:
-        return None, True, f"io_error: {exc}"
-    except yaml.YAMLError as exc:
-        return None, True, f"yaml_error: {exc}"
-
-    if not isinstance(data, dict):
-        return None, True, "manifest_not_mapping"
-
-    outputs = data.get("outputs") or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    outputs = data.get("outputs") if isinstance(data, dict) else None
     raw_path = outputs.get("quantized_model_dir") if isinstance(outputs, dict) else None
     if not raw_path:
-        return None, True, "missing_outputs_quantized_model_dir"
-
+        return None
     try:
         ws = workspace.resolve()
         path = Path(str(raw_path))
         path = path.resolve() if path.is_absolute() else (ws / path).resolve()
-    except (OSError, RuntimeError) as exc:
-        return None, True, f"quantized_model_dir_unresolvable:{exc}"
-    try:
-        path.relative_to(ws)
-    except ValueError:
-        return None, True, "quantized_model_dir_outside_workspace"
-    return path, True, None
+    except (OSError, RuntimeError):
+        return None
+    return path if path.is_relative_to(ws) else None
 
 
 def _has_any(directory: Path, names: Iterable[str]) -> bool:
@@ -166,8 +149,8 @@ def _has_glob(directory: Path, patterns: Iterable[str]) -> bool:
     return False
 
 
-def _strict_validation_enabled() -> bool:
-    """Return whether strict validation mode is enabled."""
+def strict_validation_enabled() -> bool:
+    """Whether a skipped MD5 or config.json check fails the run (:data:`STRICT_VALIDATION_ENV`, on by default)."""
     return env_bool(STRICT_VALIDATION_ENV, True)
 
 
@@ -178,42 +161,31 @@ def collect_artifacts(workspace: Path) -> CollectedArtifacts:
     """Scan a run workspace and summarize the on-disk artifacts."""
     workspace = Path(workspace)
 
-    qdir, manifest_present, manifest_err = _resolve_quantized_dir(workspace)
-
-    quantized_dir_exists = bool(qdir and qdir.is_dir())
-    has_config = bool(quantized_dir_exists and (qdir / "config.json").is_file())
-    has_weights = bool(quantized_dir_exists and _has_glob(qdir, _WEIGHT_GLOBS))  # type: ignore[arg-type]
-    has_tokenizer = bool(quantized_dir_exists and _has_any(qdir, _TOKENIZER_FILES))  # type: ignore[arg-type]
+    qdir = _resolve_quantized_dir(workspace)
+    there = qdir is not None and qdir.is_dir()
 
     validation_text = _read_text(workspace / "validation_report.md")
-    validation_present = validation_text is not None
-    validation_steps = _parse_validation_report(validation_text) if validation_text else ValidationSteps()
 
     return CollectedArtifacts(
         workspace=workspace,
-        strict_validation=_strict_validation_enabled(),
-        manifest_present=manifest_present,
-        manifest_parse_error=manifest_err,
         quantized_model_dir=qdir,
-        model_analysis_present=(workspace / "model_analysis.json").is_file(),
-        quant_plan_present=(workspace / "quant_plan.json").is_file(),
-        quantized_dir_exists=quantized_dir_exists,
-        has_config_json=has_config,
-        has_weights=has_weights,
-        has_tokenizer=has_tokenizer,
-        validation_report_present=validation_present,
-        validation_steps=validation_steps,
+        has_config_json=there and (qdir / "config.json").is_file(),
+        has_weights=there and _has_glob(qdir, _WEIGHT_GLOBS),
+        has_tokenizer=there and _has_any(qdir, _TOKENIZER_FILES),
+        validation_report_present=validation_text is not None,
+        validation_steps=_parse_validation_report(validation_text) if validation_text else ValidationSteps(),
         eval_report_present=(workspace / _EVAL_REPORT).is_file(),
         eval_report_data=read_json(workspace / _EVAL_REPORT, default=None),
         eval_skipped_reason=_read_text(workspace / _EVAL_SKIPPED),
-        last_phase=(_read_text(workspace / _LAST_PHASE) or "").strip() or None,
         blocked_reason=_read_text(workspace / _BLOCKED),
     )
 
 
 __all__ = [
+    "ATTEMPT_MARKER_FILES",
     "CollectedArtifacts",
     "ValidationSteps",
     "STRICT_VALIDATION_ENV",
     "collect_artifacts",
+    "strict_validation_enabled",
 ]

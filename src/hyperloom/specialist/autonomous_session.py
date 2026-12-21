@@ -6,8 +6,7 @@
 The preflight leases the branch's sandbox, its own cards, from the toolbox, waiting while they are taken as long as the
 agent would still have the time it needs to run, makes the agent ready in it
 (:mod:`agent_onboarding`) and keeps the lease and the manifest in the branch's session directory, so a run after a crash
-resumes the agent in the same sandbox without onboarding again, or, when that sandbox ended (a hosted one is gone once
-its lifetime is over), in the sandbox of a new lease with the agent's install run there again. The agent starts with the
+resumes the agent in the same sandbox without onboarding again, or, when that sandbox ended, in the sandbox of a new lease with the agent's install run there again. The agent starts with the
 launch a test serves the branch's start commit with (:func:`~.component_agent.started_on`), its kernel tables laid
 out in its directory as a test loads them (:mod:`start_tables`); a keep that leaves them so changes none. The preflight
 records the manifest in the blackboard for CLOSE's archive, and the lease goes back when the branch stops. A lease asks
@@ -965,8 +964,8 @@ class AutonomousSession:
     async def _retraction(self, request: TestRequest, retraction: Retraction, watch: KeepWatch) -> TestRequest:
         """``request`` as the test of a retraction: it carries what it retracts (``RETRACTION_ID``, a
         :class:`RetractionRef` naming the commit of the first import that carried the retracted keep), so the judge
-        holds it to the rule's errors, guards and accuracy and, under a rule whose tests can run it, its long-context
-        check, and not to its speed, and the gate records what it undoes; it asks for the long-context check."""
+        holds it to the rule's errors, guards and accuracy, and not to its speed, and the gate records what it
+        undoes."""
 
         first = min((int(seq) for seq in watch.imported if int(seq) >= retraction.keep))
         snapshot = await self._place.blackboard.snapshot()
@@ -974,11 +973,7 @@ class AutonomousSession:
         ref = RetractionRef(retraction.iteration, retraction.keep, retraction.finding, str(landed.commit_id))
         data = json.dumps(asdict(ref), sort_keys=True).encode(ENCODING)
         attachment = await self._setup.toolbox.put_attachment(RETRACTION_ID, "file", data)
-        return replace(
-            request,
-            attachments=(*request.attachments, attachment),
-            long_context_check=True,
-        )
+        return replace(request, attachments=(*request.attachments, attachment))
 
     def _mark(self, manifest: AgentManifest) -> int | str | None:
         """What the agent's keep file says of its keeps now; ``None`` when it has none, cannot be read mid-write, or

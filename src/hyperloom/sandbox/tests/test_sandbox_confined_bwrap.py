@@ -4,7 +4,7 @@
 """Local test sandboxes confined by their provider's plan, under real bubblewrap: what a test's server-shaped process
 reaches and what it never sees (a masked credential, another sandbox's key, the app's state, its processes), that its
 server answers the app on loopback, that a kill reaps the whole tree after its grace and leaves the cards free, that an
-unconfined sandbox's commands share one holder, and that a hosted run launches its layer's bubblewrap.
+unconfined sandbox's commands share one holder.
 
 The trees live outside ``/tmp`` unless a test says otherwise: before bubblewrap 0.12 nothing may be bound below a
 sandbox's own ``/tmp``."""
@@ -28,7 +28,6 @@ import pytest
 
 from hyperloom.common.isolation import agent_isolation
 from hyperloom_common import proctree
-from hyperloom.common.isolation.agent_isolation import require_agent_isolation
 from hyperloom.sandbox import confined, local_sandbox
 from hyperloom.sandbox.socket import SANDBOX_TAG_ENV
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate, ProcessUsers, RunnerPlan
@@ -406,23 +405,3 @@ def test_a_command_after_its_holder_ended_gets_a_new_holder(
 
     assert (first.exit_code, first.stdout.strip(), later.exit_code, later.stdout.strip()) == (0, "first", 0, "again")
     assert holder is not None and holder is not ended and holder.pid != ended.pid
-
-
-def test_a_hosted_run_confines_its_tests_with_its_layer_bubblewrap(
-    area: Path, probe: BwrapProbe, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    layer = area / "layer" / "bin"
-    layer.mkdir(parents=True)
-    assert probe.path is not None
-    shutil.copy2(probe.path, layer / "bwrap")
-    try:
-        require_agent_isolation(bwrap=str(layer / "bwrap"))
-    except agent_isolation.IsolationRefused as refused:
-        pytest.fail(f"the layer's bubblewrap cannot sandbox an agent here: {refused}")
-    template = LocalTemplate("runner", "measurement", command=("/bin/sh", "-c", "sleep 600"), sealed=True, signing=True)
-    provider = LocalSandboxProvider([template], base_dir=area / "sandboxes", users=ProcessUsers(plan=RunnerPlan()))
-    providers.append(provider)
-    sandbox = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
-    launched = [Path(f"/proc/{popen.pid}/exe").resolve() for popen in sandbox._procs]
-
-    assert sandbox._confined is not None and launched == [(layer / "bwrap").resolve()], launched

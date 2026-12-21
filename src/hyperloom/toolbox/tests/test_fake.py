@@ -24,7 +24,6 @@ from hyperloom.contracts.measurement import (
 )
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 from hyperloom.contracts.blackboard.records import Withdrawal
-from hyperloom.contracts.blackboard.vocab import QuarantineAction
 from hyperloom.contracts.toolbox import (
     CancelOutcome,
     RequestRejected,
@@ -181,12 +180,9 @@ async def test_infra_failure_retries_on_another_node_and_the_submitter_gets_one_
     assert result.validity is Validity.SUCCEEDED
     assert [a.failure_class for a in result.attempts] == [FailureClass.INFRA, FailureClass.INFRA, None]
     nodes = [a.sandbox.node_name for a in result.attempts]
-    assert len(set(nodes)) == 3
+    assert nodes[0] != nodes[1] != nodes[2], "each retry avoids the node of the attempt just before it"
     assert len({a.sandbox.sandbox_id for a in result.attempts}) == 3
     assert len(book.of("result")) == 1
-    assert [e.node for e in book.of("quarantine")] == nodes[:2]
-    assert box.quarantined == set(nodes[:2])
-    assert all(e.action is QuarantineAction.QUARANTINE for e in book.of("quarantine"))
 
 
 async def _reran_clear(box: FakeToolbox, request: TestRequest | None = None) -> str:
@@ -202,11 +198,10 @@ async def test_two_non_reproducing_failures_on_the_only_node_are_counted_and_do_
 ) -> None:
     book = MemoryBlackboard()
     box = _toolbox(blackboard=book, nodes=("a",))
-    assert box.single_node
     with caplog.at_level("INFO", logger="hyperloom.toolbox.toolbox"):
         assert await _reran_clear(box) == "a"
         assert await _reran_clear(box, _request("b2")) == "a"
-    assert box.quarantined == set() and book.of("quarantine") == []
+    assert book.of("quarantine") == []
     assert [r.getMessage().split(";")[0] for r in caplog.records] == [
         "node a not quarantined: single node (1 failures counted",
         "node a not quarantined: single node (2 failures counted",
@@ -221,11 +216,7 @@ async def test_an_infra_failure_on_the_only_node_does_not_quarantine_it() -> Non
     box.script(lambda r: True, [Fate.INFRA, Fate.OK])
     result = await _run_one(box)
     assert result.validity is Validity.SUCCEEDED and result.attempts[0].failure_class is FailureClass.INFRA
-    assert box.quarantined == set() and book.of("quarantine") == []
-
-
-def test_a_fleet_of_several_nodes_is_not_a_single_node() -> None:
-    assert not _toolbox(nodes=("a", "b")).single_node and _toolbox(nodes=("a",)).single_node
+    assert book.of("quarantine") == []
 
 
 async def test_avoid_nodes_are_honoured_by_the_first_attempt() -> None:
@@ -235,16 +226,6 @@ async def test_avoid_nodes_are_honoured_by_the_first_attempt() -> None:
     assert result.sandbox.node_name == "n3" and result.sandbox.same_node is False
     result = await _run_one(box, _request(avoid_nodes=nodes))
     assert result.sandbox.same_node is True
-
-
-async def test_a_fleet_with_every_node_quarantined_ends_in_measurement_failed() -> None:
-    box = _toolbox(nodes=("a", "b"))
-    box.script(lambda r: True, [Fate.INFRA] * 10)
-    result = await _run_one(box)
-    assert result.validity is Validity.MEASUREMENT_FAILED
-    assert box.quarantined == {"a", "b"}
-    # quarantine only widens avoid_nodes: the last attempt runs on a node it was to avoid
-    assert result.attempts[-1].sandbox.same_node is True
 
 
 # --- cancel ------------------------------------------------------------------------------------------------------
@@ -525,7 +506,7 @@ async def test_a_test_whose_claim_recovery_finds_lost_is_withdrawn_once_as_a_los
 # --- the real blackboard -------------------------------------------------------------------------------------------
 
 
-async def test_the_fake_writes_requests_results_withdrawals_and_quarantine_into_a_local_blackboard(
+async def test_the_fake_writes_requests_results_and_withdrawals_into_a_local_blackboard(
     tmp_path: Path,
 ) -> None:
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"), clock=FakeClock())
@@ -563,7 +544,6 @@ async def test_the_fake_writes_requests_results_withdrawals_and_quarantine_into_
     failed = (await blackboard.record(broken)).result
     assert failed is not None and failed.validity.value == "candidate_failed"
     assert (await blackboard.record(dropped)).withdrawn_at is not None
-    assert {event.node for event in await blackboard.quarantined()} == box.quarantined != set()
 
 
 # --- attachments -------------------------------------------------------------------------------------------------

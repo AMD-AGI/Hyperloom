@@ -101,5 +101,5 @@ def test_the_fingerprint_is_the_sha256_of_the_der_public_key(key) -> None:
 def test_a_missing_cryptography_package_says_how_to_install_it(monkeypatch) -> None:
     for name in [n for n in sys.modules if n == "cryptography" or n.startswith("cryptography.")]:
         monkeypatch.setitem(sys.modules, name, None)
-    with pytest.raises(signing.SigningError, match=r"hyperloom\[hosted\]"):
+    with pytest.raises(signing.SigningError, match=r"install hyperloom-inference_optimizer\[llm\]"):
         signing.generate_private_key()

@@ -53,16 +53,6 @@ def sweep_concs(conc: int) -> tuple[int, ...]:
     return tuple(sorted({max(round(conc * factor), 1) for factor in SWEEP_FACTORS} - {conc}))
 
 
-class PlaybookMode(str, Enum):
-    """Which scheduling playbook a session plays once the RSI archive is configured: the champion of the pool beside
-    it, or, in a challenger session, the oldest playbook on trial, the champion while none is; ``auto`` makes it a
-    challenger session when its id draws it (:func:`~hyperloom.blackboard.rsi.playbook.drawn_challenger`)."""
-
-    AUTO = "auto"
-    CHAMPION = "champion"
-    CHALLENGER = "challenger"
-
-
 @dataclass(frozen=True)
 class InferenceXShape:
     """The requests an InferenceX workload sends: random prompts of ``isl`` tokens answered to ``osl``, or, when
@@ -314,8 +304,8 @@ class RunSettings:
     directories of reference material the run copies in before its first phase, each with the commit it was taken at.
     ``reference_script`` is the operator's launch file the session freezes as its base (``""`` to resolve it from the
     recipe sources; :mod:`~hyperloom.session.base`).
-    ``dev_leases`` is how many dev sandboxes the session lends its specialists at once; 0 lends none. ``playbook`` says
-    which scheduling playbook the session plays. ``inferencex_commit`` is the commit a fresh session's base launch reads
+    ``dev_leases`` is how many dev sandboxes the session lends its specialists at once; 0 lends none.
+    ``inferencex_commit`` is the commit a fresh session's base launch reads
     InferenceX at (``""`` for the head of its ``main``). ``agentx_early_stop`` is how the AgentX checkpoint treats an
     explore that trails its parent (``toolbox.agentx_checkpoint``): recorded only by default; the manifest keeps it,
     so a resumed session judges as it began. ``conc_sweep`` runs the concurrency sweep of the closed session after CLOSE
@@ -331,13 +321,11 @@ class RunSettings:
     max_gpu_hours: float
     max_llm_usd: float
     caps: RosterCaps
-    judge_interval_seconds: float
     user_directions: tuple[str, ...] = ()
     agents: tuple[str, ...] = ()
     references: tuple[ReferenceSource, ...] = ()
     reference_script: str = ""
     dev_leases: int = 0
-    playbook: PlaybookMode = PlaybookMode.AUTO
     agent_directions: str = ""
     agent_pack: str = ""
     agent_launch: str = ""
@@ -373,7 +361,6 @@ __all__ = [
     "BranchKind",
     "InferenceXShape",
     "OperatorScript",
-    "PlaybookMode",
     "RosterCaps",
     "RunSettings",
     "ScriptableShape",

@@ -45,14 +45,12 @@ Only an agent launched through the chooser is isolated: every specialist (the di
 agent runner), and what runs as a command of a branch's agent sandbox (`specialist/agent_sandbox.py`), which
 `choose_sandbox_isolation()` isolates: an autonomous branch's agent, and
 the `python -m kernelforge.cli` commands a specialist runs in its leased sandbox (`specialist/dev_sandbox.py`). Agents
-started elsewhere run as the app and can read what it can, in a hosted run too:
+started elsewhere run as the app and can read what it can:
 
 - the quantization agent (`agents/quantization/driver/runner.py`: Claude with `Bash`, or the DeepSeek Harness), which
-  runs only under `hyperloom quantize`, which a hosted run does not start.
+  runs only under `hyperloom quantize`.
 
-The one-shot Claude calls start no agent with tools. `hyperloom hosted run` hands every run to
-the session command's `hosted run`, which makes the isolation check (below) at its start, with the layer bubblewrap, and
-also ends the run, naming which and why, when the agent runner would start its specialists unconfined or refuse them.
+The one-shot Claude calls start no agent with tools.
 
 **Specialists in a bubblewrap sandbox** (`specialist/launch/launch_env.py`, started by the
 agent runner) write their workspace and worktree, and a private `/tmp` and `/dev/shm` (directories of
@@ -77,7 +75,7 @@ WARNING: nothing else such a server reads is bound unless the confinement shows 
 `AgentLaunchSpec.readable` (a specialist's: the session's `MB-reference/<name>` directories, the
 directory its workload's model is served from, those model directories of its base launch and that
 `server_options.json`, the files its worktree links and its branch's own dev lease area,
-`branch-sandboxes/<branch>` of a local toolbox or the branch's `dev` directory of a hosted one, so it applies a Forge
+`branch-sandboxes/<branch>` of the local toolbox, so it applies a Forge
 patch from its lease's root and sees no other branch's lease); a GPU task gets `/dev/kfd` and `/dev/dri`. The paths
 `HYPERLOOM_BUILD_STORE` and `HYPERLOOM_BUILD_TRUST` name are masked wherever a bind would show them. The `claude` CLI
 runs there only with a login in its environment: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or
@@ -126,9 +124,8 @@ taken from the run, a link at that path is removed, and the task's error says `w
 the specialist runs, its checkpoint in the worktree (`specialist_done.partial.json`) is read only through that same
 directory, and none is read while the path names another.
 
-Where neither works, a launch that must be isolated refuses, naming the reasons of both tiers: every launch through the
-chooser in a hosted run (its entry calls `require_agent_isolation()` once at start-up, so a host where neither works refuses before
-anything runs), and a specialist's wherever `HYPERLOOM_SPECIALIST_USER` is set. Any other launch runs unconfined as
+Where neither works, a launch that must be isolated refuses, naming the reasons of both tiers: a specialist's wherever
+`HYPERLOOM_SPECIALIST_USER` is set. Any other launch runs unconfined as
 before, and says so as it launches: the first such launch logs one WARNING per process (`agents run unconfined on this
 host, as before: they can read this account's files and credentials (<reasons>)`), a later one with other reasons an
 INFO line. That includes a launch that runs unconfined although bubblewrap was found usable (its probe gave no answer
@@ -158,20 +155,20 @@ brought, ahead of the image's (the image's venv takes no user install and is rea
 it on the path of the agent's own commands only. `AITER_JIT_DIR` and `FLYDSL_RUNTIME_CACHE_DIR` are aiter's
 defaults, its own writable tree, where the image's prebuilt JIT modules and FlyDSL kernels are. A sandbox whose paths
 bubblewrap cannot bind safely (before 0.12, nothing may be bound below the shared `/tmp`, so a session directory under
-`/tmp` cannot be) runs unconfined, as before, with a WARNING; a hosted run refuses it.
+`/tmp` cannot be) runs unconfined, as before, with a WARNING.
 
 A session measured on this host's cards runs each test's runner, and the server it starts with the
 branch's patches, in a local sandbox (`hyperloom.sandbox.confined`) under the same rule: where its provider names no
 account for it (`ProcessUsers`), bubblewrap where `choose_test_isolation()` gives it, else as before with one WARNING
-(`tests run unconfined on this host, as before: they can read this account's files and credentials (<reasons>)`); a
-hosted run refuses to build the toolbox instead. Each sandbox writes its own `fs/` (`/in`, `/out`, `/work`), a private
+(`tests run unconfined on this host, as before: they can read this account's files and credentials (<reasons>)`).
+Each sandbox writes its own `fs/` (`/in`, `/out`, `/work`), a private
 `/tmp` and a full-size `/dev/shm`, and a sealed one its own `private/`, where the runner reads its signing key and
 removes it; it reads its toolchain, its interpreter, the model and what its entries link to (each link's target
 itself, never the directory it is in; a hub snapshot's repository `blobs`), the Hugging Face hub cache, and the trees
 its template names (the framework snapshot, the staged rule pack, the compiled-code store, the runner cache, the native
 build store and trust file, a local InferenceX repository); the app's credential locations those show are
 masked, and a sandbox one of whose read paths is itself a credential location (a home, a login file) runs as before
-with a WARNING, refused in a hosted run. So does one whose model links to or below a credential location, or into a
+with a WARNING. So does one whose model links to or below a credential location, or into a
 hidden entry of a home (`~/.ssh`, `~/.claude`, `~/.config`, `~/.aws`, `~/.netrc`), where no mask could hide the logins;
 a link to anything else in the home (`~/tokdir`, `~/config.json`), outside it, or into the hub cache binds as before,
 except into a credential location the hub cache holds (one set to the home's parent), whose mask the link would open.
@@ -186,25 +183,18 @@ in time leaves only that launch's test unconfined: the next sandbox is chosen fo
 (the runner's output and logs) by one walk below its `fs/` that follows no link out of it, so a process of the sandbox
 cannot swap a link to the app's files in between a check and the open.
 
-A hosted run uses only its hosting layer's bubblewrap, by the path its entry names, never one found on `PATH` (the
-framework image may carry its own); a local run uses the `bwrap` on `PATH`. `hyperloom hosted run` names
-`bin/bwrap` in the directory `HYPERLOOM_HOST_LAYER` names (whitespace around it
-ignored), which the layer's `start.sh` sets to its own; with the variable unset, blank or relative, no launch of the run
-uses bubblewrap. `hyperloom hosted run` checks before anything it launches runs: where neither tier
-works, the run ends with a final `exit.json` (return code 2) whose `error` names both reasons; a probe that gave no
-answer in time ends the leg without one, so the host starts it again. The probe (`python -I -m
+A run uses the `bwrap` on `PATH`. The probe (`python -I -m
 hyperloom.common.isolation.bwrap probe [--bwrap PATH]`) refuses a setuid bubblewrap and one older than 0.5.0, then runs a canary
 sandbox and checks from inside that its masks, read-only binds, pid namespace, capabilities and `no_new_privs` hold
 and that `/dev/null` takes a write and reads back empty. It runs once per process for each binary, interpreter, ids,
-namespaces and user-namespace sysctls; one that gives no answer within 10 s is not kept, and refuses a hosted start-up
-as transient. A failed probe names the step with bubblewrap's own line; the usual causes:
+namespaces and user-namespace sysctls; one that gives no answer within 10 s is not kept. A failed probe names the step with bubblewrap's own line; the usual causes:
 
 | Probe line | Cause |
 |------------|-------|
 | `bwrap: setting up uid map: Permission denied` | The kernel created the user namespace without capabilities: with `kernel.apparmor_restrict_unprivileged_userns=1` it does so for a process without `CAP_SYS_ADMIN`. |
 | `bwrap: Creating new namespace failed: ...` | `user.max_user_namespaces` is 0 or used up, or a seccomp or AppArmor profile denies `unshare`. |
 | `bwrap: Can't mount proc on /newroot/proc: Operation not permitted` | The container's `/proc` has entries mounted over it (masked paths). |
-| `bwrap: Can't bind mount ... Invalid argument` | The root mount is marked unbindable (some container runtimes, such as apptainer); the probe runs its canary again with an `unshare`: the one on `PATH` for the `bwrap` on `PATH`, and for a `bwrap` named by path (a hosted run's layer's) only an `unshare` beside it (`<layer>/bin/unshare`), never one from `PATH`. The probe reads the options that `unshare --help` lists (on stdout or stderr), never its version, and tries two tiers in turn; the first whose canary holds becomes the prefix of every launch. First `unshare --mount --propagation private` (`unshare --mount` where the help does not list `--propagation`), which needs `CAP_SYS_ADMIN` (a root app). Where that fails (an app that is not root), and the help lists all four of `--user`, `--map-current-user`, `--mount` and `--propagation`, `unshare --user --map-current-user --mount --propagation private`, which needs the node to let this uid make user namespaces; a static util-linux `unshare` 2.37.2 lists all four. Under this second tier each launch has a user namespace of its own and no launch can join another sandbox's namespaces, so the agent and dev sandboxes and the tests, whose commands join a holder's namespaces, cannot run under bubblewrap: a hosted run measured on the app container's cards is refused at start (`a launch cannot join another sandbox's namespaces here: ...`), a hosted run measured in the grant's sandboxes starts with its specialists confined, and a run that is not hosted confines its specialists while its sandboxes and tests run unconfined, as where bubblewrap is unavailable. Neither the layer image nor `build_layer.sh` builds `bin/unshare`: a deployment whose app is not root on such a node adds a static util-linux `unshare` to the layer directory beside `bin/bwrap`. Without an `unshare`, or where no tier's canary holds, the probe refuses, and the host must make the root mount private first (`mount --make-rprivate /`), as the layer's `start.sh` does where it is root with `CAP_SYS_ADMIN`. |
+| `bwrap: Can't bind mount ... Invalid argument` | The root mount is marked unbindable (some container runtimes, such as apptainer); the probe runs its canary again with an `unshare`: the one on `PATH` for the `bwrap` on `PATH`, and for a `bwrap` named by path (`probe --bwrap PATH`) only an `unshare` beside it, never one from `PATH`. The probe reads the options that `unshare --help` lists (on stdout or stderr), never its version, and tries two tiers in turn; the first whose canary holds becomes the prefix of every launch. First `unshare --mount --propagation private` (`unshare --mount` where the help does not list `--propagation`), which needs `CAP_SYS_ADMIN` (a root app). Where that fails (an app that is not root), and the help lists all four of `--user`, `--map-current-user`, `--mount` and `--propagation`, `unshare --user --map-current-user --mount --propagation private`, which needs the node to let this uid make user namespaces; a static util-linux `unshare` 2.37.2 lists all four. Under this second tier each launch has a user namespace of its own and no launch can join another sandbox's namespaces, so the agent and dev sandboxes and the tests, whose commands join a holder's namespaces, cannot run under bubblewrap: a run confines its specialists while its sandboxes and tests run unconfined, as where bubblewrap is unavailable. Without an `unshare`, or where no tier's canary holds, the probe refuses, and the host must make the root mount private first (`mount --make-rprivate /`). |
 
 A native build's compile (`hyperloom.measure.runner.native.isolated`) has its own two tiers, also without a switch:
 user 65534 through `setpriv` (in a network namespace of its own where `unshare --net` works) when the build service is
@@ -229,13 +219,9 @@ A session records in its manifest and `MB-report.json` (`agent_isolation`) how t
 agents and tests start them (`hyperloom.session.launch_isolation`): its specialists as the agent runner's
 chooser gives them now (`account`, `bwrap`, else `none` with the reasons, or `refused` where they must be isolated and
 no tier can); its agent and dev sandboxes and its tests on this host as their choosers give them now (`bwrap`, else
-`none` with the reasons, or `refused` in a hosted run whose layer bubblewrap cannot sandbox them), or `hosted` when the
-grant's sandboxes run them. A sandbox whose own paths bubblewrap cannot bind safely runs as before even where the record
+`none` with the reasons). A sandbox whose own paths bubblewrap cannot bind safely runs as before even where the record
 says `bwrap`, which its own WARNING says. `MB-report.md` has the same as one line (`agent isolation: specialists <...>,
-sandboxes <...>, tests <...>: <reasons>`), and the session logs one WARNING at its start naming what runs unconfined. A
-`hosted run` starts only when nothing it launches in the app container would run unconfined or be refused:
-with the layer's bubblewrap its specialists, and with `placement.measurement: local` its sandboxes and tests too, run
-under it; a spec measured there ends before anything starts while one of them would not.
+sandboxes <...>, tests <...>: <reasons>`), and the session logs one WARNING at its start naming what runs unconfined.
 
 The tests that launch real sandboxes (marker `agent_isolation`) skip on a host without bubblewrap or a user namespace
 for it; with `HYPERLOOM_REQUIRE_ISOLATION_TESTS=1`, which CI sets after allowing unprivileged user namespaces, they

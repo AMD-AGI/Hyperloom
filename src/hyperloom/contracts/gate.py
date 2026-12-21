@@ -57,7 +57,7 @@ class SessionGate(Protocol):
         and their eval score must clear the floor."""
 
     async def compare(self, request_id: str) -> Judgement:
-        """Judge the test against its parent's recorded value, retesting a gain on another node before it counts."""
+        """Judge the test against its parent's recorded value, retesting a gain before it counts."""
 
     async def request_confirm(self, request_id: str) -> str:
         """Submit the test's confirming retest before it has a result, returning its id, where the rule's tests are

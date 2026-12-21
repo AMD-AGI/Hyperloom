@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""How alike the running specialist branches are, for the judge to weigh: their own changes, compared pair by pair.
+"""What each running specialist branch changed on its own, listed for the judge to compare.
 
 A branch's own change is what ``hyperloom.contracts.recipe.diff`` finds from the recipe of the commit it last followed
 to that of its head: each server argument and environment variable at its new value, each patch and kernel added or
@@ -10,46 +10,21 @@ image. Both commits are read off the blackboard's lineage: the head is the branc
 followed is the first one, walking back from that head through parents, that is not the branch's own commit -- its
 start commit, or the integration commit a re-root moved it onto. It is not read from the root, because two branches
 that follow the same integration commit share every integration change they inherited, and from the root they would
-look alike for it. A branch whose head is not a commit of its own, one just re-rooted included, has no change and is
-not compared, nor is the integration branch.
-
-Two branches are listed as similar when the Jaccard index of their changes reaches :data:`SIMILARITY_THRESHOLD`,
-and as identical, with a score of 1.0, when their heads hold the same recipe. Nothing here stops a branch: the judge
-reads the pairs and decides.
+look alike for it. Each list comes with the commit it was read from, so that the judge compares two lists on the same
+base only. A branch whose head is not a commit of its own, one just re-rooted included, has no change and is not listed,
+nor is the integration branch. Nothing here compares branches or stops one: the judge reads the lists and decides.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from itertools import combinations
 
 from hyperloom.contracts.recipe import Recipe, ValueChange, diff
 from hyperloom.contracts.blackboard.records import LineageView
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.scheduling.roster import BranchStatus, Roster
 from hyperloom.session.settings import BranchKind
-
-#: The least Jaccard index of two branches' own changes at which the judge is shown them as similar.
-SIMILARITY_THRESHOLD = 0.8
-
-
-@dataclass(frozen=True)
-class SimilarBranch:
-    """Another branch whose own change overlaps by ``score``; ``identical`` when both heads hold the same recipe."""
-
-    branch: str
-    score: float
-    identical: bool
-
-
-@dataclass(frozen=True)
-class BranchChange:
-    """A branch with a commit of its own: the digest of its head's recipe and its own change since its start."""
-
-    branch: str
-    head_digest: str
-    change: frozenset[str]
 
 
 def _values(kind: str, changes: Sequence[ValueChange]) -> set[str]:
@@ -60,8 +35,8 @@ def _hashes(kind: str, added: frozenset[str], dropped: frozenset[str]) -> set[st
     return {f"{kind} +{value}" for value in added} | {f"{kind} -{value}" for value in dropped}
 
 
-def own_change(start: Recipe, head: Recipe) -> frozenset[str]:
-    """What ``head`` changes from ``start``, one comparable item per setting, file and ref it sets or drops."""
+def own_change(start: Recipe, head: Recipe) -> tuple[str, ...]:
+    """What ``head`` changes from ``start``, one item per setting, file and ref it sets or drops, in order."""
 
     change = diff(start, head)
     items = _values("arg", change.args) | _values("env", change.envs)
@@ -73,29 +48,7 @@ def own_change(start: Recipe, head: Recipe) -> frozenset[str]:
     items |= _hashes("unexpressed", change.unexpressed_only_in_second, change.unexpressed_only_in_first)
     if change.base_image_changed:
         items.add(f"image {head.base_image_digest} {head.runtime_snapshot}")
-    return frozenset(items)
-
-
-def _similarity(first: BranchChange, second: BranchChange) -> SimilarBranch | None:
-    """How ``second`` is similar to ``first``; ``None`` below the threshold."""
-
-    if first.head_digest == second.head_digest:
-        return SimilarBranch(second.branch, 1.0, identical=True)
-    union = first.change | second.change
-    score = len(first.change & second.change) / len(union) if union else 0.0
-    return SimilarBranch(second.branch, round(score, 3), identical=False) if score >= SIMILARITY_THRESHOLD else None
-
-
-def similar_pairs(branches: Sequence[BranchChange]) -> dict[str, tuple[SimilarBranch, ...]]:
-    """Each branch's similar branches, both ways round; a branch similar to none is left out."""
-
-    found: dict[str, list[SimilarBranch]] = {}
-    for first, second in combinations(branches, 2):
-        pair = _similarity(first, second)
-        if pair is not None:
-            found.setdefault(first.branch, []).append(pair)
-            found.setdefault(second.branch, []).append(SimilarBranch(first.branch, pair.score, pair.identical))
-    return {branch: tuple(similar) for branch, similar in found.items()}
+    return tuple(sorted(items))
 
 
 def followed_commit(lineage: LineageView, branch: str, head: str) -> str:
@@ -107,20 +60,28 @@ def followed_commit(lineage: LineageView, branch: str, head: str) -> str:
     return current
 
 
-class BranchSimilarity:
+@dataclass(frozen=True)
+class OwnChange:
+    """A running specialist branch's own change: the commit it last ``followed`` and what its head changes from it."""
+
+    followed: str
+    items: tuple[str, ...]
+
+
+class OwnChanges:
     """Reads the running specialist branches off the roster and their recipes out of the experiment repository."""
 
     def __init__(self, repo: ExperimentRepo, roster: Roster) -> None:
         self._repo = repo
         self._roster = roster
 
-    async def similar_to(self, lineage: LineageView) -> Mapping[str, tuple[SimilarBranch, ...]]:
-        """Each running specialist branch's similar branches, its head and the commit it followed read off
-        ``lineage``; a branch whose head is no commit of its own, or that ``lineage`` does not hold yet, is in no
-        pair."""
+    async def of_running(self, lineage: LineageView) -> Mapping[str, OwnChange]:
+        """Each running specialist branch's own change, its head and the commit it followed read
+        off ``lineage``; a branch whose head is no commit of its own, or that ``lineage`` does not hold yet, is left
+        out."""
 
         heads = {node.branch: node.head_commit for node in lineage.branches}
-        changed = []
+        changes: dict[str, OwnChange] = {}
         for entry in self._roster.entries():
             if entry.kind is not BranchKind.SPECIALIST or entry.status is not BranchStatus.RUNNING:
                 continue
@@ -129,16 +90,13 @@ class BranchSimilarity:
             if followed is None or followed == head:
                 continue
             start, recipe = await self._repo.read_recipe(followed), await self._repo.read_recipe(head)
-            changed.append(BranchChange(entry.branch, recipe.digest(), own_change(start, recipe)))
-        return similar_pairs(changed)
+            changes[entry.branch] = OwnChange(followed, own_change(start, recipe))
+        return changes
 
 
 __all__ = [
-    "SIMILARITY_THRESHOLD",
-    "BranchChange",
-    "BranchSimilarity",
-    "SimilarBranch",
+    "OwnChange",
+    "OwnChanges",
     "followed_commit",
     "own_change",
-    "similar_pairs",
 ]

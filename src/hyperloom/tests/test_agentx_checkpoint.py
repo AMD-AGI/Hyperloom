@@ -27,7 +27,7 @@ from hyperloom.blackboard.tests.factories import intent, judgement, request, res
 from hyperloom.contracts.blackboard.records import BaselineRecord, TestRecord
 from hyperloom.contracts.blackboard.vocab import Conclusion
 from hyperloom.contracts.judgement import AccuracyVerdict, Verdict
-from hyperloom.rulegate.agentx import CHECKPOINT_TRAILED, partial_window
+from hyperloom.rulegate.agentx import CHECKPOINT_TRAILED
 from hyperloom.rulegate.fix_case import FIX_CASE_ID
 from hyperloom.rulegate.rules import AgentXRule
 from hyperloom.scheduling.checkpoint_tally import CheckpointScope, checkpoint_tally
@@ -39,7 +39,9 @@ from hyperloom.cli import options as cli_options
 
 
 def _settings() -> RunSettings:
-    return cli_options.settings_from(cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS]), lambda tp: 4)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cli_options, "machine_parallel_tests", lambda tp: 4)
+        return cli_options.settings_from(cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS]))
 
 
 def _intent():  # type: ignore[no-untyped-def]
@@ -92,7 +94,6 @@ async def test_a_candidate_the_checkpoint_stopped_regresses_on_its_partial_gain_
     judged = await AgentXRule(P50).first(record, {GRADED_INTVTY_P50: 100.0}, {})
     assert (judged.verdict, judged.refused_by, judged.gain_pct) == (Verdict.REGRESSED, (CHECKPOINT_TRAILED,), -10.0)
     assert judged.recorded_value == {} and judged.accuracy is AccuracyVerdict.NOT_MEASURED
-    assert partial_window(judged) and not partial_window(judgement(5.0, ("r2",)))
 
 
 class _StoppingBlackboard(LocalBlackboard):
@@ -113,9 +114,8 @@ class _StoppingBlackboard(LocalBlackboard):
         return await super().write_result(result)
 
 
-async def test_the_judge_records_a_stopped_explore_as_regressed_without_a_retest(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(judging, "_Checked", _StoppingBlackboard)
-    session = judging._Session(tmp_path / "blackboard", checked=True)
+async def test_the_judge_records_a_stopped_explore_as_regressed_without_a_retest(tmp_path) -> None:
+    session = judging._Session(tmp_path / "blackboard", board=_StoppingBlackboard)
     await session.prelude()
     session.judge = BranchJudge(
         judging.BRANCH,

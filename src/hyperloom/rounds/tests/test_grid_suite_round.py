@@ -24,25 +24,24 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.common.deadline import Deadline
 from hyperloom.launch.tests._frozen_base import freeze_base
 from hyperloom.rounds.grid import grid_base, grid_runner
 from hyperloom.rounds.serving import server_lifecycle as _server_lifecycle
 from hyperloom.rounds.suite import held_test
-from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose
 from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.failed_step import failed_step_error_class
-from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant
+from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridVariant
 from hyperloom.rounds.grid.grid_runner import run_grid
 from hyperloom.rounds.suite.config import MEASURED_SEED
 from hyperloom.rounds.suite.rounds import RUN_DIR_PREFIX, TOOL_CACHE_ENV
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.rounds.suite.config import WARMUP_SEED
 from hyperloom.rounds.tests.test_suite_config import _MODEL, _base
 from hyperloom.rounds.tests.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
-from hyperloom.rounds.tests.rehearsal import VirtualClock, installed_clock
+from hyperloom.rounds.tests.rehearsal import VirtualClock
 from hyperloom.rounds.tests.rehearsal.scenario import ScenarioError
 from hyperloom.rounds.failure_evidence import ARGV_INVALID, ENGINE_CAPACITY
-from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
+from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS
 from inference_suite.contracts import FailedStep, LifecycleMode, RunLayout, WorkloadKind
 from inference_suite.runtime.process import Reaped
 from inference_suite.tests.test_compose import _launch
@@ -108,12 +107,21 @@ def unheld(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_server_lifecycle, "resolve_lifecycle_params", lambda _path: refusal)
 
 
-def _play(monkeypatch, suite: SimpleNamespace, *attempts: LaunchAttempt, launch: GridLaunch = GridLaunch(), **variant):
+def _play(
+    monkeypatch,
+    suite: SimpleNamespace,
+    *attempts: LaunchAttempt,
+    launch: GridLaunch = GridLaunch(),
+    extra_envs: dict[str, str] | None = None,
+    unset_envs: list[str] | None = None,
+):
     rounds = ScriptedRounds(scenario=LaunchScenario(attempts=attempts), clock=VirtualClock(), launch=_launch())
     monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
-    grid = [GridVariant("vA", **variant)]
-    results = asyncio.run(run_grid(grid=grid, output_root=suite.out, recipe=GridRecipe(suite.point), launch=launch))
-    return results[0], rounds.calls, suite.out / "variant_00_vA"
+    recipe = GridRecipe(suite.point, base=LaunchLayer(extra_envs=extra_envs))
+    row = asyncio.run(
+        run_grid(variant=GridVariant("vA", unset_envs=unset_envs), output_root=suite.out, recipe=recipe, launch=launch)
+    )
+    return row, rounds.calls, suite.out / "variant_00_vA"
 
 
 def test_the_warmup_boots_the_server_the_measured_round_reuses_and_the_variant_reaps_it(monkeypatch, suite):
@@ -163,7 +171,7 @@ def test_a_variants_server_is_stopped_when_its_measured_round_raises(monkeypatch
     monkeypatch.setattr(suite_rounds, "run_round", run_round)
 
     with pytest.raises(RuntimeError, match="the round broke"):
-        asyncio.run(run_grid(grid=[GridVariant("vA")], output_root=suite.out, recipe=GridRecipe(suite.point)))
+        asyncio.run(run_grid(variant=GridVariant("vA"), output_root=suite.out, recipe=GridRecipe(suite.point)))
 
     assert suite.stopped == [suite.out / "variant_00_vA"]
 
@@ -202,28 +210,6 @@ def test_a_variants_own_pair_evaluates_once_after_its_measured_bench(monkeypatch
         (LifecycleMode.REUSE, MEASURED_SEED, True),
     ]
     assert [path.relative_to(slot).parts[0] for path in slot.rglob("results*.json")] == [f"{RUN_DIR_PREFIX}0"]
-
-
-@pytest.mark.parametrize("phase_sec", [None, 60.0], ids=["session-only", "phase-ends-first"])
-def test_a_phase_deadline_that_ends_first_bounds_only_the_discarded_warmup(monkeypatch, suite, phase_sec):
-    """The measured round keeps the session's deadline: a phase change waits for its booking."""
-    attempts = (LaunchAttempt(outcome=READY, metrics=_COLD), LaunchAttempt(outcome=READY, metrics=_HOT))
-    rounds = ScriptedRounds(scenario=LaunchScenario(attempts=attempts), clock=VirtualClock(), launch=_launch())
-    monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
-    clock = rounds.clock
-    session_sec, started = 600.0, clock.wall()
-    phase = None if phase_sec is None else Deadline.after(phase_sec, now=clock.monotonic())
-    stop = GridStop(session_deadline_sec=clock.monotonic() + session_sec, phase_deadline=phase)
-
-    with installed_clock(clock):
-        [row] = asyncio.run(
-            run_grid(grid=[GridVariant("vA")], output_root=suite.out, recipe=GridRecipe(suite.point), stop=stop)
-        )
-
-    assert row.status == "succeeded", row
-    warmup, measured = (call.config.deadlines.deadline_unix for call in rounds.calls)
-    assert measured == int(started + session_sec)
-    assert warmup == int(started + (session_sec if phase_sec is None else phase_sec))
 
 
 def test_a_variant_whose_point_does_not_warm_up_is_one_round_that_owns_its_server(monkeypatch, suite, unheld):
@@ -389,44 +375,6 @@ class _cancelled_scope:
         return False
 
 
-_CALLER_HELD = GridLaunch(server_lifecycle={"cleanup": True, "pid_dir": "/held", "port": 30001})
-_CALLER_HELD_TEST = GridLaunch(held=HeldPass(HeldTest(Path("/held")), RoundPurpose.MEASURE))
-
-
-@pytest.mark.parametrize(
-    ("agentx", "launch", "rounds"),
-    [
-        (False, GridLaunch(), 2),
-        (True, GridLaunch(), 1),
-        (False, _CALLER_HELD, 1),
-        (False, _CALLER_HELD_TEST, 1),
-        (False, GridLaunch(measured_cold=True), 1),
-    ],
-    ids=["inferencex", "agentx", "caller-held", "caller-held-test", "measured-cold"],
-)
-def test_a_grid_left_its_servers_admits_a_variant_for_a_warmup_unless_its_point_is_measured_once(
-    monkeypatch, suite, agentx, launch, rounds
-):
-    """An AgentX replay is long and stable and warms its own client inside the round, so it is measured once."""
-    document = yaml.safe_load(suite.point.read_text())
-    document["benchmark"]["agentx"] = {"enabled": agentx}
-    suite.point.write_text(yaml.safe_dump(document), encoding="utf-8")
-    planned = []
-
-    async def measure_variant(run, at):
-        planned.append(run.rounds_per_variant)
-        return SimpleNamespace(status="succeeded")
-
-    monkeypatch.setattr(grid_runner, "_measure_variant", measure_variant)
-    monkeypatch.setattr(grid_runner, "_attach_grid_launch_evidence", lambda *args, **kwargs: None)
-
-    asyncio.run(
-        run_grid(grid=[GridVariant("vA")], output_root=suite.out, recipe=GridRecipe(suite.point), launch=launch)
-    )
-
-    assert planned == [rounds]
-
-
 def _agentx(point: Path) -> None:
     document = yaml.safe_load(point.read_text())
     launch = {"replace_args": True, "append_args": list(_base("sglang").args)}
@@ -453,63 +401,9 @@ def test_an_agentx_round_holds_the_server_its_caller_asked_for(monkeypatch, suit
 
     with contextlib.suppress(ScenarioError):
         asyncio.run(
-            run_grid(grid=[GridVariant("vA")], output_root=suite.out, recipe=GridRecipe(suite.point), launch=launch)
+            run_grid(variant=GridVariant("vA"), output_root=suite.out, recipe=GridRecipe(suite.point), launch=launch)
         )
 
     assert [(c.workload, c.lifecycle.mode, c.lifecycle.pid_dir) for c in played] == [
         (WorkloadKind.AGENTX, mode, held["pid_dir"])
     ]
-
-
-@pytest.mark.parametrize(
-    ("left_sec", "expected_sec", "measured"),
-    [(-1.0, None, 0), (5.0, 10.0, 0), (40.0, 30.0, 0), (300.0, 30.0, 2)],
-    ids=["spent", "a-variant-does-not-fit", "the-warmup-does-not-fit", "fits-with-its-warmup"],
-)
-def test_a_grid_starts_no_variant_the_session_budget_cannot_admit(monkeypatch, suite, left_sec, expected_sec, measured):
-    """Admission prices each variant at its expected rounds, the discarded warmup included, not at the backstop."""
-    attempts = tuple(LaunchAttempt(outcome=READY, metrics=_HOT) for _ in range(4))
-    rounds = ScriptedRounds(scenario=LaunchScenario(attempts=attempts), clock=VirtualClock(), launch=_launch())
-    monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
-    clock = rounds.clock
-    stop = GridStop(session_deadline_sec=clock.monotonic() + left_sec, variant_expected_sec=expected_sec)
-
-    with installed_clock(clock):
-        results = asyncio.run(
-            run_grid(
-                grid=[GridVariant("v0"), GridVariant("v1")],
-                output_root=suite.out,
-                recipe=GridRecipe(suite.point),
-                stop=stop,
-            )
-        )
-
-    assert sum(row.status == "succeeded" for row in results) == measured, results
-    skipped = [row for row in results if row.status == "skipped"]
-    assert len(skipped) == 2 - measured
-    assert {row.error_class for row in skipped} <= {SESSION_TIME_EXHAUSTED_CLASS}
-    assert len(rounds.calls) == measured * 2
-
-
-def test_a_variant_whose_warmup_left_no_time_for_its_measured_round_is_skipped_and_its_server_stopped(
-    monkeypatch, suite
-):
-    attempts = (LaunchAttempt(outcome=READY, metrics=_COLD, duration_sec=45.0),)
-    rounds = ScriptedRounds(scenario=LaunchScenario(attempts=attempts), clock=VirtualClock(), launch=_launch())
-    monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
-    clock = rounds.clock
-    stop = GridStop(session_deadline_sec=clock.monotonic() + 70.0, variant_expected_sec=30.0)
-
-    with installed_clock(clock):
-        results = asyncio.run(
-            run_grid(
-                grid=[GridVariant("v0"), GridVariant("v1")],
-                output_root=suite.out,
-                recipe=GridRecipe(suite.point),
-                stop=stop,
-            )
-        )
-
-    assert [(row.status, row.error_class) for row in results] == [("skipped", SESSION_TIME_EXHAUSTED_CLASS)] * 2
-    assert [call.config.lifecycle.mode for call in rounds.calls] == [LifecycleMode.BOOT]
-    assert suite.stopped == [suite.out / "variant_00_v0"]

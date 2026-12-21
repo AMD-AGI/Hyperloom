@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -101,10 +100,7 @@ def test_dotenv_model_reaches_every_backend(monkeypatch, tmp_path, backend):
 @pytest.fixture
 def credential_emitter():
     """Read the production emitter without running the installer or sourcing its output."""
-    script = ASSETS_DIR / "install_agent_tools.sh"
-    source = script.read_text(encoding="utf-8")
-    match = re.search(r"^  _emit_credential_fallback\(\) \{\n.*?^  \}", source, re.MULTILINE | re.DOTALL)
-    assert match, "production credential emitter not found"
+    script = ASSETS_DIR / "runtime_env.sh"
     bash = shutil.which("bash")
     assert bash, "the production shell emitter requires bash"
 
@@ -115,8 +111,9 @@ def credential_emitter():
                 "--noprofile",
                 "--norc",
                 "-c",
-                match.group(0) + '\n_emit_credential_fallback "$1" "$2"',
+                '. "$1"; runtime_env_emit_credential_fallback "$2" "$3"',
                 "emitter",
+                script.as_posix(),
                 name,
                 value,
             ],

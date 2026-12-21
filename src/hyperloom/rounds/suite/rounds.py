@@ -51,7 +51,6 @@ from ..subprocess_kill import (
     AgentxCheckpointMissed,
     resolve_benchmark_timeouts,
     resolve_boot_budget_sec,
-    session_deadline_to_remaining_sec,
 )
 from .config import (
     _GPU_MASK_ENV,
@@ -131,7 +130,6 @@ class SuiteRound:
     round_dir: Path
     lifecycle: Lifecycle
     warmup: bool = False
-    deadline_unix: int | None = None
     env_drop: frozenset[str] = frozenset()
     boot_only: bool = False
     checkpoint: AgentxCheckpoint | None = None
@@ -236,12 +234,6 @@ def point_server(config_path: Path, *, finds_server: bool) -> PointServer:
     return PointServer(Lifecycle(LifecycleMode.OWN) if cleanup else Lifecycle(LifecycleMode.BOOT, pid_dir))
 
 
-def deadline_unix(session_deadline_sec: float | None) -> int | None:
-    """The session deadline, held on the monotonic clock, as the wall-clock instant a round config names."""
-    remaining = session_deadline_to_remaining_sec(session_deadline_sec)
-    return None if remaining is None else int(time.time() + remaining)
-
-
 def inherited_env_names(environ: Mapping[str, str]) -> tuple[str, ...]:
     """The host environment a round's server and client see: the process environment without credentials
     (:func:`~hyperloom_common.child_env.without_credentials`), less the GPU masks
@@ -264,7 +256,7 @@ def _next_run_dir(round_dir: Path) -> Path:
 
 
 def _settings(
-    route: SuiteRoute, run_dir: Path, lifecycle: Lifecycle, deadline: int | None, env_drop: frozenset[str] = frozenset()
+    route: SuiteRoute, run_dir: Path, lifecycle: Lifecycle, env_drop: frozenset[str] = frozenset()
 ) -> RoundSettings:
     if route.manifest_sha256 is None:
         raise _refused_at(FailedStep.STAGING_MISSING, f"{route.tool_cache} holds no staging manifest")
@@ -280,7 +272,6 @@ def _settings(
         telemetry=Telemetry(round_gpu_telemetry(), kv=True),
         silence_sec=resolve_benchmark_timeouts()[0],
         env_inherit=inherited_env_names({k: v for k, v in os.environ.items() if k not in env_drop}),
-        deadline_unix=deadline,
         server_url=route.server_url,
         server_cpus=_server_cpus(),
         boot_budget_sec=boot_budget,
@@ -307,7 +298,7 @@ def run_suite_round(route: SuiteRoute, request: SuiteRound) -> RoundResult:
         SuiteRoundRefused: When the point does not translate, or the tool cache holds no staging manifest.
     """
     run_dir = _next_run_dir(request.round_dir)
-    settings = _settings(route, run_dir, request.lifecycle, request.deadline_unix, request.env_drop)
+    settings = _settings(route, run_dir, request.lifecycle, request.env_drop)
     try:
         point = _round_point(request.config_path, route.base.cards, request.port, evaluates=request.evaluates is True)
         if request.boot_only:
@@ -340,7 +331,7 @@ def external_agentx_config(
         SuiteRoundRefused: When the session froze no base, nothing is staged, or the point has no such replay.
     """
     route = suite_route(session_dir)
-    settings = replace(_settings(route, run_dir, Lifecycle(LifecycleMode.EXTERNAL), None), server_url=server_url)
+    settings = replace(_settings(route, run_dir, Lifecycle(LifecycleMode.EXTERNAL)), server_url=server_url)
     try:
         return agentx_client_config(document, route.base, settings, timeout_sec)
     except ConfigError as exc:
@@ -372,7 +363,6 @@ __all__ = [
     "SuiteRound",
     "SuiteRoundRefused",
     "SuiteRoute",
-    "deadline_unix",
     "external_agentx_config",
     "inherited_env_names",
     "point_server",

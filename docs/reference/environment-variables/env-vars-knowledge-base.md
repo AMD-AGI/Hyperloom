@@ -17,7 +17,6 @@ The following variables configure the session's Recipe KB, KernelForge's knowled
 
 A session on this machine uses the KB Store as its Recipe KB
 when both `KB_STORE_URL` and `KB_STORE_TOKEN` are set, refuses to start when only one is, and otherwise reads and writes
-its local Recipe KB in the `multibranch` sub-directory of `KNOWLEDGE_LOCAL_ROOT`. A hosted
-session without both variables has no Recipe KB. The local Recipe KB holds the KB Store's
+its local Recipe KB in the `multibranch` sub-directory of `KNOWLEDGE_LOCAL_ROOT`. The local Recipe KB holds the KB Store's
 record shape (sessions, files, one champion per scope); see
 [Local Recipe KB](../integrate-kb.md#local-recipe-kb).

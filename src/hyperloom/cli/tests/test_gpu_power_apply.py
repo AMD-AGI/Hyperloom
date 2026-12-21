@@ -17,6 +17,7 @@ import sys
 import pytest
 
 from hyperloom_common import amd_smi
+from hyperloom_common.kfd import KfdUnreadable
 
 from hyperloom.common import gpu_power_control
 from hyperloom.common.gpu_power_control import (
@@ -26,7 +27,7 @@ from hyperloom.common.gpu_power_control import (
     restore_gpu_power_settings,
 )
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings, GpuPowerSettingsError
-from hyperloom.common.kfd_topology import GpuVram, KfdUnreadable
+from hyperloom.common.kfd_topology import GpuVram
 from hyperloom.cli import gpu_power_apply
 from hyperloom.cli.gpu_power_apply import (
     AppliedPowerSettings,

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 import yaml
@@ -21,7 +20,6 @@ from hyperloom.launch.server_args import (
 from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
 from hyperloom.rounds.grid.grid_runner import (
     GridVariant,
-    VariantResult,
     build_variant_yaml,
     GridRecipe,
     run_grid,
@@ -51,13 +49,12 @@ def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
         error_summary=(
             "server /health did not return 200 within 1800s (url=http://192.0.2.67:8888/health, last_err=...)"
         ),
-        extra_args="--max-num-seqs 128",
     )
     marker = _read_marker(slot)
     assert marker["variant"] == "max_num_seqs_128"
     assert marker["error_class"] == "disk_full"
     assert "server /health did not return 200" in marker["error"]
-    assert marker["extra_args"] == "--max-num-seqs 128"
+    assert marker["extra_args"] == ""
     assert marker["aborted_at_utc"].endswith("Z")
     assert len(marker["aborted_at_utc"]) == 20
 
@@ -107,19 +104,10 @@ def test_write_variant_abort_marker_swallows_oserror(monkeypatch, tmp_path, capl
 def test_grid_evidence_skips_prelaunch_failure(tmp_path: Path) -> None:
     """A refused launch has an abort marker, not a measurement evidence record."""
     output_root = tmp_path / "runs"
-    result = grid_runner.VariantResult(
-        name="unsupported",
-        extra_server_args="--unsupported",
-        extra_envs={},
-        status="failed",
-        error_class="capability_unsupported",
-    )
+    result = grid_runner.VariantResult(name="unsupported", status="failed", error_class="capability_unsupported")
 
-    grid_runner._attach_grid_launch_evidence(
-        [result],
-        grid=[grid_runner.GridVariant("unsupported")],
-        output_root=output_root,
-        caller_reused_ready_server=False,
+    grid_runner._attach_launch_evidence(
+        result, slot=output_root / "variant_00_unsupported", caller_reused_ready_server=False
     )
 
     assert result.launch_evidence == {}
@@ -141,42 +129,15 @@ def test_grid_evidence_writes_runtime_findings_next_to_launch_evidence(tmp_path:
         "WARNING [interface.py:1461] Unknown vLLM environment variable detected: VLLM_REPO_PATH\n",
         encoding="utf-8",
     )
-    result = grid_runner.VariantResult(name="v", extra_server_args="", extra_envs={}, status="succeeded")
+    result = grid_runner.VariantResult(name="v", status="succeeded")
 
-    grid_runner._attach_grid_launch_evidence(
-        [result],
-        grid=[grid_runner.GridVariant("v")],
-        output_root=output_root,
-        caller_reused_ready_server=False,
-    )
+    grid_runner._attach_launch_evidence(result, slot=slot, caller_reused_ready_server=False)
 
     report = json.loads((slot / "runtime_findings.json").read_text(encoding="utf-8"))
     assert report["log_path"] == str(slot / "server.log")
     assert [(f["rule_id"], f["subject"]) for f in report["findings"] if f["status"] == "detected"] == [
         ("vllm.unknown_env", "VLLM_FOO")
     ]
-
-
-def test_variant_result_carries_error_class_field():
-    vr = grid_runner.VariantResult(
-        name="x",
-        extra_server_args="--foo",
-        extra_envs={},
-        status="failed",
-        error="boom",
-        error_class="disk_full",
-    )
-    d = vr.to_dict()
-    assert d["error_class"] == "disk_full"
-    assert d["status"] == "failed"
-
-    vr_ok = grid_runner.VariantResult(
-        name="ok",
-        extra_server_args="",
-        extra_envs={},
-        status="succeeded",
-    )
-    assert vr_ok.to_dict()["error_class"] == ""
 
 
 @pytest.mark.asyncio
@@ -188,99 +149,12 @@ async def test_a_variant_whose_config_cannot_be_built_fails_as_yaml_build_error(
         raise ValueError("bad yaml render")
 
     monkeypatch.setattr(grid_runner, "build_variant_yaml", _boom)
-    results = await run_grid(
-        grid=[GridVariant("vA")],
+    result = await run_grid(
+        variant=GridVariant("vA"),
         output_root=tmp_path / "out",
         recipe=GridRecipe(base_yaml_path=base),
     )
-    assert len(results) == 1
-    assert results[0].status == "failed"
-    assert results[0].error_class == "yaml_build_error"
-
-
-# Section 2: helper-level units
-
-
-class TestVariantResultToDict:
-    def test_preserves_measurement_fields(self):
-        from dataclasses import asdict
-
-        result = VariantResult(
-            name="agentx",
-            extra_server_args="--kv-cache-dtype fp8",
-            extra_envs={"CONC": "4"},
-            status="succeeded",
-            output_throughput=100.0,
-            input_throughput=900.0,
-            total_token_throughput=1000.0,
-            intvty_p90=80.0,
-            tpot_p90_ms=12.5,
-            completed_requests=20,
-            duration_seconds=3600.0,
-            workspace="/runs/benchmark",
-            raw_result_path="/runs/benchmark/inferencex_result.json",
-            launch_evidence={"identity": "measured-server"},
-        )
-
-        encoded = result.to_dict()
-        expected = asdict(result)
-        expected["e2e_norm_intvty_p90"] = expected.pop("intvty_p90")
-        expected["e2e_norm_intvty_p50"] = expected.pop("intvty_p50")
-        expected["e2e_norm_intvty_p50_1800s"] = expected.pop("intvty_p50_checkpoint")
-        assert encoded == expected
-
-    def test_preserves_unmeasured_axes(self):
-        result = VariantResult(name="legacy", extra_server_args="", extra_envs={}, status="failed")
-        encoded = result.to_dict()
-        for key in (
-            "input_throughput",
-            "total_token_throughput",
-            "e2e_norm_intvty_p90",
-            "e2e_norm_intvty_p50",
-            "tpot_p90_ms",
-        ):
-            assert key in encoded
-            assert encoded[key] is None
-
-    def test_failed_round_trip_carries_error_class(self):
-        vr = VariantResult(
-            name="v",
-            extra_server_args="",
-            extra_envs={},
-            status="failed",
-            error="boom",
-            error_class="benchmark_report_missing",
-        )
-        out = vr.to_dict()
-        assert out["status"] == "failed"
-        assert out["error_class"] == "benchmark_report_missing"
-        assert out["error"] == "boom"
-
-
-class TestGridVariantEnvSafety:
-    """Lock the env-safety filter on LLM-supplied grid env overrides."""
-
-    def test_drops_hijacking_envs_but_keeps_workload_pins(self):
-        v = GridVariant(
-            name="mixed",
-            extra_envs={
-                "SGLANG_USE_AITER": "1",
-                "CONC": "64",
-                "ISL": "1024",
-                "RUN_EVAL": "false",
-                "LD_PRELOAD": "/tmp/evil.so",
-                "PATH": "/tmp/bin",
-                "PYTHONPATH": "/tmp/evil",
-                "OPENAI_API_KEY": "must-not-reach-benchmark",
-            },
-        )
-
-        assert v.extra_envs == {
-            "SGLANG_USE_AITER": "1",
-            "CONC": "64",
-            "ISL": "1024",
-            "RUN_EVAL": "false",
-        }
+    assert (result.status, result.error_class) == ("failed", "yaml_build_error")
 
 
 # Section 3: param overrides
@@ -355,7 +229,7 @@ def test_build_variant_yaml_propagates_benchmark_script(tmp_path):
     _write_baseline_yaml_overrides(base)
     out = build_variant_yaml(
         GridRecipe(base_yaml_path=base, target=BenchmarkTarget(gpu_type="mi300x", benchmark_script="sglang_mi300x.sh")),
-        GridVariant("vA", "--attention-backend aiter"),
+        GridVariant("vA"),
         output_subdir=tmp_path / "vA",
     )
     cfg = yaml.safe_load(out.read_text())
@@ -374,14 +248,15 @@ def test_build_variant_yaml_can_remove_base_args_and_unset_envs(tmp_path):
     base.write_text(yaml.safe_dump(cfg), encoding="utf-8")
 
     out = build_variant_yaml(
-        GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args="--enable-bar --block-size 128")),
-        GridVariant(
-            "without_user_foo",
-            "--max-num-seqs 256",
-            {"SGLANG_KEEP": "1"},
-            remove_args=["--enable-prefix-caching", "--attention-backend"],
-            unset_envs=["SGLANG_ENABLE_FOO"],
+        GridRecipe(
+            base_yaml_path=base,
+            base=LaunchLayer(
+                extra_server_args="--enable-bar --block-size 128 --max-num-seqs 256",
+                extra_envs={"SGLANG_KEEP": "1"},
+                remove_args=["--enable-prefix-caching", "--attention-backend"],
+            ),
         ),
+        GridVariant("without_user_foo", unset_envs=["SGLANG_ENABLE_FOO"]),
         output_subdir=tmp_path / "without_user_foo",
     )
 
@@ -395,27 +270,6 @@ def test_build_variant_yaml_can_remove_base_args_and_unset_envs(tmp_path):
     assert "--max-num-seqs 256" in args
     assert envs["SGLANG_KEEP"] == "1"
     assert "SGLANG_ENABLE_FOO" not in envs
-
-
-def test_build_variant_yaml_keeps_a_value_the_replacing_variant_re_adds(tmp_path):
-    """A removal scoped to the base's value must not take the variant's own copy of that flag with it."""
-    base = tmp_path / "base.yaml"
-    _write_baseline_yaml_overrides(base)
-
-    out = build_variant_yaml(
-        GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args="--cuda-graph-max-bs 8 --tp 8")),
-        GridVariant(
-            "bigger_graphs",
-            "--cuda-graph-max-bs 16 --tp 8",
-            remove_args=["--cuda-graph-max-bs 8"],
-            args_mode="replace",
-        ),
-        output_subdir=tmp_path / "bigger_graphs",
-    )
-
-    args = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
-    assert "--cuda-graph-max-bs 16" in args
-    assert "--cuda-graph-max-bs 8" not in args
 
 
 def test_agentx_removals_reach_the_launch_as_bare_names_without_losing_the_re_added_value():
@@ -650,22 +504,3 @@ class TestServerArgTokenizerOnTheSyntheticPath:
         self._off(monkeypatch)
         out = compose_server_args(base_extra_args="--quantization 'fp8' --max-num-seqs 512")
         assert out == "--quantization fp8 --max-num-seqs 512"
-
-
-def test_the_json_tripwire_sees_damage_from_the_removal_pass(caplog):
-    """The window must cover ``remove_server_args``, which is what it is about."""
-    from hyperloom.launch import server_args as gsa
-    from inference_suite import argv
-
-    real = argv.remove_server_args
-
-    def _lossy(server_args, remove_args):
-        out = real(server_args, remove_args)
-        # A wildcard is damage normalization cannot repair, unlike a bareword key.
-        return out.replace('{"mode":3}', '{"ignore":[*.mlp.gate]}')
-
-    args = '--compilation-config {"mode":3} --max-num-seqs 512'
-    with patch.object(argv, "remove_server_args", side_effect=_lossy):
-        with caplog.at_level("ERROR"):
-            gsa.compose_server_args(base_extra_args=args, remove_args=["--max-num-seqs"])
-    assert any("CORRUPTED" in r.getMessage() for r in caplog.records), [r.getMessage() for r in caplog.records]

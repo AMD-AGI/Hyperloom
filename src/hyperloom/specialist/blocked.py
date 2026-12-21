@@ -16,7 +16,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, replace
 from typing import Any, Protocol, TypeVar
 
-from hyperloom.hosted.mcp_server import CallContext, McpServer, ToolError, ToolForbidden
+from hyperloom.mcp.server import CallContext, McpServer, ToolError, ToolForbidden
 from hyperloom.contracts.fork import ForkAdmission
 from hyperloom.contracts.intent import Intent
 from hyperloom.contracts.judgement import Judgement, Verdict

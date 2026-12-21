@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``kernelforge export-runs``: Kernel Forge's run logs as a document for ``hyperloom-kb-collect``."""
+"""``kernelforge export-runs``: Kernel Forge's run logs as one JSON document."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _unreadable(error: OSError) -> str:
 def export_runs(log_roots: tuple[Path, ...], output: Path) -> None:
     """Write every run found under the LOG_ROOT directories as one JSON document.
 
-    A run is a plain forge-loop run's forge_experiments directory. Collect the document with `hyperloom-kb-collect --mapping kernelforge-v1 --document <output>`.
+    A run is a plain forge-loop run's forge_experiments directory.
     """
 
     from kernelforge.workflows.forge_loop.export.document import normalize, write_document

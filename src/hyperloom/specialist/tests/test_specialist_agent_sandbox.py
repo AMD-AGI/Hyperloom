@@ -16,8 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common.isolation import agent_isolation
-from hyperloom.common.isolation.agent_isolation import BwrapIsolation, IsolationRefused, NoIsolation
+from hyperloom.common.isolation.agent_isolation import BwrapIsolation, NoIsolation
 from hyperloom.common.isolation.bwrap import BwrapProbe
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.specialist import agent_sandbox
@@ -701,20 +700,6 @@ def test_a_sandbox_whose_paths_bubblewrap_cannot_bind_safely_runs_as_before_and_
     assert env["GH_TOKEN"] == "app-secret" and env["HOME"] == "/home/agent", "an unconfined sandbox runs as before"
     assert Path(env["TMPDIR"]).parent == Path(tempfile.gettempdir())
     assert not list(Path(tempfile.gettempdir()).glob("hl-agent-*")), "the refused sandbox's scratch is removed"
-
-
-def test_a_hosted_run_refuses_a_sandbox_whose_paths_bubblewrap_cannot_bind_safely(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(agent_isolation._STATE, "hosted", True)
-    monkeypatch.setattr(agent_isolation._STATE, "layer_bwrap", PROBED.path)
-    agent = tmp_path / "agent"
-    (agent / "tree").mkdir(parents=True)
-    (tmp_path / "into-agent").symlink_to(agent)
-
-    with pytest.raises(IsolationRefused, match="is reached through a tree the agent writes"):
-        _confined(tmp_path, writable=(agent,), readable=(tmp_path / "into-agent" / "tree",))
-    assert not list(Path(tempfile.gettempdir()).glob("hl-agent-*"))
 
 
 def test_an_older_bubblewrap_refuses_a_bind_below_the_sandbox_s_shared_tmp(tmp_path: Path) -> None:
