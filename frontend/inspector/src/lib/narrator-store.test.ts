@@ -67,6 +67,23 @@ describe("NarratorStore", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(answers).toBe(3);
   });
+  it("clears a failed status poll's error at the next good poll, and keeps a failed call's", async () => {
+    let down = true;
+    const fetcher = (async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return new Response(JSON.stringify({ error: "boom" }), { status: 502 });
+      if (down) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify(ready()), { status: 200 });
+    }) as typeof fetch;
+    const n = new NarratorStore(fetcher);
+    await n.refresh();
+    expect(n.error).toBe("Failed to fetch");
+    down = false;
+    await n.refresh();
+    expect(n.error).toBe("");
+    expect(await n.ask("why?")).toBe(false);
+    await n.refresh();
+    expect(n.error).toBe("boom");
+  });
   it("narrates with the pinned focus as JSON and reloads the entries", async () => {
     const { calls, fetcher } = server(ready([entry("1", "narration", "All quiet")]), [[200, {}]]);
     const n = new NarratorStore(fetcher);

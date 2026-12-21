@@ -43,7 +43,6 @@ export interface Explained {
 export class NarratorStore {
   status = $state.raw<NarratorStatus | null>(null);
   pending = $state<Pending>(null);
-  error = $state("");
   /** A question sent and not answered yet, shown in the thread meanwhile. */
   asking = $state("");
   open = $state(true);
@@ -55,6 +54,9 @@ export class NarratorStore {
   followUp = $state.raw<Explained | null>(null);
 
   #fetch: Fetcher;
+  /** Why the last call failed, cleared when the next one is sent; why the last status poll failed, cleared by a good one. */
+  #callError = $state("");
+  #pollError = $state("");
   /** The call in flight, settling to its error (`null` when it succeeded). */
   #inflight: Promise<unknown> | null = null;
   /** What the automatic triggers last saw: the phase, whether auto narration was armed, whether a narration was missing. */
@@ -74,6 +76,10 @@ export class NarratorStore {
     return this.status?.available ?? false;
   }
 
+  get error(): string {
+    return this.#callError || this.#pollError;
+  }
+
   get latest(): { narration: NarratorEntry | null; answers: NarratorEntry[] } {
     return current(this.status?.entries ?? []);
   }
@@ -90,8 +96,9 @@ export class NarratorStore {
   async refresh(): Promise<void> {
     try {
       this.status = await fetchNarrator(this.#fetch);
+      this.#pollError = "";
     } catch (e) {
-      this.error = message(e);
+      this.#pollError = message(e);
     }
   }
 
@@ -216,13 +223,13 @@ export class NarratorStore {
   /** Make the call, then reload the entries; settles to the call's error, `null` when it succeeded. */
   async #send(kind: Pending, call: () => Promise<unknown>, loud: boolean): Promise<unknown> {
     this.pending = kind;
-    this.error = "";
+    this.#callError = "";
     let error: unknown = null;
     try {
       await call();
     } catch (e) {
       error = e;
-      if (loud || !(e instanceof ApiError && e.status === 429)) this.error = message(e);
+      if (loud || !(e instanceof ApiError && e.status === 429)) this.#callError = message(e);
     } finally {
       this.pending = null;
     }
